@@ -70,7 +70,7 @@ pub(super) fn wallet(material: &str, first: &[u64], second: &[u64], change: &[u6
 /// session lists these tests set up.
 fn set_account(st: &mut State, account: u32) {
     st.account = account;
-    let public = WalletPublic::new(st.material_for_test().unwrap(), st.network, account).unwrap();
+    let public = WalletPublic::new(&st.material_for_test().unwrap(), st.network, account).unwrap();
     st.wallet_public = Some(Arc::new(public));
 }
 

@@ -43,12 +43,12 @@ pub fn on_funding_changed(&mut self, text: String) {
             self.view.funding_wallet_screen.funding_valid = false;
             return;
         }
-        if t.to_lowercase().starts_with("ur:") {
+        if is_ur(t) {
             self.view.funding_wallet_screen.funding_feedback = "Hardware-wallet export (UR) — press Save & use to import.".into();
             self.view.funding_wallet_screen.funding_valid = true;
             return;
         }
-        match FundingSource::parse(&extract_descriptor(t), net) {
+        match FundingSource::parse(extract_descriptor(t), net) {
             Ok(src) => {
                 let a0 = src.derive(0, 0).map(|d| d.address).unwrap_or_default();
                 self.view.funding_wallet_screen.funding_feedback = format!("{} wallet · first address\n{a0}", src.kind.label()).into();
@@ -63,14 +63,14 @@ pub fn on_funding_changed(&mut self, text: String) {
 
 pub fn on_funding_use(&mut self) {
         // A UR hardware-wallet export imports its account(s) into the list.
-        let descriptor = self.view.funding_wallet_screen.funding_descriptor.clone();
+        let descriptor = Zeroizing::new(self.view.funding_wallet_screen.funding_descriptor.clone());
         if self.try_import_ur_account(&descriptor) {
             return;
         }
         // Otherwise: validate the descriptor, save to the list if new, activate.
-        let input = extract_descriptor(&self.view.funding_wallet_screen.funding_descriptor);
+        let input = extract_descriptor(&descriptor);
         let net = self.network;
-        let wallet = match FundingWallet::create(&input, "", net) {
+        let wallet = match FundingWallet::create(input, "", net) {
             Ok(fw) => fw,
             Err(e) => {
                 self.view.ui.status = format!("{e}").into();
@@ -102,7 +102,7 @@ pub fn on_funding_file(&mut self) {
                         self.view.ui.status = format!("imported {added} wallet(self) from file — pick one").into();
                     } else {
                         let d = descs.into_iter().next().unwrap_or_default();
-                        self.view.funding_wallet_screen.funding_descriptor = d.clone().into();
+                        self.view.funding_wallet_screen.funding_descriptor = d.into();
                         // U4: direct call — on_funding_changed is a method
                         // now, so invoking it via Slint would re-enter this
                         // same &mut self borrow synchronously.

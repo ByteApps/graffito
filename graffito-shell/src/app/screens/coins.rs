@@ -397,7 +397,7 @@ pub fn build_wconsol_confirm(&mut self, wc: WConsol) {
         }
         return;
     }
-    let Some(material_str) = s.keys.material.clone() else {
+    let Some(material_str) = s.seed_or_say_unlock("wallet-consolidate") else {
         return;
     };
     let Ok(material) = parse_key_material(&material_str, s.network) else { return };
@@ -568,7 +568,7 @@ pub fn on_spending_consolidate_open(&mut self) {
             self.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
             return;
         }
-        let Some(material_str) = self.keys.material.clone() else {
+        let Some(material_str) = self.seed_or_say_unlock("spending-consolidate") else {
             return;
         };
         let net = self.network;

@@ -50,6 +50,17 @@ pub const KEYCHAIN_ACCOUNT: &str = "identity-key";
 /// account: one slot, overwriting replaces whatever was there.
 pub const PQ_IMPORTED_ACCOUNT: &str = "pq-imported";
 
+/// Where the text given to [`State::activate_from`] comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum SeedSource {
+    /// A create or an import: written to the key store first.
+    Save,
+    /// Just read from the key store.
+    ReadBack,
+    /// Neither: the seed already held, or `APP_KEY`.
+    InHand,
+}
+
 /// The secret fields of `State`. No `Debug`, no `Clone`: the secrets never
 /// print and are never copied wholesale. Every field is visible inside
 /// `crate::app` only, so `crate::driver` cannot read one
@@ -82,7 +93,7 @@ pub struct KeyState {
     /// (`MlKemKeypair`'s own `Drop`); `None` before the first load/import
     /// this session, or after "Remove imported key".
     pub(in crate::app) pq_imported: Option<app_core::notes_core::pq::MlKemKeypair>,
-    pub(in crate::app) material: Option<Zeroizing<String>>, // session cache: avoids re-prompting Touch ID
+    pub(in crate::app) material: SeedCell, // the session's only copy of the seed: avoids re-prompting Touch ID
     pub(in crate::app) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
     /// quiz. Zeroized on drop; `clear_pending_mnemonic` drops it on every
@@ -102,18 +113,110 @@ pub struct KeyState {
     pub(in crate::app) reveal_formats: Option<app_core::keyexport::ExportFormats>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam: the next [`State::store_seed`] on this thread fails.
+    pub(crate) static FAIL_NEXT_SEED_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl State {
     /// Whether a key phrase / key is cached for the session (no Touch ID
     /// re-prompt). The material itself never leaves `State`.
     pub fn has_material(&self) -> bool {
-        self.keys.material.is_some()
+        self.keys.material.is_present()
     }
 
-    /// Test-only borrow of the cached key material.
+    /// A wiping copy of the seed for `site`, which cannot go on without it.
+    /// With a wallet open and no seed, one log line names the site.
+    pub(in crate::app) fn seed_for(&self, site: &str) -> Option<Zeroizing<String>> {
+        let seed = self.keys.material.copy();
+        if seed.is_none() && self.ident.is_some() {
+            println!("cb: seed missing site={site}");
+        }
+        seed
+    }
+
+    /// [`State::seed_for`] where the screen says nothing of its own: without a
+    /// seed the status reads "Unlock needed".
+    pub(in crate::app) fn seed_or_say_unlock(&mut self, site: &str) -> Option<Zeroizing<String>> {
+        let seed = self.seed_for(site);
+        self.say_if_locked();
+        seed
+    }
+
+    /// "Unlock needed", if a wallet is open and its seed is not in the cell.
+    pub(in crate::app) fn say_if_locked(&mut self) {
+        if self.ident.is_some() && !self.has_material() {
+            self.view.ui.status = crate::copy::UNLOCK_NEEDED.into();
+        }
+    }
+
+    /// The key store now holds the open wallet's text. Watch-only text keeps
+    /// its origin: it is never a seed that can be dropped and read back.
+    pub(in crate::app) fn note_seed_stored(&mut self) {
+        if self.ident.as_ref().is_some_and(|i| !i.is_watch()) {
+            self.keys.material.set_origin(SeedOrigin::KeyStore);
+        }
+    }
+
+    /// Write the wallet's key to the key store: the one way it gets there. A
+    /// failure may leave the store with neither this key nor the one before it
+    /// (Apple: the new key, still staged), so from then on the seed in memory
+    /// does not count as readable, nor does an answer already asked for.
+    pub(in crate::app) fn store_seed(&mut self, text: &str) -> Result<(), String> {
+        let synced = self.icloud_backup;
+        #[cfg(test)]
+        let r = match FAIL_NEXT_SEED_STORE.with(|f| f.replace(false)) {
+            true => Err("store test seam".to_string()),
+            false => keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced),
+        };
+        #[cfg(not(test))]
+        let r = keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced);
+        if r.is_err() {
+            self.seed_store_failed = true;
+            self.keys.material.set_origin(SeedOrigin::SessionOnly);
+        }
+        r
+    }
+
+    /// What a fresh key store read says about the seed in the cell: gone, lost
+    /// or another key there means this one cannot be read back. A match proves
+    /// nothing new, and any other error says nothing.
+    pub(in crate::app) fn note_seed_read(&mut self, r: &Result<Option<Zeroizing<String>>, String>) {
+        let unreadable = match r {
+            Ok(Some(stored)) => !self.keys.material.holds(stored),
+            Ok(None) => true,
+            Err(e) => keychain::is_key_lost(e),
+        };
+        if unreadable {
+            self.keys.material.set_origin(SeedOrigin::SessionOnly);
+        }
+    }
+
+    /// The saved key is being asked for: remember which wallet is open.
+    pub fn note_unlock_asked(&mut self) {
+        self.seed_store_failed = false;
+        self.unlock_asked = Some((self.wallet_gen, self.ident.as_ref().map(|i| i.address.clone())));
+    }
+
+    /// Whether the answer that just arrived is for a wallet that was reset, or
+    /// that another one has replaced, since it was asked for. The caller then
+    /// drops it (what it holds is wiped) and only ends its own waiting state.
+    pub fn unlock_is_late(&mut self) -> bool {
+        let (gen, was_open) = self.unlock_asked.take().unwrap_or((self.wallet_gen, None));
+        let open = self.ident.as_ref().map(|i| &i.address);
+        let late = gen != self.wallet_gen || (open.is_some() && open != was_open.as_ref());
+        if late {
+            println!("cb: unlock stale-drop");
+        }
+        late
+    }
+
+    /// Test-only copy of the cached key material.
     #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
     #[doc(hidden)]
-    pub fn material_for_test(&self) -> Option<&str> {
-        self.keys.material.as_ref().map(|m| m.as_str())
+    pub fn material_for_test(&self) -> Option<Zeroizing<String>> {
+        self.keys.material.copy()
     }
 
     /// Test-only borrow of the staged (not yet confirmed) recovery phrase.
@@ -160,7 +263,14 @@ impl State {
     }
 
     pub fn activate(&mut self, material_str: &str, persist: bool) -> Result<(), String> {
+        self.activate_from(material_str, if persist { SeedSource::Save } else { SeedSource::InHand })
+    }
+
+    /// [`State::activate`], with where the text comes from: the one place that
+    /// fills the cell, so the one place that decides its origin.
+    pub(in crate::app) fn activate_from(&mut self, material_str: &str, source: SeedSource) -> Result<(), String> {
         let st = self;
+        let persist = source == SeedSource::Save;
         let material =
             parse_key_material(material_str, st.network).map_err(|e| e.to_string())?;
         let ident =
@@ -171,7 +281,7 @@ impl State {
             // Overwrites any existing entry — including one the user just chose to
             // ignore at the "Restore saved key" door. Safe by construction: the
             // two-phase write never leaves the device without a copy (audit H1).
-            keychain::store_secret_protected(KEYCHAIN_ACCOUNT, material_str.trim(), st.icloud_backup)?;
+            st.store_seed(material_str)?;
             // Saving a key IS the opt-in for automatic unlock, same as restoring
             // one — from here launches unlock on their own (after the first frame).
             st.saved_key_present = true;
@@ -180,7 +290,19 @@ impl State {
                 st.save_config(); // or the opt-in dies with the process
             }
         }
-        st.keys.material = Some(Zeroizing::new(material_str.trim().to_string()));
+        let origin = match source {
+            _ if material.is_watch() => SeedOrigin::SessionOnly,
+            // A store failed after this answer was asked for.
+            SeedSource::ReadBack if st.seed_store_failed => SeedOrigin::SessionOnly,
+            SeedSource::Save | SeedSource::ReadBack => SeedOrigin::KeyStore,
+            // The seed already held (another notebook, account or network)
+            // stays what it was; any other text came from outside.
+            SeedSource::InHand if st.keys.material.holds(material_str) => {
+                st.keys.material.origin().unwrap_or(SeedOrigin::SessionOnly)
+            }
+            SeedSource::InHand => SeedOrigin::SessionOnly,
+        };
+        st.keys.material.set(Zeroizing::new(material_str.trim().to_string()), origin);
         // U7 (Bitcoin Core RPC ranged-watch wiring): (re)computed HERE, the
         // established choke point for every (identity, account, network)
         // change (boot, import, restore, network switch, account switch —
@@ -381,7 +503,7 @@ impl State {
             fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
             pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
             block_screenshots_saved: _, saved_key_present: _, welcome_answers: _,
-            create_replace_ack: _, boot_check_pending: _, welcome_busy: _, new_word_count: _,
+            create_replace_ack: _, boot_check_pending: _, unlock_asked: _, seed_store_failed: _, welcome_busy: _, new_word_count: _,
             funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
             bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
             last_sync: _,
@@ -412,7 +534,7 @@ impl State {
         } = keys;
         *pq_passphrase_generated = None;
         *pq_imported = None; // read again from its own keychain item when needed
-        *material = None;
+        material.clear(); // in place: every handle to the cell is emptied
         *pending_import = None;
         *pending_mnemonic = None;
         *dice_rolls = Zeroizing::new(String::new());

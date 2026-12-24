@@ -307,7 +307,7 @@ pub fn build_sweep_confirm(&mut self, dest: String, rate: f64) {
         s.view.ui.status = crate::copy::invalid_address(net.as_str()).into();
         return;
     };
-    let Some(material_str) = s.keys.material.clone() else {
+    let Some(material_str) = s.seed_or_say_unlock("sweep") else {
         return;
     };
     let Ok(material) = parse_key_material(&material_str, net) else { return };

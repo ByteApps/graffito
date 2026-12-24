@@ -104,7 +104,8 @@ pub fn on_act_bump_confirm(&mut self) {
             let mut distinct = owner_ids.clone();
             distinct.sort_unstable();
             distinct.dedup();
-            let idents = self.keys.material
+            let seed = self.seed_for("bump-sweep");
+            let idents = seed
                 .as_deref()
                 .ok_or_else(|| app_core::Error::Store("no key material".into()))
                 .and_then(|m| {

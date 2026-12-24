@@ -239,7 +239,7 @@ pub fn open_settings_screen(&mut self, subset_compose: bool) {
     }
 
 pub fn on_open_notebook(&mut self, index: i32) {
-        let Some(material) = self.keys.material.clone() else {
+        let Some(material) = self.seed_or_say_unlock("open-notebook") else {
             return;
         };
         self.nb_index = index.max(0) as u32;

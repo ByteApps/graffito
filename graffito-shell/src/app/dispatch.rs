@@ -752,7 +752,7 @@ mod select_tab_tests {
     fn pick_notebook_shows_the_picked_notebooks_key() {
         let mut st = stub();
         st.view.ui.screen = Route::PrivateKeys;
-        st.keys.material = Some(zeroize::Zeroizing::new(ABANDON.to_string()));
+        st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::SessionOnly);
         st.dispatch_private_keys(crate::PrivateKeysAction::PrivateSelect("wif".into()));
         assert_eq!(st.view.ui.reveal_private_format.as_str(), "wif");
         for index in [0i32, 1] {
@@ -785,7 +785,7 @@ mod select_tab_tests {
         // And the screen shows exactly that for notebook 1 (account 0).
         let mut st = stub();
         assert_eq!(st.account, 0);
-        st.keys.material = Some(zeroize::Zeroizing::new(WAVE6_MNEMONIC.to_string()));
+        st.keys.material.set(WAVE6_MNEMONIC.to_string().into(), SeedOrigin::SessionOnly);
         st.dispatch_private_keys(crate::PrivateKeysAction::PrivateSelect("wif".into()));
         st.dispatch_private_keys(crate::PrivateKeysAction::PrivatePickNotebook(1));
         assert_eq!(st.view.private_keys.reveal_private_value.as_str(), WAVE6_NB1_WIF);
@@ -795,13 +795,13 @@ mod select_tab_tests {
     fn pick_notebook_whose_derive_fails_clears_the_previous_key() {
         let mut st = stub();
         st.view.ui.screen = Route::PrivateKeys;
-        st.keys.material = Some(zeroize::Zeroizing::new(ABANDON.to_string()));
+        st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::SessionOnly);
         st.dispatch_private_keys(crate::PrivateKeysAction::PrivateSelect("hex".into()));
         st.dispatch_private_keys(crate::PrivateKeysAction::PrivatePickNotebook(0));
         assert!(!st.view.private_keys.reveal_private_value.is_empty(), "precondition: notebook 0's key is shown");
         // The session material is gone (the derive for the next pick fails):
         // notebook 0's key must not stay on screen under notebook 1's row.
-        st.keys.material = None;
+        st.keys.material.clear();
         st.dispatch_private_keys(crate::PrivateKeysAction::PrivatePickNotebook(1));
         assert_eq!(st.view.private_keys.reveal_nb_index, 1);
         assert!(st.view.private_keys.reveal_private_value.is_empty(), "previous notebook's key still shown");

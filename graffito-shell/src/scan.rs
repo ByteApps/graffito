@@ -64,7 +64,7 @@ pub use routing::*;
 #[cfg(feature = "app")]
 mod routing {
     use super::ScanPurpose;
-    use crate::app::util::{extract_descriptor, normalize_addr};
+    use crate::app::util::{extract_descriptor, is_ur, normalize_addr};
     use crate::app::State;
     use crate::{ContactsAction, Effect, FundingWalletScreenAction, ImportKeyAction, Secret, UiAction};
 
@@ -110,10 +110,6 @@ mod routing {
         psbt: app_core::ur::PsbtUrDecoder,
     }
 
-    fn is_ur(t: &str) -> bool {
-        t.len() >= 3 && t[..3].eq_ignore_ascii_case("ur:")
-    }
-
     impl ScanRouter {
         pub fn new(purpose: ScanPurpose) -> Self {
             Self { purpose, account: Default::default(), parts: Vec::new(), psbt: Default::default() }
@@ -152,7 +148,7 @@ mod routing {
                             Ok(Fed::Continue(self.account.progress()))
                         }
                     } else {
-                        Ok(Fed::Done(Outcome::FundingDescriptor(extract_descriptor(t))))
+                        Ok(Fed::Done(Outcome::FundingDescriptor(extract_descriptor(t).to_string())))
                     }
                 }
                 ScanPurpose::SignedPsbt => {

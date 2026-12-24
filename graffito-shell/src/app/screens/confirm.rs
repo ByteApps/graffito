@@ -574,7 +574,7 @@ pub fn stored_record_prevouts(&self, ref_id: &str, is_note: bool) -> HashMap<Str
     // This account's notebooks need no key. Only an old record that spent
     // from ANOTHER account does, parsed when the first such input is met.
     let material = std::cell::LazyCell::new(|| {
-        st.keys.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok())
+        st.seed_for("input-owner").and_then(|m| parse_key_material(&m, st.network).ok())
     });
     let address_of = |acct: u32, idx: u32| {
         if acct == st.account {

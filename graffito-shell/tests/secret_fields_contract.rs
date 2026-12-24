@@ -151,7 +151,7 @@ fn key_functions_are_visible_inside_app_only() {
         ("util.rs", include_str!("../src/app/util.rs"), &["is_hierarchical"]),
         ("screens/confirm.rs", include_str!("../src/app/screens/confirm.rs"), &["reopen_own_note"]),
         ("screens/import_key.rs", include_str!("../src/app/screens/import_key.rs"), &["import_label", "phrase_progress"]),
-        ("key_state.rs", include_str!("../src/app/key_state.rs"), &["clear_pending_mnemonic", "getrandom_fill", "clear_pq_passphrase_generated"]),
+        ("key_state.rs", include_str!("../src/app/key_state.rs"), &["clear_pending_mnemonic", "getrandom_fill", "clear_pq_passphrase_generated", "activate_from", "seed_for", "seed_or_say_unlock"]),
         ("screens/private_keys.rs", include_str!("../src/app/screens/private_keys.rs"), &["clear_reveal"]),
         ("screens/dice.rs", include_str!("../src/app/screens/dice.rs"), &["update_dice_ui"]),
         ("screens/note.rs", include_str!("../src/app/screens/note.rs"), &["clear_note_secrets"]),
@@ -184,7 +184,7 @@ fn key_state_type<'a>(src: &'a str, field: &str) -> &'a str {
 fn key_state_string_secrets_are_zeroizing() {
     let src = include_str!("../src/app/key_state.rs");
     for (field, want) in [
-        ("material", "Option<Zeroizing<String>>"),
+        ("material", "SeedCell"),
         ("pending_mnemonic", "Option<Zeroizing<String>>"),
         ("pending_import", "Option<Zeroizing<String>>"),
         ("dice_rolls", "Zeroizing<String>"),
@@ -192,6 +192,8 @@ fn key_state_string_secrets_are_zeroizing() {
     ] {
         assert_eq!(key_state_type(src, field), want, "KeyState.{field} must stay wipe-on-drop");
     }
+    let cell = include_str!("../src/app/seed_cell.rs");
+    assert!(cell.contains("struct Held {\n    text: Zeroizing<String>,\n"), "SeedCell's text must stay wipe-on-drop");
     // negative control: the scanner reads a plain String as a plain String
     let bad = "x\npub struct KeyState {\n    pub(in crate::app) pq_passphrase_generated: Option<String>,\n}\n";
     assert_eq!(key_state_type(bad, "pq_passphrase_generated"), "Option<String>");
@@ -259,13 +261,14 @@ fn plain_copies(src: &str) -> Vec<String> {
             out.push(line.trim().to_string());
             continue;
         }
-        let reads = STRING_SECRETS.iter().any(|f| {
+        let reads = code.contains(".seed_for(") || code.contains(".seed_or_say_unlock(") || STRING_SECRETS.iter().any(|f| {
             let pat = format!("keys.{f}");
             code.match_indices(&pat).any(|(i, _)| {
                 let rest = &code[i + pat.len()..];
                 let ident_end = !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_');
                 let t = rest.trim_start();
-                let assign = t.starts_with('=') && !t.starts_with("==");
+                // `SeedCell::set` takes a wiping string, so it is a write too.
+                let assign = (t.starts_with('=') && !t.starts_with("==")) || t.starts_with(".set(");
                 ident_end && !assign
             })
         });
@@ -308,6 +311,7 @@ fn the_copy_scanner_flags_copies_and_spares_writes() {
     assert_eq!(plain_copies("let m = st.keys.material.as_ref().map(|z| String::from(z.as_str()));").len(), 1);
     assert_eq!(plain_copies("    .map(|z| String::from(z.as_str()))").len(), 1);
     assert_eq!(plain_copies("let p = self.keys.pending_mnemonic.as_deref().unwrap().to_string();").len(), 1);
+    assert_eq!(plain_copies("let m = st.seed_for(\"x\").unwrap().to_string();").len(), 1);
     assert!(plain_copies("st.keys.material = Some(Zeroizing::new(m.trim().to_string()));").is_empty());
     assert!(plain_copies("let m = st.keys.material.clone();").is_empty());
     assert!(plain_copies("let ok = st.keys.material_cache.to_string();").is_empty());
@@ -400,7 +404,7 @@ fn staged_phrases_never_come_from_display() {
         ("entropy_source.rs", include_str!("../src/app/screens/entropy_source.rs"), &[]),
         ("onboarding.rs", include_str!("../src/app/screens/onboarding.rs"), &[salt, import]),
         ("keyexport.rs", include_str!("../../app-core/src/keyexport.rs"), &["node", "acct", "xpub", "e", "material_str.trim()"]),
-        ("scan.rs", include_str!("../src/scan.rs"), &["t"]),
+        ("scan.rs", include_str!("../src/scan.rs"), &["t", "extract_descriptor(t)"]),
     ] {
         assert!(!to_string_by_path(without_tests(src)), "{name}: to_string named by path: its argument is not checked");
         let bad = unknown_receivers(without_tests(src), known);

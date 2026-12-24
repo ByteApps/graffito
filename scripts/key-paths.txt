@@ -70,6 +70,7 @@ graffito-shell/src/app/screens/modals.rs
 graffito-shell/src/app/screens/quiz.rs
 graffito-shell/src/app/screens/account_picker.rs
 graffito-shell/src/app/screens/settings.rs
+graffito-shell/src/app/screens/funding_wallet.rs
 # Shell code that persists the key (store_secret_protected, the iCloud switch) and signs with the
 # tweaked seckey (coins, compose, sweep).
 graffito-shell/src/app/screens/ui.rs
@@ -82,6 +83,9 @@ graffito-shell/src/app/screens/sweep.rs
 # store.rs: unlock_note. boot.rs: the launch path must make no keychain call. scan.rs: import_key on
 # a scanned payload.
 graffito-shell/src/app/key_state.rs
+# The cell that holds the decrypted seed and its origin, and its tests.
+graffito-shell/src/app/seed_cell.rs
+graffito-shell/src/app/seed_cell_tests.rs
 graffito-shell/src/app/mod.rs
 graffito-shell/src/app/boot.rs
 graffito-shell/src/scan.rs

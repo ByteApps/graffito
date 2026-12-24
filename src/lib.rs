@@ -452,12 +452,17 @@ pub fn run() {
     // only in the posted continuation.
     {
         let weak = window.as_weak();
+        let st = st.clone();
         window.global::<Onboarding>().on_restore_saved_key(move || {
             println!("cb: restore-saved-key");
+            st.borrow_mut().note_unlock_asked();
             let weak = weak.clone();
             std::thread::spawn(move || {
                 let r = keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity");
                 post_via(&weak, move |st| {
+                    if st.unlock_is_late() {
+                        return;
+                    }
                     if let Some(m) = apply_restore_result(&mut st.view, r) {
                         st.activate_restored(m, true); // onboarding exit
                     }
@@ -809,22 +814,22 @@ pub fn run() {
                 // single non-UR descriptor/xpub QR completes on the first frame.
                 let mut dec = app_core::ur::UrDecoder::new();
                 let mut parts: Vec<String> = Vec::new();
-                let mut single: Option<String> = None;
+                let mut single: Option<zeroize::Zeroizing<String>> = None;
                 let done = camera::capture_frames(45, &cancel, preview, |payload| {
                     let s = String::from_utf8_lossy(payload);
                     let t = s.trim();
-                    if t.to_lowercase().starts_with("ur:") {
+                    if is_ur(t) {
                         let complete = dec.receive(t).unwrap_or(false);
                         parts.push(t.to_string());
                         let p = dec.progress();
                         post_via(&pweak, move |s| s.view.modals.scan_progress = p);
                         complete
                     } else {
-                        single = Some(t.to_string());
+                        single = Some(t.to_string().into());
                         true
                     }
                 });
-                let result: Option<Result<String, String>> = match done {
+                let result: Option<Result<zeroize::Zeroizing<String>, String>> = match done {
                     Ok(true) => match single {
                         Some(d) => Some(Ok(d)),           // non-UR descriptor
                         None if !parts.is_empty() => Some(Err(parts.join(" "))), // UR frames
@@ -842,7 +847,7 @@ pub fn run() {
                         }
                         Some(Ok(desc)) => {
                             println!("cb: funding-scan ok");
-                            let t: SharedString = extract_descriptor(&desc).into();
+                            let t = extract_descriptor(&desc);
                             s.view.funding_wallet_screen.funding_descriptor = t.to_string();
                             s.effects.push(graffito_shell::Effect::Invoke(graffito_shell::FundingWalletScreenAction::FundingChanged(t.to_string()).into()));
                         }

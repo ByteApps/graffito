@@ -47,10 +47,11 @@ impl FundingWallet {
     /// Validate an imported descriptor/xpub and build a saved wallet. A blank
     /// `label` gets a default (`taproot · bc1p…`).
     pub fn create(input: &str, label: &str, network: notes_core::Network) -> Result<Self, Error> {
-        let descriptor = input.trim().to_string();
-        let src = FundingSource::parse(&descriptor, network)?;
+        // Pasted text may be a private key: only a parsed one is copied.
+        let text = input.trim();
+        let src = FundingSource::parse(text, network)?;
         let mut id = String::new();
-        for b in &Sha256::digest(descriptor.as_bytes())[..8] {
+        for b in &Sha256::digest(text.as_bytes())[..8] {
             id.push_str(&format!("{b:02x}"));
         }
         let label = if label.trim().is_empty() {
@@ -63,7 +64,7 @@ impl FundingWallet {
         Ok(FundingWallet {
             id,
             label,
-            descriptor,
+            descriptor: text.to_string(),
             kind: src.kind.label().into(),
             balance: 0,
             coins: 0,
@@ -249,6 +250,18 @@ mod tests {
 
     // Official BIP-86 test vectors (mainnet, account m/86'/0'/0').
     const BIP86_ACCT_XPUB: &str = "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ";
+
+    /// The stored text is the trimmed input and the id its hash, as before the
+    /// text was borrowed; a private key is refused without being quoted.
+    #[test]
+    fn create_keeps_the_trimmed_text_and_its_id() {
+        let fw = FundingWallet::create(&format!("  {BIP86_ACCT_XPUB}\n"), " Mine ", Network::Mainnet).unwrap();
+        assert_eq!((fw.descriptor.as_str(), fw.label.as_str()), (BIP86_ACCT_XPUB, "Mine"));
+        let hash = Sha256::digest(BIP86_ACCT_XPUB.as_bytes());
+        assert_eq!(fw.id, hash[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let e = FundingWallet::create("tr(not-a-key/<0;1>/*)", "", Network::Mainnet).unwrap_err().to_string();
+        assert!(!e.contains("not-a-key"), "{e}");
+    }
 
     #[test]
     fn taproot_multipath_derives_bip86_vectors() {

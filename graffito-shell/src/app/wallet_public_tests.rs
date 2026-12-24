@@ -23,7 +23,7 @@ fn consolidate_then_forget_the_key(st: &mut State, dest: u32) -> String {
     let pending = st.pending_broadcast.take().unwrap_or_else(|| panic!("{}", st.view.ui.status));
     let PendingPayload::WConsol { snap } = pending.payload else { panic!("kind {}", pending.kind) };
     let (txid, _) = decode_txid_vsize(&pending.raw_hex).unwrap();
-    st.keys.material = None;
+    st.keys.material.clear();
     st.apply_wconsol_broadcast_result(WConsolBroadcastResult { snap, result: Ok(txid.clone()) });
     txid
 }
@@ -105,7 +105,7 @@ fn review_names_our_own_outputs_without_the_key() {
 fn public_answers_equal_the_key_and_outlive_it() {
     let mut st = wallet(ABANDON, &[50_000], &[30_000], &[9_000]);
     let (net, key) = (st.network, parse_key_material(ABANDON, st.network).unwrap());
-    st.keys.material = None;
+    st.keys.material.clear();
 
     let ours: Vec<_> =
         [0u32, 1].iter().map(|i| p2tr_script_pubkey(&realize(&key, net, 0, *i).unwrap().output_x())).collect();
@@ -144,7 +144,7 @@ fn public_answers_equal_the_key_and_outlive_it() {
 fn a_change_coin_keeps_its_script_without_the_key() {
     let mut st = wallet(ABANDON, &[50_000], &[], &[9_000, 8_000]);
     let key = parse_key_material(ABANDON, st.network).unwrap();
-    st.keys.material = None;
+    st.keys.material.clear();
     let coin = st.change_coins[1].clone();
     st.mixed_sync_source("change", &[(coin.txid, coin.vout)]);
     let args = st.mixed_compose_args().unwrap();
@@ -353,9 +353,9 @@ fn a_late_worker_result_never_reaches_the_next_wallet() {
 #[test]
 fn only_listed_places_read_the_session_key() {
     const LISTED: &[(&str, usize)] = &[
-        ("key_state.rs", 3),              // has_material, the test borrow, activate
+        ("key_state.rs", 11),             // the cell's own functions, activate, the test copy
         ("pending.rs", 1),                // scan results of other notebooks: private notes
-        ("screens/account_picker.rs", 4), // other accounts (hardened), create, switch
+        ("screens/account_picker.rs", 4), // other accounts (hardened, two), create, switch
         ("screens/coins.rs", 2),          // signing
         ("screens/compose.rs", 3),        // signing
         ("screens/confirm.rs", 1),        // an old record's input from another account
@@ -383,7 +383,7 @@ fn only_listed_places_read_the_session_key() {
                 .filter(|l| !l.trim_start().starts_with("//"))
                 .flat_map(|l| l.split_whitespace())
                 .collect();
-            let n = code.matches("keys.material").count();
+            let n: usize = ["keys.material", ".seed_for(", ".seed_or_say_unlock("].iter().map(|t| code.matches(t).count()).sum();
             if n > 0 {
                 found.push((format!("{dir}{name}"), n));
             }
