@@ -1518,6 +1518,7 @@ pub fn on_set_network(&mut self, net: String) {
         if material.is_none() && self.ident.is_some() {
             return;
         }
+        let before = (self.network, self.nb_index);
         self.network = n;
         println!("cb: set-network {}", self.network.as_str());
         // A message about the old network; the scans below show nothing here.
@@ -1554,7 +1555,12 @@ pub fn on_set_network(&mut self, net: String) {
                     self.refresh_async();
                     self.spending_refresh_async(); // CHANGE 5
                 }
-                Err(e) => self.view.ui.status = format!("network switch: {e}").into(),
+                Err(e) => {
+                    // The open wallet stays, and so does its network.
+                    (self.network, self.nb_index) = before;
+                    self.save_config();
+                    self.view.ui.status = format!("network switch: {e}").into();
+                }
             }
         }
         self.view.settings.settings_network = self.network.as_str().into();
@@ -2117,6 +2123,18 @@ pub fn on_open_pq_keys(&mut self) {
         self.view.modals.pq_imported_private_qr = Default::default();
         self.pq_pending_replace = None;
         self.update_pq_keys_screen();
+        // Where Back goes: Compose, when opened from there (`back_step`).
+        // Settings keeps its own origin, so only a stale marker is dropped.
+        match self.view.ui.screen {
+            Route::Compose => {
+                self.view.compose.card_open = false;
+                self.view.compose.sheet_kind = "".into();
+                self.view.ui.return_screen = Route::QuantumKeys;
+            }
+            Route::QuantumKeys => {}
+            _ if self.view.ui.return_screen == Route::QuantumKeys => self.view.ui.return_screen = Route::Home,
+            _ => {}
+        }
         self.view.ui.screen = Route::QuantumKeys;
         // Log-contract landing signal (graffito-app-selfpq.sh) — emitted
         // LAST, after ensure_pq_imported_loaded (which blocks on a

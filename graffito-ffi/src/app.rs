@@ -329,6 +329,8 @@ pub(crate) struct RealOpts {
     pub offline: bool,
     /// Panic during boot, to exercise the failed state.
     pub fail_boot: bool,
+    /// The first boot auto-unlock ends as a prompt the user cancelled.
+    pub cancel_boot_unlock: bool,
     /// Toast countdown tick (None = the app's 250 ms).
     pub toast_tick: Option<Duration>,
 }
@@ -498,6 +500,7 @@ impl GraffitoApp {
             toast_tick: test.toast_tick,
             fail_restore_read: false,
             fail_boot_key_check: false,
+            cancel_boot_unlock: test.cancel_boot_unlock,
         };
         let driver = Driver::start(Arc::new(FfiHost(host.clone(), busy.clone())), opts, on_change, on_failed)
             .map_err(|e| match e {
@@ -579,9 +582,11 @@ impl GraffitoApp {
         }
     }
 
-    /// The app is on the screen again. Nothing is asked here: the next tap that
-    /// needs the key asks once and goes on. Call it on every return; until
-    /// then no tap can unlock. A no-op in fixture mode and after `shutdown`.
+    /// The app is on the screen again. The next tap that needs the key asks once
+    /// and goes on; nothing is asked here, but for an automatic unlock at launch
+    /// that was dropped because the app was away: it runs once more. Call it on
+    /// every return; until then no tap can unlock. Returns at once. A no-op in
+    /// fixture mode and after `shutdown`.
     pub fn entered_foreground(&self) {
         if let Some(real) = &self.real {
             real.entered_foreground();

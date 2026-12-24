@@ -79,26 +79,82 @@ fn an_import_confirmed_while_leaving_is_saved_and_the_seed_stays_out() {
     // The same wallet at the next launch: the key that the boot unlock, and
     // then the restore door, read while away is not taken into the shell.
     f.app.shutdown();
-    let config = AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false };
-    let app = start_app(config, f.host.clone(), RealOpts { offline: true, ..Default::default() }).expect("relaunch");
+    let app = relaunch(&f, false);
     app.entered_background();
-    let until = |what: &str, ok: &dyn Fn() -> bool| {
-        let end = Instant::now() + Duration::from_secs(30);
-        while !ok() {
-            assert!(Instant::now() < end, "{what}");
-            thread::sleep(Duration::from_millis(5));
-        }
-    };
     let restore = || app.dispatch(Action::Onboarding(OnboardingAction::RestoreSavedKey));
-    until("the boot unlock ends as cancelled", &|| app.ui().status.starts_with("unlock cancelled") && app.onboarding().saved_key_present);
+    until("the boot unlock is put off", &|| at_the_door(&app));
+    assert_eq!(app.ui().status, "");
     let answers = app.onboarding().welcome_answers;
     restore();
     until("so does the restore", &|| app.onboarding().welcome_answers > answers);
     assert_eq!((app.route(), held(&app)), (Route::Onboarding, false), "no wallet was opened from it");
     app.entered_foreground();
+    not_asked_again(&app); // the restore was a choice made meanwhile
     restore();
     until("the wallet", &|| app.route() == Route::Notebooks);
     assert!(held(&app));
+    mem_delete_key();
+}
+
+fn until(what: &str, ok: &dyn Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !ok() {
+        assert!(Instant::now() < end, "{what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The same data and key store at the next launch, which unlocks on its own.
+fn relaunch(f: &Fixture, cancel_boot_unlock: bool) -> Arc<GraffitoApp> {
+    f.app.shutdown();
+    let config = AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false };
+    start_app(config, f.host.clone(), RealOpts { offline: true, cancel_boot_unlock, ..Default::default() }).expect("relaunch")
+}
+
+/// Welcome, the boot check over, with the saved wallet offered.
+fn at_the_door(a: &GraffitoApp) -> bool {
+    on_welcome(a) && a.onboarding().saved_key_present
+}
+
+/// The return has been handled, and no boot unlock runs for it.
+fn not_asked_again(a: &GraffitoApp) {
+    let rolls = a.ui().dice_count;
+    a.dispatch(Action::Ui(UiAction::DiceRoll(1))); // a marker: queued after the return
+    until("marker", &|| a.ui().dice_count == rolls + 1);
+    assert!(at_the_door(a) && !held(a));
+}
+
+/// The boot unlock is answered while the app is away for longer than it waits:
+/// each return asks once more, by itself, until one is not dropped.
+#[test]
+fn a_boot_unlock_dropped_for_being_away_runs_again_at_each_return() {
+    let f = opened();
+    let app = relaunch(&f, false);
+    for _ in 0..2 {
+        app.entered_background();
+        until("put off", &|| at_the_door(&app));
+        assert_eq!((app.ui().status.as_str(), held(&app)), ("", false));
+        not_asked_again(&app); // not while away
+        app.entered_foreground();
+        until("asked again", &|| app.onboarding().welcome_busy);
+    }
+    until("the wallet", &|| app.route() == Route::Notebooks);
+    assert!(held(&app) && !app.ui().status.contains("cancelled"));
+    mem_delete_key();
+}
+
+/// The key is there and could be read: a repeat would open the wallet.
+#[test]
+fn a_boot_unlock_the_user_cancelled_is_not_repeated() {
+    let f = opened();
+    let app = relaunch(&f, true);
+    app.entered_background();
+    until("cancelled", &|| app.ui().status.starts_with("unlock cancelled") && at_the_door(&app));
+    for _ in 0..2 {
+        app.entered_foreground();
+        not_asked_again(&app);
+        app.entered_background();
+    }
     mem_delete_key();
 }
 

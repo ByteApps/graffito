@@ -374,6 +374,18 @@ impl State {
         self.activate_from(seed, SeedSource::Copied(seed.origin()))
     }
 
+    /// [`State::activate_from`] for another account or notebook. If it is
+    /// refused both stay as they were, like the wallet that is open.
+    pub(in crate::app) fn activate_at(&mut self, account: u32, index: u32, text: &str, source: SeedSource) -> Result<(), String> {
+        let before = (self.account, self.nb_index);
+        (self.account, self.nb_index) = (account, index);
+        let r = self.activate_from(text, source);
+        if r.is_err() {
+            (self.account, self.nb_index) = before;
+        }
+        r
+    }
+
     /// [`State::activate`], with where the text comes from: the one place that
     /// fills the cell, so the one place that decides its origin.
     pub(in crate::app) fn activate_from(&mut self, material_str: &str, source: SeedSource) -> Result<(), String> {
@@ -628,12 +640,13 @@ impl State {
             funding_coins, ur_frames, nb_addrs, xacct_addrs, core_rpc_watch, spending_coins,
             change_coins, mixed_selected, payfrom_expanded_source, payfrom_active_source,
             payfrom_wallet_coins, change_choice, picking_extra, pq_passphrase_verified,
-            coins_overridden, consolidate_coins, compose_oversize, discovery_pending,
+            coins_overridden, consolidate_coins, compose_oversize, discovery_pending, boot_unlock_owed,
             spending_capable, spending_scanned, nb_expanded, sp_expanded, payfrom_aligning,
             compose_busy, payfrom_manual, wallet_tx_busy, account, nb_index, compose_fold_shown,
             funding_change_index, scan_partial_new, wallet_gen, keys,
         } = self;
         *wallet_gen += 1;
+        *boot_unlock_owed = None;
         #[rustfmt::skip]
         let KeyState {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,

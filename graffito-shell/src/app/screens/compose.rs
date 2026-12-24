@@ -932,16 +932,6 @@ pub fn pq_compose_eligible(&self) -> bool {
         && st.payfrom_active_source == "notebook"
 }
 
-/// Asked about the saved quantum key, without an answer so far, or without one
-/// that can be trusted.
-fn quantum_key_unchecked(&self) -> bool {
-    match self.keys.pq_look.saved {
-        PqSaved::Unknown => true,
-        PqSaved::NotAsked => self.quantum_ask().is_some(),
-        PqSaved::Yes | PqSaved::No | PqSaved::Lost => false,
-    }
-}
-
 /// Every directed recipient address for the current compose (primary `to`
 /// plus `to_addresses_extra`, in that order) — empty for a self-note.
 /// Shared by the pq gating below and by [`on_compose_send`]'s Sign-time ek
@@ -1025,6 +1015,7 @@ pub fn refresh_compose_pq(
         st.view.compose.pq_security_label = "".into();
         st.view.compose.pq_mlkem_available = false;
         st.view.compose.pq_mlkem_caption = "".into();
+        st.view.compose.pq_key_state = QuantumKeyState::None;
         return (0, None, Vec::new());
     }
 
@@ -1032,6 +1023,9 @@ pub fn refresh_compose_pq(
     let directed = st.to_address.is_some();
     let recipient_addrs = st.compose_pq_recipient_addrs();
     let is_multi = recipient_addrs.len() >= 2;
+
+    let key_state = if directed { QuantumKeyState::None } else { st.quantum_key_state() };
+    st.view.compose.pq_key_state = key_state;
 
     // ---- ML-KEM availability ----
     let (mlkem_available, mlkem_level, mlkem_caption, multi_algs) = if directed && is_multi {
@@ -1087,28 +1081,29 @@ pub fn refresh_compose_pq(
         // "Self-note pq layers" doc calls this out explicitly). No
         // recipient-keyed cache applies here.
         st.pq_recipient_cache = None;
-        let (available, level, caption) = match st.keys.pq_imported.as_ref() {
-            Some(kp) => (
-                true,
-                Some(app_core::pqkeys::from_pq_alg(kp.alg())),
-                // "your quantum key", not "this imported key": the slot has
-                // held generated keys too since plans/PLAN-graffito-quantum-key.md.
-                "readable only where your quantum key is present — losing the key loses \
-                 this note forever, even with your seed."
-                    .to_string(),
-            ),
-            // Not in memory: the level is not known yet, so the cost below is
-            // without the layer until Sign has read the key. The switch works,
-            // so that the layer can be turned off.
-            None if st.keys.pq_look.saved == PqSaved::Yes => (true, None, crate::copy::QUANTUM_KEY_SAVED.to_string()),
-            None if st.keys.pq_look.saved == PqSaved::Lost => (true, None, crate::copy::QUANTUM_KEY_LOST.to_string()),
-            None if st.quantum_key_unchecked() => (true, None, crate::copy::QUANTUM_KEY_NOT_CHECKED.to_string()),
-            None => (
-                false,
-                None,
-                "add a quantum key first (Settings → Quantum keys) to add this layer".to_string(),
-            ),
+        // Not in memory: the level is not known yet, so the cost below is
+        // without the layer until Sign has read the key. The switch works, so
+        // that the layer can be turned off.
+        let level = st.keys.pq_imported.as_ref().map(|kp| app_core::pqkeys::from_pq_alg(kp.alg()));
+        let caption = match key_state {
+            // Off: losing the key does not lose this note, and Sign does not
+            // read it. Lost keeps its own text, which names the way out.
+            QuantumKeyState::Ready | QuantumKeyState::Saved | QuantumKeyState::Unread if st.pq_mlkem_user_off => {
+                crate::copy::QUANTUM_KEY_NOT_USED
+            }
+            QuantumKeyState::Ready => crate::copy::QUANTUM_KEY_READY,
+            QuantumKeyState::Saved => crate::copy::QUANTUM_KEY_SAVED,
+            QuantumKeyState::Lost => crate::copy::QUANTUM_KEY_LOST,
+            // The next Sign goes on without the layer, not only "tries again".
+            QuantumKeyState::Unread if st.keys.pq_look.gone => crate::copy::QUANTUM_KEY_GONE,
+            QuantumKeyState::Unread => crate::copy::QUANTUM_KEY_UNREAD_RETRY,
+            QuantumKeyState::Checking if st.pq_mlkem_user_off && st.quantum_ask().is_none() => {
+                crate::copy::QUANTUM_KEY_CHECKED_WHEN_ON
+            }
+            QuantumKeyState::Checking => crate::copy::QUANTUM_KEY_CHECKING,
+            QuantumKeyState::None => "add a quantum key first (Settings → Quantum keys) to add this layer",
         };
+        let (available, caption) = (key_state != QuantumKeyState::None, caption.to_string());
         (available, level, caption, Vec::new())
     };
     st.view.compose.pq_mlkem_available = mlkem_available;
@@ -2162,11 +2157,14 @@ pub fn pq_pill_state(&self) -> (String, bool, bool) {
         return (format!("Quantum protection {level}"), false, true);
     }
     // Self-note: eligible only when a "My quantum key" is present.
-    if st.keys.pq_imported.is_none() && enabled && st.keys.pq_look.saved == PqSaved::Lost {
-        return (crate::copy::QUANTUM_KEY_LOST_CARD.to_string(), true, true);
-    }
-    if st.keys.pq_imported.is_none() && enabled && st.quantum_key_unchecked() {
-        return (crate::copy::QUANTUM_KEY_NOT_CHECKED.to_string(), true, true);
+    let problem = match st.view.compose.pq_key_state {
+        QuantumKeyState::Lost => crate::copy::QUANTUM_KEY_LOST_CARD,
+        QuantumKeyState::Unread => crate::copy::QUANTUM_KEY_UNREAD_CARD,
+        QuantumKeyState::Checking => crate::copy::QUANTUM_KEY_CHECKING,
+        _ => "",
+    };
+    if enabled && !problem.is_empty() {
+        return (problem.to_string(), true, true);
     }
     if !available {
         return ("No quantum key".to_string(), true, true);

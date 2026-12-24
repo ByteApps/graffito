@@ -255,7 +255,7 @@ impl Fixture {
         let app = start_app(
             AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false },
             host.clone(),
-            RealOpts { offline: true, fail_boot: false, toast_tick },
+            RealOpts { offline: true, toast_tick, ..Default::default() },
         )
         .expect("start_real");
         let _ = rec.app.set(Arc::downgrade(&app));

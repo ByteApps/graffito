@@ -104,15 +104,24 @@ impl WeakCell {
 }
 
 /// What the key store answered, for the shell thread to [`HeldAnswer::take`].
-/// Its text is wiped if the app goes to the background before that.
-pub(in crate::app) struct HeldAnswer(Result<Option<Arc<Slot>>, String>);
+/// Its text is wiped if the app goes to the background before that. `None`: it
+/// was dropped only because the app was away.
+pub(in crate::app) struct HeldAnswer(Option<Result<Option<Arc<Slot>>, String>>);
 
 impl HeldAnswer {
     /// `"cancelled"` when the text was wiped meanwhile.
     pub(in crate::app) fn take(self) -> Result<Option<Zeroizing<String>>, String> {
-        let Some(slot) = self.0? else { return Ok(None) };
-        let text = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        text.map(Some).ok_or_else(|| "cancelled".to_string())
+        self.take_unless_away().unwrap_or_else(|| Err("cancelled".to_string()))
+    }
+
+    /// `None` when there was a text and it went only because the app was away;
+    /// a real cancel is an `Err`.
+    pub(in crate::app) fn take_unless_away(self) -> Option<Result<Option<Zeroizing<String>>, String>> {
+        match self.0? {
+            Ok(Some(slot)) => slot.lock().unwrap_or_else(|e| e.into_inner()).take().map(|text| Ok(Some(text))),
+            Ok(None) => Some(Ok(None)),
+            Err(e) => Some(Err(e)),
+        }
     }
 }
 
@@ -266,24 +275,23 @@ impl SeedCell {
 
     /// Called on a worker with what the key store said. A text that arrives
     /// while the app is away waits here up to `wait` for the return (a phone may
-    /// stop the app for its own PIN screen); then it is wiped, and the answer
-    /// is `"cancelled"`.
+    /// stop the app for its own PIN screen); then it is wiped.
     pub(in crate::app) fn hold(&self, r: Result<Option<Zeroizing<String>>, String>, wait: Duration) -> HeldAnswer {
         let text = match r {
             Ok(Some(text)) => text,
-            Ok(None) => return HeldAnswer(Ok(None)),
-            Err(e) => return HeldAnswer(Err(e)),
+            Ok(None) => return HeldAnswer(Some(Ok(None))),
+            Err(e) => return HeldAnswer(Some(Err(e))),
         };
         let waited = self.0 .1.wait_timeout_while(self.inner(), wait, |c| c.away);
         let (mut c, _) = waited.unwrap_or_else(|e| e.into_inner());
         if c.away {
             println!("cb: key answer dropped (away)");
-            return HeldAnswer(Err("cancelled".to_string()));
+            return HeldAnswer(None);
         }
         let slot = Arc::new(Mutex::new(Some(text)));
         c.answers.retain(|w| w.strong_count() > 0);
         c.answers.push(Arc::downgrade(&slot));
-        HeldAnswer(Ok(Some(slot)))
+        HeldAnswer(Some(Ok(Some(slot))))
     }
 
     /// Panics with the lock held.

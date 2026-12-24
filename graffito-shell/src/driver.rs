@@ -123,6 +123,10 @@ pub struct DriverOptions {
     /// fail-closed answer a panicked check still gives.
     #[doc(hidden)]
     pub fail_boot_key_check: bool,
+    /// Test seam: the first boot auto-unlock ends as a prompt the user
+    /// cancelled.
+    #[doc(hidden)]
+    pub cancel_boot_unlock: bool,
 }
 
 /// "A host call that can block on a person (file dialog, clipboard, URL,
@@ -451,10 +455,13 @@ impl Driver {
         }
     }
 
-    /// The app is on the screen again. Nothing is asked until a tap needs it.
+    /// The app is on the screen again. Nothing is asked until a tap needs it,
+    /// but for a boot auto-unlock whose answer was dropped only because the app
+    /// was away: that one runs once more, unless something was chosen on Welcome
+    /// meanwhile. Any thread; it never waits, the shell thread does the rest.
     pub fn entered_foreground(&self) {
         if self.is_alive() {
-            self.away.entered_foreground();
+            self.away.entered_foreground(&self.scan.poster, &self.alive);
         }
     }
 
@@ -521,6 +528,7 @@ fn actor(
         gen_pass: Arc::new(AtomicU64::new(0)),
         fail_restore_read: opts.fail_restore_read,
         fail_boot_key_check: opts.fail_boot_key_check,
+        cancel_boot_unlock: opts.cancel_boot_unlock,
         home,
     };
     startup(&mut st, &ctx);
@@ -630,6 +638,8 @@ pub(crate) struct Ctx {
     pub(crate) fail_restore_read: bool,
     /// [`DriverOptions::fail_boot_key_check`].
     pub(crate) fail_boot_key_check: bool,
+    /// [`DriverOptions::cancel_boot_unlock`].
+    pub(crate) cancel_boot_unlock: bool,
     /// For the key reads of `boot_keys`; the `State` has the same one.
     pub(crate) home: SeedHome,
 }
@@ -653,6 +663,7 @@ impl Ctx {
             gen_pass: Arc::new(AtomicU64::new(0)),
             fail_restore_read: false,
             fail_boot_key_check: false,
+            cancel_boot_unlock: false,
             home: SeedHome::default(),
         }
     }

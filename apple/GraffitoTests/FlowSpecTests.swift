@@ -18,6 +18,8 @@ let stateVariantFixtures: Set<String> = [
     "onboarding-key-lost",
     "private-keys-hidden", "private-keys-recovery", "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
     "onboarding-busy",
+    "compose-self-ready", "compose-self-off", "compose-self-checking", "compose-self-unread", "compose-self-lost",
+    "quantum-keys-lost",
 ]
 
 /// The fixtures that are one per route (the 28 screens).

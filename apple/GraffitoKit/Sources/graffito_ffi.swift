@@ -1134,9 +1134,11 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     func enteredBackground() 
     
     /**
-     * The app is on the screen again. Nothing is asked here: the next tap that
-     * needs the key asks once and goes on. Call it on every return; until
-     * then no tap can unlock. A no-op in fixture mode and after `shutdown`.
+     * The app is on the screen again. The next tap that needs the key asks once
+     * and goes on; nothing is asked here, but for an automatic unlock at launch
+     * that was dropped because the app was away: it runs once more. Call it on
+     * every return; until then no tap can unlock. Returns at once. A no-op in
+     * fixture mode and after `shutdown`.
      */
     func enteredForeground() 
     
@@ -1551,9 +1553,11 @@ open func enteredBackground()  {try! rustCall() {
 }
     
     /**
-     * The app is on the screen again. Nothing is asked here: the next tap that
-     * needs the key asks once and goes on. Call it on every return; until
-     * then no tap can unlock. A no-op in fixture mode and after `shutdown`.
+     * The app is on the screen again. The next tap that needs the key asks once
+     * and goes on; nothing is asked here, but for an automatic unlock at launch
+     * that was dropped because the app was away: it runs once more. Call it on
+     * every return; until then no tap can unlock. Returns at once. A no-op in
+     * fixture mode and after `shutdown`.
      */
 open func enteredForeground()  {try! rustCall() {
         uniffiCallStatus in
@@ -4308,7 +4312,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_entered_background() != 14846) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_entered_foreground() != 38666) {
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_entered_foreground() != 18464) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source() != 49137) {

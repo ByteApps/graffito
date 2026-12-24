@@ -1609,6 +1609,12 @@ public struct ComposeView: Equatable, Hashable {
      * `in`.
      */
     public var giftValid: Bool
+    /**
+     * Native-only: the saved quantum key, for a private note to myself paid
+     * by the notebook. Any other note cannot use that key and has `None`.
+     * For a note to myself `pq_mlkem_available` is false exactly at `None`.
+     */
+    public var pqKeyState: QuantumKeyState
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1808,7 +1814,12 @@ public struct ComposeView: Equatable, Hashable {
          */giftError: String, 
         /**
          * `in`.
-         */giftValid: Bool) {
+         */giftValid: Bool, 
+        /**
+         * Native-only: the saved quantum key, for a private note to myself paid
+         * by the notebook. Any other note cannot use that key and has `None`.
+         * For a note to myself `pq_mlkem_available` is false exactly at `None`.
+         */pqKeyState: QuantumKeyState) {
         self.toChips = toChips
         self.composeText = composeText
         self.composePrivate = composePrivate
@@ -1873,6 +1884,7 @@ public struct ComposeView: Equatable, Hashable {
         self.cardFeeValue = cardFeeValue
         self.giftError = giftError
         self.giftValid = giftValid
+        self.pqKeyState = pqKeyState
     }
 
     
@@ -1954,7 +1966,8 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
                 cardQuantumMuted: FfiConverterBool.read(from: &buf), 
                 cardFeeValue: FfiConverterString.read(from: &buf), 
                 giftError: FfiConverterString.read(from: &buf), 
-                giftValid: FfiConverterBool.read(from: &buf)
+                giftValid: FfiConverterBool.read(from: &buf), 
+                pqKeyState: FfiConverterTypeQuantumKeyState.read(from: &buf)
         )
     }
 
@@ -2023,6 +2036,7 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
         FfiConverterString.write(value.cardFeeValue, into: &buf)
         FfiConverterString.write(value.giftError, into: &buf)
         FfiConverterBool.write(value.giftValid, into: &buf)
+        FfiConverterTypeQuantumKeyState.write(value.pqKeyState, into: &buf)
     }
 }
 
@@ -5135,6 +5149,12 @@ public struct QuantumKeysView: Equatable, Hashable {
      * `in`.
      */
     public var pqImportedPublicQr: QrMatrix
+    /**
+     * Native-only: the saved quantum key as the read that opened the screen
+     * left it. `None` after a removal too, `Saved` once it left memory in the
+     * background (Export reads it again).
+     */
+    public var pqKeyState: QuantumKeyState
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5165,7 +5185,12 @@ public struct QuantumKeysView: Equatable, Hashable {
          */pqGenExtra: Secret, 
         /**
          * `in`.
-         */pqImportedPublicQr: QrMatrix) {
+         */pqImportedPublicQr: QrMatrix, 
+        /**
+         * Native-only: the saved quantum key as the read that opened the screen
+         * left it. `None` after a removal too, `Saved` once it left memory in the
+         * background (Export reads it again).
+         */pqKeyState: QuantumKeyState) {
         self.pqKeyLevel = pqKeyLevel
         self.pqKeyFingerprint = pqKeyFingerprint
         self.pqDesc512 = pqDesc512
@@ -5175,6 +5200,7 @@ public struct QuantumKeysView: Equatable, Hashable {
         self.pqImportError = pqImportError
         self.pqGenExtra = pqGenExtra
         self.pqImportedPublicQr = pqImportedPublicQr
+        self.pqKeyState = pqKeyState
     }
 
     
@@ -5201,7 +5227,8 @@ public struct FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer {
                 pqImportText: FfiConverterTypeSecret.read(from: &buf), 
                 pqImportError: FfiConverterString.read(from: &buf), 
                 pqGenExtra: FfiConverterTypeSecret.read(from: &buf), 
-                pqImportedPublicQr: FfiConverterTypeQrMatrix.read(from: &buf)
+                pqImportedPublicQr: FfiConverterTypeQrMatrix.read(from: &buf), 
+                pqKeyState: FfiConverterTypeQuantumKeyState.read(from: &buf)
         )
     }
 
@@ -5215,6 +5242,7 @@ public struct FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer {
         FfiConverterString.write(value.pqImportError, into: &buf)
         FfiConverterTypeSecret.write(value.pqGenExtra, into: &buf)
         FfiConverterTypeQrMatrix.write(value.pqImportedPublicQr, into: &buf)
+        FfiConverterTypeQuantumKeyState.write(value.pqKeyState, into: &buf)
     }
 }
 
@@ -11019,6 +11047,124 @@ public func FfiConverterTypeQrZoomTarget_lift(_ buf: RustBuffer) throws -> QrZoo
 #endif
 @Sendable public func FfiConverterTypeQrZoomTarget_lower(_ value: QrZoomTarget) -> RustBuffer {
     return FfiConverterTypeQrZoomTarget.lower(value)
+}
+
+
+
+/**
+ * What is known about the saved quantum key (`ComposeView.pq_key_state`,
+ * `QuantumKeysView.pq_key_state`), the typed twin of the texts there. It says
+ * nothing about the key itself.
+ */
+
+public enum QuantumKeyState: Equatable, Hashable {
+    
+    /**
+     * Known to be absent; the default of a view that has not been painted.
+     */
+    case none
+    /**
+     * Not known yet: a question to the key store is out, or will be asked for
+     * this note.
+     */
+    case checking
+    /**
+     * It is there and not in memory: read at Sign.
+     */
+    case saved
+    /**
+     * In memory.
+     */
+    case ready
+    /**
+     * Asked, without an answer that can be trusted. Asked again at Sign.
+     */
+    case unread
+    /**
+     * It is there and can never be opened again.
+     */
+    case lost
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension QuantumKeyState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQuantumKeyState: FfiConverterRustBuffer {
+    typealias SwiftType = QuantumKeyState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QuantumKeyState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .none
+        
+        case 2: return .checking
+        
+        case 3: return .saved
+        
+        case 4: return .ready
+        
+        case 5: return .unread
+        
+        case 6: return .lost
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: QuantumKeyState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .none:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .checking:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .saved:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .ready:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .unread:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .lost:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuantumKeyState_lift(_ buf: RustBuffer) throws -> QuantumKeyState {
+    return try FfiConverterTypeQuantumKeyState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeQuantumKeyState_lower(_ value: QuantumKeyState) -> RustBuffer {
+    return FfiConverterTypeQuantumKeyState.lower(value)
 }
 
 

@@ -2029,6 +2029,13 @@ data class ComposeView (
      * `in`.
      */
     var `giftValid`: kotlin.Boolean
+    , 
+    /**
+     * Native-only: the saved quantum key, for a private note to myself paid
+     * by the notebook. Any other note cannot use that key and has `None`.
+     * For a note to myself `pq_mlkem_available` is false exactly at `None`.
+     */
+    var `pqKeyState`: QuantumKeyState
     
 ){
     
@@ -2109,6 +2116,7 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterTypeQuantumKeyState.read(buf),
         )
     }
 
@@ -2176,7 +2184,8 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterBoolean.allocationSize(value.`cardQuantumMuted`) +
             FfiConverterString.allocationSize(value.`cardFeeValue`) +
             FfiConverterString.allocationSize(value.`giftError`) +
-            FfiConverterBoolean.allocationSize(value.`giftValid`)
+            FfiConverterBoolean.allocationSize(value.`giftValid`) +
+            FfiConverterTypeQuantumKeyState.allocationSize(value.`pqKeyState`)
     )
 
     override fun write(value: ComposeView, buf: ByteBuffer) {
@@ -2244,6 +2253,7 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.write(value.`cardFeeValue`, buf)
             FfiConverterString.write(value.`giftError`, buf)
             FfiConverterBoolean.write(value.`giftValid`, buf)
+            FfiConverterTypeQuantumKeyState.write(value.`pqKeyState`, buf)
     }
 }
 
@@ -4550,6 +4560,13 @@ data class QuantumKeysView (
      * `in`.
      */
     var `pqImportedPublicQr`: QrMatrix
+    , 
+    /**
+     * Native-only: the saved quantum key as the read that opened the screen
+     * left it. `None` after a removal too, `Saved` once it left memory in the
+     * background (Export reads it again).
+     */
+    var `pqKeyState`: QuantumKeyState
     
 ){
     
@@ -4575,6 +4592,7 @@ public object FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer<QuantumKey
             FfiConverterString.read(buf),
             FfiConverterTypeSecret.read(buf),
             FfiConverterTypeQrMatrix.read(buf),
+            FfiConverterTypeQuantumKeyState.read(buf),
         )
     }
 
@@ -4587,7 +4605,8 @@ public object FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer<QuantumKey
             FfiConverterTypeSecret.allocationSize(value.`pqImportText`) +
             FfiConverterString.allocationSize(value.`pqImportError`) +
             FfiConverterTypeSecret.allocationSize(value.`pqGenExtra`) +
-            FfiConverterTypeQrMatrix.allocationSize(value.`pqImportedPublicQr`)
+            FfiConverterTypeQrMatrix.allocationSize(value.`pqImportedPublicQr`) +
+            FfiConverterTypeQuantumKeyState.allocationSize(value.`pqKeyState`)
     )
 
     override fun write(value: QuantumKeysView, buf: ByteBuffer) {
@@ -4600,6 +4619,7 @@ public object FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer<QuantumKey
             FfiConverterString.write(value.`pqImportError`, buf)
             FfiConverterTypeSecret.write(value.`pqGenExtra`, buf)
             FfiConverterTypeQrMatrix.write(value.`pqImportedPublicQr`, buf)
+            FfiConverterTypeQuantumKeyState.write(value.`pqKeyState`, buf)
     }
 }
 
@@ -10555,6 +10575,68 @@ public object FfiConverterTypeQrZoomTarget : FfiConverterRustBuffer<QrZoomTarget
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What is known about the saved quantum key (`ComposeView.pq_key_state`,
+ * `QuantumKeysView.pq_key_state`), the typed twin of the texts there. It says
+ * nothing about the key itself.
+ */
+
+enum class QuantumKeyState {
+    
+    /**
+     * Known to be absent; the default of a view that has not been painted.
+     */
+    NONE,
+    /**
+     * Not known yet: a question to the key store is out, or will be asked for
+     * this note.
+     */
+    CHECKING,
+    /**
+     * It is there and not in memory: read at Sign.
+     */
+    SAVED,
+    /**
+     * In memory.
+     */
+    READY,
+    /**
+     * Asked, without an answer that can be trusted. Asked again at Sign.
+     */
+    UNREAD,
+    /**
+     * It is there and can never be opened again.
+     */
+    LOST;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQuantumKeyState: FfiConverterRustBuffer<QuantumKeyState> {
+    override fun read(buf: ByteBuffer) = try {
+        QuantumKeyState.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: QuantumKeyState) = 4UL
+
+    override fun write(value: QuantumKeyState, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
