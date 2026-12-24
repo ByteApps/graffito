@@ -88,7 +88,27 @@ class WaveFourScreenshotsTest {
         val pf = fixture("pay-from")
         val pfCoins = fixture("pay-from-coins")
         val ch = fixture("change")
-        return listOf(
+        // A private note to myself, from the shell's own fixtures; they pay from an external wallet, and this is the
+        // ordinary notebook note.
+        fun self(state: String): ScreenViews {
+            val v = fixture("compose-self-$state")
+            return v.copy(
+                ui = v.ui.copy(fundExternal = false, spendEnough = true, mixedLinkageHint = false, status = ""),
+                compose = v.compose.copy(composeSending = false, sheetKind = "", cardOpen = false),
+            )
+        }
+        fun options(v: ScreenViews) = v.copy(compose = v.compose.copy(cardOpen = true))
+        fun quantumSheet(v: ScreenViews) = v.copy(compose = v.compose.copy(sheetKind = "quantum"))
+        val selfShots = listOf("ready", "off", "checking", "unread", "lost").flatMap { state ->
+            listOf(
+                Shot("self-quantum-$state", Route.COMPOSE, self(state)),
+                Shot("self-quantum-$state-options", Route.COMPOSE, options(self(state))),
+                Shot("self-quantum-$state-sheet", Route.COMPOSE, quantumSheet(self(state))),
+            )
+        }
+        val selfPassphrase = self("ready").let { it.copy(compose = it.compose.copy(sheetKind = "passphrase")) }
+        return selfShots + listOf(
+            Shot("self-passphrase-sheet", Route.COMPOSE, selfPassphrase),
             Shot("compose-empty", Route.COMPOSE, base),
             Shot("compose-typed", Route.COMPOSE, typed),
             Shot("compose-cost-open", Route.COMPOSE, typed, costOpen),
@@ -186,5 +206,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 34 }
+    companion object { const val SHOT_COUNT = 50 }
 }

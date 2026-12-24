@@ -61,6 +61,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -86,6 +89,8 @@ import com.byteapps.graffito.ui.TuneIcon
 import com.byteapps.graffito.ui.rememberShellField
 import com.byteapps.graffito.ui.secretKeyboard
 import uniffi.graffito_ffi.ViewSection
+import uniffi.graffito_shell.QuantumKeyState
+import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ChangeView
@@ -191,6 +196,7 @@ fun ComposeScreen(
             val publicNote = ui.watchOnly || !view.composePrivate
             Text(
                 if (publicNote) "Public notes are world-readable, forever."
+                else if (!ui.directed) "Encrypted forever on-chain: only you can read it."
                 else "Encrypted forever on-chain: only your key and the recipient can read it.",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (publicNote) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -265,6 +271,7 @@ private val FEE_NAMES = listOf("Economy", "Normal", "Fast", "Custom")
 
 /** The shell's quantum pill/row wording ("Quantum off", "Quantum protection 768+1024", "No quantum key") as On/Off. */
 private fun quantumWords(s: String): String = when {
+    s == "None" -> "Off" // the row's value when the layer is turned off
     s.contains("no quantum key", ignoreCase = true) -> "No quantum key"
     s.contains("off", ignoreCase = true) -> "Off"
     s.startsWith("Quantum protection", ignoreCase = true) || s.startsWith("on", ignoreCase = true) -> "On"
@@ -283,23 +290,45 @@ private fun changeValue(ui: UiView, change: ChangeView): String = when (effectiv
 }
 
 private fun passphraseOffered(ui: UiView) = !ui.watchOnly && ui.payFrom == "notebook"
-private fun quantumOffered(ui: UiView, view: ComposeView) = ui.directed && view.pillQuantumTappable
+// A note to myself has the choice unless the shell knows there is no quantum key.
+private fun quantumOffered(ui: UiView, view: ComposeView) =
+    view.pillQuantumTappable && (ui.directed || view.pqKeyState != QuantumKeyState.NONE)
+
+/** The layer's value for this note. For a note to myself the key's state decides; the shell's words are shown as they are. */
+private fun quantumValue(ui: UiView, view: ComposeView, shellText: String): String = when {
+    ui.directed -> quantumWords(shellText)
+    !view.pqMlkemEnabled -> "Off"
+    view.pqKeyState == QuantumKeyState.READY || view.pqKeyState == QuantumKeyState.SAVED -> "On"
+    else -> shellText
+}
+
+/** The value says that the saved key can't be opened, so it is shown as an error. */
+private fun quantumKeyLost(view: ComposeView) = view.pqKeyState == QuantumKeyState.LOST && view.pqMlkemEnabled
+
+// The shell's Ready caption is this sentence; its Saved caption is not, so it is said here for a saved key.
 
 private fun anyOverride(view: ComposeView) =
     view.hasOverrides || view.ovVisibility || view.ovFee || view.ovGift || view.ovPayfrom || view.ovChange || view.ovPassphrase || view.ovQuantum
 
 /** "Private · Normal fee · Quantum off": this note's settings in words, from the shell's own strings. */
-private fun optionsSummary(ui: UiView, view: ComposeView): String {
+private fun optionsSummary(ui: UiView, view: ComposeView, error: Color): AnnotatedString {
     val parts = ArrayList<String>()
     parts += if (ui.watchOnly) "Public" else view.cardVisibilityValue.ifEmpty { if (view.composePrivate) "Private" else "Public" }
     parts += (FEE_NAMES.getOrElse(view.feeTier) { "Normal" }) + " fee"
     if (ui.directed && view.giftSats.isNotEmpty()) parts += "Gift ${view.giftSats} sats"
     if (passphraseOffered(ui) && view.pqPassphraseEnabled) parts += "Passphrase"
+    var problem = ""
     if (quantumOffered(ui, view)) {
-        val q = quantumWords(view.pillQuantum)
-        parts += if (q == "On" || q == "Off") "Quantum protection ${q.lowercase()}" else q
+        val q = quantumValue(ui, view, view.pillQuantum)
+        val part = if (q == "On" || q == "Off") "Quantum protection ${q.lowercase()}" else q
+        parts += part
+        if (quantumKeyLost(view)) problem = part
     }
-    return parts.joinToString(" · ")
+    val summary = parts.joinToString(" · ")
+    return buildAnnotatedString {
+        append(summary)
+        if (problem.isNotEmpty()) addStyle(SpanStyle(color = error), summary.length - problem.length, summary.length)
+    }
 }
 
 /** The one Options row: what this note's settings are, and a way to change them. A dot says one differs from the defaults. */
@@ -312,7 +341,7 @@ private fun OptionsRow(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit
                 if (changed) BadgedBox(badge = { Badge() }) { Icon(TuneIcon, contentDescription = null) } else Icon(TuneIcon, contentDescription = null)
             },
             headlineContent = { Text("Options") },
-            supportingContent = { Text(optionsSummary(ui, view)) },
+            supportingContent = { Text(optionsSummary(ui, view, MaterialTheme.colorScheme.error)) },
             trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier
@@ -339,13 +368,17 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             Text("Options for this note", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-            @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false) {
+            @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false, error: Boolean = false) {
                 ListItem(
                     headlineContent = { Text(title) },
                     supportingContent = {
                         Text(
                             value + if (overridden) " · changed for this note" else "",
-                            color = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = when {
+                                error -> MaterialTheme.colorScheme.error
+                                muted -> MaterialTheme.colorScheme.outline
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -368,7 +401,12 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
             }
             row("Change", changeValue(ui, change), view.ovChange, "change")
             if (passphraseOffered(ui)) row("Passphrase", view.cardPassphraseValue, view.ovPassphrase, "passphrase")
-            if (quantumOffered(ui, view)) row("Quantum protection", quantumWords(view.cardQuantumValue), view.ovQuantum, "quantum", view.cardQuantumMuted)
+            if (quantumOffered(ui, view)) {
+                row(
+                    "Quantum protection", quantumValue(ui, view, view.cardQuantumValue), view.ovQuantum, "quantum",
+                    muted = ui.directed && view.cardQuantumMuted, error = quantumKeyLost(view),
+                )
+            }
         }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             if (view.hasOverrides) {
@@ -556,8 +594,8 @@ private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dis
                 "gift" -> GiftSheet(view, dispatch, input)
                 "payfrom" -> PayFromSheet(ui, dispatch, input)
                 "change" -> ChangeSheet(ui, change, dispatch, input)
-                "passphrase" -> PassphraseSheet(view, dispatch, input)
-                "quantum" -> QuantumSheet(view, dispatch)
+                "passphrase" -> PassphraseSheet(view, ui.directed, dispatch, input)
+                "quantum" -> QuantumSheet(view, ui.directed, dispatch)
             }
             if (hasDefault(kind, view)) {
                 val label = if (kind == "passphrase") "Make this cost my default" else "Make this my default"
@@ -597,7 +635,8 @@ private fun ChoiceRowItem(title: String, caption: String?, selected: Boolean, ta
 private fun VisibilitySheet(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit) {
     Column(Modifier.selectableGroup()) {
         if (!ui.watchOnly) {
-            ChoiceRowItem("Private", "Encrypted on-chain: only your key and a directed recipient can read it.", view.composePrivate, Ids.SET_VISIBILITY) {
+            val readers = if (ui.directed) "only your key and a directed recipient" else "only you"
+            ChoiceRowItem("Private", "Encrypted on-chain: $readers can read it.", view.composePrivate, Ids.SET_VISIBILITY) {
                 dispatch(Action.Compose(ComposeAction.SetComposeVisibility(true)))
             }
         }
@@ -731,7 +770,7 @@ fun ChangeAddressField(ui: UiView, change: ChangeView, dispatch: (Action) -> Uni
 }
 
 @Composable
-private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+private fun PassphraseSheet(view: ComposeView, directed: Boolean, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     val on = view.pqPassphraseEnabled
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -744,7 +783,8 @@ private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input
     }
     if (!on) {
         Text(
-            "Adds a second lock: the recipient needs the passphrase as well as their key.",
+            if (directed) "Adds a second lock: the recipient needs the passphrase as well as their key."
+            else "Adds a second lock: you need the passphrase as well as your key.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         return
@@ -788,7 +828,8 @@ private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input
         )
     }
     Text(
-        "Graffito never stores this passphrase. Share it with the recipient another way and keep a copy: without it nobody, including you, can read the note.",
+        if (directed) "Graffito never stores this passphrase. Share it with the recipient another way and keep a copy: without it nobody, including you, can read the note."
+        else "Graffito never stores this passphrase. Keep a copy: without it nobody, including you, can read the note.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
     )
     Text("Unlock cost", style = MaterialTheme.typography.labelLarge)
@@ -805,7 +846,7 @@ private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input
 }
 
 @Composable
-private fun QuantumSheet(view: ComposeView, dispatch: (Action) -> Unit) {
+private fun QuantumSheet(view: ComposeView, directed: Boolean, dispatch: (Action) -> Unit) {
     val on = view.pqMlkemEnabled
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -816,13 +857,25 @@ private fun QuantumSheet(view: ComposeView, dispatch: (Action) -> Unit) {
         Text("Quantum protection", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = on, onCheckedChange = null, enabled = view.pqMlkemAvailable)
     }
-    if (view.pqMlkemCaption.isNotEmpty()) {
+    // A note to myself: the shell's caption for a key that is there (it warns about losing it) only while protection
+    // uses it; while the key is being checked, couldn't be read or can't be opened, the caption always.
+    val keyThere = !directed && (view.pqKeyState == QuantumKeyState.READY || view.pqKeyState == QuantumKeyState.SAVED)
+    if (view.pqMlkemCaption.isNotEmpty() && (!keyThere || on)) {
+        val bad = if (directed) !view.pqMlkemAvailable else view.pqKeyState == QuantumKeyState.LOST
         Text(
             view.pqMlkemCaption, style = MaterialTheme.typography.bodyMedium,
-            color = if (view.pqMlkemAvailable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    if (view.pqSecurityLabel.isNotEmpty()) Text(view.pqSecurityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    // How the note is sealed: only for a note with a recipient. A note to myself says what matters in the caption above.
+    if (directed && view.pqSecurityLabel.isNotEmpty()) Text(view.pqSecurityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    // A lost key is removed on Quantum keys; the shell closes this sheet and Back returns to the draft.
+    if (!directed && view.pqKeyState == QuantumKeyState.LOST) {
+        TextButton(
+            onClick = { dispatch(Action.Settings(SettingsAction.OpenPqKeys)) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_PQ_KEYS),
+        ) { Text("Open Quantum keys") }
+    }
 }
 
 /** "Note too large" (Modal.OVERSIZE): the shell's reason, and when it can be fixed, the switch that does it. */

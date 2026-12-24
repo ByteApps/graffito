@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -36,6 +38,7 @@ import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ConfirmAction
 import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.PayFromAction
+import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
 
@@ -266,6 +269,111 @@ class WaveFourScreensTest {
     // ---- sheets ----------------------------------------------------------------------------------
 
     private fun withSheet(kind: String): ScreenViews { val v = notebookCompose(); return v.copy(compose = v.compose.copy(sheetKind = kind)) }
+
+    /** A private note to myself from the shell's own fixtures, paid by the notebook, with a sheet or the options open. */
+    private fun selfNote(state: String, sheet: String = ""): ScreenViews {
+        val v = fixture("compose-self-$state")
+        return v.copy(ui = v.ui.copy(fundExternal = false, spendEnough = true, status = ""),
+            compose = v.compose.copy(sheetKind = sheet, cardOpen = sheet.isEmpty()))
+    }
+
+    private val selfWarning = "If you lose your quantum key, you lose this note"
+    private fun quantumRow() = rule.onAllNodes(hasTestTag(Ids.CARD_ROW) and hasText("Quantum protection")).fetchSemanticsNodes().size
+    private fun containing(t: String) = rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().size
+
+    @Test fun aNoteToMyselfWithAQuantumKeyOffersTheRowAndSaysItInTheSummary() {
+        show(selfNote("ready"))
+        rule.waitUntil(WAIT_MS) { quantumRow() == 1 }
+        assertEquals(1, containing("Quantum protection on"))
+        views = selfNote("off")
+        rule.waitForIdle()
+        assertEquals(1, containing("Quantum protection off"))
+        assertEquals("the row reads Off", 1, rule.onAllNodes(hasTestTag(Ids.CARD_ROW) and hasText("Quantum protection") and hasText("Off · changed for this note")).fetchSemanticsNodes().size)
+        for ((state, words) in listOf(
+            "checking" to "Checking your quantum key…", "unread" to "Quantum key couldn't be read", "lost" to "Quantum key can't be opened",
+        )) {
+            views = selfNote(state)
+            rule.waitForIdle()
+            assertEquals("$state: the row and the summary", 2, containing(words))
+        }
+    }
+
+    @Test fun theQuantumSheetForANoteToMyselfWarnsOnlyWhenTheKeyIsUsed() {
+        show(selfNote("ready", sheet = "quantum"))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_MLKEM) == 1 }
+        assertEquals("the shell's caption", 1, onText(views!!.compose.pqMlkemCaption))
+        assertEquals("said once", 1, containing(selfWarning))
+        views = selfNote("off", sheet = "quantum")
+        rule.waitForIdle()
+        assertEquals(0, containing(selfWarning))
+        for (state in listOf("checking", "unread", "lost")) {
+            views = selfNote(state, sheet = "quantum")
+            rule.waitForIdle()
+            assertEquals(state, 0, containing(selfWarning))
+            assertEquals(state, 1, onText(views!!.compose.pqMlkemCaption))
+            assertEquals(state, if (state == "lost") 1 else 0, count(Ids.OPEN_PQ_KEYS))
+        }
+    }
+
+    @Test fun theQuantumSheetSaysHowTheNoteIsSealedOnlyWithARecipient() {
+        show(selfNote("ready", sheet = "quantum"))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_MLKEM) == 1 }
+        for (state in listOf("ready", "off", "checking", "unread", "lost")) {
+            val v = selfNote(state, sheet = "quantum")
+            val label = v.compose.pqSecurityLabel
+            assertTrue("$state: the shell sends the line", label.isNotEmpty())
+            views = v
+            rule.waitForIdle()
+            assertEquals("$state: to myself", 0, onText(label))
+            views = v.copy(ui = v.ui.copy(directed = true))
+            rule.waitForIdle()
+            assertEquals("$state: with a recipient", 1, onText(label))
+        }
+    }
+
+    // The way back to the draft is the shell's: WaveThreeRealModeTest drives it.
+    @Test fun aLostQuantumKeyOnANoteToMyselfOpensQuantumKeys() {
+        show(selfNote("lost", sheet = "quantum"))
+        rule.waitUntil(WAIT_MS) { count(Ids.OPEN_PQ_KEYS) == 1 }
+        assertEquals(1, onText("Open Quantum keys"))
+        tap(Ids.OPEN_PQ_KEYS)
+        assertEquals(listOf<Action>(Action.Settings(SettingsAction.OpenPqKeys)), sent)
+    }
+
+    @Test fun thePassphraseSheetForANoteToMyselfNamesNoRecipient() {
+        show(selfNote("ready", sheet = "passphrase"))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_PASSPHRASE_ENABLED) == 1 }
+        for (on in listOf(false, true)) {
+            val v = selfNote("ready", sheet = "passphrase")
+            views = v.copy(compose = v.compose.copy(pqPassphraseEnabled = on))
+            rule.waitForIdle()
+            assertEquals("on=$on", 0, containing("the recipient"))
+            assertEquals("on=$on", 1, containing(if (on) "Keep a copy" else "as well as your key"))
+        }
+    }
+
+    @Test fun aLostQuantumKeyCanOnlyBeRemoved() {
+        show(fixture("quantum-keys-lost"))
+        removeIsInViewAlone()
+    }
+
+    @Test fun aLostQuantumKeyOpensAdvancedWithoutAnErrorLineAndItCanBeClosed() {
+        // The shell's error line opens Advanced too: without it, only the lost key can.
+        val v = fixture("quantum-keys-lost")
+        show(v.copy(quantumKeys = v.quantumKeys.copy(pqImportError = "")))
+        removeIsInViewAlone()
+        rule.onNodeWithTag(Ids.PQ_ADVANCED_TOGGLE).performScrollTo()
+        tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_KEY) == 0 }
+    }
+
+    /** Remove is on screen with nothing tapped or scrolled, and there is nothing to copy or export. */
+    private fun removeIsInViewAlone() {
+        rule.waitUntil(WAIT_MS) { runCatching { rule.onNodeWithTag(Ids.PQ_REMOVE_KEY).assertIsDisplayed() }.isSuccess }
+        assertEquals(1, onText("Notes sealed to this key can't be read on this phone. Removing it lets you add a key again."))
+        assertEquals(0, count(Ids.PQ_IMPORTED_COPY_PUBLIC))
+        assertEquals(0, count(Ids.PQ_OPEN_EXPORT))
+    }
 
     @Test fun visibilitySheetPicksAndDoneCommits() {
         show(withSheet("visibility"))

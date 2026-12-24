@@ -273,7 +273,7 @@ class WaveSixScreensTest {
 
     @Test fun theDerivedKeyOffersItsOptionalBackup() {
         launch("quantum-keys-no-key", Route.QUANTUM_KEYS)
-        rule.onNodeWithText("Optional — this key already recovers from your seed phrase", substring = true).assertExists()
+        rule.onNodeWithText("Optional — this key already recovers from your recovery phrase", substring = true).assertExists()
         tap(Ids.PQ_OPEN_BACKUP)
         waitDispatched(listOf(Action.Ui(UiAction.OpenPqBackupConfirm)))
     }
@@ -293,8 +293,10 @@ class WaveSixScreensTest {
 
     @Test fun aSeparateQuantumKeyOffersExportAndRemovesOnlyAfterAConfirm() {
         launch("quantum-keys-has-key", Route.QUANTUM_KEYS)
+        assertEquals("only a lost key opens Advanced by itself", 0, count(Ids.PQ_OPEN_EXPORT))
         tap(Ids.PQ_ADVANCED_TOGGLE)
         rule.waitUntil(WAIT_MS) { count(Ids.PQ_MY_KEY) == 1 }
+        assertEquals(1, count(Ids.PQ_OPEN_EXPORT))
         tap(Ids.PQ_OPEN_EXPORT)
         waitDispatched(listOf(Action.Ui(UiAction.OpenPqExportPrivateConfirm)))
         // Remove asks first; Cancel sends nothing.

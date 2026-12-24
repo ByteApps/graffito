@@ -708,6 +708,7 @@ fun GraffitoContent(
     }
     if (Modal.PQ_REPLACE_CONFIRM in modals) {
         PqReplaceConfirmDialog(
+            lost = views.quantumKeys.pqKeyState == uniffi.graffito_shell.QuantumKeyState.LOST,
             onReplace = { dispatch(PQ_REPLACE_CONFIRM_ACTION) },
             onCancel = { dispatch(PQ_REPLACE_CANCEL_ACTION) },
         )

@@ -91,6 +91,9 @@ class WaveSixScreenshotsTest {
             ) { it.onNodeWithTag(Ids.PQ_ERROR).performScrollTo(); Unit },
             // A view-only identity has no seed-derived key: no card, Copy off with its reason.
             Shot("quantum-keys-view-only", Route.QUANTUM_KEYS, noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqKeyFingerprint = ""), ui = noKey.ui.copy(watchOnly = true))),
+            Shot("quantum-keys-lost", Route.QUANTUM_KEYS, fixture("quantum-keys-lost")) {
+                it.onNodeWithTag(Ids.PQ_REMOVE_KEY).performScrollTo(); Unit
+            },
             Shot("quantum-keys-replace-dialog", Route.QUANTUM_KEYS, fixture("modal-pq-replace-confirm")),
         )
     }
@@ -151,5 +154,5 @@ class WaveSixScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 14 }
+    companion object { const val SHOT_COUNT = 15 }
 }
