@@ -560,6 +560,54 @@ fn an_empty_custom_url_still_means_the_default() {
     assert_eq!(st.view.ui.status, "");
 }
 
+/// After a refusal the custom field is empty when the stored node is of another
+/// row, so a second Return submits nothing: that must not remove the node.
+#[test]
+fn an_empty_submit_never_removes_a_node_of_another_row() {
+    let preset = node_presets(Network::Mainnet).into_iter().find_map(|(_, url)| url).expect("a preset with a URL");
+    let fields: [fn(String) -> SettingsAction; 3] =
+        [SettingsAction::SetNodeCustom, SettingsAction::SetNodeAddress, SettingsAction::SetNodeElectrumAddress];
+    for stored in ["bitcoind+http://127.0.0.1:1", "electrum+tcp://127.0.0.1:1", preset] {
+        for make in fields {
+            for empty in ["", "  "] {
+                let dir = fresh_dir();
+                let mut st = boot_net(&dir, "mainnet", false);
+                st.node_urls.insert("mainnet".into(), stored.into());
+                st.save_config();
+                let file = config_text(&dir);
+                st.dispatch_settings(make("Qzq?x:1".into()));
+                assert!(!st.view.ui.status.is_empty(), "the control: refused");
+                st.dispatch_settings(make(empty.into()));
+                assert_eq!(st.node_urls.get("mainnet").map(String::as_str), Some(stored));
+                assert_eq!(config_text(&dir), file, "{stored}");
+            }
+        }
+    }
+}
+
+/// The same for the explorer field while a preset is stored.
+#[test]
+fn an_empty_submit_never_removes_a_preset_explorer() {
+    let preset = explorer_presets(Network::Mainnet).into_iter().find_map(|(_, url)| url).expect("a preset with a URL");
+    for empty in ["", "  "] {
+        let dir = fresh_dir();
+        let mut st = boot_net(&dir, "mainnet", false);
+        st.explorers.insert("mainnet".into(), preset.into());
+        st.save_config();
+        let file = config_text(&dir);
+        st.dispatch_settings(SettingsAction::SetExplorerCustom("Qzq?x:1".into()));
+        assert!(!st.view.ui.status.is_empty(), "the control: refused");
+        st.dispatch_settings(SettingsAction::SetExplorerCustom(empty.into()));
+        assert_eq!(st.explorers.get("mainnet").map(String::as_str), Some(preset));
+        assert_eq!(config_text(&dir), file);
+        assert_eq!(st.view.ui.status, "");
+        // The control: a custom one is still removed that way.
+        st.dispatch_settings(SettingsAction::SetExplorerCustom(EXPLORER.into()));
+        st.dispatch_settings(SettingsAction::SetExplorerCustom(empty.into()));
+        assert!(!st.explorers.contains_key("mainnet"));
+    }
+}
+
 /// A server that is not Bitcoin Core takes no login: the URL is stored without
 /// it, and the login saved for this network's Core node stays as it is.
 #[test]

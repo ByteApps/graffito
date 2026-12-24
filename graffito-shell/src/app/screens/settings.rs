@@ -1597,6 +1597,18 @@ pub fn on_set_node_custom(&mut self, t: String) {
         // stored/logged/displayed is always the creds-free form.
         // Any other kind of server takes no login, so one is dropped.
         let t = Zeroizing::new(t);
+        // An empty field removes a custom address only. With a node of another
+        // row stored the field is empty anyway (after a refusal, or when it was
+        // just opened), so submitting it changes nothing.
+        if t.trim().is_empty() {
+            let stored = self.node_urls.get(&net).map(String::as_str);
+            if fill_node(node_presets(self.network), stored).2.is_empty() {
+                println!("cb: set-node-custom unchanged");
+                self.view.settings.node_custom_text = String::new();
+                self.view.ui.status = "".into();
+                return;
+            }
+        }
         let (v, inline_creds) = split_url_userinfo(t.trim());
         let had_login = v != t.trim();
         let checked = if t.trim().is_empty() {
@@ -1734,7 +1746,17 @@ pub fn on_set_explorer_custom(&mut self, t: String) {
         let t = Zeroizing::new(t);
         // The address goes into config.json, the log line below and every
         // transaction link, so one that may hold a login is refused, and so is
-        // one without a web scheme or a valid host. An empty field means the default.
+        // one without a web scheme or a valid host. An empty field
+        // removes a custom address, and changes nothing while a preset is stored.
+        if t.trim().is_empty() {
+            let stored = self.explorers.get(&net).map(String::as_str);
+            if explorer_presets(self.network).iter().any(|(_, url)| *url == stored) {
+                println!("cb: set-explorer-custom unchanged");
+                self.view.settings.explorer_custom_text = String::new();
+                self.view.ui.status = "".into();
+                return;
+            }
+        }
         let refusal = if t.contains('@') {
             Some(EXPLORER_LOGIN)
         } else {
