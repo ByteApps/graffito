@@ -1,0 +1,480 @@
+package com.byteapps.graffito
+
+import android.app.Activity
+import android.content.res.Configuration
+import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import java.io.File
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import uniffi.graffito_ffi.AppConfig
+import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_ffi.GraffitoException
+import uniffi.graffito_shell.Route
+
+/**
+ * Leaving the app drops the decrypted key: the REAL shell, the real AndroidKeyStore and the real lifecycle (the Home
+ * key, a rotation, the system's file picker; the return is a start from the shell, as the launcher does it).
+ *
+ * What the shell did is read from its `cb:` lines: `away seed=0` (the key is out of memory) or `away seed=1` (kept),
+ * `unlock ask` (a tap needed the key and asked for it) and `unlock ok`. A test that expects no such line first makes a
+ * tap that needs the key go through, so an absent line is an answer and not a line that is still to come.
+ *
+ * Same guards as the other real-mode tests ([RealEnv]); public BIP-39 vectors or keys made for the run. The
+ * authentication answer is the host's test stub: the real prompt needs a person.
+ */
+class LeavingTheAppRealModeTest {
+    @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
+    @get:Rule(order = 1) val rule = createEmptyComposeRule()
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private lateinit var model: AppViewModel
+    private lateinit var activity: MainActivity
+    private lateinit var dataDir: File
+    private val extraDirs = mutableListOf<File>()
+    private var savedRotation: Pair<String?, String?>? = null
+
+    private val alias = "graffito.identity-key"
+
+    @Before fun start() {
+        RealEnv.requireNoKey()
+        RealEnv.startCapture()
+        dataDir = RealEnv.newDataDir().also { RealEnv.acceptTerms(it) }
+    }
+
+    @After fun stop() {
+        try {
+            scenario?.close()
+            // An activity started by comeBack() after its predecessor was finished may be unknown to the scenario.
+            inst.runOnMainSync { liveActivities().forEach { it.finish() } }
+            poll("every activity is gone") { var n = 0; inst.runOnMainSync { n = liveActivities().size }; n == 0 }
+        } finally {
+            savedRotation?.let { (auto, user) ->
+                TestEnv.restoreSetting("system", "user_rotation", user)
+                TestEnv.restoreSetting("system", "accelerometer_rotation", auto)
+            }
+            RealEnv.endRun()
+            (extraDirs + dataDir).forEach { RealEnv.deleteTree(it) }
+        }
+    }
+
+    // ---- the activity ------------------------------------------------------------------------------------------
+
+    private fun liveActivities(): List<Activity> = Stage.values().filter { it != Stage.DESTROYED }
+        .flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }
+        .filterIsInstance<MainActivity>().distinct()
+
+    /** Waits without the Compose rule, which has no hierarchy to look at while the activity is stopped. */
+    private fun poll(what: String, ms: Long = WAIT_MS, ok: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (!ok()) {
+            if (SystemClock.elapsedRealtime() > end) throw AssertionError("$what: not within $ms ms; cb=${RealEnv.cbLines().takeLast(8)}")
+            Thread.sleep(20)
+        }
+    }
+
+    private fun takeResumed(not: Activity? = null) {
+        var a: MainActivity? = null
+        poll("a resumed activity") {
+            inst.runOnMainSync {
+                a = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull { it !== not }
+            }
+            a != null
+        }
+        activity = a!!
+        inst.runOnMainSync { model = activity.model }
+    }
+
+    private fun launch(ready: Boolean = true) {
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir.absolutePath))  // bare-launch-ok: real-mode data dir, a relaunch would not start from the same state
+        takeResumed()
+        if (ready) rule.waitUntil(WAIT_MS) { model.ready.value }
+    }
+
+    private fun lifecycle() = activity.lifecycle.currentState
+
+    private fun awaitStopped(how: String) = poll("$how stops the activity") { lifecycle() == Lifecycle.State.CREATED }
+
+    private fun home() {
+        TestEnv.shell("input keyevent KEYCODE_HOME")
+        awaitStopped("Home")
+    }
+
+    /** Home, and what the shell then says about the key: true when it is still in memory. */
+    private fun leave(what: String): Boolean {
+        val from = mark()
+        home()
+        return keptAfter(from, what)
+    }
+
+    private fun keptAfter(from: Int, what: String): Boolean {
+        poll("the away line, $what") { since(from).any { it.startsWith("away seed=") } }
+        TestEnv.record("$what: ${since(from).first { it.startsWith("away seed=") }}, onStop held the main thread for ${model.lastAwayMs} ms")
+        return since(from).first { it.startsWith("away seed=") } == "away seed=1"
+    }
+
+    /**
+     * Back to the task, from the shell. The extras are for a start that has to make a new activity: without them it
+     * would open the app's own data directory. An activity that is still there ignores them.
+     */
+    private fun comeBack() {
+        val pkg = inst.targetContext.packageName
+        check(pkg != "com.byteapps.graffito") { "these tests run in the dev app only" }
+        TestEnv.shell(
+            "am start -n $pkg/${MainActivity::class.java.name} --es $EXTRA_DATA_DIR ${dataDir.absolutePath} " +
+                "--es $EXTRA_NETWORK regtest --ez $EXTRA_AUTH true",
+        )
+        takeResumed()
+    }
+
+    // ---- the shell's lines -------------------------------------------------------------------------------------
+
+    private fun mark() = RealEnv.cbLines().size
+    private fun since(from: Int) = RealEnv.cbLines().drop(from)
+    private fun asked(from: Int) = since(from).count { it == "unlock ask" }
+    private fun unlocked(from: Int) = since(from).count { it == "unlock ok" }
+
+    // ---- the screens -------------------------------------------------------------------------------------------
+
+    private fun count(tag: String) = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    private fun waitRoute(r: Route) {
+        // Just after a return there may be no resumed Compose hierarchy yet, which throws.
+        rule.waitUntil(WAIT_MS) { model.views.value?.ui?.screen == r && runCatching { count(Ids.screen(r)) }.getOrDefault(0) == 1 }
+        rule.waitForIdle()
+    }
+
+    private fun tap(tag: String) { rule.onNodeWithTag(tag).settledClick(rule) }
+
+    private fun fieldText(tag: String): String =
+        rule.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text ?: ""
+
+    private fun typeImport() {
+        waitRoute(Route.ONBOARDING)
+        tap(Ids.DOOR_IMPORT)
+        waitRoute(Route.IMPORT_KEY)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.ABANDON)
+        rule.waitUntil(WAIT_MS) { model.app.importKey().importReady }
+    }
+
+    private fun confirmImport() {
+        rule.waitUntil(WAIT_MS) { !rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled) }
+        tap(Ids.IMPORT_CONFIRM)
+        waitRoute(Route.NOTEBOOKS)
+        assertTrue("the import saved the key", RealEnv.blob.exists())
+    }
+
+    private fun launchWithSavedKey() {
+        launch()
+        typeImport()
+        confirmImport()
+    }
+
+    /** From the notebook list: a tap that needs the key. */
+    private fun openNotebook() {
+        waitRoute(Route.NOTEBOOKS)
+        tap(Ids.notebookRow(0))
+        waitRoute(Route.HOME)
+    }
+
+    private fun openNotebookAskingOnce(what: String) {
+        val from = mark()
+        openNotebook()
+        assertEquals("$what: one question, one answer, ${since(from)}", 1 to 1, asked(from) to unlocked(from))
+    }
+
+    private fun openNotebookWithoutAsking(what: String) {
+        val from = mark()
+        openNotebook()
+        assertEquals("$what: the key was still in memory, ${since(from)}", 0, asked(from))
+    }
+
+    private fun openSettings() {
+        tap(Ids.TAB_SETTINGS)
+        waitRoute(Route.SETTINGS)
+    }
+
+    // ---- tests -------------------------------------------------------------------------------------------------
+
+    @Test fun homeDropsTheKeyAndTheNextTapThatNeedsItAsksOnceAndGoesOn() {
+        launchWithSavedKey()
+        // What one read of the saved key costs here, next to what onStop waited (recorded by leave()).
+        val blob = RealEnv.blob.readBytes()
+        val reads = List(5) {
+            val t0 = System.nanoTime()
+            Ks.open(alias, blob).fill(0)
+            (System.nanoTime() - t0) / 1_000_000.0
+        }
+        TestEnv.record("one key store decrypt, level=${Ks.level(alias)}, ms: ${reads.joinToString { "%.1f".format(java.util.Locale.US, it) }}")
+        for (round in 1..2) {
+            val before = model
+            assertFalse("round $round: the key is dropped", leave("home, round $round"))
+            val from = mark()
+            comeBack()
+            assertSame("the same session", before, model)
+            waitRoute(Route.NOTEBOOKS)
+            assertEquals("the return itself asks nothing", 0, asked(from))
+            openNotebookAskingOnce("round $round")
+            tap(Ids.TAB_NOTES)
+            waitRoute(Route.NOTEBOOKS)
+        }
+    }
+
+    /** The key store's key goes away while the app is open: the key in memory is the last copy and stays. */
+    @Test fun aSavedKeyThatNoLongerOpensIsKeptInMemory() {
+        launchWithSavedKey()
+        Ks.store().deleteEntry(alias)
+        assertFalse(Ks.store().containsAlias(alias))
+        val blob = RealEnv.blob.readBytes()
+        assertTrue("the last copy is kept", leave("home, saved key lost"))
+        assertFalse("the check makes no new key", Ks.store().containsAlias(alias))
+        assertArrayEquals("and leaves the file alone", blob, RealEnv.blob.readBytes())
+        comeBack()
+        openNotebookWithoutAsking("after the return")
+    }
+
+    @Test fun aRotationDropsNothingAndTheNewActivityStillReportsLeaving() {
+        launchWithSavedKey()
+        val (oldActivity, oldModel) = activity to model
+        val from = mark()
+        savedRotation = TestEnv.getSetting("system", "accelerometer_rotation") to TestEnv.getSetting("system", "user_rotation")
+        val was = activity.resources.configuration.orientation
+        TestEnv.shell("settings put system accelerometer_rotation 0")
+        TestEnv.shell("settings put system user_rotation ${if (was == Configuration.ORIENTATION_PORTRAIT) 1 else 0}")
+        takeResumed(not = oldActivity)
+        assertNotSame("the rotation made a new activity", oldActivity, activity)
+        assertTrue("and turned it", activity.resources.configuration.orientation != was)
+        assertSame("on the same session", oldModel, model)
+        openNotebookWithoutAsking("after the rotation")
+        assertEquals("the shell was not told of any leaving", emptyList<String>(), since(from).filter { it.startsWith("away ") })
+
+        assertFalse("Home after the rotation drops the key", leave("home after a rotation"))
+        comeBack()
+        waitRoute(Route.HOME)
+        tap(Ids.TAB_NOTES)
+        openNotebookAskingOnce("after Home")
+    }
+
+    @Test fun openPrivateKeysAreClosedOnReturn() {
+        launchWithSavedKey()
+        openSettings()
+        tap(Ids.REVEAL_PRIVATE)
+        waitRoute(Route.PRIVATE_KEYS)
+        tap(Ids.privateKeyFormat("recovery"))
+        rule.waitUntil(WAIT_MS) { count(Ids.PRIVATE_KEY_VALUE) == 1 && model.app.privateKeys().revealWordList.size > 0 }
+        assertFalse("the key is dropped", leave("home from Private keys"))
+        poll("the shell closes the screen while away") { model.app.route() == Route.SETTINGS }
+        assertEquals("the words are wiped", 0, model.app.privateKeys().revealWordList.size)
+        assertTrue("and the value", model.app.privateKeys().revealPrivateValue.isEmpty())
+        comeBack()
+        waitRoute(Route.SETTINGS)
+        assertEquals("nothing of it is on the screen", 0, count(Ids.PRIVATE_KEY_VALUE))
+    }
+
+    /** Words already written down must be the ones the quiz asks for, and what was typed there stays too. */
+    @Test fun aNewPhraseAndTheTypedQuizSurvive() {
+        launch()
+        waitRoute(Route.ONBOARDING)
+        tap(Ids.DOOR_CREATE_DEVICE)
+        waitRoute(Route.BACKUP_WORDS)
+        val words = model.app.ui().backupWordList.reveal()
+        leave("home from the backup words")
+        comeBack()
+        waitRoute(Route.BACKUP_WORDS)
+        // No assertEquals on words: its message would print them.
+        assertTrue("the same words are shown", words == model.app.ui().backupWordList.reveal())
+        tap(Ids.BACKUP_CONTINUE)
+        waitRoute(Route.QUIZ)
+        val positions = model.app.quiz().quizPositions
+        positions.forEachIndexed { i, p -> rule.onNodeWithTag(Ids.quizWordField(i + 1)).performTextInput(words[p - 1]) }
+        rule.waitForIdle()
+        leave("home from the quiz")
+        comeBack()
+        waitRoute(Route.QUIZ)
+        assertTrue("the same questions", positions == model.app.quiz().quizPositions)
+        positions.forEachIndexed { i, p -> assertTrue("answer ${i + 1} is still there", fieldText(Ids.quizWordField(i + 1)) == words[p - 1]) }
+        tap(Ids.QUIZ_SUBMIT)
+        waitRoute(Route.NOTEBOOKS)
+        assertTrue("the phrase that was shown is the one saved", words.joinToString(" ") == String(Ks.open(alias, RealEnv.blob.readBytes())))
+    }
+
+    @Test fun aTypedImportAndADraftSurvive() {
+        launch()
+        typeImport()
+        leave("home from Import")
+        comeBack()
+        waitRoute(Route.IMPORT_KEY)
+        assertTrue("the typed phrase is still there", fieldText(Ids.IMPORT_FIELD) == RealEnv.ABANDON)
+        confirmImport()
+
+        openNotebook()
+        tap(Ids.COMPOSE_OPEN)
+        waitRoute(Route.CONTACTS)
+        rule.onAllNodesWithTag(Ids.PICK_CONTACT)[0].settledClick(rule)  // the first row is myself
+        waitRoute(Route.COMPOSE)
+        val draft = "a draft from before"
+        rule.onNodeWithTag(Ids.COMPOSE_TEXT).performTextInput(draft)
+        rule.waitUntil(WAIT_MS) { model.views.value?.compose?.composeText == draft }
+        assertFalse("the key is dropped behind a draft", leave("home from Compose"))
+        val from = mark()
+        comeBack()
+        waitRoute(Route.COMPOSE)
+        assertEquals("the draft is on the screen", draft, fieldText(Ids.COMPOSE_TEXT))
+        assertEquals("and in the shell", draft, model.app.compose().composeText)
+        assertEquals("nothing was asked for it", 0, asked(from))
+    }
+
+    @Test fun theQuantumKeyIsDroppedAndReadAgainAndItsExportIsClosed() {
+        launchWithSavedKey()
+        openSettings()
+        openQuantumKeys()
+        tap(Ids.PQ_GENERATE)
+        rule.waitUntil(30_000) { model.app.ui().pqImportFp.isNotEmpty() && count(Ids.PQ_OPEN_EXPORT) == 1 }
+        val armor = exportQuantumKey()
+
+        val left = mark()
+        assertFalse("the seed is dropped", leave("home from the quantum key export"))
+        poll("the quantum key is dropped") { since(left).contains("away quantum-key dropped") }
+        poll("its export is closed") { model.app.route() == Route.SETTINGS }
+        assertTrue("and wiped", model.app.modals().pqImportedPrivateValue.isEmpty())
+        comeBack()
+        waitRoute(Route.SETTINGS)
+        assertEquals(0, count(Ids.PQ_EXPORTED_QR))
+
+        // Not in memory any more, so opening the screen reads it from the key store, and it is the same key.
+        val from = mark()
+        openQuantumKeys()
+        rule.waitUntil(WAIT_MS) { since(from).any { it.startsWith("keystore level=") && it.endsWith("account=quantum") } }
+        assertTrue("the same quantum key", armor == exportQuantumKey())
+    }
+
+    /** From Settings. */
+    private fun openQuantumKeys() {
+        tap(Ids.OPEN_PQ_KEYS)
+        waitRoute(Route.QUANTUM_KEYS)
+        if (count(Ids.PQ_GENERATE) == 0) tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_GENERATE) == 1 }
+    }
+
+    /** Leaves the export open. */
+    private fun exportQuantumKey(): String {
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_OPEN_EXPORT) == 1 }
+        tap(Ids.PQ_OPEN_EXPORT)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_PQ_EXPORT) == 1 }
+        tap(Ids.PQ_EXPORT_REVEAL)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_EXPORTED_QR) == 1 }
+        return model.app.modals().pqImportedPrivateValue.reveal().also { assertTrue("a key was revealed", it.contains("-----BEGIN ")) }
+    }
+
+    /** The system's picker stops the activity while the shell thread waits for its answer. */
+    @Test fun aFilePickerDropsTheKeyAndClosingItLeavesAWorkingApp() {
+        launchWithSavedKey()
+        openSettings()
+        openQuantumKeys()
+        val from = mark()
+        tap(Ids.PQ_IMPORT_FILE)
+        awaitStopped("the file picker")
+        assertFalse("dropped although the shell thread waits", keptAfter(from, "file picker"))
+        // Back closes the picker; more than one press when it opened inside a folder. Never pressed into our own window.
+        var presses = 0
+        while (lifecycle() == Lifecycle.State.CREATED && presses++ < 6) {
+            TestEnv.shell("input keyevent KEYCODE_BACK")
+            val end = SystemClock.elapsedRealtime() + 3_000
+            while (lifecycle() == Lifecycle.State.CREATED && SystemClock.elapsedRealtime() < end) Thread.sleep(20)
+        }
+        takeResumed()
+        waitRoute(Route.QUANTUM_KEYS)
+        tap(Ids.NAV_BACK)
+        waitRoute(Route.SETTINGS)
+        tap(Ids.TAB_NOTES)
+        openNotebookAskingOnce("after the picker")
+    }
+
+    /** The system may take a stopped activity down, and its session with it; the next one starts as not away. */
+    @Test fun anActivityMadeAgainInTheSameProcessStartsAFreshSession() {
+        launchWithSavedKey()
+        assertFalse(leave("home, before the activity is destroyed"))
+        val (oldActivity, oldModel) = activity to model
+        inst.runOnMainSync { oldActivity.finish() }
+        poll("the activity is destroyed") { lifecycle() == Lifecycle.State.DESTROYED }
+        val from = mark()
+        comeBack()
+        assertNotSame(oldModel, model)
+        rule.waitUntil(WAIT_MS) { model.ready.value }
+        waitRoute(Route.NOTEBOOKS) // the unlock at start is not refused
+        openNotebookWithoutAsking("after the start")
+        assertEquals("no leaving was reported", emptyList<String>(), since(from).filter { it.startsWith("away ") })
+        assertFalse("and the new session drops its key", leave("home from the new activity"))
+    }
+
+    /**
+     * The user leaves while the app is still starting: a second session holds the one slot, so there is no app to tell
+     * at that moment. It is told as soon as it exists, and the return brings it back.
+     */
+    @Test fun leavingBeforeTheAppIsReadyIsNotForgotten() {
+        launchWithSavedKey()
+        val closing = mark()
+        scenario!!.close()
+        scenario = null
+        poll("the first session saw the leaving") { since(closing).any { it.startsWith("away seed=") } }
+
+        val other = RealEnv.newDataDir().also { RealEnv.acceptTerms(it); extraDirs += it }
+        val holder = holdTheSlot(other)
+        val from: Int
+        try {
+            launch(ready = false)
+            from = mark()
+            home()
+            assertFalse("the app is still waiting for the slot", model.ready.value)
+            assertTrue("nobody was told yet: ${since(from)}", since(from).none { it.startsWith("away ") })
+        } finally {
+            holder.shutdown()
+            holder.close()
+        }
+        poll("the app starts in the background") { model.ready.value }
+        assertFalse("and holds no key", keptAfter(from, "ready while away"))
+        comeBack()
+        // The unlock at start was refused (Welcome offers the saved key) or came just before the app was told.
+        rule.waitUntil(WAIT_MS) {
+            model.app.route() == Route.NOTEBOOKS || runCatching { count(Ids.RESTORE_SAVED_KEY) }.getOrDefault(0) == 1
+        }
+        TestEnv.record("ready while away: back on ${model.app.route()}")
+        if (model.app.route() == Route.ONBOARDING) {
+            tap(Ids.RESTORE_SAVED_KEY)
+            openNotebookWithoutAsking("after the restore")
+        } else {
+            openNotebookAskingOnce("after the return")
+        }
+    }
+
+    private fun holdTheSlot(dir: File): GraffitoApp {
+        var app: GraffitoApp? = null
+        poll("the slot is free") {
+            try {
+                app = GraffitoApp.newReal(AppConfig(dir.absolutePath, "regtest", false), AndroidPlatformHost(inst.targetContext))
+            } catch (e: GraffitoException.AlreadyRunning) { /* the first session is still ending */ }
+            app != null
+        }
+        return app!!
+    }
+}

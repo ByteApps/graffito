@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.host.attach(this, { types -> openDocument.launch(types) }, { name -> createDocument.launch(name) })
+        // After attach, so that work let go by the return finds an activity; a picker's result comes after onStart.
+        model.enteredForeground()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -67,6 +69,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // Rotation, a theme or a font change starts a new activity at once and is not leaving the app.
+        if (!isChangingConfigurations) model.enteredBackground()
         model.host.detach(this)
         super.onStop()
     }
