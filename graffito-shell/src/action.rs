@@ -424,6 +424,9 @@ pub enum PayFromAction {
     FundingRefresh,
     /// Slint callback `payfrom-expand`.
     PayfromExpand(String),
+    /// Native-only: scan one external wallet (its id) again and show its coins
+    /// in its Pay-from panel, also when an earlier scan found none.
+    RescanWallet(String),
 }
 
 /// Callbacks of the Slint `Sweep` global.

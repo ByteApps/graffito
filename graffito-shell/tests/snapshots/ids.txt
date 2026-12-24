@@ -198,6 +198,7 @@ onboarding.saved-key-notice
 pay-from.coin-row.<n>
 pay-from.funding-refresh
 pay-from.payfrom-expand
+pay-from.rescan-wallet
 pay-from.set-coin-strategy
 pay-from.toggle-coin
 private-keys.copy-secret

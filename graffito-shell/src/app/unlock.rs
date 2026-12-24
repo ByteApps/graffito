@@ -54,7 +54,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
     let has_node = st.base_url().is_some();
     // Refused before the seed is read: the handler says why, and nothing is asked.
     let can_price = !st.fees_gate_blocks();
-    let can_send = !st.compose_busy && !st.view.ui.wallet_scan_busy;
+    let can_send = !st.compose_busy && !st.view.ui.wallet_scan_busy && !st.has_layers();
     match a {
         Action::Notebooks(NotebooksAction::OpenNotebook(_))
         | Action::Settings(SettingsAction::OpenAccountPicker)
@@ -149,7 +149,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | ComposeAction::ComposeDefaultsReturn | ComposeAction::ChangeFee | ComposeAction::AddFunds)
         | Action::Change(ChangeAction::ChangeScan | ChangeAction::ChangePick(_))
         | Action::PayFrom(PayFromAction::ToggleCoin(..) | PayFromAction::SetCoinStrategy(_) | PayFromAction::FundingRefresh
-            | PayFromAction::PayfromExpand(_))
+            | PayFromAction::PayfromExpand(_) | PayFromAction::RescanWallet(_))
         | Action::Sweep(SweepAction::SetSweepTier(_) | SweepAction::SweepRateChanged | SweepAction::ToggleSweepFundExternal(_)
             | SweepAction::SetSweepLocktime(..))
         | Action::FundingWalletScreen(FundingWalletScreenAction::FundingChanged(_) | FundingWalletScreenAction::FundingScan
@@ -176,6 +176,14 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
     }
 }
 
+/// Sign of a note that the notebook does not pay for alone.
+fn pays_without_notebook(a: &Action) -> bool {
+    matches!(
+        a,
+        Action::Compose(ComposeAction::FundBuild | ComposeAction::SpendingComposeSend | ComposeAction::ComposeSendMixed)
+    )
+}
+
 impl State {
     /// The mark an answer of the key store is measured against.
     pub(in crate::app) fn unlock_mark(&self) -> UnlockAsked {
@@ -190,8 +198,10 @@ impl State {
     pub(crate) fn unlock_first(&mut self, a: Action, ctx: &crate::driver::Ctx) -> Option<Action> {
         // A reveal of the private keys has a prompt of its own.
         let reveal = matches!(a, Action::Settings(SettingsAction::RevealPrivate));
+        // Before the seed: a saved quantum key can mean that the note is refused.
+        let a = self.quantum_key_first(a, ctx)?;
         if !reveal && (self.has_material() || !needs_seed(&a, self)) {
-            return self.quantum_key_first(a, ctx);
+            return Some(a);
         }
         if self.keys.pending_unlock.is_some() || self.keys.reveal_asked {
             println!("cb: unlock busy");
@@ -329,7 +339,8 @@ impl State {
     }
 
     /// Whether the note being written gets the layer of the saved quantum key:
-    /// private, to myself, paid by the notebook, and not switched off.
+    /// private, to myself, and not switched off. With another payer than the
+    /// notebook Sign refuses it (`has_layers`).
     pub(in crate::app) fn wants_quantum_key(&self) -> bool {
         !self.pq_mlkem_user_off && self.to_address.is_none() && self.pq_compose_eligible()
     }
@@ -395,15 +406,23 @@ impl State {
     /// The step before Sign of a private note to myself: `Some` to run it now,
     /// `None` when it waits for the quantum key ([`State::finish_quantum_key`]).
     /// A read already running is the one it waits for. What the handler refuses
-    /// before it needs the key is not asked for.
+    /// before it needs the key is not asked for. A payer other than the notebook
+    /// only needs to know whether there is a key, so that is all that is asked.
     fn quantum_key_first(&mut self, a: Action, ctx: &crate::driver::Ctx) -> Option<Action> {
-        if !matches!(a, Action::Compose(ComposeAction::ComposeSend))
+        let other_payer = pays_without_notebook(&a);
+        let refused = match a {
+            Action::Compose(ComposeAction::ComposeSend) =>
+                self.compose_busy || self.view.ui.wallet_scan_busy || self.base_url().is_none(),
+            Action::Compose(ComposeAction::FundBuild) => self.external_problem().is_some(),
+            Action::Compose(ComposeAction::SpendingComposeSend | ComposeAction::ComposeSendMixed) =>
+                self.compose_busy || self.view.ui.wallet_scan_busy || self.base_url().is_none() || self.has_layers(),
+            _ => true,
+        };
+        if refused
             || !self.quantum_key_missing()
-            || self.compose_busy
-            || self.view.ui.wallet_scan_busy
+            || (other_payer && self.keys.pq_look.saved == PqSaved::Lost) // the handler says so
             || self.fees_gate_blocks()
             || self.view.compose.compose_text.is_empty()
-            || self.base_url().is_none()
         {
             return Some(a);
         }
@@ -412,8 +431,8 @@ impl State {
             return None;
         }
         self.wait_for_key(a, true, crate::copy::QUANTUM_KEY_READING);
-        if !self.quantum_ask().is_some_and(|q| q.loads) {
-            self.ask_quantum_key(&ctx.poster, &ctx.alive, true);
+        if !self.quantum_ask().is_some_and(|q| q.loads || other_payer) {
+            self.ask_quantum_key(&ctx.poster, &ctx.alive, !other_payer);
         }
         None
     }
@@ -430,6 +449,55 @@ impl State {
             }
         }
         true
+    }
+
+    /// The step before a note that another payer than the notebook pays for is
+    /// built. The layer of the saved key cannot be on it, so the key is not
+    /// read: that there is one, or that it cannot be told, refuses the note.
+    pub(in crate::app) fn no_quantum_key_for_sign(&mut self) -> bool {
+        if !self.quantum_key_missing() {
+            return true;
+        }
+        if self.keys.pq_look.saved != PqSaved::Lost {
+            let may_sign = self.take_quantum_presence(boot_keys::quantum_key_present(), true);
+            self.refresh_compose();
+            if may_sign {
+                return true;
+            }
+        }
+        self.view.ui.status = self.other_payer_refusal().into();
+        false
+    }
+
+    fn other_payer_refusal(&self) -> &'static str {
+        match self.keys.pq_look.saved {
+            PqSaved::Yes => crate::copy::LAYERS_NEED_NOTEBOOK,
+            _ => self.quantum_refusal(),
+        }
+    }
+
+    /// Whether there is a saved key, kept. `true`: there is none, and nothing
+    /// said there was. `sign` as in [`State::take_quantum_key`].
+    fn take_quantum_presence(&mut self, r: Result<bool, String>, sign: bool) -> bool {
+        let look = &mut self.keys.pq_look;
+        if sign {
+            look.gone = false;
+        }
+        look.seen |= r == Ok(true);
+        look.saved = match r {
+            Ok(true) => PqSaved::Yes,
+            Ok(false) if look.seen => {
+                look.seen = !sign;
+                look.gone = sign;
+                PqSaved::Unknown
+            }
+            Ok(false) => PqSaved::No,
+            Err(e) => {
+                println!("cb: pq-key probe err={e}");
+                if keychain::is_key_lost(&e) { PqSaved::Lost } else { PqSaved::Unknown }
+            }
+        };
+        look.saved == PqSaved::No
     }
 
     /// Why Sign was refused.
@@ -509,19 +577,8 @@ impl State {
         let may_sign = match r {
             // Read meanwhile on the caller's thread.
             boot_keys::QuantumAnswer::Present(_) if self.keys.pq_imported.is_some() => true,
-            boot_keys::QuantumAnswer::Present(r) => {
-                self.keys.pq_look.seen |= r == Ok(true);
-                self.keys.pq_look.saved = match r {
-                    Ok(true) => PqSaved::Yes,
-                    Ok(false) if self.keys.pq_look.seen => PqSaved::Unknown,
-                    Ok(false) => PqSaved::No,
-                    Err(e) => {
-                        println!("cb: pq-key probe err={e}");
-                        PqSaved::Unknown
-                    }
-                };
-                false // no Sign waits for this one
-            }
+            // The Sign of a payer other than the notebook may wait for this one.
+            boot_keys::QuantumAnswer::Present(r) => self.take_quantum_presence(r, sign),
             boot_keys::QuantumAnswer::Read(r) => self.take_quantum_key(r, sign),
         };
         if matches!(self.view.ui.screen, Route::Compose | Route::PayFrom) {
@@ -538,7 +595,10 @@ impl State {
         let Some(p) = self.keys.pending_unlock.take_if(|p| p.quantum) else { return };
         self.clear_status_if(crate::copy::QUANTUM_KEY_READING);
         match p.action {
+            // The seed is asked for now, as for a new tap: the key is known.
+            Some(a) if may_sign && !self.has_material() && needs_seed(&a, self) => self.effects.push(Effect::Invoke(a)),
             Some(a) if may_sign => self.run_unlocked(a),
+            Some(a) if pays_without_notebook(&a) => self.discard_waiting(a, self.other_payer_refusal()),
             Some(a) => self.discard_waiting(a, self.quantum_refusal()),
             None => {}
         }

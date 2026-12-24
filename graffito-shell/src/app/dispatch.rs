@@ -251,6 +251,7 @@ impl State {
             PayFromAction::SetCoinStrategy(a0) => self.on_set_coin_strategy(a0),
             PayFromAction::FundingRefresh => self.on_funding_refresh(),
             PayFromAction::PayfromExpand(a0) => self.on_payfrom_expand(a0.into()),
+            PayFromAction::RescanWallet(a0) => self.on_rescan_wallet(a0),
         }
     }
 

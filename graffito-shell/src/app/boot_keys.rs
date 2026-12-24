@@ -260,6 +260,22 @@ pub(crate) fn read_quantum_key() -> Result<Option<Zeroizing<String>>, String> {
     keychain::load_secret_protected(PQ_IMPORTED_ACCOUNT, "unlock your quantum key")
 }
 
+/// Whether a quantum key is saved, on this thread, without a prompt and without
+/// reading it.
+pub(crate) fn quantum_key_present() -> Result<bool, String> {
+    #[cfg(test)]
+    if let Some(there) = SCRIPTED_QUANTUM.with(|s| {
+        s.borrow().as_ref().map(|q| match &q.item {
+            Ok(item) => Ok(item.is_some()),
+            Err(e) if keychain::is_key_lost(e) => Ok(true), // its item is there
+            Err(e) => Err(e.clone()),
+        })
+    }) {
+        return there;
+    }
+    keychain::item_present(PQ_IMPORTED_ACCOUNT)
+}
+
 /// Save the quantum key in place of any other. After an error the store may
 /// hold either key, or none.
 pub(crate) fn store_quantum_key(armor: &str) -> Result<(), String> {

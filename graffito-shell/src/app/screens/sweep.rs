@@ -141,7 +141,7 @@ pub fn update_sweep_screen(&mut self) {
         .unwrap_or(34);
     if st.view.sweep.sweep_fund_external {
         if st.funding.is_none() || st.funding_coins.is_empty() {
-            st.view.sweep.sweep_cost_line = format!("sweeps {total} sats in full — pick a funding wallet for the fee").into();
+            st.view.sweep.sweep_cost_line = format!("sweeps {total} sats in full — pick an external wallet for the fee").into();
             return;
         }
         // notes inputs (taproot) + funding inputs + dest + funding change.
@@ -168,11 +168,11 @@ pub fn update_sweep_screen(&mut self) {
         } else if funding_total >= without_change {
             funding_total
         } else {
-            st.view.sweep.sweep_cost_line = format!("funding wallet holds {funding_total} sats — fee needs ~{without_change}").into();
+            st.view.sweep.sweep_cost_line = format!("external wallet holds {funding_total} sats — fee needs ~{without_change}").into();
             return;
         };
         st.view.sweep.sweep_cost_line = format!(
-                "destination receives {total} sats in full · fee ~{fee} sats from the funding wallet ({} sats change back)",
+                "destination receives {total} sats in full · fee ~{fee} sats from the external wallet ({} sats change back)",
                 funding_total.saturating_sub(fee)
             )
             .into();
@@ -641,11 +641,11 @@ pub fn on_sweep_send(&mut self) {
             // Fee from the funding wallet: the FULL balance rides to the
             // destination, funding change returns to the funding wallet.
             let Some(fund_src) = self.funding.clone() else {
-                self.view.ui.status = "set a funding wallet first".into();
+                self.view.ui.status = "set an external wallet first".into();
                 return;
             };
             if self.funding_coins.is_empty() {
-                self.view.ui.status = "funding wallet has no spendable coins".into();
+                self.view.ui.status = "external wallet has no spendable coins".into();
                 return;
             }
             // Watch identities sweep the whole WALLET (every active
@@ -722,7 +722,7 @@ pub fn on_sweep_send(&mut self) {
                         }
                     }
                     let cost = format!(
-                        "sweep · {} sats arrive in full · fee {} sats from the funding wallet",
+                        "sweep · {} sats arrive in full · fee {} sats from the external wallet",
                         built.sent_to_recipient, built.fee
                     );
                     self.watch_note = None;

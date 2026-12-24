@@ -64,6 +64,7 @@ pub fn refresh_funding_list(&mut self) {
         })
         .collect();
     st.view.ui.funding_wallets = rows;
+    st.update_needs_funding();
 }
 
 /// Make a saved wallet the active funding source: scan it, cache its balance,
@@ -170,19 +171,9 @@ pub fn apply_funding_activation(
             st.funding_change_index = scan.next_change_index;
             st.funding = Some(src);
             st.active_funding_id = Some(id.to_string());
-            // Seed the single-source scratch selection from this wallet's
-            // coins (or its remembered cross-wallet selection), so
-            // `sync_and_finalize_payfrom` mirrors the wallet into
-            // `mixed_selected` — without this the change-default resolver
-            // never saw an external wallet participating and kept
-            // defaulting to the notebook (Sal's rule: external funding
-            // defaults change to THAT wallet's change address).
-            let remembered = st.mixed_coins_for(&format!("wallet:{id}"));
-            st.selected_coins = if remembered.is_empty() {
-                st.funding_coins.iter().map(|c| (c.txid.clone(), c.vout)).collect()
-            } else {
-                remembered
-            };
+            if stay_on_payfrom || st.view.ui.funding_return != Route::Sweep {
+                st.choose_used_wallet_coins();
+            }
             st.view.ui.status = if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
             if stay_on_payfrom {
                 st.view.ui.fund_external = true;
@@ -193,6 +184,7 @@ pub fn apply_funding_activation(
                 st.view.ui.pay_from_balance = format!("{} sats", commas(st.funding_wallets[idx].balance)).into();
                 println!("cb: pay-from wallet:{label}");
                 st.refresh_compose();
+                st.refresh_funding_list(); // the panel shows what was just chosen
             } else if st.view.ui.funding_return == Route::Sweep {
                 // Came from the sweep screen — return there, funding armed.
                 st.view.sweep.sweep_fund_external = true;
@@ -222,6 +214,34 @@ pub fn apply_funding_activation(
             st.view.ui.status = st.request_failed(&e).into();
         }
     }
+}
+
+/// The active external wallet is put to use for a note: every coin it has is
+/// chosen, the one place that does so. Coins already chosen from it stay chosen,
+/// less the ones that are gone. Until then the notebook, the spending wallet or
+/// another external wallet paid; it no longer does. Written into `mixed_selected`, which the panel, the
+/// verdict, the change default (this wallet's own change address) and the build
+/// read. A sweep has no such choice.
+pub fn choose_used_wallet_coins(&mut self) {
+    let Some(id) = self.active_funding_id.clone() else { return };
+    let source = format!("wallet:{id}");
+    let chosen = self.mixed_coins_for(&source);
+    let coins: Vec<(String, u32)> = self
+        .funding_coins
+        .iter()
+        .map(|c| (c.txid.clone(), c.vout))
+        .filter(|c| chosen.is_empty() || chosen.contains(c))
+        .collect();
+    self.payfrom_pick_gone = (!chosen.is_empty() && coins.is_empty()).then_some(id);
+    if matches!(self.payfrom_active_source.as_str(), "notebook" | "spending") {
+        let paid = self.payfrom_active_source.clone();
+        self.mixed_sync_source(&paid, &[]);
+    }
+    // One external wallet can pay for a note, and this is the one asked for.
+    self.mixed_selected.retain(|(s, ..)| !s.starts_with("wallet:"));
+    self.mixed_sync_source(&source, &coins);
+    self.payfrom_active_source = source;
+    self.selected_coins = coins;
 }
 
 /// If `text` is a UR account/descriptor export (BCR crypto-account etc.),
@@ -313,7 +333,12 @@ pub fn on_remove_funding_wallet(&mut self, id: String) {
             self.funding = None;
             self.funding_coins.clear();
         }
+        // Nothing of it stays chosen for the note being written.
+        self.mixed_sync_source(&format!("wallet:{id}"), &[]);
+        self.payfrom_wallet_coins.remove(&id);
+        self.payfrom_pick_gone.take_if(|gone| *gone == id);
         self.save_funding_wallets();
+        self.refresh_compose();
         self.refresh_funding_list();
     }
 

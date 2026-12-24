@@ -59,7 +59,7 @@ use app_core::identity::{
 };
 use app_core::notebooks::{NotebookIndex, SpendingAddr};
 use app_core::psbt_build::{
-    build_funded_sweep_psbt, build_funding_psbt, build_watch_bump_psbt, build_watch_note_psbt_multi,
+    build_funded_sweep_psbt, build_watch_bump_psbt, build_watch_note_psbt_multi,
     build_watch_spend_psbt, predict_keyspend_vsize, sign_own_taproot_inputs, BuiltPsbt,
     FundingPlan, NoteParams, WatchCoin,
 };
@@ -212,6 +212,18 @@ pub enum SyncStatus {
 /// key on file at all (outer `Option`), and if so, whether the stored
 /// armor parsed (inner `Result`).
 pub type PqRecipientCacheEntry = (String, Option<Result<(app_core::passphrase::MlKemLevel, String), String>>);
+
+/// What a scan of this session answered for, per coin list of the wallet. A
+/// failed scan and a broadcast take the mark away; the next good scan sets it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CoinsKnown {
+    /// The notebook (network and address) whose own coins are known.
+    pub notebook: Option<(Network, String)>,
+    /// That scan also read that its address never received or spent anything.
+    pub notebook_unused: bool,
+    pub change: bool,
+    pub spending: bool,
+}
 
 /// An external-wallet activation scan running on a worker thread.
 #[derive(Clone, Debug)]
@@ -779,6 +791,12 @@ pub struct State {
     /// In-flight Pay-from header-tap wallet scan (off the shell thread), if any.
     pub payfrom_scan: Option<FundingActivation>,
     pub payfrom_scan_gen: u64,
+    /// Which of this wallet's own coin lists the last scan of this session
+    /// answered for (`HomeView.needs_funding`).
+    pub coins_known: CoinsKnown,
+    /// The active external wallet whose chosen coins were all gone after a
+    /// rescan: signing says so (`external_pick`) until they choose again.
+    pub payfrom_pick_gone: Option<String>,
     /// In-flight "Refresh balance" scan on the External wallets list, if any.
     pub refresh_scan: Option<FundingActivation>,
     pub refresh_scan_gen: u64,
@@ -1047,7 +1065,7 @@ pub struct WConsol {
 /// Watch-mode compose in progress on the sign screen: everything needed
 /// to record the (public) note after the externally signed broadcast.
 pub struct WatchNote {
-    pub text: String,
+    pub text: Zeroizing<String>,
     pub recipient: Option<String>,
     /// Multi-recipient (2+ only) — see `PendingPayload::ComposeSpending.
     /// recipients`. Covers every path that ends up on the shared PSBT sign
@@ -1597,6 +1615,8 @@ impl State {
             funding_act_gen: 0,
             payfrom_scan: None,
             payfrom_scan_gen: 0,
+            coins_known: CoinsKnown::default(),
+            payfrom_pick_gone: None,
             refresh_scan: None,
             refresh_scan_gen: 0,
             bump_fetch: None,
@@ -1934,6 +1954,10 @@ mod funding_activation_tests;
 #[cfg(test)]
 mod fees_async_tests;
 #[cfg(test)]
+mod pay_sources_tests;
+#[cfg(test)]
+mod external_note_tests;
+#[cfg(test)]
 mod async_net_tests;
 #[cfg(test)]
 mod net_thread_contract_tests;
@@ -1953,6 +1977,8 @@ mod welcome_busy_tests;
 mod pending_mnemonic_tests;
 #[cfg(test)]
 mod node_url_tests;
+#[cfg(test)]
+mod layer_payer_tests;
 #[cfg(test)]
 mod node_login_tests;
 

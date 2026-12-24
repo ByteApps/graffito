@@ -241,7 +241,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D32. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D24.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D32. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D24, D26.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
@@ -265,12 +265,11 @@ For the design pass. Each is a place where code and guide disagree today. Each h
     | "Consolidated · …" | "Coins combined · …" |
 
 - **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
-- **D26.** The shell's lines on the send-all form say "funding wallet" where the guide and the other Android labels say "external wallet": "Set a funding wallet" (`graffito-shell/src/app/screens/compose.rs`), "pick a funding wallet for the fee" and "funding wallet holds" (`graffito-shell/src/app/screens/sweep.rs`), and the status "set a funding wallet first" (both files). `sweepCostIsProblem` and `sweepCostText` (`ui/screens/SweepScreen.kt`) accept "funding wallet holds" and "external wallet holds", so the shell's string can change first; a later Android change then removes the "funding wallet holds" match and its cases in `WaveFiveAScreensTest`.
-- **D27.** On Android, an empty unfunded notebook's "Receive" (`ui/screens/HomeScreen.kt`, a tonal button) is weaker than the button that writes a note, though funding comes first. Needs a field from the shell that says whether anything can pay: the balance line alone misses change coins, the spending and external wallets, and a first scan that has not ended.
+- **D27.** On Android, an empty unfunded notebook's "Receive" (`ui/screens/HomeScreen.kt`, a tonal button) is weaker than the button that writes a note, though funding comes first. The shell now says when: `HomeView.needsFunding` is true only when it is known that nothing can pay. Android still has to make Receive the main button while it is true and the list is empty, and to keep today's layout while it is false.
 - **D28.** On Android, a Dropped note's status shows a dot, not an error icon, and "Send again" is a text button, not a button of its own weight (`ui/screens/NoteScreen.kt`).
 - **D29.** The security label for a note to myself (`pq_security_label` in `graffito-core/src/seclabel.rs`) says "seed"; it should say "recovery phrase".
 - **D30.** On Android, three empty screens do not use `EmptyState` (`ui/screens/Common.kt`): an unfunded notebook's home (`ui/screens/HomeScreen.kt`), contacts (`ui/screens/ContactsScreen.kt`) and external wallets (`ui/screens/ExternalWalletScreens.kt`).
-- **D31.** On Android, an empty external wallet's panel in Pay from (`ui/screens/PayFromScreen.kt`) has no action: the shell cannot rescan it from there.
+- **D31.** On Android, an empty external wallet's panel in Pay from (`ui/screens/PayFromScreen.kt`) has no action. The shell can now rescan it: Android still has to add the button, which sends `PayFromAction.RescanWallet` with the wallet's id and is off while the row is `busy`.
 
 ## Changing this guide
 

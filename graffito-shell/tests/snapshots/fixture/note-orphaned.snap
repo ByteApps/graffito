@@ -627,6 +627,7 @@ Views {
         notes_more: 0,
         filter_only_mode: false,
         published_seq: 0,
+        needs_funding: false,
     },
     note: NoteView {
         note_detail: "Rotate the staging keys before Friday.\n\nid: 7291bbb4…\nkind: own · public\ntxids: 7291bbb4adf73df34d7a24d499580abbc18e2048ec2044e765bd6393c02e1784\nheight: unconfirmed\n",

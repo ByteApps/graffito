@@ -1739,6 +1739,7 @@ pub fn apply_notebook_compose_result(&mut self, r: NotebookComposeResult) {
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
+            st.payfrom_pick_gone = None;
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;
@@ -1850,6 +1851,7 @@ pub fn apply_spending_compose_result(&mut self, r: SpendingComposeResult) {
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
+            st.payfrom_pick_gone = None;
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;
@@ -1990,6 +1992,7 @@ pub fn apply_mixed_compose_result(&mut self, r: MixedComposeResult) {
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
+            st.payfrom_pick_gone = None;
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;
@@ -2097,6 +2100,7 @@ pub fn apply_discovery_result(&mut self, r: DiscoveryResult) {
     println!("cb: notebook-discovery found={} added={added}", r.found.len());
     if added > 0 {
         st.update_notebook_list();
+        st.update_needs_funding();
     }
 }
 
@@ -2422,6 +2426,8 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
                         println!("cb: spend-confirmed n={n}");
                     }
                     apply_dropped_checks(st.store.as_mut().unwrap(), dropped_lookup, dropped_unspent);
+                    // This scan's own answer: a stamp from an earlier one says nothing now.
+                    let scanned = new_stats.clone();
                     if let Some(ns) = new_stats {
                         // Stamped only AFTER a successful apply, and the
                         // stats were fetched BEFORE the bundle — so a tx
@@ -2447,16 +2453,19 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
                         st.store.as_ref().unwrap().tip_height
                     );
                     st.save_store();
+                    st.mark_notebook_coins(true, scanned.as_ref());
                     st.set_sync_status(&crate::copy::up_to_date(stats.notes_seen));
                 }
                 Err(e) => {
                     let why = crate::app::util::without_addresses(&e.to_string());
+                    st.mark_notebook_coins(false, None);
                     st.set_sync_status(&crate::copy::apply_failed(&why));
                 }
             }
         }
         Err(e) => {
             println!("cb: refresh err={e}");
+            st.mark_notebook_coins(false, None);
             st.set_sync_status(&st.notes_scan_failed(&e));
         }
     }
@@ -2562,6 +2571,9 @@ pub fn apply_refresh_result(&mut self, r: RefreshResult) {
             &r.address[..12.min(r.address.len())]
         );
         st.last_scan_paths = Some((r.paths, r.pages));
+        // "Unchanged" means the stamp equals what this scan just read.
+        let stats = st.store.as_ref().and_then(|s| s.addr_stats.clone());
+        st.mark_notebook_coins(true, stats.as_ref());
         st.set_sync_status(crate::copy::UP_TO_DATE);
         st.update_home();
         return;
@@ -2630,6 +2642,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     // needed. On error, leave `st.change_coins` at its last-known value
     // (same "don't clobber on failure" rule the spending scan uses)
     // rather than blanking a screen the user is actively looking at.
+    st.coins_known.change = r.change.is_ok();
     match &r.change {
         Ok(coins) => {
             println!("cb: change-coins n={}", coins.len());
@@ -3107,6 +3120,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
         st.after_stale_spending_scan(joined);
         return;
     }
+    st.coins_known.spending = r.scan.is_ok();
     match r.scan {
         Ok(scan) => {
             // Discovery bookkeeping (used addresses + next indexes) comes
@@ -3182,6 +3196,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
 /// [`spending_refresh_async`] first).
 pub fn update_spending_ui(&mut self) {
     let st = self;
+    st.update_needs_funding();
     st.view.ui.spending_capable = st.spending_capable;
     let enabled = st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false);
     st.view.ui.spending_enabled = enabled;

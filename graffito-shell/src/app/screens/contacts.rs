@@ -305,6 +305,7 @@ pub fn pick_contact_core(&mut self, addr: &str) {
     st.sp_expanded = false;
     st.payfrom_expanded_source.clear();
     st.payfrom_wallet_coins.clear();
+    st.payfrom_pick_gone = None;
     // A fresh primary pick starts a fresh recipient list — extra
     // multi-select chips from a PRIOR compose must never leak into this
     // one (mirrors every other per-compose-session reset above).
