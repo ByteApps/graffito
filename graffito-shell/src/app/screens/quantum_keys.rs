@@ -253,7 +253,7 @@ fn quantum_key_may_be_saved(&self) -> bool {
 /// Where a new wallet lands: say that it would use the quantum key of the
 /// erased one, until Quantum keys is opened. A scan starts on landing and would
 /// wipe the line, so it takes the place of no status and of a scan's progress.
-pub(in crate::app) fn settle_left_quantum_key(&mut self) {
+pub fn settle_left_quantum_key(&mut self) {
     let ui = &mut self.view.ui;
     if self.keys.pq_look.left
         && self.ident.is_some()

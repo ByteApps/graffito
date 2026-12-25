@@ -92,6 +92,10 @@ mod toolkit_free_contract;
 mod core_rpc_settings_tests;
 mod ui_flow_quantum_key;
 
+/// An erase that leaves the quantum key is said in the Slint app too, and
+/// `sync_out` settles what the driver's `settle_screens` does.
+mod settle_parity;
+
 /// U8 (plans/PLAN-graffito-app-arch.md): in-process ports of the never-calibrated
 /// pq compose legs of the coordinate Mac suite
 /// (ui-automation/tests/graffito-app-selfpq.sh, SUPERSEDED — see its own
