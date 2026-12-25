@@ -18,8 +18,9 @@ pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<Zeroizing<Str
     // silently — most visibly on a fresh install, where tapping Restore on an
     // unlocked phone was the whole authentication story (Sal, 2026-07-26).
     // The gated variant adds an LAContext check for exactly that shape; the
-    // local-ACL shape is unchanged, the OS already prompts. Only the TAP path
-    // uses it — the deferred auto-unlock reads directly, off-thread.
+    // local-ACL shape is unchanged, the OS already prompts. The
+    // deferred auto-unlock takes it too while "Ask to unlock" is on; otherwise
+    // it reads directly. Both off-thread.
     match r {
         Ok(Some(m)) => Some(m),
         Ok(None) => {
@@ -41,7 +42,7 @@ pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<Zeroizing<Str
         }
         Err(e) if e == "cancelled" => {
             println!("cb: unlock cancelled");
-            v.ui.status = "unlock cancelled — tap Restore to try again".into();
+            v.ui.status = crate::copy::NOT_UNLOCKED.into();
             None
         }
         Err(e) => {

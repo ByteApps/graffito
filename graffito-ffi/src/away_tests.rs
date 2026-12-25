@@ -107,7 +107,7 @@ fn until(what: &str, ok: &dyn Fn() -> bool) {
 /// The same data and key store at the next launch, which unlocks on its own.
 fn relaunch(f: &Fixture, cancel_boot_unlock: bool) -> Arc<GraffitoApp> {
     f.app.shutdown();
-    let config = AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false };
+    let config = AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false, can_ask_to_unlock: false };
     start_app(config, f.host.clone(), RealOpts { offline: true, cancel_boot_unlock, ..Default::default() }).expect("relaunch")
 }
 
@@ -149,7 +149,7 @@ fn a_boot_unlock_the_user_cancelled_is_not_repeated() {
     let f = opened();
     let app = relaunch(&f, true);
     app.entered_background();
-    until("cancelled", &|| app.ui().status.starts_with("unlock cancelled") && at_the_door(&app));
+    until("cancelled", &|| app.ui().status.starts_with("Not unlocked.") && at_the_door(&app));
     for _ in 0..2 {
         app.entered_foreground();
         not_asked_again(&app);

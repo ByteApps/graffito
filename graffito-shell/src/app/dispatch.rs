@@ -155,6 +155,7 @@ impl State {
             SettingsAction::SetComposeDefaultCoins(a0) => self.on_set_compose_default_coins(a0.into()),
             SettingsAction::SetComposeDefaultPqMlkem(a0) => self.on_set_compose_default_pq_mlkem(a0.into()),
             SettingsAction::SetBlockScreenshots(on) => self.on_set_block_screenshots(on),
+            SettingsAction::SetAskToUnlock(on) => self.on_set_ask_to_unlock(on),
         }
     }
 

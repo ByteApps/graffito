@@ -685,7 +685,7 @@ DRIVER_BOOT_KEYS = [re.compile(r"(?m)^%s$" % re.escape(line)) for line in (
     "pub use crate::app::boot_keys::KEYCHAIN_WORKER_FAILED;",
 )] + [re.compile(r"(?<![\w:.#])" + re.escape(call)) for call in (
     "boot_keys::boot_identity_from_env(st)",
-    "boot_keys::unlock_saved(ctx)",
+    "boot_keys::unlock_saved(ctx, st.asks_to_unlock())",
     "boot_keys::probe_saved(ctx)",
     "boot_keys::sync_status(ctx)",
     "boot_keys::unlock_gated(ctx)",
@@ -1822,7 +1822,7 @@ def self_test():
                     "use crate::app::boot_keys;",
                     "pub use crate::app::boot_keys::KEYCHAIN_WORKER_FAILED;",
                     "    boot_keys::boot_identity_from_env(st);",
-                    "    boot_keys::unlock_saved(ctx);",
+                    "    boot_keys::unlock_saved(ctx, st.asks_to_unlock());",
                     "    boot_keys::probe_saved(ctx);",
                     "    boot_keys::sync_status(ctx);",
                     "    boot_keys::unlock_gated(ctx);",
@@ -1897,7 +1897,7 @@ def self_test():
                     ("    let _ = State::r#activate(st, &m, false);", "activate"),
                     ("    let _ = st.r#keys.r#material.is_some();", "keys.material"),
                     ("    r#boot_keys::unlock_gated(ctx);", "boot_keys"),
-                    ("    boot_keys::r#unlock_saved(ctx);", "boot_keys")):
+                    ("    boot_keys::r#unlock_saved(ctx, st.asks_to_unlock());", "boot_keys")):
                 n, out = with_line(line)
                 expect("driver: %r is a problem, as %r" % (line.strip(), term),
                        (n, bool(out) and out[0].startswith("key-call: %s:%d: %s in" % (DRIVER_FILE, last, term))), (1, True))

@@ -124,7 +124,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | SettingsAction::SetNodeCoreSaveCreds(_) | SettingsAction::SetExplorerPreset(_) | SettingsAction::SetExplorerCustom(_)
             | SettingsAction::SetComposeDefaultVisibility(_) | SettingsAction::SetComposeDefaultFee(..)
             | SettingsAction::SetComposeDefaultGift(_) | SettingsAction::SetComposeDefaultPayfrom(_)
-            | SettingsAction::SetComposeDefaultCoins(_) | SettingsAction::SetComposeDefaultPqMlkem(_) | SettingsAction::SetBlockScreenshots(_))
+            | SettingsAction::SetComposeDefaultCoins(_) | SettingsAction::SetComposeDefaultPqMlkem(_) | SettingsAction::SetBlockScreenshots(_)
+            | SettingsAction::SetAskToUnlock(_))
         // These bring, stage or make the key they use.
         | Action::BackupWords(BackupWordsAction::BackupContinue | BackupWordsAction::RegenerateWords)
         | Action::ImportKey(ImportKeyAction::ImportChanged(_) | ImportKeyAction::ImportConfirm(_) | ImportKeyAction::ImportScan
@@ -203,7 +204,7 @@ impl State {
         if !reveal && (self.has_material() || !needs_seed(&a, self)) {
             return Some(a);
         }
-        if self.keys.pending_unlock.is_some() || self.keys.reveal_asked {
+        if self.prompt_is_up() {
             println!("cb: unlock busy");
             self.put_switch_back(&a);
             return None;
@@ -215,6 +216,11 @@ impl State {
         self.wait_for_key(a, false, crate::copy::UNLOCK_WAITING);
         boot_keys::unlock_for_tap(ctx, self.keys.material.clone(), self.wallet_gen);
         None
+    }
+
+    /// Whether a tap already waits for a system prompt: never two at once.
+    pub(in crate::app) fn prompt_is_up(&self) -> bool {
+        self.keys.pending_unlock.is_some() || self.keys.reveal_asked || self.ask_off != AskOff::Idle
     }
 
     fn wait_for_key(&mut self, a: Action, quantum: bool, line: &str) {
@@ -432,7 +438,7 @@ impl State {
         {
             return Some(a);
         }
-        if self.keys.pending_unlock.is_some() || self.keys.reveal_asked {
+        if self.prompt_is_up() {
             println!("cb: unlock busy");
             return None;
         }

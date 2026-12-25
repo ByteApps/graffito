@@ -58,6 +58,7 @@ fn boot_release(dir: &std::path::Path) -> State {
             data_dir: Some(dir.to_path_buf()),
             network: Some("regtest".into()),
             block_screenshots_default: true,
+            ..Default::default()
         },
     )
 }

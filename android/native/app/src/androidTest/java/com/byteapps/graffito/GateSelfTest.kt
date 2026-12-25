@@ -59,7 +59,7 @@ class GateSelfTest {
                     )
                 }
             },
-            confirmButton = { TextButton(onClick = {}, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove key and start over") } },
+            confirmButton = { TextButton(onClick = {}, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove keys and start over") } },
             dismissButton = { TextButton(onClick = {}, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } },
         )
     }

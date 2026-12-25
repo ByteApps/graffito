@@ -45,7 +45,7 @@ fn run_and_driver_startup_contain_the_same_steps() {
     // `startup()` calls: each call must be in `startup()`, and its step in either file.
     let startup = &drv[drv.find("fn startup(").expect("startup()")..];
     let startup = &startup[..startup.find("\n}\n").expect("the end of startup()")];
-    for entry in ["boot_identity_from_env(st)", "unlock_saved(ctx)", "probe_saved(ctx)", "sync_status(ctx)", "watch_icloud(&ctx.poster)"] {
+    for entry in ["boot_identity_from_env(st)", "unlock_saved(ctx, st.asks_to_unlock())", "probe_saved(ctx)", "sync_status(ctx)", "watch_icloud(&ctx.poster)"] {
         assert!(startup.contains(&format!("boot_keys::{entry}")), "startup() must call boot_keys::{entry}");
     }
     let keys = include_str!("../../graffito-shell/src/app/boot_keys.rs");

@@ -92,7 +92,8 @@ pub enum LoadOutcome {
     KeyLost(LostReason),
     /// Some other failure: the generic error string, as before step 0.
     Failed,
-    /// The decrypt went through.
+    /// The decrypt went through; for a look without a decrypt
+    /// ([`load_behind_prompt`]), the key was found.
     Decrypted,
 }
 
@@ -113,6 +114,28 @@ pub fn classify_load(blob_present: bool, alias_present: bool, fault: KeystoreFau
         KeystoreFault::Unrecoverable => LoadOutcome::Failed,
         KeystoreFault::Other => LoadOutcome::Failed,
     }
+}
+
+/// A load behind the system prompt. `look` runs first, without a prompt: when it
+/// proves that there is nothing to open (no blob, or its key is gone), that is
+/// the answer and nobody is asked. Every other outcome asks, also a look that
+/// failed: it proves nothing. `read` runs only after `ask` passed.
+pub fn load_behind_prompt<T>(
+    account: &str,
+    look: impl FnOnce() -> LoadOutcome,
+    ask: impl FnOnce() -> Result<(), String>,
+    read: impl FnOnce() -> Result<Option<T>, String>,
+) -> Result<Option<T>, String> {
+    match look() {
+        LoadOutcome::NotFound => return Ok(None),
+        LoadOutcome::KeyLost(reason) => {
+            eprintln!("{}", key_lost_log_line(account, reason));
+            return Err(KEY_LOST.to_string());
+        }
+        LoadOutcome::Failed | LoadOutcome::Decrypted => {}
+    }
+    ask()?;
+    read()
 }
 
 /// The account CLASS for log lines: `seed` (`identity-key`), `quantum`
@@ -162,6 +185,62 @@ mod tests {
         // errors throw it too): a generic failure, never "lost", so Welcome
         // keeps the retry door and nothing invites overwriting the blob.
         assert_eq!(classify_load(true, true, F::Unrecoverable), LoadOutcome::Failed);
+    }
+
+    /// Nothing to open: no prompt and no read. Anything else, also a look that
+    /// failed, asks first and reads only after a pass.
+    #[test]
+    fn a_prompt_is_shown_only_for_something_that_may_open() {
+        for blob in [false, true] {
+            for alias in [false, true] {
+                for f in FAULTS {
+                    for passes in [false, true] {
+                        let look = classify_load(blob, alias, f);
+                        let steps = std::cell::RefCell::new(Vec::new());
+                        let r = load_behind_prompt(
+                            "bridge-test-x",
+                            || look,
+                            || {
+                                steps.borrow_mut().push("ask");
+                                if passes { Ok(()) } else { Err("cancelled".into()) }
+                            },
+                            || {
+                                steps.borrow_mut().push("read");
+                                Ok(Some("text"))
+                            },
+                        );
+                        let lost = !alias || f == F::PermanentlyInvalidated;
+                        let (want, ran): (Result<Option<&str>, String>, &[&str]) = match (blob, lost, passes) {
+                            (false, ..) => (Ok(None), &[]),
+                            (true, true, _) => (Err(KEY_LOST.into()), &[]),
+                            (true, false, false) => (Err("cancelled".into()), &["ask"]),
+                            (true, false, true) => (Ok(Some("text")), &["ask", "read"]),
+                        };
+                        assert_eq!((r, &steps.borrow()[..]), (want, ran), "blob={blob} alias={alias} {f:?} {passes}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// `android.rs` does not compile here, so by source: its gated reads go
+    /// through the function above, and the look before the prompt makes no key
+    /// and decrypts nothing.
+    #[test]
+    fn androids_gated_reads_look_before_they_ask() {
+        let src = include_str!("android.rs");
+        let body = |name: &str| src.split(name).nth(1).unwrap().split("\n}\n").next().unwrap();
+        let gated = body("pub fn load_secret_gated(");
+        for part in ["load_behind_prompt(", "|| look_for_key(account)", "|| user_presence_check(prompt)", "|| load_secret_protected(account, prompt)"] {
+            assert!(gated.contains(part), "{part}: {gated}");
+        }
+        assert!(body("pub fn reveal_secret(").contains("load_secret_gated(account, prompt)"));
+        assert_eq!(src.matches("user_presence_check(prompt)").count(), 1, "no other way to the prompt");
+        let look = body("fn look_for_key(");
+        assert!(look.contains("load_key("));
+        for never in ["decrypt(", "load_secret", "key_for_store(", "create_key(", "containsAlias", "fs::"] {
+            assert!(!look.contains(never), "{never}: {look}");
+        }
     }
 
     #[test]

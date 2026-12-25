@@ -175,8 +175,8 @@ fn apply_unlock_outcome(&mut self, r: Result<Option<Zeroizing<String>>, String>)
         // Both failure branches REVEAL the door. The auto-unlock branch
         // never runs the `identity_exists` probe (it went straight for the
         // key), so `saved_key_present` is still false here — and the status
-        // line tells the user to "tap Restore" on a door that isn't
-        // rendered. We know an item exists: that is why we tried to unlock
+        // line would say that the key is still saved with no door to it on
+        // the screen. We know an item exists: that is why we tried to unlock
         // it. (Until 2026-07-26 the separate "Restore from iCloud" door
         // accidentally covered this, but only for a SYNCED key.)
         // The saved blob is still on disk but the phone's key store no longer
@@ -200,7 +200,7 @@ fn apply_unlock_outcome(&mut self, r: Result<Option<Zeroizing<String>>, String>)
             println!("cb: unlock cancelled");
             s.saved_key_present = true;
             s.view.onboarding.saved_key_present = true;
-            s.view.ui.status = "unlock cancelled — tap Restore to try again".into();
+            s.view.ui.status = crate::copy::NOT_UNLOCKED.into();
         }
         Err(e) => {
             println!("cb: unlock err={e}");

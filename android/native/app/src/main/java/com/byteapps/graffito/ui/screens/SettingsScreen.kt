@@ -710,7 +710,7 @@ fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                     Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
                     Text(
-                        "Back up your recovery phrase or private key, and any quantum key, first. They are deleted from this device for good.",
+                        "First back up your recovery phrase or private key, and any quantum key. They are deleted from this device for good.",
                         Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -722,7 +722,7 @@ fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.RESET_IDENTITY)) {
-                Text("Remove key and start over", color = MaterialTheme.colorScheme.error)
+                Text("Remove keys and start over", color = MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NAV_BACK)) { Text("Cancel") } },

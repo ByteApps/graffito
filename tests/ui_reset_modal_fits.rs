@@ -35,7 +35,7 @@ fn reset_modal_names_the_quantum_key_and_fits() {
             };
             one("This returns to onboarding.");
             one("Your notes and funds stay on the chain. Import the same keys with the same account to get them back.");
-            one("Back up your recovery phrase or private key, and any quantum key, first. They are deleted from this device for good.");
+            one("First back up your recovery phrase or private key, and any quantum key. They are deleted from this device for good.");
             let top = one("Switch identity?").absolute_position().y;
             let button = one("Remove key & switch");
             let bottom = button.absolute_position().y + button.size().height;

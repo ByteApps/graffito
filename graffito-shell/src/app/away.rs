@@ -149,8 +149,8 @@ impl State {
         }
     }
 
-    /// The boot unlock read the key, and it was dropped only because the app was
-    /// away: Welcome offers the saved wallet, and the return asks again. That
+    /// The boot unlock read the key without a prompt, and it was dropped only because
+    /// the app was away, or it did not ask for that reason: Welcome offers the saved wallet, and the return asks again. That
     /// may have come before this.
     pub(in crate::app) fn boot_unlock_dropped(&mut self, alive: &Arc<AtomicBool>) {
         println!("cb: boot unlock put off (away)");
@@ -174,7 +174,7 @@ impl State {
         }
         println!("cb: boot unlock again");
         self.begin_boot_saved_key_check();
-        boot_keys::unlock_saved_again(&self.poster, alive, self.keys.material.clone());
+        boot_keys::unlock_saved_again(&self.poster, alive, self.keys.material.clone(), self.asks_to_unlock());
     }
 
     /// Whatever was chosen on Welcome since goes first: a restore, a create or

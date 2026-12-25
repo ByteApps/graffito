@@ -63,13 +63,13 @@ fn both_boot_paths_mark_the_boot_check_pending_in_both_branches() {
     // driver.rs starts each worker through a `boot_keys` entry point: the call
     // stands for the keychain call, which must sit inside that entry point.
     let keys = &code(include_str!("boot_keys.rs"));
-    for (entry, call) in [("unlock_saved", "load_secret_protected("), ("probe_saved", "identity_exists(")] {
-        let at = keys.find(&format!("fn {entry}(ctx: &Ctx) {{")).unwrap_or_else(|| panic!("no entry point {entry}"));
+    for (entry, call) in [("unlock_saved(ctx: &Ctx, asks: bool)", "read_saved(asks)"), ("probe_saved(ctx: &Ctx)", "identity_exists(")] {
+        let at = keys.find(&format!("fn {entry} {{")).unwrap_or_else(|| panic!("no entry point {entry}"));
         let body = &keys[at..at + keys[at..].find("\n}\n").expect("its end")];
         assert!(body.contains(call), "{entry} makes the {call} call");
     }
     for (path, src, opted_in, other, unlock, probe) in [
-        ("graffito-shell/src/driver.rs", DRIVER, "} else if st.auto_unlock {", "println!(\"cb: boot auto-unlock=0\");", "boot_keys::unlock_saved(ctx)", "boot_keys::probe_saved(ctx)"),
+        ("graffito-shell/src/driver.rs", DRIVER, "} else if st.auto_unlock {", "println!(\"cb: boot auto-unlock=0\");", "boot_keys::unlock_saved(ctx, st.asks_to_unlock())", "boot_keys::probe_saved(ctx)"),
         ("src/lib.rs", ROOT, "} else if s.auto_unlock {", "\n        } else {\n", "load_secret_protected", "identity_exists"),
     ] {
         assert_eq!(boot_guard_problem(src, opted_in, other, unlock, probe), None, "{path}");

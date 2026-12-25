@@ -643,7 +643,7 @@ impl State {
             fees_fetch_gen: _, fees_failed: _, fees_node: _, fees_no_estimate: _,
             fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
             pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
-            block_screenshots_saved: _, saved_key_present: _, welcome_answers: _,
+            block_screenshots_saved: _, can_ask_to_unlock: _, ask_to_unlock_saved: _, saved_key_present: _, welcome_answers: _,
             create_replace_ack: _, boot_check_pending: _, unlock_asked: _, seed_store_failures: _, unlock_unproven: _, welcome_busy: _, new_word_count: _,
             funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
             bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
@@ -661,13 +661,17 @@ impl State {
             funding_coins, ur_frames, nb_addrs, xacct_addrs, core_rpc_watch, spending_coins,
             change_coins, mixed_selected, payfrom_expanded_source, payfrom_active_source,
             payfrom_wallet_coins, change_choice, picking_extra, pq_passphrase_verified,
-            coins_overridden, consolidate_coins, compose_oversize, discovery_pending, boot_unlock_owed,
+            coins_overridden, consolidate_coins, compose_oversize, discovery_pending, boot_unlock_owed, ask_off,
             spending_capable, spending_scanned, nb_expanded, sp_expanded, payfrom_aligning,
             compose_busy, payfrom_manual, wallet_tx_busy, account, nb_index, compose_fold_shown,
             funding_change_index, scan_partial_new, wallet_gen, keys, coins_known, payfrom_pick_gone,
         } = self;
         *wallet_gen += 1;
         *boot_unlock_owed = None;
+        // A prompt that is still up was about this wallet: its answer changes nothing.
+        if *ask_off == AskOff::Asked {
+            *ask_off = AskOff::Void;
+        }
         #[rustfmt::skip]
         let KeyState {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
@@ -774,6 +778,7 @@ impl State {
         v.quantum_keys.pq_desc_1024 = old.quantum_keys.pq_desc_1024;
         v.settings.settings_network = old.settings.settings_network;
         v.settings.block_screenshots = old.settings.block_screenshots;
+        v.settings.ask_to_unlock = old.settings.ask_to_unlock;
         v.settings.node_core_save_creds = old.settings.node_core_save_creds;
         v.ui = UiView {
             screen: old.ui.screen,

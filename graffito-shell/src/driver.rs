@@ -897,7 +897,7 @@ fn startup(st: &mut State, ctx: &Ctx) {
         // present, so a create in that window asks first (no probe: the
         // launch path makes no extra keychain call).
         st.begin_boot_saved_key_check();
-        boot_keys::unlock_saved(ctx);
+        boot_keys::unlock_saved(ctx, st.asks_to_unlock());
     } else {
         println!("cb: boot auto-unlock=0");
         // Not opted in: only learn whether to offer "Restore saved key". Until

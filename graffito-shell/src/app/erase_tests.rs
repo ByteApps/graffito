@@ -2,7 +2,8 @@
 //! fails, there or on Remove, is said. Driven through the driver's dispatch.
 
 use super::unlock_tests::{armor, asks, launched, lost, reads, App, OTHER};
-use crate::app::boot_keys::{read_quantum_key, QuantumAnswer, SCRIPTED_QUANTUM, SEED_KEPT};
+use crate::app::boot_keys::{read_for_boot, read_quantum_key, BootAnswer, QuantumAnswer, SCRIPTED_BOOT, SCRIPTED_QUANTUM, SEED_KEPT};
+use crate::app::{AskOff, State};
 use crate::*;
 
 const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -220,4 +221,97 @@ fn a_failed_remove_keeps_the_quantum_key_shown() {
     SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().keeps = false);
     app.tap(QuantumKeysAction::PqImportRemove);
     assert_eq!(app.quantum_screen(), (QuantumKeyState::None, "", ""));
+}
+
+/// An erase that leaves both keys, with "Ask to unlock" on, or neither.
+fn erased(left: bool, before: impl FnOnce(&mut State)) -> App {
+    let mut app = launched(true, armor(7));
+    app.st.can_ask_to_unlock = true;
+    before(&mut app.st);
+    if left {
+        SEED_KEPT.with(|s| *s.borrow_mut() = Some(Err("no answer".into())));
+        quantum_delete_fails();
+    }
+    app.erase();
+    app
+}
+
+fn door(app: &App) -> (bool, bool) {
+    (app.st.view.onboarding.saved_key_present, app.st.view.onboarding.create_replaces_saved)
+}
+
+/// The boot check began before the erase and answers after it, whatever it
+/// found: Welcome shows what the erase found out, and no prompt follows.
+#[test]
+fn a_boot_answer_from_before_the_erase_changes_nothing() {
+    type Answer = fn(&State) -> BootAnswer;
+    let answers: [(&str, Answer); 6] = [
+        ("read", |st| read_for_boot(&st.keys.material, true, || super::unlock_tests::key(ABANDON))),
+        ("cancelled", |st| read_for_boot(&st.keys.material, true, || Err("cancelled".into()))),
+        ("lost", |st| read_for_boot(&st.keys.material, true, lost)),
+        ("nothing saved", |st| read_for_boot(&st.keys.material, true, || Ok(None))),
+        ("without a prompt", |st| read_for_boot(&st.keys.material, false, || super::unlock_tests::key(ABANDON))),
+        ("away, not asked", |_| BootAnswer::NotAsked),
+    ];
+    for left in [false, true] {
+        for (what, answer) in &answers {
+            let mut app = erased(left, State::begin_boot_saved_key_check);
+            assert!(app.st.view.onboarding.welcome_busy, "{what}: Welcome waits for the answer");
+            let said = app.status().to_string();
+            assert_eq!(said, copy::erase_incomplete(!left, !left));
+            let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let r = answer(&app.st);
+            SCRIPTED_BOOT.with(|s| *s.borrow_mut() = Some(Vec::new()));
+            app.st.apply_boot_answer(Ok(r), &alive);
+            app.st.unlock_on_return(&alive);
+            app.effects();
+            assert_eq!(SCRIPTED_BOOT.with(|s| s.borrow_mut().take()), Some(vec![]), "{what}: no prompt");
+            assert!(app.st.ident.is_none() && !app.st.has_material(), "{what}: the wallet stays erased");
+            assert_eq!((app.status(), door(&app), app.st.view.onboarding.key_lost), (said.as_str(), (left, left), false), "{what}");
+            assert!(!app.st.view.onboarding.welcome_busy, "{what}");
+            assert_eq!(app.st.keys.pq_look.left, left, "{what}");
+        }
+        // The check that only looks, with the setting for automatic unlock off.
+        for found in [false, true] {
+            let mut app = erased(left, State::begin_boot_saved_key_check);
+            app.st.apply_saved_key_probe(found);
+            app.effects();
+            assert_eq!((door(&app), app.st.view.onboarding.welcome_busy), ((left, left), false), "found={found}");
+        }
+    }
+}
+
+/// The door of a seed that may be left, answered without a key: the quantum key
+/// that was left is still remembered, and deleted before the next wallet.
+#[test]
+fn a_restore_without_a_key_still_remembers_the_left_quantum_key() {
+    let ends: [(super::unlock_tests::Answer, bool, bool); 3] =
+        [(Err("cancelled".into()), true, false), (lost(), false, true), (Ok(None), false, false)];
+    for (answer, door_stays, card) in ends {
+        let mut app = erased(true, |_| ());
+        assert!(app.st.begin_restore_saved_key());
+        app.st.finish_restore(answer);
+        app.effects();
+        let v = &app.st.view.onboarding;
+        assert_eq!((v.saved_key_present, v.key_lost, app.st.keys.pq_look.left), (door_stays, card, true));
+        SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().keeps = false);
+        app.import(OTHER);
+        assert!(matches!(read_quantum_key(), Ok(None)));
+        assert!(!app.st.keys.pq_look.left && !app.st.view.onboarding.key_lost);
+    }
+}
+
+/// The prompt that turns "Ask to unlock" off is still up when the wallet goes:
+/// its answer neither changes the setting nor hides that a key may be left.
+#[test]
+fn the_ask_to_unlock_answer_after_an_erase_changes_nothing() {
+    for passed in [false, true] {
+        let mut app = erased(true, |st| st.ask_off = AskOff::Asked);
+        let said = app.status().to_string();
+        assert_eq!(said, copy::erase_incomplete(false, false));
+        assert!(app.st.prompt_is_up(), "still up: no second one");
+        app.st.finish_ask_off(passed);
+        assert_eq!(app.status(), said);
+        assert!(app.st.asks_to_unlock() && !app.st.prompt_is_up());
+    }
 }

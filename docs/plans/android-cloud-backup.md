@@ -1380,7 +1380,7 @@ The local Keystore blob stays the first answer:
   `OnboardingScreens.kt`, about line 170.
 - **No screen lock.** If the stamp says `NoScreenLock` with no local key and
   a key record, the presence prompt cannot succeed. Today Continue would
-  report "unlock cancelled" every time, and the only other doors replace the
+  report "Not unlocked" every time, and the only other doors replace the
   backup.
   - So the note stays "A saved key was found in your backup.", and Continue
     is disabled. The reason beside it says to set a screen lock, with a "Set
