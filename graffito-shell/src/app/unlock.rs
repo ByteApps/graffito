@@ -33,7 +33,7 @@ pub(in crate::app) struct PendingUnlock {
 
 /// What is open over the screen and the user has to answer or close. A toast
 /// and the splash come and go on their own.
-fn dialogs(v: &crate::Views) -> Vec<Modal> {
+pub(in crate::app) fn dialogs(v: &crate::Views) -> Vec<Modal> {
     open_modals(v).into_iter().filter(|m| !matches!(m, Modal::Toast | Modal::Splash)).collect()
 }
 
@@ -76,7 +76,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         // Notebook coins are signed with the open notebook's key.
         Action::Compose(ComposeAction::SpendingComposeSend) => can_send,
         Action::Compose(ComposeAction::ComposeSendMixed) =>
-            can_send && st.mixed_selected.iter().any(|(source, ..)| source == "spending" || source == "change"),
+            can_send && !st.two_external_wallets()
+            && st.mixed_selected.iter().any(|(source, ..)| source == "spending" || source == "change"),
         // Combining the open notebook, or fees from an external wallet, too.
         Action::Sweep(SweepAction::SweepSend) =>
             tx_idle && has_node && can_price && !st.view.ui.wallet_scan_busy && !st.view.sweep.sweep_fund_external
@@ -221,7 +222,10 @@ impl State {
 
     /// Whether a tap already waits for a system prompt: never two at once.
     pub(in crate::app) fn prompt_is_up(&self) -> bool {
-        self.keys.pending_unlock.is_some() || self.keys.reveal_asked || self.ask_off != AskOff::Idle
+        self.keys.pending_unlock.is_some()
+            || self.keys.reveal_asked
+            || self.keys.person_ask.is_some()
+            || self.ask_off != AskOff::Idle
     }
 
     fn wait_for_key(&mut self, a: Action, quantum: bool, line: &str) {

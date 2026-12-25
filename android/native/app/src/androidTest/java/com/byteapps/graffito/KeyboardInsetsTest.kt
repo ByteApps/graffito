@@ -1,6 +1,11 @@
 package com.byteapps.graffito
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
@@ -15,12 +20,17 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
+import com.byteapps.graffito.ui.GraffitoContent
+import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.ScreenViews
+import com.byteapps.graffito.ui.SecureWindow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NoteAction
 import uniffi.graffito_shell.QuizAction
@@ -37,9 +47,11 @@ import uniffi.graffito_shell.SettingsAction
 class KeyboardInsetsTest {
     @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
     @get:Rule(order = 1) val rule = createEmptyComposeRule()
-    private var scenario: ActivityScenario<MainActivity>? = null
+    private var scenario: ActivityScenario<ComponentActivity>? = null
     private lateinit var model: AppViewModel
     private var previousHardKeyboardIme: String? = null
+    private var previousFontScale: String? = null
+    private var fontScaled = false
 
     @Before fun forceSoftKeyboard() {
         previousHardKeyboardIme = TestEnv.getSetting("secure", "show_ime_with_hard_keyboard")
@@ -59,10 +71,11 @@ class KeyboardInsetsTest {
         while (TestEnv.keyboardShown() && System.currentTimeMillis() < deadline) Thread.sleep(200)
         scenario?.close()
         TestEnv.restoreSetting("secure", "show_ime_with_hard_keyboard", previousHardKeyboardIme)
+        if (fontScaled) TestEnv.restoreSetting("system", "font_scale", previousFontScale)
     }
 
     private fun launch(fixture: String) {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s -> s.onActivity { model = it.model } }  // bare-launch-ok: waits on model.ready, not a tag
+        scenario = ActivityScenario.launch<ComponentActivity>(TestEnv.intent(fixture)).also { s -> s.onActivity { model = (it as MainActivity).model } }  // bare-launch-ok: waits on model.ready, not a tag
         rule.waitUntil(10_000) { model.ready.value }
     }
 
@@ -155,6 +168,38 @@ class KeyboardInsetsTest {
     @Test fun composeNoteFieldStaysAboveTheKeyboardPrivate() {
         launch("compose")
         fieldStaysAboveKeyboard(Ids.COMPOSE_TEXT)
+    }
+
+    /**
+     * An import that was not confirmed says so where it is seen: with the keyboard up, in the largest font, over a full
+     * phrase. The line, whole, and the button are between the field and the keyboard.
+     */
+    @Test fun aRefusedImportSaysSoAboveTheKeyboardInTheLargestFont() {
+        previousFontScale = TestEnv.getSetting("system", "font_scale")
+        fontScaled = true
+        TestEnv.shell("settings put system font_scale 2.0")
+        val line = "Not confirmed, so your saved key was not replaced."
+        val views = GraffitoApp.newFixture("import-key-valid").let { ScreenViews.of(it).also { _ -> it.close() } }
+        val shown = views.copy(importKey = views.importKey.copy(importNotice = line))
+        scenario = launchComposeAwaiting(
+            rule, "a refused import in the largest font",
+            configApplied = { Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f },
+            ready = { rule.onAllNodesWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNodes().size == 1 },
+            content = { a ->
+                a.enableEdgeToEdge()
+                a.setContent { GraffitoTheme { GraffitoContent(shown, {}, secureWindow = SecureWindow()) } }
+            },
+        )
+        fieldStaysAboveKeyboard(Ids.IMPORT_FIELD)
+        TestEnv.screenshot("import-not-confirmed-keyboard-large.png")
+        val keyboardTop = (rootHeight() - imeBottomInset()).toFloat()
+        rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed().assertTextEquals(line)
+        // Unclipped: a line cut by the scroll area around it would be shorter than its text.
+        val status = rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode()
+        assertEquals("the whole line is in view", status.size.height.toFloat(), status.boundsInWindow.height, 1f)
+        val button = rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().boundsInWindow
+        assertTrue("the line is above the button", status.boundsInWindow.bottom <= button.top + 1f)
+        assertTrue("and both are above the keyboard", button.bottom <= keyboardTop + 1f)
     }
 
     // ---- the keyboard's Done: it runs the field's action, once, and closes the keyboard --------------------------------

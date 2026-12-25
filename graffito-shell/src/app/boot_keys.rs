@@ -38,6 +38,9 @@ thread_local! {
     /// Test seam: while set, a boot auto-unlock on this thread only notes here
     /// whether it would ask, and the test answers it.
     pub(crate) static SCRIPTED_BOOT: std::cell::RefCell<Option<Vec<bool>>> = const { std::cell::RefCell::new(None) };
+    /// Test seam: while set, [`confirm_person_here`] on this thread only notes
+    /// its reason here, and the test answers it.
+    pub(crate) static SCRIPTED_PERSON: std::cell::RefCell<Option<Vec<&'static str>>> = const { std::cell::RefCell::new(None) };
     /// Test seam: while set, this stands in for the quantum key's item.
     pub(crate) static SCRIPTED_QUANTUM: std::cell::RefCell<Option<ScriptedQuantum>> = const { std::cell::RefCell::new(None) };
 }
@@ -210,6 +213,29 @@ pub(in crate::app) fn confirm_person(
     answered(poster, &alive, Duration::ZERO, move || host.authenticate(reason), move |s, r| {
         apply(s, matches!(r, Ok(true)))
     });
+}
+
+/// [`confirm_person`] for [`State::finish_person`]: passed counts only with the
+/// app on screen. The phone's own PIN screen can stop it, so the worker waits a
+/// moment for the return. Not taken for passed: an error, a panic, no answer.
+pub(in crate::app) fn confirm_person_here(
+    poster: &Poster,
+    host: Arc<dyn crate::Host>,
+    cell: SeedCell,
+    reason: &'static str,
+) {
+    #[cfg(test)]
+    if SCRIPTED_PERSON.with(|s| s.borrow_mut().as_mut().map(|asked| asked.push(reason))).is_some() {
+        return;
+    }
+    let alive = Arc::new(AtomicBool::new(true)); // as above
+    answered(
+        poster,
+        &alive,
+        Duration::ZERO,
+        move || if host.authenticate(reason) { cell.here_after_prompt() } else { None },
+        |s, r| s.finish_person(r.unwrap_or(None)),
+    );
 }
 
 /// The boot probe for a saved key.
@@ -399,7 +425,7 @@ pub(crate) fn delete_saved_seed() -> bool {
     if let Some(there) = SEED_KEPT.with(|s| s.borrow_mut().take()) {
         return is_gone_after(KEYCHAIN_ACCOUNT, || Ok(()), || there);
     }
-    let gone = is_gone_from_store(KEYCHAIN_ACCOUNT, keychain::delete_secret);
+    let gone = is_gone_from_store(seed_account(), keychain::delete_secret);
     // Every test of this process shares the in-memory item, so another one may
     // have stored it before the probe: only the answer is not used there.
     gone || cfg!(test)

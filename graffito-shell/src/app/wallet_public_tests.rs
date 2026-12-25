@@ -162,6 +162,7 @@ fn public_data_never_answers_for_another_wallet() {
     st.account = 1;
     assert!(st.wallet_public().is_none(), "another account");
     st.account = 0;
+    st.on_open_reset_confirm();
     st.on_reset_identity();
     assert!(st.wallet_public.is_none(), "an identity reset keeps nothing");
     assert!(st.notebook_spks_for().is_empty() && st.index_rows_from(0, 5).is_empty());
@@ -297,6 +298,7 @@ fn a_reset_leaves_nothing_of_the_old_wallet() {
         ]
     };
     let counted = counters(&st);
+    st.on_open_reset_confirm();
     st.dispatch_modals(crate::ModalsAction::ResetIdentity);
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert_eq!(traces(&st, &needles), Vec::<String>::new(), "after the reset");
@@ -327,6 +329,7 @@ fn a_late_worker_result_never_reaches_the_next_wallet() {
         let mut st = wallet(ABANDON, &[50_000], &[], &[]);
         st.wallet_poster().post(|st| st.apply_reveal_private(Ok(Some(ABANDON.to_string().into()))));
         if reset {
+            st.on_open_reset_confirm();
             st.dispatch_modals(crate::ModalsAction::ResetIdentity);
             st.activate(&"07".repeat(32), false).unwrap();
         }
@@ -356,6 +359,7 @@ fn only_listed_places_read_the_session_key() {
         ("away.rs", 6),                   // the cell the driver made, whether the app is away (two), can it ask, the boot unlock again
         ("key_state.rs", 14),             // the cell's own functions, activate, the test copy
         ("pending.rs", 1),                // scan results of other notebooks: private notes
+        ("person.rs", 4),                 // never the seed: a handle for the worker, whether the app is away
         ("screens/account_picker.rs", 4), // other accounts (hardened, two), create, switch
         ("screens/coins.rs", 2),          // signing
         ("screens/compose.rs", 3),        // signing

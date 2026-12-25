@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -243,7 +244,11 @@ private fun levelDescription(view: QuantumKeysView, level: String): String = whe
  * the shell's Copy through the sensitive clipboard; no Save on a phone, as the Slint mobile build), and for "my
  * quantum key" — which is NOT seed-derived, so this is its only backup — "Export private key…"
  * (`OpenPqExportPrivateConfirm`: a warning, then the shell's reveal of the armor as a QR with Copy) and "Remove my
- * quantum key" (`PqImportRemove`, behind a confirm dialog this screen adds). The dialogs are drawn at the root
+ * quantum key" (`PqImportRemove`, behind a confirm dialog this screen adds).
+ *
+ * To replace or remove a saved key that still opens, the shell shows the system prompt after the question, where the
+ * phone has a screen lock. While a check is up ([lockCheckUp]) the controls that lead there are off. The shell's line
+ * about it (`pqImportError`) is pinned, since the tap that led to it can be anywhere in the list. The dialogs are drawn at the root
  * ([PqBackupConfirmDialog], [PqExportPrivateDialog]); the remove confirm is local to this screen.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -251,6 +256,8 @@ private fun levelDescription(view: QuantumKeysView, level: String): String = whe
 fun QuantumKeysScreen(
     ui: UiView,
     view: QuantumKeysView,
+    /** A screen lock check is up (`AndroidPlatformHost.checking`): a replace or a remove is waiting for its answer. */
+    lockCheckUp: Boolean,
     dispatch: (Action) -> Unit,
     input: (ViewInput) -> Long,
     onBack: () -> Unit,
@@ -264,9 +271,9 @@ fun QuantumKeysScreen(
         if (lost && !wasLost) advanced = true
         wasLost = lost
     }
-    // The remove confirm (local: the shell removes at once on `PqImportRemove`). Not secret.
+    // The remove confirm (local: `PqImportRemove` asks no question of its own; the shell goes on to the prompt, or removes). Not secret.
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    // A failed generate or import says why inside Advanced: keep it open while there is a message.
+    // A message is about something inside Advanced: keep it open while there is one.
     val open = advanced || view.pqImportError.isNotEmpty()
     val extra = rememberShellField(view.pqGenExtra.reveal(), ViewSection.QUANTUM_KEYS) { input(ViewInput.PqGenExtra(RedactedSecret(it))) }
     val importField = rememberShellField(view.pqImportText.reveal(), ViewSection.QUANTUM_KEYS) { input(ViewInput.PqImportText(RedactedSecret(it))) }
@@ -277,6 +284,7 @@ fun QuantumKeysScreen(
         Route.QUANTUM_KEYS, "Quantum keys", onBack,
         bottomBar = {
             PinnedBar {
+                PinnedStatus(view.pqImportError, Ids.PQ_ERROR, error = true)
                 Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!hasDerived) {
                         Text("View-only keys have no quantum key to share.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -373,9 +381,9 @@ fun QuantumKeysScreen(
                                 removeInView.bringIntoView()
                             }
                             TextButton(
-                                onClick = { confirmRemove = true },
+                                onClick = { confirmRemove = true }, enabled = !lockCheckUp,
                                 modifier = Modifier.bringIntoViewRequester(removeInView).fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_KEY),
-                            ) { Text("Remove my quantum key", color = MaterialTheme.colorScheme.error) }
+                            ) { Text("Remove my quantum key", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
@@ -390,7 +398,7 @@ fun QuantumKeysScreen(
                     },
                 )
                 FilledTonalButton(
-                    onClick = { guard.run { dispatch(Action.QuantumKeys(QuantumKeysAction.PqGenerate)) } }, enabled = !guard.busy,
+                    onClick = { guard.run { dispatch(Action.QuantumKeys(QuantumKeysAction.PqGenerate)) } }, enabled = !guard.busy && !lockCheckUp,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_GENERATE),
                 ) { Text("Generate") }
                 HorizontalDivider()
@@ -415,12 +423,9 @@ fun QuantumKeysScreen(
                 }
                 FilledTonalButton(
                     onClick = { guard.run { dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportSubmit)) } },
-                    enabled = importField.text.isNotBlank() && !guard.busy,
+                    enabled = importField.text.isNotBlank() && !guard.busy && !lockCheckUp,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_IMPORT_SUBMIT),
                 ) { Text("Import") }
-                if (view.pqImportError.isNotEmpty()) {
-                    Text(view.pqImportError, Modifier.fillMaxWidth().testTag(Ids.PQ_ERROR), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                }
             }
             StatusLine(ui.status)
         }
@@ -428,15 +433,16 @@ fun QuantumKeysScreen(
     if (confirmRemove && ui.pqImportFp.isNotEmpty()) {
         PqRemoveConfirmDialog(
             lost = lost,
+            lockCheckUp = lockCheckUp,
             onRemove = { confirmRemove = false; dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportRemove)) },
             onCancel = { confirmRemove = false },
         )
     }
 }
 
-/** Confirms "Remove my quantum key" (`PqImportRemove`): the shell deletes the key at once and for good. */
+/** Confirms "Remove my quantum key" (`PqImportRemove`): the shell then deletes the key for good, after its prompt where one is due. */
 @Composable
-fun PqRemoveConfirmDialog(lost: Boolean, onRemove: () -> Unit, onCancel: () -> Unit) {
+fun PqRemoveConfirmDialog(lost: Boolean, lockCheckUp: Boolean, onRemove: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         properties = secureDialogProperties(),
@@ -450,8 +456,8 @@ fun PqRemoveConfirmDialog(lost: Boolean, onRemove: () -> Unit, onCancel: () -> U
             )
         },
         confirmButton = {
-            TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_CONFIRM)) {
-                Text("Remove", color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = onRemove, enabled = !lockCheckUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_CONFIRM)) {
+                Text("Remove", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
@@ -541,7 +547,7 @@ fun PqExportPrivateDialog(view: ModalsView, onReveal: () -> Unit, onCopy: () -> 
  * the secure quantum-keys screen.
  */
 @Composable
-fun PqReplaceConfirmDialog(lost: Boolean, onReplace: () -> Unit, onCancel: () -> Unit) {
+fun PqReplaceConfirmDialog(lost: Boolean, lockCheckUp: Boolean, onReplace: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         properties = secureDialogProperties(),
@@ -555,8 +561,8 @@ fun PqReplaceConfirmDialog(lost: Boolean, onReplace: () -> Unit, onCancel: () ->
             )
         },
         confirmButton = {
-            TextButton(onClick = onReplace, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REPLACE_CONFIRM)) {
-                Text("Replace", color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = onReplace, enabled = !lockCheckUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REPLACE_CONFIRM)) {
+                Text("Replace", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {

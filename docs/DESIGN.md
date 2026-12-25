@@ -126,7 +126,7 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Toggles and choices | `Toggle`: built. `Picker`: plan | `Switch`, `RadioButton`, `Checkbox`, `FilterChip` |
 | Feedback after an action | No toast. The result appears where the user is looking (the note lands in the list as pending; a Copy button reads "Copied" for two seconds), with `.sensoryFeedback` on iPhone and a VoiceOver announcement carrying the shell's message: decided | `Snackbar` for "Note published." (above the FAB) and for the shell's result and failure messages (sent again, sped up, failed, "Copy failed"). None for a successful Copy. A failure snackbar carries its action (for example "Send again") and stays until dismissed; the failure also remains as the status line on the screen the user lands on |
 | Progress | `ProgressView` inside the busy button with a busy label ("Publishing…"); determinate `ProgressView(value:)` for a multi-part scan: guide | `CircularProgressIndicator` in the busy button; `LinearProgressIndicator` for a multi-part scan |
-| Field or form error | Status line under the controls: built. Section footer under the field; the reason a main button is disabled beside that button: guide | `supportingText` with `isError`; the reason a main button is disabled sits in the bottom bar |
+| Field or form error | Status line under the controls: built. Section footer under the field; the reason a main button is disabled beside that button: guide | `supportingText` with `isError`; the reason a main button is disabled sits in the bottom bar; a refused or failed action on a screen with a pinned bar says so in that bar, above the main button (`PinnedStatus`) |
 | App cannot continue | `ContentUnavailableView` with "Try again" (`apple/Graffito/Screens/RootOverlays.swift`): built | Full-screen message with a restart action (`FailedScreen` in `ui/GraffitoRoot.kt`) |
 | Empty state | `ContentUnavailableView`, saying what belongs here, with one action: guide | Title, one sentence, one action, centred; the action is omitted when the same action is already on screen |
 | Refresh | `.refreshable`: plan | `PullToRefreshBox` |
@@ -145,7 +145,7 @@ Rules that go with the table:
 - An error is never an alert. Alerts are for decisions.
 - A dialog has one commit button, and it commits every field in the dialog.
 - Anything that can open from inside a sheet or dialog (the scanner) opens above it.
-- Creating a key while a saved key or wallet file exists asks first ("Replace the saved key?"), on every platform.
+- Creating or importing a key while a saved key or wallet file exists asks first ("Replace the saved key?"), then the system's fingerprint or PIN check, on every platform.
 - The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: the view's picked format says whether Copy is offered (`recovery`, as words or SeedQR: no button), and the shell refuses a copy of the phrase whatever a front end sends (`on_copy_secret`).
 
 ## Visual system

@@ -10,9 +10,10 @@
 //! holds (the saved file was found, the boot unlock is pending, or key-lost)
 //! unless `OnboardingAction::CreateAcknowledgeReplace` came first, and
 //! publishes the same predicate as `OnboardingView::create_replaces_saved`
-//! so the client's confirmation and the refusal never disagree. Import is
-//! never guarded by a saved wallet (it waits only for a pending boot check,
-//! like every Welcome action). Nothing here deletes, re-wraps or generates a key, and a
+//! so the client's confirmation and the refusal never disagree. The import door
+//! opens freely; its Confirm needs the same acknowledgement where the front end
+//! asks for it, and both need the system prompt where there is one
+//! (`replace_key_tests.rs`; no front end here can ask or has that question). Nothing here deletes, re-wraps or generates a key, and a
 //! refused create leaves the saved blob and `auto_unlock` untouched.
 
 use super::*;
@@ -199,7 +200,8 @@ fn creates_are_unguarded_without_a_saved_file_and_a_stale_ack_is_ignored() {
     assert_eq!(st.view.ui.screen, Route::Onboarding, "the stale ack did not open the guard");
 }
 
-/// Import is never blocked by a saved wallet (it is not a create). While the
+/// The import door is never blocked by a saved wallet, nor is Confirm in a front
+/// end that has no question there yet. While the
 /// boot unlock is pending it is refused with the status (Welcome is
 /// published busy then, and an import would race the unlock); once the
 /// unlock answers, here with the wallet still there, it runs.
@@ -359,11 +361,12 @@ fn the_acknowledgement_resets_when_an_identity_activates() {
 
 #[test]
 fn the_acknowledgement_resets_on_reset() {
-    let mut st = saved_file_found();
+    let mut st = stub();
     st.activate(ABANDON, true).expect("save a key");
     st.view.onboarding.saved_key_present = true;
     run(&mut st, O::CreateAcknowledgeReplace);
     assert_eq!(st.create_replace_ack, CreateReplaceAck::SavedWallet);
+    st.on_open_reset_confirm();
     st.on_reset_identity();
     // Cleared by the reset itself (its delete ends the saved wallet), not
     // only by the next settle.
@@ -417,7 +420,11 @@ fn the_published_flag_and_copy_follow_the_predicate() {
 fn the_copy_says_what_a_create_does() {
     assert_eq!(SAVED_WALLET_REPLACE_TITLE, "Replace the saved key?");
     assert!(SAVED_WALLET_REPLACE_WARNING.starts_with("This phone already has a saved key."));
-    assert!(SAVED_WALLET_REPLACE_WARNING.contains("recovery phrase or key backup"));
+    // The key can be the same one again, so neither says that a new key replaces the old.
+    for warning in [SAVED_WALLET_REPLACE_WARNING, KEYSTORE_KEY_LOST_REPLACE_WARNING] {
+        assert!(warning.contains("with a different one, the old key can only come back from its recovery phrase or key backup."));
+        assert!(!warning.contains("new key"));
+    }
 }
 
 // ---- the rest of the create flow: regenerate and dice continue ---------------

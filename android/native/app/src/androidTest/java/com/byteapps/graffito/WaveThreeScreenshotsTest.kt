@@ -114,6 +114,8 @@ class WaveThreeScreenshotsTest {
             Shot("settings-gift-low", Route.SETTINGS, custom, toTag(Ids.SET_COMPOSE_DEFAULT_GIFT)),
             Shot("settings-compose-only", Route.SETTINGS, composeOnly),
             Shot("settings-reset-dialog", Route.SETTINGS, fixture("modal-reset-confirm")),
+            // An erase whose prompt was not passed: the user is still at the end of the list.
+            Shot("settings-erase-not-confirmed", Route.SETTINGS, settings.copy(ui = settings.ui.copy(status = "Not confirmed, so your keys were not removed.")), toTag(Ids.OPEN_RESET_CONFIRM)),
             Shot("contacts", Route.CONTACTS, contacts),
             Shot("contacts-empty", Route.CONTACTS, fixture("contacts-empty")),
             Shot("contacts-invalid-address", Route.CONTACTS, fixture("contacts-invalid-address")),
@@ -172,7 +174,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(34, all.size)
+        assertEquals(35, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

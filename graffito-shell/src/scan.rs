@@ -66,12 +66,8 @@ mod routing {
     use super::ScanPurpose;
     use crate::app::util::{extract_descriptor, is_ur, normalize_addr};
     use crate::app::State;
+    use crate::copy::IMPORT_SCAN_UNREADABLE;
     use crate::{ContactsAction, Effect, FundingWalletScreenAction, ImportKeyAction, Secret, UiAction};
-
-    /// The import screen's notice when a key scan read a QR code that holds
-    /// no key text (empty, or binary that is not a compact SeedQR). The
-    /// field keeps what it had; nothing scanned is written into it.
-    pub const IMPORT_SCAN_UNREADABLE: &str = "scan: that QR code holds no key";
 
     /// What a completed scan asks the shell to do. Holds decoded text, so it
     /// has no `Debug`; the shell consumes it with [`Outcome::apply`].
@@ -443,7 +439,7 @@ mod tests {
         let mut s = stub();
         s.begin_scan(ScanPurpose::ImportKey);
         assert!(s.view.modals.scan_secure);
-        s.view.import_key.import_notice = "clipboard empty".into();
+        s.view.import_key.import_notice = crate::copy::IMPORT_CLIPBOARD_EMPTY.into();
         let o = done(ScanRouter::new(ScanPurpose::ImportKey).feed(LEGAL.as_bytes()));
         assert!(o.notice().is_none());
         o.apply(&mut s);
@@ -461,11 +457,11 @@ mod tests {
         s.view.import_key.import_text = "abandon".into();
         s.begin_scan(ScanPurpose::ImportKey);
         let o = done(ScanRouter::new(ScanPurpose::ImportKey).feed(&[0xff, 0x00]));
-        assert_eq!(o.notice(), Some(IMPORT_SCAN_UNREADABLE));
+        assert_eq!(o.notice(), Some(crate::copy::IMPORT_SCAN_UNREADABLE));
         o.apply(&mut s);
         assert!(!s.view.ui.scanning);
         assert_eq!(s.view.import_key.import_text.as_str(), "abandon", "field unchanged");
-        assert_eq!(s.view.import_key.import_notice, IMPORT_SCAN_UNREADABLE);
+        assert_eq!(s.view.import_key.import_notice, crate::copy::IMPORT_SCAN_UNREADABLE);
         assert!(s.effects.is_empty());
         assert!(done(ScanRouter::new(ScanPurpose::ImportKey).feed(b"")).into_action().is_none());
     }

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -65,6 +66,21 @@ class WaveOneScreensTest {
     private fun waitDispatched(want: List<Action>) {
         rule.waitUntil(WAIT_MS) { model.app.dispatched() == want }
         assertEquals(want, model.app.dispatched())
+    }
+
+    /** A fixture app hears nothing of the phone's screen lock, neither when it is ready nor at a return. */
+    @Test fun aReturnSendsAFixtureAppNothing() {
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent("onboarding")).also { s -> s.onActivity { model = it.model } }  // bare-launch-ok: waits on model.ready, not a tag
+        rule.waitUntil(10_000) { model.ready.value }
+        fun lockActions() = model.app.dispatched().filter { it is Action.Ui && it.v1 is UiAction.SetCanAskToUnlock }
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        rule.waitForIdle()
+        assertEquals(emptyList<Action>(), lockActions())
+        assertEquals("nor does the screen change", false, model.canAskToUnlock.value)
+        // The log does record it when it is sent.
+        model.dispatch(Action.Ui(UiAction.SetCanAskToUnlock(true)))
+        rule.waitUntil(WAIT_MS) { lockActions().size == 1 }
     }
 
     private fun waitInputs(want: List<ViewInput>) {

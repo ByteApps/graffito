@@ -129,6 +129,11 @@ impl SeedCell {
     pub(in crate::app) fn hold_for_return(&self, r: Result<Option<Zeroizing<String>>, String>) -> HeldAnswer {
         self.hold(r, RETURN_WAIT)
     }
+
+    /// [`SeedCell::wait_here`] for a prompt the user has just passed.
+    pub(in crate::app) fn here_after_prompt(&self) -> Option<u64> {
+        self.wait_here(RETURN_WAIT)
+    }
 }
 
 impl State {

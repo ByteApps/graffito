@@ -254,7 +254,11 @@ pub fn on_fund_rename_save(&mut self, text: String) {
         self.refresh_funding_list();
     }
 
+/// Nothing is deleted before [`State::may_erase`] says so.
 pub fn on_reset_identity(&mut self) {
+        if !self.may_erase() {
+            return;
+        }
         println!("cb: reset-identity");
         let seed_gone = boot_keys::delete_saved_seed();
         // Imported or made here, it is the old wallet's: the next one starts

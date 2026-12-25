@@ -528,7 +528,7 @@ has a prompt and positions `[3, 7, 11]`; new fixture `quiz-one-wrong`.
 "Private key (xprv)", "Private key (WIF)", "Private key (hex)", "Account
 public key (watch-only)"), next to the unchanged `import_feedback` text and
 `import_feedback_ok`, and `import_notice: String` (additive: a one-line failure
-that leaves the text in the field unchanged, such as "clipboard empty" or an
+that leaves the text in the field unchanged, such as nothing to paste or an
 unreadable file; shown on the import screen, never in `ui.status`, and it
 does not touch `import_ready` / `import_feedback_kind`; cleared on the next
 edit, a successful paste or file read, and when the screen is left), and
@@ -853,7 +853,7 @@ is `Continue` (no dispatch).
 | Change | `normalize_addr` -> `ui.change_address`, `ui.change_expanded` -> `UiAction::ComposeChanged` |
 | Funding | `ur:` parts fed to the account UR decoder (progress reported); complete -> `UiAction::FundingImportUr(parts joined by a space)`; a non-UR text -> `extract_descriptor` -> `funding_descriptor` -> `FundingWalletScreenAction::FundingChanged` |
 | SignedPsbt | `ur:` parts fed to the `crypto-psbt` decoder (progress reported); complete -> `UiAction::PsbtLoaded(hex)`; a non-UR text is passed through as is |
-| ImportKey | `app_core::seedqr::decode` (standard digits or compact entropy bytes) -> the mnemonic, else the payload as UTF-8, trimmed -> a `Secret` -> `import_key.import_text` and `ImportKeyAction::ImportChanged(Secret)`, cleared `import_key.import_notice` (the paste path). An empty payload or bytes that are neither a SeedQR nor UTF-8 -> nothing written to the field, `import_key.import_notice = "scan: that QR code holds no key"`, scanner closed |
+| ImportKey | `app_core::seedqr::decode` (standard digits or compact entropy bytes) -> the mnemonic, else the payload as UTF-8, trimmed -> a `Secret` -> `import_key.import_text` and `ImportKeyAction::ImportChanged(Secret)`, cleared `import_key.import_notice` (the paste path). An empty payload or bytes that are neither a SeedQR nor UTF-8 -> nothing written to the field, `import_key.import_notice = copy::IMPORT_SCAN_UNREADABLE`, scanner closed |
 
 Progress also lands in `modals.scan_progress`. Log: `cb: scan done
 purpose=<contact|change|funding|signed-psbt|import-key>`, never the text and
@@ -991,6 +991,8 @@ they are never published busy. The shell never holds a tap: an early create
 could replay as a different door or open a confirmation no client draws.
 The shell never sets `pending_create_words` itself; that dialog stays the
 client's, exactly as before.
+One exception since 2026-12-25: a create whose replace question was just
+answered waits, with Welcome busy, for the system prompt.
 
 Refusals come in two kinds. Nothing runs in either, no keychain read
 starts, and the busy state of the action in flight is untouched; the log

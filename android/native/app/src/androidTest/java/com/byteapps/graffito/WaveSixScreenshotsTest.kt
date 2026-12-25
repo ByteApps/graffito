@@ -6,6 +6,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -89,6 +90,15 @@ class WaveSixScreenshotsTest {
                 "quantum-keys-import-error", Route.QUANTUM_KEYS,
                 noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqImportError = "unrecognised key format")),
             ) { it.onNodeWithTag(Ids.PQ_ERROR).performScrollTo(); Unit },
+            // A remove whose prompt was not passed: the user is still at Remove, and sees the line from there.
+            Shot(
+                "quantum-keys-not-removed", Route.QUANTUM_KEYS,
+                hasKey.copy(quantumKeys = hasKey.quantumKeys.copy(pqImportError = "Not confirmed, so your quantum key was not removed.")),
+            ) {
+                it.onNodeWithTag(Ids.PQ_REMOVE_KEY).performScrollTo().assertIsDisplayed()
+                it.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
+                Unit
+            },
             // A view-only identity has no seed-derived key: no card, Copy off with its reason.
             Shot("quantum-keys-view-only", Route.QUANTUM_KEYS, noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqKeyFingerprint = ""), ui = noKey.ui.copy(watchOnly = true))),
             Shot("quantum-keys-lost", Route.QUANTUM_KEYS, fixture("quantum-keys-lost")) {
@@ -154,5 +164,5 @@ class WaveSixScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 15 }
+    companion object { const val SHOT_COUNT = 16 }
 }

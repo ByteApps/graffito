@@ -9,6 +9,7 @@ use crate::*;
 const DRIVER_ONLY: &[(&str, &str)] = &[
     ("settle_away", "the Slint app never reports the background, so nothing is dropped there"),
     ("settle_pending_unlock", "its seed stays in memory, so no tap waits for one"),
+    ("settle_person_ask", "it has no prompt before a key is replaced or removed, so no tap waits for one"),
 ];
 
 fn source(path: &str) -> String {
@@ -82,6 +83,7 @@ fn the_slint_app_says_that_the_old_quantum_key_is_left() {
     assert_eq!(keychain::item_present(PQ_IMPORTED_ACCOUNT), Ok(true));
 
     State::keep_quantum_item_for_test(true);
+    app.global::<Ui>().set_show_reset_confirm(true); // Settings' own tap
     let said = step(&mut |st| st.dispatch_modals(ModalsAction::ResetIdentity));
     assert_eq!(said, graffito_shell::copy::erase_incomplete(true, false));
     let said = step(&mut |st| st.on_import_confirm("22".repeat(32).as_str().into()));

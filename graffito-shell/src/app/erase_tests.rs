@@ -2,7 +2,7 @@
 //! fails, there or on Remove, is said. Driven through the driver's dispatch.
 
 use super::unlock_tests::{armor, asks, launched, lost, reads, App, OTHER};
-use crate::app::boot_keys::{read_for_boot, read_quantum_key, BootAnswer, QuantumAnswer, SCRIPTED_BOOT, SCRIPTED_QUANTUM, SEED_KEPT};
+use crate::app::boot_keys::{read_for_boot, read_quantum_key, BootAnswer, QuantumAnswer, SCRIPTED_BOOT, SCRIPTED_PERSON, SCRIPTED_QUANTUM, SEED_KEPT};
 use crate::app::{AskOff, State};
 use crate::*;
 
@@ -15,11 +15,25 @@ fn quantum_delete_fails() {
 
 impl App {
     fn erase(&mut self) {
+        self.erase_and(|_| ());
+    }
+
+    /// `during` happens while the prompt before it is up, where there is one.
+    fn erase_and(&mut self, during: impl FnOnce(&mut State)) {
         assert!(!self.notes_on_disk().is_empty());
         self.tap(UiAction::OpenResetConfirm);
         self.tap(ModalsAction::ResetIdentity);
+        during(&mut self.st);
+        self.pass_prompt();
         assert_eq!(self.notes_on_disk(), Vec::<String>::new());
         assert_eq!((self.st.view.ui.screen, self.st.ident.is_none()), (Route::Onboarding, true));
+    }
+
+    /// The prompt before a key is replaced or removed, if it is up, is passed.
+    fn pass_prompt(&mut self) {
+        let here = self.st.keys.material.here_after_prompt();
+        self.st.finish_person(here);
+        self.effects();
     }
 
     /// The files with the wallet's decrypted notes and its notebook names.
@@ -41,7 +55,9 @@ impl App {
 
     fn import(&mut self, phrase: &str) {
         self.tap(OnboardingAction::DoorImport);
+        self.tap(OnboardingAction::CreateAcknowledgeReplace);
         self.tap(ImportKeyAction::ImportConfirm(crate::Secret::from(phrase)));
+        self.pass_prompt();
         assert!(self.st.ident.is_some(), "{}", self.status());
     }
 
@@ -247,15 +263,16 @@ fn a_failed_remove_keeps_the_quantum_key_shown() {
 }
 
 /// An erase that leaves both keys, with "Ask to unlock" on, or neither.
-fn erased(left: bool, before: impl FnOnce(&mut State)) -> App {
+/// `during` happens while its own prompt is up.
+fn erased(left: bool, during: impl FnOnce(&mut State)) -> App {
     let mut app = launched(true, armor(7));
     app.st.can_ask_to_unlock = true;
-    before(&mut app.st);
+    SCRIPTED_PERSON.with(|s| *s.borrow_mut() = Some(Vec::new()));
     if left {
         SEED_KEPT.with(|s| *s.borrow_mut() = Some(Err("no answer".into())));
         quantum_delete_fails();
     }
-    app.erase();
+    app.erase_and(during);
     app
 }
 

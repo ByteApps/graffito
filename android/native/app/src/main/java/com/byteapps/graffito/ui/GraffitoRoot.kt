@@ -294,6 +294,7 @@ fun GraffitoRoot(model: AppViewModel) {
     val failure by model.failure.collectAsStateWithLifecycle()
     val views by model.views.collectAsStateWithLifecycle()
     val canAskToUnlock by model.canAskToUnlock.collectAsStateWithLifecycle()
+    val lockCheckUp by model.host.checking.collectAsStateWithLifecycle()
     when {
         failure != null -> FailedScreen(failure!!, onRestart = model::restart)
         !ready || views == null -> StartingScreen()
@@ -307,6 +308,7 @@ fun GraffitoRoot(model: AppViewModel) {
             // The app-wide "Block screenshots" setting; a test-hooks build may force it (StartOptions.blockScreenshots).
             blockScreenshots = model.blockScreenshotsOverride ?: views!!.settings.blockScreenshots,
             canAskToUnlock = canAskToUnlock,
+            lockCheckUp = lockCheckUp,
             // A real app routes the flag through the shell (UiAction::SecureScreenChanged
             // reaches PlatformHost.set_secure_screen); a fixture app has no host call.
             onSecureScreen = { on ->
@@ -362,8 +364,10 @@ fun GraffitoContent(
      * every dialog and sheet policy ([OverlaySecurity.policy]). Off: nothing is hidden from capture.
      */
     blockScreenshots: Boolean = views.settings.blockScreenshots,
-    /** What the shell was told at the start (`AppConfig.canAskToUnlock`); Settings shows "Ask to unlock" only then. */
+    /** What the shell was last told ([AppViewModel.canAskToUnlock]); Settings shows "Ask to unlock" only then. */
     canAskToUnlock: Boolean = false,
+    /** A screen lock check is up ([com.byteapps.graffito.AndroidPlatformHost.checking]). */
+    lockCheckUp: Boolean = false,
 ) {
     val ui = views.ui
     val modals = views.modals
@@ -538,7 +542,7 @@ fun GraffitoContent(
                     onBack = back,
                 )
                 Route.IMPORT_KEY -> ImportKeyScreen(
-                    views.importKey,
+                    views.importKey, views.onboarding, lockCheckUp,
                     onText = {
                         // The field's text, then the live-detection action, in order.
                         val n = input(ViewInput.ImportText(RedactedSecret(it)))
@@ -549,6 +553,7 @@ fun GraffitoContent(
                     // Opens the capture-proof scanner; Rust decodes the key and puts it in the field like a paste.
                     onScan = { dispatch(Action.ImportKey(ImportKeyAction.ImportScan)) },
                     onFile = { dispatch(Action.ImportKey(ImportKeyAction.ImportFile)) },
+                    onAcknowledgeReplace = { dispatch(Action.Onboarding(OnboardingAction.CreateAcknowledgeReplace)) },
                     onConfirm = { dispatch(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(it)))) },
                     onBack = back,
                 )
@@ -661,7 +666,7 @@ fun GraffitoContent(
                     onCopy = { dispatch(privateKeyCopyAction(latest.value.privateKeys)) },
                     onBack = back,
                 )
-                Route.QUANTUM_KEYS -> QuantumKeysScreen(ui, views.quantumKeys, dispatch, input, onBack = back)
+                Route.QUANTUM_KEYS -> QuantumKeysScreen(ui, views.quantumKeys, lockCheckUp, dispatch, input, onBack = back)
                 else -> PlaceholderScreen(
                     r, onBack = if (tab == null) back else null,
                 )
@@ -715,6 +720,7 @@ fun GraffitoContent(
     if (Modal.PQ_REPLACE_CONFIRM in modals) {
         PqReplaceConfirmDialog(
             lost = views.quantumKeys.pqKeyState == uniffi.graffito_shell.QuantumKeyState.LOST,
+            lockCheckUp = lockCheckUp,
             onReplace = { dispatch(PQ_REPLACE_CONFIRM_ACTION) },
             onCancel = { dispatch(PQ_REPLACE_CANCEL_ACTION) },
         )

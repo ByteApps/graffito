@@ -239,6 +239,7 @@ fn a_reset_that_deletes_the_key_clears_the_state() {
     let mut st = stub();
     st.apply_reveal_private(Err(keychain::KEY_LOST.to_string()));
     assert_key_lost(&st, "after the reveal");
+    st.on_open_reset_confirm();
     st.on_reset_identity();
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert_not_key_lost(&st, "after a reset that deleted the key");

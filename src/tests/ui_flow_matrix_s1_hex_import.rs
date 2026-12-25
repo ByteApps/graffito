@@ -93,6 +93,7 @@ fn hex_import_lands_on_home_with_pinned_address() {
     );
 
     // ---- reset: keychain + on-disk stores wiped ----
+    app.global::<Ui>().set_show_reset_confirm(true); // Settings' own tap
     st.sync_in(&app);
     st.on_reset_identity();
     st.sync_out(&app);

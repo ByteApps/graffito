@@ -171,6 +171,7 @@ fn a_reset_empties_the_cell_for_every_handle() {
     let mut st = import(ABANDON);
     let handle = st.keys.material.clone();
     assert!(handle.is_present());
+    st.on_open_reset_confirm();
     run(&mut st, crate::ModalsAction::ResetIdentity);
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert!(!handle.is_present() && !st.has_material() && handle.origin().is_none());
@@ -182,10 +183,12 @@ fn a_reset_empties_the_cell_for_every_handle() {
 fn a_late_answer_after_a_reset_is_dropped() {
     let mut boot = stub();
     boot.begin_boot_saved_key_check();
+    boot.on_open_reset_confirm();
     run(&mut boot, crate::ModalsAction::ResetIdentity);
     boot.apply_unlock_result(answer(ABANDON));
     let mut door = stub();
     assert!(door.begin_restore_saved_key());
+    door.on_open_reset_confirm();
     run(&mut door, crate::ModalsAction::ResetIdentity);
     door.finish_restore(answer(ABANDON));
     assert_eq!(door.welcome_answers, 1, "the tap was answered");

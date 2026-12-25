@@ -199,11 +199,10 @@ pub fn on_create_acknowledge_replace(&mut self) {
         if self.view.onboarding.key_lost {
             // The line KeystoreKeyLostTest reads.
             println!("cb: key-lost acknowledge-replace");
-            self.create_replace_ack = CreateReplaceAck::KeyLost;
         } else {
             println!("cb: create acknowledge-replace saved-wallet");
-            self.create_replace_ack = CreateReplaceAck::SavedWallet;
         }
+        self.create_replace_ack = self.replace_ack_now();
     }
 
 /// `OnboardingAction::RestoreSavedKey` starts: clear `ui.status` so the
@@ -276,6 +275,13 @@ pub fn begin_restore_saved_key(&mut self) -> bool {
             self.refuse_answered(crate::copy::BOOT_CHECK_PENDING_STATUS);
             return false;
         }
+        // The prompt of a create or an import that was left can still be up.
+        if self.keys.person_ask.is_some() {
+            println!("cb: welcome refused prompt action=restore-saved-key");
+            self.refuse_answered(crate::copy::WELCOME_BUSY_STATUS);
+            return false;
+        }
+        self.forget_replace_consent();
         self.welcome_busy = WelcomeBusy::Restore;
         self.note_unlock_asked();
         self.on_restore_saved_key_start();
@@ -373,6 +379,8 @@ pub(in crate::app) fn finish_restore(&mut self, r: Result<Option<Zeroizing<Strin
 
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
+        // Opens freely: the question comes with Confirm.
+        self.forget_replace_consent();
         self.keys.dice_rolls = Zeroizing::new(String::new());
         self.view.backup_words.entropy_salt = "".into();
         self.view.import_key.import_notice = "".into();

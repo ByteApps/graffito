@@ -20,6 +20,9 @@ const val STABLE_MS = 200L
 object TestEnv {
     private val inst get() = InstrumentationRegistry.getInstrumentation()
 
+    /** Every launch extra comes from here: the ones that answer for the screen lock count from now on in this process. */
+    init { InstrumentedRun.active = true }
+
     /**
      * [blockScreenshots] forces the app-wide "Block screenshots" setting (off by default in a debug / test build, and a fixture app never
      * applies the settings action); null leaves the setting as the views say.

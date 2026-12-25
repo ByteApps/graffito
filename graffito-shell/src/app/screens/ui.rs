@@ -585,11 +585,10 @@ pub fn on_reveal_hide(&mut self) {
     }
 
 pub fn on_pq_replace_confirm(&mut self) {
-        self.view.ui.pq_show_replace_confirm = false;
-        match self.pq_pending_replace.take() {
-            Some(PqReplaceKind::Generate) => self.do_pq_generate(),
-            Some(PqReplaceKind::Import) => self.do_pq_import(),
-            None => {}
+        // Only the open question can be answered.
+        let asked = std::mem::take(&mut self.view.ui.pq_show_replace_confirm);
+        if let Some(kind) = self.pq_pending_replace.take().filter(|_| asked) {
+            self.make_quantum_key(kind, true);
         }
     }
 

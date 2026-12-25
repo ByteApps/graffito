@@ -54,6 +54,13 @@ data class StartOptions(
 )
 
 /**
+ * What the start says about the screen lock, given the phone's answer (null: it gave none). The start has to say
+ * something, and then it says yes: a no would open the saved key, and replace or erase it, without the check, while a
+ * yes at worst shows a prompt that fails and leaves the key alone, until a return has an answer.
+ */
+internal fun canAskAtStart(phoneSays: Boolean?): Boolean = phoneSays ?: true
+
+/**
  * Owns the one Rust-owned [GraffitoApp] and publishes its views as value
  * types. Rust calls [changed] on its own thread (never with a lock held);
  * only the sections named are re-read, so a text field re-reads its section
@@ -80,7 +87,7 @@ class AppViewModel(private val application: Application, private val options: St
     val app: GraffitoApp get() = checkNotNull(_app) { "the app is not started yet" }
 
     /** Up here because the init block below may already call it. */
-    internal val leaving = LeavingTheApp({ _app }, { Log.i(TAG, it) })
+    internal val leaving = LeavingTheApp({ _app }, ::canAskNow, { Log.i(TAG, it) })
 
     /** A session for the scan that is open now (the scanner screen's camera frames go to it); null before the app starts. */
     fun scanSession(): uniffi.graffito_ffi.ScanSession? = _app?.scanSession()
@@ -89,10 +96,15 @@ class AppViewModel(private val application: Application, private val options: St
     /** Test hooks only: the forced "Block screenshots" value ([StartOptions.blockScreenshots]); null in every other build. */
     val blockScreenshotsOverride: Boolean? = options.blockScreenshots?.takeIf { testHooksEnabled() }
 
-    private val canAskOverride: Boolean? = options.canAskToUnlock?.takeIf { testHooksEnabled() }
+    /** Test hook: [StartOptions.canAskToUnlock]; a test can change it, as a screen lock added or removed. Counts only in an instrumented run. */
+    @Volatile internal var canAskOverride: Boolean? = options.canAskToUnlock
+        get() = field?.takeIf { testHooksEnabled() && InstrumentedRun.active }
     private val _canAskToUnlock = MutableStateFlow(canAskOverride ?: false)
 
-    /** What the running app was told (`AppConfig.canAskToUnlock`): Settings shows "Ask to unlock" only then. */
+    /**
+     * What the running app was last told (`AppConfig.canAskToUnlock` at the start, then `UiAction.SetCanAskToUnlock` at
+     * every return): Settings shows "Ask to unlock" only then.
+     */
     val canAskToUnlock: StateFlow<Boolean> = _canAskToUnlock
 
     private val _ready = MutableStateFlow(false)
@@ -162,7 +174,7 @@ class AppViewModel(private val application: Application, private val options: St
         }
         // Read at every start: a screen lock can be added or removed between two of them. Without one the prompt
         // always fails, so the shell must not be told that it can ask.
-        val canAsk = canAskOverride ?: deviceHasScreenLock()
+        val canAsk = canAskAtStart(screenLockNow())
         _canAskToUnlock.value = canAsk
         startJob = viewModelScope.launch(Dispatchers.Default) {
             // The previous app's slot frees when its shell thread exits; a
@@ -189,9 +201,12 @@ class AppViewModel(private val application: Application, private val options: St
         }
     }
 
-    /** Whether the phone has a PIN, pattern or password; no answer counts as none. */
-    private fun deviceHasScreenLock(): Boolean =
-        application.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+    /** Whether the phone has a PIN, pattern or password now; null when it gives no answer. */
+    private fun screenLockNow(): Boolean? =
+        canAskOverride ?: application.getSystemService(KeyguardManager::class.java)?.isDeviceSecure
+
+    /** What to tell the running app about it (main thread); null, and nothing changes, without an answer and for a fixture app. */
+    private fun canAskNow(): Boolean? = if (isReal) screenLockNow()?.also { _canAskToUnlock.value = it } else null
 
     /**
      * An app finished starting: keep it only if this model is still alive and
