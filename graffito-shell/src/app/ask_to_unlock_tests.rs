@@ -173,7 +173,7 @@ fn the_prompts_own_stop_drops_nothing_and_asks_nothing_again() {
 fn a_prompt_that_gave_no_key_leaves_the_door_and_is_not_repeated() {
     type End = fn(&State) -> Result<BootAnswer, WorkerFailed>;
     let ends: [(&str, End, &str); 4] = [
-        ("cancelled, timed out or not shown", |st| Ok(read_for_boot(&st.keys.material, true, || Err("cancelled".into()))), "unlock cancelled"),
+        ("cancelled, timed out or not shown", |st| Ok(read_for_boot(&st.keys.material, true, || Err("cancelled".into()))), crate::copy::NOT_UNLOCKED),
         ("an error", |st| Ok(read_for_boot(&st.keys.material, true, || Err("busy".into()))), "keychain: busy"),
         ("the worker died", |_| Err(WorkerFailed), "keychain: "),
         ("passed, and the app stayed away", |st| {
@@ -184,7 +184,7 @@ fn a_prompt_that_gave_no_key_leaves_the_door_and_is_not_repeated() {
             });
             assert!(t0.elapsed() < Duration::from_secs(20), "it waits a while, not for ever");
             Ok(r)
-        }, "unlock cancelled"),
+        }, crate::copy::NOT_UNLOCKED),
     ];
     for (what, end, line) in ends {
         let mut st = boot_with(None, true);

@@ -42,7 +42,7 @@ fn a_cancelled_prompt_leaves_the_door_and_a_tap_on_it_opens_the_wallet() {
     let f = saved();
     let app = launch(&f.dir, &f.host, true);
     let at_the_door = || on_welcome(&app) && app.onboarding().saved_key_present && !app.onboarding().welcome_busy;
-    until("cancelled", &|| at_the_door() && app.ui().status.starts_with("unlock cancelled"));
+    until("cancelled", &|| at_the_door() && app.ui().status.starts_with("Not unlocked."));
     for _ in 0..2 {
         app.entered_background();
         app.entered_foreground();

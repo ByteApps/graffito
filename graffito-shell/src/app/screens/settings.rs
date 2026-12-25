@@ -2176,6 +2176,9 @@ pub fn on_open_pq_keys(&mut self) {
         // loading an imported ML-KEM secret from the Keychain this session
         // (a no-op once already cached).
         self.ensure_pq_imported_loaded();
+        // The key that an erase left is shown here, with its Remove.
+        self.keys.pq_look.left = false;
+        self.clear_status_if(crate::copy::QUANTUM_KEY_LEFT);
         self.view.quantum_keys.pq_import_text = "".into();
         self.view.quantum_keys.pq_import_error = self.quantum_key_problem().into();
         self.view.ui.pq_import_source = "".into();

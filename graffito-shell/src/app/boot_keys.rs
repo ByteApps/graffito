@@ -32,6 +32,9 @@ thread_local! {
     /// Test seam: while set, [`unlock_for_tap`] on this thread only notes its
     /// question here, and the test answers it.
     pub(crate) static SCRIPTED_UNLOCKS: std::cell::RefCell<Option<Vec<u64>>> = const { std::cell::RefCell::new(None) };
+    /// Test seam: the next [`delete_saved_seed`] on this thread deletes nothing,
+    /// and the probe after it answers this.
+    pub(crate) static SEED_KEPT: std::cell::RefCell<Option<Result<bool, String>>> = const { std::cell::RefCell::new(None) };
     /// Test seam: while set, a boot auto-unlock on this thread only notes here
     /// whether it would ask, and the test answers it.
     pub(crate) static SCRIPTED_BOOT: std::cell::RefCell<Option<Vec<bool>>> = const { std::cell::RefCell::new(None) };
@@ -306,6 +309,8 @@ pub(crate) struct ScriptedQuantum {
     /// The error of the next store; without one it goes into `item`.
     pub store_err: Option<String>,
     pub removed: usize,
+    /// The next deletes leave `item` where it is.
+    pub keeps: bool,
 }
 
 /// Whether reading the quantum key can show a system prompt.
@@ -366,13 +371,60 @@ pub(crate) fn store_quantum_key(armor: &str) -> Result<(), String> {
     keychain::store_secret_protected(PQ_IMPORTED_ACCOUNT, armor, false)
 }
 
-/// Remove the saved quantum key, which need not be readable.
-pub(crate) fn remove_quantum_key() {
-    #[cfg(test)]
-    if SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().map(|q| q.removed += 1)).is_some() {
-        return;
+/// Run `delete` on the item of `account`; whether the item is gone. `present`
+/// decides, after every delete, because `Ok` does not prove it: Android's
+/// `delete_secret` drops the error of the file. No answer is "not gone".
+fn is_gone_after(
+    account: &str,
+    delete: impl FnOnce() -> Result<(), String>,
+    present: impl FnOnce() -> Result<bool, String>,
+) -> bool {
+    let deleted = delete();
+    let there = present();
+    let gone = there == Ok(false);
+    if deleted.is_err() || !gone {
+        println!("cb: delete account={} gone={} delete={deleted:?} there={there:?}", keychain::account_class(account), u8::from(gone));
     }
-    let _ = keychain::delete_secret(PQ_IMPORTED_ACCOUNT);
+    gone
+}
+
+/// [`is_gone_after`] with the key store's own probe.
+fn is_gone_from_store(account: &str, delete: impl FnOnce(&str) -> Result<(), String>) -> bool {
+    is_gone_after(account, || delete(account), || keychain::item_present(account))
+}
+
+/// Delete the saved seed. `false`: it may still be there.
+pub(crate) fn delete_saved_seed() -> bool {
+    #[cfg(test)]
+    if let Some(there) = SEED_KEPT.with(|s| s.borrow_mut().take()) {
+        return is_gone_after(KEYCHAIN_ACCOUNT, || Ok(()), || there);
+    }
+    let gone = is_gone_from_store(KEYCHAIN_ACCOUNT, keychain::delete_secret);
+    // Every test of this process shares the in-memory item, so another one may
+    // have stored it before the probe: only the answer is not used there.
+    gone || cfg!(test)
+}
+
+/// Delete the saved quantum key, which need not be readable. `false`: it may
+/// still be there.
+pub(crate) fn remove_quantum_key() -> bool {
+    is_gone_after(PQ_IMPORTED_ACCOUNT, delete_quantum_item, quantum_key_present)
+}
+
+fn delete_quantum_item() -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(r) = SCRIPTED_QUANTUM.with(|s| {
+        s.borrow_mut().as_mut().map(|q| {
+            q.removed += 1;
+            if !q.keeps {
+                q.item = Ok(None);
+            }
+            Ok(()) // also when it keeps the item, as on Android
+        })
+    }) {
+        return r;
+    }
+    keychain::delete_secret(PQ_IMPORTED_ACCOUNT)
 }
 
 /// The worker's question to the key store.
@@ -519,6 +571,29 @@ mod off_thread_answered_tests {
         let failed = quantum_or_failed(Err(WorkerFailed));
         assert!(matches!(failed, QuantumAnswer::Read(Err(e)) if e == KEYCHAIN_WORKER_FAILED && !keychain::is_key_lost(&e)));
         assert!(matches!(quantum_or_failed(Ok(look())), QuantumAnswer::Present(Ok(false))));
+    }
+
+    /// The delete and the probe of the saved seed, on an item of its own.
+    #[test]
+    fn a_delete_is_checked_in_the_key_store() {
+        graffito_platform::force_memory_keychain();
+        let acct = "graffito-test-checked-delete";
+        keychain::store_secret_protected(acct, "throwaway", false).unwrap();
+        assert!(!is_gone_from_store(acct, |_| Ok(())), "Ok, and the item is still there");
+        assert_eq!(keychain::item_present(acct), Ok(true));
+        assert!(is_gone_from_store(acct, keychain::delete_secret));
+        assert_eq!(keychain::item_present(acct), Ok(false));
+    }
+
+    /// Only a probe that says "not there" counts, whatever the delete returned.
+    #[test]
+    fn no_answer_is_not_gone() {
+        let gone = |deleted: Result<(), String>, there| is_gone_after("graffito-test-gone", || deleted, || there);
+        for deleted in [Ok(()), Err("refused".to_string())] {
+            assert!(gone(deleted.clone(), Ok(false)));
+            assert!(!gone(deleted.clone(), Ok(true)));
+            assert!(!gone(deleted, Err("no answer".to_string())));
+        }
     }
 
     /// A `Ctx` whose poster counts its wakes (one per posted job), on an

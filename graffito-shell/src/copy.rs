@@ -22,6 +22,23 @@ pub const UNLOCK_NEEDED: &str = "Unlock needed";
 /// The reason the system prompt gives when a tap needs the seed.
 pub const UNLOCK_REASON: &str = "Unlock your wallet";
 
+/// `ui.status` on Welcome after the wallet was erased: empty when both keys are
+/// gone, else which one is not known to be.
+pub fn erase_incomplete(seed_gone: bool, quantum_gone: bool) -> &'static str {
+    match (seed_gone, quantum_gone) {
+        (true, true) => "",
+        (false, true) => "Your wallet key could not be deleted. It may still be saved on this device.",
+        (true, false) => "Your quantum key could not be deleted. It may still be saved on this device, and a new wallet would use it. You can remove it in Quantum keys.",
+        (false, false) => "Your wallet key and your quantum key could not be deleted. They may still be saved on this device.",
+    }
+}
+
+/// The same about the quantum key, once a new wallet is open.
+pub const QUANTUM_KEY_LEFT: &str = "The quantum key of the wallet you erased could not be deleted. It may still be saved on this device, and this wallet would use it. You can remove it in Quantum keys.";
+
+/// Quantum keys, after a Remove that did not work.
+pub const QUANTUM_KEY_NOT_REMOVED: &str = "Your quantum key could not be removed. It may still be saved on this device. Try again.";
+
 /// `ui.status` while that prompt is up; the tap goes on after it.
 pub const UNLOCK_WAITING: &str = "Unlock your wallet to continue";
 
@@ -87,6 +104,11 @@ pub const QUANTUM_KEY_READY: &str = "If you lose your quantum key, you lose this
 
 /// Its explanation, when the key is saved and not read yet.
 pub const QUANTUM_KEY_SAVED: &str = "Your quantum key is saved. It is read when you sign. If you lose your quantum key, you lose this note, even with your recovery phrase or key backup.";
+
+/// `ui.status` when the prompt for the saved key was cancelled or not answered,
+/// at launch or from Welcome's door. Only for a key that was found before the
+/// prompt, or was read and then dropped because the app was away.
+pub const NOT_UNLOCKED: &str = "Not unlocked. Your key is still saved on this device.";
 
 /// `ui.status` when a create arrives while the boot check of the saved wallet
 /// has not answered (Welcome is greyed out then; the tap is refused, not held).

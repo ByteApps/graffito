@@ -42,7 +42,7 @@ pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<Zeroizing<Str
         }
         Err(e) if e == "cancelled" => {
             println!("cb: unlock cancelled");
-            v.ui.status = "unlock cancelled — tap Restore to try again".into();
+            v.ui.status = crate::copy::NOT_UNLOCKED.into();
             None
         }
         Err(e) => {

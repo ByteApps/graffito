@@ -313,6 +313,7 @@ pub fn refresh_status_flags(&mut self) {
 pub fn settle_screens(&mut self) {
     self.settle_away();
     self.settle_pending_unlock();
+    self.settle_left_quantum_key();
     self.refresh_status_flags();
     self.settle_create_guard();
     self.update_fees_gate();

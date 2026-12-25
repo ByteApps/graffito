@@ -706,7 +706,8 @@ private fun GeneralSection(dispatch: (Action) -> Unit) {
 
 /**
  * The reset confirmation (Modal.RESET_CONFIRM). Cancel is the shell's back; the confirmed step is `ResetIdentity`.
- * The protecting sentence comes first and the body never scrolls: at the largest font all of it is on screen.
+ * The protecting sentences come first. The words are kept short to fit at the largest font (GateSelfTest), and the
+ * body scrolls so that nothing is cut off where they do not.
  */
 @Composable
 fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
@@ -715,23 +716,23 @@ fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
         modifier = Modifier.testTag(Ids.MODAL_RESET_CONFIRM),
         title = { Text("Use a different key?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                     Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
                     Text(
-                        "Make sure your recovery phrase is written down. Without it, this key is gone for good.",
+                        "First back up your recovery phrase or private key, and any quantum key. They are deleted from this device for good.",
                         Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
                     )
                 }
                 Text(
-                    "This removes the key from this device. Your notes and funds stay on the chain; import the same key to get them back.",
+                    "Your notes and funds stay on the chain. Import the same keys to get them back.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.RESET_IDENTITY)) {
-                Text("Remove key and start over", color = MaterialTheme.colorScheme.error)
+                Text("Remove keys and start over", color = MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NAV_BACK)) { Text("Cancel") } },
