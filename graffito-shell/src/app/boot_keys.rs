@@ -32,6 +32,9 @@ thread_local! {
     /// Test seam: while set, [`unlock_for_tap`] on this thread only notes its
     /// question here, and the test answers it.
     pub(crate) static SCRIPTED_UNLOCKS: std::cell::RefCell<Option<Vec<u64>>> = const { std::cell::RefCell::new(None) };
+    /// Test seam: while set, a boot auto-unlock on this thread only notes here
+    /// whether it would ask, and the test answers it.
+    pub(crate) static SCRIPTED_BOOT: std::cell::RefCell<Option<Vec<bool>>> = const { std::cell::RefCell::new(None) };
     /// Test seam: while set, this stands in for the quantum key's item.
     pub(crate) static SCRIPTED_QUANTUM: std::cell::RefCell<Option<ScriptedQuantum>> = const { std::cell::RefCell::new(None) };
 }
@@ -88,21 +91,31 @@ fn held_or_failed(r: Result<HeldAnswer, WorkerFailed>) -> Result<Option<Zeroizin
 /// What the prompt of the boot auto-unlock says.
 const BOOT_REASON: &str = "unlock your Graffito identity";
 
+/// The read of the boot auto-unlock. `asks` ([`State::asks_to_unlock`]): the
+/// system prompt first, as for the restore door; otherwise as the platform
+/// does it, which on Android is without a prompt.
+fn read_saved(asks: bool) -> Result<Option<Zeroizing<String>>, String> {
+    match asks {
+        true => keychain::load_secret_gated(KEYCHAIN_ACCOUNT, BOOT_REASON),
+        false => keychain::load_secret_protected(KEYCHAIN_ACCOUNT, BOOT_REASON),
+    }
+}
+
 /// The boot auto-unlock.
-pub(crate) fn unlock_saved(ctx: &Ctx) {
+pub(crate) fn unlock_saved(ctx: &Ctx, asks: bool) {
     // Opted in: unlock after the first frame, off every UI-facing thread.
     // A panicked unlock still ends the boot check, failing closed: it
     // answers as a keychain error, which keeps the saved wallet counted as
     // present (the create guard asks) and the door up for a retry.
     // Not taken in the background: then it runs again at the return.
     let (fail, cancel) = (ctx.fail_boot_key_check, ctx.cancel_boot_unlock);
-    boot_unlock(&ctx.poster, &ctx.alive, ctx.home.cell(), move || {
+    boot_unlock(&ctx.poster, &ctx.alive, ctx.home.cell(), asks, move || {
         if fail {
             panic!("fail_boot_key_check test seam");
         }
         match cancel {
             true => Err("cancelled".to_string()),
-            false => keychain::load_secret_protected(KEYCHAIN_ACCOUNT, BOOT_REASON),
+            false => read_saved(asks),
         }
     });
 }
@@ -113,28 +126,85 @@ pub(crate) fn unlock_saved(ctx: &Ctx) {
 /// On Apple this read shows a prompt that nobody tapped for. Decide whether that
 /// is wanted before an Apple app calls `entered_background`: until one does,
 /// nothing is ever put off there and this does not run.
-pub(in crate::app) fn unlock_saved_again(poster: &Poster, alive: &Arc<AtomicBool>, cell: SeedCell) {
-    boot_unlock(poster, alive, cell, || keychain::load_secret_protected(KEYCHAIN_ACCOUNT, BOOT_REASON));
+pub(in crate::app) fn unlock_saved_again(poster: &Poster, alive: &Arc<AtomicBool>, cell: SeedCell, asks: bool) {
+    boot_unlock(poster, alive, cell, asks, move || read_saved(asks));
 }
 
 fn boot_unlock(
     poster: &Poster,
     alive: &Arc<AtomicBool>,
     cell: SeedCell,
+    asks: bool,
     read: impl FnOnce() -> Result<Option<Zeroizing<String>>, String> + Send + 'static,
 ) {
+    #[cfg(test)]
+    if SCRIPTED_BOOT.with(|s| s.borrow_mut().as_mut().map(|started| started.push(asks))).is_some() {
+        return;
+    }
     let still = alive.clone();
     answered(
         poster,
         alive,
         BOOT_DEFERRED_DELAY,
-        move || cell.hold_for_return(read()),
-        move |s, r| match r.map(HeldAnswer::take_unless_away) {
-            Ok(Some(answer)) => s.apply_unlock_result(answer),
-            Ok(None) => s.boot_unlock_dropped(&still),
-            Err(WorkerFailed) => s.apply_unlock_result(Err(KEYCHAIN_WORKER_FAILED.to_string())),
-        },
+        move || read_for_boot(&cell, asks, read),
+        move |s, r| s.apply_boot_answer(r, &still),
     );
+}
+
+/// What the worker of the boot auto-unlock brings back.
+pub(in crate::app) enum BootAnswer {
+    /// Nothing was asked: the app was away, and a prompt belongs to a screen
+    /// that somebody looks at.
+    NotAsked,
+    /// Read without a prompt: one that went only because the app was away is
+    /// read again at the return.
+    Read(HeldAnswer),
+    /// The system prompt was shown, so it is not shown again without a tap.
+    Prompted(HeldAnswer),
+}
+
+/// The worker's part. The prompt can stop the app itself (the phone's own PIN
+/// screen): an answer that comes then waits for the return
+/// ([`SeedCell::hold_for_return`]).
+pub(in crate::app) fn read_for_boot(
+    cell: &SeedCell,
+    asks: bool,
+    read: impl FnOnce() -> Result<Option<Zeroizing<String>>, String>,
+) -> BootAnswer {
+    match asks {
+        true if cell.is_away() => BootAnswer::NotAsked,
+        true => BootAnswer::Prompted(cell.hold_for_return(read())),
+        false => BootAnswer::Read(cell.hold_for_return(read())),
+    }
+}
+
+impl State {
+    pub(in crate::app) fn apply_boot_answer(&mut self, r: Result<BootAnswer, WorkerFailed>, alive: &Arc<AtomicBool>) {
+        let answer = match r {
+            Ok(BootAnswer::NotAsked) => None,
+            Ok(BootAnswer::Read(held)) => held.take_unless_away(),
+            Ok(BootAnswer::Prompted(held)) => Some(held.take()),
+            Err(WorkerFailed) => Some(Err(KEYCHAIN_WORKER_FAILED.to_string())),
+        };
+        match answer {
+            Some(answer) => self.apply_unlock_result(answer),
+            None => self.boot_unlock_dropped(alive),
+        }
+    }
+}
+
+/// The system prompt alone, for a tap that needs to know who is there but no
+/// key: on a worker, since it waits for a person. Anything but a pass is `false`.
+pub(in crate::app) fn confirm_person(
+    poster: &Poster,
+    host: Arc<dyn crate::Host>,
+    reason: &'static str,
+    apply: impl FnOnce(&mut State, bool) + Send + 'static,
+) {
+    let alive = Arc::new(AtomicBool::new(true)); // a dead driver's answer is dropped by its epoch
+    answered(poster, &alive, Duration::ZERO, move || host.authenticate(reason), move |s, r| {
+        apply(s, matches!(r, Ok(true)))
+    });
 }
 
 /// The boot probe for a saved key.

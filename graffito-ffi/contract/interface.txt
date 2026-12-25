@@ -39,6 +39,7 @@ record AppConfig
   data_dir: String
   network: Option<String>
   block_screenshots_default: bool
+  can_ask_to_unlock: bool
 record BackupWordsView
   advanced_expanded: bool
   entropy_salt: Secret
@@ -420,6 +421,7 @@ record SettingsView
   key_storage_line: String
   key_warning_title: String
   key_warning_body: String
+  ask_to_unlock: bool
 record SpendCoin
   outpoint: String
   value: String
@@ -864,6 +866,7 @@ enum SettingsAction
   SetComposeDefaultCoins(String)
   SetComposeDefaultPqMlkem(String)
   SetBlockScreenshots(bool)
+  SetAskToUnlock(bool)
 enum ShellTab
   Notes
   Wallet

@@ -281,6 +281,7 @@ settings.open-pq-keys
 settings.open-source
 settings.reveal-private
 settings.reveal-public
+settings.set-ask-to-unlock
 settings.set-block-screenshots
 settings.set-chunk
 settings.set-compose-default-coins

@@ -269,6 +269,13 @@ pub enum SettingsAction {
     /// blanked whatever this says.)
     /// Native-only (the Slint app's capture rules are unchanged).
     SetBlockScreenshots(bool),
+    /// Settings switch "Ask to unlock": ask for the fingerprint or the phone's
+    /// PIN before the saved key is read when the app opens. Persisted in
+    /// `config.json` as `"ask_to_unlock"`; on until it is turned off. Turning
+    /// it off shows the system prompt first and does nothing unless it is
+    /// passed. Native-only, and ignored where the front end did not say that
+    /// it can ask.
+    SetAskToUnlock(bool),
 }
 
 /// Callbacks of the Slint `BackupWords` global.

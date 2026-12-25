@@ -98,6 +98,12 @@ pub struct SettingsView {
     pub key_warning_title: String,
     /// Native-only: the card's text, with the same rule as the title.
     pub key_warning_body: String,
+    /// Native-only: the app asks for the fingerprint or the phone's PIN before
+    /// it reads the saved key when it opens. False where the front end did not
+    /// say that it can ask (`AppConfig::can_ask_to_unlock`); show the switch
+    /// only where it did. Shell-written; changed with
+    /// `SettingsAction::SetAskToUnlock`.
+    pub ask_to_unlock: bool,
 }
 
 impl Default for SettingsView {
@@ -142,6 +148,7 @@ impl Default for SettingsView {
             key_storage_line: Default::default(),
             key_warning_title: Default::default(),
             key_warning_body: Default::default(),
+            ask_to_unlock: false,
         }
     }
 }

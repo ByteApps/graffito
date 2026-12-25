@@ -107,7 +107,7 @@ fn until(what: &str, ok: &dyn Fn() -> bool) {
 /// The same data and key store at the next launch, which unlocks on its own.
 fn relaunch(f: &Fixture, cancel_boot_unlock: bool) -> Arc<GraffitoApp> {
     f.app.shutdown();
-    let config = AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false };
+    let config = AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false, can_ask_to_unlock: false };
     start_app(config, f.host.clone(), RealOpts { offline: true, cancel_boot_unlock, ..Default::default() }).expect("relaunch")
 }
 

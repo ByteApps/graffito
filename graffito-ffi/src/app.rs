@@ -493,6 +493,7 @@ impl GraffitoApp {
                 data_dir: Some(config.data_dir.into()),
                 network: config.network,
                 block_screenshots_default: config.block_screenshots_default,
+                can_ask_to_unlock: config.can_ask_to_unlock,
             },
             fail_boot: test.fail_boot,
             offline: test.offline,

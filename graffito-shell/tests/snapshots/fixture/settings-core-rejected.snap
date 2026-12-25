@@ -597,6 +597,7 @@ Views {
         key_storage_line: "",
         key_warning_title: "",
         key_warning_body: "",
+        ask_to_unlock: false,
     },
     backup_words: BackupWordsView {
         advanced_expanded: false,

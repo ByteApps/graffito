@@ -28,6 +28,15 @@ pub const UNLOCK_WAITING: &str = "Unlock your wallet to continue";
 /// `ui.status` when the prompt was cancelled, or the user left the screen.
 pub const UNLOCK_CANCELLED: &str = "Not unlocked, so nothing was changed.";
 
+/// The reason the system prompt gives before "Ask to unlock" is turned off.
+pub const ASK_TO_UNLOCK_OFF_REASON: &str = "Turn off asking to unlock";
+
+/// `ui.status` when that prompt was not passed.
+pub const ASK_TO_UNLOCK_KEPT: &str = "Not confirmed, so Graffito still asks to unlock.";
+
+/// `ui.status` when the choice could not be written.
+pub const ASK_TO_UNLOCK_UNSAVED: &str = "Could not save this setting, so nothing was changed.";
+
 /// `ui.status` when the key store has no key for the open wallet.
 pub const UNLOCK_NO_KEY: &str = "Could not unlock: no saved key was found.";
 

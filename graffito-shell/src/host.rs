@@ -86,6 +86,12 @@ pub trait Host: Send + Sync {
     /// native bridge routes `UiAction::SecureScreenChanged` here; the Slint
     /// app applies it to its own window and never calls this. Default: no-op.
     fn set_secure_screen(&self, _on: bool) {}
+    /// Ask the person to prove presence with the system prompt, without
+    /// reading any key. Waits for them: call it on a worker. Default: not
+    /// proven (no prompt here).
+    fn authenticate(&self, _reason: &str) -> bool {
+        false
+    }
 }
 
 /// One call a [`TestHost`] recorded.
