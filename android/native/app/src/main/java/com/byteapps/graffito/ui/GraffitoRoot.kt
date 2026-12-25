@@ -293,6 +293,7 @@ fun GraffitoRoot(model: AppViewModel) {
     val ready by model.ready.collectAsStateWithLifecycle()
     val failure by model.failure.collectAsStateWithLifecycle()
     val views by model.views.collectAsStateWithLifecycle()
+    val canAskToUnlock by model.canAskToUnlock.collectAsStateWithLifecycle()
     when {
         failure != null -> FailedScreen(failure!!, onRestart = model::restart)
         !ready || views == null -> StartingScreen()
@@ -305,6 +306,7 @@ fun GraffitoRoot(model: AppViewModel) {
             newScanSession = model::scanSession,
             // The app-wide "Block screenshots" setting; a test-hooks build may force it (StartOptions.blockScreenshots).
             blockScreenshots = model.blockScreenshotsOverride ?: views!!.settings.blockScreenshots,
+            canAskToUnlock = canAskToUnlock,
             // A real app routes the flag through the shell (UiAction::SecureScreenChanged
             // reaches PlatformHost.set_secure_screen); a fixture app has no host call.
             onSecureScreen = { on ->
@@ -360,6 +362,8 @@ fun GraffitoContent(
      * every dialog and sheet policy ([OverlaySecurity.policy]). Off: nothing is hidden from capture.
      */
     blockScreenshots: Boolean = views.settings.blockScreenshots,
+    /** What the shell was told at the start (`AppConfig.canAskToUnlock`); Settings shows "Ask to unlock" only then. */
+    canAskToUnlock: Boolean = false,
 ) {
     val ui = views.ui
     val modals = views.modals
@@ -612,7 +616,7 @@ fun GraffitoContent(
                     onZoom = { label -> zoomedKey = label; input(ViewInput.QrZoomOpen(true)) },
                     onBack = back,
                 )
-                Route.SETTINGS -> SettingsScreen(ui, views.settings, dispatch, input, onBack = back)
+                Route.SETTINGS -> SettingsScreen(ui, views.settings, dispatch, input, onBack = back, canAskToUnlock = canAskToUnlock)
                 Route.CONTACTS -> ContactsScreen(
                     ui,
                     ContactsCallbacks(

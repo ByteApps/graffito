@@ -117,6 +117,7 @@ fun SettingsScreen(
     dispatch: (Action) -> Unit,
     input: (ViewInput) -> Long,
     onBack: (() -> Unit)?,
+    canAskToUnlock: Boolean = false,
 ) {
     val composeOnly = view.settingsComposeOnly
     ScreenScaffold(Route.SETTINGS, if (composeOnly) "Writing defaults" else "Settings", if (composeOnly) onBack else null, bottomBar = { SettingsStatusBar(ui.status) }) { pad ->
@@ -126,7 +127,7 @@ fun SettingsScreen(
             Modifier.fillMaxSize().padding(pad).then(keyboard).verticalScroll(rememberScrollState()).padding(horizontal = rowInset()).padding(bottom = 24.dp),
         ) {
             if (!composeOnly) {
-                KeyAndAccountSection(ui, view, dispatch, input)
+                KeyAndAccountSection(ui, view, dispatch, input, canAskToUnlock)
                 NotesSection(ui, view, dispatch, input, header = true)
                 ConnectionSection(ui, view, dispatch, input)
                 AdvancedSection(view, dispatch, input)
@@ -350,7 +351,7 @@ private fun SaveConnectionButton(enabled: Boolean, tag: String, onClick: () -> U
 // ---- Key and account ---------------------------------------------------------------------------
 
 @Composable
-private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, canAskToUnlock: Boolean) {
     SectionHeader("Key and account")
     if (view.keyProtectionDegraded) {
         Card(
@@ -403,6 +404,15 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
         "Block screenshots", "Block screenshots and screen recordings of this app.",
         view.blockScreenshots, { v -> dispatch(Action.Settings(SettingsAction.SetBlockScreenshots(v))) }, Ids.SET_BLOCK_SCREENSHOTS,
     )
+    // Without a screen lock there is nothing to ask for, so no row. Off counts only once the prompt is passed: the switch
+    // shows what the shell holds, not the tap.
+    if (canAskToUnlock) {
+        HorizontalDivider()
+        SwitchRow(
+            "Ask to unlock", "Ask for your fingerprint or PIN when Graffito opens.",
+            view.askToUnlock, { v -> dispatch(Action.Settings(SettingsAction.SetAskToUnlock(v))) }, Ids.SET_ASK_TO_UNLOCK,
+        )
+    }
 }
 
 // ---- Notes -------------------------------------------------------------------------------------

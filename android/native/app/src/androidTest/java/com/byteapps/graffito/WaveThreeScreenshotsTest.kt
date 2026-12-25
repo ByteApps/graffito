@@ -93,6 +93,8 @@ class WaveThreeScreenshotsTest {
                 toText(KEY_WARNING_TITLE),
             ),
             Shot("settings-key-storage", Route.SETTINGS, settings.copy(settings = settings.settings.copy(keyStorageLine = KEY_STORAGE_SECURE_CHIP)), toTag(Ids.REVEAL_PRIVATE)),
+            // On, as a phone with a screen lock starts out; the fixture says off, and the other shots are of a phone without one.
+            Shot("settings-ask-to-unlock", Route.SETTINGS, settings.copy(settings = settings.settings.copy(askToUnlock = true)), toTag(Ids.SET_ASK_TO_UNLOCK)),
             Shot("settings-network-dialog", Route.SETTINGS, settings, open("Network")),
             Shot("settings-node-dialog", Route.SETTINGS, settings, open("Bitcoin node")),
             Shot("settings-fee-dialog", Route.SETTINGS, settings, open("Fee")),
@@ -152,7 +154,7 @@ class WaveThreeScreenshotsTest {
                 // An UNBOUND SecureWindow: a private note still asks for the flag, nothing is flagged, so the capture shows
                 // the screen (the real activity's flag is asserted in ReadPathScreensTest).
                 val noWindow = com.byteapps.graffito.ui.SecureWindow()
-                a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}, secureWindow = noWindow) } } } }
+                a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}, secureWindow = noWindow, canAskToUnlock = v.settings.askToUnlock) } } } }
             },
         )
         val dedup = ShotDedup.Pass()
@@ -170,7 +172,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(33, all.size)
+        assertEquals(34, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

@@ -27,6 +27,8 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -264,6 +266,49 @@ class WaveThreeScreensTest {
                 a.setContent { GraffitoTheme { SettingsScreen(views.ui, edit(views.settings), {}, { 0L }, null) } }
             },
         )
+    }
+
+    // ---- Ask to unlock ----------------------------------------------------------------------------------------
+
+    private val askSent = java.util.concurrent.CopyOnWriteArrayList<Action>()
+
+    /** The settings screen on its own; [canAsk] is what the app told the shell, [on] the shell's value. */
+    private fun launchAskToUnlock(canAsk: Boolean, on: Boolean) {
+        val views = GraffitoApp.newFixture("settings").let { ScreenViews.of(it).also { _ -> it.close() } }
+        direct = launchComposeAwaiting(
+            rule, "the settings screen", readyTimeoutMs = WAIT_MS, ready = { count(Ids.SET_BLOCK_SCREENSHOTS) == 1 },
+            content = { a ->
+                a.setContent { GraffitoTheme { SettingsScreen(views.ui, views.settings.copy(askToUnlock = on), askSent::add, { 0L }, null, canAskToUnlock = canAsk) } }
+            },
+        )
+    }
+
+    private fun assertAskTapSends(on: Boolean, want: Boolean) {
+        val n = rule.onNodeWithTag(Ids.SET_ASK_TO_UNLOCK).performScrollTo().assertIsDisplayed()
+            .assertTextEquals("Ask to unlock", "Ask for your fingerprint or PIN when Graffito opens.")
+        if (on) n.assertIsSelected() else n.assertIsNotSelected()
+        n.settledClick(rule)
+        rule.waitUntil(WAIT_MS) { askSent.isNotEmpty() }
+        assertEquals(listOf<Action>(Action.Settings(SettingsAction.SetAskToUnlock(want))), askSent.toList())
+        // The view has not changed (a refused turn-off leaves it as it is), so neither has the switch.
+        rule.waitForIdle()
+        if (on) n.assertIsSelected() else n.assertIsNotSelected()
+    }
+
+    @Test fun askToUnlockOnAsksForOffAndStaysOnUntilTheViewSaysOff() {
+        launchAskToUnlock(canAsk = true, on = true)
+        assertAskTapSends(on = true, want = false)
+    }
+
+    @Test fun askToUnlockOffAsksForOn() {
+        launchAskToUnlock(canAsk = true, on = false)
+        assertAskTapSends(on = false, want = true)
+    }
+
+    @Test fun withoutAScreenLockThereIsNoAskToUnlockSwitch() {
+        launchAskToUnlock(canAsk = false, on = false)
+        rule.onNodeWithTag(Ids.SET_BLOCK_SCREENSHOTS).performScrollTo().assertIsDisplayed()
+        assertEquals("no switch that does nothing", 0, count(Ids.SET_ASK_TO_UNLOCK))
     }
 
     /** The card shows the view's words, not its own: these are not the shell's, so a literal in the screen fails. */

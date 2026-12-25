@@ -142,7 +142,7 @@ class LeavingTheAppRealModeTest {
         check(pkg != "com.byteapps.graffito") { "these tests run in the dev app only" }
         TestEnv.shell(
             "am start -n $pkg/${MainActivity::class.java.name} --es $EXTRA_DATA_DIR ${dataDir.absolutePath} " +
-                "--es $EXTRA_NETWORK regtest --ez $EXTRA_AUTH true",
+                "--es $EXTRA_NETWORK regtest --ez $EXTRA_AUTH true --ez $EXTRA_CAN_ASK_TO_UNLOCK false",
         )
         takeResumed()
     }

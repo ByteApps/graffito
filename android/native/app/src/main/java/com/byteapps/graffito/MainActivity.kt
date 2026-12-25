@@ -22,6 +22,9 @@ const val EXTRA_AUTH = "auth_answer"
 /** Test hooks only: forces the "Block screenshots" setting (boolean); absent reads the user's setting. */
 const val EXTRA_BLOCK_SCREENSHOTS = "block_screenshots"
 
+/** Test hooks only: whether the app says it can ask to unlock (boolean); absent asks the device. */
+const val EXTRA_CAN_ASK_TO_UNLOCK = "can_ask_to_unlock"
+
 class MainActivity : ComponentActivity() {
     /** Test surface: true once onCreate turned the Recents screenshot off (there is no getter for it). */
     internal var recentsScreenshotDisabled = false
@@ -91,6 +94,7 @@ class MainActivity : ComponentActivity() {
             network = intent.getStringExtra(EXTRA_NETWORK),
             authAnswer = if (intent.hasExtra(EXTRA_AUTH)) intent.getBooleanExtra(EXTRA_AUTH, false) else null,
             blockScreenshots = if (intent.hasExtra(EXTRA_BLOCK_SCREENSHOTS)) intent.getBooleanExtra(EXTRA_BLOCK_SCREENSHOTS, false) else null,
+            canAskToUnlock = if (intent.hasExtra(EXTRA_CAN_ASK_TO_UNLOCK)) intent.getBooleanExtra(EXTRA_CAN_ASK_TO_UNLOCK, false) else null,
         )
     }
 }
