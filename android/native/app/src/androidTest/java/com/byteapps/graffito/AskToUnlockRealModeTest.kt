@@ -118,7 +118,7 @@ class AskToUnlockRealModeTest {
         var from = RealEnv.cbLines().size
         tap(Ids.SET_ASK_TO_UNLOCK)
         waitLine(from, "ask-to-unlock kept")
-        assertEquals(AuthWords("Turn off Ask to unlock", null), model.host.lastAuthWords)
+        assertEquals(AuthWords("Turn off asking to unlock", null), model.host.lastAuthWords)
         rule.waitUntil(WAIT_MS) { model.views.value!!.ui.status.isNotEmpty() }
         rule.onNodeWithText(model.views.value!!.ui.status).assertIsDisplayed()
         rule.onNodeWithTag(Ids.SET_ASK_TO_UNLOCK).assertIsSelected()

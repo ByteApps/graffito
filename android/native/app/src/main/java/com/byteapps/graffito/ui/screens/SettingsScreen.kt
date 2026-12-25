@@ -409,7 +409,7 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
     if (canAskToUnlock) {
         HorizontalDivider()
         SwitchRow(
-            "Ask to unlock", "Ask for your fingerprint or PIN when Graffito opens.",
+            "Ask to unlock", "Ask for your screen lock when Graffito opens.",
             view.askToUnlock, { v -> dispatch(Action.Settings(SettingsAction.SetAskToUnlock(v))) }, Ids.SET_ASK_TO_UNLOCK,
         )
     }

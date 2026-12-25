@@ -13,7 +13,7 @@ class AuthWordsTest {
     @Test
     fun thePromptSaysWhatItIsFor() {
         for (r in UNLOCK_REASONS) assertEquals(AuthWords("Unlock Graffito", null), authWords(r))
-        assertEquals(AuthWords("Turn off Ask to unlock", null), authWords(ASK_TO_UNLOCK_OFF_REASON))
+        assertEquals(AuthWords("Turn off asking to unlock", null), authWords(ASK_TO_UNLOCK_OFF_REASON))
         assertEquals(AuthWords("Reveal secret", "reveal your keys"), authWords("reveal your keys"))
     }
 
@@ -30,5 +30,15 @@ class AuthWordsTest {
             .findAll(File(root, "graffito-shell/src/app/boot_keys.rs").readText()).map { it.groupValues[1] }.toSet()
         assertEquals(emptySet<String>(), literals - UNLOCK_REASONS)
         assertEquals(constant("graffito-shell/src/copy.rs", "ASK_TO_UNLOCK_OFF_REASON"), ASK_TO_UNLOCK_OFF_REASON)
+    }
+
+    /** The shell's own reason for showing the keys, read from its source, keeps the reveal title and is the second line. */
+    @Test
+    fun theShellsRevealReasonSaysReveal() {
+        val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "graffito-shell/src").isDirectory }
+        val reasons = Regex("""reveal_secret\(KEYCHAIN_ACCOUNT, "([^"]*)"\)""")
+            .findAll(File(root, "graffito-shell/src/app/screens/settings.rs").readText()).map { it.groupValues[1] }.toSet()
+        assertEquals(setOf("reveal your keys"), reasons)
+        for (r in reasons) assertEquals(AuthWords("Reveal secret", r), authWords(r))
     }
 }

@@ -494,7 +494,7 @@ class AndroidPlatformHost(
         /** What the prompt says for the shell's [reason]. The two known kinds need no second line; any other reason is one. */
         fun authWords(reason: String): AuthWords = when (reason) {
             in UNLOCK_REASONS -> AuthWords("Unlock Graffito", null)
-            ASK_TO_UNLOCK_OFF_REASON -> AuthWords("Turn off Ask to unlock", null)
+            ASK_TO_UNLOCK_OFF_REASON -> AuthWords("Turn off asking to unlock", null)
             else -> AuthWords("Reveal secret", reason)
         }
 

@@ -285,7 +285,7 @@ class WaveThreeScreensTest {
 
     private fun assertAskTapSends(on: Boolean, want: Boolean) {
         val n = rule.onNodeWithTag(Ids.SET_ASK_TO_UNLOCK).performScrollTo().assertIsDisplayed()
-            .assertTextEquals("Ask to unlock", "Ask for your fingerprint or PIN when Graffito opens.")
+            .assertTextEquals("Ask to unlock", "Ask for your screen lock when Graffito opens.")
         if (on) n.assertIsSelected() else n.assertIsNotSelected()
         n.settledClick(rule)
         rule.waitUntil(WAIT_MS) { askSent.isNotEmpty() }
