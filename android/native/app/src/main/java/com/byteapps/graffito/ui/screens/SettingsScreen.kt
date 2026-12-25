@@ -710,7 +710,7 @@ fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                     Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
                     Text(
-                        "Write down your recovery phrase and save a copy of any quantum key first. Both are deleted from this device for good.",
+                        "Back up your recovery phrase or private key, and any quantum key, first. They are deleted from this device for good.",
                         Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
                     )
                 }

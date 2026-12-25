@@ -568,7 +568,7 @@ class WaveThreeScreensTest {
         rule.onNodeWithText("Use a different key?").assertIsDisplayed()
         // What is lost without a copy, always shown: the wallet's key, and the quantum key saved with it.
         for (words in listOf(
-            "Write down your recovery phrase and save a copy of any quantum key first. Both are deleted from this device for good.",
+            "Back up your recovery phrase or private key, and any quantum key, first. They are deleted from this device for good.",
             "Your notes and funds stay on the chain. Import the same keys to get them back.",
         )) rule.onNodeWithText(words).performScrollTo().assertIsDisplayed()
         tap(Ids.RESET_IDENTITY)
