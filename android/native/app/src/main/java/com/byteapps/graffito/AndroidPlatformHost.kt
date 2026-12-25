@@ -69,6 +69,10 @@ class AndroidPlatformHost(
      */
     @Volatile var authenticateStub: Boolean? = null
 
+    /** What the last check said or, with [authenticateStub], would have said (tests); null before the first one. */
+    @Volatile internal var lastAuthWords: AuthWords? = null
+        private set
+
     // ---- activity link (main thread) -------------------------------------------
 
     fun attach(activity: Activity, open: (Array<String>) -> Unit, create: (String) -> Unit) {
@@ -367,7 +371,7 @@ class AndroidPlatformHost(
     /**
      * The user-presence check for the keychain's gated loads (restore, reveal).
      * Same shape as the Slint app's `BiometricBridge`: the framework
-     * `BiometricPrompt`, title "Reveal secret", the reason as subtitle, a
+     * `BiometricPrompt`, a title that says what it is for ([authWords]), a
      * 60 s timeout, and denial as the default for every failure. One
      * difference: the device PIN/pattern/password is accepted too (the Slint
      * prompt only offers a Cancel button), so a phone with no biometric
@@ -380,6 +384,8 @@ class AndroidPlatformHost(
     override fun authenticate(reason: String): Boolean = guarded(false) { authenticateImpl(reason) }
 
     private fun authenticateImpl(reason: String): Boolean {
+        val words = authWords(reason)
+        lastAuthWords = words
         authenticateStub?.let { return it }
         check(Looper.myLooper() != Looper.getMainLooper()) { "host calls run on the shell thread" }
         val check = AuthCheck()
@@ -391,8 +397,8 @@ class AndroidPlatformHost(
             try {
                 val executor = java.util.concurrent.Executor { it.run() }
                 val builder = BiometricPrompt.Builder(activityRef?.get() ?: app)
-                    .setTitle("Reveal secret")
-                    .setSubtitle(reason)
+                    .setTitle(words.title)
+                words.subtitle?.let { builder.setSubtitle(it) }
                 val callback = object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { check.succeed() }
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
@@ -472,7 +478,26 @@ class AndroidPlatformHost(
     /** Whether the attached window currently carries FLAG_SECURE (tests). */
     fun isWindowSecure(): Boolean = secureWindow.isSecure()
 
+    /** The words on the system prompt. */
+    internal data class AuthWords(val title: String, val subtitle: String?)
+
     internal companion object {
+        /**
+         * The reasons the shell gives when the prompt opens the wallet: at launch and from Welcome, and when an action
+         * needs the key again. Copies of the shell's texts, since the bridge passes nothing else; AuthWordsTest
+         * compares them with its sources.
+         */
+        val UNLOCK_REASONS = setOf("unlock your Graffito identity", "Unlock your wallet")
+        /** The reason before "Ask to unlock" is turned off (graffito-shell/src/copy.rs). */
+        const val ASK_TO_UNLOCK_OFF_REASON = "Turn off asking to unlock"
+
+        /** What the prompt says for the shell's [reason]. The two known kinds need no second line; any other reason is one. */
+        fun authWords(reason: String): AuthWords = when (reason) {
+            in UNLOCK_REASONS -> AuthWords("Unlock Graffito", null)
+            ASK_TO_UNLOCK_OFF_REASON -> AuthWords("Turn off asking to unlock", null)
+            else -> AuthWords("Reveal secret", reason)
+        }
+
         /** Shown when the system refused or failed to open the screen lock check. */
         const val AUTH_NOT_SHOWN = "Couldn't open the screen lock check. Try again."
         /** Shown when there is no PIN, pattern, password or biometric to check. */

@@ -1,6 +1,7 @@
 package com.byteapps.graffito
 
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.pm.ApplicationInfo
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -48,6 +49,8 @@ data class StartOptions(
     val authAnswer: Boolean? = null,
     /** Test hook: forces the "Block screenshots" setting on or off (fixture apps never apply a settings action). `null` reads the setting. */
     val blockScreenshots: Boolean? = null,
+    /** Test hook: forces what the app says about being able to ask to unlock. `null` asks the device; a fixture app then says no. */
+    val canAskToUnlock: Boolean? = null,
 )
 
 /**
@@ -61,11 +64,11 @@ data class StartOptions(
  * at once on a named fixture. Real mode: `GraffitoApp.newReal` runs off the
  * main thread (it may have to wait for the previous app's slot to free),
  * the views are null until [ready] flips, and nothing here touches the
- * keychain or shows a prompt. [shutdown] is called from [onCleared], i.e. when
+ * keychain or shows a prompt (the shell may ask to unlock after its first views). [shutdown] is called from [onCleared], i.e. when
  * the activity is finished, never on a configuration change (the view model
  * survives rotation).
  */
-class AppViewModel(application: Application, private val options: StartOptions) : ViewModel(), AppListener {
+class AppViewModel(private val application: Application, private val options: StartOptions) : ViewModel(), AppListener {
     val host = AndroidPlatformHost(application)
     private val dataDir = options.dataDir?.takeIf { testHooksEnabled() } ?: application.filesDir.absolutePath
     /** Settings → "Block screenshots" when no choice is saved: on in a release build, off in a debuggable one. */
@@ -85,6 +88,12 @@ class AppViewModel(application: Application, private val options: StartOptions) 
 
     /** Test hooks only: the forced "Block screenshots" value ([StartOptions.blockScreenshots]); null in every other build. */
     val blockScreenshotsOverride: Boolean? = options.blockScreenshots?.takeIf { testHooksEnabled() }
+
+    private val canAskOverride: Boolean? = options.canAskToUnlock?.takeIf { testHooksEnabled() }
+    private val _canAskToUnlock = MutableStateFlow(canAskOverride ?: false)
+
+    /** What the running app was told (`AppConfig.canAskToUnlock`): Settings shows "Ask to unlock" only then. */
+    val canAskToUnlock: StateFlow<Boolean> = _canAskToUnlock
 
     private val _ready = MutableStateFlow(false)
     private val _failure = MutableStateFlow<String?>(null)
@@ -151,13 +160,19 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             startJob?.cancel()
             ++generation
         }
+        // Read at every start: a screen lock can be added or removed between two of them. Without one the prompt
+        // always fails, so the shell must not be told that it can ask.
+        val canAsk = canAskOverride ?: deviceHasScreenLock()
+        _canAskToUnlock.value = canAsk
         startJob = viewModelScope.launch(Dispatchers.Default) {
             // The previous app's slot frees when its shell thread exits; a
             // restart or a quick relaunch may see AlreadyRunning for a moment.
             var tries = 0
             while (true) {
                 try {
-                    val app = GraffitoApp.newReal(AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }, blockScreenshotsDefault), host)
+                    val app = GraffitoApp.newReal(
+                        AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }, blockScreenshotsDefault, canAskToUnlock = canAsk), host,
+                    )
                     attachIfCurrent(app, gen)
                     return@launch
                 } catch (e: GraffitoException.AlreadyRunning) {
@@ -173,6 +188,10 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             }
         }
     }
+
+    /** Whether the phone has a PIN, pattern or password; no answer counts as none. */
+    private fun deviceHasScreenLock(): Boolean =
+        application.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
     /**
      * An app finished starting: keep it only if this model is still alive and
