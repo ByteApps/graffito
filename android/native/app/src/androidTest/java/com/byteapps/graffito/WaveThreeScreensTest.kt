@@ -566,6 +566,11 @@ class WaveThreeScreensTest {
         launch("modal-reset-confirm", Route.SETTINGS)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RESET_CONFIRM) == 1 }
         rule.onNodeWithText("Use a different key?").assertIsDisplayed()
+        // What is lost without a copy, always shown: the wallet's key, and the quantum key saved with it.
+        for (words in listOf(
+            "Write down your recovery phrase and save a copy of any quantum key first. Both are deleted from this device for good.",
+            "Your notes and funds stay on the chain. Import the same keys to get them back.",
+        )) rule.onNodeWithText(words).performScrollTo().assertIsDisplayed()
         tap(Ids.RESET_IDENTITY)
         waitDispatched(listOf(Action.Modals(ModalsAction.ResetIdentity)))
         rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).settledClick(rule)
