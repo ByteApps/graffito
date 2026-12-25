@@ -1423,7 +1423,8 @@ pub fn on_set_ask_to_unlock(&mut self, on: bool) {
     if !self.asks_to_unlock() {
         return;
     }
-    if self.prompt_is_up() {
+    // The boot check and a restore can have a prompt of their own up.
+    if self.prompt_is_up() || self.boot_check_pending || self.welcome_busy != WelcomeBusy::Idle {
         println!("cb: ask-to-unlock busy");
         return;
     }

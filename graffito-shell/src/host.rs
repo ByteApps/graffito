@@ -87,8 +87,12 @@ pub trait Host: Send + Sync {
     /// app applies it to its own window and never calls this. Default: no-op.
     fn set_secure_screen(&self, _on: bool) {}
     /// Ask the person to prove presence with the system prompt, without
-    /// reading any key. Waits for them: call it on a worker. Default: not
-    /// proven (no prompt here).
+    /// reading any key. Waits for them: call it on a worker.
+    ///
+    /// It must return within a bounded time, with `false` when nobody answered:
+    /// the shell sets no limit of its own, and until it returns "Ask to unlock"
+    /// and every tap that needs the seed are refused. Default: not proven (no
+    /// prompt here).
     fn authenticate(&self, _reason: &str) -> bool {
         false
     }

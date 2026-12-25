@@ -208,6 +208,56 @@ fn a_prompt_that_gave_no_key_leaves_the_door_and_is_not_repeated() {
     }
 }
 
+/// Nothing to open at launch, with the setting on: no prompt. A lost key shows
+/// its card and no door; nothing saved shows neither. The gated read is run as
+/// Android runs it (`outcome.rs` pins that by source), on its own answers.
+#[test]
+fn a_launch_with_nothing_to_open_asks_nothing() {
+    use graffito_platform::keychain::{classify_load, load_behind_prompt, KeystoreFault};
+    for (blob, key, prompts, card, door) in [(true, false, 0, true, false), (false, false, 0, false, false), (true, true, 1, false, true)] {
+        let mut st = boot_with(None, true);
+        assert!(st.asks_to_unlock());
+        let alive = asked(&mut st);
+        let shown = std::cell::Cell::new(0);
+        let r = read_for_boot(&st.keys.material, true, || {
+            load_behind_prompt(
+                KEYCHAIN_ACCOUNT,
+                || classify_load(blob, key, KeystoreFault::None),
+                || {
+                    shown.set(shown.get() + 1);
+                    Err("cancelled".into())
+                },
+                || panic!("read without a passed prompt"),
+            )
+        });
+        assert!(started(|| st.apply_boot_answer(Ok(r), &alive)).is_empty());
+        let v = &st.view.onboarding;
+        assert_eq!((shown.get(), v.key_lost, v.saved_key_present), (prompts, card, door), "blob={blob} key={key}");
+        assert!(!st.boot_check_pending && st.ident.is_none());
+        assert_eq!(st.view.ui.status.is_empty(), prompts == 0, "{}", st.view.ui.status);
+    }
+}
+
+/// Off waits for the boot check and for a restore: either can have its own
+/// prompt up.
+#[test]
+fn off_is_refused_while_the_boot_check_or_a_restore_runs() {
+    let mut st = boot_with(None, true);
+    let alive = asked(&mut st);
+    let off = |st: &mut State| {
+        st.dispatch_settings(SettingsAction::SetAskToUnlock(false));
+        st.ask_off
+    };
+    assert_eq!(off(&mut st), AskOff::Idle, "the boot check");
+    let r = read_for_boot(&st.keys.material, true, || Err("cancelled".into()));
+    st.apply_boot_answer(Ok(r), &alive);
+    assert!(st.begin_restore_saved_key());
+    assert_eq!(off(&mut st), AskOff::Idle, "a restore");
+    st.finish_restore(Err("cancelled".into()));
+    assert!(st.asks_to_unlock() && st.view.settings.ask_to_unlock);
+    assert_eq!(off(&mut st), AskOff::Asked, "nothing else is running");
+}
+
 /// Off only once the check is passed; the key store is not part of it.
 #[test]
 fn it_goes_off_only_after_a_passed_check() {

@@ -103,6 +103,9 @@ pub trait PlatformHost: Send + Sync {
     fn word_columns(&self) -> i32;
     /// Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
     /// The shell calls it before "Ask to unlock" is turned off.
+    /// It must return within a bounded time, `false` when nobody answered
+    /// (the Android app: 60 seconds): the shell sets no limit of its own, and
+    /// every tap that needs the seed is refused until it returns.
     /// Android: the keychain's gated reads (restore saved key, reveal) call
     /// this through a hook installed by `new_real`, from a shell worker
     /// thread, instead of the `NativeActivity` path the bridge never has.

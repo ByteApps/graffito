@@ -1663,7 +1663,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_word_columns() and 0xFFFF) != 34221) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_authenticate() and 0xFFFF) != 60699) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_authenticate() and 0xFFFF) != 21610) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen() and 0xFFFF) != 25024) {
@@ -4158,6 +4158,9 @@ public interface PlatformHost {
     /**
      * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
      * The shell calls it before "Ask to unlock" is turned off.
+     * It must return within a bounded time, `false` when nobody answered
+     * (the Android app: 60 seconds): the shell sets no limit of its own, and
+     * every tap that needs the seed is refused until it returns.
      * Android: the keychain's gated reads (restore saved key, reveal) call
      * this through a hook installed by `new_real`, from a shell worker
      * thread, instead of the `NativeActivity` path the bridge never has.
@@ -4492,6 +4495,9 @@ open class PlatformHostImpl: Disposable, AutoCloseable, PlatformHost
     /**
      * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
      * The shell calls it before "Ask to unlock" is turned off.
+     * It must return within a bounded time, `false` when nobody answered
+     * (the Android app: 60 seconds): the shell sets no limit of its own, and
+     * every tap that needs the seed is refused until it returns.
      * Android: the keychain's gated reads (restore saved key, reveal) call
      * this through a hook installed by `new_real`, from a shell worker
      * thread, instead of the `NativeActivity` path the bridge never has.

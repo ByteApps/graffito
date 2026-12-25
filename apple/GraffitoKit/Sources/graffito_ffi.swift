@@ -2067,6 +2067,9 @@ public protocol PlatformHost: AnyObject, Sendable {
     /**
      * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
      * The shell calls it before "Ask to unlock" is turned off.
+     * It must return within a bounded time, `false` when nobody answered
+     * (the Android app: 60 seconds): the shell sets no limit of its own, and
+     * every tap that needs the seed is refused until it returns.
      * Android: the keychain's gated reads (restore saved key, reveal) call
      * this through a hook installed by `new_real`, from a shell worker
      * thread, instead of the `NativeActivity` path the bridge never has.
@@ -2301,6 +2304,9 @@ open func wordColumns() -> Int32  {
     /**
      * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
      * The shell calls it before "Ask to unlock" is turned off.
+     * It must return within a bounded time, `false` when nobody answered
+     * (the Android app: 60 seconds): the shell sets no limit of its own, and
+     * every tap that needs the seed is refused until it returns.
      * Android: the keychain's gated reads (restore saved key, reveal) call
      * this through a hook installed by `new_real`, from a shell worker
      * thread, instead of the `NativeActivity` path the bridge never has.
@@ -4471,7 +4477,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_platformhost_word_columns() != 34221) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_authenticate() != 60699) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_authenticate() != 21610) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen() != 25024) {

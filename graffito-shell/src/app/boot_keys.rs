@@ -92,7 +92,8 @@ fn held_or_failed(r: Result<HeldAnswer, WorkerFailed>) -> Result<Option<Zeroizin
 const BOOT_REASON: &str = "unlock your Graffito identity";
 
 /// The read of the boot auto-unlock. `asks` ([`State::asks_to_unlock`]): the
-/// system prompt first, as for the restore door; otherwise as the platform
+/// system prompt first, as for the restore door, but none when nothing is saved
+/// or its key is lost: the gated read answers that by itself; otherwise as the platform
 /// does it, which on Android is without a prompt.
 fn read_saved(asks: bool) -> Result<Option<Zeroizing<String>>, String> {
     match asks {
@@ -159,7 +160,8 @@ pub(in crate::app) enum BootAnswer {
     /// Read without a prompt: one that went only because the app was away is
     /// read again at the return.
     Read(HeldAnswer),
-    /// The system prompt was shown, so it is not shown again without a tap.
+    /// The system prompt was shown, or was not needed for the answer (nothing
+    /// saved, or a lost key): it is not shown again without a tap.
     Prompted(HeldAnswer),
 }
 
