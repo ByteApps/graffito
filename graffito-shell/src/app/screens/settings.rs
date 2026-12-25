@@ -1398,6 +1398,70 @@ pub fn on_set_block_screenshots(&mut self, on: bool) {
     self.save_config();
 }
 
+/// Whether the boot unlock shows the system prompt before it reads the saved
+/// key: on unless the user turned it off, and only where it can be asked.
+pub(crate) fn asks_to_unlock(&self) -> bool {
+    self.can_ask_to_unlock && self.ask_to_unlock_saved != Some(false)
+}
+
+/// Settings → "Ask to unlock". On at once; off only after a fresh check of the
+/// person ([`State::finish_ask_off`]). Neither reads the key.
+pub fn on_set_ask_to_unlock(&mut self, on: bool) {
+    if !self.can_ask_to_unlock {
+        println!("cb: ask-to-unlock not offered");
+        return;
+    }
+    if on {
+        if self.ask_off == AskOff::Asked {
+            self.ask_off = AskOff::Void;
+        }
+        if !self.asks_to_unlock() {
+            self.save_ask_to_unlock(true);
+        }
+        return;
+    }
+    if !self.asks_to_unlock() {
+        return;
+    }
+    // The boot check and a restore can have a prompt of their own up.
+    if self.prompt_is_up() || self.boot_check_pending || self.welcome_busy != WelcomeBusy::Idle {
+        println!("cb: ask-to-unlock busy");
+        return;
+    }
+    println!("cb: ask-to-unlock check");
+    self.view.ui.status = "".into();
+    self.ask_off = AskOff::Asked;
+    boot_keys::confirm_person(&self.poster, self.host.clone(), crate::copy::ASK_TO_UNLOCK_OFF_REASON, State::finish_ask_off);
+}
+
+/// The answer of that check. Not passed (cancelled, failed, timed out, or no
+/// prompt at all): the setting stays on.
+pub(in crate::app) fn finish_ask_off(&mut self, passed: bool) {
+    let asked = std::mem::replace(&mut self.ask_off, AskOff::Idle);
+    if asked != AskOff::Asked {
+        println!("cb: ask-to-unlock stale-drop");
+    } else if passed {
+        self.save_ask_to_unlock(false);
+    } else {
+        println!("cb: ask-to-unlock kept");
+        self.view.ui.status = crate::copy::ASK_TO_UNLOCK_KEPT.into();
+    }
+}
+
+/// The only writer of `ask_to_unlock_saved`. A choice that could not be written
+/// is not shown as made: the next launch would not follow it.
+fn save_ask_to_unlock(&mut self, on: bool) {
+    let was = self.ask_to_unlock_saved.replace(on);
+    if let Err(e) = self.try_save_config() {
+        println!("cb: ask-to-unlock save-err={:?}", e.kind());
+        self.ask_to_unlock_saved = was;
+        self.view.ui.status = crate::copy::ASK_TO_UNLOCK_UNSAVED.into();
+    } else {
+        println!("cb: ask-to-unlock {}", if on { "on" } else { "off" });
+    }
+    self.view.settings.ask_to_unlock = self.asks_to_unlock();
+}
+
 pub fn on_set_spending_enabled(&mut self, on: bool) {
         println!("cb: set-spending enabled={on}");
         if let Some(store) = self.store.as_mut() {

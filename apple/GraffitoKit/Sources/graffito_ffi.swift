@@ -2066,11 +2066,15 @@ public protocol PlatformHost: AnyObject, Sendable {
     
     /**
      * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+     * The shell calls it before "Ask to unlock" is turned off.
+     * It must return within a bounded time, `false` when nobody answered
+     * (the Android app: 60 seconds): the shell sets no limit of its own, and
+     * every tap that needs the seed is refused until it returns.
      * Android: the keychain's gated reads (restore saved key, reveal) call
      * this through a hook installed by `new_real`, from a shell worker
      * thread, instead of the `NativeActivity` path the bridge never has.
-     * Apple: no call site (LocalAuthentication runs inside the keychain
-     * call itself).
+     * Apple: never called (it does not offer "Ask to unlock", and
+     * LocalAuthentication runs inside the keychain call itself).
      */
     func authenticate(reason: String)  -> Bool
     
@@ -2299,11 +2303,15 @@ open func wordColumns() -> Int32  {
     
     /**
      * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+     * The shell calls it before "Ask to unlock" is turned off.
+     * It must return within a bounded time, `false` when nobody answered
+     * (the Android app: 60 seconds): the shell sets no limit of its own, and
+     * every tap that needs the seed is refused until it returns.
      * Android: the keychain's gated reads (restore saved key, reveal) call
      * this through a hook installed by `new_real`, from a shell worker
      * thread, instead of the `NativeActivity` path the bridge never has.
-     * Apple: no call site (LocalAuthentication runs inside the keychain
-     * call itself).
+     * Apple: never called (it does not offer "Ask to unlock", and
+     * LocalAuthentication runs inside the keychain call itself).
      */
 open func authenticate(reason: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
@@ -2927,6 +2935,15 @@ public struct AppConfig: Equatable, Hashable {
      * (Fable F1).
      */
     public var blockScreenshotsDefault: Bool
+    /**
+     * Whether `PlatformHost::authenticate` can ask for the fingerprint or the
+     * phone's PIN when the app opens. Only the native Android app passes
+     * `true`, and only on a device that has a screen lock
+     * (`KeyguardManager.isDeviceSecure`): without one the prompt always
+     * fails, and the wallet could not be opened. When `false` (the default)
+     * nothing is asked at launch and `SettingsView::ask_to_unlock` is false.
+     */
+    public var canAskToUnlock: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2946,10 +2963,19 @@ public struct AppConfig: Equatable, Hashable {
          * 2026-12-18). Deliberately NO binding default: every caller states it,
          * so a forgotten argument fails to compile instead of meaning "off"
          * (Fable F1).
-         */blockScreenshotsDefault: Bool) {
+         */blockScreenshotsDefault: Bool, 
+        /**
+         * Whether `PlatformHost::authenticate` can ask for the fingerprint or the
+         * phone's PIN when the app opens. Only the native Android app passes
+         * `true`, and only on a device that has a screen lock
+         * (`KeyguardManager.isDeviceSecure`): without one the prompt always
+         * fails, and the wallet could not be opened. When `false` (the default)
+         * nothing is asked at launch and `SettingsView::ask_to_unlock` is false.
+         */canAskToUnlock: Bool = false) {
         self.dataDir = dataDir
         self.network = network
         self.blockScreenshotsDefault = blockScreenshotsDefault
+        self.canAskToUnlock = canAskToUnlock
     }
 
     
@@ -2970,7 +2996,8 @@ public struct FfiConverterTypeAppConfig: FfiConverterRustBuffer {
             try AppConfig(
                 dataDir: FfiConverterString.read(from: &buf), 
                 network: FfiConverterOptionString.read(from: &buf), 
-                blockScreenshotsDefault: FfiConverterBool.read(from: &buf)
+                blockScreenshotsDefault: FfiConverterBool.read(from: &buf), 
+                canAskToUnlock: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2978,6 +3005,7 @@ public struct FfiConverterTypeAppConfig: FfiConverterRustBuffer {
         FfiConverterString.write(value.dataDir, into: &buf)
         FfiConverterOptionString.write(value.network, into: &buf)
         FfiConverterBool.write(value.blockScreenshotsDefault, into: &buf)
+        FfiConverterBool.write(value.canAskToUnlock, into: &buf)
     }
 }
 
@@ -4449,7 +4477,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_platformhost_word_columns() != 34221) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_authenticate() != 56366) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_authenticate() != 21610) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen() != 25024) {

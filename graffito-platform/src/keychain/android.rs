@@ -11,9 +11,12 @@
 //! (native app).
 //!
 //! `reveal_secret` and `load_secret_gated` now show the system
-//! BiometricPrompt first (`user_presence_check`), matching Apple. BOOT STILL
-//! DECRYPTS SILENTLY, deliberately — a launch path that waits on a human is
-//! what killed iOS builds 42 and 44.
+//! BiometricPrompt first (`user_presence_check`), matching Apple. What needs no
+//! answer comes before the prompt: no blob, or a lost key (`look_for_key`).
+//! The boot unlock takes `load_secret_gated` too while "Ask to unlock" is on
+//! (the native app); with it off, and in the Slint app, boot decrypts silently
+//! (`load_secret_protected`). Either way on a worker, after the first frame: a
+//! launch that blocks on a human is what killed iOS builds 42 and 44.
 //!
 //! This is the APP-LEVEL gate, option (a) of
 //! `plans/PLAN-graffito-app-android-biometric.md`. The Keystore key is NOT
@@ -63,7 +66,7 @@ use super::level::{
     after_probe, blob_dir, blob_saved, create_failed_log_line, create_log_line, level_log_line, plan_key,
     tee_fallback, GenerateFault, KeyPlan, SecurityLevel, SeedLevel, StoreLock, StrongBoxResult, PROBE_TEXT,
 };
-use super::outcome::{classify_load, is_key_lost, key_lost_log_line, KeystoreFault, LoadOutcome, KEY_LOST};
+use super::outcome::{classify_load, is_key_lost, load_behind_prompt, key_lost_log_line, KeystoreFault, LoadOutcome, KEY_LOST};
 
 // KeyProperties.PURPOSE_ENCRYPT (1) | PURPOSE_DECRYPT (2)
 const PURPOSE_ENCRYPT_DECRYPT: i32 = 3;
@@ -892,6 +895,26 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zero
     Ok(Some(s))
 }
 
+/// What can be said about the saved item before anyone is asked for it: is the
+/// blob there, and does the key store still have its key? GET ONLY, like a
+/// load, and nothing is decrypted and no cipher is made. A key the lookup finds
+/// is taken as usable: it is not auth-bound, so the system does not invalidate
+/// it, and a cipher opened here would stay open behind the prompt.
+fn look_for_key(account: &str) -> LoadOutcome {
+    if matches!(blob_path(account).try_exists(), Ok(false)) {
+        return classify_load(false, true, KeystoreFault::None);
+    }
+    let alias_str = alias(account);
+    let found = with_env_fault(|env| {
+        let ks = load_keystore(env)?;
+        Ok(load_key(env, &ks, &alias_str)?.is_some())
+    });
+    match found {
+        Ok(present) => classify_load(true, present, KeystoreFault::None),
+        Err((fault, _)) => classify_load(true, true, fault),
+    }
+}
+
 // --- User-presence gate (app-level, plans/PLAN-graffito-app-android-biometric.md
 // option (a)) ------------------------------------------------------------
 //
@@ -932,8 +955,8 @@ fn sdk_int(env: &mut JNIEnv) -> jni::errors::Result<i32> {
 /// exactly what happened the first time a finger touched the screen while
 /// this was parked in `await` (Sal's Pixel, 2026-09-05; ANR trace:
 /// android_main → CountDownLatch.await ← BiometricBridge.await). Every caller
-/// (`reveal_secret`, `load_secret_gated`) now runs on `std::thread::spawn`
-/// and posts its result back to the UI thread.
+/// (`reveal_secret`, `load_secret_gated`) runs on a worker
+/// thread, the boot unlock included, and posts its result back to the UI thread.
 /// Load one class out of the embedded dex (`assets/android/biometric.dex`,
 /// every `.java` under android/biometric/) with the activity's own class
 /// loader as parent so framework classes resolve.
@@ -1079,10 +1102,11 @@ fn user_presence_check_activity(reason: &str) -> Result<(), String> {
 /// or failed prompt returns Err and the caller never sees the secret. That
 /// ordering is the whole feature: checking afterwards would decrypt the seed
 /// into memory first and only then ask.
+///
+/// No saved item and a lost key are answered without a prompt, as in
+/// [`load_secret_gated`].
 pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
-    crate::trace::call();
-    user_presence_check(prompt)?;
-    load_secret_protected(account, prompt)
+    load_secret_gated(account, prompt)
 }
 
 /// Apple's counterpart gates a SYNCED (ACL-less) item behind LAContext before
@@ -1090,13 +1114,22 @@ pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<Zeroizing<Str
 /// false), but the restore tap hands over the same seed, so it takes the same
 /// prompt.
 ///
-/// TAP PATHS ONLY, exactly as on Apple: never call this from boot. It blocks
-/// waiting for a human, and a launch path that blocks on a prompt is what
-/// killed iOS builds 42 and 44.
+/// WORKER THREADS ONLY: it blocks waiting for a human, and a launch path that
+/// blocks on a prompt is what killed iOS builds 42 and 44. The boot unlock
+/// calls it while "Ask to unlock" is on, on its worker and after the first
+/// frame; other callers are taps.
+///
+/// Nobody is asked when there is nothing to open: no saved item is `Ok(None)`
+/// and a lost key is [`KEY_LOST`], both without the prompt ([`look_for_key`]).
+/// A look that gives no clear answer still asks, and the read then says why.
 pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
-    user_presence_check(prompt)?;
-    load_secret_protected(account, prompt)
+    load_behind_prompt(
+        account,
+        || look_for_key(account),
+        || user_presence_check(prompt),
+        || load_secret_protected(account, prompt),
+    )
 }
 
 pub fn delete_secret(account: &str) -> Result<(), String> {

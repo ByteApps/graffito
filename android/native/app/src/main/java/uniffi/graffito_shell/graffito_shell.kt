@@ -5132,6 +5132,15 @@ data class SettingsView (
      * Native-only: the card's text, with the same rule as the title.
      */
     var `keyWarningBody`: kotlin.String
+    , 
+    /**
+     * Native-only: the app asks for the fingerprint or the phone's PIN before
+     * it reads the saved key when it opens. False where the front end did not
+     * say that it can ask (`AppConfig::can_ask_to_unlock`); show the switch
+     * only where it did. Shell-written; changed with
+     * `SettingsAction::SetAskToUnlock`.
+     */
+    var `askToUnlock`: kotlin.Boolean
     
 ){
     
@@ -5187,6 +5196,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5229,7 +5239,8 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterBoolean.allocationSize(value.`blockScreenshots`) +
             FfiConverterString.allocationSize(value.`keyStorageLine`) +
             FfiConverterString.allocationSize(value.`keyWarningTitle`) +
-            FfiConverterString.allocationSize(value.`keyWarningBody`)
+            FfiConverterString.allocationSize(value.`keyWarningBody`) +
+            FfiConverterBoolean.allocationSize(value.`askToUnlock`)
     )
 
     override fun write(value: SettingsView, buf: ByteBuffer) {
@@ -5272,6 +5283,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.write(value.`keyStorageLine`, buf)
             FfiConverterString.write(value.`keyWarningTitle`, buf)
             FfiConverterString.write(value.`keyWarningBody`, buf)
+            FfiConverterBoolean.write(value.`askToUnlock`, buf)
     }
 }
 
@@ -11435,6 +11447,23 @@ sealed class SettingsAction {
         companion object
     }
     
+    /**
+     * Settings switch "Ask to unlock": ask for the fingerprint or the phone's
+     * PIN before the saved key is read when the app opens. Persisted in
+     * `config.json` as `"ask_to_unlock"`; on until it is turned off. Turning
+     * it off shows the system prompt first and does nothing unless it is
+     * passed. Native-only, and ignored where the front end did not say that
+     * it can ask.
+     */
+    data class SetAskToUnlock(
+        val v1: kotlin.Boolean) : SettingsAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -11521,6 +11550,9 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
                 FfiConverterString.read(buf),
                 )
             29 -> SettingsAction.SetBlockScreenshots(
+                FfiConverterBoolean.read(buf),
+                )
+            30 -> SettingsAction.SetAskToUnlock(
                 FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -11725,6 +11757,13 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
                 + FfiConverterBoolean.allocationSize(value.v1)
             )
         }
+        is SettingsAction.SetAskToUnlock -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: SettingsAction, buf: ByteBuffer) {
@@ -11865,6 +11904,11 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
             }
             is SettingsAction.SetBlockScreenshots -> {
                 buf.putInt(29)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is SettingsAction.SetAskToUnlock -> {
+                buf.putInt(30)
                 FfiConverterBoolean.write(value.v1, buf)
                 Unit
             }

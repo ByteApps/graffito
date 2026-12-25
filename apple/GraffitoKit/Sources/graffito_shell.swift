@@ -5846,6 +5846,14 @@ public struct SettingsView: Equatable, Hashable {
      * Native-only: the card's text, with the same rule as the title.
      */
     public var keyWarningBody: String
+    /**
+     * Native-only: the app asks for the fingerprint or the phone's PIN before
+     * it reads the saved key when it opens. False where the front end did not
+     * say that it can ask (`AppConfig::can_ask_to_unlock`); show the switch
+     * only where it did. Shell-written; changed with
+     * `SettingsAction::SetAskToUnlock`.
+     */
+    public var askToUnlock: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5979,7 +5987,14 @@ public struct SettingsView: Equatable, Hashable {
          */keyWarningTitle: String, 
         /**
          * Native-only: the card's text, with the same rule as the title.
-         */keyWarningBody: String) {
+         */keyWarningBody: String, 
+        /**
+         * Native-only: the app asks for the fingerprint or the phone's PIN before
+         * it reads the saved key when it opens. False where the front end did not
+         * say that it can ask (`AppConfig::can_ask_to_unlock`); show the switch
+         * only where it did. Shell-written; changed with
+         * `SettingsAction::SetAskToUnlock`.
+         */askToUnlock: Bool) {
         self.settingsComposeOnly = settingsComposeOnly
         self.settingsScrollY = settingsScrollY
         self.spendingAddress = spendingAddress
@@ -6019,6 +6034,7 @@ public struct SettingsView: Equatable, Hashable {
         self.keyStorageLine = keyStorageLine
         self.keyWarningTitle = keyWarningTitle
         self.keyWarningBody = keyWarningBody
+        self.askToUnlock = askToUnlock
     }
 
     
@@ -6075,7 +6091,8 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
                 blockScreenshots: FfiConverterBool.read(from: &buf), 
                 keyStorageLine: FfiConverterString.read(from: &buf), 
                 keyWarningTitle: FfiConverterString.read(from: &buf), 
-                keyWarningBody: FfiConverterString.read(from: &buf)
+                keyWarningBody: FfiConverterString.read(from: &buf), 
+                askToUnlock: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6119,6 +6136,7 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.keyStorageLine, into: &buf)
         FfiConverterString.write(value.keyWarningTitle, into: &buf)
         FfiConverterString.write(value.keyWarningBody, into: &buf)
+        FfiConverterBool.write(value.askToUnlock, into: &buf)
     }
 }
 
@@ -12031,6 +12049,16 @@ public enum SettingsAction: Equatable, Hashable {
      */
     case setBlockScreenshots(Bool
     )
+    /**
+     * Settings switch "Ask to unlock": ask for the fingerprint or the phone's
+     * PIN before the saved key is read when the app opens. Persisted in
+     * `config.json` as `"ask_to_unlock"`; on until it is turned off. Turning
+     * it off shows the system prompt first and does nothing unless it is
+     * passed. Native-only, and ignored where the front end did not say that
+     * it can ask.
+     */
+    case setAskToUnlock(Bool
+    )
 
 
 
@@ -12128,6 +12156,9 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         )
         
         case 29: return .setBlockScreenshots(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 30: return .setAskToUnlock(try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -12274,6 +12305,11 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         
         case let .setBlockScreenshots(v1):
             writeInt(&buf, Int32(29))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .setAskToUnlock(v1):
+            writeInt(&buf, Int32(30))
             FfiConverterBool.write(v1, into: &buf)
             
         }

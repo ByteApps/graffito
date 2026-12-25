@@ -1663,7 +1663,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_word_columns() and 0xFFFF) != 34221) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_authenticate() and 0xFFFF) != 56366) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_authenticate() and 0xFFFF) != 21610) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen() and 0xFFFF) != 25024) {
@@ -4157,11 +4157,15 @@ public interface PlatformHost {
     
     /**
      * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+     * The shell calls it before "Ask to unlock" is turned off.
+     * It must return within a bounded time, `false` when nobody answered
+     * (the Android app: 60 seconds): the shell sets no limit of its own, and
+     * every tap that needs the seed is refused until it returns.
      * Android: the keychain's gated reads (restore saved key, reveal) call
      * this through a hook installed by `new_real`, from a shell worker
      * thread, instead of the `NativeActivity` path the bridge never has.
-     * Apple: no call site (LocalAuthentication runs inside the keychain
-     * call itself).
+     * Apple: never called (it does not offer "Ask to unlock", and
+     * LocalAuthentication runs inside the keychain call itself).
      */
     fun `authenticate`(`reason`: kotlin.String): kotlin.Boolean
     
@@ -4490,11 +4494,15 @@ open class PlatformHostImpl: Disposable, AutoCloseable, PlatformHost
     
     /**
      * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+     * The shell calls it before "Ask to unlock" is turned off.
+     * It must return within a bounded time, `false` when nobody answered
+     * (the Android app: 60 seconds): the shell sets no limit of its own, and
+     * every tap that needs the seed is refused until it returns.
      * Android: the keychain's gated reads (restore saved key, reveal) call
      * this through a hook installed by `new_real`, from a shell worker
      * thread, instead of the `NativeActivity` path the bridge never has.
-     * Apple: no call site (LocalAuthentication runs inside the keychain
-     * call itself).
+     * Apple: never called (it does not offer "Ask to unlock", and
+     * LocalAuthentication runs inside the keychain call itself).
      */override fun `authenticate`(`reason`: kotlin.String): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -5084,6 +5092,16 @@ data class AppConfig (
      * (Fable F1).
      */
     var `blockScreenshotsDefault`: kotlin.Boolean
+    , 
+    /**
+     * Whether `PlatformHost::authenticate` can ask for the fingerprint or the
+     * phone's PIN when the app opens. Only the native Android app passes
+     * `true`, and only on a device that has a screen lock
+     * (`KeyguardManager.isDeviceSecure`): without one the prompt always
+     * fails, and the wallet could not be opened. When `false` (the default)
+     * nothing is asked at launch and `SettingsView::ask_to_unlock` is false.
+     */
+    var `canAskToUnlock`: kotlin.Boolean = false 
     
 ){
     
@@ -5103,19 +5121,22 @@ public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: AppConfig) = (
             FfiConverterString.allocationSize(value.`dataDir`) +
             FfiConverterOptionalString.allocationSize(value.`network`) +
-            FfiConverterBoolean.allocationSize(value.`blockScreenshotsDefault`)
+            FfiConverterBoolean.allocationSize(value.`blockScreenshotsDefault`) +
+            FfiConverterBoolean.allocationSize(value.`canAskToUnlock`)
     )
 
     override fun write(value: AppConfig, buf: ByteBuffer) {
             FfiConverterString.write(value.`dataDir`, buf)
             FfiConverterOptionalString.write(value.`network`, buf)
             FfiConverterBoolean.write(value.`blockScreenshotsDefault`, buf)
+            FfiConverterBoolean.write(value.`canAskToUnlock`, buf)
     }
 }
 

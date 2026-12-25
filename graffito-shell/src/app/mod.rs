@@ -234,6 +234,17 @@ pub struct FundingActivation {
     pub origin: Route,
 }
 
+/// [`State::ask_off`]: the system prompt that turning "Ask to unlock" off needs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum AskOff {
+    Idle,
+    /// The prompt is up; when it is passed the setting goes off.
+    Asked,
+    /// The prompt is still up, but the setting was turned on again: its answer
+    /// changes nothing.
+    Void,
+}
+
 /// [`State::welcome_busy`]: what Welcome is waiting for. Published as the
 /// one boolean `OnboardingView::welcome_busy` (anything but `Idle`); the
 /// transition table is in `docs/plans/native-ui-contracts.md`, "Welcome busy".
@@ -532,6 +543,13 @@ pub struct State {
     /// `Some` is written back, so an unrelated config save never freezes the
     /// build default into a "choice" (Fable B1, 2026-12-18).
     pub block_screenshots_saved: Option<bool>,
+    /// `BootOptions::can_ask_to_unlock`.
+    pub(in crate::app) can_ask_to_unlock: bool,
+    /// The user's saved choice (config.json "ask_to_unlock"); `None` = never
+    /// chosen, which is on. What counts is [`State::asks_to_unlock`].
+    pub(in crate::app) ask_to_unlock_saved: Option<bool>,
+    /// The check before "Ask to unlock" is turned off.
+    pub(in crate::app) ask_off: AskOff,
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
@@ -1452,6 +1470,9 @@ impl State {
         if let Some(on) = self.block_screenshots_saved {
             payload["block_screenshots"] = serde_json::Value::Bool(on);
         }
+        if let Some(on) = self.ask_to_unlock_saved {
+            payload["ask_to_unlock"] = serde_json::Value::Bool(on);
+        }
         payload
     }
 
@@ -1559,6 +1580,9 @@ impl State {
             auto_unlock: false,
             block_screenshots: false,
             block_screenshots_saved: None,
+            can_ask_to_unlock: false,
+            ask_to_unlock_saved: None,
+            ask_off: AskOff::Idle,
             saved_key_present: false,
             welcome_answers: 0,
             create_replace_ack: CreateReplaceAck::None,
@@ -1963,6 +1987,8 @@ mod async_net_tests;
 mod net_thread_contract_tests;
 #[cfg(test)]
 mod block_screenshots_tests;
+#[cfg(test)]
+mod ask_to_unlock_tests;
 #[cfg(test)]
 mod key_lost_tests;
 #[cfg(test)]

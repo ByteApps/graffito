@@ -48,6 +48,14 @@ pub struct AppConfig {
     /// so a forgotten argument fails to compile instead of meaning "off"
     /// (Fable F1).
     pub block_screenshots_default: bool,
+    /// Whether `PlatformHost::authenticate` can ask for the fingerprint or the
+    /// phone's PIN when the app opens. Only the native Android app passes
+    /// `true`, and only on a device that has a screen lock
+    /// (`KeyguardManager.isDeviceSecure`): without one the prompt always
+    /// fails, and the wallet could not be opened. When `false` (the default)
+    /// nothing is asked at launch and `SettingsView::ask_to_unlock` is false.
+    #[uniffi(default = false)]
+    pub can_ask_to_unlock: bool,
 }
 
 /// Services only the native UI layer can provide, implemented in Swift and
@@ -94,11 +102,15 @@ pub trait PlatformHost: Send + Sync {
     /// Columns of the recovery-word grid (3 on desktop, 2 on phones).
     fn word_columns(&self) -> i32;
     /// Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+    /// The shell calls it before "Ask to unlock" is turned off.
+    /// It must return within a bounded time, `false` when nobody answered
+    /// (the Android app: 60 seconds): the shell sets no limit of its own, and
+    /// every tap that needs the seed is refused until it returns.
     /// Android: the keychain's gated reads (restore saved key, reveal) call
     /// this through a hook installed by `new_real`, from a shell worker
     /// thread, instead of the `NativeActivity` path the bridge never has.
-    /// Apple: no call site (LocalAuthentication runs inside the keychain
-    /// call itself).
+    /// Apple: never called (it does not offer "Ask to unlock", and
+    /// LocalAuthentication runs inside the keychain call itself).
     fn authenticate(&self, reason: String) -> bool;
     /// Hide the window from screenshots, recording and the task switcher
     /// while a secret is on screen (`FLAG_SECURE`, `sharingType = none`).
@@ -192,6 +204,10 @@ impl Host for FfiHost {
     }
     fn set_secure_screen(&self, on: bool) {
         self.0.set_secure_screen(on)
+    }
+    fn authenticate(&self, reason: &str) -> bool {
+        let _busy = self.1.enter();
+        self.0.authenticate(reason.to_owned())
     }
 }
 

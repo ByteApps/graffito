@@ -22,6 +22,11 @@ pub struct BootOptions {
     /// and the Apple app pass the default, `false`. An explicit saved choice
     /// always wins.
     pub block_screenshots_default: bool,
+    /// Whether this front end can ask for the phone's fingerprint or screen
+    /// lock before the saved key is read: the native Android app, on a phone
+    /// that has a screen lock. `false` everywhere else (the default): then
+    /// `"ask_to_unlock"` is not looked at and every read stays as it was.
+    pub can_ask_to_unlock: bool,
 }
 
 /// [`boot_state`] in the shape the Slint adapter holds it.
@@ -101,6 +106,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     // Absent (no saved choice) => the front end's build-type default.
     let block_screenshots_saved = saved_block_screenshots(&config);
     let block_screenshots = block_screenshots_saved.unwrap_or(opts.block_screenshots_default);
+    // Absent => on, also for a wallet saved before the setting existed.
+    let ask_to_unlock_saved = saved_ask_to_unlock(&config);
     // Absent (every pre-2026-07-27 config) => Tip: existing installs adopt
     // anti-fee-sniping on upgrade rather than silently keeping locktime 0.
     let lock_time_policy: app_core::notes_core::tx::LockTimePolicy = config
@@ -253,6 +260,9 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         auto_unlock,
         block_screenshots,
         block_screenshots_saved,
+        can_ask_to_unlock: opts.can_ask_to_unlock,
+        ask_to_unlock_saved,
+        ask_off: AskOff::Idle,
         saved_key_present: false,
         welcome_answers: 0,
         create_replace_ack: CreateReplaceAck::None,
@@ -335,6 +345,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     // call, so it's safe on the launch path; the Keychain side
     // (`flush_core_rpc_migration`) is deliberately NOT called here.
     st.view.settings.block_screenshots = st.block_screenshots;
+    st.view.settings.ask_to_unlock = st.asks_to_unlock();
     if core_rpc_migrated || explorers_cleaned {
         st.save_config();
         if core_rpc_migrated {
@@ -412,6 +423,12 @@ pub fn block_screenshots_from_config(config: &serde_json::Value, default: bool) 
 /// The saved "Block screenshots" choice, if any: only a JSON bool counts.
 pub fn saved_block_screenshots(config: &serde_json::Value) -> Option<bool> {
     config.get("block_screenshots").and_then(|v| v.as_bool())
+}
+
+/// The saved "Ask to unlock" choice, if any: only a JSON bool counts, so
+/// anything else reads as "never chosen", which is on.
+pub fn saved_ask_to_unlock(config: &serde_json::Value) -> Option<bool> {
+    config.get("ask_to_unlock").and_then(|v| v.as_bool())
 }
 
 /// Settings → "Compose defaults" (plans/PLAN-graffito-compose-simplify.md): parse

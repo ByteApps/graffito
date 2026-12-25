@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 #[path = "away_tests.rs"]
 mod away;
+#[path = "ask_to_unlock_tests.rs"]
+mod ask_to_unlock;
 
 static REAL_LOCK: Mutex<()> = Mutex::new(());
 
@@ -56,6 +58,8 @@ const TEST_WORDS: &str = "abandon abandon abandon abandon abandon abandon abando
 struct RecHost {
     calls: Mutex<Vec<String>>,
     clipboard: Mutex<Option<String>>,
+    /// `authenticate` answers "not verified".
+    refuses: std::sync::atomic::AtomicBool,
     /// What `pick_secret_file` returns once.
     secret_pick: Mutex<Option<PickedSecret>>,
     /// Content handed to `save_secret_file` (for the no-temp-copy check).
@@ -135,7 +139,7 @@ impl PlatformHost for RecHost {
     }
     fn authenticate(&self, _reason: String) -> bool {
         self.rec("authenticate");
-        true
+        !self.refuses.load(std::sync::atomic::Ordering::SeqCst)
     }
     fn set_secure_screen(&self, on: bool) {
         self.rec(format!("set_secure_screen:{on}"));
@@ -253,7 +257,7 @@ impl Fixture {
             panic_first: std::sync::atomic::AtomicBool::new(panic_first),
         });
         let app = start_app(
-            AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false },
+            AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false, can_ask_to_unlock: false },
             host.clone(),
             RealOpts { offline: true, toast_tick, ..Default::default() },
         )
@@ -764,7 +768,7 @@ fn constructing_and_booting_make_no_keychain_call_on_the_callers_thread() {
 fn a_second_real_app_is_refused_and_fixture_apps_refuse_nothing() {
     let f = Fixture::start(false, false);
     let second = GraffitoApp::start_real(
-        AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false },
+        AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false, can_ask_to_unlock: false },
         f.host.clone(),
         RealOpts { offline: true, fail_boot: false, ..Default::default() },
     );
@@ -789,7 +793,7 @@ fn network_names_are_validated_never_defaulted() {
     let host = Arc::new(RecHost::default());
     for bad in ["Testnet4", "main", "testnet3", "", "MAINNET"] {
         let r = GraffitoApp::start_real(
-            AppConfig { data_dir: "/nonexistent-never-created".into(), network: Some(bad.into()), block_screenshots_default: false },
+            AppConfig { data_dir: "/nonexistent-never-created".into(), network: Some(bad.into()), block_screenshots_default: false, can_ask_to_unlock: false },
             host.clone(),
             RealOpts { offline: true, fail_boot: false, ..Default::default() },
         );
@@ -814,7 +818,7 @@ fn a_dead_actor_is_visible_and_keeps_the_slot_until_shutdown() {
     std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
     let host = Arc::new(RecHost::default());
     let dir = std::env::temp_dir().join(format!("graffito-ffi-dead-{}", std::process::id()));
-    let cfg = AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false };
+    let cfg = AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false, can_ask_to_unlock: false };
     let app = start_app(cfg.clone(), host.clone(), RealOpts { offline: true, fail_boot: true, ..Default::default() }).expect("start");
     struct Failed(Mutex<Sender<Vec<ViewSection>>>);
     impl AppListener for Failed {
@@ -1003,7 +1007,7 @@ fn shutdown_skips_everything_queued_behind_a_parked_host_call() {
     let t0 = Instant::now();
     let dir = std::env::temp_dir().join(format!("graffito-ffi-sd-{}", std::process::id()));
     let again = start_app(
-        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false },
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false, can_ask_to_unlock: false },
         f.host.clone(),
         RealOpts { offline: true, ..Default::default() },
     )
@@ -1057,7 +1061,7 @@ fn a_late_subscriber_hears_the_current_state_without_any_action() {
     let dir = std::env::temp_dir().join(format!("graffito-ffi-late-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let app = start_app(
-        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false },
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false, can_ask_to_unlock: false },
         host,
         RealOpts { offline: true, ..Default::default() },
     )
@@ -1109,7 +1113,7 @@ fn nothing_is_published_after_shutdown_even_by_a_handler_that_was_parked() {
     // Wait for the shell thread to be gone (the slot frees), then compare.
     let dir = std::env::temp_dir().join(format!("graffito-ffi-quiet-{}", std::process::id()));
     let again = start_app(
-        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false },
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false, can_ask_to_unlock: false },
         f.host.clone(),
         RealOpts { offline: true, ..Default::default() },
     )
@@ -1680,6 +1684,7 @@ fn the_block_screenshots_build_default_reaches_the_published_view() {
                 data_dir: dir.to_string_lossy().into_owned(),
                 network: Some("testnet4".into()),
                 block_screenshots_default: default,
+                can_ask_to_unlock: false,
             },
             host,
             RealOpts { offline: true, ..Default::default() },
