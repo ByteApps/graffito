@@ -329,7 +329,17 @@ pub(crate) fn on_refresh_notebooks(&mut self, w: &AppWindow) {
 
 pub(crate) fn on_toggle_fund_external(&mut self, w: &AppWindow, on: bool) {
         println!("cb: fund-external {on}");
-        if !on {
+        if let Some(id) = self.active_funding_id.clone().filter(|_| self.funding.is_some()) {
+            // Off keeps the wallet's coins aside; on brings them back.
+            if on && self.funding_coins.is_empty() {
+                self.funding_coins = self.payfrom_wallet_coins.get(&id).cloned().unwrap_or_default();
+            } else if !on && !self.funding_coins.is_empty() {
+                self.payfrom_wallet_coins.insert(id, std::mem::take(&mut self.funding_coins));
+            }
+        }
+        if on {
+            self.choose_used_wallet_coins();
+        } else {
             self.funding_coins.clear();
         }
         w.global::<Ui>().set_status("".into());
@@ -345,7 +355,16 @@ pub(crate) fn on_toggle_fund_external(&mut self, w: &AppWindow, on: bool) {
 pub(crate) fn on_set_pay_from(&mut self, w: &AppWindow, kind: SharedString) {
         println!("cb: pay-from {kind}");
         self.payfrom_manual = true; // explicit pick — CHANGE 5 stops re-defaulting it
-        self.apply_pay_from(w, kind.as_str());
+        // The tapped source pays, and only it: no other source's coins stay
+        // chosen. (Change-chain coins are listed with the notebook's.)
+        let tapped = kind.as_str();
+        self.mixed_selected.retain(|(s, _, _)| s == tapped || (tapped == "notebook" && s == "change"));
+        self.payfrom_active_source = tapped.to_string();
+        self.selected_coins = self.mixed_coins_for(tapped);
+        // Chosen change-chain coins still pay: the notebook coins that were
+        // deselected next to them stay so.
+        self.coins_overridden &= !self.selected_coins.is_empty() || !self.mixed_coins_for("change").is_empty();
+        self.apply_pay_from(w, tapped);
         let is_default = kind.as_str() == self.compose_defaults.pay_from;
         self.set_compose_override(w, "payfrom", kind.as_str(), is_default);
         self.refresh_compose(w);

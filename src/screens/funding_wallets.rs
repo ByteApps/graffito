@@ -100,23 +100,25 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
             st.funding_wallets[idx].next_change_index = scan.next_change_index;
             st.save_funding_wallets();
             let empty = scan.utxos.is_empty();
+            let for_note = stay_on_payfrom || w.global::<Ui>().get_funding_return() != Screen::Sweep;
+            if empty && for_note {
+                // Nothing to pay with: what paid until now goes on paying.
+                if st.active_funding_id.as_deref() == Some(id) {
+                    st.funding_coins.clear();
+                }
+                st.stop_paying_from_wallet(w, id);
+                w.global::<Ui>().set_status("wallet has no spendable coins yet".into());
+                w.global::<Ui>().set_screen(if stay_on_payfrom { Screen::PayFrom } else { Screen::Compose });
+                st.refresh_compose(w);
+                return;
+            }
             st.funding_coins = scan.utxos;
             st.funding_change_index = scan.next_change_index;
             st.funding = Some(src);
             st.active_funding_id = Some(id.to_string());
-            // Seed the single-source scratch selection from this wallet's
-            // coins (or its remembered cross-wallet selection), so
-            // `sync_and_finalize_payfrom` mirrors the wallet into
-            // `mixed_selected` — without this the change-default resolver
-            // never saw an external wallet participating and kept
-            // defaulting to the notebook (Sal's rule: external funding
-            // defaults change to THAT wallet's change address).
-            let remembered = st.mixed_coins_for(&format!("wallet:{id}"));
-            st.selected_coins = if remembered.is_empty() {
-                st.funding_coins.iter().map(|c| (c.txid.clone(), c.vout)).collect()
-            } else {
-                remembered
-            };
+            if for_note {
+                st.choose_used_wallet_coins();
+            }
             w.global::<Ui>().set_status(if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into());
             if stay_on_payfrom {
                 w.global::<Ui>().set_fund_external(true);
@@ -148,6 +150,74 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
         Err(e) => {
             println!("cb: funding-wallet scan err={e}");
             w.global::<Ui>().set_status(format!("scan failed: {}", friendly_net_err(&e.to_string())).into());
+        }
+    }
+}
+
+/// The active external wallet is put to use for a note: every coin it has is
+/// chosen, or those of its coins that were chosen already. It takes over from
+/// every other source; with no coins it changes nothing. Written into
+/// `mixed_selected`, which the panel, the verdict, the change default (this
+/// wallet's own change address) and the build all read.
+pub(crate) fn choose_used_wallet_coins(&mut self) {
+    let Some(id) = self.active_funding_id.clone() else { return };
+    let source = format!("wallet:{id}");
+    let chosen = self.mixed_coins_for(&source);
+    let mut coins: Vec<(String, u32)> = self.funding_coins.iter().map(|c| (c.txid.clone(), c.vout)).collect();
+    if coins.is_empty() {
+        return;
+    }
+    if coins.iter().any(|c| chosen.contains(c)) {
+        coins.retain(|c| chosen.contains(c));
+    }
+    self.payfrom_active_source = source.clone();
+    self.mixed_selected.clear();
+    self.mixed_sync_source(&source, &coins);
+    self.selected_coins = coins;
+}
+
+/// The live external wallet has coins chosen.
+fn active_wallet_is_chosen(&self) -> bool {
+    self.active_funding_id.as_ref().is_some_and(|id| !self.mixed_coins_for(&format!("wallet:{id}")).is_empty())
+}
+
+/// Wallet `id` no longer pays for the note being written: none of its coins
+/// stay chosen, and they are no longer remembered.
+fn stop_paying_from_wallet(&mut self, w: &AppWindow, id: &str) {
+    let source = format!("wallet:{id}");
+    self.mixed_sync_source(&source, &[]);
+    self.payfrom_wallet_coins.remove(id);
+    self.hand_over_from(w, &source);
+}
+
+/// `source` has no coins chosen any more. If it was the paying source, one
+/// that still has coins chosen takes its place, else the default one. Another
+/// external wallet that still has coins chosen is made the live one, whatever
+/// else is chosen: the build reads external coins only from the live wallet.
+pub(crate) fn hand_over_from(&mut self, w: &AppWindow, source: &str) {
+    let chosen_wallet = self.mixed_selected.iter().find_map(|(s, _, _)| s.strip_prefix("wallet:").map(str::to_string));
+    if let Some(other) = chosen_wallet.filter(|_| !self.active_wallet_is_chosen()) {
+        self.promote_wallet_active(w, &other);
+        // Promoting points Pay from at that wallet; the paying source stays.
+        let active = self.payfrom_active_source.clone();
+        if active == "notebook" || active == "spending" {
+            self.apply_pay_from(w, &active);
+        }
+    }
+    if self.payfrom_active_source != source {
+        return;
+    }
+    let next = self.mixed_selected.first().map(|(s, _, _)| s.clone());
+    self.coins_overridden = next.is_some();
+    self.selected_coins = next.as_deref().map(|s| self.mixed_coins_for(s)).unwrap_or_default();
+    match next {
+        None => self.resolve_payfrom_default(w),
+        Some(next) => {
+            match next.strip_prefix("wallet:") {
+                Some(id) => self.promote_wallet_active(w, id),
+                None => self.apply_pay_from(w, &next),
+            }
+            self.payfrom_active_source = next;
         }
     }
 }
@@ -238,7 +308,9 @@ pub(crate) fn on_remove_funding_wallet(&mut self, w: &AppWindow, id: SharedStrin
             self.funding = None;
             self.funding_coins.clear();
         }
+        self.stop_paying_from_wallet(w, id.as_str());
         self.save_funding_wallets();
+        self.refresh_compose(w);
         self.refresh_funding_list(w);
     }
 

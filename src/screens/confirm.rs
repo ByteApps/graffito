@@ -658,6 +658,13 @@ pub(crate) fn set_confirm_from_psbt(&mut self, w: &AppWindow, psbt: bitcoin::Psb
     let recipient_name = recipient_addr.as_deref().and_then(|a| {
         st.contacts.iter().find(|c| c.address == a && !c.name.is_empty()).map(|c| c.name.clone())
     });
+    // A note to several people: every one of them is a known destination.
+    let recipients: Vec<(String, Option<String>)> = st
+        .watch_note
+        .iter()
+        .flat_map(|wn| &wn.recipients)
+        .map(|a| (a.clone(), st.contacts.iter().find(|c| &c.address == a && !c.name.is_empty()).map(|c| c.name.clone())))
+        .collect();
     let confirm_ctx = app_core::confirm::ConfirmCtx {
         network: btc_net,
         prevouts,
@@ -666,7 +673,7 @@ pub(crate) fn set_confirm_from_psbt(&mut self, w: &AppWindow, psbt: bitcoin::Psb
         expected_change: change_addr,
         recipient: recipient_addr,
         recipient_name,
-        recipients: Vec::new(),
+        recipients,
         note_preview,
         tip_height: st.confirm_tip_height(),
     };

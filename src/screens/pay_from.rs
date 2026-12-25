@@ -36,7 +36,13 @@ pub(crate) fn on_toggle_coin(&mut self, w: &AppWindow, source: SharedString, out
                     self.coins_overridden = true;
                     self.apply_pay_from(w, source.as_str());
                 } else if let Some(id) = source.strip_prefix("wallet:") {
-                    self.promote_wallet_active(w, id);
+                    if coins.is_empty() && self.mixed_selected.iter().any(|(s, _, _)| s.starts_with("wallet:")) {
+                        // Its last coin is out and another external wallet
+                        // still pays: that one is live, not this.
+                        self.hand_over_from(w, &source);
+                    } else {
+                        self.promote_wallet_active(w, id);
+                    }
                 }
                 println!("cb: toggle-coin selected={}", coins.len());
                 self.refresh_compose(w);

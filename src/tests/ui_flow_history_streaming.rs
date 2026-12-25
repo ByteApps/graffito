@@ -37,7 +37,7 @@
 use crate::*;
 
 #[path = "../../app-core/tests/common/mod.rs"]
-mod common;
+pub(super) mod common;
 
 use common::esplora_server::EsploraFakeServer;
 use common::{InSpec, OutSpec, Scenario, ScenarioBuilder};

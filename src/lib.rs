@@ -63,7 +63,7 @@ use app_core::identity::{
 };
 use app_core::notebooks::{NotebookIndex, SpendingAddr};
 use app_core::psbt_build::{
-    build_funded_sweep_psbt, build_funding_psbt, build_watch_bump_psbt, build_watch_note_psbt_multi,
+    build_funded_sweep_psbt, build_watch_bump_psbt, build_watch_note_psbt_multi,
     build_watch_spend_psbt, predict_keyspend_vsize, sign_own_taproot_inputs, BuiltPsbt,
     FundingPlan, NoteParams, WatchCoin,
 };
