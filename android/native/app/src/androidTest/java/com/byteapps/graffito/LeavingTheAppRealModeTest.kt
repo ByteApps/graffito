@@ -68,12 +68,10 @@ class LeavingTheAppRealModeTest {
             inst.runOnMainSync { liveActivities().forEach { it.finish() } }
             poll("every activity is gone") { var n = 0; inst.runOnMainSync { n = liveActivities().size }; n == 0 }
         } finally {
-            savedRotation?.let { (auto, user) ->
-                TestEnv.restoreSetting("system", "user_rotation", user)
-                TestEnv.restoreSetting("system", "accelerometer_rotation", auto)
-            }
             RealEnv.endRun()
             (extraDirs + dataDir).forEach { RealEnv.deleteTree(it) }
+            // Last: it can fail, and the key and the data must be gone by then.
+            savedRotation?.let { (auto, user) -> TestEnv.applyRotation(auto, user) }
         }
     }
 
@@ -299,8 +297,7 @@ class LeavingTheAppRealModeTest {
 
     private fun rotateAwayFrom(orientation: Int) {
         savedRotation = TestEnv.getSetting("system", "accelerometer_rotation") to TestEnv.getSetting("system", "user_rotation")
-        TestEnv.shell("settings put system accelerometer_rotation 0")
-        TestEnv.shell("settings put system user_rotation ${if (orientation == Configuration.ORIENTATION_PORTRAIT) 1 else 0}")
+        TestEnv.applyRotation("0", if (orientation == Configuration.ORIENTATION_PORTRAIT) "1" else "0")
     }
 
     @Test fun openPrivateKeysAreClosedOnReturn() {
