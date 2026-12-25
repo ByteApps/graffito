@@ -34,6 +34,9 @@ impl StateSync for State {
         // The Slint app has no driver `settle_screens`; enforce the Review
         // plaintext's lifetime here so both front ends clear it alike.
         self.settle_confirm_plaintext();
+        // A quantum key that an erase may have left is said here too, and before
+        // the flags, which read the status.
+        self.settle_left_quantum_key();
         // `push` records each field it writes into `pushed`, so unchanged
         // values (incl. secrets) are never re-cloned.
         self.refresh_status_flags();

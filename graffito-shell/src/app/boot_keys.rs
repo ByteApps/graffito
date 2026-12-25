@@ -411,7 +411,27 @@ pub(crate) fn remove_quantum_key() -> bool {
     is_gone_after(PQ_IMPORTED_ACCOUNT, delete_quantum_item, quantum_key_present)
 }
 
+#[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
+thread_local! {
+    static KEEP_QUANTUM_ITEM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test seam for the Slint app's tests: while set, a delete of the quantum key
+/// on this thread leaves the item in the store and still returns `Ok`, as
+/// Android's can. The probe after it is the real one.
+#[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
+impl State {
+    #[doc(hidden)]
+    pub fn keep_quantum_item_for_test(keep: bool) {
+        KEEP_QUANTUM_ITEM.with(|k| k.set(keep));
+    }
+}
+
 fn delete_quantum_item() -> Result<(), String> {
+    #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
+    if KEEP_QUANTUM_ITEM.with(|k| k.get()) {
+        return Ok(());
+    }
     #[cfg(test)]
     if let Some(r) = SCRIPTED_QUANTUM.with(|s| {
         s.borrow_mut().as_mut().map(|q| {
