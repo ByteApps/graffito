@@ -109,7 +109,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | UiAction::GoHome | UiAction::ApplyPending | UiAction::OpenNotebooks | UiAction::NbRenameCancel | UiAction::NavBack
             | UiAction::BackLogged(..) | UiAction::SecureScreenChanged(_) | UiAction::SelectTab(_) | UiAction::OpenResetConfirm
             | UiAction::OpenPqExportPrivateConfirm | UiAction::OpenDiceClearConfirm | UiAction::OpenPqBackupConfirm
-            | UiAction::OpenQrZoom(_) | UiAction::SetPublicKeyRowExpanded(..))
+            | UiAction::OpenQrZoom(_) | UiAction::SetPublicKeyRowExpanded(..)
+            | UiAction::SetCanAskToUnlock(_))
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)

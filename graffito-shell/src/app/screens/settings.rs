@@ -1404,6 +1404,17 @@ pub(crate) fn asks_to_unlock(&self) -> bool {
     self.can_ask_to_unlock && self.ask_to_unlock_saved != Some(false)
 }
 
+/// The front end says whether it can ask now ([`UiAction::SetCanAskToUnlock`]).
+/// What the setting comes to is published; the saved choice stays, a prompt
+/// that is up is not touched, and nothing is read.
+pub(crate) fn on_set_can_ask_to_unlock(&mut self, can: bool) {
+    if can != self.can_ask_to_unlock {
+        println!("cb: can-ask-to-unlock {}", if can { "yes" } else { "no" });
+    }
+    self.can_ask_to_unlock = can;
+    self.view.settings.ask_to_unlock = self.asks_to_unlock();
+}
+
 /// Settings → "Ask to unlock". On at once; off only after a fresh check of the
 /// person ([`State::finish_ask_off`]). Neither reads the key.
 pub fn on_set_ask_to_unlock(&mut self, on: bool) {

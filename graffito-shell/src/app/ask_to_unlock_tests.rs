@@ -6,7 +6,7 @@
 use super::boot::{boot_state, BootOptions};
 use super::boot_keys::{read_for_boot, unlock_saved, BootAnswer, WorkerFailed, SCRIPTED_BOOT};
 use super::*;
-use crate::{Route, SettingsAction, TestHost};
+use crate::{Route, SettingsAction, TestHost, UiAction};
 use std::time::{Duration, Instant};
 
 const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -330,4 +330,93 @@ fn only_a_choice_is_saved_and_only_a_saved_one_counts() {
     assert!(st.asks_to_unlock() && st.view.settings.ask_to_unlock);
     assert_eq!(st.view.ui.status, crate::copy::ASK_TO_UNLOCK_UNSAVED);
     st.data_dir = dir;
+}
+
+// ---- the screen lock comes or goes while the app runs ----------------------------
+
+/// The real dispatch of the native front end.
+fn can_ask(st: &mut State, can: bool) {
+    let ctx = crate::driver::Ctx::stub(true, st.poster.clone());
+    st.dispatch_action(UiAction::SetCanAskToUnlock(can).into(), &ctx);
+    st.settle_screens();
+}
+
+/// Both ways and whatever is saved: what counts and what Settings shows follow,
+/// the saved choice and its file do not.
+#[test]
+fn a_new_value_counts_at_once_and_is_no_choice() {
+    for choice in [None, Some(true), Some(false)] {
+        let mut st = boot_with(choice.map(|on| serde_json::json!({ "network": "regtest", "ask_to_unlock": on })), true);
+        let file = std::fs::read(st.data_dir.join("config.json")).ok();
+        for can in [true, false, false, true, false, true] {
+            assert!(started(|| can_ask(&mut st, can)).is_empty(), "it starts no read");
+            let on = can && choice != Some(false);
+            assert_eq!((st.asks_to_unlock(), st.view.settings.ask_to_unlock), (on, on), "{choice:?} {can}");
+            assert_eq!((st.ask_to_unlock_saved, st.ask_off), (choice, AskOff::Idle), "{choice:?} {can}");
+        }
+        assert!(file == std::fs::read(st.data_dir.join("config.json")).ok(), "{choice:?}: no write");
+    }
+}
+
+/// The unlock that runs again at the return goes by the value sent before it,
+/// also when the shell thread has not come to that action yet.
+#[test]
+fn the_unlock_at_the_return_goes_by_the_value_sent_before_it() {
+    for (before, now) in [(false, true), (true, false)] {
+        for handled in [true, false] {
+            let mut st = boot_with(None, before);
+            let alive = asked(&mut st);
+            st.keys.material.leave();
+            assert!(started(|| st.apply_boot_answer(Ok(BootAnswer::NotAsked), &alive)).is_empty());
+            st.keys.material.note_can_ask(now); // what `Driver::dispatch` does first
+            if handled {
+                can_ask(&mut st, now);
+            }
+            st.keys.material.come_back();
+            assert_eq!(started(|| st.unlock_on_return(&alive)), [now], "{before} -> {now}, handled: {handled}");
+            assert_eq!(st.view.settings.ask_to_unlock, now, "{before} -> {now}, handled: {handled}");
+        }
+    }
+}
+
+/// A prompt that is up keeps its tap and is ended by its own answer only.
+#[test]
+fn a_prompt_that_is_up_is_not_answered_by_a_new_value() {
+    let mut st = boot_with(None, true);
+    st.dispatch_settings(SettingsAction::SetAskToUnlock(false));
+    assert_eq!(st.ask_off, AskOff::Asked);
+    for can in [false, true] {
+        can_ask(&mut st, can);
+        assert!(st.ask_off == AskOff::Asked && st.prompt_is_up() && st.ask_to_unlock_saved.is_none(), "{can}");
+    }
+    st.finish_ask_off(false);
+    assert!(st.asks_to_unlock() && st.ask_to_unlock_saved.is_none(), "not passed: it stays on");
+
+    // The boot unlock's own prompt.
+    let alive = asked(&mut st);
+    assert!(started(|| can_ask(&mut st, false)).is_empty());
+    assert!(st.boot_check_pending && st.ident.is_none() && !st.has_material(), "still on its way");
+    st.apply_boot_answer(Ok(read_for_boot(&st.keys.material, true, || Err("cancelled".into()))), &alive);
+    assert!(st.ident.is_none() && st.view.onboarding.saved_key_present, "the door");
+}
+
+/// It is no tap: Compose does not look for the quantum key because of it.
+#[test]
+fn a_new_value_asks_the_key_store_nothing() {
+    use super::boot_keys::{ScriptedQuantum, SCRIPTED_QUANTUM};
+    let mut st = boot_with(None, true);
+    st.activate(WORDS, false).unwrap();
+    st.view.ui.screen = Route::Compose;
+    assert!(st.wants_quantum_key() && st.keys.pq_look.saved == PqSaved::NotAsked);
+    let item = ScriptedQuantum { prompts: false, asked: Vec::new(), item: Ok(None), reads: 0, store_err: None, removed: 0, keeps: false };
+    SCRIPTED_QUANTUM.with(|s| *s.borrow_mut() = Some(item));
+    let looks = || SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().map(|q| q.asked.len() + q.reads).unwrap());
+    st.keys.material.clear(); // nor is it one that waits for the seed
+    can_ask(&mut st, false);
+    can_ask(&mut st, true);
+    assert!(looks() == 0 && !st.prompt_is_up());
+    let ctx = crate::driver::Ctx::stub(true, st.poster.clone());
+    st.dispatch_action(UiAction::DiceRoll(1).into(), &ctx);
+    assert_eq!(looks(), 1, "a tap does");
+    SCRIPTED_QUANTUM.with(|s| *s.borrow_mut() = None);
 }

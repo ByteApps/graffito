@@ -356,6 +356,7 @@ ui.refresh-notebooks
 ui.reveal-hide
 ui.secure-screen-changed
 ui.select-tab
+ui.set-can-ask-to-unlock
 ui.set-coins-segment
 ui.set-icloud-backup
 ui.set-pay-from

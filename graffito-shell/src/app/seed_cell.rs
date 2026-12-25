@@ -64,6 +64,10 @@ struct Inner {
     epoch: u64,
     /// The quantum key known to be saved, since the app went away.
     quantum_saved: Option<QuantumSaved>,
+    /// What the front end last said about asking for the person
+    /// (`UiAction::SetCanAskToUnlock`). Kept here because both that and the
+    /// return come past the shell thread, whose queues keep no common order.
+    can_ask: Option<bool>,
     /// Emptied when the app goes away; gone with their [`HeldAnswer`].
     answers: Vec<Weak<Slot>>,
 }
@@ -235,6 +239,15 @@ impl SeedCell {
 
     pub(in crate::app) fn is_away(&self) -> bool {
         self.inner().away
+    }
+
+    pub(in crate::app) fn note_can_ask(&self, can: bool) {
+        self.inner().can_ask = Some(can);
+    }
+
+    /// `None` until the front end has said so since the start.
+    pub(in crate::app) fn can_ask(&self) -> Option<bool> {
+        self.inner().can_ask
     }
 
     /// The key store was seen to have this seed after [`SeedCell::leave`] gave

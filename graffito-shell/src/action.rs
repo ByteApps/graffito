@@ -145,6 +145,12 @@ pub enum UiAction {
     /// Write the expanded flag of public-keys row `index`. Out-of-range does
     /// nothing. Native-only (Slint writes the row itself).
     SetPublicKeyRowExpanded(i32, bool),
+    /// Whether this front end can ask for the fingerprint or the phone's PIN
+    /// now: `AppConfig::can_ask_to_unlock` while the app runs. Send the current
+    /// value at every return to the foreground, before `entered_foreground()`.
+    /// It counts from the next decision on; a prompt that is up stays as it is,
+    /// and so does the saved "Ask to unlock" choice. Native-only (Android).
+    SetCanAskToUnlock(bool),
 }
 
 /// Callbacks of the Slint `Modals` global.

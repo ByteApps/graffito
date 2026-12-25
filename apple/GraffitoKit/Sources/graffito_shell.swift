@@ -12846,6 +12846,15 @@ public enum UiAction: Equatable, Hashable {
      */
     case setPublicKeyRowExpanded(Int32,Bool
     )
+    /**
+     * Whether this front end can ask for the fingerprint or the phone's PIN
+     * now: `AppConfig::can_ask_to_unlock` while the app runs. Send the current
+     * value at every return to the foreground, before `entered_foreground()`.
+     * It counts from the next decision on; a prompt that is up stays as it is,
+     * and so does the saved "Ask to unlock" choice. Native-only (Android).
+     */
+    case setCanAskToUnlock(Bool
+    )
 
 
 
@@ -12985,6 +12994,9 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         )
         
         case 51: return .setPublicKeyRowExpanded(try FfiConverterInt32.read(from: &buf), try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 52: return .setCanAskToUnlock(try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -13221,6 +13233,11 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(51))
             FfiConverterInt32.write(v1, into: &buf)
             FfiConverterBool.write(v2, into: &buf)
+            
+        
+        case let .setCanAskToUnlock(v1):
+            writeInt(&buf, Int32(52))
+            FfiConverterBool.write(v1, into: &buf)
             
         }
     }
