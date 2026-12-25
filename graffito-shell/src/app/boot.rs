@@ -38,6 +38,10 @@ pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
 /// `State` (which is `Send`; the Slint adapter wraps it in `Rc<RefCell>`).
 /// Touches no keychain.
 pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
+    // This crate's unit tests only: a booted State, like `State::stub`, must
+    // never reach the developer's real keychain, whichever test runs first.
+    #[cfg(test)]
+    graffito_platform::force_memory_keychain();
     // Tee `cb:` output to a file in the app container so the cross-device
     // harness has a RECONNECTABLE log channel on a physical iPhone (the
     // devicectl --console stream dies with the wireless link and cannot be
@@ -469,5 +473,44 @@ mod network_tests {
         assert_eq!(pick_network([None, some("main"), some("regtest")]), Some(Network::Regtest));
         assert_eq!(pick_network([some("testnet3"), None, None]), None);
         assert_eq!(pick_network([some("mainnet"), some("signet"), None]), Some(Network::Mainnet));
+    }
+}
+
+#[cfg(test)]
+mod memory_keychain_tests {
+    use super::*;
+
+    /// Set for the child process of the test below.
+    const CHILD: &str = "GRAFFITO_TEST_BOOT_STATE_CHILD";
+
+    /// A `State` from [`boot_state`] can not reach the real keychain, with no
+    /// stub before it. The force is process-wide and is never taken back, so
+    /// in this process any other test may have set it: the check runs in a
+    /// new process that runs this test alone.
+    #[test]
+    fn a_booted_state_forces_the_memory_keychain_by_itself() {
+        if std::env::var_os(CHILD).is_some() {
+            assert!(!graffito_platform::memory_keychain_forced(), "something forced it before the boot");
+            let dir = std::env::temp_dir().join(format!("graffito-boot-memory-keychain-{}", std::process::id()));
+            let opts =
+                BootOptions { data_dir: Some(dir.clone()), network: Some("regtest".into()), ..Default::default() };
+            let _st = boot_state(Arc::new(crate::TestHost::new()), opts);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(graffito_platform::memory_keychain_forced(), "boot_state left the real keychain in reach");
+            return;
+        }
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::a_booted_state_forces_the_memory_keychain_by_itself");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            // Only for a run where the force is missing; it does not set the flag.
+            .env("GRAFFITO_KEYCHAIN_MEMORY", "1")
+            .output()
+            .unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{said}");
+        // A name that matches no test also ends with success.
+        assert!(said.contains("1 passed"), "the child ran no test: {said}");
     }
 }
