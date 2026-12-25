@@ -11,7 +11,7 @@ use super::external_note_tests::{kem, reader};
 use super::money_text_tests::add_spending;
 use super::unlock_tests::{armor, asks, key, launched, lost, reads, Answer, App};
 use super::*;
-use crate::{copy, ComposeAction, ContactsAction, PayFromAction, Route};
+use crate::{copy, ChangeAction, ComposeAction, ContactsAction, PayFromAction, Route, UiAction};
 use app_core::notes_core::envelope::{decode_note, FLAG_MLKEM, FLAG_PW};
 use bitcoin::hashes::{sha256, Hash};
 
@@ -107,9 +107,13 @@ fn pay_with(app: &mut App, payer: Payer) {
 
 /// Sign says why not: no prompt, no read, nothing signed, still on the note.
 fn refuses(app: &mut App, payer: Payer, what: &str) {
+    refuses_with(app, payer, REFUSED, what);
+}
+
+fn refuses_with(app: &mut App, payer: Payer, says: &str, what: &str) {
     let before = (asks().len(), reads());
     app.tap(payer.sign());
-    assert_eq!(app.status(), REFUSED, "{what}");
+    assert_eq!(app.status(), says, "{what}");
     assert_eq!((app.asked(), asks().len(), reads()), (0, before.0, before.1), "{what}: asked");
     assert!(app.st.pending_broadcast.is_none() && app.st.built_psbt.is_none(), "{what}: signed");
     assert!(app.st.keys.pending_unlock.is_none() && app.st.view.ui.screen == Route::Compose, "{what}");
@@ -253,6 +257,21 @@ fn an_unknown_quantum_key_is_settled_before_the_seed() {
     }
 }
 
+/// A saved key already known to be lost: Sign says so before the seed is asked
+/// for, and with the protection off the note goes out.
+#[test]
+fn a_lost_quantum_key_is_said_before_the_seed() {
+    for payer in PAYERS {
+        let mut app = writing(false, lost());
+        app.quantum(0, QuantumAnswer::Present(Err(keychain::KEY_LOST.to_string())));
+        assert_eq!(app.st.keys.pq_look.saved, PqSaved::Lost);
+        pay_with(&mut app, payer);
+        refuses_with(&mut app, payer, copy::QUANTUM_KEY_LOST, "lost");
+        app.tap(ComposeAction::PqMlkemToggled(false));
+        assert_eq!(layers(&goes_out(&mut app, payer, "off")), 0);
+    }
+}
+
 /// A key seen before that is not there now: refused once in its own words, and
 /// the next Sign goes on, as with the notebook.
 #[test]
@@ -323,6 +342,35 @@ fn a_note_too_large_is_measured_for_every_payer_and_shortened() {
             assert!(app.st.view.ui.spend_enough, "{what}: shortened");
             app.tap(payer.sign());
             assert!(app.st.pending_broadcast.is_some(), "{what}: {}", app.status());
+        }
+    }
+}
+
+/// The note is measured while the change address is not valid too: both are
+/// said, and shortening the note leaves only the address.
+#[test]
+fn a_note_too_large_is_measured_with_a_change_address_that_is_not_valid() {
+    for payer in PAYERS {
+        let mut app = writing(true, Ok(None));
+        app.tap(ComposeAction::PqMlkemToggled(false));
+        app.st.store.as_mut().unwrap().utxos[0].value = 9_000_000;
+        app.st.spending_coins[0].value = 9_000_000;
+        pay_with(&mut app, payer);
+        app.tap(ChangeAction::ChangePick("custom".into()));
+        app.st.view.ui.change_address = "bcrt1nonsense".into();
+        app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+        for (len, line) in [(120_000, copy::NOTE_TOO_LARGE), (5, "")] {
+            app.st.view.compose.compose_text = "x".repeat(len);
+            app.tap(UiAction::ComposeChanged);
+            app.st.refresh_compose_from("edit");
+            let large = !line.is_empty();
+            assert_eq!((app.st.compose_oversize, app.st.view.compose.cost_line.as_str()), (large, line), "{payer:?}");
+            assert_eq!(app.st.view.change.change_error, "Not a valid regtest address.", "{payer:?}");
+            assert!(!(large && app.st.view.ui.spend_enough), "{payer:?}: Sign is on");
+            app.tap(payer.sign());
+            let says = if large { copy::NOTE_TOO_LARGE } else { "change address isn't a valid regtest address" };
+            assert_eq!(app.status(), says, "{payer:?}");
+            assert!(app.st.pending_broadcast.is_none(), "{payer:?}: signed");
         }
     }
 }

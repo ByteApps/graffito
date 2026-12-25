@@ -450,8 +450,19 @@ fn coins_of_two_external_wallets_are_refused() {
             let vout = st.store.as_ref().unwrap().utxos[0].vout;
             st.dispatch_pay_from(PayFromAction::ToggleCoin("notebook".into(), format!("{nb}:{vout}")));
             assert!(!st.view.ui.spend_enough);
+            // It is not said of a change address, and nobody typed one.
+            let said = |st: &State| (st.view.compose.cost_line.clone(), st.view.change.change_error.clone());
+            assert_eq!(said(&st), (crate::copy::ONE_EXTERNAL_WALLET.into(), String::new()));
             st.dispatch_compose(ComposeAction::ComposeSendMixed);
             assert_eq!(st.view.ui.status, crate::copy::ONE_EXTERNAL_WALLET);
+            // An address that is not valid either has its own line.
+            st.dispatch_change(crate::ChangeAction::ChangePick("custom".into()));
+            st.view.ui.change_address = "bcrt1nonsense".into();
+            st.refresh_compose();
+            assert_eq!(said(&st), (crate::copy::ONE_EXTERNAL_WALLET.into(), "Not a valid regtest address.".into()));
+            st.dispatch_change(crate::ChangeAction::ChangePick("notebook".into()));
+            st.change_choice.clear(); // as before the pick
+            st.refresh_compose();
             st.dispatch_pay_from(PayFromAction::ToggleCoin("notebook".into(), format!("{nb}:{vout}")));
         }
         toggle(&mut st, &b, 7);

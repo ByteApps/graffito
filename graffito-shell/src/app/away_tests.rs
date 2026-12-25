@@ -316,6 +316,32 @@ fn export_is_closed(app: &App) {
     assert!(v.modals == ModalsView::default() && !v.ui.pq_show_export_private_confirm);
 }
 
+/// The question before the export closes too, with nothing shown yet and
+/// whether or not the key leaves memory; the next one is asked afresh.
+#[test]
+fn the_question_before_an_export_closes_in_the_background() {
+    for saved in [false, true] {
+        let mut app = launched(true, armor(7));
+        app.tap(SettingsAction::OpenPqKeys);
+        app.tap(UiAction::OpenPqExportPrivateConfirm);
+        assert!(app.st.view.ui.pq_show_export_private_confirm);
+        if saved {
+            app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+            go(&mut app.st);
+        } else {
+            app.st.keys.material.leave();
+            app.st.settle_screens();
+        }
+        export_is_closed(&app);
+        app.st.keys.material.come_back();
+        open_export(&mut app);
+        app.tap(UiAction::NavBack);
+        export_is_closed(&app);
+        app.tap(UiAction::NavBack);
+        assert_eq!(app.st.view.ui.screen, Route::Settings, "saved={saved}");
+    }
+}
+
 /// Quantum keys opened from a draft: after the background, one Back leads to
 /// the draft, with its text and choices, also when the export was open, and also
 /// when the key stays in memory.

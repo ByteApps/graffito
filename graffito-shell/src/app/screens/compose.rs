@@ -1439,12 +1439,31 @@ pub fn mixed_sync_source(&mut self, source: &str, coins: &[(String, u32)]) {
 /// `Err` for a "custom" change choice whose typed address doesn't parse, and
 /// for coins of two external wallets.
 pub fn mixed_compose_args(&self) -> Result<MixedComposeArgs, String> {
+    let change = self.mixed_custom_change();
+    let args = self.mixed_args_with_change(change.clone().unwrap_or_default())?;
+    change.map(|_| args)
+}
+
+/// The script of a "custom" change choice; `None` for any other choice and
+/// while no address is typed. `Err`: the typed address doesn't parse.
+fn mixed_custom_change(&self) -> Result<Option<Vec<u8>>, String> {
+    let addr = normalize_addr(self.view.ui.change_address.as_str());
+    if self.view.ui.change_choice != "custom" || addr.is_empty() {
+        return Ok(None);
+    }
+    Recipient::parse(self.network, &addr)
+        .map(|r| Some(r.spk))
+        .map_err(|_| format!("change address isn't a valid {} address", self.network.as_str()))
+}
+
+/// [`Self::mixed_compose_args`] with the custom change already read, so that
+/// its `Err` never is about the change address.
+fn mixed_args_with_change(&self, change_override: Option<Vec<u8>>) -> Result<MixedComposeArgs, String> {
     let st = self;
     // `funding` holds one wallet: the other's coins could not be spent.
     if st.two_external_wallets() {
         return Err(crate::copy::ONE_EXTERNAL_WALLET.into());
     }
-    let net = st.network;
 
     // Partition the cross-wallet selection into per-source coins.
     let notebook_sel = st.mixed_coins_for("notebook");
@@ -1535,24 +1554,9 @@ pub fn mixed_compose_args(&self) -> Result<MixedComposeArgs, String> {
         }
     }
 
-    // Change: an explicit "custom" pick overrides; otherwise the resolved
+    // Change: an explicit "custom" pick (`change_override`) overrides; otherwise the resolved
     // default already reflected in `change-choice`.
     let choice = st.view.ui.change_choice.to_string();
-    let change_override = if choice == "custom" {
-        let addr = normalize_addr(st.view.ui.change_address.as_str());
-        if addr.is_empty() {
-            None
-        } else {
-            match Recipient::parse(net, &addr) {
-                Ok(r) => Some(r.spk),
-                Err(_) => {
-                    return Err(format!("change address isn't a valid {} address", net.as_str()))
-                }
-            }
-        }
-    } else {
-        None
-    };
     let change_default = match choice.as_str() {
         "spending" => app_core::mixed::ChangeDefault::Spending,
         c if c.starts_with("wallet:") => {
@@ -2958,23 +2962,34 @@ pub fn spending_compose_ui(&mut self, text: &str) {
     // Change destination: blank = a fresh spending-wallet address; a valid
     // custom address overrides it — same pattern as the other two panels.
     let change_trim = st.view.ui.change_address.trim().to_string();
-    let change_override_spk = if change_trim.is_empty() {
-        st.view.change.change_error = "".into();
-        None
+    let change = if change_trim.is_empty() {
+        Ok(None)
     } else {
-        match Recipient::parse(net, &normalize_addr(&change_trim)) {
-            Ok(r) => {
-                st.view.change.change_error = "".into();
-                Some(r.spk)
-            }
-            Err(_) => {
-                st.view.ui.change_amount = "Change: ⚠ invalid".into();
-                st.view.change.change_error = format!("Not a valid {} address.", net.as_str()).into();
-                return;
-            }
-        }
+        Recipient::parse(net, &normalize_addr(&change_trim)).map(|r| Some(r.spk))
     };
+    let bad_change = change.is_err();
+    st.view.change.change_error =
+        if bad_change { format!("Not a valid {} address.", net.as_str()) } else { String::new() };
+    // An address that is not valid yet is measured as this wallet's own change.
+    let change_override_spk = change.unwrap_or_default();
 
+    // Without a coin the note is not measured: Sign is off for want of funds,
+    // and the builder refuses an empty selection whatever the size.
+    let weights = vec![bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX; sel_count];
+    let change_len = change_override_spk.as_ref().map_or(22, Vec::len);
+    if sel_count > 0 && Self::too_large(text, st.funded_cost(&weights, change_len, true, sel_total).as_ref()) {
+        st.compose_oversize = true;
+        st.view.compose.oversize_offer_bump = false;
+        st.view.compose.oversize_over_chars = String::new();
+        set_cost_status(&mut st.view, crate::copy::NOTE_TOO_LARGE.into());
+        st.view.ui.change_amount = if bad_change { "Change: ⚠ invalid".into() } else { String::new() };
+        return;
+    }
+    if bad_change {
+        set_cost_status(&mut st.view, String::new());
+        st.view.ui.change_amount = "Change: ⚠ invalid".into();
+        return;
+    }
     if n == 0 {
         set_cost_status(&mut st.view, String::new());
         st.view.ui.change_amount = "Spending wallet has no coins yet — fund its receive address in Settings.".into();
@@ -2993,16 +3008,6 @@ pub fn spending_compose_ui(&mut self, text: &str) {
                 "Change to a fresh spending-wallet address".to_string()
             }
             .into();
-        return;
-    }
-    let weights = vec![bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX; sel_count];
-    let change_len = change_override_spk.as_ref().map_or(22, Vec::len);
-    if Self::too_large(text, st.funded_cost(&weights, change_len, true, sel_total).as_ref()) {
-        st.compose_oversize = true;
-        st.view.compose.oversize_offer_bump = false;
-        st.view.compose.oversize_over_chars = String::new();
-        set_cost_status(&mut st.view, crate::copy::NOTE_TOO_LARGE.into());
-        st.view.ui.change_amount = String::new();
         return;
     }
     let (Some(source), Some(store), Some(identity)) = (
@@ -3168,17 +3173,21 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
     let st = self;
     let net = st.network;
     st.compose_oversize = false; // until the note is measured below
-    let args = match st.mixed_compose_args() {
+    let change = st.mixed_custom_change();
+    let bad_change = change.is_err();
+    st.view.change.change_error =
+        if bad_change { format!("Not a valid {} address.", net.as_str()) } else { String::new() };
+    let args = match st.mixed_args_with_change(change.unwrap_or_default()) {
         Ok(a) => a,
-        Err(_) => {
-            // Same invalid-custom-change rendering the other branches use.
-            set_cost_status(&mut st.view, String::new());
-            st.view.ui.change_amount = "Change: ⚠ invalid".into();
-            st.view.change.change_error = format!("Not a valid {} address.", net.as_str()).into();
+        Err(why) => {
+            // The note is not measured: only one of the two wallets has its
+            // coins at hand. The builder takes the same arguments, so it
+            // refuses before the size matters.
+            set_cost_status(&mut st.view, why);
+            st.view.ui.change_amount = if bad_change { "Change: ⚠ invalid".into() } else { String::new() };
             return;
         }
     };
-    st.view.change.change_error = "".into();
     let change_dest = if args.change_override.is_some() {
         let t = st.view.ui.change_address.trim().to_string();
         format!("{}…", &t[..14.min(t.len())])
@@ -3189,9 +3198,10 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
             app_core::mixed::ChangeDefault::Wallet(_) => "the funding wallet".to_string(),
         }
     };
+    let change_line = if bad_change { "Change: ⚠ invalid".into() } else { format!("Change to {change_dest}") };
     if text.is_empty() {
         set_cost_status(&mut st.view, String::new());
-        st.view.ui.change_amount = format!("Change to {change_dest}").into();
+        st.view.ui.change_amount = change_line;
         return;
     }
     let weights: Vec<bitcoin::transaction::InputWeightPrediction> = args
@@ -3237,7 +3247,12 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
         st.view.compose.oversize_offer_bump = false;
         st.view.compose.oversize_over_chars = String::new();
         set_cost_status(&mut st.view, crate::copy::NOTE_TOO_LARGE.into());
-        st.view.ui.change_amount = format!("Change to {change_dest}").into();
+        st.view.ui.change_amount = change_line;
+        return;
+    }
+    if bad_change {
+        set_cost_status(&mut st.view, String::new());
+        st.view.ui.change_amount = change_line;
         return;
     }
     let Some(identity) = st.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {
