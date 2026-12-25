@@ -609,7 +609,11 @@ export component ResetConfirmModal inherits Rectangle {
                     font-size: 12px * Metrics.type-scale;
                 }
                 Caption {
-                    text: "Your notes and funds stay on-chain. Re-import the same key + account and everything comes back. Make sure the backup is written down — without it, this identity is gone.";
+                    text: "Your notes and funds stay on-chain. Re-import the same key + account to get them back, and your quantum key for notes protected with it. Make sure the backup is written down — without it, this identity is gone.";
+                    color: Pal.warn;
+                }
+                Caption {
+                    text: "A quantum key saved here is deleted too. Save a copy of it first: without one, you can't read notes protected with it, even with your recovery phrase.";
                     color: Pal.warn;
                 }
                 if Ui.icloud-backup: Caption {

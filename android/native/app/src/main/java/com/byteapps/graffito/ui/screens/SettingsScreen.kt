@@ -708,13 +708,19 @@ fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                     Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
-                    Text(
-                        "Make sure your recovery phrase is written down. Without it, this key is gone for good.",
-                        Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "Make sure your recovery phrase is written down. Without it, this key is gone for good.",
+                            color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            "A quantum key saved here is deleted too. Save a copy of it first: without one, you can't read notes protected with it, even with your recovery phrase.",
+                            color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
                 Text(
-                    "This removes the key from this device. Your notes and funds stay on the chain; import the same key to get them back.",
+                    "This removes the key from this device. Your notes and funds stay on the chain; import the same key to get them back, and your quantum key for notes protected with it.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
