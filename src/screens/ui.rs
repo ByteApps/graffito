@@ -331,6 +331,8 @@ pub(crate) fn on_toggle_fund_external(&mut self, w: &AppWindow, on: bool) {
         println!("cb: fund-external {on}");
         if !on {
             self.funding_coins.clear();
+        } else if self.funding.is_some() {
+            self.choose_used_wallet_coins();
         }
         w.global::<Ui>().set_status("".into());
         self.refresh_compose(w);

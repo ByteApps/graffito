@@ -151,3 +151,6 @@ mod ui_flow_matrix_s6_dice;
 /// reset, and the quantum status-pill states for keyed/unkeyed/partially-
 /// keyed recipients.
 mod ui_flow_compose_defaults;
+/// A note paid only by an external wallet: recipients, gift, coins, change and
+/// the local record are the ones Compose shows, read back from the built tx.
+mod ui_flow_external_payer;

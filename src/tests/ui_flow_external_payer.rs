@@ -1,0 +1,373 @@
+// ---------------------------------------------------------------------------
+// In-process UI-flow test: a note paid only by an external wallet.
+// ---------------------------------------------------------------------------
+//
+// Compose -> "Build transaction to sign" -> the other wallet signs -> import ->
+// Confirm -> broadcast result. Everything is read back from the built
+// transaction, by the recipients' own stores, and from this wallet's store.
+// Keys are public test phrases. No network: coins are put where a scan leaves
+// them, except in the one test that scans a loopback fake server.
+
+use super::ui_flow_history_streaming::common::{esplora_server::EsploraFakeServer, InSpec, OutSpec, ScenarioBuilder};
+use crate::*;
+use app_core::notes_core::bundle::{Identity, OnchainTx, SyncBundle};
+use app_core::notes_core::envelope::{decode_note, FLAG_DIRECTED, FLAG_MLKEM, FLAG_MULTI, FLAG_PRIVATE, FLAG_PW};
+use app_core::store::Store;
+
+const MNEMONIC: &str =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+/// The wallet that pays: not this device's.
+const PAYER: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+const ONE_WALLET: &str = "Only one external wallet can pay for a note";
+const NET: Network = Network::Regtest;
+
+fn payer() -> app_core::identity::KeyMaterial {
+    parse_key_material(PAYER, NET).unwrap()
+}
+
+/// The account of the test phrase without its private key: public notes only.
+fn watch_only() -> String {
+    app_core::keyexport::export_formats(MNEMONIC, NET, 0, 0).unwrap().descriptor.unwrap()
+}
+
+fn payer_wallet(account: u32) -> FundingWallet {
+    let d = app_core::spending::funding_descriptor(&payer(), NET, account).unwrap();
+    FundingWallet::create(&d, &format!("Desk {account}"), NET).unwrap()
+}
+
+/// Coin `n`: its txid is `n` repeated, received at the payer's address `n`.
+fn coin(account: u32, n: u8, value: u64) -> FundingUtxo {
+    let address = payer_wallet(account).source(NET).unwrap().derive(0, n.into()).unwrap().address;
+    FundingUtxo { txid: hex::encode([n; 32]), vout: 0, value, address, chain: 0, index: n.into(), confirmed: true }
+}
+
+/// Compose open on a note to `readers`, with the payer's wallet saved and its
+/// coins listed in Pay from, none of them chosen.
+fn drafting(tag: &str, material: &str, private: bool, readers: &[u8], coins: &[(u8, u64)]) -> (State, AppWindow, String) {
+    let node_urls = HashMap::from([("regtest".to_string(), "http://127.0.0.1:1".to_string())]);
+    let mut st = State::test_stub(NET, node_urls, HashMap::new(), HashMap::new(), HashMap::new());
+    let dir = std::env::temp_dir().join(format!("graffito-ui-external-{tag}-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    st.data_dir = dir;
+    st.activate(material, false).expect("activate");
+    if !st.ident.as_ref().unwrap().is_watch() {
+        st.ensure_notebook(0);
+    }
+    st.fees_fetched_at = Some(std::time::Instant::now());
+    let fw = payer_wallet(0);
+    let id = fw.id.clone();
+    st.funding_wallets.push(fw);
+
+    let app = AppWindow::new().expect("AppWindow");
+    app.global::<Ui>().set_pick_mode("compose".into());
+    match readers.split_first() {
+        None => st.pick_contact_core(&app, "self"),
+        Some((first, rest)) => {
+            st.on_pick_contact(&app, addr(*first).into());
+            for r in rest {
+                st.on_add_recipient_open(&app);
+                st.on_pick_contact(&app, addr(*r).into());
+            }
+        }
+    }
+    app.global::<Compose>().set_compose_private(private);
+    app.global::<Compose>().set_compose_text("hello".into());
+    app.global::<Compose>().set_rate_text("2".into());
+    st.payfrom_wallet_coins.insert(id.clone(), coins.iter().map(|(n, v)| coin(0, *n, *v)).collect());
+    st.refresh_compose(&app);
+    (st, app, id)
+}
+
+fn tap(st: &mut State, app: &AppWindow, id: &str, n: u8) {
+    st.on_toggle_coin(app, format!("wallet:{id}").into(), format!("{}:0", hex::encode([n; 32])).into());
+}
+
+fn reader(n: u8) -> Identity {
+    Identity::from_app_seed(&[n; 32]).unwrap()
+}
+
+fn addr(n: u8) -> String {
+    reader(n).address(NET)
+}
+
+/// The Compose button that is up for this payer, as compose.slint wires it.
+fn sign_enabled(app: &AppWindow) -> bool {
+    let ui = app.global::<Ui>();
+    assert!(!ui.get_mixed_linkage_hint() && ui.get_fund_external(), "the external wallet's button is up");
+    ui.get_funding_ready() && ui.get_spend_enough() && app.global::<Compose>().get_gift_valid()
+}
+
+fn sign(st: &mut State, app: &AppWindow) -> bitcoin::Transaction {
+    assert!(sign_enabled(app));
+    st.on_fund_build(app);
+    assert_eq!(app.global::<Ui>().get_screen(), Screen::ExportPsbt, "{}", app.global::<Ui>().get_status());
+    st.built_psbt.as_ref().unwrap().psbt.unsigned_tx.clone()
+}
+
+/// The app's own back, by its key.
+fn back(app: &AppWindow) {
+    let text: SharedString = slint::platform::Key::Back.into();
+    app.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+    app.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+}
+
+fn refused(st: &mut State, app: &AppWindow, words: &str) {
+    assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
+    let before = st.built_psbt.as_ref().map(|b| b.txid.clone());
+    st.on_fund_build(app);
+    let status = app.global::<Ui>().get_status();
+    assert_eq!(st.built_psbt.as_ref().map(|b| b.txid.clone()), before, "something was built");
+    assert!(status.contains(words), "{status:?} says not {words:?}");
+    assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
+}
+
+fn spent(tx: &bitcoin::Transaction) -> Vec<String> {
+    tx.input.iter().map(|i| i.previous_output.txid.to_string()[..2].to_string()).collect()
+}
+
+fn paid_to(tx: &bitcoin::Transaction, address: &str) -> Vec<u64> {
+    let spk = Recipient::parse(NET, address).unwrap().spk;
+    tx.output.iter().filter(|o| o.script_pubkey.as_bytes() == spk).map(|o| o.value.to_sat()).collect()
+}
+
+fn payloads(tx: &bitcoin::Transaction) -> Vec<Vec<u8>> {
+    let op = |o: &bitcoin::TxOut| app_core::notes_core::tx::op_return_payload(o.script_pubkey.as_bytes()).map(<[u8]>::to_vec);
+    tx.output.iter().filter_map(op).collect()
+}
+
+/// The transaction as a scan hands it to the wallet at `me`.
+fn bundle(tx: &bitcoin::Transaction, me: &str) -> SyncBundle {
+    let outputs: Vec<String> = tx
+        .output
+        .iter()
+        .filter_map(|o| bitcoin::Address::from_script(&o.script_pubkey, bitcoin::Network::Regtest).ok())
+        .map(|a| a.to_string())
+        .collect();
+    let others: Vec<String> = outputs.iter().filter(|a| a.starts_with("bcrt1p") && *a != me).cloned().collect();
+    let note = OnchainTx {
+        txid: tx.compute_txid().to_string(),
+        height: Some(1),
+        blocktime: Some(1),
+        spends_from_self: false,
+        payloads: payloads(tx).iter().map(hex::encode).collect(),
+        pays_self: true,
+        sender: None,
+        author_candidates: others.clone(),
+        recipient: others.first().cloned(),
+        input_prevout_spks: Vec::new(),
+        output_addrs: outputs,
+        first_input_outpoint: Some(tx.input[0].previous_output.to_string()),
+    };
+    SyncBundle { network: "regtest".into(), full: true, tip_height: 1, notes_onchain: vec![note], ..Default::default() }
+}
+
+/// What reader `n` reads after their own scan.
+fn reads(tx: &bitcoin::Transaction, n: u8) -> Option<String> {
+    let me = reader(n);
+    let mut store = Store::new(&me.output_x, NET);
+    store.apply_bundle(&bundle(tx, &me.address(NET)), &me, NET, &[], &[], &[]).unwrap();
+    store.notes.first()?.text.clone()
+}
+
+/// The other wallet signs, its file is imported, and the node takes it.
+fn sign_outside_and_broadcast(st: &mut State, app: &AppWindow) -> String {
+    let mut psbt = st.built_psbt.as_ref().unwrap().psbt.clone();
+    let coins = st.funding_coins.clone();
+    app_core::psbt_build::sign_own_wpkh_inputs(&mut psbt, &payer(), NET, 0, &coins).unwrap();
+    st.load_signed_psbt(app, psbt.to_string().as_bytes());
+    assert_eq!(app.global::<Ui>().get_screen(), Screen::Confirm, "{}", app.global::<Ui>().get_status());
+    assert_eq!(app.global::<Ui>().get_confirm_warn(), "", "every output is recognised");
+    let p = st.pending_broadcast.clone().unwrap();
+    let snap = PsbtBroadcastSnapshot {
+        identity_addr: st.ident.as_ref().unwrap().address.clone(),
+        txid: p.txid.clone(),
+        raw: p.raw_hex,
+        vsize: p.vsize,
+    };
+    st.apply_psbt_broadcast_result(app, PsbtBroadcastResult { snap, result: Ok(p.txid.clone()) });
+    p.txid
+}
+
+#[test]
+fn every_recipient_is_paid_the_chosen_gift_and_reads_the_note() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (i, (readers, private)) in
+        [(&[9u8][..], false), (&[9][..], true), (&[9, 10, 11][..], false), (&[9, 10, 11][..], true)].into_iter().enumerate()
+    {
+        let (mut st, app, id) = drafting(&format!("gift{i}"), MNEMONIC, private, readers, &[(1, 60_000)]);
+        st.on_set_compose_gift(&app, "1500".into());
+        tap(&mut st, &app, &id, 1);
+        assert_eq!(app.global::<Compose>().get_pill_gift(), "Gift 1500");
+        let tx = sign(&mut st, &app);
+        for n in readers {
+            assert_eq!(paid_to(&tx, &addr(*n)), [1_500], "private={private}, reader {n} of {}", readers.len());
+            assert_eq!(reads(&tx, *n).as_deref(), Some("hello"), "private={private}, reader {n} of {}", readers.len());
+        }
+        let flags = FLAG_DIRECTED
+            | if readers.len() > 1 { FLAG_MULTI } else { 0 }
+            | if private { FLAG_PRIVATE } else { 0 };
+        assert_eq!(decode_note(&payloads(&tx)).unwrap().flags, flags);
+        if private {
+            assert_eq!(reads(&tx, 12), None, "nobody else reads it");
+        }
+    }
+}
+
+/// Coins 2 and 3 of three, chosen by tapping; the private note is bound to the
+/// first of the two.
+#[test]
+fn only_the_chosen_coins_are_spent() {
+    i_slint_backend_testing::init_no_event_loop();
+    for private in [true, false] {
+        let material = if private { MNEMONIC.to_string() } else { watch_only() };
+        let (mut st, app, id) =
+            drafting(&format!("coins{private}"), &material, private, &[9, 10], &[(1, 50_000), (2, 30_000), (3, 20_000)]);
+        for n in [1, 3, 2, 1] {
+            tap(&mut st, &app, &id, n);
+        }
+        assert!(app.global::<Ui>().get_spend_title().contains("2/3 coins · 50,000 sats"));
+        let tx = sign(&mut st, &app);
+        assert_eq!(spent(&tx), ["02", "03"]);
+        assert_eq!(reads(&tx, 9).as_deref(), Some("hello"));
+    }
+}
+
+/// Deselecting the last coin leaves none chosen, and nothing is built.
+#[test]
+fn no_chosen_coin_means_no_coin() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("none", MNEMONIC, false, &[9], &[(1, 50_000), (2, 30_000)]);
+    tap(&mut st, &app, &id, 1);
+    tap(&mut st, &app, &id, 1);
+    assert!(st.mixed_coins_for(&format!("wallet:{id}")).is_empty());
+    assert!(!sign_enabled(&app));
+    refused(&mut st, &app, "no coins selected");
+}
+
+#[test]
+fn the_fee_and_change_shown_are_those_of_the_transaction() {
+    i_slint_backend_testing::init_no_event_loop();
+    // The second leftover is too small for a change output.
+    for (i, value) in [50_000u64, 4_000].into_iter().enumerate() {
+        let (mut st, app, id) = drafting(&format!("fee{i}"), MNEMONIC, false, &[9, 10], &[(1, value), (2, 70_000)]);
+        st.on_set_compose_gift(&app, "1500".into());
+        tap(&mut st, &app, &id, 1);
+        let tx = sign(&mut st, &app);
+        let out: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
+        let line = app.global::<ExportPsbt>().get_psbt_cost_line();
+        assert!(line.starts_with(&format!("fee {} sats · 1 input", value - out)), "{line} for {}", value - out);
+        assert!(line.ends_with("2 × 1500 = 3000 sats to 2 recipients"), "{line}");
+        let own = payer_wallet(0).source(NET).unwrap().derive(1, 0).unwrap().address;
+        assert_eq!(paid_to(&tx, &own).len(), usize::from(value == 50_000));
+        assert_eq!(app.global::<Ui>().get_change_dest_label(), "Desk 0 change");
+    }
+}
+
+#[test]
+fn change_goes_where_compose_says_or_is_refused() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("change", MNEMONIC, false, &[9], &[(1, 50_000)]);
+    tap(&mut st, &app, &id, 1);
+    st.on_change_pick(&app, "notebook".into());
+    assert_eq!(app.global::<Ui>().get_change_dest_label(), "your notebook address");
+    refused(&mut st, &app, "goes back to that wallet or to an address you enter");
+    st.on_change_pick(&app, "custom".into());
+    app.global::<Ui>().set_change_address(addr(12).into());
+    st.refresh_compose(&app);
+    let tx = sign(&mut st, &app);
+    assert_eq!(paid_to(&tx, &addr(12)).len(), 1);
+}
+
+#[test]
+fn after_the_broadcast_the_note_is_the_users_own() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (i, (readers, private)) in
+        [(&[][..], true), (&[9u8][..], true), (&[9, 10][..], true), (&[9, 10][..], false)].into_iter().enumerate()
+    {
+        let (mut st, app, id) = drafting(&format!("own{i}"), MNEMONIC, private, readers, &[(1, 50_000), (2, 9_000)]);
+        app.global::<Compose>().set_pq_passphrase_enabled(true); // left on; this payer has no layers
+        tap(&mut st, &app, &id, 1);
+        assert_ne!(app.global::<Ui>().get_pay_from(), "notebook", "the passphrase row is hidden");
+        assert!(!app.global::<Compose>().get_pill_quantum_tappable(), "and so is the quantum one");
+        let tx = sign(&mut st, &app);
+        assert_eq!(decode_note(&payloads(&tx)).unwrap().flags & (FLAG_PW | FLAG_MLKEM), 0);
+        st.watch_note.as_ref().expect("the note waits for the broadcast");
+        let fee = st.built_psbt.as_ref().unwrap().fee;
+        let txid = sign_outside_and_broadcast(&mut st, &app);
+
+        let me = st.ident.as_ref().unwrap().full().unwrap().clone_fields();
+        let mine = st.ident.as_ref().unwrap().address.clone();
+        let store = st.store.as_mut().unwrap();
+        for scanned in [false, true] {
+            if scanned {
+                store.apply_bundle(&bundle(&tx, &mine), &me, NET, &[], &[], &[]).unwrap();
+            }
+            let what = format!("private={private} to {} scanned={scanned}", readers.len());
+            assert_eq!(store.notes.len(), 1, "{what}");
+            let n = &store.notes[0];
+            assert_eq!((n.note_id.as_str(), n.text.as_deref()), (txid.as_str(), Some("hello")), "{what}");
+            assert_eq!((n.received, n.private, n.directed), (false, private, !readers.is_empty()), "{what}");
+            assert_eq!(n.recipient, readers.first().map(|r| addr(*r)), "{what}");
+            let all: Vec<String> = if readers.len() > 1 { readers.iter().map(|r| addr(*r)).collect() } else { Vec::new() };
+            assert_eq!(n.recipients, all, "{what}");
+            assert_eq!((n.fee, n.gift_amount), (Some(fee), (!readers.is_empty()).then_some(330)), "{what}");
+            assert_eq!((n.funded_by.as_deref(), n.pq_flags), (Some("wallet:Desk 0"), 0), "{what}");
+        }
+    }
+}
+
+#[test]
+fn coins_of_two_external_wallets_are_refused() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, a) = drafting("two", MNEMONIC, false, &[9], &[(1, 50_000)]);
+    let other = payer_wallet(1);
+    let b = other.id.clone();
+    st.funding_wallets.push(other);
+    st.payfrom_wallet_coins.insert(b.clone(), vec![coin(1, 7, 40_000)]);
+    tap(&mut st, &app, &a, 1);
+    tap(&mut st, &app, &b, 7);
+    assert!(!sign_enabled(&app));
+    assert!(app.global::<Compose>().get_cost_line().contains(ONE_WALLET));
+    refused(&mut st, &app, ONE_WALLET);
+    // Either one can be taken out again, and the other pays.
+    tap(&mut st, &app, &a, 1);
+    assert_eq!(spent(&sign(&mut st, &app)), ["07"]);
+    back(&app);
+    tap(&mut st, &app, &a, 1);
+    refused(&mut st, &app, ONE_WALLET);
+    st.on_remove_funding_wallet(&app, b.into());
+    assert_eq!(spent(&sign(&mut st, &app)), ["01"]);
+}
+
+/// "Use" in the list of external wallets: all its coins pay, the change is
+/// said to go to that wallet, and it takes over from the notebook.
+#[test]
+fn a_wallet_put_to_use_pays_with_its_coins_and_takes_its_change() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("use", MNEMONIC, false, &[9], &[]);
+    st.payfrom_wallet_coins.clear();
+    let src = payer_wallet(0).source(NET).unwrap();
+    let mut b = ScenarioBuilder::new(NET, 100);
+    for i in 0..2 {
+        let from = b.taproot_addr("from");
+        let to = src.derive(0, i).unwrap().address;
+        b.add_tx(vec![InSpec::External { address: from, value: 60_000 }], vec![OutSpec::Pay { address: to, value: 30_000 }], Some(1));
+    }
+    let server = EsploraFakeServer::start(std::sync::Arc::new(std::sync::Mutex::new(b.build())));
+    st.node_urls.insert("regtest".into(), server.base_url());
+    st.store.as_mut().unwrap().utxos.push(app_core::store::LedgerUtxo {
+        txid: "33".repeat(32),
+        vout: 0,
+        value: 50_000,
+        height: Some(1),
+        pending_spend: false,
+    });
+    st.refresh_compose(&app);
+    st.on_open_funding(&app);
+    st.on_use_funding_wallet(&app, id.as_str().into());
+    assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "{}", app.global::<Ui>().get_status());
+    assert_eq!(app.global::<Ui>().get_change_dest_label(), "Desk 0 change");
+    let tx = sign(&mut st, &app);
+    assert_eq!(tx.input.len(), 2);
+    assert!(!spent(&tx).contains(&"33".to_string()), "no notebook coin");
+}
