@@ -166,11 +166,10 @@ object TestEnv {
      */
     fun applyRotation(auto: String?, user: String?) {
         val wantUser = user?.toIntOrNull() ?: 0
-        val locked = auto == "0"
         repeat(3) { attempt ->
             if (attempt > 0) {
                 record("rotation not applied, written again: ${userRotationState()}")
-                shell("settings put system accelerometer_rotation ${if (locked) 1 else 0}")
+                shell("settings put system accelerometer_rotation ${if (auto == "0") 1 else 0}")
                 shell("settings put system user_rotation ${(wantUser + 1) % 4}")
                 Thread.sleep(1_500)
             }
@@ -178,18 +177,19 @@ object TestEnv {
             restoreSetting("system", "accelerometer_rotation", auto)
             val end = System.currentTimeMillis() + 5_000
             while (System.currentTimeMillis() < end) {
-                if (rotationIs(locked, wantUser)) return
+                if (rotationIs(auto, wantUser)) return
                 Thread.sleep(100)
             }
         }
         throw AssertionError("the system did not apply rotation auto=$auto user=$user: ${userRotationState()}")
     }
 
-    /** Without a lock the user rotation is not used, so only the mode counts then. */
-    private fun rotationIs(locked: Boolean, user: Int): Boolean {
+    /** Free, the user rotation is not used, so only the mode counts. Unset, the system picks the mode: either will do. */
+    private fun rotationIs(auto: String?, user: Int): Boolean {
         val now = userRotationState()
-        return if (locked) "USER_ROTATION_LOCKED" in now && Regex("mUserRotation=ROTATION_${user * 90}\\b") in now
-        else "USER_ROTATION_FREE" in now
+        val free = "USER_ROTATION_FREE" in now
+        val lockedAt = "USER_ROTATION_LOCKED" in now && Regex("mUserRotation=ROTATION_${user * 90}\\b") in now
+        return when (auto) { null -> free || lockedAt; "0" -> lockedAt; else -> free }
     }
 
     private fun userRotationState(): String =

@@ -68,11 +68,10 @@ class LeavingTheAppRealModeTest {
             inst.runOnMainSync { liveActivities().forEach { it.finish() } }
             poll("every activity is gone") { var n = 0; inst.runOnMainSync { n = liveActivities().size }; n == 0 }
         } finally {
-            savedRotation?.let { (auto, user) ->
-                TestEnv.applyRotation(auto, user)
-            }
             RealEnv.endRun()
             (extraDirs + dataDir).forEach { RealEnv.deleteTree(it) }
+            // Last: it can fail, and the key and the data must be gone by then.
+            savedRotation?.let { (auto, user) -> TestEnv.applyRotation(auto, user) }
         }
     }
 
