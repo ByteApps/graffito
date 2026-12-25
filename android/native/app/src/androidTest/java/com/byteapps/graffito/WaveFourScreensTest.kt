@@ -132,6 +132,128 @@ class WaveFourScreensTest {
         rule.onNodeWithText("Signing…").assertIsDisplayed()
     }
 
+    /** A private note with a passphrase, paid by [payer] (the shell's own values for each way of paying). */
+    private fun layeredNote(payer: String): ScreenViews {
+        val v = notebookCompose()
+        return v.copy(
+            ui = v.ui.copy(payFrom = payer, fundExternal = payer.startsWith("wallet:"), fundingReady = true),
+            compose = v.compose.copy(composePrivate = true, pqPassphraseEnabled = true, pillQuantumTappable = true, cardOpen = true),
+        )
+    }
+
+    private fun optionRow(title: String) = rule.onNode(hasTestTag(Ids.CARD_ROW) and hasText(title))
+    private fun optionRows(title: String) = rule.onAllNodes(hasTestTag(Ids.CARD_ROW) and hasText(title)).fetchSemanticsNodes().size
+
+    /** The row is there, opens its sheet, and the sheet's switch turns the passphrase off. */
+    private fun thePassphraseSwitchesOff(payer: String) {
+        val v = layeredNote(payer)
+        show(v)
+        rule.waitUntil(WAIT_MS) { optionRows("Passphrase") == 1 }
+        assertTrue("the summary names it", rule.onAllNodesWithText(" · Passphrase", substring = true).fetchSemanticsNodes().isNotEmpty())
+        optionRow("Quantum protection").performScrollTo().assertIsDisplayed()
+        optionRow("Passphrase").performScrollTo().assertIsDisplayed().settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("passphrase"))), sent)
+        views = v.copy(compose = v.compose.copy(cardOpen = false, sheetKind = "passphrase"))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_PASSPHRASE_ENABLED) == 1 }
+        tap(Ids.SET_PASSPHRASE_ENABLED)
+        assertEquals(Action.Compose(ComposeAction.SetPassphraseEnabled(false)), sent.last())
+    }
+
+    @Test fun thePassphraseSwitchesOffWhenTheSpendingWalletPays() = thePassphraseSwitchesOff("spending")
+
+    @Test fun thePassphraseSwitchesOffWhenAnExternalWalletPays() = thePassphraseSwitchesOff("wallet:aa")
+
+    @Test fun aPublicOrWatchOnlyNoteHasNoPassphraseRow() {
+        val v = layeredNote("notebook")
+        show(v)
+        rule.waitUntil(WAIT_MS) { optionRows("Passphrase") == 1 }
+        for (none in listOf(v.copy(compose = v.compose.copy(composePrivate = false)), v.copy(ui = v.ui.copy(watchOnly = true)))) {
+            views = none
+            rule.waitForIdle()
+            assertEquals(1, optionRows("Fee"))
+            assertEquals(0, optionRows("Passphrase"))
+        }
+    }
+
+    @Test fun anExternalWalletThatCannotPaySaysWhyInTheBar() {
+        val short = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."
+        val n = notebookCompose()
+        val v = n.copy(
+            ui = n.ui.copy(payFrom = "wallet:aa", fundExternal = true, fundingReady = true, spendEnough = false),
+            compose = n.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = short),
+            change = n.change.copy(changeError = ""),
+        )
+        show(v)
+        rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
+        // Once, and in the bar: a second copy in the page would make this fail.
+        rule.onNodeWithText(short).assertIsDisplayed()
+        rule.onNodeWithText("Choose coins").settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+        // No coin chosen: the shell has no line.
+        views = v.copy(compose = v.compose.copy(costLine = ""))
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
+        rule.onNodeWithText("Choose coins to pay for this note.").assertIsDisplayed()
+        // A change address that cannot be used.
+        views = v.copy(ui = v.ui.copy(changeAddress = "bcrt1pnotanaddress"), compose = v.compose.copy(costLine = ""), change = v.change.copy(changeError = "Not a valid regtest address."))
+        rule.waitForIdle()
+        rule.onNodeWithText("Not a valid regtest address. Check the address and paste it again.").assertIsDisplayed()
+        rule.onNodeWithText("Fix the change").settledClick(rule)
+        assertEquals(Action.Compose(ComposeAction.CardRow("change")), sent.last())
+        // The shell's status comes first in the bar; the line is then in the page.
+        views = v.copy(ui = v.ui.copy(status = "Refused."))
+        rule.waitForIdle()
+        rule.onNodeWithText("Refused.").assertIsDisplayed()
+        rule.onNodeWithText(short).performScrollTo().assertIsDisplayed()
+        // Enough: no reason, and the button is on.
+        views = v.copy(ui = v.ui.copy(spendEnough = true), compose = v.compose.copy(costLine = ""))
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.FUND_BUILD).assertIsEnabled()
+        assertEquals(0, onText("Choose coins to pay for this note."))
+    }
+
+    /** An external wallet pays, coins are chosen, Review is off, and the shell has no line about it. */
+    private fun externalStopped(): ScreenViews {
+        val v = notebookCompose()
+        return v.copy(
+            ui = v.ui.copy(payFrom = "wallet:aa", fundExternal = true, fundingReady = true, spendEnough = false, changeAddress = ""),
+            compose = v.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = "", shortfallSats = ""),
+            change = v.change.copy(changeError = ""),
+        )
+    }
+
+    @Test fun coinsThatCannotPayTogetherAreNotAChangeAddressProblem() {
+        val v = externalStopped()
+        // The shell's error for coins it cannot build with; the user typed no change address. A shortfall comes second.
+        for (typed in listOf("", " ")) for (missing in listOf("", "1,234")) {
+            val stopped = v.copy(ui = v.ui.copy(changeAddress = typed), compose = v.compose.copy(shortfallSats = missing),
+                change = v.change.copy(changeError = "Not a valid regtest address."))
+            if (views == null) show(stopped) else views = stopped
+            rule.waitForIdle()
+            rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
+            rule.onNodeWithText("These coins can't pay together. Choose coins from one external wallet.").assertIsDisplayed()
+            assertEquals(0, onText("Fix the change"))
+            assertEquals(0, onText("Not a valid regtest address. Check the address and paste it again."))
+            sent.clear()
+            tapDisplayed("Choose coins")
+            assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+        }
+    }
+
+    @Test fun tooFewCoinsWithAnExternalWalletNamesTheShortfall() {
+        val v = externalStopped()
+        show(v.copy(compose = v.compose.copy(shortfallSats = "1,234")))
+        rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
+        rule.onNodeWithText("Not enough funds for this note. Needs about 1,234 more sats.").assertIsDisplayed()
+        assertEquals(0, onText("Choose coins to pay for this note."))
+        tapDisplayed("Choose coins")
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+        // No coin chosen: nothing is missing yet, the user is asked to choose.
+        views = v
+        rule.waitForIdle()
+        rule.onNodeWithText("Choose coins to pay for this note.").assertIsDisplayed()
+    }
+
     @Test fun insufficientFundsSaysWhatHappenedAndWhatToDo() {
         val v = notebookCompose()
         show(v.copy(ui = v.ui.copy(spendEnough = false)))
@@ -658,14 +780,22 @@ class WaveFourScreensTest {
         assertEquals(0, count(Ids.COMPOSE_ADD_FUNDS))
     }
 
-    @Test fun anEmptyExternalWalletHasNoRefreshButton() {
+    @Test fun anEmptyExternalWalletIsRescannedFromItsPanel() {
         val v = payFromClosed()
-        show(v.copy(ui = v.ui.copy(fundingWallets = v.ui.fundingWallets.takeLast(1).map { it.copy(expanded = true, busy = false, coins = emptyList()) })))
+        val id = v.ui.fundingWallets.last().id
+        fun empty(busy: Boolean) = v.copy(ui = v.ui.copy(fundingWallets = v.ui.fundingWallets.takeLast(1).map { it.copy(expanded = true, busy = busy, coins = emptyList()) }))
+        show(empty(busy = false))
         rule.onNodeWithText("No coins here yet").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Funds sent to this wallet appear here.").performScrollTo().assertIsDisplayed()
-        assertEquals("a refresh does not rescan this wallet", 0, onText("Refresh balances"))
-        assertEquals("only the top bar's icon", 1, count(Ids.FUNDING_REFRESH))
+        rule.onNodeWithText("Check this wallet again").performScrollTo().assertIsEnabled().settledClick(rule)
+        val rescan = listOf<Action>(Action.PayFrom(PayFromAction.RescanWallet(id)))
+        assertEquals(rescan, sent)
+        assertEquals("only the top bar's icon refreshes the rest", 1, count(Ids.FUNDING_REFRESH))
         assertEquals(0, count(Ids.COMPOSE_ADD_FUNDS))
+        views = empty(busy = true)
+        rule.waitForIdle()
+        rule.onNodeWithText("Check this wallet again").performScrollTo().assertIsNotEnabled()
+        assertEquals("nothing more is sent", rescan, sent)
     }
 
     // ---- change ----------------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.MainButton
 import com.byteapps.graffito.ui.MainFab
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.items
@@ -112,17 +113,21 @@ fun HomeScreen(
     LoadMoreEffect(list, ui.notes.size, view.notesTotal, view.notesMore, onLoadMore)
     val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
     val anyExcluded = ui.senders.any { it.excluded }
+    // Nothing can pay for a first note yet: Receive is the main button and writing the weaker one.
+    val fundFirst = view.needsFunding && ui.notes.isEmpty() && !anyExcluded
     ScreenScaffold(
         Route.HOME, view.notebookTitle.ifEmpty { "Notes" }, onBack,
         floatingActionButton = {
-            MainFab(onClick = onCompose, modifier = Modifier.testTag(Ids.COMPOSE_OPEN)) {
-                Icon(Icons.Filled.Edit, contentDescription = "Write a note")
-            }
+            val icon: @Composable () -> Unit = { Icon(Icons.Filled.Edit, contentDescription = "Write a note") }
+            if (fundFirst) FloatingActionButton(
+                onClick = onCompose, modifier = Modifier.testTag(Ids.COMPOSE_OPEN),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) { icon() } else MainFab(onClick = onCompose, modifier = Modifier.testTag(Ids.COMPOSE_OPEN)) { icon() }
         },
     ) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = rowInset()), state = list, contentPadding = PaddingValues(bottom = 104.dp)) {
-                item("balance") { BalanceCard(ui, view, onReceive = { receive = true }) }
+                item("balance") { BalanceCard(ui, view, fundFirst, onReceive = { receive = true }) }
                 if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp)) }
                 if (ui.senders.size > 1 || anyExcluded) item("senders") { FromChip(ui.senders, view.filterOnlyMode, ui.address) { setFilterOpen(true) } }
                 if (ui.notes.isEmpty()) item("empty") {
@@ -138,9 +143,10 @@ fun HomeScreen(
                             ) { Text("Show all senders") }
                         }
                     } else {
-                        Text(
-                            if (ui.watchOnly) "No notes on this address yet." else "No notes yet. Fund the address with Receive, then write one.",
-                            Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        // Its action is on screen: Receive in the card above, or the write button.
+                        EmptyState(
+                            if (ui.watchOnly) "No notes on this address yet" else "No notes yet",
+                            if (fundFirst) "Add funds with Receive, then write a note." else "Notes you write or receive appear here.",
                         )
                     }
                 }
@@ -197,7 +203,7 @@ private fun LoadMoreEffect(state: LazyListState, count: Int, total: Int, more: I
 }
 
 @Composable
-private fun BalanceCard(ui: UiView, view: HomeView, onReceive: () -> Unit) {
+private fun BalanceCard(ui: UiView, view: HomeView, fundFirst: Boolean, onReceive: () -> Unit) {
     // At large font sizes the amount and the Receive button stack instead of squeezing each other.
     val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
     OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -215,7 +221,9 @@ private fun BalanceCard(ui: UiView, view: HomeView, onReceive: () -> Unit) {
             }
         }
         val receive: @Composable (Modifier) -> Unit = { m ->
-            FilledTonalButton(onClick = onReceive, modifier = m.heightIn(min = 48.dp).testTag(Ids.HOME_ADDRESS)) { Text("Receive") }
+            val button = m.heightIn(min = 48.dp).testTag(Ids.HOME_ADDRESS)
+            if (fundFirst) MainButton(onClick = onReceive, modifier = button) { Text("Receive") }
+            else FilledTonalButton(onClick = onReceive, modifier = button) { Text("Receive") }
         }
         if (stacked) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { amount(Modifier.fillMaxWidth()); receive(Modifier.fillMaxWidth()) }

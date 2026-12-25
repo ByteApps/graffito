@@ -126,6 +126,9 @@ fun composeReviewEnabled(ui: UiView, view: ComposeView, hasText: Boolean = true)
 /** The shell reports a note over the size ceiling as the cost line "... too large to broadcast" (and clears the cost card). */
 fun composeOversize(view: ComposeView): Boolean = view.costLine.contains("too large", ignoreCase = true)
 
+/** An external wallet is set, but its chosen coins or its change stop Review: the bar says why. */
+private fun externalStopsReview(ui: UiView): Boolean = ui.fundExternal && ui.fundingReady && !ui.spendEnough
+
 /** What the Review button says (UX plan: "Review"; watch-only and external signing continue to "Sign on another device"). */
 fun composeReviewLabel(ui: UiView, view: ComposeView): String = when {
     view.composeSending -> if (ui.composeStage == "broadcasting") "Publishing…" else "Signing…"
@@ -179,7 +182,7 @@ fun ComposeScreen(
 
     ScreenScaffold(
         Route.COMPOSE, "New note", requestBack, compact = true,
-        bottomBar = { ReviewBar(ui, view, text.text.isNotBlank(), dispatch) },
+        bottomBar = { ReviewBar(ui, view, change, text.text.isNotBlank(), dispatch) },
     ) { pad ->
         Column(
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 8.dp),
@@ -293,7 +296,8 @@ private fun changeValue(ui: UiView, change: ChangeView): String = when (effectiv
     else -> cap(ui.changeDestLabel)
 }
 
-private fun passphraseOffered(ui: UiView) = !ui.watchOnly && ui.payFrom == "notebook"
+// Whoever pays: the shell refuses a layer the payer cannot carry, so its row must be there to turn it off.
+private fun passphraseOffered(ui: UiView, view: ComposeView) = !ui.watchOnly && view.composePrivate
 // A note to myself has the choice unless the shell knows there is no quantum key.
 private fun quantumOffered(ui: UiView, view: ComposeView) =
     view.pillQuantumTappable && (ui.directed || view.pqKeyState != QuantumKeyState.NONE)
@@ -320,7 +324,7 @@ private fun optionsSummary(ui: UiView, view: ComposeView, error: Color): Annotat
     parts += if (ui.watchOnly) "Public" else view.cardVisibilityValue.ifEmpty { if (view.composePrivate) "Private" else "Public" }
     parts += (FEE_NAMES.getOrElse(view.feeTier) { "Normal" }) + " fee"
     if (ui.directed && view.giftSats.isNotEmpty()) parts += "Gift ${view.giftSats} sats"
-    if (passphraseOffered(ui) && view.pqPassphraseEnabled) parts += "Passphrase"
+    if (passphraseOffered(ui, view) && view.pqPassphraseEnabled) parts += "Passphrase"
     var problem = ""
     if (quantumOffered(ui, view)) {
         val q = quantumValue(ui, view, view.pillQuantum)
@@ -404,7 +408,7 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
                 )
             }
             row("Change", changeValue(ui, change), view.ovChange, "change")
-            if (passphraseOffered(ui)) row("Passphrase", view.cardPassphraseValue, view.ovPassphrase, "passphrase")
+            if (passphraseOffered(ui, view)) row("Passphrase", view.cardPassphraseValue, view.ovPassphrase, "passphrase")
             if (quantumOffered(ui, view)) {
                 row(
                     "Quantum protection", quantumValue(ui, view, view.cardQuantumValue), view.ovQuantum, "quantum",
@@ -458,8 +462,8 @@ private fun CostSection(ui: UiView, view: ComposeView) {
                 }
             }
         }
-    } else if (view.costLine.isNotEmpty() && !composeOversize(view)) {
-        // An oversize note says so in the bottom bar, next to the disabled button, not here.
+    } else if (view.costLine.isNotEmpty() && !composeOversize(view) && !(externalStopsReview(ui) && ui.status.isEmpty())) {
+        // What stops Review (an oversize note, an external wallet's coins) is said in the bottom bar, next to the button.
         Text(view.costLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -507,13 +511,16 @@ private class BarAction(val label: String, val tag: String?, val onClick: () -> 
 
 /** The pinned primary action, with the reason it is off (and the way out) next to it. */
 @Composable
-private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch: (Action) -> Unit) {
+private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText: Boolean, dispatch: (Action) -> Unit) {
     val enabled = composeReviewEnabled(ui, view, hasText)
     // The reason the button is off (or the shell's refusal) sits next to it: in the page, at large font sizes it
     // was below the fold, and the user saw a dead button with no reason. The full card stays in the page.
     val chooseCoins = BarAction("Choose coins", null) { dispatch(Action.Compose(ComposeAction.CardRow("payfrom"))) }
     val addFunds = BarAction("Add funds", Ids.COMPOSE_ADD_FUNDS) { dispatch(Action.Compose(ComposeAction.AddFunds)) }
     val useLarger = BarAction("Use larger pieces", Ids.COMPOSE_LARGER_PIECES) { dispatch(Action.Modals(ModalsAction.OversizeBump)) }
+    // The Options sheet has no Pay from choice for an external wallet, so this opens the coins themselves.
+    val chooseWalletCoins = BarAction("Choose coins", Ids.OPEN_FUNDING_SCREEN) { dispatch(Action.Compose(ComposeAction.OpenFundingScreen)) }
+    val fixChange = BarAction("Fix the change", null) { dispatch(Action.Compose(ComposeAction.CardRow("change"))) }
     val fixGift = BarAction("Fix the gift", null) { dispatch(Action.Compose(ComposeAction.CardRow("gift"))) }
     val over = if (view.oversizeOverChars.isNotEmpty()) " by ${view.oversizeOverChars} characters" else ""
     val needs = if (view.shortfallSats.isNotEmpty()) " Needs about ${view.shortfallSats} more sats." else ""
@@ -523,6 +530,16 @@ private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch:
         composeOversize(view) -> "This note is too long to publish. Shorten it$over." to listOfNotNull(useLarger.takeIf { view.oversizeOfferBump })
         !ui.fundExternal && !ui.spendEnough && hasText -> "Not enough funds for this note.$needs" to listOf(chooseCoins, addFunds)
         ui.directed && !view.giftValid -> "The gift is too small." to listOf(fixGift)
+        // The shell's own sentence says what is wrong with the chosen coins; it has none when no coin is chosen.
+        externalStopsReview(ui) && view.costLine.isNotEmpty() -> view.costLine to listOf(chooseWalletCoins)
+        // The shell also puts other build errors in changeError (coins of two external wallets with a notebook coin):
+        // without a typed change address there is no address to fix.
+        externalStopsReview(ui) && change.changeError.isNotEmpty() ->
+            if (ui.changeAddress.isNotBlank()) changeErrorWithHint(change.changeError) to listOf(fixChange)
+            else "These coins can't pay together. Choose coins from one external wallet." to listOf(chooseWalletCoins)
+        // Coins are chosen, but too few.
+        externalStopsReview(ui) && needs.isNotEmpty() -> "Not enough funds for this note.$needs" to listOf(chooseWalletCoins)
+        externalStopsReview(ui) -> "Choose coins to pay for this note." to listOf(chooseWalletCoins)
         else -> "" to emptyList()
     }
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
@@ -536,7 +553,8 @@ private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch:
                 modifier = Modifier.padding(horizontal = screenMargin() - 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
             ) { Text("Change fee") }
         } else if (reason.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = screenMargin(), end = screenMargin() - 8.dp, top = 8.dp)) {
-            Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            // The column's end is 8 dp short for the text buttons; the message keeps the full margin.
+            Text(reason, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             if (actions.isNotEmpty()) Row {
                 for (a in actions) TextButton(
                     onClick = a.onClick,

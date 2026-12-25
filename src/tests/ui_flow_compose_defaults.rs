@@ -759,3 +759,75 @@ fn gift_promotion_below_dust_is_refused_and_default_unchanged() {
     assert!(!app.global::<Compose>().get_gift_error().is_empty());
     assert!(!app.global::<Compose>().get_gift_valid());
 }
+
+// ---------------------------------------------------------------------------
+// The passphrase and quantum controls stay reachable whoever pays: the shell
+// refuses a layer the payer cannot carry, so the user must be able to turn it off.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn layer_controls_show_for_every_payer_and_open_their_sheet() {
+    // Element lookup needs the debug info build.rs compiles in on request
+    // (see tests/ui_harness_click.rs); without it the tree is empty.
+    if option_env!("SLINT_EMIT_DEBUG_INFO") != Some("1") {
+        eprintln!("SKIP: set SLINT_EMIT_DEBUG_INFO=1 to run the in-process UI harness tests");
+        return;
+    }
+    use i_slint_backend_testing::ElementHandle;
+    i_slint_backend_testing::init_no_event_loop();
+    let app = AppWindow::new().expect("AppWindow");
+    let (ui, compose) = (app.global::<Ui>(), app.global::<Compose>());
+    ui.set_screen(Screen::Compose);
+    compose.set_card_open(true);
+    compose.set_pill_passphrase("Passphrase on".into());
+    compose.set_pill_quantum("Quantum protection on".into());
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let log = opened.clone();
+    compose.on_card_row(move |kind| log.borrow_mut().push(kind.to_string()));
+
+    // Every label with the sheet it opens: the pills, then the card's rows.
+    let passphrase = [("Passphrase on", "passphrase"), ("Passphrase", "passphrase")];
+    let quantum = [("Quantum protection on", "quantum"), ("Quantum encryption", "quantum")];
+    let check = |case: &str, controls: &[(&str, &str)], shown: bool| {
+        for (label, kind) in controls {
+            // The control itself, not the text inside it, which has the same label.
+            let found: Vec<_> = ElementHandle::find_by_accessible_label(&app, label)
+                .filter(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+                .collect();
+            assert_eq!(found.len(), shown as usize, "{case}: {label}");
+            if let Some(control) = found.first() {
+                opened.borrow_mut().clear();
+                control.invoke_accessible_default_action();
+                assert_eq!(*opened.borrow(), [kind.to_string()], "{case}: {label}");
+            }
+        }
+    };
+
+    for payer in ["notebook", "spending", "wallet:aa"] {
+        ui.set_pay_from(payer.into());
+        ui.set_fund_external(payer.starts_with("wallet:"));
+        for directed in [true, false] {
+            let case = format!("{payer}, directed {directed}");
+            ui.set_directed(directed);
+            ui.set_watch_only(false);
+            compose.set_compose_private(true);
+            compose.set_pill_quantum_tappable(true);
+            compose.set_pq_mlkem_available(true);
+            check(&case, &passphrase, true);
+            check(&case, &quantum, true);
+
+            // No quantum key: a recipient's row says so, a note to myself has none.
+            compose.set_pq_mlkem_available(false);
+            check(&format!("{case}, no key"), &quantum, directed);
+
+            // Public, or a wallet that cannot sign: neither layer applies.
+            compose.set_pill_quantum_tappable(false);
+            compose.set_compose_private(false);
+            check(&format!("{case}, public"), &passphrase, false);
+            check(&format!("{case}, public"), &quantum, false);
+            compose.set_compose_private(true);
+            ui.set_watch_only(true);
+            check(&format!("{case}, watch-only"), &passphrase, false);
+        }
+    }
+}

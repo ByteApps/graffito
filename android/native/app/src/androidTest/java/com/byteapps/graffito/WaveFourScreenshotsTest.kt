@@ -67,6 +67,12 @@ class WaveFourScreenshotsTest {
             compose = c0.compose.copy(giftValid = true, giftError = "", composeSending = false, sheetKind = "", cardOpen = false, composeText = ""),
         )
         val typed = base.copy(compose = base.compose.copy(composeText = "Meet at the usual place on Friday. Bring the spare key."))
+        // An external wallet pays and its chosen coins are too few: the shell's sentence (`copy::external_coins_short`).
+        val externalShort = typed.copy(
+            ui = typed.ui.copy(payFrom = "wallet:aa", fundExternal = true, fundingReady = true, spendEnough = false),
+            compose = typed.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
+            change = typed.change.copy(changeError = ""),
+        )
         fun sheet(kind: String, f: (uniffi.graffito_shell.ComposeView) -> uniffi.graffito_shell.ComposeView = { it }) =
             base.copy(compose = f(base.compose.copy(sheetKind = kind)))
         // A per-setting sheet is reached the way a user reaches it: the Options sheet, then the setting's row. The
@@ -116,6 +122,13 @@ class WaveFourScreenshotsTest {
             Shot("compose-public-draft", Route.COMPOSE, publicDraft),
             Shot("compose-options-sheet", Route.COMPOSE, base.copy(compose = base.compose.copy(cardOpen = true))),
             Shot("compose-external-wallet", Route.COMPOSE, c0),
+            Shot("compose-external-short", Route.COMPOSE, externalShort),
+            Shot("compose-external-no-coins", Route.COMPOSE, externalShort.copy(compose = externalShort.compose.copy(costLine = ""))),
+            Shot("compose-external-passphrase-options", Route.COMPOSE, externalShort.copy(ui = externalShort.ui.copy(spendEnough = true),
+                compose = typed.compose.copy(composePrivate = true, pqPassphraseEnabled = true, cardOpen = true,
+                    cardPassphraseValue = "Strong", ovPassphrase = true, hasOverrides = true, payfromSourceLabel = "Cold wallet", pillPayfrom = "Cold wallet"))) { r ->
+                r.onNode(hasTestTag(Ids.CARD_ROW) and hasText("Passphrase")).performScrollTo(); Unit
+            },
             Shot("compose-watch-only", Route.COMPOSE, base.copy(ui = base.ui.copy(watchOnly = true, directed = false))),
             Shot("compose-signing", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "signing"))),
             Shot("compose-broadcasting", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "broadcasting"))),
@@ -141,6 +154,10 @@ class WaveFourScreenshotsTest {
             Shot("confirm-broadcast-failed", Route.CONFIRM, conf.copy(ui = conf.ui.copy(status = "Could not publish: Your node said “400: bad-txns-in-belowout”. Check your node in Settings, then try again."))),
             Shot("pay-from", Route.PAY_FROM, pfCoins),
             Shot("pay-from-empty", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = false, payfromSelectedLine = "0 sats"), payFrom = pfCoins.payFrom.copy(nbExpanded = true, spExpanded = false, nbPanelCoins = emptyList(), fundingNotebookBalance = "0 sats"))),
+            Shot("pay-from-external-empty", Route.PAY_FROM, pf.copy(
+                ui = pf.ui.copy(spendEnough = true, fundingWallets = pf.ui.fundingWallets.takeLast(1).map { it.copy(expanded = true, busy = false, coins = emptyList()) }),
+                payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false),
+            )) { r -> r.onNodeWithText("Check this wallet again").performScrollTo(); Unit },
             Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             Shot("change", Route.CHANGE, ch),
@@ -207,5 +224,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 51 }
+    companion object { const val SHOT_COUNT = 55 }
 }

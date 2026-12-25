@@ -124,15 +124,8 @@ fun FundingWalletsScreen(ui: UiView, dispatch: (Action) -> Unit, onBack: () -> U
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (ui.fundingWallets.isEmpty()) {
-                OutlinedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("No external wallets yet", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Add one with an account key (xpub) or a descriptor exported from your other wallet.",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                // Its action is the pinned button.
+                EmptyState("No external wallets yet", "Add one with an account key (xpub) or a descriptor exported from your other wallet.")
             }
             for (fw in ui.fundingWallets) androidx.compose.runtime.key(fw.id) { WalletRow(fw, dispatch) { removing = it } }
         }

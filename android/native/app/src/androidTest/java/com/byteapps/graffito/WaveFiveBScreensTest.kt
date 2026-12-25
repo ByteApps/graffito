@@ -123,6 +123,7 @@ class WaveFiveBScreensTest {
     @Test fun anEmptyListExplainsAndStillOffersToAdd() {
         show(fixture("funding-wallets-empty"))
         rule.onNodeWithText("No external wallets yet").assertIsDisplayed()
+        rule.onNodeWithText("Add one with an account key (xpub) or a descriptor exported from your other wallet.").assertIsDisplayed()
         assertEquals("no rows", 0, count(Ids.fundingWalletRow("aa")))
         rule.onNodeWithTag(Ids.FUNDING_ADD).assertIsEnabled()
     }

@@ -76,9 +76,9 @@ fun ChoiceCard(title: String, subtitle: String, onClick: () -> Unit, tag: String
     }
 }
 
-/** An empty list: a title, one sentence and one action, centred. */
+/** An empty list: a title, one sentence and one action, centred. No action when the same one is already on screen. */
 @Composable
-fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, action: @Composable () -> Unit) {
+fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) {
     Column(
         modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.CenterVertically),

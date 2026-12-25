@@ -104,7 +104,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
             }
             for (fw in ui.fundingWallets) {
                 Source(fw.label, if (fw.busy) "Scanning…" else walletSubtitle(fw.meta), fw.expanded, "wallet:${fw.id}", dispatch, enabled = !fw.busy) {
-                    CoinPanel(fw.coinTitle, fw.coins, view.coinStrategy, "wallet:${fw.id}", dispatch)
+                    CoinPanel(fw.coinTitle, fw.coins, view.coinStrategy, "wallet:${fw.id}", dispatch, walletId = fw.id, walletBusy = fw.busy)
                 }
             }
             OutlinedButton(
@@ -174,7 +174,7 @@ internal const val COINS_SMALLEST_HINT = "Tidies up small coins; the fee may be 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, source: String, dispatch: (Action) -> Unit, offerAddFunds: Boolean = false) {
+private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, source: String, dispatch: (Action) -> Unit, offerAddFunds: Boolean = false, walletId: String? = null, walletBusy: Boolean = false) {
     Column(Modifier.padding(bottom = 8.dp)) {
         if (coins.isNotEmpty()) {
             if (title.isNotEmpty()) Text(title, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall)
@@ -191,13 +191,17 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
         }
         if (coins.isEmpty()) {
             // Add funds shows the notebook's own address, so only the notebook offers it (and not twice with the card above).
-            // Refresh balances does not rescan an external wallet, so only the spending wallet offers it.
+            // The top bar's refresh does not rescan an external wallet, so its button names the wallet.
             val notebook = source == "notebook"
             EmptyState("No coins here yet", if (notebook) "Funds sent to this notebook appear here." else "Funds sent to this wallet appear here.") {
                 if (source == "spending") FilledTonalButton(
                     onClick = { dispatch(Action.PayFrom(PayFromAction.FundingRefresh)) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH),
                 ) { Text("Refresh balances") }
+                else if (walletId != null) FilledTonalButton(
+                    onClick = { dispatch(Action.PayFrom(PayFromAction.RescanWallet(walletId))) }, enabled = !walletBusy,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH_WALLET),
+                ) { Text("Check this wallet again") }
                 else if (notebook && offerAddFunds) FilledTonalButton(
                     onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
