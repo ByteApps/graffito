@@ -176,13 +176,34 @@ pub(crate) fn choose_used_wallet_coins(&mut self) {
     self.selected_coins = coins;
 }
 
+/// The live external wallet has coins chosen.
+fn active_wallet_is_chosen(&self) -> bool {
+    self.active_funding_id.as_ref().is_some_and(|id| !self.mixed_coins_for(&format!("wallet:{id}")).is_empty())
+}
+
 /// Wallet `id` no longer pays for the note being written: none of its coins
-/// stay chosen, and if it was the paying source, one that still has coins
-/// chosen takes its place, else the default one.
+/// stay chosen, and they are no longer remembered.
 fn stop_paying_from_wallet(&mut self, w: &AppWindow, id: &str) {
     let source = format!("wallet:{id}");
     self.mixed_sync_source(&source, &[]);
     self.payfrom_wallet_coins.remove(id);
+    self.hand_over_from(w, &source);
+}
+
+/// `source` has no coins chosen any more. If it was the paying source, one
+/// that still has coins chosen takes its place, else the default one. Another
+/// external wallet that still has coins chosen is made the live one, whatever
+/// else is chosen: the build reads external coins only from the live wallet.
+pub(crate) fn hand_over_from(&mut self, w: &AppWindow, source: &str) {
+    let chosen_wallet = self.mixed_selected.iter().find_map(|(s, _, _)| s.strip_prefix("wallet:").map(str::to_string));
+    if let Some(other) = chosen_wallet.filter(|_| !self.active_wallet_is_chosen()) {
+        self.promote_wallet_active(w, &other);
+        // Promoting points Pay from at that wallet; the paying source stays.
+        let active = self.payfrom_active_source.clone();
+        if active == "notebook" || active == "spending" {
+            self.apply_pay_from(w, &active);
+        }
+    }
     if self.payfrom_active_source != source {
         return;
     }
@@ -192,9 +213,9 @@ fn stop_paying_from_wallet(&mut self, w: &AppWindow, id: &str) {
     match next {
         None => self.resolve_payfrom_default(w),
         Some(next) => {
-            // Another external wallet is made the live one by `refresh_compose`.
-            if !next.starts_with("wallet:") {
-                self.apply_pay_from(w, &next);
+            match next.strip_prefix("wallet:") {
+                Some(id) => self.promote_wallet_active(w, id),
+                None => self.apply_pay_from(w, &next),
             }
             self.payfrom_active_source = next;
         }

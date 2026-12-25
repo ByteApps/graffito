@@ -419,7 +419,8 @@ fn a_note_paid_elsewhere_offers_no_speed_up() {
 
         // One the notebook paid for keeps it.
         let own = app_core::store::OutPointRef { txid: "33".repeat(32), vout: 0 };
-        st.store.as_mut().unwrap().notes[0].spent = vec![own];
+        let note = &mut st.store.as_mut().unwrap().notes[0];
+        (note.spent, note.funded_by) = (vec![own], None);
         st.update_activity(&app);
         assert!(app.global::<Ui>().get_activity().row_data(0).unwrap().bumpable);
     }
@@ -519,4 +520,145 @@ fn another_signed_transaction_is_not_taken_for_the_note() {
     assert_eq!(app.global::<Ui>().get_status(), "funding: signed PSBT does not match the built transaction");
     assert_eq!(app.global::<Ui>().get_screen(), Screen::ExportPsbt);
     assert!(st.signed_psbt.is_none() && st.pending_broadcast.is_none() && st.store.as_ref().unwrap().notes.is_empty());
+}
+
+/// A watch-only notebook's own pending note, found by a scan: the record names
+/// no coins and no payer. Speed up opens, from the node's copy.
+#[test]
+fn a_watch_only_note_found_by_a_scan_can_be_sped_up() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("scanned", &watch_only(), false, &[9], &[(1, 50_000)]);
+    st.ensure_notebook(0);
+    tap(&mut st, &app, &id, 1);
+    let tx = sign(&mut st, &app);
+    let ident = st.ident.as_ref().unwrap();
+    let (me, output_x) = (ident.address.clone(), ident.output_x());
+
+    // The same note, paid by the notebook, in the node's mempool.
+    let mut b = ScenarioBuilder::new(NET, 100);
+    let mut outs: Vec<OutSpec> = payloads(&tx).into_iter().map(|payload| OutSpec::OpReturn { payload }).collect();
+    outs.push(OutSpec::Pay { address: addr(9), value: 1_000 });
+    outs.push(OutSpec::Pay { address: me.clone(), value: 48_000 });
+    let txid = b.add_tx(vec![InSpec::External { address: me.clone(), value: 50_000 }], outs, None);
+    let server = EsploraFakeServer::start(std::sync::Arc::new(std::sync::Mutex::new(b.build())));
+    st.node_urls.insert("regtest".into(), server.base_url());
+
+    let mut found = bundle(&tx, &me);
+    let n = &mut found.notes_onchain[0];
+    (n.txid, n.height, n.blocktime, n.spends_from_self) = (txid.clone(), None, None, true);
+    let who = Identity { output_x, ..reader(12) };
+    st.store.as_mut().unwrap().apply_bundle(&found, &who, NET, &[], &[], &[]).unwrap();
+    let note = &st.store.as_ref().unwrap().notes[0];
+    assert!(note.spent.is_empty() && note.funded_by.is_none() && !note.received);
+
+    st.update_activity(&app);
+    let row = app.global::<Ui>().get_activity().row_data(0).unwrap();
+    assert_eq!(row.txid, txid.as_str());
+    assert!(row.bumpable);
+    st.on_act_bump_open(&app, row.ref_id, true);
+    assert!(app.global::<Ui>().get_show_bump_dialog(), "{}", app.global::<Ui>().get_status());
+}
+
+/// Chosen: the notebook's coin 33 and coin 1 of wallet A, which is live, and
+/// coin 2 of wallet B.
+fn three_sources(tag: &str) -> (State, AppWindow, String, String) {
+    let (mut st, app, a) = drafting(tag, MNEMONIC, false, &[9], &[(1, 40_000)]);
+    notebook_coin(&mut st);
+    let small = app_core::store::LedgerUtxo { txid: "55".repeat(32), vout: 0, value: 1_000, height: Some(1), pending_spend: false };
+    st.store.as_mut().unwrap().utxos.push(small);
+    st.refresh_compose(&app);
+    let other = payer_wallet(1);
+    let b = other.id.clone();
+    st.funding_wallets.push(other);
+    st.payfrom_wallet_coins.insert(b.clone(), vec![coin(1, 2, 30_000)]);
+    tap(&mut st, &app, &b, 2);
+    tap(&mut st, &app, &a, 1);
+    assert_eq!(st.active_funding_id.as_deref(), Some(a.as_str()));
+    (st, app, a, b)
+}
+
+/// The notebook's coin 33 and coin `n` of wallet `id` pay: on the screen, and
+/// in the transaction.
+fn pays_with_the_notebook(st: &mut State, app: &AppWindow, id: &str, n: u8, total: &str) {
+    let ui = app.global::<Ui>();
+    assert_eq!(st.active_funding_id.as_deref(), Some(id));
+    assert_eq!(ui.get_payfrom_selected_line(), total);
+    assert!(ui.get_mixed_linkage_hint() && ui.get_spend_enough());
+    assert_eq!(ui.get_pay_from(), st.payfrom_active_source.as_str());
+    assert!(["notebook".to_string(), format!("wallet:{id}")].contains(&st.payfrom_active_source));
+    for row in ui.get_funding_wallets().iter() {
+        let chosen: Vec<SharedString> = row.coins.iter().filter(|c| c.selected).map(|c| c.outpoint).collect();
+        let expected = if row.id == id { vec![SharedString::from(format!("{}:0", hex::encode([n; 32])))] } else { vec![] };
+        assert_eq!((row.active, chosen), (row.id == id, expected));
+    }
+    st.on_compose_send_mixed(app);
+    let built = st.built_psbt.as_ref().unwrap_or_else(|| panic!("{}", ui.get_status()));
+    let mut inputs = spent(&built.psbt.unsigned_tx);
+    inputs.sort();
+    assert_eq!(inputs, [hex::encode([n]), "33".to_string()]);
+}
+
+/// The live wallet is removed, with its own coin or the notebook's tapped last.
+#[test]
+fn the_other_wallets_coin_is_spent_when_one_wallet_stops_paying() {
+    i_slint_backend_testing::init_no_event_loop();
+    for notebook_last in [false, true] {
+        let (mut st, app, a, b) = three_sources(&format!("other{notebook_last}"));
+        if notebook_last {
+            // Its other coin, on and off again.
+            for _ in 0..2 {
+                st.on_toggle_coin(&app, "notebook".into(), format!("{}:0", "55".repeat(32)).into());
+            }
+        }
+        st.on_remove_funding_wallet(&app, a.into());
+        pays_with_the_notebook(&mut st, &app, &b, 2, "80,000 sats");
+    }
+}
+
+/// The live wallet's only coin is deselected.
+#[test]
+fn deselecting_the_live_wallets_coin_makes_the_other_wallet_live() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, a, b) = three_sources("offlive");
+    tap(&mut st, &app, &a, 1);
+    pays_with_the_notebook(&mut st, &app, &b, 2, "80,000 sats");
+}
+
+/// The other wallet's only coin is deselected: the live one stays live.
+#[test]
+fn deselecting_the_other_wallets_coin_leaves_the_live_one() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, a, b) = three_sources("offother");
+    tap(&mut st, &app, &b, 2);
+    pays_with_the_notebook(&mut st, &app, &a, 1, "90,000 sats");
+}
+
+/// The notebook's coin is deselected and a change-chain coin chosen: tapping
+/// Notebook does not bring the first one back. (Watch-only is where it did:
+/// with the key, a chosen change coin skips the suggestion.)
+#[test]
+fn tapping_notebook_keeps_its_deselected_coins_out() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (i, material) in [MNEMONIC.to_string(), watch_only()].into_iter().enumerate() {
+        let (mut st, app, _) = drafting(&format!("change{i}"), &material, false, &[9], &[]);
+        notebook_coin(&mut st);
+        let owner = app_core::identity::realize_change(&parse_key_material(MNEMONIC, NET).unwrap(), NET, st.account, 0).unwrap();
+        st.change_coins.push(ChangeCoin {
+            index: 0,
+            address: owner.address.clone(),
+            script_pubkey_hex: hex::encode(p2tr_script_pubkey(&owner.output_x())),
+            txid: "44".repeat(32),
+            vout: 0,
+            value: 45_000,
+            confirmed: true,
+        });
+        st.refresh_compose(&app);
+        for coin in ["33", "44"] {
+            st.on_toggle_coin(&app, "notebook".into(), format!("{}:0", coin.repeat(32)).into());
+        }
+        let chosen = [("change".to_string(), "44".repeat(32), 0)];
+        assert_eq!(st.mixed_selected, chosen);
+        st.on_set_pay_from(&app, "notebook".into());
+        assert_eq!(st.mixed_selected, chosen);
+    }
 }

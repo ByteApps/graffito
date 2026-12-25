@@ -361,7 +361,9 @@ pub(crate) fn on_set_pay_from(&mut self, w: &AppWindow, kind: SharedString) {
         self.mixed_selected.retain(|(s, _, _)| s == tapped || (tapped == "notebook" && s == "change"));
         self.payfrom_active_source = tapped.to_string();
         self.selected_coins = self.mixed_coins_for(tapped);
-        self.coins_overridden &= !self.selected_coins.is_empty();
+        // Chosen change-chain coins still pay: the notebook coins that were
+        // deselected next to them stay so.
+        self.coins_overridden &= !self.selected_coins.is_empty() || !self.mixed_coins_for("change").is_empty();
         self.apply_pay_from(w, tapped);
         let is_default = kind.as_str() == self.compose_defaults.pay_from;
         self.set_compose_override(w, "payfrom", kind.as_str(), is_default);
