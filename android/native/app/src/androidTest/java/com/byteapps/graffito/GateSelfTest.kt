@@ -15,7 +15,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import com.byteapps.graffito.ui.GraffitoTheme
@@ -116,6 +119,13 @@ class GateSelfTest {
     @Test fun clippedTextGatePassesTheFixedResetDialog() {
         showAtLargestFont { ResetConfirmDialog(onConfirm = {}, onCancel = {}) }
         assertEquals(emptyList<String>(), TextOverflowCheck.findOverflows(rule))
+    }
+
+    /** Whatever the screen's size, the last paragraph can be reached: `performScrollTo` fails without a scrolling body. */
+    @Test fun resetDialogScrollsToItsLastParagraphAtTheLargestFont() {
+        showAtLargestFont { ResetConfirmDialog(onConfirm = {}, onCancel = {}) }
+        rule.onNodeWithText("Your notes and funds stay on the chain. Import the same key to get them back. Notes protected with a quantum key need that key too.")
+            .performScrollTo().assertIsDisplayed()
     }
 
     /** A relaunch after a config miss writes the font scale again: here the "activity" accepts it only after such a write. */

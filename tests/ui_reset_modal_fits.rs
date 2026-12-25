@@ -33,8 +33,9 @@ fn reset_modal_names_the_quantum_key_and_fits() {
                 assert!(!found.is_empty(), "{label:?} is not shown at {w}x{h} scale {scale}");
                 found.remove(0)
             };
-            one("A quantum key saved here is deleted too. Save a copy of it first");
-            one("and your quantum key for notes protected with it");
+            one("This deletes your key and any quantum key from this device");
+            one("Notes protected with a quantum key need that key too");
+            one("save a copy of your quantum key first");
             let top = one("Switch identity?").absolute_position().y;
             let button = one("Remove key & switch");
             let bottom = button.absolute_position().y + button.size().height;

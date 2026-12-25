@@ -605,15 +605,15 @@ export component ResetConfirmModal inherits Rectangle {
                     color: Pal.text;
                 }
                 Body {
-                    text: "This removes the current key from this device and returns to onboarding, where you can create a new seed or import a different key (and pick its account).";
+                    text: "This deletes your key and any quantum key from this device and returns to onboarding.";
                     font-size: 12px * Metrics.type-scale;
                 }
                 Caption {
-                    text: "Your notes and funds stay on-chain. Re-import the same key + account to get them back, and your quantum key for notes protected with it. Make sure the backup is written down — without it, this identity is gone.";
+                    text: "Write down your backup and save a copy of your quantum key first — without them, both are gone.";
                     color: Pal.warn;
                 }
                 Caption {
-                    text: "A quantum key saved here is deleted too. Save a copy of it first: without one, you can't read notes protected with it, even with your recovery phrase.";
+                    text: "Your notes and funds stay on-chain. Re-import the same key + account to get them back. Notes protected with a quantum key need that key too.";
                     color: Pal.warn;
                 }
                 if Ui.icloud-backup: Caption {
