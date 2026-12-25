@@ -159,6 +159,42 @@ object TestEnv {
         shell("settings put system font_scale $scale")
     }
 
+    /**
+     * Set `accelerometer_rotation` ([auto]) and `user_rotation` ([user]), null for unset, and wait until the window manager says so. The system
+     * can store the setting and never apply it (CI, merge queue of #207: `user_rotation` read 0 while the window manager
+     * kept 1, and every later test ran sideways), so a missed change is written again by way of another value.
+     */
+    fun applyRotation(auto: String?, user: String?) {
+        val wantUser = user?.toIntOrNull() ?: 0
+        val locked = auto == "0"
+        repeat(3) { attempt ->
+            if (attempt > 0) {
+                record("rotation not applied, written again: ${userRotationState()}")
+                shell("settings put system accelerometer_rotation ${if (locked) 1 else 0}")
+                shell("settings put system user_rotation ${(wantUser + 1) % 4}")
+                Thread.sleep(1_500)
+            }
+            restoreSetting("system", "user_rotation", user)
+            restoreSetting("system", "accelerometer_rotation", auto)
+            val end = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < end) {
+                if (rotationIs(locked, wantUser)) return
+                Thread.sleep(100)
+            }
+        }
+        throw AssertionError("the system did not apply rotation auto=$auto user=$user: ${userRotationState()}")
+    }
+
+    /** Without a lock the user rotation is not used, so only the mode counts then. */
+    private fun rotationIs(locked: Boolean, user: Int): Boolean {
+        val now = userRotationState()
+        return if (locked) "USER_ROTATION_LOCKED" in now && Regex("mUserRotation=ROTATION_${user * 90}\\b") in now
+        else "USER_ROTATION_FREE" in now
+    }
+
+    private fun userRotationState(): String =
+        shell("dumpsys window displays").lineSequence().firstOrNull { "mUserRotationMode=USER_ROTATION" in it }?.trim().orEmpty()
+
     /** `cmd uimode night` prints "Night mode: auto|yes|no". */
     fun nightMode(): String = shell("cmd uimode night").substringAfter(':').trim().ifEmpty { "auto" }
 
