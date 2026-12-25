@@ -1,0 +1,134 @@
+//! Erasing the wallet takes its saved quantum key along, and a delete that
+//! fails, there or on Remove, is said. Driven through the driver's dispatch.
+
+use super::unlock_tests::{armor, asks, launched, lost, App, OTHER};
+use crate::app::boot_keys::{read_quantum_key, QuantumAnswer, SCRIPTED_QUANTUM, SEED_KEPT};
+use crate::*;
+
+const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+/// The next deletes of the quantum key leave it in the store.
+fn quantum_delete_fails() {
+    SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().keeps = true);
+}
+
+impl App {
+    fn erase(&mut self) {
+        self.tap(UiAction::OpenResetConfirm);
+        self.tap(ModalsAction::ResetIdentity);
+        assert_eq!((self.st.view.ui.screen, self.st.ident.is_none()), (Route::Onboarding, true));
+    }
+
+    fn import(&mut self, phrase: &str) {
+        self.tap(OnboardingAction::DoorImport);
+        self.tap(ImportKeyAction::ImportConfirm(crate::Secret::from(phrase)));
+        assert!(self.st.ident.is_some(), "{}", self.status());
+    }
+
+    /// What Quantum keys shows: the state, the key's line and the message.
+    fn quantum_screen(&self) -> (QuantumKeyState, &str, &str) {
+        let v = &self.st.view;
+        (v.quantum_keys.pq_key_state, &v.ui.pq_import_fp, &v.quantum_keys.pq_import_error)
+    }
+}
+
+#[test]
+fn a_new_wallet_has_no_quantum_key_of_the_erased_one() {
+    for (phrase, generated) in [(OTHER, false), (ABANDON, true)] {
+        let mut app = launched(true, if generated { Ok(None) } else { armor(7) });
+        app.tap(SettingsAction::OpenPqKeys);
+        if generated {
+            app.tap(QuantumKeysAction::PqGenerate);
+        }
+        assert_eq!(app.quantum_screen().0, QuantumKeyState::Ready);
+        app.erase();
+        assert_eq!(app.status(), "", "nothing to say: both are gone");
+        assert!(app.st.keys.pq_imported.is_none());
+        assert_eq!(app.quantum_screen(), (QuantumKeyState::default(), "", ""));
+        app.import(phrase);
+        app.tap(SettingsAction::OpenPqKeys);
+        assert_eq!(app.quantum_screen(), (QuantumKeyState::None, "", ""), "generated={generated}");
+    }
+}
+
+/// The read began before the erase; it answers on Welcome, or once the next
+/// wallet, which may be the same one, is open and has its own question out.
+#[test]
+fn a_quantum_read_that_ends_after_the_erase_changes_nothing() {
+    for (phrase, opened) in [(ABANDON, false), (ABANDON, true), (OTHER, true)] {
+        let mut app = launched(false, armor(7));
+        app.open_note_to_self();
+        assert_eq!(asks(), [true]);
+        app.erase();
+        if !opened {
+            app.quantum(0, QuantumAnswer::Read(armor(7)));
+            assert!(app.st.keys.pq_imported.is_none());
+            assert_eq!((app.st.view.ui.screen, app.status()), (Route::Onboarding, ""));
+        }
+        app.import(phrase);
+        app.open_note_to_self();
+        assert_eq!(asks(), [true, true], "the new wallet asks itself");
+        if opened {
+            app.quantum(0, QuantumAnswer::Read(armor(7)));
+            assert!(app.st.keys.pq_imported.is_none());
+            assert_eq!(app.st.view.compose.pq_key_state, QuantumKeyState::Checking);
+        }
+        app.quantum(1, QuantumAnswer::Read(read_quantum_key()));
+        assert!(app.st.keys.pq_imported.is_none());
+        assert_eq!(app.st.view.compose.pq_key_state, QuantumKeyState::None);
+    }
+}
+
+#[test]
+fn an_erase_that_leaves_a_key_says_which() {
+    let probes = [Ok(true), Err("no answer".to_string())];
+    for (seed, quantum) in [(true, false), (false, true), (true, true)] {
+        for probe in &probes {
+            let mut app = launched(true, armor(7));
+            app.st.auto_unlock = true;
+            if seed {
+                SEED_KEPT.with(|s| *s.borrow_mut() = Some(probe.clone()));
+            }
+            if quantum {
+                quantum_delete_fails();
+            }
+            app.erase();
+            let said = app.status().to_string();
+            assert_eq!(said, copy::erase_incomplete(!seed, !quantum));
+            assert_eq!((said.contains("wallet key"), said.contains("quantum key")), (seed, quantum), "{said}");
+            // A seed that may be there keeps its door and the question before a create.
+            assert_eq!((app.st.view.onboarding.saved_key_present, app.st.view.onboarding.create_replaces_saved), (seed, seed));
+            assert!(app.st.keys.pq_imported.is_none() && !app.st.has_material() && !app.st.auto_unlock);
+        }
+    }
+    // The saved seed is known to be lost: its card stays, without the door.
+    let mut app = launched(true, Ok(None));
+    app.st.view.onboarding.set_key_lost();
+    SEED_KEPT.with(|s| *s.borrow_mut() = Some(Ok(true)));
+    app.erase();
+    assert!(app.st.view.onboarding.key_lost && !app.st.view.onboarding.saved_key_present);
+}
+
+#[test]
+fn a_failed_remove_keeps_the_quantum_key_shown() {
+    let mut app = launched(true, armor(7));
+    app.tap(SettingsAction::OpenPqKeys);
+    let line = app.quantum_screen().1.to_string();
+    assert!(!line.is_empty());
+    quantum_delete_fails();
+    for _ in 0..2 {
+        app.tap(QuantumKeysAction::PqImportRemove);
+        assert_eq!(app.quantum_screen(), (QuantumKeyState::Saved, line.as_str(), copy::QUANTUM_KEY_NOT_REMOVED));
+        assert!(app.st.keys.pq_imported.is_none(), "read again before a note is sealed to it");
+    }
+    // The delete spoiled what it left: that is what is said the next time.
+    SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().item = lost());
+    app.tap(SettingsAction::OpenPqKeys);
+    let shown = (QuantumKeyState::Lost, copy::QUANTUM_KEY_LOST_CARD);
+    assert_eq!((app.quantum_screen().0, app.quantum_screen().1), shown);
+    app.tap(QuantumKeysAction::PqImportRemove);
+    assert_eq!(app.quantum_screen(), (shown.0, shown.1, copy::QUANTUM_KEY_NOT_REMOVED));
+    SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().keeps = false);
+    app.tap(QuantumKeysAction::PqImportRemove);
+    assert_eq!(app.quantum_screen(), (QuantumKeyState::None, "", ""));
+}

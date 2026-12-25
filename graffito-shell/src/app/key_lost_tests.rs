@@ -233,11 +233,7 @@ fn the_copy_names_every_backup_kind() {
 }
 
 /// Reset deletes the saved blob, so the key-lost state (which is about that
-/// blob) ends with it: the clear runs once the delete was attempted and
-/// returned Ok. Only that path is tested: the stub's memory keychain has no
-/// fault seam for `delete_secret`, and Android's `delete_secret` returns an Err
-/// only when there is no data directory (it discards the rest, a later
-/// keystore step).
+/// blob) ends with it. `erase_tests.rs` has the delete that fails.
 #[test]
 fn a_reset_that_deletes_the_key_clears_the_state() {
     let mut st = stub();

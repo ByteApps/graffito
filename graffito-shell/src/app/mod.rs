@@ -1950,6 +1950,8 @@ mod away_tests;
 #[cfg(test)]
 mod unlock_tests;
 #[cfg(test)]
+mod erase_tests;
+#[cfg(test)]
 mod funding_activation_tests;
 #[cfg(test)]
 mod fees_async_tests;

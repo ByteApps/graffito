@@ -12,7 +12,7 @@ use crate::*;
 use app_core::notes_core::pq::{MlKemAlg, MlKemKeypair};
 
 const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-const OTHER: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+pub(super) const OTHER: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 
 pub(super) type Answer = Result<Option<Zeroizing<String>>, String>;
 
@@ -673,7 +673,7 @@ pub(super) fn launched(prompts: bool, item: Answer) -> App {
     let mut st = on(funded(), Route::Home);
     with_fees(&mut st);
     let app = App::locked(st);
-    SCRIPTED_QUANTUM.with(|s| *s.borrow_mut() = Some(ScriptedQuantum { prompts, asked: Vec::new(), item, reads: 0, store_err: None, removed: 0 }));
+    SCRIPTED_QUANTUM.with(|s| *s.borrow_mut() = Some(ScriptedQuantum { prompts, asked: Vec::new(), item, reads: 0, store_err: None, removed: 0, keeps: false }));
     app
 }
 

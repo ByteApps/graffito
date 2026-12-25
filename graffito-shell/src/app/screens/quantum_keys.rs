@@ -335,9 +335,18 @@ pub fn on_pq_import_submit(&mut self) {
     }
 
 pub fn on_pq_import_remove(&mut self) {
-        boot_keys::remove_quantum_key();
+        let gone = boot_keys::remove_quantum_key();
+        // Also when it is still saved: that copy may no longer open, and no new
+        // note may be sealed to a key that is only in memory. Sign reads it.
         self.keys.pq_imported = None;
-        // Not "no key": the delete may have failed, so the next note asks.
+        if !gone {
+            let lost = self.keys.pq_look.saved == PqSaved::Lost;
+            self.quantum_key_changed(if lost { PqSaved::Lost } else { PqSaved::Yes });
+            self.view.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_NOT_REMOVED.into();
+            println!("cb: pq-key-remove failed");
+            return self.update_pq_keys_screen(); // still shown, with its Remove
+        }
+        // Not "no key": the next note asks.
         self.quantum_key_changed(PqSaved::NotAsked);
         self.view.ui.pq_import_source = "".into();
         self.view.quantum_keys.pq_import_error = "".into();

@@ -666,7 +666,7 @@ impl State {
         *pending_unlock = None; // its answer is dropped by `wallet_gen`
         *reveal_asked = false; // that answer too
         *pq_passphrase_generated = None;
-        *pq_imported = None; // read again from its own keychain item when needed
+        *pq_imported = None; // the reset deletes its item too
         material.clear(); // in place: every handle to the cell is emptied
         *pending_import = None;
         *pending_mnemonic = None;
