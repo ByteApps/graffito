@@ -184,6 +184,7 @@ fn sign_outside_and_broadcast(st: &mut State, app: &AppWindow) -> String {
         raw: p.raw_hex,
         vsize: p.vsize,
     };
+    st.node_urls.clear(); // no rescan: it would hold the scan lane other tests share
     st.apply_psbt_broadcast_result(app, PsbtBroadcastResult { snap, result: Ok(p.txid.clone()) });
     p.txid
 }
@@ -370,4 +371,152 @@ fn a_wallet_put_to_use_pays_with_its_coins_and_takes_its_change() {
     let tx = sign(&mut st, &app);
     assert_eq!(tx.input.len(), 2);
     assert!(!spent(&tx).contains(&"33".to_string()), "no notebook coin");
+}
+
+/// A loopback server with `coins` coins at the payer's first addresses.
+fn payer_server(st: &mut State, coins: u32) -> EsploraFakeServer {
+    let src = payer_wallet(0).source(NET).unwrap();
+    let mut b = ScenarioBuilder::new(NET, 100);
+    for i in 0..coins {
+        let from = b.taproot_addr("from");
+        let to = src.derive(0, i).unwrap().address;
+        b.add_tx(vec![InSpec::External { address: from, value: 60_000 }], vec![OutSpec::Pay { address: to, value: 30_000 }], Some(1));
+    }
+    let server = EsploraFakeServer::start(std::sync::Arc::new(std::sync::Mutex::new(b.build())));
+    st.node_urls.insert("regtest".into(), server.base_url());
+    server
+}
+
+fn notebook_coin(st: &mut State) {
+    let txid = "33".repeat(32);
+    let coin = app_core::store::LedgerUtxo { txid, vout: 0, value: 50_000, height: Some(1), pending_spend: false };
+    st.store.as_mut().unwrap().utxos.push(coin);
+}
+
+/// The notebook pays, with its own coin, and Sign is up.
+fn notebook_pays(st: &State, app: &AppWindow) {
+    let ui = app.global::<Ui>();
+    assert_eq!((ui.get_pay_from().as_str(), st.payfrom_active_source.as_str()), ("notebook", "notebook"));
+    assert!(!ui.get_fund_external() && !ui.get_mixed_linkage_hint() && ui.get_spend_enough());
+    assert_eq!(st.mixed_selected, [("notebook".to_string(), "33".repeat(32), 0)]);
+}
+
+#[test]
+fn a_note_paid_elsewhere_offers_no_speed_up() {
+    i_slint_backend_testing::init_no_event_loop();
+    for (i, material) in [MNEMONIC.to_string(), watch_only()].into_iter().enumerate() {
+        let (mut st, app, id) = drafting(&format!("bump{i}"), &material, false, &[9], &[(1, 50_000)]);
+        st.ensure_notebook(0);
+        tap(&mut st, &app, &id, 1);
+        sign(&mut st, &app);
+        let txid = sign_outside_and_broadcast(&mut st, &app);
+        st.update_activity(&app);
+        let row = app.global::<Ui>().get_activity().iter().find(|a| a.txid == txid.as_str()).unwrap();
+        assert!(row.pending && !row.bumpable, "it can be rebroadcast, not sped up");
+        st.on_act_bump_open(&app, row.ref_id, true);
+        assert!(app.global::<Ui>().get_status().contains("another wallet paid"), "{}", app.global::<Ui>().get_status());
+        assert!(!app.global::<Ui>().get_show_bump_dialog());
+
+        // One the notebook paid for keeps it.
+        let own = app_core::store::OutPointRef { txid: "33".repeat(32), vout: 0 };
+        st.store.as_mut().unwrap().notes[0].spent = vec![own];
+        st.update_activity(&app);
+        assert!(app.global::<Ui>().get_activity().row_data(0).unwrap().bumpable);
+    }
+}
+
+/// Coins of the notebook, its change chain and the spending wallet, none of
+/// them the source touched last.
+#[test]
+fn a_wallet_put_to_use_leaves_no_other_coin_chosen() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("alone", MNEMONIC, false, &[9], &[]);
+    let _server = payer_server(&mut st, 2);
+    notebook_coin(&mut st);
+    for (n, source) in [(3u8, "notebook"), (4, "change"), (5, "spending")] {
+        st.mixed_sync_source(source, &[(hex::encode([n; 32]), 0)]);
+    }
+    st.payfrom_active_source = "change".into();
+    st.on_use_funding_wallet(&app, id.as_str().into());
+    let source = format!("wallet:{id}");
+    assert_eq!(st.mixed_selected.len(), 2);
+    assert!(st.mixed_selected.iter().all(|(s, _, _)| *s == source), "{:?}", st.mixed_selected);
+    assert_eq!(sign(&mut st, &app).input.len(), 2);
+}
+
+#[test]
+fn a_wallet_without_coins_does_not_take_over() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("empty", MNEMONIC, false, &[9], &[]);
+    let _server = payer_server(&mut st, 0);
+    notebook_coin(&mut st);
+    st.refresh_compose(&app);
+    st.on_open_funding(&app);
+    st.on_use_funding_wallet(&app, id.as_str().into());
+    assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
+    assert!(app.global::<Ui>().get_status().contains("no spendable coins"));
+    notebook_pays(&st, &app);
+}
+
+#[test]
+fn tapping_notebook_in_pay_from_makes_it_pay() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("tapnb", MNEMONIC, false, &[9], &[]);
+    let _server = payer_server(&mut st, 2);
+    notebook_coin(&mut st);
+    st.refresh_compose(&app);
+    st.on_use_funding_wallet(&app, id.as_str().into());
+    assert!(sign_enabled(&app));
+    st.on_set_pay_from(&app, "notebook".into());
+    notebook_pays(&st, &app);
+}
+
+#[test]
+fn external_off_and_on_keeps_the_chosen_coins() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("offon", MNEMONIC, false, &[9], &[(1, 50_000), (2, 30_000)]);
+    tap(&mut st, &app, &id, 2);
+    st.payfrom_wallet_coins.clear(); // as after "Use", which does not list them there
+    for on in [false, true] {
+        app.global::<Ui>().set_fund_external(on);
+        st.on_toggle_fund_external(&app, on);
+    }
+    assert_eq!(spent(&sign(&mut st, &app)), ["02"]);
+    // Nothing remembered: what is chosen is left alone.
+    let chosen = st.mixed_selected.clone();
+    st.funding_coins.clear();
+    st.payfrom_wallet_coins.clear();
+    st.on_toggle_fund_external(&app, true);
+    assert_eq!(st.mixed_selected, chosen);
+}
+
+#[test]
+fn removing_the_paying_wallet_hands_back_to_the_notebook() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("remove", MNEMONIC, false, &[9], &[]);
+    let _server = payer_server(&mut st, 1);
+    notebook_coin(&mut st);
+    st.on_use_funding_wallet(&app, id.as_str().into());
+    assert!(sign_enabled(&app));
+    st.on_remove_funding_wallet(&app, id.into());
+    notebook_pays(&st, &app);
+}
+
+/// The import compares the unsigned transaction: another one, signed by the
+/// same wallet, goes no further, and no note is recorded.
+#[test]
+fn another_signed_transaction_is_not_taken_for_the_note() {
+    i_slint_backend_testing::init_no_event_loop();
+    let (mut st, app, id) = drafting("other", MNEMONIC, false, &[9], &[(1, 50_000)]);
+    tap(&mut st, &app, &id, 1);
+    sign(&mut st, &app);
+    let mut other = st.built_psbt.as_ref().unwrap().psbt.clone();
+    back(&app);
+    app.global::<Compose>().set_compose_text("changed".into());
+    sign(&mut st, &app);
+    app_core::psbt_build::sign_own_wpkh_inputs(&mut other, &payer(), NET, 0, &st.funding_coins).unwrap();
+    st.load_signed_psbt(&app, other.to_string().as_bytes());
+    assert_eq!(app.global::<Ui>().get_status(), "funding: signed PSBT does not match the built transaction");
+    assert_eq!(app.global::<Ui>().get_screen(), Screen::ExportPsbt);
+    assert!(st.signed_psbt.is_none() && st.pending_broadcast.is_none() && st.store.as_ref().unwrap().notes.is_empty());
 }

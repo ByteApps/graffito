@@ -100,11 +100,23 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
             st.funding_wallets[idx].next_change_index = scan.next_change_index;
             st.save_funding_wallets();
             let empty = scan.utxos.is_empty();
+            let for_note = stay_on_payfrom || w.global::<Ui>().get_funding_return() != Screen::Sweep;
+            if empty && for_note {
+                // Nothing to pay with: what paid until now goes on paying.
+                if st.active_funding_id.as_deref() == Some(id) {
+                    st.funding_coins.clear();
+                }
+                st.stop_paying_from_wallet(w, id);
+                w.global::<Ui>().set_status("wallet has no spendable coins yet".into());
+                w.global::<Ui>().set_screen(if stay_on_payfrom { Screen::PayFrom } else { Screen::Compose });
+                st.refresh_compose(w);
+                return;
+            }
             st.funding_coins = scan.utxos;
             st.funding_change_index = scan.next_change_index;
             st.funding = Some(src);
             st.active_funding_id = Some(id.to_string());
-            if stay_on_payfrom || w.global::<Ui>().get_funding_return() != Screen::Sweep {
+            if for_note {
                 st.choose_used_wallet_coins();
             }
             w.global::<Ui>().set_status(if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into());
@@ -144,23 +156,49 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
 
 /// The active external wallet is put to use for a note: every coin it has is
 /// chosen, or those of its coins that were chosen already. It takes over from
-/// the source that paid until now, and from any other external wallet. Written
-/// into `mixed_selected`, which the panel, the verdict, the change default
-/// (this wallet's own change address) and the build all read.
+/// every other source; with no coins it changes nothing. Written into
+/// `mixed_selected`, which the panel, the verdict, the change default (this
+/// wallet's own change address) and the build all read.
 pub(crate) fn choose_used_wallet_coins(&mut self) {
     let Some(id) = self.active_funding_id.clone() else { return };
     let source = format!("wallet:{id}");
     let chosen = self.mixed_coins_for(&source);
-    let coins: Vec<(String, u32)> = self
-        .funding_coins
-        .iter()
-        .map(|c| (c.txid.clone(), c.vout))
-        .filter(|c| chosen.is_empty() || chosen.contains(c))
-        .collect();
-    let paid = std::mem::replace(&mut self.payfrom_active_source, source.clone());
-    self.mixed_selected.retain(|(s, _, _)| *s != paid && !s.starts_with("wallet:"));
+    let mut coins: Vec<(String, u32)> = self.funding_coins.iter().map(|c| (c.txid.clone(), c.vout)).collect();
+    if coins.is_empty() {
+        return;
+    }
+    if coins.iter().any(|c| chosen.contains(c)) {
+        coins.retain(|c| chosen.contains(c));
+    }
+    self.payfrom_active_source = source.clone();
+    self.mixed_selected.clear();
     self.mixed_sync_source(&source, &coins);
     self.selected_coins = coins;
+}
+
+/// Wallet `id` no longer pays for the note being written: none of its coins
+/// stay chosen, and if it was the paying source, one that still has coins
+/// chosen takes its place, else the default one.
+fn stop_paying_from_wallet(&mut self, w: &AppWindow, id: &str) {
+    let source = format!("wallet:{id}");
+    self.mixed_sync_source(&source, &[]);
+    self.payfrom_wallet_coins.remove(id);
+    if self.payfrom_active_source != source {
+        return;
+    }
+    let next = self.mixed_selected.first().map(|(s, _, _)| s.clone());
+    self.coins_overridden = next.is_some();
+    self.selected_coins = next.as_deref().map(|s| self.mixed_coins_for(s)).unwrap_or_default();
+    match next {
+        None => self.resolve_payfrom_default(w),
+        Some(next) => {
+            // Another external wallet is made the live one by `refresh_compose`.
+            if !next.starts_with("wallet:") {
+                self.apply_pay_from(w, &next);
+            }
+            self.payfrom_active_source = next;
+        }
+    }
 }
 
 /// If `text` is a UR account/descriptor export (BCR crypto-account etc.),
@@ -249,9 +287,7 @@ pub(crate) fn on_remove_funding_wallet(&mut self, w: &AppWindow, id: SharedStrin
             self.funding = None;
             self.funding_coins.clear();
         }
-        // Nothing of it stays chosen for the note being written.
-        self.mixed_sync_source(&format!("wallet:{id}"), &[]);
-        self.payfrom_wallet_coins.remove(id.as_str());
+        self.stop_paying_from_wallet(w, id.as_str());
         self.save_funding_wallets();
         self.refresh_compose(w);
         self.refresh_funding_list(w);

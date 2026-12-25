@@ -234,7 +234,7 @@ pub(crate) fn update_activity(&self, w: &AppWindow) {
                 notebook: tag.clone().into(),
                 funded: funded_pill(n.funded_by.as_deref()).into(),
                 busy: st.act_pending_ref.as_deref() == Some(n.note_id.as_str()),
-                bumpable: true, // notes bump via bump_fee — never a mixed record
+                bumpable: !paid_elsewhere(n),
             },
         ));
     }
@@ -292,8 +292,20 @@ pub(crate) fn update_activity(&self, w: &AppWindow) {
 }
 }
 
+/// None of this notebook's coins pay for the note (`spent` lists only those):
+/// a spending or external wallet does. Speed up rebuilds from `spent`, so it
+/// has nothing to rebuild such a note from.
+fn paid_elsewhere(n: &app_core::store::NoteRecord) -> bool {
+    n.spent.is_empty()
+}
+
 impl State {
 pub(crate) fn on_act_bump_open(&mut self, w: &AppWindow, ref_id: SharedString, is_note: bool) {
+        // Not offered in the list either; refused here for both identities.
+        if is_note && self.store.iter().flat_map(|s| &s.notes).any(|n| n.note_id == ref_id.as_str() && paid_elsewhere(n)) {
+            w.global::<Ui>().set_status("another wallet paid for this note — it can't be sped up here (rebroadcast still works)".into());
+            return;
+        }
         // The bump dialog prices off `st.fees.fastest` — lazily (re)fetch
         // before either branch below reads it (network-efficiency,
         // 2026-07-23). `watch_bump_open` also calls this — the 60s cache
