@@ -605,15 +605,15 @@ export component ResetConfirmModal inherits Rectangle {
                     color: Pal.text;
                 }
                 Body {
-                    text: "This deletes your key and any quantum key from this device and returns to onboarding.";
+                    text: "This returns to onboarding.";
                     font-size: 12px * Metrics.type-scale;
                 }
                 Caption {
-                    text: "Write down your backup and save a copy of your quantum key first — without them, both are gone.";
+                    text: "Write down your recovery phrase and save a copy of any quantum key first. Both are deleted from this device for good.";
                     color: Pal.warn;
                 }
                 Caption {
-                    text: "Your notes and funds stay on-chain. Re-import the same key + account to get them back. Notes protected with a quantum key need that key too.";
+                    text: "Your notes and funds stay on the chain. Import the same keys to get them back.";
                     color: Pal.warn;
                 }
                 if Ui.icloud-backup: Caption {

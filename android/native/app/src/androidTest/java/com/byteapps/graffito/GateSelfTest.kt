@@ -124,7 +124,7 @@ class GateSelfTest {
     /** Whatever the screen's size, the last paragraph can be reached: `performScrollTo` fails without a scrolling body. */
     @Test fun resetDialogScrollsToItsLastParagraphAtTheLargestFont() {
         showAtLargestFont { ResetConfirmDialog(onConfirm = {}, onCancel = {}) }
-        rule.onNodeWithText("Your notes and funds stay on the chain. Import the same key to get them back. Notes protected with a quantum key need that key too.")
+        rule.onNodeWithText("Your notes and funds stay on the chain. Import the same keys to get them back.")
             .performScrollTo().assertIsDisplayed()
     }
 
