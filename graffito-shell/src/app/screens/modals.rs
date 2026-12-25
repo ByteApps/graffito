@@ -256,12 +256,12 @@ pub fn on_fund_rename_save(&mut self, text: String) {
 
 pub fn on_reset_identity(&mut self) {
         println!("cb: reset-identity");
-        // The key-lost state is about the saved blob, which this delete
-        // removes, so the state ends once the delete has been attempted and
-        // reported Ok. An Err would leave the state set, but on Android
-        // `delete_secret` returns one only when there is no data directory;
-        // it still discards its other errors (a later keystore step).
-        if keychain::delete_secret(KEYCHAIN_ACCOUNT).is_ok() {
+        let seed_gone = boot_keys::delete_saved_seed();
+        // Imported or made here, it is the old wallet's: the next one starts
+        // with none.
+        let quantum_gone = boot_keys::remove_quantum_key();
+        // The key-lost state is about the saved blob, so it ends with it.
+        if seed_gone {
             self.end_key_lost();
         }
         // Privacy: local stores cache decrypted note text — delete them.
@@ -276,15 +276,18 @@ pub fn on_reset_identity(&mut self) {
             }
         }
         self.forget_wallet();
+        self.keys.pq_look.left = !quantum_gone;
         self.refresh_key_protection(); // no key, so nothing to say about one
         self.icloud_backup = false;
-        // The key is gone, so there is nothing to restore and nothing to
-        // auto-unlock — leaving either set would show a "Restore saved key"
-        // door pointing at an item we just deleted.
         self.auto_unlock = false;
-        self.saved_key_present = false;
-        self.view.onboarding.saved_key_present = false;
+        // With the key gone, the "Restore saved key" door would point at an item
+        // we just deleted. With the key still there, the door and the question
+        // before a create stay (a lost key has its card instead of the door).
+        let door = !seed_gone && !self.view.onboarding.key_lost;
+        self.saved_key_present = door;
+        self.view.onboarding.saved_key_present = door;
         self.save_config();
+        self.view.ui.status = crate::copy::erase_incomplete(seed_gone, quantum_gone).into();
         self.view.ui.screen = Route::Onboarding;
     }
 

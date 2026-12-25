@@ -718,7 +718,7 @@ fn the_busy_status_goes_when_the_restore_answers() {
     let mut st = busy_restore();
     restore(&mut st);
     st.finish_restore(Err("cancelled".into()));
-    assert_eq!(st.view.ui.status.as_str(), "unlock cancelled — tap Restore to try again");
+    assert_eq!(st.view.ui.status.as_str(), crate::copy::NOT_UNLOCKED);
 }
 
 /// A create refused while the boot check is pending says "still checking";
@@ -753,7 +753,7 @@ fn the_boot_check_status_goes_when_the_check_answers() {
     // A branch with a status of its own still shows it.
     let mut st = refused();
     st.apply_unlock_result(Err("cancelled".into()));
-    assert_eq!(st.view.ui.status.as_str(), "unlock cancelled — tap Restore to try again");
+    assert_eq!(st.view.ui.status.as_str(), crate::copy::NOT_UNLOCKED);
 }
 
 /// A panic while applying `Ok(None)` (the check proved there is no saved

@@ -240,8 +240,8 @@ pub(crate) enum AskOff {
     Idle,
     /// The prompt is up; when it is passed the setting goes off.
     Asked,
-    /// The prompt is still up, but the setting was turned on again: its answer
-    /// changes nothing.
+    /// The prompt is still up, but the setting was turned on again or the wallet
+    /// was erased: its answer changes nothing.
     Void,
 }
 
@@ -1754,9 +1754,15 @@ pub fn begin_boot_saved_key_check(&mut self) {
 /// "Continue with saved key" door shows, and end the boot check.
 pub fn apply_saved_key_probe(&mut self, found: bool) {
     self.boot_check_pending = false;
-    self.unlock_asked = None; // the probe reads no key
+    // The probe reads no key. One that began before an erase may have seen the
+    // key that is gone now: what the erase found out stays.
+    let erased = self.unlock_asked.take().is_some_and(|asked| asked.gen != self.wallet_gen);
     // A create refused meanwhile said "still checking"; the check is done.
     self.clear_status_if(crate::copy::BOOT_CHECK_PENDING_STATUS);
+    if erased {
+        println!("cb: saved-key probe stale-drop");
+        return;
+    }
     self.view.onboarding.saved_key_present = found;
 }
 
@@ -1973,6 +1979,8 @@ mod seed_cell_tests;
 mod away_tests;
 #[cfg(test)]
 mod unlock_tests;
+#[cfg(test)]
+mod erase_tests;
 #[cfg(test)]
 mod funding_activation_tests;
 #[cfg(test)]

@@ -120,7 +120,7 @@ fn drain_until(app: &AppWindow, st: &mut State, mut done: impl FnMut(&AppWindow,
 /// ghost job and makes zero requests (seen once as `left: []` on the
 /// quiet-rescan assertion in a full-suite run). Every test that submits a
 /// lane job waits for idle at its start and after it settles.
-fn wait_lane_idle() {
+pub(super) fn wait_lane_idle() {
     for _ in 0..20_000u32 {
         if crate::pending::SCAN_LANE.lock().expect("scan lane").0.is_idle() {
             return;
@@ -130,7 +130,7 @@ fn wait_lane_idle() {
     panic!("SCAN_LANE never went idle");
 }
 
-fn drain_settle(app: &AppWindow, st: &mut State) {
+pub(super) fn drain_settle(app: &AppWindow, st: &mut State) {
     let mut idle = 0u32;
     for _ in 0..20_000u32 {
         if run_one_pending_job(app, st) {

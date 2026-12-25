@@ -250,6 +250,20 @@ fn quantum_key_may_be_saved(&self) -> bool {
         || matches!(self.keys.pq_look.saved, PqSaved::Yes | PqSaved::Unknown | PqSaved::Lost)
 }
 
+/// Where a new wallet lands: say that it would use the quantum key of the
+/// erased one, until Quantum keys is opened. A scan starts on landing and would
+/// wipe the line, so it takes the place of no status and of a scan's progress.
+pub fn settle_left_quantum_key(&mut self) {
+    let ui = &mut self.view.ui;
+    if self.keys.pq_look.left
+        && self.ident.is_some()
+        && matches!(ui.screen, Route::Notebooks | Route::Home)
+        && (ui.status.is_empty() || crate::copy::is_sync_progress(&ui.status))
+    {
+        ui.status = crate::copy::QUANTUM_KEY_LEFT.into();
+    }
+}
+
 /// What the Quantum keys screen says when it opens without the key.
 pub(in crate::app) fn quantum_key_problem(&self) -> &'static str {
     match self.keys.pq_look.saved {
@@ -335,9 +349,18 @@ pub fn on_pq_import_submit(&mut self) {
     }
 
 pub fn on_pq_import_remove(&mut self) {
-        boot_keys::remove_quantum_key();
+        let gone = boot_keys::remove_quantum_key();
+        // Also when it is still saved: that copy may no longer open, and no new
+        // note may be sealed to a key that is only in memory. Sign reads it.
         self.keys.pq_imported = None;
-        // Not "no key": the delete may have failed, so the next note asks.
+        if !gone {
+            let lost = self.keys.pq_look.saved == PqSaved::Lost;
+            self.quantum_key_changed(if lost { PqSaved::Lost } else { PqSaved::Yes });
+            self.view.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_NOT_REMOVED.into();
+            println!("cb: pq-key-remove failed");
+            return self.update_pq_keys_screen(); // still shown, with its Remove
+        }
+        // Not "no key": the next note asks.
         self.quantum_key_changed(PqSaved::NotAsked);
         self.view.ui.pq_import_source = "".into();
         self.view.quantum_keys.pq_import_error = "".into();

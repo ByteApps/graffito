@@ -98,6 +98,9 @@ pub(in crate::app) struct PqLook {
     /// The last read was for a Sign of this draft, and it was refused because of
     /// that.
     pub(in crate::app) gone: bool,
+    /// The erase of the wallet before could not show that its key is gone. In
+    /// memory only: after a relaunch nothing says so.
+    pub(in crate::app) left: bool,
 }
 
 impl PqLook {
@@ -127,6 +130,7 @@ impl PqLook {
             PqSaved::NotAsked | PqSaved::No => false,
         };
         self.gone = false;
+        self.left = false;
         self.saved = saved;
         self.ask = None;
     }
@@ -409,6 +413,11 @@ impl State {
             // ignore at the "Restore saved key" door. Safe by construction: the
             // two-phase write never leaves the device without a copy (audit H1).
             st.store_seed(material_str)?;
+            // A new wallet does not start with the quantum key of the erased one:
+            // tried again here, before anything can read it.
+            if st.keys.pq_look.left {
+                st.keys.pq_look.left = !boot_keys::remove_quantum_key();
+            }
             // Saving a key IS the opt-in for automatic unlock, same as restoring
             // one — from here launches unlock on their own (after the first frame).
             st.saved_key_present = true;
@@ -595,6 +604,9 @@ impl State {
         // A new identity is active: whatever was acknowledged before is about a
         // wallet that is no longer the one on screen.
         st.create_replace_ack = CreateReplaceAck::None;
+        if source == SeedSource::ReadBack {
+            st.keys.pq_look.left = false; // the wallet that was to be erased, and its key
+        }
         if persist {
             st.end_key_lost();
         }
@@ -631,7 +643,7 @@ impl State {
             fees_fetch_gen: _, fees_failed: _, fees_node: _, fees_no_estimate: _,
             fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
             pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
-            block_screenshots_saved: _, can_ask_to_unlock: _, ask_to_unlock_saved: _, ask_off: _, saved_key_present: _, welcome_answers: _,
+            block_screenshots_saved: _, can_ask_to_unlock: _, ask_to_unlock_saved: _, saved_key_present: _, welcome_answers: _,
             create_replace_ack: _, boot_check_pending: _, unlock_asked: _, seed_store_failures: _, unlock_unproven: _, welcome_busy: _, new_word_count: _,
             funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
             bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
@@ -649,13 +661,17 @@ impl State {
             funding_coins, ur_frames, nb_addrs, xacct_addrs, core_rpc_watch, spending_coins,
             change_coins, mixed_selected, payfrom_expanded_source, payfrom_active_source,
             payfrom_wallet_coins, change_choice, picking_extra, pq_passphrase_verified,
-            coins_overridden, consolidate_coins, compose_oversize, discovery_pending, boot_unlock_owed,
+            coins_overridden, consolidate_coins, compose_oversize, discovery_pending, boot_unlock_owed, ask_off,
             spending_capable, spending_scanned, nb_expanded, sp_expanded, payfrom_aligning,
             compose_busy, payfrom_manual, wallet_tx_busy, account, nb_index, compose_fold_shown,
             funding_change_index, scan_partial_new, wallet_gen, keys, coins_known, payfrom_pick_gone,
         } = self;
         *wallet_gen += 1;
         *boot_unlock_owed = None;
+        // A prompt that is still up was about this wallet: its answer changes nothing.
+        if *ask_off == AskOff::Asked {
+            *ask_off = AskOff::Void;
+        }
         #[rustfmt::skip]
         let KeyState {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
@@ -666,7 +682,7 @@ impl State {
         *pending_unlock = None; // its answer is dropped by `wallet_gen`
         *reveal_asked = false; // that answer too
         *pq_passphrase_generated = None;
-        *pq_imported = None; // read again from its own keychain item when needed
+        *pq_imported = None; // the reset deletes its item too
         material.clear(); // in place: every handle to the cell is emptied
         *pending_import = None;
         *pending_mnemonic = None;

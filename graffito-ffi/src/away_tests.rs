@@ -149,7 +149,7 @@ fn a_boot_unlock_the_user_cancelled_is_not_repeated() {
     let f = opened();
     let app = relaunch(&f, true);
     app.entered_background();
-    until("cancelled", &|| app.ui().status.starts_with("unlock cancelled") && at_the_door(&app));
+    until("cancelled", &|| app.ui().status.starts_with("Not unlocked.") && at_the_door(&app));
     for _ in 0..2 {
         app.entered_foreground();
         not_asked_again(&app);

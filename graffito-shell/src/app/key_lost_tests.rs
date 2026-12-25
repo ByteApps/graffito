@@ -233,11 +233,7 @@ fn the_copy_names_every_backup_kind() {
 }
 
 /// Reset deletes the saved blob, so the key-lost state (which is about that
-/// blob) ends with it: the clear runs once the delete was attempted and
-/// returned Ok. Only that path is tested: the stub's memory keychain has no
-/// fault seam for `delete_secret`, and Android's `delete_secret` returns an Err
-/// only when there is no data directory (it discards the rest, a later
-/// keystore step).
+/// blob) ends with it. `erase_tests.rs` has the delete that fails.
 #[test]
 fn a_reset_that_deletes_the_key_clears_the_state() {
     let mut st = stub();
@@ -374,7 +370,7 @@ fn unread_blob_taken_for_none(src: &str) -> Vec<&'static str> {
     if arms != want {
         bad.push("load_secret_protected");
     }
-    if !body("item_present").contains("blob_path(account).try_exists().map_err(|e| e.kind().to_string())\n") {
+    if !body("item_present").contains("\nstore_path(account)?.try_exists().map_err(|e| e.kind().to_string())\n") {
         bad.push("item_present");
     }
     if !body("identity_exists").contains("blob_path(account).try_exists().unwrap_or(true)\n") {
@@ -396,6 +392,9 @@ fn an_unreadable_android_blob_is_an_error_and_not_no_key() {
     assert_eq!(swap("Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None)", "Err(_) => return Ok(None)"), ["load_secret_protected"]);
     assert_eq!(swap(kind, "format!(\"read {path:?}: {e}\")"), ["load_secret_protected"]);
     assert_eq!(swap(kind, "KEY_LOST.to_string()"), ["load_secret_protected"]);
-    assert_eq!(swap("blob_path(account).try_exists().map_err(|e| e.kind().to_string())", "Ok(blob_path(account).exists())"), ["item_present"]);
+    let probe = "store_path(account)?.try_exists().map_err(|e| e.kind().to_string())";
+    assert_eq!(swap(probe, "Ok(store_path(account)?.exists())"), ["item_present"]);
+    // Without a data directory it would look in "." and find nothing.
+    assert_eq!(swap(probe, "blob_path(account).try_exists().map_err(|e| e.kind().to_string())"), ["item_present"]);
     assert_eq!(swap("blob_path(account).try_exists().unwrap_or(true)", "blob_path(account).exists()"), ["identity_exists"]);
 }
