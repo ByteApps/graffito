@@ -370,7 +370,7 @@ fn unread_blob_taken_for_none(src: &str) -> Vec<&'static str> {
     if arms != want {
         bad.push("load_secret_protected");
     }
-    if !body("item_present").contains("blob_path(account).try_exists().map_err(|e| e.kind().to_string())\n") {
+    if !body("item_present").contains("\nstore_path(account)?.try_exists().map_err(|e| e.kind().to_string())\n") {
         bad.push("item_present");
     }
     if !body("identity_exists").contains("blob_path(account).try_exists().unwrap_or(true)\n") {
@@ -392,6 +392,9 @@ fn an_unreadable_android_blob_is_an_error_and_not_no_key() {
     assert_eq!(swap("Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None)", "Err(_) => return Ok(None)"), ["load_secret_protected"]);
     assert_eq!(swap(kind, "format!(\"read {path:?}: {e}\")"), ["load_secret_protected"]);
     assert_eq!(swap(kind, "KEY_LOST.to_string()"), ["load_secret_protected"]);
-    assert_eq!(swap("blob_path(account).try_exists().map_err(|e| e.kind().to_string())", "Ok(blob_path(account).exists())"), ["item_present"]);
+    let probe = "store_path(account)?.try_exists().map_err(|e| e.kind().to_string())";
+    assert_eq!(swap(probe, "Ok(store_path(account)?.exists())"), ["item_present"]);
+    // Without a data directory it would look in "." and find nothing.
+    assert_eq!(swap(probe, "blob_path(account).try_exists().map_err(|e| e.kind().to_string())"), ["item_present"]);
     assert_eq!(swap("blob_path(account).try_exists().unwrap_or(true)", "blob_path(account).exists()"), ["identity_exists"]);
 }

@@ -93,6 +93,7 @@ graffito-ffi/src/away_tests.rs
 # Unlock, then continue: decides which tap asks for the key, checks the answer and fills the cell.
 graffito-shell/src/app/unlock.rs
 graffito-shell/src/app/unlock_tests.rs
+graffito-shell/src/app/erase_tests.rs
 graffito-shell/src/app/layer_payer_tests.rs
 graffito-shell/src/app/external_note_tests.rs
 graffito-shell/src/app/mod.rs

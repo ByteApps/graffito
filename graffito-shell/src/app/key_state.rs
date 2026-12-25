@@ -98,6 +98,9 @@ pub(in crate::app) struct PqLook {
     /// The last read was for a Sign of this draft, and it was refused because of
     /// that.
     pub(in crate::app) gone: bool,
+    /// The erase of the wallet before could not show that its key is gone. In
+    /// memory only: after a relaunch nothing says so.
+    pub(in crate::app) left: bool,
 }
 
 impl PqLook {
@@ -127,6 +130,7 @@ impl PqLook {
             PqSaved::NotAsked | PqSaved::No => false,
         };
         self.gone = false;
+        self.left = false;
         self.saved = saved;
         self.ask = None;
     }
@@ -409,6 +413,11 @@ impl State {
             // ignore at the "Restore saved key" door. Safe by construction: the
             // two-phase write never leaves the device without a copy (audit H1).
             st.store_seed(material_str)?;
+            // A new wallet does not start with the quantum key of the erased one:
+            // tried again here, before anything can read it.
+            if st.keys.pq_look.left {
+                st.keys.pq_look.left = !boot_keys::remove_quantum_key();
+            }
             // Saving a key IS the opt-in for automatic unlock, same as restoring
             // one — from here launches unlock on their own (after the first frame).
             st.saved_key_present = true;
@@ -595,6 +604,9 @@ impl State {
         // A new identity is active: whatever was acknowledged before is about a
         // wallet that is no longer the one on screen.
         st.create_replace_ack = CreateReplaceAck::None;
+        if source == SeedSource::ReadBack {
+            st.keys.pq_look.left = false; // the wallet that was to be erased, and its key
+        }
         if persist {
             st.end_key_lost();
         }

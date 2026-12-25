@@ -1,7 +1,7 @@
 //! Erasing the wallet takes its saved quantum key along, and a delete that
 //! fails, there or on Remove, is said. Driven through the driver's dispatch.
 
-use super::unlock_tests::{armor, asks, launched, lost, App, OTHER};
+use super::unlock_tests::{armor, asks, launched, lost, reads, App, OTHER};
 use crate::app::boot_keys::{read_quantum_key, QuantumAnswer, SCRIPTED_QUANTUM, SEED_KEPT};
 use crate::*;
 
@@ -14,9 +14,28 @@ fn quantum_delete_fails() {
 
 impl App {
     fn erase(&mut self) {
+        assert!(!self.notes_on_disk().is_empty());
         self.tap(UiAction::OpenResetConfirm);
         self.tap(ModalsAction::ResetIdentity);
+        assert_eq!(self.notes_on_disk(), Vec::<String>::new());
         assert_eq!((self.st.view.ui.screen, self.st.ident.is_none()), (Route::Onboarding, true));
+    }
+
+    /// The files with the wallet's decrypted notes and its notebook names.
+    fn notes_on_disk(&self) -> Vec<String> {
+        let names = std::fs::read_dir(&self.st.data_dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter(|n| n.starts_with("store-") || n.starts_with("notebooks-")).collect()
+    }
+
+    /// Create a wallet, with the words written down and asked back.
+    fn create(&mut self) {
+        self.tap(OnboardingAction::DoorCreateDevice(12));
+        self.tap(BackupWordsAction::BackupContinue);
+        let phrase = self.st.keys.pending_mnemonic.clone().expect("a staged phrase");
+        let words: Vec<&str> = phrase.split(' ').collect();
+        let answer: Vec<&str> = self.st.quiz_indices.iter().map(|i| words[*i]).collect();
+        self.tap(QuizAction::QuizSubmit(crate::Secret::from(answer.join(" ").as_str())));
+        assert!(self.st.ident.is_some(), "{}", self.status());
     }
 
     fn import(&mut self, phrase: &str) {
@@ -91,6 +110,9 @@ fn an_erase_that_leaves_a_key_says_which() {
             }
             if quantum {
                 quantum_delete_fails();
+                if let Err(e) = &probe {
+                    SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().item = Err(e.clone()));
+                }
             }
             app.erase();
             let said = app.status().to_string();
@@ -107,6 +129,73 @@ fn an_erase_that_leaves_a_key_says_which() {
     SEED_KEPT.with(|s| *s.borrow_mut() = Some(Ok(true)));
     app.erase();
     assert!(app.st.view.onboarding.key_lost && !app.st.view.onboarding.saved_key_present);
+}
+
+/// An erase that leaves the quantum key, then each way to a new wallet.
+fn a_new_wallet_after_a_left_key(door: usize, deletes_again: bool) -> App {
+    let mut app = launched(true, armor(7));
+    quantum_delete_fails();
+    app.erase();
+    SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().keeps = !deletes_again);
+    match door {
+        0 => app.create(),
+        1 => app.import(OTHER),
+        _ => app.import(&"11".repeat(32)), // a single key lands on Home
+    }
+    assert_eq!(app.st.view.ui.screen, if door == 2 { Route::Home } else { Route::Notebooks });
+    assert_eq!((reads(), asks().len()), (0, 0), "deleted before it can be read");
+    app
+}
+
+#[test]
+fn a_new_wallet_deletes_the_quantum_key_an_erase_left() {
+    for door in 0..3 {
+        let mut app = a_new_wallet_after_a_left_key(door, true);
+        assert_ne!(app.status(), copy::QUANTUM_KEY_LEFT);
+        assert!(matches!(read_quantum_key(), Ok(None)));
+        app.tap(SettingsAction::OpenPqKeys);
+        assert_eq!(app.quantum_screen(), (QuantumKeyState::None, "", ""));
+    }
+}
+
+#[test]
+fn a_new_wallet_says_that_the_old_quantum_key_is_still_there() {
+    for door in 0..3 {
+        let mut app = a_new_wallet_after_a_left_key(door, false);
+        assert_eq!(app.status(), copy::QUANTUM_KEY_LEFT);
+        // The scan that starts on landing does not wipe it; its failure shows.
+        for (text, shown) in [(copy::SYNCING, copy::QUANTUM_KEY_LEFT), ("", copy::QUANTUM_KEY_LEFT), (copy::SYNC_FAILED, copy::SYNC_FAILED), ("", copy::QUANTUM_KEY_LEFT)] {
+            app.st.set_sync_status(text);
+            app.effects();
+            assert_eq!(app.status(), shown);
+        }
+        // Quantum keys shows the key; from then on it is known.
+        app.tap(SettingsAction::OpenPqKeys);
+        assert_eq!((app.quantum_screen().0, app.status()), (QuantumKeyState::Ready, ""));
+        app.tap(UiAction::SelectTab(ShellTab::Notes));
+        assert_ne!(app.status(), copy::QUANTUM_KEY_LEFT);
+    }
+}
+
+/// Only an erase that left a key makes an import delete one, and the wallet that
+/// was to be erased keeps its own when it is opened again.
+#[test]
+fn a_quantum_key_that_no_erase_left_is_kept() {
+    let mut app = launched(true, Ok(None));
+    app.erase();
+    SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().item = armor(7));
+    app.import(OTHER);
+    assert!(matches!(read_quantum_key(), Ok(Some(_))));
+
+    let mut app = launched(true, armor(7));
+    SEED_KEPT.with(|s| *s.borrow_mut() = Some(Ok(true)));
+    quantum_delete_fails();
+    app.erase();
+    app.st.activate_restored(ABANDON.to_string().into(), true);
+    app.effects();
+    assert!(app.st.ident.is_some() && !app.st.keys.pq_look.left);
+    assert_ne!(app.status(), copy::QUANTUM_KEY_LEFT);
+    assert!(matches!(read_quantum_key(), Ok(Some(_))));
 }
 
 #[test]

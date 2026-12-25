@@ -33,6 +33,9 @@ pub fn erase_incomplete(seed_gone: bool, quantum_gone: bool) -> &'static str {
     }
 }
 
+/// The same about the quantum key, once a new wallet is open.
+pub const QUANTUM_KEY_LEFT: &str = "The quantum key of the wallet you erased could not be deleted. It may still be saved on this device, and this wallet would use it. You can remove it in Quantum keys.";
+
 /// Quantum keys, after a Remove that did not work.
 pub const QUANTUM_KEY_NOT_REMOVED: &str = "Your quantum key could not be removed. It may still be saved on this device. Try again.";
 

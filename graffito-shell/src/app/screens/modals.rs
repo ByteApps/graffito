@@ -276,6 +276,7 @@ pub fn on_reset_identity(&mut self) {
             }
         }
         self.forget_wallet();
+        self.keys.pq_look.left = !quantum_gone;
         self.refresh_key_protection(); // no key, so nothing to say about one
         self.icloud_backup = false;
         self.auto_unlock = false;

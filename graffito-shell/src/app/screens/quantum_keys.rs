@@ -250,6 +250,20 @@ fn quantum_key_may_be_saved(&self) -> bool {
         || matches!(self.keys.pq_look.saved, PqSaved::Yes | PqSaved::Unknown | PqSaved::Lost)
 }
 
+/// Where a new wallet lands: say that it would use the quantum key of the
+/// erased one, until Quantum keys is opened. A scan starts on landing and would
+/// wipe the line, so it takes the place of no status and of a scan's progress.
+pub(in crate::app) fn settle_left_quantum_key(&mut self) {
+    let ui = &mut self.view.ui;
+    if self.keys.pq_look.left
+        && self.ident.is_some()
+        && matches!(ui.screen, Route::Notebooks | Route::Home)
+        && (ui.status.is_empty() || crate::copy::is_sync_progress(&ui.status))
+    {
+        ui.status = crate::copy::QUANTUM_KEY_LEFT.into();
+    }
+}
+
 /// What the Quantum keys screen says when it opens without the key.
 pub(in crate::app) fn quantum_key_problem(&self) -> &'static str {
     match self.keys.pq_look.saved {

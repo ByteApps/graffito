@@ -94,13 +94,14 @@ pub fn alias(account: &str) -> String {
 /// `APP_DATA_DIR`, the fallback). A sanitized account keeps it to a
 /// single path segment.
 ///
-/// For reads. With no data directory it names a file that is not there; a
-/// store or delete goes through [`store_path`], which fails instead.
+/// For loads and [`identity_exists`]. With no data directory it names a file
+/// that is not there; a store, a delete and [`item_present`], which checks one,
+/// go through [`store_path`], which fails instead.
 pub fn blob_path(account: &str) -> PathBuf {
     crate::android::data_dir().or_else(env_data_dir).unwrap_or_else(|| PathBuf::from(".")).join(blob_name(account))
 }
 
-/// [`blob_path`] for a store or delete: an error when there is no data
+/// [`blob_path`] for a store, a delete or its check: an error when there is no data
 /// directory, to be returned before the Keystore is touched.
 fn store_path(account: &str) -> Result<PathBuf, String> {
     Ok(blob_dir(crate::android::data_dir(), env_data_dir())?.join(blob_name(account)))
@@ -1127,10 +1128,11 @@ pub fn identity_exists(account: &str) -> bool {
     blob_path(account).try_exists().unwrap_or(true)
 }
 
-/// [`identity_exists`], which also says when the file system gave no answer.
+/// [`identity_exists`], which also says when there was no answer: from the file
+/// system, or because there is no data directory to look in.
 pub fn item_present(account: &str) -> Result<bool, String> {
     crate::trace::call();
-    blob_path(account).try_exists().map_err(|e| e.kind().to_string())
+    store_path(account)?.try_exists().map_err(|e| e.kind().to_string())
 }
 
 /// Does the saved item open, now and without a prompt, and is it the secret the

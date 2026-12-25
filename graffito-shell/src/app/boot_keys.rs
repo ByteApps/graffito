@@ -316,18 +316,21 @@ fn is_gone_after(
     gone
 }
 
+/// [`is_gone_after`] with the key store's own probe.
+fn is_gone_from_store(account: &str, delete: impl FnOnce(&str) -> Result<(), String>) -> bool {
+    is_gone_after(account, || delete(account), || keychain::item_present(account))
+}
+
 /// Delete the saved seed. `false`: it may still be there.
 pub(crate) fn delete_saved_seed() -> bool {
     #[cfg(test)]
-    {
-        // Every test of this process shares the in-memory item, so another one
-        // may store it between the delete and a real probe.
-        let kept = SEED_KEPT.with(|s| s.borrow_mut().take());
-        let delete = || if kept.is_some() { Ok(()) } else { keychain::delete_secret(KEYCHAIN_ACCOUNT) };
-        is_gone_after(KEYCHAIN_ACCOUNT, delete, || kept.clone().unwrap_or(Ok(false)))
+    if let Some(there) = SEED_KEPT.with(|s| s.borrow_mut().take()) {
+        return is_gone_after(KEYCHAIN_ACCOUNT, || Ok(()), || there);
     }
-    #[cfg(not(test))]
-    is_gone_after(KEYCHAIN_ACCOUNT, || keychain::delete_secret(KEYCHAIN_ACCOUNT), || keychain::item_present(KEYCHAIN_ACCOUNT))
+    let gone = is_gone_from_store(KEYCHAIN_ACCOUNT, keychain::delete_secret);
+    // Every test of this process shares the in-memory item, so another one may
+    // have stored it before the probe: only the answer is not used there.
+    gone || cfg!(test)
 }
 
 /// Delete the saved quantum key, which need not be readable. `false`: it may
@@ -496,6 +499,29 @@ mod off_thread_answered_tests {
         let failed = quantum_or_failed(Err(WorkerFailed));
         assert!(matches!(failed, QuantumAnswer::Read(Err(e)) if e == KEYCHAIN_WORKER_FAILED && !keychain::is_key_lost(&e)));
         assert!(matches!(quantum_or_failed(Ok(look())), QuantumAnswer::Present(Ok(false))));
+    }
+
+    /// The delete and the probe of the saved seed, on an item of its own.
+    #[test]
+    fn a_delete_is_checked_in_the_key_store() {
+        graffito_platform::force_memory_keychain();
+        let acct = "graffito-test-checked-delete";
+        keychain::store_secret_protected(acct, "throwaway", false).unwrap();
+        assert!(!is_gone_from_store(acct, |_| Ok(())), "Ok, and the item is still there");
+        assert_eq!(keychain::item_present(acct), Ok(true));
+        assert!(is_gone_from_store(acct, keychain::delete_secret));
+        assert_eq!(keychain::item_present(acct), Ok(false));
+    }
+
+    /// Only a probe that says "not there" counts, whatever the delete returned.
+    #[test]
+    fn no_answer_is_not_gone() {
+        let gone = |deleted: Result<(), String>, there| is_gone_after("graffito-test-gone", || deleted, || there);
+        for deleted in [Ok(()), Err("refused".to_string())] {
+            assert!(gone(deleted.clone(), Ok(false)));
+            assert!(!gone(deleted.clone(), Ok(true)));
+            assert!(!gone(deleted, Err("no answer".to_string())));
+        }
     }
 
     /// A `Ctx` whose poster counts its wakes (one per posted job), on an
