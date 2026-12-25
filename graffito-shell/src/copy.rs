@@ -33,6 +33,11 @@ pub fn erase_incomplete(seed_gone: bool, quantum_gone: bool) -> &'static str {
     }
 }
 
+/// Whether `status` is a line of [`erase_incomplete`].
+pub fn is_erase_incomplete(status: &str) -> bool {
+    [(false, true), (true, false), (false, false)].iter().any(|&(seed, quantum)| status == erase_incomplete(seed, quantum))
+}
+
 /// The same about the quantum key, once a new wallet is open.
 pub const QUANTUM_KEY_LEFT: &str = "The quantum key of the wallet you erased could not be deleted. It may still be saved on this device, and this wallet would use it. You can remove it in Quantum keys.";
 

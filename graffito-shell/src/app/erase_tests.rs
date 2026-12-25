@@ -178,6 +178,29 @@ fn a_new_wallet_says_that_the_old_quantum_key_is_still_there() {
     }
 }
 
+/// A scan for the same address may still run when the new wallet lands: then no
+/// "Syncing" takes the place of what the erase said, and an import does not
+/// clear it. Every such line is out of date once a wallet is open.
+#[test]
+fn what_the_erase_said_does_not_outlive_the_landing() {
+    let lines = [(true, false), (false, true), (false, false)].map(|(seed, quantum)| copy::erase_incomplete(seed, quantum));
+    for door in 0..3 {
+        for deletes_again in [false, true] {
+            let mut app = a_new_wallet_after_a_left_key(door, deletes_again);
+            for line in lines {
+                app.st.view.ui.status = line.into();
+                app.effects();
+                assert_eq!(app.status(), if deletes_again { "" } else { copy::QUANTUM_KEY_LEFT }, "door {door}: {line}");
+            }
+            for other in [copy::SYNC_FAILED, "saved public key"] {
+                app.st.view.ui.status = other.into();
+                app.effects();
+                assert_eq!(app.status(), other);
+            }
+        }
+    }
+}
+
 /// Only an erase that left a key makes an import delete one, and the wallet that
 /// was to be erased keeps its own when it is opened again.
 #[test]

@@ -253,13 +253,20 @@ fn quantum_key_may_be_saved(&self) -> bool {
 /// Where a new wallet lands: say that it would use the quantum key of the
 /// erased one, until Quantum keys is opened. A scan starts on landing and would
 /// wipe the line, so it takes the place of no status and of a scan's progress.
+///
+/// What the erase itself said on Welcome ends here too. An import does not
+/// clear it, and "Syncing" does not replace it while a scan for the same address
+/// still runs. By now it is out of date: the new wallet's key was saved over the
+/// old one, and the delete of the quantum key was tried again.
 pub fn settle_left_quantum_key(&mut self) {
     let ui = &mut self.view.ui;
-    if self.keys.pq_look.left
-        && self.ident.is_some()
-        && matches!(ui.screen, Route::Notebooks | Route::Home)
-        && (ui.status.is_empty() || crate::copy::is_sync_progress(&ui.status))
-    {
+    if self.ident.is_none() || !matches!(ui.screen, Route::Notebooks | Route::Home) {
+        return;
+    }
+    if crate::copy::is_erase_incomplete(&ui.status) {
+        ui.status = "".into();
+    }
+    if self.keys.pq_look.left && (ui.status.is_empty() || crate::copy::is_sync_progress(&ui.status)) {
         ui.status = crate::copy::QUANTUM_KEY_LEFT.into();
     }
 }
