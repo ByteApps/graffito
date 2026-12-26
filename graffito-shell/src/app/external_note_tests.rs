@@ -22,7 +22,7 @@ fn payer() -> app_core::identity::KeyMaterial {
     parse_key_material(PAYER, Network::Regtest).unwrap()
 }
 
-fn payer_wallet() -> FundingWallet {
+pub(super) fn payer_wallet() -> FundingWallet {
     let d = app_core::spending::funding_descriptor(&payer(), Network::Regtest, 0).unwrap();
     FundingWallet::create(&d, "Desk", Network::Regtest).unwrap()
 }
@@ -46,7 +46,7 @@ fn drafting(material: &str) -> (State, String) {
 }
 
 /// The wallet is put to use, and pays.
-fn pay_outside(st: &mut State, id: &str, coins: &[(u8, u64)]) {
+pub(super) fn pay_outside(st: &mut State, id: &str, coins: &[(u8, u64)]) {
     st.view.ui.screen = Route::PayFrom;
     use_wallet(st, id, found(coins));
     st.funding = Some(payer_wallet().source(Network::Regtest).unwrap());
@@ -477,15 +477,33 @@ fn change_goes_where_it_is_said_to_go_or_is_refused() {
     pay_outside(&mut st, &id, &THREE[..1]);
     for place in ["notebook", "spending"] {
         st.dispatch_change(crate::ChangeAction::ChangePick(place.into()));
+        change_says(&st, crate::copy::EXTERNAL_CHANGE, place);
         refused(&mut st, crate::copy::EXTERNAL_CHANGE);
     }
     st.dispatch_change(crate::ChangeAction::ChangePick(format!("wallet:{id}")));
+    change_is_fine(&st, "its own");
     sign_outside(&mut st);
     assert!(built(&st).change > 0);
 }
 
 /// Nothing there, or nothing but blanks or a prefix.
 pub(super) const NOT_TYPED: [&str; 3] = ["", " \t\n ", " bitcoin: "];
+
+/// While Change names a place that Sign refuses, the Change section says so in
+/// the words of Sign, and nothing says it of the coins.
+pub(super) fn change_says(st: &State, words: &str, what: &str) {
+    let v = &st.view;
+    assert_eq!((v.change.change_error.as_str(), v.ui.change_amount.as_str()), (words, words), "{what}");
+    assert_eq!((v.ui.spend_enough, v.compose.coins_refused), (true, false), "{what}: the coins do cover it");
+    assert_eq!(v.compose.shortfall_sats, "", "{what}");
+}
+
+/// Change names a place that Sign pays.
+pub(super) fn change_is_fine(st: &State, what: &str) {
+    let v = &st.view;
+    assert_eq!(v.change.change_error, "", "{what}");
+    assert!(v.ui.change_amount.starts_with("Change to ") && v.ui.spend_enough, "{what}: {}", v.ui.change_amount);
+}
 
 /// "Custom address" is picked in Change and `typed` is in its field.
 fn change_to(st: &mut State, typed: &str) {
@@ -508,7 +526,7 @@ fn no_other_place(st: &mut State, sign: ComposeAction, what: &str) {
         st.dispatch_compose(sign.clone());
         assert!(st.built_psbt.is_none() && st.pending_broadcast.is_none(), "{what} {typed:?}: something was built");
         assert_eq!((st.view.ui.status.as_str(), st.view.ui.screen), (words, Route::Compose), "{what} {typed:?}");
-        assert_eq!(st.view.ui.spend_enough, empty, "{what} {typed:?}: the coins do cover it");
+        assert!(st.view.ui.spend_enough, "{what} {typed:?}: the coins do cover it");
         assert_eq!(st.view.change.change_error.is_empty(), empty, "{what} {typed:?}");
         let line = if empty { "Change: enter an address" } else { "Change: ⚠ invalid" };
         assert_eq!(st.view.ui.change_amount, line, "{what} {typed:?}");
@@ -579,13 +597,19 @@ fn the_notebook_refuses_a_change_place_it_does_not_pay() {
         };
         for place in ["spending".into(), format!("wallet:{id}")] {
             st.dispatch_change(crate::ChangeAction::ChangePick(place.clone()));
+            change_says(&st, crate::copy::OWN_CHANGE, &format!("{material} {place}"));
             assert!(sign(&mut st).is_none(), "{material} {place}: something was built");
             assert_eq!(st.view.ui.status, crate::copy::OWN_CHANGE, "{material} {place}");
         }
         st.dispatch_change(crate::ChangeAction::ChangePick("notebook".into()));
+        change_is_fine(&st, material);
         let own = st.ident.as_ref().unwrap().address.clone();
         assert!(paid(&sign(&mut st).expect("built"), &own), "{material}");
         change_to(&mut st, &address);
+        match material == ABANDON {
+            true => change_is_fine(&st, "typed"),
+            false => change_says(&st, crate::copy::WATCH_CHANGE, "watch-only, typed"),
+        }
         let tx = sign(&mut st);
         if material == ABANDON {
             let tx = tx.expect("built");
@@ -593,6 +617,9 @@ fn the_notebook_refuses_a_change_place_it_does_not_pay() {
         } else {
             assert!(tx.is_none(), "watch-only: something was built");
             assert_eq!(st.view.ui.status, crate::copy::WATCH_CHANGE);
+            st.dispatch_change(crate::ChangeAction::ChangePick("notebook".into()));
+            change_is_fine(&st, "watch-only, back to the notebook");
+            assert!(paid(&sign(&mut st).expect("built"), &own));
         }
     }
 }
@@ -607,6 +634,30 @@ fn add_other(st: &mut State) -> String {
 
 fn sources(st: &State) -> Vec<&str> {
     st.mixed_selected.iter().map(|(s, ..)| s.as_str()).collect()
+}
+
+/// A mix pays its leftover to an external wallet only while that wallet is in
+/// it: any other one is refused before the seed is asked for.
+#[test]
+fn a_mix_pays_change_only_to_the_external_wallet_in_it() {
+    let (mut st, desk) = drafting(ABANDON);
+    let other = add_other(&mut st);
+    pay_outside(&mut st, &desk, &THREE[..1]);
+    super::money_text_tests::add_spending(&mut st, 90_000);
+    st.spending_scanned = true;
+    st.dispatch_pay_from(PayFromAction::ToggleCoin("spending".into(), format!("{}:0", "ab".repeat(32))));
+    st.view.ui.screen = Route::Compose;
+    st.keys.pq_look.set(PqSaved::No); // Compose has asked
+    let mut app = super::unlock_tests::App::locked(st);
+    app.tap(crate::ChangeAction::ChangePick(format!("wallet:{other}")));
+    change_says(&app.st, crate::copy::OWN_CHANGE, "not in the mix");
+    app.tap(ComposeAction::ComposeSendMixed);
+    assert_eq!((app.asked(), app.status()), (0, crate::copy::OWN_CHANGE), "not in the mix");
+    assert!(app.st.built_psbt.is_none() && app.st.keys.pending_unlock.is_none());
+    app.tap(crate::ChangeAction::ChangePick(format!("wallet:{desk}")));
+    change_is_fine(&app.st, "in the mix");
+    app.tap(ComposeAction::ComposeSendMixed);
+    assert_eq!((app.asked(), app.status()), (1, crate::copy::UNLOCK_WAITING), "in the mix");
 }
 
 /// The mixed Sign with the seed locked: coins of two external wallets are
@@ -844,7 +895,7 @@ fn coins_outside_the_external_wallet_are_refused_only_without_keys() {
     toggle_notebook(&mut st);
     assert!(st.view.ui.mixed_linkage_hint);
     assert_eq!(verdict(&st), PAYS);
-    assert_eq!(st.external_problem(), Some(crate::copy::EXTERNAL_COINS_ONLY), "said of the external file alone");
+    assert_eq!(st.external_problem().as_deref(), Some(crate::copy::EXTERNAL_COINS_ONLY), "said of the external file alone");
     st.view.compose.rate_text = "5000".into();
     write(&mut st, "hello");
     assert!(st.view.ui.mixed_linkage_hint && !st.view.compose.shortfall_sats.is_empty());
@@ -992,10 +1043,10 @@ fn a_shortfall_or_no_choice_is_not_a_refusal_of_the_coins() {
     assert!(st.has_layers() && st.view.compose.cost_line.contains("sats short"));
     assert_eq!(verdict(&st), OFF);
     pay_outside(&mut st, &desk, &THREE[..1]);
-    assert_eq!(st.external_problem(), Some(crate::copy::LAYERS_NEED_NOTEBOOK));
+    assert_eq!(st.external_problem().as_deref(), Some(crate::copy::LAYERS_NEED_NOTEBOOK));
     assert_eq!(verdict(&st), PAYS);
     st.dispatch_compose(ComposeAction::SetPassphraseEnabled(false));
-    assert_eq!(st.external_problem(), Some(crate::copy::EXTERNAL_CHANGE));
+    assert_eq!(st.external_problem().as_deref(), Some(crate::copy::EXTERNAL_CHANGE));
     assert_eq!(verdict(&st), PAYS);
 
     let (mut st, desk) = drafting(ABANDON);
@@ -1008,7 +1059,7 @@ fn a_shortfall_or_no_choice_is_not_a_refusal_of_the_coins() {
     st.dispatch_change(crate::ChangeAction::ChangePick("custom".into()));
     st.view.ui.change_address = "bcrt1nonsense".into();
     st.refresh_compose();
-    assert_eq!(verdict(&st), OFF, "the typed address has its own line");
+    assert_eq!(verdict(&st), PAYS, "the typed address has its own line, and Sign refuses it");
     st.view.ui.change_address = String::new();
     toggle(&mut st, &desk, 1);
     assert_eq!((verdict(&st), &*st.view.compose.cost_line), (OFF, crate::copy::NO_COINS_SELECTED));

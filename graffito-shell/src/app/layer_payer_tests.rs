@@ -7,7 +7,7 @@
 //! (Paid by an external wallet alone: `external_note_tests`.)
 
 use super::boot_keys::QuantumAnswer;
-use super::external_note_tests::{kem, reader, NOT_TYPED};
+use super::external_note_tests::{change_is_fine, change_says, kem, pay_outside, payer_wallet, reader, NOT_TYPED};
 use super::money_text_tests::add_spending;
 use super::unlock_tests::{armor, asks, key, launched, lost, reads, Answer, App};
 use super::*;
@@ -368,28 +368,31 @@ fn a_note_too_large_is_measured_with_a_change_address_that_is_not_valid() {
             assert_eq!(app.st.view.change.change_error, "Not a valid regtest address.", "{payer:?}");
             assert!(!(large && app.st.view.ui.spend_enough), "{payer:?}: Sign is on");
             app.tap(payer.sign());
-            let says = if large { copy::NOTE_TOO_LARGE } else { "change address isn't a valid regtest address" };
+            let says = if large { copy::NOTE_TOO_LARGE } else { NOT_VALID };
             assert_eq!(app.status(), says, "{payer:?}");
             assert!(app.st.pending_broadcast.is_none(), "{payer:?}: signed");
         }
     }
 }
 
-/// A custom change address that is not there is refused before the seed is asked
+const NOT_VALID: &str = "change address isn't a valid regtest address";
+
+/// A custom change address that is not there or not valid is refused before the seed is asked
 /// for, and no price is shown; once typed, it gets the leftover.
 fn needs_the_change_address(payer: Payer) {
     let mut app = writing(true, Ok(None));
     app.tap(ComposeAction::PqMlkemToggled(false));
     pay_with(&mut app, payer);
     app.tap(ChangeAction::ChangePick("custom".into()));
-    for typed in NOT_TYPED {
+    let words = NOT_TYPED.map(|typed| (typed, copy::CHANGE_ADDRESS_EMPTY, "Change: enter an address"));
+    for (typed, words, line) in words.into_iter().chain([("bcrt1nonsense", NOT_VALID, "Change: ⚠ invalid")]) {
         app.st.view.ui.change_address = typed.into();
         app.tap(UiAction::ComposeChanged);
         app.st.refresh_compose_from("edit");
-        refuses_with(&mut app, payer, copy::CHANGE_ADDRESS_EMPTY, typed);
+        refuses_with(&mut app, payer, words, typed);
         let v = &app.st.view;
         assert_eq!((v.compose.cost_line.as_str(), v.ui.cost_total.as_str()), ("", ""), "{payer:?} {typed:?}");
-        assert_eq!(v.ui.change_amount, "Change: enter an address", "{payer:?} {typed:?}");
+        assert_eq!(v.ui.change_amount, line, "{payer:?} {typed:?}");
         assert!(v.ui.spend_enough, "{payer:?} {typed:?}: the coins do cover it");
     }
     let address = reader(12).address(Network::Regtest);
@@ -419,10 +422,81 @@ fn the_spending_wallet_refuses_a_change_place_it_does_not_pay() {
     let mut app = writing(true, Ok(None));
     app.tap(ComposeAction::PqMlkemToggled(false));
     pay_with(&mut app, Spending);
-    app.tap(ChangeAction::ChangePick("notebook".into()));
-    refuses_with(&mut app, Spending, copy::OWN_CHANGE, "notebook");
+    for place in ["notebook", "wallet:gone"] {
+        app.tap(ChangeAction::ChangePick(place.into()));
+        change_says(&app.st, copy::OWN_CHANGE, place);
+        refuses_with(&mut app, Spending, copy::OWN_CHANGE, place);
+    }
     app.tap(ChangeAction::ChangePick("spending".into()));
+    change_is_fine(&app.st, "spending");
     goes_out(&mut app, Spending, "spending");
+}
+
+/// A mix cannot pay its leftover to an external wallet that is not in it, as
+/// when the choice was made for another payer. Choosing again cures it.
+#[test]
+fn a_mix_refuses_a_change_place_it_does_not_pay() {
+    for payer in [NotebookAndSpending, NotebookAndChange] {
+        for cure in ["notebook", "spending"] {
+            let mut app = writing(true, Ok(None));
+            app.tap(ComposeAction::PqMlkemToggled(false));
+            app.tap(ChangeAction::ChangePick("wallet:gone".into()));
+            pay_with(&mut app, payer);
+            change_says(&app.st, copy::OWN_CHANGE, "stale");
+            refuses_with(&mut app, payer, copy::OWN_CHANGE, "stale");
+            app.tap(ChangeAction::ChangePick(cure.into()));
+            change_is_fine(&app.st, cure);
+            goes_out(&mut app, payer, cure);
+        }
+    }
+}
+
+/// A change place that Sign refuses is refused before the quantum key of a note
+/// to myself is asked about, in the driver and in the handler.
+#[test]
+fn a_refused_change_place_asks_nothing_about_the_quantum_key() {
+    let places = [("custom", "bcrt1nonsense", NOT_VALID), ("custom", "", copy::CHANGE_ADDRESS_EMPTY), ("wallet:gone", "", "")];
+    for payer in [Some(Spending), Some(NotebookAndSpending), Some(NotebookAndChange), None] {
+        for (place, typed, words) in places {
+            let what = format!("{payer:?} {place} {typed}");
+            let mut app = writing(false, armor(7));
+            let sign = match payer {
+                Some(payer) => {
+                    pay_with(&mut app, payer);
+                    payer.sign()
+                }
+                None => {
+                    let desk = payer_wallet();
+                    let id = desk.id.clone();
+                    app.st.funding_wallets.push(desk);
+                    pay_outside(&mut app.st, &id, &[(1, 50_000)]);
+                    app.st.view.ui.screen = Route::Compose;
+                    ComposeAction::FundBuild
+                }
+            };
+            app.tap(ChangeAction::ChangePick(place.into()));
+            app.st.view.ui.change_address = typed.into();
+            app.st.refresh_compose_from("edit");
+            assert!(app.st.keys.pq_look.saved == PqSaved::NotAsked && app.st.quantum_key_missing(), "{what}");
+            let words = match (words, payer) {
+                ("", None) => copy::EXTERNAL_CHANGE,
+                ("", _) => copy::OWN_CHANGE,
+                _ => words,
+            };
+            let before = (asks().len(), reads());
+            for by_driver in [true, false] {
+                app.st.view.ui.status = String::new();
+                match by_driver {
+                    true => app.tap(sign.clone()),
+                    false => app.st.dispatch_compose(sign.clone()),
+                }
+                assert_eq!(app.status(), words, "{what} by_driver={by_driver}");
+                assert_eq!((app.asked(), asks().len(), reads()), (0, before.0, before.1), "{what}");
+                assert_eq!(app.st.keys.pq_look.saved, PqSaved::NotAsked, "{what}: the key store was asked");
+                assert!(app.st.keys.pending_unlock.is_none() && app.st.built_psbt.is_none(), "{what}");
+            }
+        }
+    }
 }
 
 /// The notebook's measure of the note does not outlive the notebook as payer.
