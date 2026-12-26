@@ -503,6 +503,106 @@ fn a_full_list_refuses_a_new_contact_and_drops_nobody() {
     assert_eq!(app.st.contacts.len(), CONTACTS_CAP);
 }
 
+/// Contacts read from contacts.json, latest use first; `change` gets each one's place.
+fn with_contacts(app: &mut App, n: usize, change: impl Fn(usize, &mut app_core::store::Contact)) -> Vec<app_core::store::Contact> {
+    let contacts: Vec<_> = (0..n)
+        .map(|i| {
+            let (address, network) = (format!("contact {i}"), "regtest".to_string());
+            let mut c = app_core::store::Contact { address, name: String::new(), network, updated_at: 1, synced: false, mlkem_ek: None };
+            change(i, &mut c);
+            c
+        })
+        .collect();
+    let state = app_core::contacts::ContactState { contacts: contacts.clone(), tombstones: Vec::new() };
+    std::fs::write(app.st.contacts_path(), app_core::contacts::serialize_contacts_blob(&state)).unwrap();
+    app.st.contacts = load_or_migrate_contacts(&app.st.data_dir).contacts;
+    assert_eq!(app.st.contacts, contacts);
+    contacts
+}
+
+fn addresses(app: &App) -> Vec<String> {
+    app.st.contacts.iter().map(|c| c.address.clone()).collect()
+}
+
+/// Writing to somebody new in a full list: the least recently used contact
+/// that is only an address goes, of whatever network. One with a name, a
+/// quantum key or the iCloud mark stays, however old, and nothing tells the
+/// other devices to delete the one that went.
+#[test]
+fn a_new_recipient_takes_the_place_of_the_oldest_plain_contact_only() {
+    let mut app = App::notebook();
+    let before = with_contacts(&mut app, CONTACTS_CAP, |i, c| match i {
+        99 => (c.name, c.network) = ("Alice".into(), "testnet4".into()),
+        98 => c.mlkem_ek = Some(key_armor()),
+        97 => c.synced = true,
+        96 => c.network = "testnet4".into(),
+        _ => {}
+    });
+    app.send(HomeAction::ComposeOpen);
+    app.pick(&address(1));
+    let mut want: Vec<String> = before.iter().map(|c| c.address.clone()).collect();
+    want.remove(96);
+    want.insert(0, address(1));
+    assert_eq!(addresses(&app), want);
+    // A second recipient: the next oldest, not the one just added.
+    app.send(ComposeAction::AddRecipientOpen);
+    app.pick(&address(2));
+    assert_eq!(app.st.to_addresses_extra, [address(2)]);
+    assert_eq!(want.remove(96), "contact 95");
+    want.insert(0, address(2));
+    assert_eq!(addresses(&app), want);
+    assert_eq!(app.st.contacts[97..], before[97..]);
+    assert!(app.st.tombstones.is_empty());
+    // One that is in the list already costs nobody the place.
+    app.st.touch_contact("contact 50");
+    want.retain(|a| a != "contact 50");
+    want.insert(0, "contact 50".into());
+    assert_eq!(addresses(&app), want);
+}
+
+/// Every contact is worth keeping: the note goes to the new recipient all the
+/// same, who is not stored, and a deletion of that contact stays known.
+#[test]
+fn a_list_of_saved_contacts_is_kept_whole_and_the_draft_goes_on() {
+    let mut app = App::notebook();
+    let before = with_contacts(&mut app, CONTACTS_CAP, |i, c| match i % 3 {
+        0 => c.name = "Alice".into(),
+        1 => c.mlkem_ek = Some(key_armor()),
+        _ => c.synced = true,
+    });
+    app.st.remove_contact(&address(1));
+    let deleted = app.st.tombstones.clone();
+    assert_eq!(deleted.len(), 1);
+    app.send(HomeAction::ComposeOpen);
+    app.pick(&address(1));
+    app.send(ComposeAction::AddRecipientOpen);
+    app.pick(&address(2));
+    let ui = &app.st.view.ui;
+    assert_eq!((ui.screen, ui.status.as_str(), ui.to_label.as_str()), (Route::Compose, "", address(1).as_str()));
+    assert_eq!((app.st.to_address.clone(), app.st.to_addresses_extra.clone()), (Some(address(1)), vec![address(2)]));
+    assert_eq!(app.st.contacts, before);
+    assert_eq!(app.st.tombstones, deleted);
+    let saved = load_or_migrate_contacts(&app.st.data_dir);
+    assert_eq!((saved.contacts, saved.tombstones), (before, deleted));
+}
+
+/// More than the limit, from an older version or a merge: nothing is cut for
+/// that, and a new recipient takes one place.
+#[test]
+fn a_list_over_the_limit_is_not_cut_down_to_it() {
+    let mut app = App::notebook();
+    let before = with_contacts(&mut app, CONTACTS_CAP + 5, |_, _| {});
+    app.st.pull_icloud_contacts_on_open();
+    assert_eq!(app.st.contacts, before);
+    app.st.touch_contact("contact 104");
+    assert_eq!(app.st.contacts.len(), CONTACTS_CAP + 5);
+    app.send(HomeAction::ComposeOpen);
+    app.pick(&address(1));
+    let mut want = vec![address(1), "contact 104".to_string()];
+    want.extend((0..103).map(|i| format!("contact {i}")));
+    assert_eq!(addresses(&app), want);
+}
+
 /// Scans that end meanwhile say nothing here, whatever is shown.
 #[test]
 fn a_background_scan_leaves_the_message_alone() {
