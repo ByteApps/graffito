@@ -49,7 +49,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.screens.CHANGE_ADDRESS_EMPTY
 import com.byteapps.graffito.ui.screens.COINS_REFUSED
+import com.byteapps.graffito.ui.screens.EXTERNAL_CHANGE
+import com.byteapps.graffito.ui.screens.OWN_CHANGE
 import com.byteapps.graffito.ui.screens.PINNED_STATUS_MORE
+import com.byteapps.graffito.ui.screens.WATCH_CHANGE
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.AccountPickerAction
 import uniffi.graffito_shell.Action
@@ -65,6 +68,8 @@ import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.SpendCoin
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
+
+private const val GOOD_ADDRESS = "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe"
 
 /**
  * Wave 4 screens (compose and its per-note sheets, confirm, pay from, change) through the stateless
@@ -345,6 +350,70 @@ class WaveFourScreensTest {
         set(v.says(EXTERNAL_CHANGE))
         barOffersTheFix("with a line about the coins", EXTERNAL_CHANGE)
         rule.onNodeWithText(line).performScrollTo().assertIsDisplayed()
+    }
+
+    /** Sign refused [refused], which is on screen; then [solved], and the shell still has the old status. */
+    private fun isSolved(what: String, p: Payer, refused: ScreenViews, solved: ScreenViews) {
+        set(refused)
+        barOffersTheFix(what, refused.ui.status)
+        set(solved.copy(ui = solved.ui.copy(status = refused.ui.status)))
+        assertEquals("$what: the old line is gone", 0, containing(refused.ui.status))
+        assertEquals("$what: and its status", 0, count(Ids.STATUS))
+        assertEquals("$what: nothing to fix", 0, onText("Fix the change"))
+        rule.onNodeWithTag(p.button).assertIsEnabled()
+        // What the bar says without a status is there again.
+        set(solved.copy(ui = solved.ui.copy(status = refused.ui.status, spendEnough = false),
+            compose = solved.compose.copy(costSize = "", costFee = "", costLine = "", shortfallSats = "1,234")))
+        rule.onNodeWithText("Not enough funds for this note. Needs about 1,234 more sats.").assertIsDisplayed()
+    }
+
+    private fun ScreenViews.changeTo(choice: String, address: String = "") = copy(ui = ui.copy(changeChoice = choice, changeAddress = address))
+
+    @Test fun aChangePutRightByAnAddressTakesItsRefusalAway() {
+        for (p in payers) {
+            val v = paidBy(p)
+            val typed = v.changeTo("custom", GOOD_ADDRESS)
+            for (nothing in listOf("", " ", "bitcoin:")) isSolved("${p.name}, \"$nothing\"", p, v.changeTo("custom", nothing).says("", status = CHANGE_ADDRESS_EMPTY), typed)
+            isSolved("${p.name}, wrong", p, v.changeTo("custom", "bcrt1pnotanaddress").says("Not a valid regtest address.", status = "change address isn't a valid regtest address"), typed)
+            if (p.refusal != WATCH_CHANGE) isSolved("${p.name}, place", p, v.changeTo("wallet:bb").says(p.refusal, status = p.refusal), typed)
+        }
+    }
+
+    @Test fun aChangePutRightByPickingTheNotebookTakesItsRefusalAway() {
+        for (p in payers.filter { it.refusal != EXTERNAL_CHANGE }) {
+            val v = paidBy(p)
+            val notebook = v.changeTo("notebook")
+            isSolved("${p.name}, nothing typed", p, v.changeTo("custom").says("", status = CHANGE_ADDRESS_EMPTY), notebook)
+            isSolved("${p.name}, refused", p, v.changeTo("custom", GOOD_ADDRESS).says(p.refusal, status = p.refusal), notebook)
+        }
+    }
+
+    @Test fun anotherRefusalOfTheChangeReplacesTheOldOne() {
+        val v = paidBy(payers.first())
+        set(v.changeTo("wallet:bb").says(OWN_CHANGE, status = CHANGE_ADDRESS_EMPTY))
+        barOffersTheFix("the place now picked", OWN_CHANGE)
+        assertEquals(0, containing(CHANGE_ADDRESS_EMPTY))
+    }
+
+    @Test fun aStatusAboutSomethingElseStaysWhateverTheChangeIs() {
+        val v = paidBy(payers.first())
+        for (status in listOf("Refused.", "Could not publish: your node refused the change.", "no Bitcoin node — set one in Settings")) {
+            for (change in listOf(v.changeTo("notebook"), v.changeTo("custom"), v.changeTo("custom", GOOD_ADDRESS))) {
+                set(change.says("", status = status))
+                rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed()
+                rule.onNodeWithText(status).assertIsDisplayed()
+            }
+        }
+    }
+
+    /** The shell has one status for all screens: an old refusal does not follow the user to Pay from. */
+    @Test fun payFromDoesNotShowARefusalOfTheChangeThatWasSolved() {
+        val v = fixture("pay-from").changeTo("notebook")
+        set(v.says("", status = "Refused."))
+        assertEquals(1, count(Ids.STATUS))
+        set(v.says("", status = CHANGE_ADDRESS_EMPTY))
+        assertEquals(0, count(Ids.STATUS))
+        assertEquals(0, containing(CHANGE_ADDRESS_EMPTY))
     }
 
     @Test fun aStatusAboutSomethingElseDoesNotHideThatTheChangeIsRefused() {
@@ -1351,7 +1420,7 @@ class WaveFourScreensTest {
                 assertFalse("the red field is what is read out, not the line as well", isAnnounced(shown))
             }
             // A good address, which a watch-only notebook cannot use.
-            views = changeIn(sheet, "custom", WATCH_CHANGE, "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe")
+            views = changeIn(sheet, "custom", WATCH_CHANGE, GOOD_ADDRESS)
             changeSays(sheet, WATCH_CHANGE, error)
             assertFalse("nothing is wrong with the address", fieldIsRed())
             assertTrue("announced", isAnnounced(WATCH_CHANGE))

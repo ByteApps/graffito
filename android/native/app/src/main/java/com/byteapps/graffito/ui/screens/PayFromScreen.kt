@@ -177,7 +177,7 @@ fun PayFromScreen(
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
-            StatusLine(ui.status)
+            StatusLine(liveStatus(ui, change))
             ChangeSection(ui, change, changeDetail, changeInUse, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
         }
     }

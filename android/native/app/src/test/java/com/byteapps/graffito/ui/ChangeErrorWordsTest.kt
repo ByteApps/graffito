@@ -2,9 +2,13 @@ package com.byteapps.graffito.ui
 
 import com.byteapps.graffito.ui.screens.CHANGE_ADDRESS_EMPTY
 import com.byteapps.graffito.ui.screens.CHANGE_ADDRESS_INVALID_AT_SIGN
+import com.byteapps.graffito.ui.screens.EXTERNAL_CHANGE
+import com.byteapps.graffito.ui.screens.OWN_CHANGE
+import com.byteapps.graffito.ui.screens.WATCH_CHANGE
 import com.byteapps.graffito.ui.screens.changeErrorWithHint
 import com.byteapps.graffito.ui.screens.isChangeAddressInvalid
 import com.byteapps.graffito.ui.screens.isChangeRefusal
+import com.byteapps.graffito.ui.screens.liveStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,17 +46,43 @@ class ChangeErrorWordsTest {
         // The shell that refuses a place for the change has the sentence for an empty address too.
         if ("change_paid_by" in compose) {
             val copy = File(root, "graffito-shell/src/copy.rs").readText()
-            assertEquals(Regex("""const CHANGE_ADDRESS_EMPTY: &str = "([^"]*)";""").find(copy)?.groupValues?.get(1), CHANGE_ADDRESS_EMPTY)
+            fun constant(name: String) = Regex("""const $name: &str = "([^"]*)";""").find(copy)?.groupValues?.get(1)
+            assertEquals(constant("CHANGE_ADDRESS_EMPTY"), CHANGE_ADDRESS_EMPTY)
+            assertEquals(constant("OWN_CHANGE"), OWN_CHANGE)
+            assertEquals(constant("EXTERNAL_CHANGE"), EXTERNAL_CHANGE)
+            assertEquals(constant("WATCH_CHANGE"), WATCH_CHANGE)
         }
     }
 
+    private val atSign = "$CHANGE_ADDRESS_INVALID_AT_SIGN regtest address"
+    private val places = listOf(OWN_CHANGE, EXTERNAL_CHANGE, WATCH_CHANGE)
+
     @Test
-    fun aStatusIsAboutTheChangeOnlyInTheWordsOfItsRefusal() {
-        val place = "The change of a watch-only notebook goes back to that notebook. Choose it in Change."
-        assertTrue(isChangeRefusal(place, place))
-        assertTrue(isChangeRefusal("change address isn't a valid regtest address", "Not a valid regtest address."))
-        assertTrue(isChangeRefusal(CHANGE_ADDRESS_EMPTY, ""))
-        for (error in listOf("", place)) for (status in listOf("", "Refused.")) assertFalse("\"$status\", \"$error\"", isChangeRefusal(status, error))
-        assertFalse("the address was put right since", isChangeRefusal("change address isn't a valid regtest address", ""))
+    fun aRefusalOfTheChangeIsShownWhileItHolds() {
+        for (place in places) shown(place, place, "wallet:aa", "")
+        shown(atSign, "Not a valid regtest address.", "custom", "bcrt1pnotanaddress")
+        for (nothing in listOf("", "  ", "bitcoin:", " BITCOIN:?amount=1")) shown(CHANGE_ADDRESS_EMPTY, "", "custom", nothing)
+    }
+
+    private fun shown(status: String, error: String, choice: String, address: String) {
+        assertTrue(status, isChangeRefusal(status, error, choice, address))
+        assertEquals(status, liveStatus(status, error, choice, address))
+    }
+
+    @Test
+    fun aRefusalOfTheChangeThatWasSolvedIsNotShown() {
+        for (status in places + atSign + CHANGE_ADDRESS_EMPTY) for ((choice, address) in listOf("notebook" to "", "custom" to "bcrt1p2caqg0ht8m7")) {
+            assertFalse(status, isChangeRefusal(status, "", choice, address))
+            assertEquals(status, "", liveStatus(status, "", choice, address))
+        }
+        assertEquals("another place is refused now", "", liveStatus(CHANGE_ADDRESS_EMPTY, OWN_CHANGE, "wallet:aa", ""))
+    }
+
+    @Test
+    fun anyOtherStatusIsLeftAlone() {
+        for (status in listOf("Refused.", "Choose another place in Change.", "")) for (error in places + "") for (choice in listOf("custom", "notebook")) {
+            assertFalse(isChangeRefusal(status, error, choice, ""))
+            assertEquals(status, liveStatus(status, error, choice, ""))
+        }
     }
 }

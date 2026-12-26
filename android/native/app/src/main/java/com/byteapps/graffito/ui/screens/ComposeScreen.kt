@@ -490,7 +490,7 @@ private fun CostSection(ui: UiView, view: ComposeView, change: ChangeView, hasTe
             }
         }
     } else if (view.costLine.isNotEmpty() && !composeOversize(view) &&
-        !((externalStopsReview(ui) || (hasText && (view.coinsRefused || mixFallsShort(ui, view)))) && ui.status.isEmpty() && change.changeError.isEmpty())
+        !((externalStopsReview(ui) || (hasText && (view.coinsRefused || mixFallsShort(ui, view)))) && liveStatus(ui, change).isEmpty() && change.changeError.isEmpty())
     ) {
         // What stops Review (an oversize note, an external wallet's coins, a mix that cannot pay) is said in the bottom
         // bar, next to the button. While the bar speaks of something else, a status or the change, the line is here.
@@ -576,13 +576,14 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
         else -> "" to emptyList()
     }
     // After Sign the status says it, so the reason does not; beside a status about something else it stays.
-    val changeInStatus = isChangeRefusal(ui.status, change.changeError)
-    val showReason = if (ui.status.isEmpty()) reason.isNotEmpty() else change.changeError.isNotEmpty() && !changeInStatus
+    val status = liveStatus(ui, change)
+    val changeInStatus = isChangeRefusal(status, change.changeError, ui.changeChoice, ui.changeAddress)
+    val showReason = if (status.isEmpty()) reason.isNotEmpty() else change.changeError.isNotEmpty() && !changeInStatus
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
       Column {
         // Only the shell's own status carries the STATUS tag (flows read it); the local reason is plain text.
-        if (ui.status.isNotEmpty()) {
-            StatusLine(ui.status, Modifier.padding(start = screenMargin(), end = screenMargin(), top = 12.dp))
+        if (status.isNotEmpty()) {
+            StatusLine(status, Modifier.padding(start = screenMargin(), end = screenMargin(), top = 12.dp))
             // The node refused the fee: the way out is the fee choice, one tap away.
             if (ui.statusFeeTooLow) TextButton(
                 onClick = { dispatch(Action.Compose(ComposeAction.ChangeFee)) },

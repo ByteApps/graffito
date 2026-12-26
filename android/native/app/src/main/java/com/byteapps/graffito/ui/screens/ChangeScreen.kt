@@ -139,6 +139,35 @@ internal const val CHANGE_ADDRESS_EMPTY = "Enter the change address, or choose a
 /** Sign's status about an address that is not one ("change address isn't a valid regtest address"). */
 internal const val CHANGE_ADDRESS_INVALID_AT_SIGN = "change address isn't a valid"
 
-/** Whether the status is the shell's refusal of the change. [error] is what Change says of it now ([ChangeView.changeError]). */
-internal fun isChangeRefusal(status: String, error: String): Boolean =
-    status == CHANGE_ADDRESS_EMPTY || error.isNotEmpty() && (status == error || status.startsWith(CHANGE_ADDRESS_INVALID_AT_SIGN))
+// `copy::OWN_CHANGE`, `copy::EXTERNAL_CHANGE` and `copy::WATCH_CHANGE`: a place the payer cannot send the change to.
+internal const val OWN_CHANGE = "The change goes back to the notebook or wallet that pays, or to an address you enter. Choose one of the two in Change."
+internal const val EXTERNAL_CHANGE = "The change of an external wallet goes back to that wallet or to an address you enter. Choose one of the two in Change."
+internal const val WATCH_CHANGE = "The change of a watch-only notebook goes back to that notebook. Choose it in Change."
+
+/** Whether [status] is one of Sign's refusals of the change, in force or not. The one place that knows them. */
+private fun isChangeRefusalText(status: String): Boolean =
+    status == CHANGE_ADDRESS_EMPTY || status == OWN_CHANGE || status == EXTERNAL_CHANGE || status == WATCH_CHANGE || status.startsWith(CHANGE_ADDRESS_INVALID_AT_SIGN)
+
+/** Nothing in the address field, as the shell reads it (`normalize_addr`): blanks, or a "bitcoin:" without an address. */
+private fun noAddressTyped(address: String): Boolean =
+    address.trim().removePrefix("bitcoin:").removePrefix("BITCOIN:").substringBefore('?').isBlank()
+
+/**
+ * Whether [status] is the shell's refusal of the change as it is now: [error] is what Change says of it
+ * ([ChangeView.changeError]), [choice] and [address] are the pick and the typed address.
+ */
+internal fun isChangeRefusal(status: String, error: String, choice: String, address: String): Boolean = when {
+    status.isEmpty() -> false
+    status == CHANGE_ADDRESS_EMPTY -> choice == "custom" && noAddressTyped(address)
+    status.startsWith(CHANGE_ADDRESS_INVALID_AT_SIGN) -> isChangeAddressInvalid(error)
+    else -> status == error
+}
+
+/**
+ * The status to show. The shell keeps Sign's refusal of the change when the change is put right after it: such a line is
+ * no longer true and is left out. Any other status is shown as it is.
+ */
+internal fun liveStatus(status: String, error: String, choice: String, address: String): String =
+    if (isChangeRefusalText(status) && !isChangeRefusal(status, error, choice, address)) "" else status
+
+internal fun liveStatus(ui: UiView, change: ChangeView): String = liveStatus(ui.status, change.changeError, ui.changeChoice, ui.changeAddress)

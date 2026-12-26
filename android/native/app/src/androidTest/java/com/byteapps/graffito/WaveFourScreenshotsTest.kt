@@ -30,6 +30,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import com.byteapps.graffito.ui.screens.EXTERNAL_CHANGE
+import com.byteapps.graffito.ui.screens.OWN_CHANGE
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.Route
