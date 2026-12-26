@@ -49,6 +49,14 @@ impl AwayLink {
         }
     }
 
+    /// The value of `UiAction::SetCanAskToUnlock`, ahead of the action itself:
+    /// a return sent after it goes by it whatever is still queued.
+    pub(crate) fn note_can_ask(&self, can: bool) {
+        if let Some(cell) = self.0.upgrade() {
+            cell.note_can_ask(can);
+        }
+    }
+
     /// Test-only: whether a seed is in memory.
     #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
     pub(in crate::app) fn holds_seed_for_test(&self) -> bool {
@@ -171,6 +179,10 @@ impl State {
         self.settle_owed_unlock();
         if self.keys.material.is_away() || self.boot_unlock_owed.take().is_none() {
             return;
+        }
+        // Sent before the return, but its action may still be queued.
+        if let Some(can) = self.keys.material.can_ask() {
+            self.on_set_can_ask_to_unlock(can);
         }
         println!("cb: boot unlock again");
         self.begin_boot_saved_key_check();

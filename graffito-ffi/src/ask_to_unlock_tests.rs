@@ -90,3 +90,47 @@ fn a_saved_wallet_opens_with_it_on_and_off_needs_a_passed_check() {
     app.shutdown();
     mem_delete_key();
 }
+
+/// The user sets a screen lock while the app is away. The value is sent before
+/// the return, and the unlock that runs again for the return goes by it, even
+/// when the shell thread was busy and comes to that first.
+#[test]
+fn a_value_sent_before_the_return_counts_for_it() {
+    let f = saved();
+    let config = AppConfig {
+        data_dir: f.dir.to_string_lossy().into_owned(),
+        network: Some("testnet4".into()),
+        block_screenshots_default: false,
+        can_ask_to_unlock: false,
+    };
+    let app = start_app(config, f.host.clone(), RealOpts { offline: true, ..Default::default() }).expect("launch");
+    app.entered_background();
+    until("put off", &|| on_welcome(&app) && app.onboarding().saved_key_present);
+    assert!(!app.settings().ask_to_unlock);
+    // The shell thread waits in a dialog, and in another one right after what
+    // the return queues.
+    let park = || {
+        let ((entered, is_in), (release, released)) = (channel(), channel());
+        *f.host.park.lock().unwrap() = Some((entered, released));
+        app.dispatch(Action::ImportSignedPsbt(ImportSignedPsbtAction::PsbtImportFile));
+        (is_in, release)
+    };
+    let wait = |is_in: &std::sync::mpsc::Receiver<()>| is_in.recv_timeout(Duration::from_secs(30)).expect("in the dialog");
+    let (first_in, first) = park();
+    wait(&first_in);
+    app.entered_background(); // queues the wake that the return shares
+    let (second_in, second) = park();
+    app.dispatch(Action::Ui(UiAction::SetCanAskToUnlock(true)));
+    app.entered_foreground();
+    first.send(()).unwrap();
+    wait(&second_in);
+    assert!(app.onboarding().welcome_busy, "the unlock runs again");
+    assert!(app.settings().ask_to_unlock, "and it asks");
+    second.send(()).unwrap();
+    until("the wallet", &|| app.route() == Route::Notebooks);
+    assert!(app.settings().ask_to_unlock);
+    app.dispatch(Action::Ui(UiAction::SetCanAskToUnlock(false)));
+    until("not offered", &|| !app.settings().ask_to_unlock);
+    app.shutdown();
+    mem_delete_key();
+}

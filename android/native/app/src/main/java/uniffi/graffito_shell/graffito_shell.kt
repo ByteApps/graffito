@@ -12608,6 +12608,22 @@ sealed class UiAction {
         companion object
     }
     
+    /**
+     * Whether this front end can ask for the fingerprint or the phone's PIN
+     * now: `AppConfig::can_ask_to_unlock` while the app runs. Send the current
+     * value at every return to the foreground, before `entered_foreground()`.
+     * It counts from the next decision on; a prompt that is up stays as it is,
+     * and so does the saved "Ask to unlock" choice. Native-only (Android).
+     */
+    data class SetCanAskToUnlock(
+        val v1: kotlin.Boolean) : UiAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -12715,6 +12731,9 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 )
             51 -> UiAction.SetPublicKeyRowExpanded(
                 FfiConverterInt.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            52 -> UiAction.SetCanAskToUnlock(
                 FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -13052,6 +13071,13 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 + FfiConverterBoolean.allocationSize(value.v2)
             )
         }
+        is UiAction.SetCanAskToUnlock -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -13282,6 +13308,11 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 buf.putInt(51)
                 FfiConverterInt.write(value.v1, buf)
                 FfiConverterBoolean.write(value.v2, buf)
+                Unit
+            }
+            is UiAction.SetCanAskToUnlock -> {
+                buf.putInt(52)
+                FfiConverterBoolean.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

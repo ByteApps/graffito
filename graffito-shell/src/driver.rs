@@ -371,6 +371,9 @@ impl Driver {
             // starts AFTER this dispatch but before the NavBack runs.
             return;
         }
+        if let Action::Ui(crate::UiAction::SetCanAskToUnlock(can)) = action {
+            self.away.note_can_ask(can);
+        }
         let stamp = self.host_busy.entered();
         let _ = self.tx.send(Msg::Action(action, stamp));
     }
@@ -947,6 +950,10 @@ impl State {
     /// An action that needs the seed while it is not in memory waits for it
     /// first ([`State::unlock_first`]).
     pub(crate) fn dispatch_action(&mut self, a: Action, ctx: &Ctx) {
+        if let Action::Ui(crate::UiAction::SetCanAskToUnlock(can)) = a {
+            self.on_set_can_ask_to_unlock(can); // no tap: nothing below is for it
+            return;
+        }
         self.run_action(a, ctx);
         // Whatever the tap was, it may have opened a private note to self.
         self.look_for_quantum_key(ctx);

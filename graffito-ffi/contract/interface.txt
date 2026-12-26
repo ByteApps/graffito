@@ -931,6 +931,7 @@ enum UiAction
   OpenPqBackupConfirm
   OpenQrZoom(QrZoomTarget)
   SetPublicKeyRowExpanded(i32, bool)
+  SetCanAskToUnlock(bool)
 enum ViewInput
   Screen(Route)
   Status(String)

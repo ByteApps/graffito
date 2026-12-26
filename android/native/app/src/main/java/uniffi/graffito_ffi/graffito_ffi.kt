@@ -5100,6 +5100,8 @@ data class AppConfig (
      * (`KeyguardManager.isDeviceSecure`): without one the prompt always
      * fails, and the wallet could not be opened. When `false` (the default)
      * nothing is asked at launch and `SettingsView::ask_to_unlock` is false.
+     * The value at the start: a screen lock added or removed while the app
+     * runs is told with `UiAction::SetCanAskToUnlock`.
      */
     var `canAskToUnlock`: kotlin.Boolean = false 
     

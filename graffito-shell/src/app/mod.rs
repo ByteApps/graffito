@@ -543,7 +543,8 @@ pub struct State {
     /// `Some` is written back, so an unrelated config save never freezes the
     /// build default into a "choice" (Fable B1, 2026-12-18).
     pub block_screenshots_saved: Option<bool>,
-    /// `BootOptions::can_ask_to_unlock`.
+    /// `BootOptions::can_ask_to_unlock`, then what `UiAction::SetCanAskToUnlock`
+    /// says.
     pub(in crate::app) can_ask_to_unlock: bool,
     /// The user's saved choice (config.json "ask_to_unlock"); `None` = never
     /// chosen, which is on. What counts is [`State::asks_to_unlock`].

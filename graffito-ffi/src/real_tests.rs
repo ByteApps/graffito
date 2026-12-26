@@ -72,7 +72,8 @@ struct RecHost {
 
 impl RecHost {
     fn park_now(&self) {
-        if let Some((entered, release)) = self.park.lock().unwrap().take() {
+        let parked = self.park.lock().unwrap().take(); // not locked while it waits
+        if let Some((entered, release)) = parked {
             let _ = entered.send(());
             let _ = release.recv();
         }

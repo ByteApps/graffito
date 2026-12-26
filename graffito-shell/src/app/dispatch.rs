@@ -88,6 +88,7 @@ impl State {
             UiAction::NotesLoadMore => self.on_notes_load_more(),
             UiAction::OpenQrZoom(target) => self.on_open_qr_zoom(target),
             UiAction::SetPublicKeyRowExpanded(i, e) => self.on_set_public_key_row_expanded(i, e),
+            UiAction::SetCanAskToUnlock(can) => self.on_set_can_ask_to_unlock(can),
             // Hand-wired in `run()`; see the header.
             UiAction::SyncBusyToast
             | UiAction::CancelScan
