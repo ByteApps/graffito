@@ -24,6 +24,7 @@ Times are only given where measured. "Warm" means a warm `target/`.
 | Flow specs | `graffito-flows/`, `graffito-shell/flows/F01..F14-*.json` | Flow JSON matches the Rust definitions, every flow is valid, F14 runs headless | `cargo test --locked -p graffito-flows` |
 | Crypto and chain | `notes-core/`, `graffito-core/`, `app-core/tests/` | Envelope, keys, seeds, store, chain clients | `cargo test --locked -p notes-core -p graffito-core` and `cargo test --locked -p app-core` |
 | Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh`, `scripts/check-design-defects.py`, `scripts/check-key-review.py` | Android test tags and clicks follow the rules; DESIGN.md's defect labels stay stable; a key-path change carries its review trailer | see below |
+| Android unit (JVM) | `android/native/app/src/test` | Kotlin logic that needs no device: prompt texts against the shell's source, redaction, field sync | `cd android/native && ./gradlew :app:testDebugUnitTest` (below) |
 | Android instrumentation | `android/native/app/src/androidTest` | The native Android app on an emulator | `scripts/native-verify.sh` (below) |
 | Apple tests | `apple/GraffitoTests`, `apple/GraffitoUITests` | The native Apple app on a simulator or in-process on macOS | `scripts/native-verify.sh --only preflight,bridge,ios` |
 | Regtest end to end | `scripts/regtest-e2e.sh` | The full pipeline against a real node | below |
@@ -177,6 +178,25 @@ Run it before opening a screen or contract pull request.
   term that is neither listed nor given a reasoned line in
   `scripts/key-paths-not-listed.txt` (`--sweep` runs it alone). By hand:
   `python3 scripts/check-key-review.py --base origin/native-ui --head HEAD`.
+
+## Android unit tests
+
+Tests: `android/native/app/src/test/java/com/byteapps/graffito/`. They run on
+the JVM: no emulator, no `.so`. They need `ANDROID_HOME`.
+
+    cd android/native && ./gradlew :app:testDebugUnitTest
+
+- Results: `android/native/app/build/test-results/testDebugUnitTest/` (JUnit
+  XML; summarize with `scripts/junit-totals.py`).
+- `scripts/native-verify.sh` runs them first in its `android` step, with their
+  own line, `unit-tests`, in the summary. If they fail, the emulator is not started.
+- In CI, shard 0 of the native Android tests runs them once per run, before
+  its emulator starts. `scripts/host-check.sh` does not run them.
+- Both fail below a floor (`ANDROID_UNIT_TEST_FLOOR` in `native-verify.sh`, the
+  same number in `ci.yml`), so an empty run cannot pass.
+- A test that reads a file outside `android/native` needs that file declared
+  as an input in `app/build.gradle.kts` (`graffito-shell/src` is), or Gradle
+  skips the test as up to date after the file changed.
 
 ## Android instrumentation tests
 
