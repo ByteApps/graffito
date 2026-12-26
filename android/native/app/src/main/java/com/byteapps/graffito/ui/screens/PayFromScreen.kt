@@ -63,7 +63,7 @@ private fun groupedSats(value: String): String =
  * (notebook, spending wallet, external wallets) as a section that opens on its own. A coin tap includes or
  * excludes it; a header tap only shows or hides the section. The one insufficiency message sits under the summary.
  * [reason] is the shell's sentence for why these coins cannot pay ([whyCoinsCannotPay]), or null. This route is not a
- * secure one, so it gets that line only, never the Compose view with its passphrase and draft.
+ * secure one, so it gets that line only, never the whole Compose view.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
