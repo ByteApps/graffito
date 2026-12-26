@@ -1,0 +1,1 @@
+- A log line cut by another writer: in the merge queue the emulator's graphics driver printed into the middle of a `cb:` line, and `KeystoreKeyLostTest` did not find the line the app had logged. `RealEnv` now takes that text out (`DriverText`), wherever it lands in the line. Gate: `FlowSpecTest.theGraphicsDriversTextIsTakenOutOfTheLogLines`.

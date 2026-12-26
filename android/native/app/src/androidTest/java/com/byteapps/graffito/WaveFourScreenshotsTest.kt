@@ -135,7 +135,12 @@ class WaveFourScreenshotsTest {
             Shot("compose-insufficient-funds", Route.COMPOSE, typed.copy(ui = typed.ui.copy(spendEnough = false))),
             Shot("compose-mix-two-wallets", Route.COMPOSE, typed.copy(
                 ui = typed.ui.copy(mixedLinkageHint = true, spendEnough = false),
-                compose = typed.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them."),
+                compose = typed.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them.", coinsRefused = true),
+            )),
+            // The same without a line of the shell: a watch-only notebook with coins of an external wallet beside its own.
+            Shot("compose-refused-watch-only", Route.COMPOSE, typed.copy(
+                ui = typed.ui.copy(watchOnly = true, directed = false, mixedLinkageHint = true, spendEnough = false),
+                compose = typed.compose.copy(costSize = "", costFee = "", costLine = "", coinsRefused = true),
             )),
             Shot("compose-gift-too-small", Route.COMPOSE, typed.copy(compose = typed.compose.copy(giftSats = "100", giftValid = false, giftError = "below dust (330 sats)"))),
             Shot("compose-too-large", Route.COMPOSE, typed.copy(compose = typed.compose.copy(costSize = "", costFee = "", costLine = "note is too large to broadcast"))),
@@ -165,7 +170,18 @@ class WaveFourScreenshotsTest {
             Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
             Shot("pay-from-two-wallets", Route.PAY_FROM, pf.copy(
                 ui = pf.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "35,000 sats"),
-                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them."),
+                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them.", coinsRefused = true),
+            )),
+            Shot("pay-from-refused-watch-only", Route.PAY_FROM, pf.copy(
+                ui = pf.ui.copy(watchOnly = true, fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "35,000 sats"),
+                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "", coinsRefused = true),
+            )),
+            // Each shut source says how much is selected in it.
+            Shot("pay-from-mix-short", Route.PAY_FROM, pf.copy(
+                ui = pf.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "65,000 sats",
+                    fundingWallets = pf.ui.fundingWallets.map { w -> if (w.id == "bb") w.copy(coins = listOf(pfCoins.payFrom.nbPanelCoins.first().copy(value = "45000", selected = true))) else w }),
+                payFrom = pf.payFrom.copy(nbPanelCoins = pfCoins.payFrom.nbPanelCoins, fundingNotebookBalance = pfCoins.payFrom.fundingNotebookBalance),
+                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
             )),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             Shot("change", Route.CHANGE, ch),
@@ -232,5 +248,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 57 }
+    companion object { const val SHOT_COUNT = 60 }
 }

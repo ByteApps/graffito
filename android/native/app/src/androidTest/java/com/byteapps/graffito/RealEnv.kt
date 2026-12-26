@@ -108,12 +108,13 @@ object RealEnv {
         Os.dup2(w, OsConstants.STDOUT_FILENO)
         Os.dup2(w, OsConstants.STDERR_FILENO)
         reader = Thread({
+            val driver = DriverText()
             FileInputStream(r).bufferedReader().useLines { seq ->
                 // Every line also goes to logcat (tag GraffitoCore): CI saves the device log when the suite fails, which
                 // is the only record of what the shell said in a failed run there.
                 for (l in seq) {
                     android.util.Log.i("GraffitoCore", l)
-                    if (l.startsWith("cb: ")) lines += l.removePrefix("cb: ")
+                    for (whole in driver.take(l)) if (whole.startsWith("cb: ")) lines += whole.removePrefix("cb: ")
                 }
             }
         }, "cb-capture").apply { isDaemon = true; start() }

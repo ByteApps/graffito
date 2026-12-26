@@ -147,6 +147,7 @@ Rules that go with the table:
 - Anything that can open from inside a sheet or dialog (the scanner) opens above it.
 - Creating or importing a key while a saved key or wallet file exists asks first ("Replace the saved key?"), then asks for device authentication (fingerprint, face, PIN or passcode), on every platform. There is no device authentication when the device has no screen lock or the saved key can no longer be opened; the question is still asked. Replacing or removing the quantum key, and "Use a different key…", follow the same order.
 - The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: the view's picked format says whether Copy is offered (`recovery`, as words or SeedQR: no button), and the shell refuses a copy of the phrase whatever a front end sends (`on_copy_secret`).
+- When the chosen coins can never pay together, the message says why and what to choose instead, and offers "Choose coins" but never "Add funds": more money cannot fix it. A selection that is only too small keeps "Add funds".
 
 ## Visual system
 
@@ -180,6 +181,8 @@ Both apps use platform defaults plus one brand colour and one success colour. Ad
 | Success (a check passed) | Named colour asset `success`: light `#248A3D`, dark `#30D158` | `success`, added to `Theme.kt`: the tonal palette of `#248A3D`, tone 40 in light (`#006E28`), tone 80 in dark (`#79DC84`) | Checkmark and a word |
 | Warning | `exclamationmark.triangle.fill` in `.primary` | Warning icon in `onSurface` | Icon and a sentence |
 | Error, dropped, destructive | `Color.red`; `role: .destructive` | `colorScheme.error` | Icon, what happened, what to do |
+
+A notice says nothing changed because the user cancelled or did not confirm; it uses the normal colour, no icon. Anything that failed, was refused, or cannot be read or opened is an error. The shell says which; front ends never guess from the words.
 
 A warning is carried by its icon and sentence, not a hue: yellow fails icon contrast on a light background, the system green (`Color.green`) fails it too, and orange is taken.
 

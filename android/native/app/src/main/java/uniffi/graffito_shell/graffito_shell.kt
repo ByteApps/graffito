@@ -2036,6 +2036,18 @@ data class ComposeView (
      * For a note to myself `pq_mlkem_available` is false exactly at `None`.
      */
     var `pqKeyState`: QuantumKeyState
+    , 
+    /**
+     * Native-only: `ui.spend_enough` is false because the chosen coins cannot
+     * pay together, so more coins or more funds do not help: coins of two
+     * external wallets, or, in a watch-only wallet, coins outside the external
+     * wallet too, or a coin of the change chain, alone or with others. Unless
+     * the coins are refused too, false for too few coins, none, or ones that
+     * are gone, for an empty or too large note and for an invalid change
+     * address. Always false while `spend_enough` is true. `cost_line` can be
+     * empty while this is true.
+     */
+    var `coinsRefused`: kotlin.Boolean
     
 ){
     
@@ -2117,6 +2129,7 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeQuantumKeyState.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2185,7 +2198,8 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.allocationSize(value.`cardFeeValue`) +
             FfiConverterString.allocationSize(value.`giftError`) +
             FfiConverterBoolean.allocationSize(value.`giftValid`) +
-            FfiConverterTypeQuantumKeyState.allocationSize(value.`pqKeyState`)
+            FfiConverterTypeQuantumKeyState.allocationSize(value.`pqKeyState`) +
+            FfiConverterBoolean.allocationSize(value.`coinsRefused`)
     )
 
     override fun write(value: ComposeView, buf: ByteBuffer) {
@@ -2254,6 +2268,7 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.write(value.`giftError`, buf)
             FfiConverterBoolean.write(value.`giftValid`, buf)
             FfiConverterTypeQuantumKeyState.write(value.`pqKeyState`, buf)
+            FfiConverterBoolean.write(value.`coinsRefused`, buf)
     }
 }
 
@@ -4580,6 +4595,11 @@ data class QuantumKeysView (
      * background (Export reads it again).
      */
     var `pqKeyState`: QuantumKeyState
+    , 
+    /**
+     * Native-only: what `pq_import_error` is. `Failure` while that is empty.
+     */
+    var `pqImportErrorKind`: QuantumMessageKind
     
 ){
     
@@ -4606,6 +4626,7 @@ public object FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer<QuantumKey
             FfiConverterTypeSecret.read(buf),
             FfiConverterTypeQrMatrix.read(buf),
             FfiConverterTypeQuantumKeyState.read(buf),
+            FfiConverterTypeQuantumMessageKind.read(buf),
         )
     }
 
@@ -4619,7 +4640,8 @@ public object FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer<QuantumKey
             FfiConverterString.allocationSize(value.`pqImportError`) +
             FfiConverterTypeSecret.allocationSize(value.`pqGenExtra`) +
             FfiConverterTypeQrMatrix.allocationSize(value.`pqImportedPublicQr`) +
-            FfiConverterTypeQuantumKeyState.allocationSize(value.`pqKeyState`)
+            FfiConverterTypeQuantumKeyState.allocationSize(value.`pqKeyState`) +
+            FfiConverterTypeQuantumMessageKind.allocationSize(value.`pqImportErrorKind`)
     )
 
     override fun write(value: QuantumKeysView, buf: ByteBuffer) {
@@ -4633,6 +4655,7 @@ public object FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer<QuantumKey
             FfiConverterTypeSecret.write(value.`pqGenExtra`, buf)
             FfiConverterTypeQrMatrix.write(value.`pqImportedPublicQr`, buf)
             FfiConverterTypeQuantumKeyState.write(value.`pqKeyState`, buf)
+            FfiConverterTypeQuantumMessageKind.write(value.`pqImportErrorKind`, buf)
     }
 }
 
@@ -10891,6 +10914,56 @@ public object FfiConverterTypeQuantumKeysAction : FfiConverterRustBuffer<Quantum
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What the line `QuantumKeysView.pq_import_error` is, its typed twin.
+ */
+
+enum class QuantumMessageKind {
+    
+    /**
+     * Something went wrong. Also the value for no text and for any text that
+     * is not known to be one of the others.
+     */
+    FAILURE,
+    /**
+     * Nothing went wrong and nothing changed: the user did not confirm, or the
+     * app is still busy with the last step.
+     */
+    NOTICE,
+    /**
+     * The saved quantum key could not be opened or read: the state the screen
+     * is in, not the outcome of a tap.
+     */
+    KEY_STATE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQuantumMessageKind: FfiConverterRustBuffer<QuantumMessageKind> {
+    override fun read(buf: ByteBuffer) = try {
+        QuantumMessageKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: QuantumMessageKind) = 4UL
+
+    override fun write(value: QuantumMessageKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
