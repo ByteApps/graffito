@@ -412,11 +412,11 @@ class WaveFourScreensTest {
         }
         rule.waitUntil(WAIT_MS) { count(Ids.SET_COIN_STRATEGY) >= 2 }
         val labels = listOf("Fewest coins", "Smallest coins first")
-        // Material's own minimum touch area makes a chip this high; nothing in the screen asks for it. This guards that.
-        for (l in labels) {
-            val chip = rule.onAllNodes(hasTestTag(Ids.SET_COIN_STRATEGY) and hasText(l))[0].fetchSemanticsNode()
-            assertTrue("$l is at least 48 dp high", chip.size.height >= with(rule.density) { 48.dp.toPx() } - 1f)
-        }
+        // Material draws a chip lower than 48 dp and reserves 48 dp for the tap; nothing in the screen asks for it. The
+        // node's own size is the drawn chip, so this measures the room: one chip's 48 dp and the 8 dp gap.
+        val tops = labels.map { rule.onAllNodes(hasTestTag(Ids.SET_COIN_STRATEGY) and hasText(it))[0].fetchSemanticsNode().boundsInRoot.top }
+        val pitch = with(rule.density) { (tops[1] - tops[0]).toDp() }
+        assertTrue("wrapped chips are $pitch apart, 48 dp to tap and 8 dp between", pitch >= 55.5.dp)
         rule.assertWrappedChipsHaveAGap(Ids.SET_COIN_STRATEGY, labels)
     }
 
