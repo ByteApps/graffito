@@ -116,6 +116,9 @@ class WaveThreeScreenshotsTest {
             Shot("settings-reset-dialog", Route.SETTINGS, fixture("modal-reset-confirm")),
             // An erase whose prompt was not passed: the user is still at the end of the list.
             Shot("settings-erase-not-confirmed", Route.SETTINGS, settings.copy(ui = settings.ui.copy(status = "Not confirmed, so your keys were not removed.")), toTag(Ids.OPEN_RESET_CONFIRM)),
+            // The pinned status: the shell's longest fixed sentence whole, and a longer one with the arrow under it.
+            Shot("settings-long-status", Route.SETTINGS, settings.copy(ui = settings.ui.copy(status = LONG_STATUS))),
+            Shot("settings-status-more", Route.SETTINGS, settings.copy(ui = settings.ui.copy(status = List(8) { LONG_STATUS }.joinToString(" ")))),
             Shot("contacts", Route.CONTACTS, contacts),
             Shot("contacts-empty", Route.CONTACTS, fixture("contacts-empty")),
             Shot("contacts-invalid-address", Route.CONTACTS, fixture("contacts-invalid-address")),
@@ -131,6 +134,9 @@ class WaveThreeScreenshotsTest {
     private fun isNight(a: ComponentActivity) =
         (a.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    /** `copy::NODE_FEE_TOO_LOW_SAVED`. */
+    private val LONG_STATUS = "Your node turned this note down because the fee is too low. The note is saved. If it has Speed up, use that to raise the fee. If not, write it again with a higher fee."
 
     private fun variant(name: String, night: Boolean, scale: Float) {
         if (!saved) {
@@ -174,7 +180,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(35, all.size)
+        assertEquals(37, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

@@ -379,7 +379,7 @@ private fun LocktimeCard(view: SweepView, dispatch: (Action) -> Unit, input: (Vi
                         for ((mode, name) in listOf("tip" to "Chain height", "zero" to "Zero", "custom" to "Custom")) {
                             FilterChip(
                                 view.sweepLocktimeMode == mode, { dispatch(Action.Sweep(SweepAction.SetSweepLocktime(mode, view.sweepLocktimeHeight))) }, { Text(name) },
-                                modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SET_SWEEP_LOCKTIME),
+                                leadingIcon = selectedCheck(view.sweepLocktimeMode == mode), modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SET_SWEEP_LOCKTIME),
                             )
                         }
                     }

@@ -133,6 +133,10 @@ class WaveFourScreenshotsTest {
             Shot("compose-signing", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "signing"))),
             Shot("compose-broadcasting", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "broadcasting"))),
             Shot("compose-insufficient-funds", Route.COMPOSE, typed.copy(ui = typed.ui.copy(spendEnough = false))),
+            Shot("compose-mix-two-wallets", Route.COMPOSE, typed.copy(
+                ui = typed.ui.copy(mixedLinkageHint = true, spendEnough = false),
+                compose = typed.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from."),
+            )),
             Shot("compose-gift-too-small", Route.COMPOSE, typed.copy(compose = typed.compose.copy(giftSats = "100", giftValid = false, giftError = "below dust (330 sats)"))),
             Shot("compose-too-large", Route.COMPOSE, typed.copy(compose = typed.compose.copy(costSize = "", costFee = "", costLine = "note is too large to broadcast"))),
             Shot("compose-send-failed", Route.COMPOSE, typed.copy(ui = typed.ui.copy(status = "Could not publish: Your node said “400: bad-txns-in-belowout”. Check your node in Settings, then try again."))),
@@ -224,5 +228,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 55 }
+    companion object { const val SHOT_COUNT = 56 }
 }

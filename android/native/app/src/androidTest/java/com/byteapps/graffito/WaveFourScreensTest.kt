@@ -31,6 +31,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.byteapps.graffito.ui.screens.PINNED_STATUS_MORE
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeAction
@@ -265,6 +269,71 @@ class WaveFourScreensTest {
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("payfrom"))), sent)
     }
 
+    @Test fun aMixThatCannotPaySaysTheShellsLineInTheBar() {
+        // `copy::ONE_EXTERNAL_WALLET`: the shell's cost line for such a mix.
+        val line = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from."
+        val n = notebookCompose()
+        val v = n.copy(
+            ui = n.ui.copy(mixedLinkageHint = true, spendEnough = false),
+            compose = n.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = line),
+        )
+        show(v)
+        rule.onNodeWithTag(Ids.COMPOSE_SEND_MIXED).assertIsNotEnabled()
+        // Once, and in the bar.
+        rule.onNodeWithText(line).assertIsDisplayed()
+        assertEquals(0, onText("Not enough funds for this note."))
+        rule.onNodeWithText("Choose coins").settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+        // No line from the shell: the generic reason.
+        views = v.copy(compose = v.compose.copy(costLine = ""))
+        rule.waitForIdle()
+        rule.onNodeWithText("Not enough funds for this note.").assertIsDisplayed()
+    }
+
+    @Test fun theLongestStatusIsWholeInThePinnedBarAtTheLargestFont() {
+        // `copy::NODE_FEE_TOO_LOW_SAVED`, the longest fixed sentence the shell puts on the status line.
+        val longest = "Your node turned this note down because the fee is too low. The note is saved. If it has Speed up, use that to raise the fee. If not, write it again with a higher fee."
+        val v = fixture("settings")
+        views = v.copy(ui = v.ui.copy(status = longest))
+        rule.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, fontScale = 2f)) {
+                GraffitoTheme { GraffitoContent(views!!, sent::add, { 0L }) }
+            }
+        }
+        val status = rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed().fetchSemanticsNode()
+        assertEquals("the whole message is in view", status.size.height.toFloat(), status.boundsInWindow.height, 1f)
+        assertEquals("nothing more below", 0, count(PINNED_STATUS_MORE))
+        // A message of any length (a node's own words) scrolls, and says so.
+        views = v.copy(ui = v.ui.copy(status = List(6) { longest }.joinToString(" ")))
+        rule.waitUntil(WAIT_MS) { count(PINNED_STATUS_MORE) == 1 }
+        rule.onNodeWithTag(PINNED_STATUS_MORE).assertIsDisplayed()
+    }
+
+    @Test fun aLongImportNoticeLeavesTheImportButtonInView() {
+        val v = fixture("import-key-valid")
+        val long = List(8) { "Not saved: this phone still has its old key. Try again to replace it." }.joinToString(" ")
+        views = v.copy(importKey = v.importKey.copy(importNotice = long))
+        rule.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, fontScale = 2f)) {
+                GraffitoTheme { GraffitoContent(views!!, sent::add, { 0L }) }
+            }
+        }
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsDisplayed()
+        rule.onNodeWithTag(PINNED_STATUS_MORE).assertIsDisplayed()
+        val button = rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode()
+        assertEquals("the whole button is in view", button.size.height.toFloat(), button.boundsInWindow.height, 1f)
+    }
+
+    @Test fun theChosenCoinStrategyHasACheck() {
+        val v = fixture("pay-from-coins")
+        show(v.copy(payFrom = v.payFrom.copy(nbExpanded = true)))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_COIN_STRATEGY) >= 2 }
+        val room = listOf("Fewest coins", "Smallest coins first").map { rule.chipLeadingRoom(Ids.SET_COIN_STRATEGY, it) }
+        assertEquals("one of the two has the check: $room", 1, room.count { it > room.min() * 1.5f })
+    }
+
     @Test fun aGiftBelowDustIsExplainedAndBlocksReview() {
         val v = notebookCompose()
         show(v.copy(compose = v.compose.copy(giftValid = false, giftError = "below dust (330 sats)")))
@@ -428,6 +497,7 @@ class WaveFourScreensTest {
         views = selfNote("off", sheet = "quantum")
         rule.waitForIdle()
         assertEquals(0, containing(selfWarning))
+        assertEquals("the layer is off", 1, onText("This note doesn't use your quantum key."))
         for (state in listOf("checking", "unread", "lost")) {
             views = selfNote(state, sheet = "quantum")
             rule.waitForIdle()

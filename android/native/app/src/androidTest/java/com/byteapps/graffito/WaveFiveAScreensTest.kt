@@ -281,6 +281,9 @@ class WaveFiveAScreensTest {
         tap(Ids.SPENDING_SCAN_DEEP)
         assertEquals(listOf<Action>(Action.Coins(CoinsAction.SPENDING_CONSOLIDATE_OPEN), Action.Coins(CoinsAction.SPENDING_SCAN_DEEP)), sent)
         sent.clear()
+        // The chosen segment has a check, the other none.
+        val room = listOf("Notebooks", "Spending wallet").map { rule.chipLeadingRoom(Ids.SET_COINS_SEGMENT, it) }
+        assertTrue("the check is on the spending wallet: $room", room[1] > room[0] * 1.5f)
         rule.onAllNodesWithTag(Ids.SET_COINS_SEGMENT)[0].settledClick(rule)
         rule.onAllNodesWithTag(Ids.SET_COINS_SEGMENT)[1].settledClick(rule)
         assertEquals(listOf<Action>(Action.Ui(UiAction.SetCoinsSegment("notebook")), Action.Ui(UiAction.SetCoinsSegment("spending"))), sent)
@@ -538,6 +541,8 @@ class WaveFiveAScreensTest {
         rule.waitForIdle()
         assertEquals(3, count(Ids.SET_SWEEP_LOCKTIME))
         rule.onNodeWithText("Locktime 146209 (chain height)").performScrollTo().assertIsDisplayed()
+        val room = listOf("Chain height", "Zero", "Custom").map { rule.chipLeadingRoom(Ids.SET_SWEEP_LOCKTIME, it) }
+        assertTrue("the check is on the chain height: $room", room[0] > maxOf(room[1], room[2]) * 1.5f)
         rule.onAllNodesWithTag(Ids.SET_SWEEP_LOCKTIME)[1].performScrollTo().settledClick(rule)
         assertEquals(listOf<Action>(Action.Sweep(SweepAction.SetSweepLocktime("zero", ""))), sent)
     }

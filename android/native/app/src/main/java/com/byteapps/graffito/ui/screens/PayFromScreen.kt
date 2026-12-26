@@ -183,8 +183,8 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
                 Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(strategy == 0, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(0))) }, { Text(COINS_FEWEST) }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
-                FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text(COINS_SMALLEST) }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
+                FilterChip(strategy == 0, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(0))) }, { Text(COINS_FEWEST) }, leadingIcon = selectedCheck(strategy == 0), modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
+                FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text(COINS_SMALLEST) }, leadingIcon = selectedCheck(strategy == 1), modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
             }
             val hint = when (strategy) { 0 -> COINS_FEWEST_HINT; 1 -> COINS_SMALLEST_HINT; else -> null }
             if (hint != null) Text(hint, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
