@@ -52,8 +52,8 @@ import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.UiView
 import uniffi.graffito_shell.ViewInput
 
-/** `payfrom_selected_line` while no coin is chosen. */
-private val NOTHING_CHOSEN = setOf("", "0 sats")
+/** `copy::NO_COINS_SELECTED`: the shell's cost line while no coin is chosen, a fragment and not a sentence. */
+private const val NO_COINS_SELECTED = "no coins selected"
 
 /** The shell sends a coin's value as bare digits ("35000"); show it with the locale's thousands separators. */
 private fun groupedSats(value: String): String =
@@ -84,7 +84,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch:
                         if (view.payfromRequiredLine.isNotEmpty()) SummaryLine("Needed", view.payfromRequiredLine)
                         if (ui.payfromSelectedLine.isNotEmpty()) SummaryLine("Selected", ui.payfromSelectedLine)
                         // The shell's own reason, as in Compose; with no coin chosen, what to do.
-                        val reason = whyCoinsCannotPay(ui, compose).takeUnless { ui.payfromSelectedLine in NOTHING_CHOSEN }
+                        val reason = whyCoinsCannotPay(ui, compose).takeUnless { it == NO_COINS_SELECTED }
                         if (!ui.spendEnough) {
                             Text(
                                 reason ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",

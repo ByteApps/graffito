@@ -425,6 +425,11 @@ class WaveFourScreensTest {
         rule.waitForIdle()
         rule.onNodeWithText("Select more coins", substring = true).assertIsDisplayed()
         assertEquals(0, onText("no coins selected"))
+        // Nothing is chosen because the chosen coins are gone: that is a reason.
+        val gone = "The coins you chose are gone. Choose coins in Pay from."
+        views = externalLast.copy(ui = externalLast.ui.copy(payfromSelectedLine = "0 sats"), compose = v.compose.copy(costLine = gone))
+        rule.waitForIdle()
+        rule.onNodeWithText(gone).assertIsDisplayed()
     }
 
     @Test fun aWatchOnlyNotebookWarnsThatItsNotesArePublic() {
