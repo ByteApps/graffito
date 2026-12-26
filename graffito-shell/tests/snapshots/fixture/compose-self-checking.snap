@@ -736,6 +736,7 @@ Views {
         gift_error: "",
         gift_valid: true,
         pq_key_state: Checking,
+        coins_refused: false,
     },
     change: ChangeView {
         change_error: "",
@@ -935,6 +936,7 @@ Views {
         pq_gen_extra: <redacted, 0 bytes>,
         pq_imported_public_qr: QrMatrix(0x0, fnv1a cbf29ce484222325),
         pq_key_state: None,
+        pq_import_error_kind: Failure,
     },
     activity: ActivityView {
         activity_summary: "6 transactions · 3 pending",

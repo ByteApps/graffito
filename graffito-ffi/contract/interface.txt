@@ -123,6 +123,7 @@ record ComposeView
   gift_error: String
   gift_valid: bool
   pq_key_state: QuantumKeyState
+  coins_refused: bool
 record ConfirmView
   confirm_inputs: Vec<PsbtRow>
   confirm_outputs: Vec<PsbtRow>
@@ -359,6 +360,7 @@ record QuantumKeysView
   pq_gen_extra: Secret
   pq_imported_public_qr: QrMatrix
   pq_key_state: QuantumKeyState
+  pq_import_error_kind: QuantumMessageKind
 record QuizView
   quiz_prompt: String
   quiz_answer: Secret
@@ -789,6 +791,10 @@ enum QuantumKeysAction
   PqImportRemove
   PqGenerate
   PqImportedCopyPublic
+enum QuantumMessageKind
+  Failure
+  Notice
+  KeyState
 enum QuizAction
   QuizSubmit(Secret)
 enum Route

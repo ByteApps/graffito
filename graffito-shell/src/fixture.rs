@@ -501,6 +501,7 @@ fn variant(name: &str) -> Option<Views> {
             quantum_keys_variant(&mut v, false);
             v.ui.pq_import_fp = crate::copy::QUANTUM_KEY_LOST_CARD.into();
             v.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_LOST_REMOVE.into();
+            v.quantum_keys.pq_import_error_kind = QuantumMessageKind::KeyState;
             v.quantum_keys.pq_key_state = QuantumKeyState::Lost;
         }
         "funding-wallets-empty" => {

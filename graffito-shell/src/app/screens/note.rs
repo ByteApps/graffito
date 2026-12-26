@@ -306,8 +306,11 @@ pub(in crate::app) fn clear_note_secrets(&mut self) {
 ///   Review is up with its bound compose payload (`settle_confirm_plaintext`).
 /// Derived status flags: `status_fee_too_low` is true exactly while the
 /// status line carries the node's fee refusal, so it clears with the status.
+/// `pq_import_error_kind` follows its line in the same way.
 pub fn refresh_status_flags(&mut self) {
     self.view.ui.status_fee_too_low = self.view.ui.status.contains(crate::copy::NODE_FEE_TOO_LOW);
+    let q = &mut self.view.quantum_keys;
+    q.pq_import_error_kind = crate::QuantumMessageKind::of(&q.pq_import_error);
 }
 
 pub fn settle_screens(&mut self) {

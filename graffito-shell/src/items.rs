@@ -301,6 +301,36 @@ pub enum QuantumKeyState {
     Lost,
 }
 
+/// What the line `QuantumKeysView.pq_import_error` is, its typed twin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum QuantumMessageKind {
+    /// Something went wrong. Also the value for no text and for any text that
+    /// is not known to be one of the others.
+    #[default]
+    Failure,
+    /// Nothing went wrong and nothing changed: the user did not confirm, or the
+    /// app is still busy with the last step.
+    Notice,
+    /// The saved quantum key could not be opened or read: the state the screen
+    /// is in, not the outcome of a tap.
+    KeyState,
+}
+
+impl QuantumMessageKind {
+    /// The kind of `text`: only a whole line of [`crate::copy`] is anything but
+    /// a failure. A new line of either group is added here; a test compares
+    /// this with what the shell can say.
+    pub fn of(text: &str) -> Self {
+        use crate::copy::*;
+        match text {
+            QUANTUM_REPLACE_NOT_CONFIRMED | QUANTUM_REMOVE_NOT_CONFIRMED | WELCOME_BUSY_STATUS => Self::Notice,
+            QUANTUM_KEY_LOST_REMOVE | QUANTUM_KEY_UNREAD_REPLACE => Self::KeyState,
+            _ => Self::Failure,
+        }
+    }
+}
+
 /// Structured import feedback (`ImportKeyView::import_feedback_kind`), the
 /// typed twin of the `import_feedback` text.
 #[derive(Clone, Debug, Default, PartialEq)]

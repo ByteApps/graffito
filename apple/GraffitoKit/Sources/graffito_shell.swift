@@ -1615,6 +1615,17 @@ public struct ComposeView: Equatable, Hashable {
      * For a note to myself `pq_mlkem_available` is false exactly at `None`.
      */
     public var pqKeyState: QuantumKeyState
+    /**
+     * Native-only: `ui.spend_enough` is false because the chosen coins cannot
+     * pay together, so more coins or more funds do not help: coins of two
+     * external wallets, or, in a watch-only wallet, coins outside the external
+     * wallet too, or a coin of the change chain, alone or with others. Unless
+     * the coins are refused too, false for too few coins, none, or ones that
+     * are gone, for an empty or too large note and for an invalid change
+     * address. Always false while `spend_enough` is true. `cost_line` can be
+     * empty while this is true.
+     */
+    public var coinsRefused: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1819,7 +1830,17 @@ public struct ComposeView: Equatable, Hashable {
          * Native-only: the saved quantum key, for a private note to myself paid
          * by the notebook. Any other note cannot use that key and has `None`.
          * For a note to myself `pq_mlkem_available` is false exactly at `None`.
-         */pqKeyState: QuantumKeyState) {
+         */pqKeyState: QuantumKeyState, 
+        /**
+         * Native-only: `ui.spend_enough` is false because the chosen coins cannot
+         * pay together, so more coins or more funds do not help: coins of two
+         * external wallets, or, in a watch-only wallet, coins outside the external
+         * wallet too, or a coin of the change chain, alone or with others. Unless
+         * the coins are refused too, false for too few coins, none, or ones that
+         * are gone, for an empty or too large note and for an invalid change
+         * address. Always false while `spend_enough` is true. `cost_line` can be
+         * empty while this is true.
+         */coinsRefused: Bool) {
         self.toChips = toChips
         self.composeText = composeText
         self.composePrivate = composePrivate
@@ -1885,6 +1906,7 @@ public struct ComposeView: Equatable, Hashable {
         self.giftError = giftError
         self.giftValid = giftValid
         self.pqKeyState = pqKeyState
+        self.coinsRefused = coinsRefused
     }
 
     
@@ -1967,7 +1989,8 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
                 cardFeeValue: FfiConverterString.read(from: &buf), 
                 giftError: FfiConverterString.read(from: &buf), 
                 giftValid: FfiConverterBool.read(from: &buf), 
-                pqKeyState: FfiConverterTypeQuantumKeyState.read(from: &buf)
+                pqKeyState: FfiConverterTypeQuantumKeyState.read(from: &buf), 
+                coinsRefused: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2037,6 +2060,7 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
         FfiConverterString.write(value.giftError, into: &buf)
         FfiConverterBool.write(value.giftValid, into: &buf)
         FfiConverterTypeQuantumKeyState.write(value.pqKeyState, into: &buf)
+        FfiConverterBool.write(value.coinsRefused, into: &buf)
     }
 }
 
@@ -5175,6 +5199,10 @@ public struct QuantumKeysView: Equatable, Hashable {
      * background (Export reads it again).
      */
     public var pqKeyState: QuantumKeyState
+    /**
+     * Native-only: what `pq_import_error` is. `Failure` while that is empty.
+     */
+    public var pqImportErrorKind: QuantumMessageKind
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5210,7 +5238,10 @@ public struct QuantumKeysView: Equatable, Hashable {
          * Native-only: the saved quantum key as the read that opened the screen
          * left it. `None` after a removal too, `Saved` once it left memory in the
          * background (Export reads it again).
-         */pqKeyState: QuantumKeyState) {
+         */pqKeyState: QuantumKeyState, 
+        /**
+         * Native-only: what `pq_import_error` is. `Failure` while that is empty.
+         */pqImportErrorKind: QuantumMessageKind) {
         self.pqKeyLevel = pqKeyLevel
         self.pqKeyFingerprint = pqKeyFingerprint
         self.pqDesc512 = pqDesc512
@@ -5221,6 +5252,7 @@ public struct QuantumKeysView: Equatable, Hashable {
         self.pqGenExtra = pqGenExtra
         self.pqImportedPublicQr = pqImportedPublicQr
         self.pqKeyState = pqKeyState
+        self.pqImportErrorKind = pqImportErrorKind
     }
 
     
@@ -5248,7 +5280,8 @@ public struct FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer {
                 pqImportError: FfiConverterString.read(from: &buf), 
                 pqGenExtra: FfiConverterTypeSecret.read(from: &buf), 
                 pqImportedPublicQr: FfiConverterTypeQrMatrix.read(from: &buf), 
-                pqKeyState: FfiConverterTypeQuantumKeyState.read(from: &buf)
+                pqKeyState: FfiConverterTypeQuantumKeyState.read(from: &buf), 
+                pqImportErrorKind: FfiConverterTypeQuantumMessageKind.read(from: &buf)
         )
     }
 
@@ -5263,6 +5296,7 @@ public struct FfiConverterTypeQuantumKeysView: FfiConverterRustBuffer {
         FfiConverterTypeSecret.write(value.pqGenExtra, into: &buf)
         FfiConverterTypeQrMatrix.write(value.pqImportedPublicQr, into: &buf)
         FfiConverterTypeQuantumKeyState.write(value.pqKeyState, into: &buf)
+        FfiConverterTypeQuantumMessageKind.write(value.pqImportErrorKind, into: &buf)
     }
 }
 
@@ -11365,6 +11399,94 @@ public func FfiConverterTypeQuantumKeysAction_lift(_ buf: RustBuffer) throws -> 
 #endif
 @Sendable public func FfiConverterTypeQuantumKeysAction_lower(_ value: QuantumKeysAction) -> RustBuffer {
     return FfiConverterTypeQuantumKeysAction.lower(value)
+}
+
+
+
+/**
+ * What the line `QuantumKeysView.pq_import_error` is, its typed twin.
+ */
+
+public enum QuantumMessageKind: Equatable, Hashable {
+    
+    /**
+     * Something went wrong. Also the value for no text and for any text that
+     * is not known to be one of the others.
+     */
+    case failure
+    /**
+     * Nothing went wrong and nothing changed: the user did not confirm, or the
+     * app is still busy with the last step.
+     */
+    case notice
+    /**
+     * The saved quantum key could not be opened or read: the state the screen
+     * is in, not the outcome of a tap.
+     */
+    case keyState
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension QuantumMessageKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQuantumMessageKind: FfiConverterRustBuffer {
+    typealias SwiftType = QuantumMessageKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QuantumMessageKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .failure
+        
+        case 2: return .notice
+        
+        case 3: return .keyState
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: QuantumMessageKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .failure:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .notice:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .keyState:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuantumMessageKind_lift(_ buf: RustBuffer) throws -> QuantumMessageKind {
+    return try FfiConverterTypeQuantumMessageKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeQuantumMessageKind_lower(_ value: QuantumMessageKind) -> RustBuffer {
+    return FfiConverterTypeQuantumMessageKind.lower(value)
 }
 
 
