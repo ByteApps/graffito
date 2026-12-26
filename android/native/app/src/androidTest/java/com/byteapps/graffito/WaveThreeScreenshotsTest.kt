@@ -80,6 +80,7 @@ class WaveThreeScreenshotsTest {
         val renameHasKey = rename.copy(ui = rename.ui.copy(renamePqDisplay = "ML-KEM-768 key"))
         val manage = fixture("contacts-manage")
         val empty = fixture("contacts-empty")
+        val remove = fixture("modal-confirm-remove-address")
         val newContact = rename.copy(
             ui = rename.ui.copy(pickMode = "manage", renameAddress = "bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f"),
             modalsView = rename.modalsView.copy(renameInput = "", renameSynced = false),
@@ -137,10 +138,12 @@ class WaveThreeScreenshotsTest {
             Shot("contacts-rename-has-key", Route.CONTACTS, renameHasKey),
             // Opened from Settings: the list to edit it, with nobody in it, and the editor for an address that is not saved.
             Shot("contacts-manage", Route.CONTACTS, manage),
+            Shot("contacts-manage-row-menu", Route.CONTACTS, manage) { it.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().settledClick(it) },
+            Shot("contacts-manage-remove-dialog", Route.CONTACTS, remove.copy(ui = remove.ui.copy(pickMode = "manage"))),
             Shot("contacts-manage-empty", Route.CONTACTS, empty.copy(ui = empty.ui.copy(pickMode = "manage"))),
             Shot("contacts-new-dialog", Route.CONTACTS, newContact),
             Shot("contacts-new-full", Route.CONTACTS, newContact.copy(modalsView = newContact.modalsView.copy(renamePqInput = "a-key", renamePqError = CONTACTS_FULL))),
-            Shot("contacts-remove-dialog", Route.CONTACTS, fixture("modal-confirm-remove-address")),
+            Shot("contacts-remove-dialog", Route.CONTACTS, remove),
         )
     }
 
@@ -196,7 +199,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(42, all.size)
+        assertEquals(44, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

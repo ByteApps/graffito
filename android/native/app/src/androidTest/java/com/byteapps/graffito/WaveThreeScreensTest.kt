@@ -385,6 +385,8 @@ class WaveThreeScreensTest {
 
         private fun dispatch(a: Action) {
             actions += a
+            // What `on_open_contacts` does: the status is cleared and Settings goes away.
+            if (a == OPEN_CONTACTS) { ui = ui.copy(status = ""); shown = false }
             val address = ((a as? Action.Settings)?.v1 as? SettingsAction.SetExplorerCustom)?.v1 ?: return
             if ('@' in address) view = view.copy(explorerCustomText = stored)
             ui = ui.copy(status = if ('@' in address) REFUSED else "")
@@ -417,6 +419,14 @@ class WaveThreeScreensTest {
             assertEquals(message, want.map { Action.Settings(SettingsAction.SetExplorerCustom(it)) }, actions.toList())
         }
 
+        /** The whole list of actions, and the status they left, once Settings is gone. */
+        fun assertLeftFor(vararg want: Action) {
+            rule.waitUntil(WAIT_MS) { count(Ids.SET_EXPLORER_CUSTOM) == 0 }
+            rule.waitForIdle()
+            assertEquals(want.toList(), actions.toList())
+            assertEquals("no message for the next screen", "", ui.status)
+        }
+
         /** Every value in the saved instance state, with the state objects opened. */
         fun saved(): List<Any?> {
             fun open(v: Any?): List<Any?> = when (v) {
@@ -439,6 +449,21 @@ class WaveThreeScreensTest {
             rule.runOnIdle { shown = true }
             rule.waitUntil(WAIT_MS) { count(Ids.SET_EXPLORER_CUSTOM) == 1 }
         }
+    }
+
+    /** Committed as Settings went away, the refusal came after the status was cleared and showed on Contacts. */
+    @Test fun aRowCommitsAnUnfinishedEditBeforeItsOwnAction() {
+        val shell = ExplorerShell().also { it.show() }
+        shell.enter(LOGIN_ADDRESS)
+        tap(Ids.OPEN_CONTACTS)
+        shell.assertLeftFor(Action.Settings(SettingsAction.SetExplorerCustom(LOGIN_ADDRESS)), OPEN_CONTACTS)
+    }
+
+    @Test fun aRowCommitsAValidUnfinishedEditOnce() {
+        val shell = ExplorerShell().also { it.show() }
+        shell.enter("https://other.example")
+        tap(Ids.OPEN_CONTACTS)
+        shell.assertLeftFor(Action.Settings(SettingsAction.SetExplorerCustom("https://other.example")), OPEN_CONTACTS)
     }
 
     @Test fun aRefusedAddressEnteredAgainIsSentAgain() {
@@ -798,6 +823,9 @@ class WaveThreeScreensTest {
         rule.onNodeWithText("New contact").assertIsDisplayed()
         for (t in listOf("Edit contact", "Name this contact")) assertEquals(t, 0, onText(t))
         rule.onNodeWithTag(Ids.SAVE_RENAME).assertTextEquals("Save").assertHeightIsAtLeast(48.dp)
+        // The whole address, to compare a scan with; and neither field has to be filled in.
+        rule.onNodeWithText(NEW_ADDRESS.chunked(4).joinToString(" ")).assertIsDisplayed()
+        assertEquals("under the name and under the key", 2, rule.onAllNodesWithText("Optional", useUnmergedTree = true).fetchSemanticsNodes().size)
         rule.onNodeWithTag(Ids.MODAL_RENAME_ADDRESS_FIELD).performTextReplacement("Carol")
         tap(Ids.SAVE_RENAME)
         tap(Ids.CANCEL_RENAME)
@@ -834,18 +862,26 @@ class WaveThreeScreensTest {
     /** A saved contact without a name, tapped in Settings: not a new one. */
     @Test fun aSavedContactWithoutANameIsNotNew() {
         val v = newContactViews()
-        launchViews("the editor of a nameless contact", mutableStateOf(v.copy(ui = v.ui.copy(renameAddress = v.ui.contacts[1].address))), Ids.MODAL_RENAME_ADDRESS)
-        rule.onNodeWithText("Name this contact").assertIsDisplayed()
-        assertEquals(0, onText("New contact"))
+        val saved = v.copy(ui = v.ui.copy(renameAddress = v.ui.contacts[1].address))
+        val views = mutableStateOf(saved)
+        launchViews("the editor of a nameless contact", views, Ids.MODAL_RENAME_ADDRESS)
+        rule.onNodeWithText("Edit contact").assertIsDisplayed()
+        for (t in listOf("New contact", "Name this contact")) assertEquals(t, 0, onText(t))
+        assertEquals(0, rule.onAllNodesWithText("Optional", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // A picker's own words stay.
+        views.value = saved.copy(ui = saved.ui.copy(pickMode = "compose"))
+        rule.waitUntil(WAIT_MS) { onText("Name this contact") == 1 }
     }
 
-    @Test fun removingFromSettingsNamesTheContactsNotTheRecents() {
+    @Test fun theRemoveQuestionSaysWhatGoesInEveryMode() {
         val v = fixtureViews("modal-confirm-remove-address")
         val views = mutableStateOf(v)
         launchViews("the remove question", views, Ids.MODAL_CONFIRM_REMOVE)
-        rule.onNodeWithText("Only removes it from recents. Sending to this address again adds it back.").assertIsDisplayed()
-        views.value = v.copy(ui = v.ui.copy(pickMode = "manage"))
-        rule.waitUntil(WAIT_MS) { onText("Only removes it from your contacts. Sending to this address again adds it back.") == 1 }
+        for (mode in listOf("compose", "sweep", "manage")) {
+            views.value = v.copy(ui = v.ui.copy(pickMode = mode))
+            rule.waitForIdle()
+            rule.onNodeWithText("Any name or quantum key saved with it is deleted. Sending to this address again adds it back without them.").assertIsDisplayed()
+        }
     }
 
     @Test fun renameContactDialogSendsNameSavesAndCancels() {
@@ -938,6 +974,7 @@ class WaveThreeScreensTest {
     }
 
     private companion object {
+        val OPEN_CONTACTS: Action = Action.Settings(SettingsAction.OpenContacts)
         /** The shell's `copy::CONTACTS_FULL`. */
         const val CONTACTS_FULL = "Your contacts are full: 100 across all networks. Remove one first."
         /** In no fixture's list. */

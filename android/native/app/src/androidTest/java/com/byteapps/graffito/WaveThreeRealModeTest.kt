@@ -122,9 +122,16 @@ class WaveThreeRealModeTest {
         waitRoute(Route.NOTEBOOKS)
         tap(Ids.TAB_SETTINGS)
         waitRoute(Route.SETTINGS)
+        // An unfinished edit that the shell refuses is refused before Contacts opens, so nothing is said there.
+        rule.onNodeWithTag(Ids.SET_EXPLORER_CUSTOM).performScrollTo().performTextReplacement("https://name@explorer.example")
+        val from = RealEnv.cbLines().size  // the capture runs on from test to test
         tap(Ids.OPEN_CONTACTS)
         waitRoute(Route.CONTACTS)
         waitText("No contacts yet")
+        fun logged(what: String) = RealEnv.cbLines().drop(from).indexOfFirst { it.contains(what) }
+        rule.waitUntil(WAIT_MS) { logged("set-explorer-custom err=") >= 0 && logged("open-contacts") >= 0 }
+        assertTrue("the edit goes first", logged("set-explorer-custom err=") < logged("open-contacts"))
+        assertEquals("", model.app.ui().status)
 
         // Not saved yet: a new contact, in the list only after Save.
         rule.onNodeWithText("Bitcoin address").performScrollTo().performTextReplacement(CONTACT)

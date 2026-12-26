@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -157,7 +158,11 @@ private fun SectionHeader(text: String) {
     )
 }
 
-/** One list row: title, a summary line, an optional trailing control; tappable when [onClick] is set. */
+/**
+ * One list row: title, a summary line, an optional trailing control; tappable when [onClick] is set. A tap first takes
+ * the focus from a [CommitField], so that its unfinished edit is committed before the row's own action. Left to the
+ * screen going away, the commit came after it, and its refusal showed on the next screen.
+ */
 @Composable
 private fun SettingsRow(
     title: String,
@@ -171,7 +176,8 @@ private fun SettingsRow(
     secondLineTag: String = "",
 ) {
     var mod = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-    if (onClick != null) mod = mod.clickable(onClick = onClick)
+    val focus = LocalFocusManager.current
+    if (onClick != null) mod = mod.clickable { focus.clearFocus(); onClick() }
     if (tag != null) mod = mod.testTag(tag)
     ListItem(
         headlineContent = {

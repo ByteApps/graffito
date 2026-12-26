@@ -75,7 +75,7 @@ Use the left column on every platform.
 | Writing defaults, Transaction details | Compose defaults | |
 | Pay from | Pay with | |
 | My notebook | Self, an empty To field | The To field's first token and the sender label for the user's own notes. |
-| Contacts (the row in Settings and its screen); Add contact, New contact, Your contacts | Send to, Recent, recipient (on that screen) | From Settings the list is edited and nothing is sent. "Send to" and "Recent" stay on the screens that pick a recipient. |
+| Contacts (the row in Settings and its screen); Add a contact, Add contact, New contact, Edit contact, Your contacts | Send to, Recent, recipient (on that screen) | From Settings the list is edited and nothing is sent. "Send to" and "Recent" stay on the screens that pick a recipient. |
 | Use a different key… | Switch identity, Reset | Last in Settings, destructive, confirmed. |
 
 **Decided 2026-12-19: "recovery phrase".** The secret is called the *recovery phrase*; "words" names its parts ("Write down your recovery phrase", "Enter words 3, 7 and 11 of your recovery phrase"). Reason: the shell's copy, DESIGN-REVIEW.md and Android already say it, it is the term other wallets and their help pages use, and a single noun reads as one thing to protect.

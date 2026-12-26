@@ -241,16 +241,19 @@ fun RenameContactDialog(
         if (hasKey && removeKey) { onPqRemove(); onSave(name.text) }
         else if (!hasKey && pq.text.isNotBlank()) { waiting = true; onPqSet(pq.text) } else onSave(name.text)
     }
+    val optional: (@Composable () -> Unit)? = if (isNew) ({ Text("Optional") }) else null
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.MODAL_RENAME_ADDRESS),
-        title = { Text(if (isNew) "New contact" else if (initialName.isNotEmpty()) "Edit contact" else "Name this contact") },
+        title = { Text(if (isNew) "New contact" else if (managing(ui) || initialName.isNotEmpty()) "Edit contact" else "Name this contact") },
         text = {
             ExcludeFromAutofill()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                MonoText(ui.renameAddress, middle = true)
+                // Nobody has checked a new address yet: it is shown whole, so that a scan can be compared.
+                if (isNew) GroupedAddress(ui.renameAddress) else MonoText(ui.renameAddress, middle = true)
                 ShellTextField(
-                    name, Modifier.testTag(Ids.MODAL_RENAME_ADDRESS_FIELD), singleLine = true, label = "Name", placeholder = if (isNew) "Optional" else "Leave empty to clear the name",
+                    name, Modifier.testTag(Ids.MODAL_RENAME_ADDRESS_FIELD), singleLine = true, label = "Name", placeholder = if (isNew) null else "Leave empty to clear the name",
+                    supportingText = optional,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
                 Text("Quantum key", style = MaterialTheme.typography.titleSmall)
@@ -268,7 +271,7 @@ fun RenameContactDialog(
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { save() }),
                         isError = modals.renamePqError.isNotEmpty(),
-                        supportingText = modals.renamePqError.takeIf { it.isNotEmpty() }?.let { e -> { Text(e) } },
+                        supportingText = modals.renamePqError.takeIf { it.isNotEmpty() }?.let { e -> { Text(e) } } ?: optional,
                     )
                     TextButton(onClick = onPqFile, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.CONTACT_PQ_FILE)) { Text("From file…") }
                 }
@@ -279,7 +282,7 @@ fun RenameContactDialog(
     )
 }
 
-/** Remove a contact (Modal.CONFIRM_REMOVE_ADDRESS): it only leaves the recents. Cancel is the shell's `CancelRemove`. */
+/** Remove a contact (Modal.CONFIRM_REMOVE_ADDRESS): its name and quantum key go with it. Cancel is the shell's `CancelRemove`. */
 @Composable
 fun RemoveContactDialog(ui: UiView, modals: ModalsView, onRemove: (String) -> Unit, onCancel: () -> Unit) {
     AlertDialog(
@@ -291,8 +294,7 @@ fun RemoveContactDialog(ui: UiView, modals: ModalsView, onRemove: (String) -> Un
                 if (modals.confirmRemoveName.isNotEmpty()) Text(modals.confirmRemoveName, style = MaterialTheme.typography.titleMedium)
                 MonoText(ui.confirmRemoveAddress, middle = true)
                 Text(
-                    if (managing(ui)) "Only removes it from your contacts. Sending to this address again adds it back."
-                    else "Only removes it from recents. Sending to this address again adds it back.",
+                    "Any name or quantum key saved with it is deleted. Sending to this address again adds it back without them.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
