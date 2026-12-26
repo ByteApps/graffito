@@ -3584,7 +3584,7 @@ pub fn on_add_recipient_open(&mut self) {
         self.view.ui.picking_extra = true;
         self.view.ui.contact_input = "".into();
         self.view.ui.status = "".into();
-        self.view.ui.pick_mode = "compose".into();
+        self.set_pick_mode("compose");
         self.pull_icloud_contacts_on_open();
         self.view.ui.screen = Route::Contacts;
     }

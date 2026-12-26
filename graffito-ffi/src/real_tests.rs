@@ -1481,6 +1481,40 @@ fn contacts_from_settings_edit_and_never_pick() {
     f.wait("notebooks", |a| a.route() == Route::Notebooks);
 }
 
+/// A scan open while Contacts changes between picker and "manage" answers
+/// nobody: its result arrives after the change, through the production session.
+#[test]
+fn a_scan_does_not_cross_between_the_picker_and_contacts_from_settings() {
+    let compose = || Action::Home(HomeAction::ComposeOpen);
+    let sweep = || Action::Settings(SettingsAction::SweepOpen);
+    let manage = || Action::Settings(SettingsAction::OpenContacts);
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    for (from, to, mode) in [
+        (manage(), compose(), "compose"),
+        (manage(), sweep(), "sweep"),
+        (compose(), manage(), "manage"),
+        (sweep(), manage(), "manage"),
+    ] {
+        f.app.dispatch(from);
+        f.app.dispatch(Action::Contacts(ContactsAction::ContactScan));
+        f.wait("overlay", |a| a.ui().scanning);
+        let s = f.app.scan_session();
+        f.app.dispatch(to);
+        push(&s, ADDR.as_bytes(), 3);
+        // Something after the result, to know that it was handled.
+        let toast = f.app.ui().toast_nonce;
+        f.app.dispatch(Action::Ui(UiAction::CopyText("address".into(), "x".into())));
+        f.wait("handled", |a| a.ui().toast_nonce != toast);
+        let ui = f.app.ui();
+        assert_eq!((f.app.route(), ui.pick_mode.as_str()), (Route::Contacts, mode));
+        assert_eq!((ui.rename_address.as_str(), ui.sweep_dest.as_str(), ui.contact_input.as_str()), ("", "", ""), "{mode}");
+        assert!(!ui.directed && !ui.scanning, "{mode}");
+    }
+}
+
 #[test]
 fn inject_scan_in_a_real_app_follows_the_test_hooks_feature() {
     let f = Fixture::start(true, false);

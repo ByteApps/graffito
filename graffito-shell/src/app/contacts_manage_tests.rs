@@ -3,6 +3,7 @@
 //! picks a recipient or a destination. Every step is the action a client
 //! sends, back included; nothing touches the network.
 
+use super::money_text_tests::{end_scan, end_spending_scan_of, fail_spending_scan, pass_spending_scan};
 use super::*;
 use crate::scan::Outcome;
 use crate::{
@@ -368,4 +369,290 @@ fn a_visit_ends_an_open_add_recipient() {
     app.pick(&address(2));
     assert_eq!(app.st.to_address, Some(address(2)));
     assert!(app.st.to_addresses_extra.is_empty());
+}
+
+/// A draft to `to` that waits behind Settings, with Contacts open.
+fn draft_behind_contacts(to: &[u8]) -> App {
+    let mut app = App::notebook();
+    app.send(HomeAction::ComposeOpen);
+    app.pick(&address(to[0]));
+    for more in &to[1..] {
+        app.send(ComposeAction::AddRecipientOpen);
+        app.pick(&address(*more));
+    }
+    app.st.on_set_compose_visibility(true);
+    app.send(ComposeAction::ComposeEditDefaults);
+    app.send(SettingsAction::OpenContacts);
+    app
+}
+
+fn back_to_draft(app: &mut App) {
+    app.send(UiAction::NavBack);
+    app.send(UiAction::NavBack);
+    assert_eq!(app.st.view.ui.screen, Route::Compose);
+}
+
+fn back_to_contacts(app: &mut App) {
+    app.send(ComposeAction::ComposeEditDefaults);
+    app.send(SettingsAction::OpenContacts);
+}
+
+/// The draft's quantum layer is the contact's key of now: added, removed, and
+/// gone with the contact.
+#[test]
+fn a_waiting_draft_uses_the_key_the_contact_has_now() {
+    let a = address(1);
+    let mut app = draft_behind_contacts(&[1]);
+    let layer = |app: &App| (app.st.view.compose.pq_mlkem_available, app.st.view.compose.pq_mlkem_enabled, app.st.pq_pill_state().0);
+    let off = (false, false, "No quantum key".to_string());
+    let on = (true, true, "Quantum protection 768".to_string());
+    assert_eq!(layer(&app), off);
+    let set = |app: &mut App| {
+        app.pick(&a);
+        app.send(UiAction::ContactPqSet(key_armor()));
+        app.send(ModalsAction::SaveRename(String::new()));
+        back_to_draft(app);
+    };
+    set(&mut app);
+    assert_eq!(layer(&app), on, "key added");
+    back_to_contacts(&mut app);
+    app.pick(&a);
+    app.send(UiAction::ContactPqRemove);
+    app.send(ModalsAction::SaveRename(String::new()));
+    back_to_draft(&mut app);
+    assert_eq!(layer(&app), off, "key removed");
+    back_to_contacts(&mut app);
+    set(&mut app);
+    assert_eq!(layer(&app), on);
+    back_to_contacts(&mut app);
+    app.send(ContactsAction::ConfirmRemove(a.clone(), String::new()));
+    app.send(ModalsAction::RemoveContact(a.clone()));
+    back_to_draft(&mut app);
+    assert_eq!(layer(&app), off, "contact removed");
+    assert_eq!(app.st.to_address, Some(a));
+}
+
+/// Names follow the list, recipients do not move.
+#[test]
+fn a_waiting_draft_shows_the_names_of_now() {
+    let (a, b) = (address(1), address(2));
+    let mut app = draft_behind_contacts(&[1, 2]);
+    let to = (app.st.to_address.clone(), app.st.to_addresses_extra.clone());
+    let shown = |app: &App| (app.st.view.ui.to_label.clone(), app.st.view.compose.to_chips[0].name.clone());
+    app.save(&a, "Alice");
+    app.save(&b, "Bob");
+    back_to_draft(&mut app);
+    assert_eq!(shown(&app), ("Alice".to_string(), "Bob".to_string()));
+    back_to_contacts(&mut app);
+    for x in [&a, &b] {
+        app.send(ContactsAction::ConfirmRemove(x.clone(), String::new()));
+        app.send(ModalsAction::RemoveContact(x.clone()));
+    }
+    back_to_draft(&mut app);
+    assert_eq!(shown(&app), (a.clone(), String::new()));
+    assert_eq!((app.st.to_address.clone(), app.st.to_addresses_extra.clone()), to);
+}
+
+/// A note to yourself keeps its label.
+#[test]
+fn a_waiting_note_to_self_keeps_its_label() {
+    let mut app = App::notebook();
+    app.send(HomeAction::ComposeOpen);
+    app.pick("self");
+    let label = app.st.view.ui.to_label.clone();
+    back_to_contacts(&mut app);
+    app.save(&address(1), "Alice");
+    back_to_draft(&mut app);
+    assert_eq!(app.st.view.ui.to_label, label);
+}
+
+/// `left` places short of a full list, with Contacts open.
+fn nearly_full(left: usize) -> App {
+    let mut app = App::list();
+    for i in 0..CONTACTS_CAP - left {
+        app.st.touch_contact(&format!("contact {i}"));
+    }
+    app.manage();
+    app
+}
+
+#[test]
+fn a_full_list_refuses_a_new_contact_and_drops_nobody() {
+    let a = address(1);
+    // Refused before the editor opens.
+    let mut app = nearly_full(0);
+    let before = app.st.contacts.clone();
+    app.pick(&a);
+    assert_eq!((app.st.view.ui.rename_address.as_str(), app.st.view.ui.status.as_str()), ("", crate::copy::CONTACTS_FULL));
+    assert_eq!(app.st.contacts, before);
+    // The editor opened by itself: Save, and the quantum key.
+    app.send(UiAction::StartRename(a.clone(), String::new(), false));
+    app.send(UiAction::ContactPqSet(key_armor()));
+    assert_eq!(app.st.view.modals.rename_pq_error, crate::copy::CONTACTS_FULL);
+    assert_eq!(app.st.contacts, before);
+    app.send(ModalsAction::SaveRename("Alice".into()));
+    assert_eq!(app.st.view.ui.status, crate::copy::CONTACTS_FULL);
+    assert_eq!(app.st.contacts, before);
+    app.assert_managing();
+    // One that is saved can still be edited.
+    app.save(&before[5].address, "Eve");
+    assert_eq!((app.st.contacts.len(), app.st.contacts[5].name.as_str()), (CONTACTS_CAP, "Eve"));
+    // The last place can be used.
+    let mut app = nearly_full(1);
+    app.save(&a, "Alice");
+    assert_eq!(app.st.contacts.len(), CONTACTS_CAP);
+}
+
+/// Scans that end meanwhile say nothing here, whatever is shown.
+#[test]
+fn a_background_scan_leaves_the_message_alone() {
+    let found = || Some(Ok(app_core::notes_core::bundle::SyncBundle { network: "regtest".into(), full: true, tip_height: 2, ..Default::default() }));
+    let mut app = App::notebook();
+    app.manage();
+    for own in ["", "bc1qnotanaddress"] {
+        app.pick(own);
+        let shown = app.st.view.ui.status.clone();
+        assert_eq!(shown.is_empty(), own.is_empty());
+        let says = |app: &App, what: &str| assert_eq!(app.st.view.ui.status, shown, "{what}");
+        for text in [crate::copy::SYNCING, crate::copy::SCANNING_SPENDING] {
+            app.st.set_sync_status(text);
+            says(&app, text);
+        }
+        end_scan(&mut app.st, found());
+        says(&app, "notes found");
+        end_scan(&mut app.st, None);
+        says(&app, "nothing new");
+        end_scan(&mut app.st, Some(Err("transport: operation timed out".into())));
+        says(&app, "notes failed");
+        fail_spending_scan(&mut app.st, "timed out");
+        says(&app, "spending failed");
+        pass_spending_scan(&mut app.st);
+        says(&app, "spending done");
+        end_spending_scan_of(&mut app.st, 7, Err("timed out".into()));
+        says(&app, "another account's");
+        for account in [app.st.account, 7] {
+            app.st.apply_wallet_stores_refresh_result(WalletStoresRefreshResult {
+                purpose: WalletStoresPurpose::Coins,
+                fp8: app.st.notebooks_fp8.clone().unwrap(),
+                network: app.st.network,
+                account,
+                current_index: None,
+                current_address: None,
+                current_statuses: Vec::new(),
+                current_dropped_lookup: HashMap::new(),
+                current_dropped_unspent: HashMap::new(),
+                results: Vec::new(),
+                change: Err("timed out".into()),
+            });
+            says(&app, "the whole wallet");
+        }
+    }
+}
+
+/// A key or a name typed for one contact never lands on another.
+#[test]
+fn an_open_editor_keeps_its_contact() {
+    let (a, b) = (address(1), address(2));
+    let mut app = App::list();
+    app.manage();
+    app.save(&b, "Bob");
+    app.pick(&a);
+    app.pick(&b);
+    app.scan(&b);
+    app.pick("bc1qnotanaddress");
+    assert_eq!(app.st.view.ui.status, "", "no message behind the editor");
+    app.send(UiAction::StartRename(b.clone(), "Bob".into(), false));
+    assert_eq!(app.st.view.ui.rename_address, a);
+    app.send(UiAction::ContactPqSet(key_armor()));
+    app.send(ModalsAction::SaveRename("Alice".into()));
+    let of = |x: &str| app.st.contacts.iter().find(|c| c.address == x).unwrap();
+    assert_eq!((of(&a).name.as_str(), of(&a).mlkem_ek.is_some()), ("Alice", true));
+    assert_eq!((of(&b).name.as_str(), of(&b).mlkem_ek.is_some()), ("Bob", false));
+}
+
+#[test]
+fn opening_closes_an_editor_left_open() {
+    let mut app = App::notebook();
+    app.send(HomeAction::ComposeOpen);
+    app.send(UiAction::StartRename(address(1), "Alice".into(), true));
+    app.send(UiAction::ContactPqSet("not a key".into()));
+    app.st.view.modals.rename_pq_input = "typed".into();
+    app.send(ContactsAction::ConfirmRemove(address(1), "Alice".into()));
+    app.send(SettingsAction::OpenContacts);
+    let (ui, m) = (&app.st.view.ui, &app.st.view.modals);
+    assert_eq!((ui.rename_address.as_str(), ui.confirm_remove_address.as_str(), ui.rename_pq_display.as_str()), ("", "", ""));
+    assert_eq!((m.rename_input.as_str(), m.rename_pq_input.as_str(), m.rename_pq_error.as_str()), ("", "", ""));
+    assert!(!m.rename_synced);
+    app.pick(&address(2));
+    assert_eq!(app.st.view.ui.rename_address, address(2));
+}
+
+/// One contact per address, whatever the letter case it comes in.
+#[test]
+fn letter_case_makes_no_second_contact() {
+    let a = address(1);
+    for with_key in [false, true] {
+        // Saved in lower case, then in capitals, and the other way round.
+        for saved_in_capitals in [false, true] {
+            let mut app = App::list();
+            let saved = if saved_in_capitals { a.to_uppercase() } else { a.clone() };
+            app.st.touch_contact(&saved);
+            app.st.contacts[0].synced = true;
+            app.manage();
+            let other = if saved_in_capitals { a.clone() } else { a.to_uppercase() };
+            app.send(UiAction::StartRename(other.clone(), String::new(), false));
+            assert_eq!(app.st.view.ui.rename_address, saved);
+            if with_key {
+                app.send(UiAction::ContactPqSet(key_armor()));
+            }
+            app.send(ModalsAction::SaveRename("Alice".into()));
+            assert_eq!(app.rows(), [(saved, "Alice".to_string())]);
+            assert!(app.st.contacts[0].synced);
+            assert_eq!(app.st.contacts[0].mlkem_ek.is_some(), with_key);
+        }
+        // New: saved in lower case.
+        let mut app = App::list();
+        app.manage();
+        app.send(UiAction::StartRename(a.to_uppercase(), String::new(), false));
+        if with_key {
+            app.send(UiAction::ContactPqSet(key_armor()));
+        }
+        app.send(ModalsAction::SaveRename("Alice".into()));
+        assert_eq!(app.rows(), [(a.clone(), "Alice".to_string())]);
+    }
+    // Base58 is kept letter for letter. (The app sends to bech32 only, so such
+    // a contact can be there, but not be added.)
+    let base58 = "mfWxJ45yp2SFn7UciZyNpvDKrzbhyfKrY8";
+    let mut app = App::list();
+    app.st.touch_contact(base58);
+    app.manage();
+    app.send(UiAction::StartRename(base58.to_lowercase(), String::new(), false));
+    assert_eq!(app.st.view.ui.rename_address, base58.to_lowercase(), "not taken for the saved one");
+    app.send(ModalsAction::SaveRename("Wrong".into()));
+    app.send(UiAction::StartRename(base58.into(), String::new(), false));
+    app.send(ModalsAction::SaveRename("Old".into()));
+    assert_eq!(app.rows(), [(base58.to_string(), "Old".to_string())]);
+}
+
+/// A scan open across the change drops: nothing is left for it to answer.
+#[test]
+fn opening_the_other_kind_of_contacts_drops_an_open_scan() {
+    let openers: [Action; 4] = [
+        HomeAction::ComposeOpen.into(),
+        SettingsAction::SweepOpen.into(),
+        ComposeAction::AddRecipientOpen.into(),
+        SettingsAction::OpenContacts.into(),
+    ];
+    for open in openers {
+        let mut app = App::notebook();
+        app.manage();
+        app.send(ContactsAction::ContactScan);
+        app.send(open.clone());
+        assert!(!app.st.view.ui.scanning && app.st.view.modals.scan_purpose.is_none(), "{open:?}");
+    }
+    let mut app = App::notebook();
+    app.send(HomeAction::ComposeOpen);
+    app.send(ContactsAction::ContactScan);
+    app.send(SettingsAction::OpenContacts);
+    assert!(!app.st.view.ui.scanning && app.st.view.modals.scan_purpose.is_none());
 }

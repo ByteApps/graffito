@@ -267,13 +267,7 @@ pub fn pick_contact_core(&mut self, addr: &str) {
         // extra-recipient chips use (a raw address next to a named chip
         // read as inconsistent; Sal 2026-07-19). The address stays
         // verifiable on the byte-truth confirm screen.
-        let display = st
-            .contacts
-            .iter()
-            .find(|c| c.address == a && !c.name.is_empty())
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| a.clone());
-        st.view.ui.to_label = display.into();
+        st.view.ui.to_label = st.recipient_label(&a);
         st.to_address = Some(a);
         st.view.ui.directed = true;
     }
@@ -348,7 +342,10 @@ pub fn on_sync_contacts_now(&mut self) {
 /// touched: it says where Settings itself goes back to.
 pub fn on_open_contacts(&mut self) {
         println!("cb: open-contacts");
-        self.view.ui.pick_mode = "manage".into();
+        // An editor or a question left open is not about this visit.
+        self.on_cancel_rename();
+        self.on_cancel_remove();
+        self.set_pick_mode("manage");
         self.picking_extra = false;
         self.view.ui.picking_extra = false;
         self.pull_icloud_contacts_on_open();
@@ -367,29 +364,78 @@ fn saved_contact(&self, addr: &str) -> Option<&app_core::store::Contact> {
         self.contacts.iter().find(|c| c.address == addr && (c.network == net || c.network.is_empty()))
     }
 
+/// The one spelling of `addr` to edit: a saved contact's own, else the address
+/// in lower case where that is one (bech32, which a QR code often holds in
+/// capitals), else as it is. Base58 has a meaning in its letter case and keeps
+/// it. `None`: not an address of this network.
+fn contact_address(&self, addr: &str) -> Option<String> {
+        let a = normalize_addr(addr);
+        if self.saved_contact(&a).is_some() {
+            return Some(a);
+        }
+        let lower = a.to_lowercase();
+        if Recipient::parse(self.network, &lower).is_ok() {
+            // The picker can have saved it in capitals.
+            let net = self.network.as_str();
+            let saved = self
+                .contacts
+                .iter()
+                .find(|c| c.address.eq_ignore_ascii_case(&lower) && (c.network == net || c.network.is_empty()));
+            return Some(saved.map_or(lower, |c| c.address.clone()));
+        }
+        Recipient::parse(self.network, &a).is_ok().then_some(a)
+    }
+
 /// Manage mode: open the contact editor for `addr`, saved or not. Nothing is
 /// saved here: an address that is new is added by Save
-/// ([`State::add_managed_contact`]), so Cancel leaves no trace.
+/// ([`State::add_managed_contact`]), so Cancel leaves no trace. While the
+/// editor is open for one contact, no other takes its place.
 fn edit_contact(&mut self, addr: &str) {
-        let mut a = normalize_addr(addr);
-        if a.is_empty() || a == "self" {
+        let a = normalize_addr(addr);
+        if a.is_empty() || a == "self" || !self.view.ui.rename_address.is_empty() {
             println!("cb: manage-contact ignored");
             return;
         }
-        if self.saved_contact(&a).is_none() {
-            // Lower case first: a QR code often holds the address in capitals.
-            let lower = a.to_lowercase();
-            if Recipient::parse(self.network, &lower).is_ok() {
-                a = lower;
-            } else if Recipient::parse(self.network, &a).is_err() {
-                println!("cb: manage-contact err=bad-address");
-                self.view.ui.status = crate::copy::invalid_address(self.network.as_str()).into();
-                return;
-            }
+        let Some(a) = self.contact_address(&a) else {
+            println!("cb: manage-contact err=bad-address");
+            self.view.ui.status = crate::copy::invalid_address(self.network.as_str()).into();
+            return;
+        };
+        if self.saved_contact(&a).is_none() && self.contacts.len() >= CONTACTS_CAP {
+            println!("cb: manage-contact err=full");
+            self.view.ui.status = crate::copy::CONTACTS_FULL.into();
+            return;
         }
-        let (name, synced) = self.saved_contact(&a).map(|c| (c.name.clone(), c.synced)).unwrap_or_default();
         self.view.ui.contact_input = "".into();
-        self.on_start_rename(a, name, synced);
+        self.on_start_rename(a, String::new(), false);
+    }
+
+/// `StartRename` in manage mode: which contact the editor opens for, with its
+/// saved name and "synced". `None`: the editor is open already.
+pub(in crate::app) fn managed_rename(&self, addr: String, name: String, synced: bool) -> Option<(String, String, bool)> {
+        if !self.managing_contacts() {
+            return Some((addr, name, synced));
+        }
+        if !self.view.ui.rename_address.is_empty() {
+            println!("cb: rename-start ignored");
+            return None;
+        }
+        let addr = self.contact_address(&addr).unwrap_or(addr);
+        Some(match self.saved_contact(&addr) {
+            Some(c) => (addr, c.name.clone(), c.synced),
+            None => (addr, name, synced),
+        })
+    }
+
+/// Open Contacts in `mode`. A scan still open on the other side of "manage" is
+/// dropped (its session finds no scan open), so what it reads can neither pick
+/// somebody nor open the editor.
+pub(in crate::app) fn set_pick_mode(&mut self, mode: &str) {
+        if mode == "manage" || self.view.ui.pick_mode == "manage" {
+            self.view.ui.scanning = false;
+            self.view.modals.scan_purpose = None;
+        }
+        self.view.ui.pick_mode = mode.into();
     }
 
 /// Only a real address can be added: `StartRename` brings any text.
@@ -399,24 +445,40 @@ fn is_new_managed_contact(&self, addr: &str) -> bool {
 
 /// Save in the editor, manage mode: a new address becomes a contact first, so
 /// that the name has something to go on. The picker adds contacts by itself
-/// and keeps ignoring an address it does not have.
-pub(in crate::app) fn add_managed_contact(&mut self, addr: &str) {
+/// and keeps ignoring an address it does not have. `Err` when the list is full:
+/// adding one here never drops another.
+pub(in crate::app) fn add_managed_contact(&mut self, addr: &str) -> Result<(), &'static str> {
         if self.is_new_managed_contact(addr) {
+            if self.contacts.len() >= CONTACTS_CAP {
+                return Err(crate::copy::CONTACTS_FULL);
+            }
             self.touch_contact(addr);
         }
+        Ok(())
     }
 
 /// `update_home` repaints the list only while a notebook is open; Settings
-/// opens Contacts without one too.
+/// opens Contacts without one too. A draft that waits behind Settings shows
+/// the names as they are now; whom it goes to does not change.
 pub(in crate::app) fn refresh_managed_contacts(&mut self) {
         if self.managing_contacts() {
             self.refresh_contacts();
+            if let Some(a) = &self.to_address {
+                self.view.ui.to_label = self.recipient_label(a);
+            }
+            self.refresh_to_chips();
         }
+    }
+
+/// What compose calls the recipient `addr`: the contact's name, else the address.
+fn recipient_label(&self, addr: &str) -> String {
+        let named = self.contacts.iter().find(|c| c.address == addr && !c.name.is_empty());
+        named.map_or_else(|| addr.to_string(), |c| c.name.clone())
     }
 
 /// [`State::add_managed_contact`] for a quantum public key, which the editor sets before the name:
 /// a key that is refused adds nobody.
-pub(in crate::app) fn add_managed_contact_for_key(&mut self, addr: &str, key: &str) -> Result<(), app_core::Error> {
+pub(in crate::app) fn add_managed_contact_for_key(&mut self, addr: &str, key: &str) -> Result<(), String> {
         if self.is_new_managed_contact(addr) {
             let mut nobody = app_core::store::Contact {
                 address: String::new(),
@@ -426,8 +488,8 @@ pub(in crate::app) fn add_managed_contact_for_key(&mut self, addr: &str, key: &s
                 synced: false,
                 mlkem_ek: None,
             };
-            app_core::pqkeys::set_contact_pq_key(&mut nobody, key)?;
-            self.touch_contact(addr);
+            app_core::pqkeys::set_contact_pq_key(&mut nobody, key).map_err(|e| e.to_string())?;
+            self.add_managed_contact(addr)?;
         }
         Ok(())
     }
