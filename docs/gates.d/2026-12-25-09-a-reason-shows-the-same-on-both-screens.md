@@ -1,0 +1,1 @@
+- One reason on two screens: Compose sent the user to Pay from for a mix of two external wallets, and Pay from said the opposite (select more coins). Both now take the reason from one helper. Its test covers both tap orders (the last coin from the notebook, or from an external wallet) and no coin chosen. Gate: `WaveFourScreensTest.payFromSaysTheShellsReasonForAMixThatCannotPay`.

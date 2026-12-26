@@ -43,6 +43,7 @@ import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.ScreenScaffold
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ComposeAction
+import uniffi.graffito_shell.ComposeView
 import uniffi.graffito_shell.PayFromAction
 import uniffi.graffito_shell.PayFromView
 import uniffi.graffito_shell.Route
@@ -50,6 +51,9 @@ import uniffi.graffito_shell.SpendCoin
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.UiView
 import uniffi.graffito_shell.ViewInput
+
+/** `copy::NO_COINS_SELECTED`: the shell's cost line while no coin is chosen, a fragment and not a sentence. */
+private const val NO_COINS_SELECTED = "no coins selected"
 
 /** The shell sends a coin's value as bare digits ("35000"); show it with the locale's thousands separators. */
 private fun groupedSats(value: String): String =
@@ -62,7 +66,7 @@ private fun groupedSats(value: String): String =
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
+fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
     ScreenScaffold(
         Route.PAY_FROM, "Pay from", onBack, compact = true,
         actions = {
@@ -79,9 +83,11 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (view.payfromRequiredLine.isNotEmpty()) SummaryLine("Needed", view.payfromRequiredLine)
                         if (ui.payfromSelectedLine.isNotEmpty()) SummaryLine("Selected", ui.payfromSelectedLine)
+                        // The shell's own reason, as in Compose; with no coin chosen, what to do.
+                        val reason = whyCoinsCannotPay(ui, compose).takeUnless { it == NO_COINS_SELECTED }
                         if (!ui.spendEnough) {
                             Text(
-                                "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
+                                reason ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             TextButton(
@@ -114,7 +120,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
-            if (ui.mixedLinkageHint) {
+            if (ui.mixedLinkageHint && whyCoinsCannotPay(ui, compose) == null) {
                 Text(
                     "This note spends coins from more than one wallet: their addresses become publicly linked on-chain.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
@@ -183,8 +189,8 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
                 Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(strategy == 0, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(0))) }, { Text(COINS_FEWEST) }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
-                FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text(COINS_SMALLEST) }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
+                FilterChip(strategy == 0, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(0))) }, { Text(COINS_FEWEST) }, leadingIcon = selectedCheck(strategy == 0), modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
+                FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text(COINS_SMALLEST) }, leadingIcon = selectedCheck(strategy == 1), modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
             }
             val hint = when (strategy) { 0 -> COINS_FEWEST_HINT; 1 -> COINS_SMALLEST_HINT; else -> null }
             if (hint != null) Text(hint, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

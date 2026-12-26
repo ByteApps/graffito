@@ -129,6 +129,14 @@ fun composeOversize(view: ComposeView): Boolean = view.costLine.contains("too la
 /** An external wallet is set, but its chosen coins or its change stop Review: the bar says why. */
 private fun externalStopsReview(ui: UiView): Boolean = ui.fundExternal && ui.fundingReady && !ui.spendEnough
 
+/** A mix of wallets cannot pay and the shell has a line that says why: the bar shows it instead of the generic reason. */
+private fun mixCannotPay(ui: UiView, view: ComposeView): Boolean =
+    !ui.fundExternal && !ui.spendEnough && ui.mixedLinkageHint && view.costLine.isNotEmpty()
+
+/** The shell's own sentence for why the chosen coins cannot pay, or null: Pay from gives the same reason as the bar here. */
+internal fun whyCoinsCannotPay(ui: UiView, view: ComposeView): String? =
+    view.costLine.takeIf { it.isNotEmpty() && !composeOversize(view) && (mixCannotPay(ui, view) || externalStopsReview(ui)) }
+
 /** What the Review button says (UX plan: "Review"; watch-only and external signing continue to "Sign on another device"). */
 fun composeReviewLabel(ui: UiView, view: ComposeView): String = when {
     view.composeSending -> if (ui.composeStage == "broadcasting") "Publishing…" else "Signing…"
@@ -196,9 +204,9 @@ fun ComposeScreen(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            CostSection(ui, view)
+            CostSection(ui, view, text.text.isNotBlank())
             OptionsRow(ui, view, dispatch)
-            Problems(ui)
+            Problems(ui, view)
             // A watch-only notebook builds public notes only, whatever the (private) draft flag says.
             val publicNote = ui.watchOnly || !view.composePrivate
             Text(
@@ -433,7 +441,7 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
 
 /** One line, "Costs about N sats", that opens the breakdown (the UX plan's decision 10). */
 @Composable
-private fun CostSection(ui: UiView, view: ComposeView) {
+private fun CostSection(ui: UiView, view: ComposeView, hasText: Boolean) {
     var open by rememberSaveable { mutableStateOf(false) }
     val structured = view.costSize.isNotEmpty() || view.costFee.isNotEmpty()
     if (structured) {
@@ -462,8 +470,11 @@ private fun CostSection(ui: UiView, view: ComposeView) {
                 }
             }
         }
-    } else if (view.costLine.isNotEmpty() && !composeOversize(view) && !(externalStopsReview(ui) && ui.status.isEmpty())) {
-        // What stops Review (an oversize note, an external wallet's coins) is said in the bottom bar, next to the button.
+    } else if (view.costLine.isNotEmpty() && !composeOversize(view) &&
+        !((externalStopsReview(ui) || (hasText && mixCannotPay(ui, view))) && ui.status.isEmpty())
+    ) {
+        // What stops Review (an oversize note, an external wallet's coins, a mix that cannot pay) is said in the bottom
+        // bar, next to the button.
         Text(view.costLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -483,9 +494,10 @@ private fun CostRow(label: String, value: String) {
  * Page-level warnings: a coin mix that links wallets. What stops Review (funds, gift, size) is in the bar. The shell's own refusals reach the user through [StatusLine].
  */
 @Composable
-private fun Problems(ui: UiView) {
+private fun Problems(ui: UiView, view: ComposeView) {
     // Not enough funds and a too-small gift are reasons for the bottom bar (with their action), not page cards.
-    if (ui.mixedLinkageHint) {
+    // Not while these coins cannot pay at all: the bar says so, and the two would contradict.
+    if (ui.mixedLinkageHint && whyCoinsCannotPay(ui, view) == null) {
         Problem("This note spends coins from more than one wallet", "Their addresses become publicly linked on-chain.", action = null)
     }
 }
@@ -528,6 +540,8 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
         ui.status.isNotEmpty() -> ui.status to emptyList()
         !hasText -> "Write a note first." to emptyList()
         composeOversize(view) -> "This note is too long to publish. Shorten it$over." to listOfNotNull(useLarger.takeIf { view.oversizeOfferBump })
+        // The shell's own sentence about the mix first; the generic one only when it has none.
+        mixCannotPay(ui, view) -> view.costLine to listOf(chooseWalletCoins)
         !ui.fundExternal && !ui.spendEnough && hasText -> "Not enough funds for this note.$needs" to listOf(chooseCoins, addFunds)
         ui.directed && !view.giftValid -> "The gift is too small." to listOf(fixGift)
         // The shell's own sentence says what is wrong with the chosen coins; it has none when no coin is chosen.
@@ -885,10 +899,8 @@ private fun QuantumSheet(view: ComposeView, directed: Boolean, dispatch: (Action
         Text("Quantum protection", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = on, onCheckedChange = null, enabled = view.pqMlkemAvailable)
     }
-    // A note to myself: the shell's caption for a key that is there (it warns about losing it) only while protection
-    // uses it; while the key is being checked, couldn't be read or can't be opened, the caption always.
-    val keyThere = !directed && (view.pqKeyState == QuantumKeyState.READY || view.pqKeyState == QuantumKeyState.SAVED)
-    if (view.pqMlkemCaption.isNotEmpty() && (!keyThere || on)) {
+    // The shell's caption as it is: for a note to myself with the layer off it says the note does not use the key.
+    if (view.pqMlkemCaption.isNotEmpty()) {
         val bad = if (directed) !view.pqMlkemAvailable else view.pqKeyState == QuantumKeyState.LOST
         Text(
             view.pqMlkemCaption, style = MaterialTheme.typography.bodyMedium,
