@@ -35,6 +35,8 @@ impl State {
             Action::Modals(x) => self.dispatch_modals(x),
             Action::Notebooks(x) => self.dispatch_notebooks(x),
             Action::Settings(x) => self.dispatch_settings(x),
+            Action::FundingWallets(x) => self.dispatch_funding_wallets(x),
+            Action::FundingWalletScreen(x) => self.dispatch_funding_wallet_screen(x),
             other => panic!("not routed in this test helper: {other:?}"),
         }
     }

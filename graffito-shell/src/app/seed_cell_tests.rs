@@ -431,14 +431,14 @@ fn no_other_field_holds_the_seed() {
     }
 }
 
-/// `extract_descriptor` finds the same text as before, as a slice of its input.
+/// `extract_descriptor` finds the whole descriptor, as a slice of its input.
 #[test]
 fn a_pasted_descriptor_is_found_without_a_copy() {
     let d = format!("tr([73c5da0a/86'/1'/0']{TPUB}/<0;1>/*)");
     for (input, want) in [
         (String::new(), ""),
         (format!(" {TPUB}\n"), TPUB),
-        (format!("  {d} \n"), "tr([73c5da0a/86"), // a quote has always ended the text
+        (format!("  {d} \n"), &*d),
         (format!("{{\"desc\":\"wpkh({TPUB}/0/*)\",\"x\":1}}"), &*format!("wpkh({TPUB}/0/*)")),
         ("a wpkh(A) b tr(B), c".into(), "tr(B)"), // taproot first
     ] {
