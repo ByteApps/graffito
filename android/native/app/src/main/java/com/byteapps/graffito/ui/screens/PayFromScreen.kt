@@ -120,7 +120,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch:
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
-            if (ui.mixedLinkageHint) {
+            if (ui.mixedLinkageHint && whyCoinsCannotPay(ui, compose) == null) {
                 Text(
                     "This note spends coins from more than one wallet: their addresses become publicly linked on-chain.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,

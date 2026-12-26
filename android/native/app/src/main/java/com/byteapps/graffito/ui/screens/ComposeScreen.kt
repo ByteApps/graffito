@@ -206,7 +206,7 @@ fun ComposeScreen(
             }
             CostSection(ui, view, text.text.isNotBlank())
             OptionsRow(ui, view, dispatch)
-            Problems(ui)
+            Problems(ui, view)
             // A watch-only notebook builds public notes only, whatever the (private) draft flag says.
             val publicNote = ui.watchOnly || !view.composePrivate
             Text(
@@ -494,9 +494,10 @@ private fun CostRow(label: String, value: String) {
  * Page-level warnings: a coin mix that links wallets. What stops Review (funds, gift, size) is in the bar. The shell's own refusals reach the user through [StatusLine].
  */
 @Composable
-private fun Problems(ui: UiView) {
+private fun Problems(ui: UiView, view: ComposeView) {
     // Not enough funds and a too-small gift are reasons for the bottom bar (with their action), not page cards.
-    if (ui.mixedLinkageHint) {
+    // Not while these coins cannot pay at all: the bar says so, and the two would contradict.
+    if (ui.mixedLinkageHint && whyCoinsCannotPay(ui, view) == null) {
         Problem("This note spends coins from more than one wallet", "Their addresses become publicly linked on-chain.", action = null)
     }
 }

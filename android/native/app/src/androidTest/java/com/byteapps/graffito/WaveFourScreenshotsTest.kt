@@ -135,7 +135,7 @@ class WaveFourScreenshotsTest {
             Shot("compose-insufficient-funds", Route.COMPOSE, typed.copy(ui = typed.ui.copy(spendEnough = false))),
             Shot("compose-mix-two-wallets", Route.COMPOSE, typed.copy(
                 ui = typed.ui.copy(mixedLinkageHint = true, spendEnough = false),
-                compose = typed.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from."),
+                compose = typed.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them."),
             )),
             Shot("compose-gift-too-small", Route.COMPOSE, typed.copy(compose = typed.compose.copy(giftSats = "100", giftValid = false, giftError = "below dust (330 sats)"))),
             Shot("compose-too-large", Route.COMPOSE, typed.copy(compose = typed.compose.copy(costSize = "", costFee = "", costLine = "note is too large to broadcast"))),
@@ -165,7 +165,7 @@ class WaveFourScreenshotsTest {
             Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
             Shot("pay-from-two-wallets", Route.PAY_FROM, pf.copy(
                 ui = pf.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "35,000 sats"),
-                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from."),
+                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them."),
             )),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             Shot("change", Route.CHANGE, ch),

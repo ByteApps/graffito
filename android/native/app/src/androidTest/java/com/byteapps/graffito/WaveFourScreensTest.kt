@@ -271,7 +271,7 @@ class WaveFourScreensTest {
 
     @Test fun aMixThatCannotPaySaysTheShellsLineInTheBar() {
         // `copy::ONE_EXTERNAL_WALLET`: the shell's cost line for such a mix.
-        val line = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from."
+        val line = "Only one external wallet can pay for a note. Choose coins from only one of them."
         val n = notebookCompose()
         val v = n.copy(
             ui = n.ui.copy(mixedLinkageHint = true, spendEnough = false),
@@ -282,6 +282,7 @@ class WaveFourScreensTest {
         // Once, and in the bar.
         rule.onNodeWithText(line).assertIsDisplayed()
         assertEquals(0, onText("Not enough funds for this note."))
+        assertEquals("nothing is spent, so nothing gets linked", 0, onText("This note spends coins from more than one wallet"))
         rule.onNodeWithText("Choose coins").settledClick(rule)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
         // No line from the shell: the generic reason.
@@ -406,7 +407,7 @@ class WaveFourScreensTest {
 
     /** Where "Choose coins" of that mix leads: the same reason, and not "select more coins, or add funds". */
     @Test fun payFromSaysTheShellsReasonForAMixThatCannotPay() {
-        val line = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from."
+        val line = "Only one external wallet can pay for a note. Choose coins from only one of them."
         val p = fixture("pay-from")
         val v = p.copy(ui = p.ui.copy(payfromSelectedLine = "35,000 sats"), compose = p.compose.copy(costSize = "", costFee = "", costLine = line))
         // The last coin tapped was the notebook's; then an external wallet's.
@@ -418,6 +419,7 @@ class WaveFourScreensTest {
             rule.waitForIdle()
             rule.onNodeWithText(line).assertIsDisplayed()
             assertEquals(0, rule.onAllNodesWithText("Select more coins", substring = true).fetchSemanticsNodes().size)
+            assertEquals(0, rule.onAllNodesWithText("This note spends coins from more than one wallet", substring = true).fetchSemanticsNodes().size)
             assertEquals("Add funds stays: the reason may also be a shortfall", 1, count(Ids.COMPOSE_ADD_FUNDS))
         }
         // The last coin was tapped off: the shell's line is only a fragment, so the whole sentence stays.
