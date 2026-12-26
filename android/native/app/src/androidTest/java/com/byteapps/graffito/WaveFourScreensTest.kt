@@ -418,8 +418,13 @@ class WaveFourScreensTest {
             rule.waitForIdle()
             rule.onNodeWithText(line).assertIsDisplayed()
             assertEquals(0, rule.onAllNodesWithText("Select more coins", substring = true).fetchSemanticsNodes().size)
-            assertEquals(0, count(Ids.COMPOSE_ADD_FUNDS))
+            assertEquals("Add funds stays: the reason may also be a shortfall", 1, count(Ids.COMPOSE_ADD_FUNDS))
         }
+        // The last coin was tapped off: the shell's line is only a fragment, so the whole sentence stays.
+        views = externalLast.copy(ui = externalLast.ui.copy(payfromSelectedLine = "0 sats"), compose = v.compose.copy(costLine = "no coins selected"))
+        rule.waitForIdle()
+        rule.onNodeWithText("Select more coins", substring = true).assertIsDisplayed()
+        assertEquals(0, onText("no coins selected"))
     }
 
     @Test fun aWatchOnlyNotebookWarnsThatItsNotesArePublic() {

@@ -52,6 +52,9 @@ import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.UiView
 import uniffi.graffito_shell.ViewInput
 
+/** `payfrom_selected_line` while no coin is chosen. */
+private val NOTHING_CHOSEN = setOf("", "0 sats")
+
 /** The shell sends a coin's value as bare digits ("35000"); show it with the locale's thousands separators. */
 private fun groupedSats(value: String): String =
     value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance().format(it) } ?: value
@@ -80,14 +83,14 @@ fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch:
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (view.payfromRequiredLine.isNotEmpty()) SummaryLine("Needed", view.payfromRequiredLine)
                         if (ui.payfromSelectedLine.isNotEmpty()) SummaryLine("Selected", ui.payfromSelectedLine)
-                        // The shell's own reason, as in Compose: more coins or funds would not help then.
-                        val reason = whyCoinsCannotPay(ui, compose)
+                        // The shell's own reason, as in Compose; with no coin chosen, what to do.
+                        val reason = whyCoinsCannotPay(ui, compose).takeUnless { ui.payfromSelectedLine in NOTHING_CHOSEN }
                         if (!ui.spendEnough) {
                             Text(
                                 reason ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
-                            if (reason == null) TextButton(
+                            TextButton(
                                 onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
                             ) { Text("Add funds") }
