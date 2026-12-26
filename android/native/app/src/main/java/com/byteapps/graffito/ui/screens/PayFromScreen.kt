@@ -62,12 +62,13 @@ private fun groupedSats(value: String): String =
  * Choose the coins a note spends: a summary of what is required against what is selected, then each source
  * (notebook, spending wallet, external wallets) as a section that opens on its own. A coin tap includes or
  * excludes it; a header tap only shows or hides the section. The one insufficiency message sits under the summary.
- * [reason] is the shell's sentence for why these coins cannot pay ([whyCoinsCannotPay]), or null. This route is not a
- * secure one, so it gets that line only, never the Compose view with its passphrase and draft.
+ * [reason] is the sentence for why these coins cannot pay ([whyCoinsCannotPay]), or null; [refused]: more funds would
+ * not help (`ComposeView.coinsRefused`). This route is not a secure one, so it gets that line and that answer only,
+ * never the whole Compose view.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
+fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, refused: Boolean, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
     ScreenScaffold(
         Route.PAY_FROM, "Pay from", onBack, compact = true,
         actions = {
@@ -91,7 +92,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, dispatch: (Act
                                 shown ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
-                            TextButton(
+                            if (!refused) TextButton(
                                 onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
                             ) { Text("Add funds") }
@@ -102,7 +103,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, dispatch: (Act
                 else Card(cardModifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) { body() }
             }
             Source("Notebook", view.fundingNotebookBalance.ifEmpty { "0 sats" }, view.nbExpanded, "notebook", dispatch) {
-                CoinPanel(view.nbPanelTitle, view.nbPanelCoins, view.coinStrategy, "notebook", dispatch, offerAddFunds = ui.spendEnough)
+                CoinPanel(view.nbPanelTitle, view.nbPanelCoins, view.coinStrategy, "notebook", dispatch, offerAddFunds = ui.spendEnough || refused)
             }
             if (ui.spendingCapable && ui.spendingEnabled) {
                 Source("Spending wallet", view.spendingSummary, view.spExpanded, "spending", dispatch) {
@@ -121,7 +122,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, dispatch: (Act
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
-            if (ui.mixedLinkageHint && reason == null) {
+            if (ui.mixedLinkageHint && !refused) {
                 Text(
                     "This note spends coins from more than one wallet: their addresses become publicly linked on-chain.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,

@@ -21,6 +21,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_shell.QuantumKeyState
+import uniffi.graffito_shell.QuantumMessageKind
 import uniffi.graffito_shell.Route
 
 /**
@@ -101,16 +103,23 @@ class WaveSixScreenshotsTest {
             // A remove whose prompt was not passed: the user is still at Remove, and sees the line from there.
             Shot(
                 "quantum-keys-not-removed", Route.QUANTUM_KEYS,
-                hasKey.copy(quantumKeys = hasKey.quantumKeys.copy(pqImportError = "Not confirmed, so your quantum key was not removed.")),
+                hasKey.copy(quantumKeys = hasKey.quantumKeys.copy(pqImportError = "Not confirmed, so your quantum key was not removed.", pqImportErrorKind = QuantumMessageKind.NOTICE)),
             ) {
                 it.onNodeWithTag(Ids.PQ_REMOVE_KEY).performScrollTo().assertIsDisplayed()
                 it.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
                 Unit
             },
+            // The saved key could not be read: no card says so, and the line stays in the bar.
+            Shot("quantum-keys-unread", Route.QUANTUM_KEYS, noKey.copy(quantumKeys = noKey.quantumKeys.copy(
+                pqImportError = "Could not read your saved quantum key. A new one would replace it.",
+                pqImportErrorKind = QuantumMessageKind.KEY_STATE, pqKeyState = QuantumKeyState.UNREAD,
+            ))) { it.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed(); Unit },
             // A view-only identity has no seed-derived key: no card, Copy off with its reason.
             Shot("quantum-keys-view-only", Route.QUANTUM_KEYS, noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqKeyFingerprint = ""), ui = noKey.ui.copy(watchOnly = true))),
             Shot("quantum-keys-lost", Route.QUANTUM_KEYS, fixture("quantum-keys-lost")) {
-                it.onNodeWithTag(Ids.PQ_REMOVE_KEY).performScrollTo(); Unit
+                it.onNodeWithTag(Ids.PQ_REMOVE_KEY).performScrollTo()
+                it.onNodeWithTag(Ids.PQ_ERROR).assertDoesNotExist() // the card says it
+                Unit
             },
             Shot("quantum-keys-replace-dialog", Route.QUANTUM_KEYS, fixture("modal-pq-replace-confirm")),
             Shot("quantum-keys-remove-dialog", Route.QUANTUM_KEYS, hasKey) {
@@ -178,5 +187,5 @@ class WaveSixScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 21 }
+    companion object { const val SHOT_COUNT = 22 }
 }

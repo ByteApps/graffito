@@ -60,6 +60,7 @@ import com.byteapps.graffito.ui.secretKeyboard
 import com.byteapps.graffito.ui.secureDialogProperties
 import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_shell.QuantumKeyState
+import uniffi.graffito_shell.QuantumMessageKind
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.PrivateKeysAction
@@ -226,6 +227,14 @@ fun PrivateKeysScreen(
 
 private val PQ_LEVELS = listOf("512", "768", "1024")
 
+/**
+ * Whether the shell's line is pinned: always, except that a key that can't be opened has a card that says so and has
+ * Remove, and the line keeps Advanced, where the card is, open. A key that could not be read has no such card.
+ */
+private fun quantumLinePinned(ui: UiView, view: QuantumKeysView): Boolean = !(
+    view.pqImportErrorKind == QuantumMessageKind.KEY_STATE && view.pqKeyState == QuantumKeyState.LOST && ui.pqImportFp.isNotEmpty()
+)
+
 private fun levelDescription(view: QuantumKeysView, level: String): String = when (level) {
     "512" -> view.pqDesc512
     "768" -> view.pqDesc768
@@ -248,7 +257,7 @@ private fun levelDescription(view: QuantumKeysView, level: String): String = whe
  *
  * To replace or remove a saved key that still opens, the shell shows the system prompt after the question, where the
  * phone has a screen lock. While a check is up ([lockCheckUp]) the controls that lead there are off. The shell's line
- * about it (`pqImportError`) is pinned, since the tap that led to it can be anywhere in the list. The dialogs are drawn at the root
+ * about it (`pqImportError`) is pinned, since the tap that led to it can be anywhere in the list ([quantumLinePinned]). The dialogs are drawn at the root
  * ([PqBackupConfirmDialog], [PqExportPrivateDialog]); the remove confirm is local to this screen.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -284,7 +293,9 @@ fun QuantumKeysScreen(
         Route.QUANTUM_KEYS, "Quantum keys", onBack,
         bottomBar = {
             PinnedBar {
-                PinnedStatus(view.pqImportError, Ids.PQ_ERROR, error = true)
+                if (quantumLinePinned(ui, view)) {
+                    PinnedStatus(view.pqImportError, Ids.PQ_ERROR, error = view.pqImportErrorKind == QuantumMessageKind.FAILURE)
+                }
                 Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!hasDerived) {
                         Text("View-only keys have no quantum key to share.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

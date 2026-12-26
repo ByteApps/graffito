@@ -319,6 +319,18 @@ class WaveSixScreensTest {
         rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 0 }
     }
 
+    /** The lines after a tap are not named fixtures: `WaveFourScreensTest.theQuantumLineHasTheErrorColourOnlyForAFailure`. */
+    @Test fun aLostKeyIsSaidByItsCardAndNotInTheBar() {
+        launch("quantum-keys-lost", Route.QUANTUM_KEYS)
+        val app = fixtureApp("quantum-keys-lost")
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_MY_KEY) == 1 }
+        assertEquals(app.ui().pqImportFp, textOf(Ids.PQ_MY_KEY))
+        assertEquals(1, textCount("Removing it lets you add a key again."))
+        assertEquals(1, count(Ids.PQ_REMOVE_KEY))
+        assertTrue("the shell has a line", app.quantumKeys().pqImportError.isNotEmpty())
+        assertEquals("and the bar leaves it to the card", 0, count(Ids.PQ_ERROR))
+    }
+
     @Test fun noSeparateKeyMeansNoExportOrRemove() {
         launch("quantum-keys-no-key", Route.QUANTUM_KEYS)
         tap(Ids.PQ_ADVANCED_TOGGLE)

@@ -129,13 +129,25 @@ fun composeOversize(view: ComposeView): Boolean = view.costLine.contains("too la
 /** An external wallet is set, but its chosen coins or its change stop Review: the bar says why. */
 private fun externalStopsReview(ui: UiView): Boolean = ui.fundExternal && ui.fundingReady && !ui.spendEnough
 
-/** A mix of wallets cannot pay and the shell has a line that says why: the bar shows it instead of the generic reason. */
-private fun mixCannotPay(ui: UiView, view: ComposeView): Boolean =
-    !ui.fundExternal && !ui.spendEnough && ui.mixedLinkageHint && view.costLine.isNotEmpty()
+/** A mix of wallets is too small and the shell has a line that says so: the bar shows it instead of the generic reason. */
+private fun mixFallsShort(ui: UiView, view: ComposeView): Boolean =
+    !view.coinsRefused && !ui.fundExternal && !ui.spendEnough && ui.mixedLinkageHint && view.costLine.isNotEmpty()
 
-/** The shell's own sentence for why the chosen coins cannot pay, or null: Pay from gives the same reason as the bar here. */
-internal fun whyCoinsCannotPay(ui: UiView, view: ComposeView): String? =
-    view.costLine.takeIf { it.isNotEmpty() && !composeOversize(view) && (mixCannotPay(ui, view) || externalStopsReview(ui)) }
+/** `copy::ONE_EXTERNAL_WALLET` and `copy::EXTERNAL_COINS_ONLY`: the cost lines that say why coins are refused. */
+internal const val ONE_EXTERNAL_WALLET = "Only one external wallet can pay for a note. Choose coins from only one of them."
+internal const val EXTERNAL_COINS_ONLY = "Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins in Pay from."
+
+/**
+ * Said while the coins are refused and the shell's cost line is empty or about something else (a fee estimate, no coin
+ * of the active wallet). It also holds for a change coin alone in a watch-only notebook: "change" is its mark in Pay from.
+ */
+internal const val COINS_REFUSED = "These coins can't pay for a note. Choose coins from one wallet only, and none marked “change”."
+
+/** Why the chosen coins cannot pay, or null: Pay from gives the same reason as the bar here. Never null while they are refused. */
+internal fun whyCoinsCannotPay(ui: UiView, view: ComposeView): String? = when {
+    view.coinsRefused -> view.costLine.takeIf { it == ONE_EXTERNAL_WALLET || it == EXTERNAL_COINS_ONLY } ?: COINS_REFUSED
+    else -> view.costLine.takeIf { it.isNotEmpty() && !composeOversize(view) && (mixFallsShort(ui, view) || externalStopsReview(ui)) }
+}
 
 /** What the Review button says (UX plan: "Review"; watch-only and external signing continue to "Sign on another device"). */
 fun composeReviewLabel(ui: UiView, view: ComposeView): String = when {
@@ -471,7 +483,7 @@ private fun CostSection(ui: UiView, view: ComposeView, hasText: Boolean) {
             }
         }
     } else if (view.costLine.isNotEmpty() && !composeOversize(view) &&
-        !((externalStopsReview(ui) || (hasText && mixCannotPay(ui, view))) && ui.status.isEmpty())
+        !((externalStopsReview(ui) || (hasText && (view.coinsRefused || mixFallsShort(ui, view)))) && ui.status.isEmpty())
     ) {
         // What stops Review (an oversize note, an external wallet's coins, a mix that cannot pay) is said in the bottom
         // bar, next to the button.
@@ -496,8 +508,8 @@ private fun CostRow(label: String, value: String) {
 @Composable
 private fun Problems(ui: UiView, view: ComposeView) {
     // Not enough funds and a too-small gift are reasons for the bottom bar (with their action), not page cards.
-    // Not while these coins cannot pay at all: the bar says so, and the two would contradict.
-    if (ui.mixedLinkageHint && whyCoinsCannotPay(ui, view) == null) {
+    // Not while these coins are refused: the bar says so, and the two would contradict. More coins can fix a shortfall.
+    if (ui.mixedLinkageHint && !view.coinsRefused) {
         Problem("This note spends coins from more than one wallet", "Their addresses become publicly linked on-chain.", action = null)
     }
 }
@@ -540,8 +552,10 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
         ui.status.isNotEmpty() -> ui.status to emptyList()
         !hasText -> "Write a note first." to emptyList()
         composeOversize(view) -> "This note is too long to publish. Shorten it$over." to listOfNotNull(useLarger.takeIf { view.oversizeOfferBump })
+        // No amount of funds helps, so Add funds is not offered.
+        view.coinsRefused -> whyCoinsCannotPay(ui, view).orEmpty() to listOf(chooseWalletCoins)
         // The shell's own sentence about the mix first; the generic one only when it has none.
-        mixCannotPay(ui, view) -> view.costLine to listOf(chooseWalletCoins)
+        mixFallsShort(ui, view) -> view.costLine to listOf(chooseWalletCoins)
         !ui.fundExternal && !ui.spendEnough && hasText -> "Not enough funds for this note.$needs" to listOf(chooseCoins, addFunds)
         ui.directed && !view.giftValid -> "The gift is too small." to listOf(fixGift)
         // The shell's own sentence says what is wrong with the chosen coins; it has none when no coin is chosen.
