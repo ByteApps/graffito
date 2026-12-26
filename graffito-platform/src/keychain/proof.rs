@@ -6,7 +6,7 @@
 //! | after [`KEY_LOCKED`] | answer |
 //! |---|---|
 //! | no proof, or a store, a delete or a failed open since the check began | the error (keep) |
-//! | the phone does not say that it is locked: the refusal has another reason | the error (keep) |
+//! | the phone does not say that it is locked: the refusal has another reason | the error (keep), also from then on: the proof is gone until the item was opened again |
 //! | the file is not byte for byte the proven one, or cannot be read | the error (keep) |
 //! | the key is not positively there | the error (keep) |
 //! | all of it holds | the caller compares its text with the proven one |
@@ -126,8 +126,8 @@ impl Proofs {
         e.turn
     }
 
-    /// A load of `turn` did not open the item, and not because the phone is
-    /// locked: what was proven may be out of date.
+    /// A load or a check of `turn` did not open the item, and not because the phone
+    /// is locked: what was proven may be out of date.
     pub fn doubted(&self, account: &str, turn: u64) {
         if self.turn(account) == turn {
             self.forget(account);
@@ -166,13 +166,16 @@ impl Proofs {
         if !matches!(&answer, Err(e) if e == KEY_LOCKED) {
             return super::opened_is(answer, same);
         }
-        let phone_locked = locked();
+        if !locked() {
+            self.doubted(account, turn);
+            return Err(KEY_LOCKED.to_string());
+        }
         let on_disk = blob();
         let key_there = key() == LoadOutcome::Decrypted;
         let mark = self
             .lock()
             .get(account)
-            .filter(|e| e.turn == turn && phone_locked && key_there)
+            .filter(|e| e.turn == turn && key_there)
             .and_then(|e| e.proof.as_ref())
             .filter(|p| on_disk.as_ref() == Some(&p.blob))
             .map(|p| p.mark.clone());
@@ -250,14 +253,15 @@ mod tests {
         assert_eq!(ask(&p, SEED, ABANDON), Ok(true));
     }
 
-    /// The Keystore says "locked" for more than the phone's lock.
+    /// The Keystore says "locked" for more than the phone's lock. After that a lock
+    /// is no answer either, until the item was opened again.
     #[test]
     fn a_refusal_on_a_phone_that_is_not_locked_is_kept() {
         let p = sealed(SEED);
-        for phone_locked in [false, true] {
-            let r = p.check(SEED, &mut |s| s.is(ABANDON), locked, || phone_locked, there, || LoadOutcome::Decrypted);
-            assert_eq!(r, if phone_locked { Ok(true) } else { Err(KEY_LOCKED.into()) });
-        }
+        keeps(p.check(SEED, &mut |_| panic!("nothing to compare"), locked, || false, || panic!("the file"), || panic!("the key")));
+        keeps(ask(&p, SEED, ABANDON));
+        p.proven(SEED, p.turn(SEED), &there().unwrap(), ABANDON);
+        assert_eq!(ask(&p, SEED, ABANDON), Ok(true));
     }
 
     /// Only the lock's own answer is looked at twice.

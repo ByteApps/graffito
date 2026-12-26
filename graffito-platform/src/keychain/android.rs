@@ -43,8 +43,7 @@
 //! THE KEY NEEDS THE PHONE UNLOCKED (step 3 of the same plan). A NEW key for
 //! the seed or the saved quantum key is asked for with
 //! `setUnlockedDeviceRequired(true)` on API 36 and later, and made without it
-//! when that fails (not at once for a phone just unlocked);
-//! `super::level::unlocked_only` decides and has the tables.
+//! when that fails; `super::level::unlocked_only` decides and has the tables.
 //! While the phone is locked Android then refuses to use the key, for sealing
 //! as for opening: that is `KEY_LOCKED`, "try again after unlocking", never
 //! `KEY_LOST`, and no reason to make, replace or delete a key; only one that this
@@ -77,8 +76,8 @@ use jni::JNIEnv;
 use zeroize::Zeroizing;
 
 use super::level::{
-    after_probe, after_unlocked_only, blob_dir, blob_saved, create_failed_log_line, create_log_line, level_log_line, plan_key,
-    tee_fallback, unlocked_only, GenerateFault, KeyPlan, NextKey, SecurityLevel, SeedLevel, StoreLock, StrongBoxResult, PROBE_TEXT,
+    after_probe, blob_dir, blob_saved, create_failed_log_line, create_log_line, level_log_line, plan_key, probe_again,
+    tee_fallback, unlocked_only, GenerateFault, KeyPlan, SecurityLevel, SeedLevel, StoreLock, StrongBoxResult, PROBE_TEXT,
     REFUSED_PAUSE,
 };
 use super::outcome::{
@@ -233,7 +232,7 @@ fn key_for_store<'e>(
     let plan = match plan_key(blob_saved, existing) {
         KeyPlan::Use(key) => return Ok(key),
         KeyPlan::ProbeFirst(key) => {
-            let result = match probe_key(env, &key, alias_str, false) {
+            let result = match probe_key(env, &key, alias_str) {
                 Ok(result) => result,
                 Err(locked) => return Err(locked.rethrow(env)), // it says nothing about the key
             };
@@ -266,8 +265,8 @@ fn key_for_store<'e>(
 ///
 /// ONLY with [`STORE_LOCK`] held, for an alias where [`get_key`] had found none
 /// and `generateKey` then succeeded in the same call: what is under it is that
-/// key, or a later one from the same call, and none of them has sealed more than
-/// the probe text. A delete that fails leaves it, as before.
+/// key, or a second one from the same call, and neither has sealed more than the
+/// probe text. A delete that fails leaves it, as before.
 fn delete_unused_key(env: &mut JNIEnv, ks: &JObject, alias_str: &str, failed: jni::errors::Error) -> jni::errors::Error {
     let failed = GenerateFailure::capture(env, failed);
     if delete_entry(env, ks, alias_str).is_err() {
@@ -295,15 +294,10 @@ enum NewKey {
 }
 
 /// Make a NEW key. With `unlocked_only` first as one that needs the phone
-/// unlocked, tried again for a moment while the Keystore has not noticed an unlock
-/// ([`after_unlocked_only`]); if that fails, for whatever reason but a locked
-/// phone, as every earlier build made it, so that a wallet can always be saved.
-/// The last value says which it was, `None` when it was not asked for. `generated`
-/// is set once a `generateKey` has succeeded, also when the whole then fails.
-///
-/// The wait blocks the thread of the store, with [`STORE_LOCK`] held: the shell's
-/// own thread in the native app, so its screens stay responsive; `android_main`,
-/// which takes the touches, in the Slint app.
+/// unlocked; if that fails, for whatever reason but a locked phone, as every
+/// earlier build made it, so that a wallet can always be saved. The last value
+/// says which it was, `None` when it was not asked for. `generated` is set once a
+/// `generateKey` has succeeded, also when the whole then fails.
 ///
 /// ONLY from [`key_for_store`], for an alias that is positively absent or
 /// has no blob: whatever a `generateKey` here replaces has sealed nothing but
@@ -316,21 +310,13 @@ fn create_key<'e>(
     unlocked_only: bool,
     generated: &mut bool,
 ) -> jni::errors::Result<(JObject<'e>, StrongBoxResult, Option<bool>)> {
-    // Whether a key that has not passed its probe is under the alias.
+    // Whether a key that failed its probe is under the alias.
     let mut unproven = matches!(new, NewKey::Tee(StrongBoxResult::ProbeFailed));
     if unlocked_only {
-        let mut refused_since = None;
-        loop {
-            let failed = match create_with(env, alias_str, new, true, &mut unproven, generated) {
-                Ok((key, result)) => return Ok((key, result, Some(true))),
-                Err(failed) => failed, // cleared; the next key replaces what it may have left
-            };
-            let since = refused_since.get_or_insert_with(Instant::now).elapsed();
-            match after_unlocked_only(failed.fault, failed.refused, since) {
-                NextKey::Locked => return Err(failed.rethrow(env)),
-                NextKey::Again => std::thread::sleep(REFUSED_PAUSE),
-                NextKey::AsBefore => break,
-            }
+        match create_with(env, alias_str, new, true, &mut unproven, generated) {
+            Ok((key, result)) => return Ok((key, result, Some(true))),
+            Err(failed) if failed.fault == GenerateFault::Locked => return Err(failed.rethrow(env)),
+            Err(_) => {} // cleared; the key below replaces what it may have left
         }
     }
     match create_with(env, alias_str, new, false, &mut unproven, generated) {
@@ -349,8 +335,7 @@ fn create_key<'e>(
 /// One new key: in StrongBox, or else in the TEE. A key made in StrongBox
 /// is probed before it is used; one that fails is replaced by a TEE key. A TEE
 /// key is probed only with `unlocked_only`: there is another kind to fall back to.
-/// After an error `unproven` is set when a key that has not passed its probe is
-/// under the alias.
+/// `unproven` is set when a key that failed its probe is under the alias.
 fn create_with<'e>(
     env: &mut JNIEnv<'e>,
     alias_str: &str,
@@ -366,14 +351,13 @@ fn create_with<'e>(
         NewKey::StrongBoxThenTee => match strongbox_attempt(env, alias_str, unlocked_only) {
             Ok(Ok(key)) => {
                 *generated = true;
-                *unproven = true; // until its probe has passed
-                let result = probe_key(env, &key, alias_str, unlocked_only)?;
+                let result = probe_key(env, &key, alias_str)?;
                 if !result.needs_tee_key() {
                     return Ok((key, result));
                 }
+                *unproven = true;
                 result
             }
-            Ok(Err(failed)) if unlocked_only && failed.refused => return Err(failed),
             Ok(Err(failed)) => match tee_fallback(failed.fault) {
                 Some(result) => result,
                 None => return Err(failed),
@@ -383,11 +367,9 @@ fn create_with<'e>(
     };
     let key = tee_key(env, alias_str, unlocked_only).map_err(|e| GenerateFailure::capture(env, e))?;
     *generated = true;
-    if unlocked_only {
-        *unproven = true; // until its probe has passed
-        if probe_key(env, &key, alias_str, unlocked_only)?.needs_tee_key() {
-            return Err(GenerateFailure::probe());
-        }
+    if unlocked_only && probe_key(env, &key, alias_str)?.needs_tee_key() {
+        *unproven = true;
+        return Err(GenerateFailure::probe());
     }
     Ok((key, result))
 }
@@ -408,25 +390,23 @@ fn delete_entry(env: &mut JNIEnv, ks: &JObject, alias_str: &str) -> jni::errors:
 /// Seal and open [`PROBE_TEXT`] with a key that protects nothing yet, through the
 /// same [`encrypt`] and [`decrypt`] a secret takes, and the verdict on it. Any
 /// failure is cleared, so the caller can go on, and counts against the key,
-/// except that the phone is locked: that is the error, and no verdict. With
-/// `unlocked_only` so is any refusal as locked, for a caller that tries again.
-fn probe_key<'e>(
-    env: &mut JNIEnv<'e>,
-    key: &JObject,
-    alias_str: &str,
-    unlocked_only: bool,
-) -> Result<StrongBoxResult, GenerateFailure<'e>> {
-    let opened = match seal_and_open_probe(env, key, alias_str) {
-        Ok(text) => Some(text),
-        Err(e) => {
-            let failed = GenerateFailure::capture(env, e);
-            if failed.fault == GenerateFault::Locked || (unlocked_only && failed.refused) {
-                return Err(failed);
-            }
-            None
+/// except that the phone is locked: that is the error, and no verdict. A refusal
+/// on an unlocked phone counts only when it lasts ([`probe_again`]).
+fn probe_key<'e>(env: &mut JNIEnv<'e>, key: &JObject, alias_str: &str) -> Result<StrongBoxResult, GenerateFailure<'e>> {
+    let start = Instant::now();
+    loop {
+        let failed = match seal_and_open_probe(env, key, alias_str) {
+            Ok(text) => return Ok(after_probe(Some(&text))),
+            Err(e) => GenerateFailure::capture(env, e),
+        };
+        if failed.fault == GenerateFault::Locked {
+            return Err(failed);
         }
-    };
-    Ok(after_probe(opened.as_ref().map(|t| t.as_slice())))
+        if !probe_again(failed.fault, start.elapsed()) {
+            return Ok(after_probe(None));
+        }
+        std::thread::sleep(REFUSED_PAUSE);
+    }
 }
 
 fn seal_and_open_probe(env: &mut JNIEnv, key: &JObject, _alias_str: &str) -> jni::errors::Result<Zeroizing<Vec<u8>>> {
@@ -442,8 +422,6 @@ fn seal_and_open_probe(env: &mut JNIEnv, key: &JObject, _alias_str: &str) -> jni
 /// report it as if it had not been caught.
 struct GenerateFailure<'e> {
     fault: GenerateFault,
-    /// The Keystore said that the phone is locked, whatever the phone says.
-    refused: bool,
     error: jni::errors::Error,
     throwable: Option<JThrowable<'e>>,
 }
@@ -453,16 +431,16 @@ impl<'e> GenerateFailure<'e> {
     fn capture(env: &mut JNIEnv<'e>, error: jni::errors::Error) -> Self {
         let throwable = if env.exception_check().unwrap_or(false) { env.exception_occurred().ok() } else { None };
         let _ = env.exception_clear();
-        let (fault, refused) = match &throwable {
+        let fault = match &throwable {
             Some(t) => classify_generate(env, t),
-            None => (GenerateFault::Other, false),
+            None => GenerateFault::Other,
         };
-        GenerateFailure { fault, refused, error, throwable }
+        GenerateFailure { fault, error, throwable }
     }
 
     /// A new key that did not open what it sealed.
     fn probe() -> Self {
-        GenerateFailure { fault: GenerateFault::Other, refused: false, error: jni::errors::Error::NullPtr("probe text"), throwable: None }
+        GenerateFailure { fault: GenerateFault::Other, error: jni::errors::Error::NullPtr("probe text"), throwable: None }
     }
 
     /// Make the exception pending again, so the caller describes it as any other.
@@ -499,22 +477,18 @@ const PROVIDER_CLASS: &str = "java/security/ProviderException";
 /// `StrongBoxUnavailableException` is itself a `ProviderException`, so it is
 /// tested first. The exception's own class only, not its causes.
 ///
-/// `Locked` before both, when the Keystore says so AND the phone is locked. A
-/// Keystore that keeps saying so on an unlocked phone must not stop a wallet from
-/// being saved: that is a fault like any other. The second value is whether the
-/// Keystore said so.
-fn classify_generate(env: &mut JNIEnv, t: &JObject) -> (GenerateFault, bool) {
-    let refused = classify_throwable(env, t) == KeystoreFault::Locked;
-    let fault = if refused && device_locked(env) {
-        GenerateFault::Locked
+/// `Locked` and `Refused` before both, when the Keystore says "locked": the phone
+/// itself tells them apart.
+fn classify_generate(env: &mut JNIEnv, t: &JObject) -> GenerateFault {
+    if classify_throwable(env, t) == KeystoreFault::Locked {
+        if device_locked(env) { GenerateFault::Locked } else { GenerateFault::Refused }
     } else if instance_of(env, t, STRONGBOX_UNAVAILABLE_CLASS) {
         GenerateFault::StrongBoxUnavailable
     } else if instance_of(env, t, PROVIDER_CLASS) {
         GenerateFault::Provider
     } else {
         GenerateFault::Other
-    };
-    (fault, refused)
+    }
 }
 
 /// `KeyguardManager.isDeviceLocked()`.
@@ -537,7 +511,7 @@ fn device_locked(env: &mut JNIEnv) -> bool {
 }
 
 /// For [`saved_item_is`]. No answer counts as not locked: the caller then keeps
-/// its copy.
+/// its copy, and the proof is gone.
 fn phone_is_locked() -> bool {
     with_env(device_locked_answer).unwrap_or(false)
 }
@@ -861,6 +835,10 @@ fn classify_throwable(env: &mut JNIEnv, t: &JObject) -> KeystoreFault {
 /// number is public from API 33; below that no key of ours needs it, and the
 /// answer is `false`.
 fn asks_for_unlock(env: &mut JNIEnv, t: &JObject) -> bool {
+    #[cfg(feature = "ui-test-hooks")]
+    if instance_of(env, t, test_fault::REFUSAL_CLASS) {
+        return true;
+    }
     if !instance_of(env, t, KEYSTORE_EXCEPTION_CLASS) {
         return false;
     }
@@ -893,7 +871,7 @@ pub fn test_classify_throwable(env: &mut JNIEnv, t: &JObject) -> String {
 /// `"failed"` when there is none.
 #[cfg(feature = "ui-test-hooks")]
 pub fn test_classify_generate(env: &mut JNIEnv, t: &JObject) -> String {
-    tee_fallback(classify_generate(env, t).0).map_or("failed", StrongBoxResult::as_str).into()
+    tee_fallback(classify_generate(env, t)).map_or("failed", StrongBoxResult::as_str).into()
 }
 
 /// Test hooks only: one [`strongbox_attempt`] for a `bridge-test-` account,
@@ -949,13 +927,23 @@ pub mod test_fault {
     const AS_SEED_REFUSED: u8 = 6;
     /// The same, and the key that needs it is made but its probe throws.
     const AS_SEED_PROBE: u8 = 7;
+    /// The same as [`AS_SEED`], and the first two probes are refused as "locked".
+    const AS_SEED_LATE: u8 = 8;
+    /// The same, and every probe is.
+    const AS_SEED_LOCKED: u8 = 9;
+
+    /// Stands in for the Keystore's own "locked", which an app cannot construct.
+    pub(super) const REFUSAL_CLASS: &str = "java/lang/ArithmeticException";
 
     static FAULT: AtomicU8 = AtomicU8::new(NONE);
+    /// The refusals [`AS_SEED_LATE`] has left.
+    static REFUSALS: AtomicU8 = AtomicU8::new(0);
     /// What the failed probe sealed with the key that must not be kept.
     static PROBE_BLOB: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
     /// `"none"`, `"lookup"`, `"stand-in"`, `"probe"`, `"probe-tee"`,
-    /// `"as-seed"`, `"as-seed-refused"` or `"as-seed-probe"`; stays until changed.
+    /// `"as-seed"`, `"as-seed-refused"`, `"as-seed-probe"`, `"as-seed-late"` or
+    /// `"as-seed-locked"`; stays until changed.
     pub fn set(word: &str) -> bool {
         let fault = match word {
             "none" => NONE,
@@ -966,8 +954,11 @@ pub mod test_fault {
             "as-seed" => AS_SEED,
             "as-seed-refused" => AS_SEED_REFUSED,
             "as-seed-probe" => AS_SEED_PROBE,
+            "as-seed-late" => AS_SEED_LATE,
+            "as-seed-locked" => AS_SEED_LOCKED,
             _ => return false,
         };
+        REFUSALS.store(2, Ordering::SeqCst);
         FAULT.store(fault, Ordering::SeqCst);
         true
     }
@@ -994,7 +985,7 @@ pub mod test_fault {
     }
 
     pub(super) fn as_seed(alias: &str) -> bool {
-        matches!(current(alias), AS_SEED | AS_SEED_REFUSED | AS_SEED_PROBE)
+        matches!(current(alias), AS_SEED | AS_SEED_REFUSED | AS_SEED_PROBE | AS_SEED_LATE | AS_SEED_LOCKED)
     }
 
     pub(super) fn fail_tee(env: &mut JNIEnv, alias: &str, unlocked_only: bool) -> jni::errors::Result<()> {
@@ -1006,13 +997,16 @@ pub mod test_fault {
     }
 
     pub(super) fn fail_probe(env: &mut JNIEnv, alias: &str, sealed: &[u8]) -> jni::errors::Result<()> {
-        if !matches!(current(alias), PROBE | PROBE_AND_TEE | AS_SEED_PROBE) {
-            return Ok(());
-        }
+        let class = match current(alias) {
+            PROBE | PROBE_AND_TEE | AS_SEED_PROBE => PROVIDER_CLASS,
+            AS_SEED_LOCKED => REFUSAL_CLASS,
+            AS_SEED_LATE if REFUSALS.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() => REFUSAL_CLASS,
+            _ => return Ok(()),
+        };
         if let Ok(mut b) = PROBE_BLOB.lock() {
             *b = sealed.to_vec();
         }
-        throw(env, PROVIDER_CLASS)
+        throw(env, class)
     }
 }
 

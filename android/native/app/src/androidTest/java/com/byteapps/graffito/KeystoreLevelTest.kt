@@ -43,7 +43,8 @@ class KeystoreLevelTest {
         @JvmStatic external fun nativeStrongBoxAttempt(account: String): String
 
         /** "none", "lookup" (getKey throws), "stand-in" (a TEE key plays the StrongBox one) "probe" (and its probe throws) or "probe-tee" (and so does making the TEE key).
-         *  "as-seed": no fault, but a new key gets the parameters a wallet's seed gets; "as-seed-refused": and making one that needs the phone unlocked throws; "as-seed-probe": and its probe does. */
+         *  "as-seed": no fault, but a new key gets the parameters a wallet's seed gets; "as-seed-refused": and making one that needs the phone unlocked throws; "as-seed-probe": and its probe does;
+         *  "as-seed-late": and the Keystore refuses the first two probes as "locked"; "as-seed-locked": and every probe. */
         @JvmStatic external fun nativeSetFault(word: String): Boolean
 
         /** The probe text as the key that failed its probe sealed it. */
@@ -275,6 +276,33 @@ class KeystoreLevelTest {
         assertThrows("the key that failed is gone", AEADBadTagException::class.java) { Ks.open(alias, sealedByTheBadKey) }
     }
 
+    /** The Keystore says "locked", the phone says it is not: the same key is probed again, not replaced. */
+    @Test fun aKeyRefusedForAMomentOnAnUnlockedPhoneIsKept() {
+        assumeTrue("no such key below API 36", asked)
+        assertTrue(nativeSetFault("as-seed-late"))
+        val from = RealEnv.cbLines().size
+        assertEquals("ok", nativeStoreAnswer(account, "first"))
+        val how = if (Ks.hasStrongBox) "made" else "unavailable"
+        assertEquals(listOf("keystore create account=other strongbox=$how unlocked-only=yes"), createLinesOfAStore(from))
+        val sealedWhenRefused = nativeTakeProbeBlob()
+        assertTrue("a probe was refused", sealedWhenRefused.isNotEmpty())
+        Ks.open(alias, sealedWhenRefused) // throws with any other key
+        assertEquals("ok:first", nativeLoad(account))
+    }
+
+    @Test fun aLeftoverKeyRefusedForAMomentIsKept() {
+        Ks.makeOldStyleKey(alias)
+        val sealedByTheLeftover = Ks.seal(alias, "marker".toByteArray())
+        assertTrue(nativeSetFault("as-seed-late"))
+        val from = RealEnv.cbLines().size
+        assertEquals("ok", nativeStoreAnswer(account, "first"))
+        assertEquals("no key was made", emptyList<String>(), createLinesOfAStore(from))
+        assertTrue("a probe was refused", nativeTakeProbeBlob().isNotEmpty())
+        assertArrayEquals("the same key", "marker".toByteArray(), Ks.open(alias, sealedByTheLeftover))
+    }
+
+    @Test fun aKeyRefusedForGoodOnAnUnlockedPhoneIsMadeAsBefore() = fallsBack("as-seed-locked")
+
     private fun fallsBack(fault: String) {
         assertTrue(nativeSetFault(fault))
         val from = RealEnv.cbLines().size
@@ -383,9 +411,9 @@ class KeystoreLevelTest {
     }
 
     /**
-     * A wallet saved in the moment of the unlock gets a key that needs the phone unlocked, too. The Keystore can still
-     * refuse after isDeviceLocked has turned false. For how long is measured with a key that is there already, since the
-     * store waits it out by itself (`REFUSED_LIMIT` in `level.rs`): read the numbers when that limit is in question.
+     * A wallet saved in the moment of the unlock gets a key that needs the phone unlocked, too. The Keystore could still
+     * refuse after isDeviceLocked has turned false; whether it does is measured with a key that is there already, since the
+     * store waits it out by itself (`REFUSED_LIMIT` in `level.rs`). On an API 36 emulator it did not, in 6 rounds.
      */
     @Test fun aKeyMadeRightAfterTheUnlockStillNeedsThePhoneUnlocked() {
         assumeTrue("no such key below API 36", asked)
