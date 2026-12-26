@@ -2294,9 +2294,15 @@ pub fn refresh_async(&mut self) {
 /// messages stay too. The spending wallet's scan has its own rules on top:
 /// [`Self::show_spending_scan`] and [`Self::apply_spending_refresh_result`].
 /// Contacts opened from Settings shows none of it: the status there is the
-/// address field's own message.
+/// address field's own message. A failure is kept for Settings, by the same
+/// rules, and shown after Back.
 pub fn set_sync_status(&mut self, text: &str) {
     if self.managing_contacts() {
+        if crate::copy::is_sync_failure(text) {
+            self.contacts_scan_failed = text.into();
+        } else if crate::copy::ends_sync_failure(text, &self.contacts_scan_failed) {
+            self.contacts_scan_failed.clear();
+        }
         return;
     }
     if self.view.ui.screen != Route::Settings || crate::copy::is_sync_failure(text) {
@@ -2346,7 +2352,7 @@ fn end_quiet_spending_scan(&mut self, good: bool) {
 fn end_wallet_sync_status(&mut self, failed: Option<&str>) {
     if let Some(e) = failed {
         self.set_sync_status(&self.notes_scan_failed(e));
-    } else if self.view.ui.screen != Route::Settings {
+    } else if self.view.ui.screen != Route::Settings && !self.managing_contacts() {
         self.view.ui.status = "".into();
     } else {
         self.set_sync_status(crate::copy::UP_TO_DATE);
@@ -2688,7 +2694,8 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
             st.apply_active_bundle(nr.bundle.clone(), &r.current_statuses, &r.current_dropped_lookup, &r.current_dropped_unspent, // The wallet-wide refresh doesn't stats-pre-check (yet)
                 // — leave the store's fingerprint stamp alone.
                 None, );
-            not_applied = nr.bundle.is_ok() && crate::copy::is_notes_sync_failure(&st.view.ui.status);
+            let said = if st.managing_contacts() { &st.contacts_scan_failed } else { &st.view.ui.status };
+            not_applied = nr.bundle.is_ok() && crate::copy::is_notes_sync_failure(said);
         } else if let Ok(bundle) = &nr.bundle {
             match st.apply_bundle_to_notebook_file(material.as_ref(), &notebook_spks, &spending_window_spks, nr.index, bundle) {
                 Some(n) => (scanned, sealed) = (scanned + 1, sealed + n),
@@ -2702,7 +2709,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     if needs_unlock {
         println!("cb: {label} locked notes={sealed} notebooks={left_out}");
     }
-    if !st.shows_wallet_scan_result() {
+    if !st.shows_wallet_scan_result() && !st.managing_contacts() {
         // The user has moved on: this screen keeps its own status. The scan's
         // progress goes, and with a good scan the failure of an older one.
         let good = failed.is_none() && !not_applied && !needs_unlock;
@@ -3115,7 +3122,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
     // stale-dropped scan must not wedge the gate closed.
     st.scan_gate.drain_spending();
     st.update_scan_gate();
-    let quiet = std::mem::take(&mut st.spending_scan_follows) && !st.shows_wallet_scan_result();
+    let quiet = std::mem::take(&mut st.spending_scan_follows) && !st.shows_wallet_scan_result() && !st.managing_contacts();
     let joined = st.spending_scan_joined.take();
     if st.notebooks_fp8.as_deref() != Some(r.fp8.as_str())
         || st.network != r.network

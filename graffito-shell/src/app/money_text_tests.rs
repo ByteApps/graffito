@@ -1249,7 +1249,7 @@ fn end_wallet_scan(st: &mut State, open: Result<(), &str>, other: Result<(), &st
 }
 
 /// The same with `shown` on screen when it ends.
-fn end_wallet_scan_over(st: &mut State, shown: &str, open: Result<(), &str>, other: Result<(), &str>, change: Result<(), &str>) {
+pub(super) fn end_wallet_scan_over(st: &mut State, shown: &str, open: Result<(), &str>, other: Result<(), &str>, change: Result<(), &str>) {
     use app_core::notes_core::bundle::SyncBundle;
     let found = |r: Result<(), &str>| {
         r.map(|_| SyncBundle { network: "regtest".into(), full: true, tip_height: 2, ..Default::default() }).map_err(str::to_string)

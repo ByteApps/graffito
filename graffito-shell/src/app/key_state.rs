@@ -687,6 +687,7 @@ impl State {
             spending_capable, spending_scanned, nb_expanded, sp_expanded, payfrom_aligning,
             compose_busy, payfrom_manual, wallet_tx_busy, account, nb_index, compose_fold_shown,
             funding_change_index, scan_partial_new, wallet_gen, keys, coins_known, payfrom_pick_gone,
+            contacts_scan_failed,
         } = self;
         *wallet_gen += 1;
         *boot_unlock_owed = None;
@@ -784,6 +785,7 @@ impl State {
         *funding_change_index = 0;
         *coins_known = CoinsKnown::default();
         *payfrom_pick_gone = None;
+        contacts_scan_failed.clear();
         *scan_partial_new = 0;
         self.reset_session_lists();
         self.forget_wallet_views();

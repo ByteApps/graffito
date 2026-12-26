@@ -346,6 +346,7 @@ pub fn on_open_contacts(&mut self) {
         self.on_cancel_rename();
         self.on_cancel_remove();
         self.set_pick_mode("manage");
+        self.contacts_scan_failed.clear();
         self.picking_extra = false;
         self.view.ui.picking_extra = false;
         self.pull_icloud_contacts_on_open();

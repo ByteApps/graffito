@@ -3,7 +3,7 @@
 //! picks a recipient or a destination. Every step is the action a client
 //! sends, back included; nothing touches the network.
 
-use super::money_text_tests::{end_scan, end_spending_scan_of, fail_spending_scan, pass_spending_scan};
+use super::money_text_tests::{end_scan, end_spending_scan_of, end_wallet_scan_over, fail_spending_scan, pass_spending_scan};
 use super::*;
 use crate::scan::Outcome;
 use crate::{
@@ -501,6 +501,65 @@ fn a_full_list_refuses_a_new_contact_and_drops_nobody() {
     let mut app = nearly_full(1);
     app.save(&a, "Alice");
     assert_eq!(app.st.contacts.len(), CONTACTS_CAP);
+}
+
+/// What a scan could not say here, Settings says after Back, by its own rules.
+#[test]
+fn a_scan_that_fails_meanwhile_is_shown_on_settings_after_back() {
+    let found = || Some(Ok(app_core::notes_core::bundle::SyncBundle { network: "regtest".into(), full: true, tip_height: 2, ..Default::default() }));
+    let down = "transport: operation timed out";
+    let notes = |app: &mut App| end_scan(&mut app.st, Some(Err(down.into())));
+    // One notebook and the change chain, of a scan of the whole wallet.
+    let whole = |app: &mut App, open, other, change| {
+        let shown = app.st.view.ui.status.clone();
+        end_wallet_scan_over(&mut app.st, &shown, open, other, change);
+    };
+    let spending = |app: &mut App, follows: bool| {
+        app.st.spending_scan_follows = follows;
+        fail_spending_scan(&mut app.st, "timed out");
+    };
+    // The text on Settings after a visit with `scans`, over the field's own message.
+    let after = |scans: &dyn Fn(&mut App)| {
+        let mut app = App::notebook();
+        app.manage();
+        app.pick("bc1qnotanaddress");
+        let own = app.st.view.ui.status.clone();
+        assert!(!own.is_empty());
+        scans(&mut app);
+        assert_eq!(app.st.view.ui.status, own, "Contacts keeps its own message");
+        app.send(UiAction::NavBack);
+        assert_eq!(app.st.view.ui.screen, Route::Settings);
+        let said = app.st.view.ui.status.clone();
+        // Said once: another visit starts without it.
+        app.send(SettingsAction::OpenContacts);
+        app.send(UiAction::NavBack);
+        assert_eq!(app.st.view.ui.status, "");
+        said
+    };
+    let failed = crate::copy::SYNC_FAILED_SETTINGS;
+    assert_eq!(after(&|_| {}), "");
+    assert_eq!(after(&notes), failed);
+    assert_eq!(after(&|a| whole(a, Err(down), Ok(()), Ok(()))), failed);
+    assert_eq!(after(&|a| whole(a, Ok(()), Err(down), Ok(()))), failed);
+    assert_eq!(after(&|a| whole(a, Ok(()), Ok(()), Err(down))), failed);
+    let refused = after(&|a| {
+        a.st.store.as_mut().unwrap().identity_fingerprint = "00".repeat(32);
+        whole(a, Ok(()), Ok(()), Ok(()));
+    });
+    assert!(refused.starts_with("Couldn't update your notes: "), "{refused}");
+    for follows in [false, true] {
+        let said = after(&|a| spending(a, follows));
+        assert!(said.starts_with("spending wallet scan failed: "), "follows={follows}: {said}");
+    }
+    // Only a good scan of the same kind ends it.
+    for running in [crate::copy::SYNCING, crate::copy::SCANNING_SPENDING] {
+        assert_eq!(after(&|a| (notes(a), a.st.set_sync_status(running)).1), failed, "{running}");
+    }
+    assert_eq!(after(&|a| (notes(a), end_scan(&mut a.st, found())).1), "");
+    assert_eq!(after(&|a| (notes(a), whole(a, Ok(()), Ok(()), Ok(()))).1), "");
+    assert_eq!(after(&|a| (notes(a), pass_spending_scan(&mut a.st)).1), failed);
+    assert_eq!(after(&|a| (spending(a, true), pass_spending_scan(&mut a.st)).1), "");
+    assert!(after(&|a| (spending(a, true), end_scan(&mut a.st, found())).1).starts_with("spending wallet scan failed: "));
 }
 
 /// Scans that end meanwhile say nothing here, whatever is shown.

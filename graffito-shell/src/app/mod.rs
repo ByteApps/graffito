@@ -822,6 +822,9 @@ pub struct State {
     /// The active external wallet whose chosen coins were all gone after a
     /// rescan: signing says so (`external_pick`) until they choose again.
     pub payfrom_pick_gone: Option<String>,
+    /// The failure of a scan that ended while Contacts was open from Settings,
+    /// for Settings to show after Back ([`State::set_sync_status`]). Or empty.
+    pub contacts_scan_failed: String,
     /// In-flight "Refresh balance" scan on the External wallets list, if any.
     pub refresh_scan: Option<FundingActivation>,
     pub refresh_scan_gen: u64,
@@ -1651,6 +1654,7 @@ impl State {
             payfrom_scan_gen: 0,
             coins_known: CoinsKnown::default(),
             payfrom_pick_gone: None,
+            contacts_scan_failed: String::new(),
             refresh_scan: None,
             refresh_scan_gen: 0,
             bump_fetch: None,
