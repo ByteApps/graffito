@@ -61,6 +61,12 @@ tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("AndroidTestAssets")) dependsOn(copyFlowSpecsForContract)
 }
 
+// Unit tests read the shell's source (AuthWordsTest: copy.rs, app/boot_keys.rs, app/screens/settings.rs). Declared, or
+// Gradle would call the tests up to date after a change there. The whole folder: a new test may read another file.
+tasks.withType<Test>().configureEach {
+    inputs.dir("../../../graffito-shell/src").withPropertyName("shellSources").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

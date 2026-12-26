@@ -31,6 +31,9 @@
 # names get the com.byteapps.graffito package; unset runs the full suite; the
 # summary then reads "android PASS 1360s (134 tests, 0 failed)", plus
 # "(subset: N classes)" for a subset; a FULL run fails below 120 tests).
+# The android step first runs the JVM unit tests (app/src/test), subset or not,
+# before the emulator starts; they get their own summary line after android's,
+# "unit-tests PASS 20s (24 tests, 0 failed)", and a failure ends the step.
 #
 # Gates: every android/ios/macos screenshot dir is checked by
 # scripts/check-shots.sh and a near-uniform (black/blank) image fails the step,
@@ -199,6 +202,8 @@ gate_shots() { # step
 # tests (same number as the CI job in .github/workflows/ci.yml). Raise it as the
 # suite grows; it exists so an empty or partial run cannot pass.
 ANDROID_TEST_FLOOR=120
+# The same for the JVM unit tests (also the number in ci.yml).
+ANDROID_UNIT_TEST_FLOOR=20
 
 run_step() { # name  (runs function step_<name> with output to its log)
   local name="$1" t0 rc status
@@ -219,6 +224,7 @@ run_step() { # name  (runs function step_<name> with output to its log)
   if [ "$name" = android ] && [ -s "$OUT/android.totals" ]; then note=" ($(cat "$OUT/android.totals"))$note"; fi
   if [ -s "$OUT/$name.uniform" ]; then note="$note [uniform shots: $(cat "$OUT/$name.uniform")]"; fi
   printf '%-10s %-5s %5ss%s\n' "$name" "$status" "$(( $(date +%s) - t0 ))" "$note" >> "$SUMMARY"
+  if [ "$name" = android ] && [ -s "$OUT/android.unit-line" ]; then cat "$OUT/android.unit-line" >> "$SUMMARY"; fi
   [ $rc = 0 ] || { echo "   FAIL (log: $OUT/logs/$name.log)"; tail -5 "$OUT/logs/$name.log" | sed 's/^/   | /'; }
 }
 
@@ -421,7 +427,34 @@ stop_emulator() {
   return 0
 }
 
+# "N tests, M failed[, K skipped]" from the line scripts/junit-totals.py printed into a file.
+junit_note() { # file
+  python3 - "$1" <<'PY'
+import re, sys
+m = re.search(r": (\d+) tests, (\d+) failures, (\d+) errors, (\d+) skipped", open(sys.argv[1]).read())
+if m:
+    t, f, e, s = map(int, m.groups())
+    print(f"{t} tests, {f + e} failed" + (f", {s} skipped" if s else ""), end="")
+PY
+}
+
+# The JVM unit tests (android/native/app/src/test); no emulator. Writes their summary line for run_step.
+android_unit_tests() {
+  local dir=android/native/app/build/test-results/testDebugUnitTest rc=0 status=PASS t0
+  t0=$(date +%s)
+  # Results of an earlier run must not count. With them gone Gradle also cannot skip the task as up to date.
+  rm -rf "$dir" "$OUT/android.unit-line" "$OUT/android.unit-totals" || return 1
+  ( cd android/native && ./gradlew --console=plain :app:testDebugUnitTest ) || rc=1
+  scripts/junit-totals.py "$dir" --floor "$ANDROID_UNIT_TEST_FLOOR" --label "Android unit tests" > "$OUT/android.unit-totals" || rc=1
+  cat "$OUT/android.unit-totals"
+  [ $rc = 0 ] || status=FAIL
+  printf '%-10s %-5s %5ss (%s)\n' unit-tests "$status" "$(( $(date +%s) - t0 ))" "$(junit_note "$OUT/android.unit-totals")" > "$OUT/android.unit-line"
+  return $rc
+}
+
 step_android() {
+  rm -f "$OUT/android.totals" "$OUT/android.subset"   # an earlier run in the same --out dir
+  android_unit_tests || { echo "android: the unit tests failed; the emulator tests did not run"; return 1; }
   local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
   local emu="$sdk/emulator/emulator" avd="${NATIVE_VERIFY_AVD:-Pixel_6_API_36}"
   [ -x "$emu" ] || emu="$(command -v emulator)"
@@ -527,13 +560,7 @@ step_android() {
   scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --newer-than "$OUT/emulator.pid" --floor "$floor" \
     > "$OUT/android.totals.full" || rc=1
   cat "$OUT/android.totals.full"
-  python3 - "$OUT/android.totals.full" "$OUT/android.totals" <<'PY'
-import re, sys
-m = re.search(r": (\d+) tests, (\d+) failures, (\d+) errors, (\d+) skipped", open(sys.argv[1]).read())
-if m:
-    t, f, e, s = map(int, m.groups())
-    open(sys.argv[2], "w").write(f"{t} tests, {f + e} failed" + (f", {s} skipped" if s else ""))
-PY
+  junit_note "$OUT/android.totals.full" > "$OUT/android.totals"
   return $rc
 }
 

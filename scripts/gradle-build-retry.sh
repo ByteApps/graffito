@@ -91,6 +91,7 @@ self_test() {
   check "download-429 retryable"  retry "$(verdict "$fx/download-429.log")"
   check "download-429 noted 429"  429   "$(note429 "$fx/download-429.log")"
   check "compile-error fatal"     fatal "$(verdict "$fx/compile-error.log")"
+  check "failing unit test fatal" fatal "$(verdict "$fx/unit-test-failure.log")"
   check "cache-miss retryable"    retry "$(verdict "$fx/cache-miss.log")"
   check "cache-miss no 429"       none  "$(note429 "$fx/cache-miss.log")"
   # no "What went wrong" block: falls back to the last 60 lines

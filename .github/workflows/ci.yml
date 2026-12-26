@@ -453,10 +453,20 @@ jobs:
       # failure; the loop lives in scripts/gradle-build-retry.sh, which has a captured-log self-test (above).
       # Measured, run 50615356169 (green): Gradle build 2 min 42 s. ESTIMATED, not measured: attempt 1 failing late
       # (~4 min), refresh builds (~9 each), plus waits of 1 and 2 = ~25 min, inside 30. Re-measure from a retried run.
-      - name: Build the app and test APKs (retry downloads)
+      # Shard 0 also runs the JVM unit tests (app/src/test), once per run, in this same Gradle call: a failing test is
+      # not a download failure, so it fails at once. They use only modules the two APKs already resolve (compared
+      # 2026-12-26), so native-android-deps hands them all over; a module only they need would be downloaded here.
+      - name: Build the app and test APKs (retry downloads; shard 0 also runs the unit tests)
         timeout-minutes: 30
         working-directory: android/native
+        env:
+          GRADLE_RETRY_EXTRA_ARGS: ${{ matrix.shard == 0 && ':app:testDebugUnitTest' || '' }}
         run: ../../scripts/gradle-build-retry.sh
+      # Names each failing test, and fails when none ran: Gradle calls a run without test sources a success. Same floor
+      # as ANDROID_UNIT_TEST_FLOOR in scripts/native-verify.sh. Not in androidTest-results: that floor counts emulator tests.
+      - name: Unit test totals and floor (shard 0)
+        if: ${{ always() && matrix.shard == 0 }}
+        run: python3 scripts/junit-totals.py android/native/app/build/test-results/testDebugUnitTest --floor 20 --label "Android unit tests"
       # The emulator action downloads its system image without a retry; a truncated download ("Error reading
       # Zip content", 2026-12-14) left no emulator and 0 tests. Install it here with retries first; the
       # action then finds it installed.
