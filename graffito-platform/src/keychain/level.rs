@@ -15,7 +15,7 @@
 //! | key made, probe text sealed and opened | used | `made` |
 //! | key made, probe failed | replaced by one made in the TEE | `probe-failed` |
 //! | `StrongBoxUnavailableException` | one retry in the TEE | `unavailable` |
-//! | any other `ProviderException` | one retry in the TEE | `provider-error` |
+//! | any other `ProviderException`, or "locked" on an unlocked phone | one retry in the TEE | `provider-error` |
 //! | anything else | the store fails, no retry | none |
 //! | API level below 28, no StrongBox API | made in the TEE | `not-offered` |
 //! | not tried: a blob is saved and its key is gone | made in the TEE | `saved-blob` |
@@ -32,9 +32,28 @@
 //! | yes | yes | used as it is, never probed, never replaced |
 //! | yes | no | a TEE key, with no StrongBox attempt |
 
+//! THE KEY NEEDS THE PHONE UNLOCKED (step 3 of that plan; [`unlocked_only`]).
+//! A new key of a wallet is first asked for with
+//! `setUnlockedDeviceRequired(true)`, in the order of the first table. A key made
+//! that way is always probed, in the TEE too. What follows:
+//!
+//! | the attempt | what happens | `unlocked-only=` in the log |
+//! |---|---|---|
+//! | key made, probe text sealed and opened | used | `yes` |
+//! | anything failed, the phone not locked; on a locked phone, a failure other than the lock | the first table once more, without the flag: the key every earlier build made | `refused` |
+//! | the phone is locked | the store fails with `KEY_LOCKED`; no other key is made, and one just made for an alias that had none is deleted | none |
+//! | another account, or below API 36 | not attempted, `setUnlockedDeviceRequired` is not called | none |
+//!
+//! A probe that the Keystore refuses as "locked" while the phone says it is not is
+//! run again with the same key for up to [`REFUSED_LIMIT`]; then the key has failed.
+//!
+//! An existing key is never made again to get the flag: a wallet saved over an
+//! older one keeps that one's key.
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use super::outcome::account_class;
 
@@ -87,6 +106,19 @@ impl SecurityLevel {
             SecurityLevel::Unknown => "unknown",
         }
     }
+}
+
+/// The first Android version on which a key that needs the phone unlocked was
+/// seen to outlive the removal of the screen lock. API 34 destroys such a key
+/// then, without an error; API 35 is not measured. Emulators only
+/// (`reports/ANDROID-KEYSTORE-LOCK-REMOVAL-2026-12-25.md`).
+const API_UNLOCKED_ONLY: i32 = 36;
+
+/// Is a NEW key for `account` asked for with `setUnlockedDeviceRequired(true)`?
+/// The one place that decides: the wallet's seed and the saved quantum key, not
+/// the node login, on Android versions where it is known to be safe.
+pub fn unlocked_only(account: &str, sdk: i32) -> bool {
+    sdk >= API_UNLOCKED_ONLY && matches!(account_class(account), "seed" | "quantum")
 }
 
 /// The `cb:` line a successful store or load logs. Account class only.
@@ -143,6 +175,11 @@ pub enum GenerateFault {
     StrongBoxUnavailable,
     /// Any other `java.security.ProviderException`.
     Provider,
+    /// The phone is locked: no key is made in place of the one asked for.
+    Locked,
+    /// The Keystore says "locked" and the phone says it is not. If that lasts it
+    /// must not stop a wallet from being saved.
+    Refused,
     /// Another exception, or a JNI failure with none pending.
     Other,
 }
@@ -266,14 +303,37 @@ pub fn after_probe(opened: Option<&[u8]>) -> StrongBoxResult {
 pub fn tee_fallback(fault: GenerateFault) -> Option<StrongBoxResult> {
     match fault {
         GenerateFault::StrongBoxUnavailable => Some(StrongBoxResult::Unavailable),
-        GenerateFault::Provider => Some(StrongBoxResult::ProviderError),
-        GenerateFault::Other => None,
+        GenerateFault::Provider | GenerateFault::Refused => Some(StrongBoxResult::ProviderError),
+        GenerateFault::Locked | GenerateFault::Other => None,
     }
 }
 
+/// For how long one key is probed again while the Keystore says "locked" and the
+/// phone says it is not. Only a guard: on an API 36 emulator, 6 unlocks, the
+/// Keystore never refused once the phone said "unlocked", and opened 15 to 54 ms
+/// after that. Real phones are not measured. The wait blocks the thread of the
+/// store, in the Slint app the one that takes the touches, and one store can probe
+/// more than one key.
+pub const REFUSED_LIMIT: Duration = Duration::from_millis(500);
+/// Between two of those probes.
+pub const REFUSED_PAUSE: Duration = Duration::from_millis(50);
+
+/// Whether the same key is probed again after a probe that failed with `fault`,
+/// `since` after the first one began. If not, the key has failed.
+pub fn probe_again(fault: GenerateFault, since: Duration) -> bool {
+    fault == GenerateFault::Refused && since < REFUSED_LIMIT
+}
+
 /// The `cb:` line for a new key, one per key, once it is really made.
-pub fn create_log_line(account: &str, result: StrongBoxResult) -> String {
-    format!("cb: keystore create account={} strongbox={}", account_class(account), result.as_str())
+/// `unlocked_only`: whether it needs the phone unlocked; `None` if that was not
+/// asked for.
+pub fn create_log_line(account: &str, result: StrongBoxResult, unlocked_only: Option<bool>) -> String {
+    let flag = match unlocked_only {
+        Some(true) => " unlocked-only=yes",
+        Some(false) => " unlocked-only=refused",
+        None => "",
+    };
+    format!("cb: keystore create account={} strongbox={}{flag}", account_class(account), result.as_str())
 }
 
 /// The `cb:` line when a new key was needed and none could be made.
@@ -352,7 +412,40 @@ mod tests {
     fn provider_failures_fall_back_to_the_tee_and_nothing_else_does() {
         assert_eq!(tee_fallback(GenerateFault::StrongBoxUnavailable), Some(StrongBoxResult::Unavailable));
         assert_eq!(tee_fallback(GenerateFault::Provider), Some(StrongBoxResult::ProviderError));
+        assert_eq!(tee_fallback(GenerateFault::Refused), Some(StrongBoxResult::ProviderError));
+        assert_eq!(tee_fallback(GenerateFault::Locked), None);
         assert_eq!(tee_fallback(GenerateFault::Other), None);
+    }
+
+    #[test]
+    fn a_refusal_by_an_unlocked_phone_is_probed_again_for_a_while() {
+        use GenerateFault::*;
+        let last = REFUSED_LIMIT - Duration::from_millis(1);
+        for since in [Duration::ZERO, last, REFUSED_LIMIT, Duration::MAX] {
+            assert_eq!(probe_again(Refused, since), since <= last, "{since:?}");
+            for fault in [StrongBoxUnavailable, Provider, Locked, Other] {
+                assert!(!probe_again(fault, since), "{fault:?} {since:?}");
+            }
+        }
+    }
+
+    /// `android.rs` does not compile here, so by source: the same key each time,
+    /// and a locked phone is no verdict on it.
+    #[test]
+    fn android_probes_the_same_key_again() {
+        let src = include_str!("android.rs");
+        let body = |name: &str| src.split(name).nth(1).unwrap().split("\n}\n").next().unwrap();
+        let mut rest = body("fn probe_key<'e>(");
+        for part in [
+            "let start = Instant::now();\n    loop {",
+            "seal_and_open_probe(env, key, alias_str)",
+            "if failed.fault == GenerateFault::Locked {\n            return Err(failed);",
+            "if !probe_again(failed.fault, start.elapsed()) {\n            return Ok(after_probe(None));",
+            "sleep(REFUSED_PAUSE)",
+        ] {
+            rest = rest.split_once(part).unwrap_or_else(|| panic!("{part}")).1;
+        }
+        assert!(body("fn classify_generate(").contains("if device_locked(env) { GenerateFault::Locked } else { GenerateFault::Refused }"));
     }
 
     #[test]
@@ -382,17 +475,33 @@ mod tests {
         assert!(PROBE_TEXT.len() > longest, "longest stored secret: {longest} bytes");
     }
 
+    /// Account by SDK. Below 36 nothing is asked for: 34 loses such a key with
+    /// the screen lock, 35 is not measured.
+    #[test]
+    fn only_the_wallets_keys_and_only_from_api_36_need_the_phone_unlocked() {
+        for sdk in [i32::MIN, 0, 26, 28, 31, 33, 34, 35, 36, 37, 40] {
+            for (account, wallet) in [
+                ("identity-key", true), ("pq-imported", true), ("rpc-creds-mainnet", false), ("rpc-creds-testnet4", false),
+                ("rpc-creds-identity-key", false), ("bridge-test-level", false), ("identity-key2", false), ("", false),
+            ] {
+                assert_eq!(unlocked_only(account, sdk), wallet && sdk >= 36, "{account} on {sdk}");
+            }
+        }
+    }
+
     #[test]
     fn log_lines_name_the_class_not_the_account() {
         assert_eq!(level_log_line("identity-key", L::Tee), "cb: keystore level=tee account=seed");
         assert_eq!(level_log_line("pq-imported", L::StrongBox), "cb: keystore level=strongbox account=quantum");
         assert_eq!(level_log_line("rpc-creds-testnet4", L::Software), "cb: keystore level=software account=rpc");
-        assert_eq!(create_log_line("identity-key", StrongBoxResult::Made), "cb: keystore create account=seed strongbox=made");
-        assert_eq!(create_log_line("rpc-creds-testnet4", StrongBoxResult::Unavailable), "cb: keystore create account=rpc strongbox=unavailable");
-        assert_eq!(create_log_line("pq-imported", StrongBoxResult::ProviderError), "cb: keystore create account=quantum strongbox=provider-error");
-        assert_eq!(create_log_line("identity-key", StrongBoxResult::ProbeFailed), "cb: keystore create account=seed strongbox=probe-failed");
-        assert_eq!(create_log_line("x", StrongBoxResult::NotOffered), "cb: keystore create account=other strongbox=not-offered");
-        assert_eq!(create_log_line("identity-key", StrongBoxResult::SavedBlob), "cb: keystore create account=seed strongbox=saved-blob");
+        assert_eq!(create_log_line("identity-key", StrongBoxResult::Made, None), "cb: keystore create account=seed strongbox=made");
+        assert_eq!(create_log_line("rpc-creds-testnet4", StrongBoxResult::Unavailable, None), "cb: keystore create account=rpc strongbox=unavailable");
+        assert_eq!(create_log_line("pq-imported", StrongBoxResult::ProviderError, None), "cb: keystore create account=quantum strongbox=provider-error");
+        assert_eq!(create_log_line("identity-key", StrongBoxResult::ProbeFailed, None), "cb: keystore create account=seed strongbox=probe-failed");
+        assert_eq!(create_log_line("x", StrongBoxResult::NotOffered, None), "cb: keystore create account=other strongbox=not-offered");
+        assert_eq!(create_log_line("identity-key", StrongBoxResult::SavedBlob, None), "cb: keystore create account=seed strongbox=saved-blob");
+        assert_eq!(create_log_line("identity-key", StrongBoxResult::Unavailable, Some(true)), "cb: keystore create account=seed strongbox=unavailable unlocked-only=yes");
+        assert_eq!(create_log_line("pq-imported", StrongBoxResult::Unavailable, Some(false)), "cb: keystore create account=quantum strongbox=unavailable unlocked-only=refused");
         assert_eq!(create_failed_log_line("identity-key"), "cb: keystore create-failed account=seed");
         assert_eq!(create_failed_log_line("rpc-creds-testnet4"), "cb: keystore create-failed account=rpc");
     }

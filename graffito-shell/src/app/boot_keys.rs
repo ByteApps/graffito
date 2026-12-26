@@ -163,9 +163,11 @@ pub(in crate::app) enum BootAnswer {
     /// Nothing was asked: the app was away, and a prompt belongs to a screen
     /// that somebody looks at.
     NotAsked,
-    /// Read without a prompt: one that went only because the app was away is
-    /// read again at the return.
-    Read(HeldAnswer),
+    /// Read without a prompt: one that went only because the app was away, or was
+    /// refused because the phone was locked, is read again at the return. The
+    /// number is the stay on screen in which the read began
+    /// ([`SeedCell::wait_here`]), `None` when the app was away.
+    Read(HeldAnswer, Option<u64>),
     /// The system prompt was shown, or was not needed for the answer (nothing
     /// saved, or a lost key): it is not shown again without a tap.
     Prompted(HeldAnswer),
@@ -182,21 +184,40 @@ pub(in crate::app) fn read_for_boot(
     match asks {
         true if cell.is_away() => BootAnswer::NotAsked,
         true => BootAnswer::Prompted(cell.hold_for_return(read())),
-        false => BootAnswer::Read(cell.hold_for_return(read())),
+        false => {
+            let stay = cell.wait_here(Duration::ZERO); // before the read, so no leave or return after it is missed
+            BootAnswer::Read(cell.hold_for_return(read()), stay)
+        }
     }
 }
 
 impl State {
     pub(in crate::app) fn apply_boot_answer(&mut self, r: Result<BootAnswer, WorkerFailed>, alive: &Arc<AtomicBool>) {
+        // Still unanswered, and asked for this wallet. A tap on the door answers it
+        // too, and what the user said there is not asked again.
+        let open = self.unlock_asked.as_ref().is_some_and(|asked| asked.gen == self.wallet_gen);
+        let mut owed = false;
         let answer = match r {
             Ok(BootAnswer::NotAsked) => None,
-            Ok(BootAnswer::Read(held)) => held.take_unless_away(),
+            // Started behind the lock screen: the key opens once the phone is
+            // unlocked, and that is when the app comes back. If it was away at any
+            // time since the read began, that return may have come already.
+            Ok(BootAnswer::Read(held, stay)) => held.take_unless_away().filter(|r| {
+                let refused = open && matches!(r, Err(e) if e == keychain::KEY_LOCKED);
+                owed = refused && stay.is_some_and(|stay| self.keys.material.is_here(stay));
+                !refused || owed
+            }),
             Ok(BootAnswer::Prompted(held)) => Some(held.take()),
             Err(WorkerFailed) => Some(Err(KEYCHAIN_WORKER_FAILED.to_string())),
         };
         match answer {
             Some(answer) => self.apply_unlock_result(answer),
             None => self.boot_unlock_dropped(alive),
+        }
+        if owed {
+            // Nobody has said yet that the app is behind the lock screen. The
+            // door shows, and the next return reads once more, not this moment.
+            self.boot_unlock_owed = Some(self.welcome_answers);
         }
     }
 }

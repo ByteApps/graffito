@@ -403,7 +403,7 @@ pub fn item_present(account: &str) -> Result<bool, String> {
 /// protected item, so this is PRESENCE only: `same` is not called, and an item
 /// that holds another secret, or will not open, is not noticed. The in-memory
 /// keychain of the tests does compare.
-pub fn saved_item_is(account: &str, same: &mut dyn FnMut(&str) -> bool) -> Result<bool, String> {
+pub fn saved_item_is(account: &str, same: &mut dyn FnMut(super::SavedItem) -> bool) -> Result<bool, String> {
     if mem_keychain_enabled() {
         return super::opened_is(load_secret_protected(account, ""), same);
     }

@@ -339,6 +339,7 @@ fn restore_x_idle() {
     let endings: Vec<(&str, Result<Option<zeroize::Zeroizing<String>>, String>)> = vec![
         ("none", Ok(None)),
         ("cancelled", Err("cancelled".into())),
+        ("locked", Err(keychain::KEY_LOCKED.into())),
         ("error", Err("boom".into())),
         ("key-lost", Err(keychain::KEY_LOST.to_string())),
         ("ok", Ok(Some(ABANDON.to_string().into()))),

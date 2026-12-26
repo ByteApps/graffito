@@ -140,6 +140,107 @@ fn a_prompt_waits_for_the_app_to_be_on_screen() {
     put_off_and_return(&mut st, |cell| read_for_boot(cell, true, || panic!("a prompt while away")));
 }
 
+/// Started on a locked phone, without asking: the saved key does not open yet,
+/// and the return reads it again. The same answer before the app has heard that it
+/// is behind the lock screen leaves the door, and the next return reads once. Any
+/// other error is no reason to read again.
+#[test]
+fn a_boot_read_that_the_locked_phone_refused_runs_again_at_the_return() {
+    let refused = |cell: &SeedCell, e: &str| read_for_boot(cell, false, || Err(e.to_string()));
+    let mut st = boot_with(None, false);
+    put_off_and_return(&mut st, |cell| refused(cell, keychain::KEY_LOCKED));
+
+    for (away, e, line) in [(false, keychain::KEY_LOCKED, crate::copy::NOT_UNLOCKED), (true, "busy", "keychain: busy")] {
+        let mut st = boot_with(None, false);
+        let alive = asked(&mut st);
+        if away {
+            st.keys.material.leave();
+        }
+        let r = refused(&st.keys.material, e);
+        assert!(started(|| st.apply_boot_answer(Ok(r), &alive)).is_empty(), "{e}: never in a loop");
+        assert!(st.view.onboarding.saved_key_present && !st.view.onboarding.key_lost, "{e}: the door");
+        assert_eq!(st.view.ui.status.as_str(), line);
+        for again in [e == keychain::KEY_LOCKED, false] {
+            st.keys.material.leave();
+            assert!(started(|| st.unlock_on_return(&alive)).is_empty(), "{e}: not while away");
+            st.keys.material.come_back();
+            assert_eq!(started(|| st.unlock_on_return(&alive)).len(), usize::from(again), "{e}");
+            assert_eq!(st.view.ui.status.as_str(), if again || e == keychain::KEY_LOCKED { "" } else { line });
+        }
+    }
+}
+
+/// The refusal is handled only after the return, which found nothing owed: it is
+/// read again at once, wherever the absence began. Refused again with the app on
+/// screen all the time, it waits for the next return, so there is no loop.
+#[test]
+fn a_refusal_that_the_return_overtook_is_read_again_at_once() {
+    let locked = || Err(keychain::KEY_LOCKED.to_string());
+    for (what, leaves_at, returns_at) in [
+        ("away before the read", 0, 2),
+        ("away before the read, back during it", 0, 1),
+        ("left during the read", 1, 2),
+        ("left and back during the read", 1, 1),
+        ("left after the read", 2, 2),
+    ] {
+        let mut st = boot_with(None, false);
+        let alive = asked(&mut st);
+        let cell = st.keys.material.clone();
+        let step = |at| {
+            if at == leaves_at {
+                cell.leave();
+            }
+            if at == returns_at {
+                cell.come_back();
+            }
+        };
+        step(0);
+        let r = read_for_boot(&cell, false, || {
+            step(1);
+            locked()
+        });
+        step(2);
+        assert!(started(|| st.unlock_on_return(&alive)).is_empty(), "{what}: the return owes nothing yet");
+        assert_eq!(started(|| st.apply_boot_answer(Ok(r), &alive)).len(), 1, "{what}: at once");
+        assert!(st.boot_check_pending && st.view.ui.status.is_empty(), "{what}");
+
+        let again = read_for_boot(&cell, false, locked);
+        assert!(started(|| st.apply_boot_answer(Ok(again), &alive)).is_empty(), "{what}: not in a loop");
+        assert_eq!(st.view.ui.status.as_str(), crate::copy::NOT_UNLOCKED, "{what}");
+        cell.leave();
+        cell.come_back();
+        assert_eq!(started(|| st.unlock_on_return(&alive)).len(), 1, "{what}: the next return");
+    }
+}
+
+/// The same answer for a wallet that was reset meanwhile, or after a tap on the
+/// door that the user cancelled: nothing is read again, whatever the status says.
+#[test]
+fn a_late_refused_boot_read_owes_nothing() {
+    for absence in [false, true] {
+        for tapped in [false, true] {
+            let mut st = boot_with(None, false);
+            let alive = asked(&mut st);
+            let r = read_for_boot(&st.keys.material, false, || Err(keychain::KEY_LOCKED.into()));
+            match tapped {
+                true => st.finish_restore(Err("cancelled".into())),
+                false => {
+                    st.wallet_gen += 1;
+                    st.view.ui.status = crate::copy::NOT_UNLOCKED.into();
+                }
+            }
+            if absence {
+                st.keys.material.leave();
+                st.keys.material.come_back();
+            }
+            let what = format!("absence={absence} tapped={tapped}");
+            assert!(started(|| st.apply_boot_answer(Ok(r), &alive)).is_empty(), "{what}");
+            assert_eq!((st.boot_unlock_owed, st.view.ui.status.as_str()), (None, crate::copy::NOT_UNLOCKED), "{what}");
+            assert!(!st.boot_check_pending, "{what}");
+        }
+    }
+}
+
 /// The phone's own PIN screen stops the app. Its answer is kept until the app
 /// is back, and the return starts no second prompt, before the answer is
 /// handled or after.

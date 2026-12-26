@@ -22,6 +22,9 @@ pub use outcome::*;
 // Platform-independent: Android's key security level and StrongBox fallback.
 mod level;
 pub use level::*;
+// Platform-independent: what still counts as saved while the phone is locked.
+mod proof;
+pub use proof::*;
 
 /// A Bitcoin Core RPC login with the node it was entered for, kept as one item
 /// so that no write can change one without the other. No `Debug`: it would
@@ -80,12 +83,11 @@ fn secret_text(mut bytes: zeroize::Zeroizing<Vec<u8>>) -> Result<zeroize::Zeroiz
 
 /// The answer of `saved_item_is` from a read: the item opened and `same` says
 /// yes. An error stays one, so the caller keeps its copy.
-#[cfg(any(target_vendor = "apple", target_os = "android"))]
 fn opened_is(
     read: Result<Option<zeroize::Zeroizing<String>>, String>,
-    same: &mut dyn FnMut(&str) -> bool,
+    same: &mut dyn FnMut(SavedItem) -> bool,
 ) -> Result<bool, String> {
-    Ok(read?.is_some_and(|text| same(&text)))
+    Ok(read?.is_some_and(|text| same(SavedItem::Opened(&text))))
 }
 
 /// Every read of a stored secret returns a type that wipes itself on drop.
@@ -136,7 +138,7 @@ mod tests {
     #[test]
     fn only_the_same_text_read_back_counts_as_saved() {
         let read = |t: &str| Ok(Some(zeroize::Zeroizing::new(t.to_string())));
-        let ask = |r| opened_is(r, &mut |t| t == "abandon about");
+        let ask = |r| opened_is(r, &mut |t| t.is("abandon about"));
         assert_eq!(ask(read("abandon about")), Ok(true));
         assert_eq!(ask(read("legal winner")), Ok(false));
         assert_eq!(ask(Ok(None)), Ok(false));

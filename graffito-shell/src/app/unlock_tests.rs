@@ -276,8 +276,9 @@ fn state_of(app: &App) -> impl PartialEq + std::fmt::Debug {
 
 #[test]
 fn a_tap_that_is_not_unlocked_changes_nothing_and_never_asks_again() {
-    let answers: [(Answer, &str); 5] = [
+    let answers: [(Answer, &str); 6] = [
         (Err("cancelled".into()), copy::UNLOCK_CANCELLED),
+        (Err(keychain::KEY_LOCKED.into()), copy::UNLOCK_CANCELLED),
         (Ok(None), copy::UNLOCK_NO_KEY),
         (Err("busy".into()), "keychain: busy"),
         (key(OTHER), copy::UNLOCK_OTHER_WALLET),

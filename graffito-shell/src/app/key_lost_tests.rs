@@ -119,6 +119,34 @@ fn a_generic_unlock_error_is_not_key_lost() {
     }
 }
 
+/// The phone was locked: as after a refused prompt, the saved key is offered
+/// again, by the boot read, by the door and by a reveal, and nothing is lost.
+#[test]
+fn a_locked_phone_keeps_the_door_and_the_same_tap_works_after_the_unlock() {
+    let locked = || Err(keychain::KEY_LOCKED.to_string());
+    let mut st = opted_in();
+    st.apply_unlock_result(locked());
+    assert_not_key_lost(&st, "boot");
+    assert!(st.auto_unlock && st.saved_key_present && st.view.onboarding.saved_key_present);
+    assert_eq!(st.view.ui.status.as_str(), crate::copy::NOT_UNLOCKED);
+    assert!(st.create_replaces_saved(), "a create still asks first");
+
+    st.view.ui.status = "".into();
+    st.finish_restore(locked());
+    assert_not_key_lost(&st, "door");
+    assert!(st.view.onboarding.saved_key_present && !st.has_material());
+    assert_eq!(st.view.ui.status.as_str(), crate::copy::NOT_UNLOCKED);
+
+    st.finish_restore(Ok(Some(ABANDON.to_string().into())));
+    assert!(st.has_material() && st.ident.is_some(), "unlocked: the door opens the wallet, with no restart");
+
+    let origin = st.keys.material.origin();
+    st.apply_reveal_private(locked());
+    assert_not_key_lost(&st, "reveal");
+    assert_eq!(st.keys.material.origin(), origin, "it says nothing about the saved key");
+    assert_eq!(st.view.ui.status.as_str(), "authentication cancelled");
+}
+
 #[test]
 fn restore_door_key_lost_hides_the_door_and_sets_the_state() {
     let mut st = stub();

@@ -872,6 +872,9 @@ hold:
      removed. So removing the lock does not make the local key unusable,
      and a pause clear on lock removal never destroys the last readable
      copy. U0 leg 14 confirms it on a device.
+     From API 36 a new key also has `setUnlockedDeviceRequired(true)`: it
+     cannot be used while the phone is locked, and on API 36 emulators it
+     stayed usable after the lock was removed (not measured on a device).
 3. The entry is a key record for that key's id. Anything else already
    counts as cleared.
 4. The persisted intent is **on**. With an explicit off the reconcile row

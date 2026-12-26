@@ -268,7 +268,7 @@ impl State {
                 self.view.onboarding.set_key_lost();
                 return self.discard_waiting(action, crate::copy::KEYSTORE_KEY_LOST_TITLE);
             }
-            Err(e) if e == "cancelled" => return self.discard_waiting(action, crate::copy::UNLOCK_CANCELLED),
+            Err(e) if keychain::is_not_unlocked(&e) => return self.discard_waiting(action, crate::copy::UNLOCK_CANCELLED),
             Err(e) => return self.discard_waiting(action, &format!("keychain: {e}")),
         };
         if !self.opens_this_wallet(&text) {
