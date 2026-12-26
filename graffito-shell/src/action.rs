@@ -282,6 +282,10 @@ pub enum SettingsAction {
     /// passed. Native-only, and ignored where the front end did not say that
     /// it can ask.
     SetAskToUnlock(bool),
+    /// Settings row "Contacts": the contact list to edit it, not to pick a
+    /// recipient (`Route::Contacts` with `ui.pick_mode` = "manage"). Back
+    /// returns to Settings. Native-only.
+    OpenContacts,
 }
 
 /// Callbacks of the Slint `BackupWords` global.

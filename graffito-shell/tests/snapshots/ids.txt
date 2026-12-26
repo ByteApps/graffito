@@ -276,6 +276,7 @@ settings.node-pass-field
 settings.node-user-field
 settings.open-account-picker
 settings.open-coins
+settings.open-contacts
 settings.open-info
 settings.open-pq-keys
 settings.open-source

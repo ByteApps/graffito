@@ -2293,7 +2293,12 @@ pub fn refresh_async(&mut self) {
 /// wallet at once, and one says nothing about the other. The screen's own
 /// messages stay too. The spending wallet's scan has its own rules on top:
 /// [`Self::show_spending_scan`] and [`Self::apply_spending_refresh_result`].
+/// Contacts opened from Settings shows none of it: the status there is the
+/// address field's own message.
 pub fn set_sync_status(&mut self, text: &str) {
+    if self.managing_contacts() {
+        return;
+    }
     if self.view.ui.screen != Route::Settings || crate::copy::is_sync_failure(text) {
         self.view.ui.status = text.into();
     } else if crate::copy::ends_sync_failure(text, &self.view.ui.status) {
@@ -2631,7 +2636,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     {
         println!("cb: {label} stale-drop");
         // Its progress goes; a failure on screen is a newer scan's.
-        if st.view.ui.screen != Route::Settings && !crate::copy::is_sync_failure(&st.view.ui.status) {
+        if st.view.ui.screen != Route::Settings && !st.managing_contacts() && !crate::copy::is_sync_failure(&st.view.ui.status) {
             st.view.ui.status = "".into();
         }
         st.settle_settings_status();

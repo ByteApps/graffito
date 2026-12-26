@@ -314,6 +314,7 @@ pub fn on_consolidate_open(&mut self) {
     }
 
 pub fn on_start_rename(&mut self, addr: String, name: String, synced: bool) {
+        let Some((addr, name, synced)) = self.managed_rename(addr, name, synced) else { return };
         println!("cb: rename-start addr={addr}");
         self.view.ui.status = "".into();
         self.view.ui.rename_address = addr.clone().into();
@@ -338,6 +339,11 @@ pub fn on_contact_pq_set(&mut self, input: String) {
         if addr.is_empty() {
             return;
         }
+        if let Err(e) = self.add_managed_contact_for_key(&addr, input.trim()) {
+            println!("cb: contact-pq-key err={e}");
+            self.view.modals.rename_pq_error = e;
+            return;
+        }
         let net = self.network.as_str().to_string();
         let Some(contact) = self
             .contacts
@@ -348,6 +354,7 @@ pub fn on_contact_pq_set(&mut self, input: String) {
         };
         match app_core::pqkeys::set_contact_pq_key(contact, input.trim()) {
             Ok(fp) => {
+                self.pq_recipient_cache = None; // a waiting draft reads the new key
                 self.save_contacts();
                 println!("cb: contact-pq-key ok fp={fp}");
                 self.view.modals.rename_pq_error = "".into();
@@ -374,6 +381,7 @@ pub fn on_contact_pq_remove(&mut self) {
             .find(|c| c.address == addr && (c.network == net || c.network.is_empty()))
         {
             contact.mlkem_ek = None;
+            self.pq_recipient_cache = None;
             self.save_contacts();
             println!("cb: contact-pq-key removed");
             self.view.ui.rename_pq_display = "".into();

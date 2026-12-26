@@ -873,6 +873,7 @@ enum SettingsAction
   SetComposeDefaultPqMlkem(String)
   SetBlockScreenshots(bool)
   SetAskToUnlock(bool)
+  OpenContacts
 enum ShellTab
   Notes
   Wallet
