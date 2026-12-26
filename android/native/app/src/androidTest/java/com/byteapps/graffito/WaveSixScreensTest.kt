@@ -319,7 +319,7 @@ class WaveSixScreensTest {
         rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 0 }
     }
 
-    /** The lines after a tap are not named fixtures: `WaveFourScreensTest.theQuantumLineHasTheErrorColourOnlyForAFailure`. */
+    /** The lines after a tap are not named fixtures: `WaveFourScreensTest.theQuantumLineHasTheErrorColourExceptForANotice`. */
     @Test fun aLostKeyIsSaidByItsCardAndNotInTheBar() {
         launch("quantum-keys-lost", Route.QUANTUM_KEYS)
         val app = fixtureApp("quantum-keys-lost")

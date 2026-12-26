@@ -51,12 +51,16 @@ import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.UiView
 import uniffi.graffito_shell.ViewInput
 
-/** `copy::NO_COINS_SELECTED`: the shell's cost line while no coin is chosen, a fragment and not a sentence. */
-private const val NO_COINS_SELECTED = "no coins selected"
+/** `copy::CHOSEN_COINS_GONE`: the one line of the shell that says more here than "select more coins". */
+internal const val CHOSEN_COINS_GONE = "The coins you chose are gone. Choose coins in Pay from."
 
 /** The shell sends a coin's value as bare digits ("35000"); show it with the locale's thousands separators. */
 private fun groupedSats(value: String): String =
     value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance().format(it) } ?: value
+
+/** "12,000 sats selected" for the chosen ones of [coins], or null when none is. */
+private fun selectedLine(coins: List<SpendCoin>): String? =
+    coins.filter { it.selected }.takeIf { it.isNotEmpty() }?.let { c -> "${groupedSats(c.sumOf { it.value.toLongOrNull() ?: 0L }.toString())} sats selected" }
 
 /**
  * Choose the coins a note spends: a summary of what is required against what is selected, then each source
@@ -85,8 +89,9 @@ fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, refused: Boole
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (view.payfromRequiredLine.isNotEmpty()) SummaryLine("Needed", view.payfromRequiredLine)
                         if (ui.payfromSelectedLine.isNotEmpty()) SummaryLine("Selected", ui.payfromSelectedLine)
-                        // The shell's own reason, as in Compose; with no coin chosen, what to do.
-                        val shown = reason.takeUnless { it == NO_COINS_SELECTED }
+                        // Why the coins are refused, as in Compose. Too few or none: what to do here (the shell's
+                        // line for Compose sends the user to this screen).
+                        val shown = reason.takeIf { refused || it == CHOSEN_COINS_GONE }
                         if (!ui.spendEnough) {
                             Text(
                                 shown ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
@@ -102,16 +107,23 @@ fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, refused: Boole
                 if (ui.spendEnough) OutlinedCard(cardModifier) { body() }
                 else Card(cardModifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) { body() }
             }
-            Source("Notebook", view.fundingNotebookBalance.ifEmpty { "0 sats" }, view.nbExpanded, "notebook", dispatch) {
+            if (ui.mixedLinkageHint && !refused) {
+                Text(
+                    "This note spends coins from more than one wallet: their addresses become publicly linked on-chain.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            // The notebook's coins include those of its change chain, so the selected line counts both.
+            Source("Notebook", view.fundingNotebookBalance.ifEmpty { "0 sats" }, selectedLine(view.nbPanelCoins), view.nbExpanded, "notebook", dispatch) {
                 CoinPanel(view.nbPanelTitle, view.nbPanelCoins, view.coinStrategy, "notebook", dispatch, offerAddFunds = ui.spendEnough || refused)
             }
             if (ui.spendingCapable && ui.spendingEnabled) {
-                Source("Spending wallet", view.spendingSummary, view.spExpanded, "spending", dispatch) {
+                Source("Spending wallet", view.spendingSummary, selectedLine(view.spPanelCoins), view.spExpanded, "spending", dispatch) {
                     CoinPanel(view.spPanelTitle, view.spPanelCoins, view.coinStrategy, "spending", dispatch)
                 }
             }
             for (fw in ui.fundingWallets) {
-                Source(fw.label, if (fw.busy) "Scanning…" else walletSubtitle(fw.meta), fw.expanded, "wallet:${fw.id}", dispatch, enabled = !fw.busy) {
+                Source(fw.label, if (fw.busy) "Scanning…" else walletSubtitle(fw.meta), selectedLine(fw.coins), fw.expanded, "wallet:${fw.id}", dispatch, enabled = !fw.busy) {
                     CoinPanel(fw.coinTitle, fw.coins, view.coinStrategy, "wallet:${fw.id}", dispatch, walletId = fw.id, walletBusy = fw.busy)
                 }
             }
@@ -121,12 +133,6 @@ fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, refused: Boole
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
-            }
-            if (ui.mixedLinkageHint && !refused) {
-                Text(
-                    "This note spends coins from more than one wallet: their addresses become publicly linked on-chain.",
-                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
-                )
             }
             StatusLine(ui.status)
         }
@@ -155,14 +161,15 @@ private fun LineRow(label: String, value: String) {
 private fun walletSubtitle(meta: String): String =
     meta.split(" · ").firstOrNull { it.contains("sats") } ?: "Signs on another device"
 
-/** One source: a header that shows or hides its coins, never selects. */
+/** One source: a header that shows or hides its coins, never selects. Shut, it says how much is [selected] in it. */
 @Composable
-private fun Source(title: String, summary: String, expanded: Boolean, key: String, dispatch: (Action) -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
+private fun Source(title: String, summary: String, selected: String?, expanded: Boolean, key: String, dispatch: (Action) -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column {
             ListItem(
                 headlineContent = { Text(title) },
-                supportingContent = summary.takeIf { it.isNotEmpty() }?.let { s -> { Text(s) } },
+                supportingContent = listOfNotNull(summary.takeIf { it.isNotEmpty() }, selected.takeIf { !expanded }).takeIf { it.isNotEmpty() }
+                    ?.let { lines -> { Column { for (line in lines) Text(line) } } },
                 trailingContent = { Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = if (expanded) "Hide coins" else "Show coins") },
                 modifier = Modifier.heightIn(min = 56.dp).clickable(enabled = enabled) { dispatch(Action.PayFrom(PayFromAction.PayfromExpand(key))) }.testTag(Ids.PAYFROM_EXPAND),
             )

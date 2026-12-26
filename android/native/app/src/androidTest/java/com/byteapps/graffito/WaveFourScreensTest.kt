@@ -51,6 +51,7 @@ import uniffi.graffito_shell.PayFromAction
 import uniffi.graffito_shell.QuantumKeyState
 import uniffi.graffito_shell.QuantumMessageKind
 import uniffi.graffito_shell.SettingsAction
+import uniffi.graffito_shell.SpendCoin
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
 
@@ -498,10 +499,46 @@ class WaveFourScreensTest {
         val short = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."
         val p = fixture("pay-from")
         show(p.copy(ui = p.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false), compose = p.compose.copy(costSize = "", costFee = "", costLine = short)))
-        rule.onNodeWithText(short).assertIsDisplayed()
+        // The shell's line is for Compose: here it would send the user to the screen that is open.
+        val here = "The selected coins do not cover the note and its fee. Select more coins, or add funds."
+        rule.onNodeWithText(here).assertIsDisplayed()
+        assertEquals(0, onText(short))
         tap(Ids.COMPOSE_ADD_FUNDS)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
-        rule.onNodeWithText("This note spends coins from more than one wallet", substring = true).performScrollTo().assertIsDisplayed()
+        val warning = rule.onNodeWithText("This note spends coins from more than one wallet", substring = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("under the card", warning.top > rule.onNodeWithText("Add funds").fetchSemanticsNode().boundsInRoot.top)
+        assertTrue("above the wallets", warning.bottom <= rule.onNodeWithText("Notebook").fetchSemanticsNode().boundsInRoot.top)
+        // An external wallet alone that is too small gets the same line from the shell.
+        views = p.copy(ui = p.ui.copy(fundExternal = true, fundingReady = true, mixedLinkageHint = false, spendEnough = false), compose = p.compose.copy(costSize = "", costFee = "", costLine = short))
+        rule.waitForIdle()
+        rule.onNodeWithText(here).assertIsDisplayed()
+        assertEquals(0, onText(short))
+        assertEquals(1, count(Ids.COMPOSE_ADD_FUNDS))
+    }
+
+    @Test fun aShutSourceSaysHowMuchIsSelectedInIt() {
+        val v = payFromClosed()
+        fun coin(n: Int, value: String, selected: Boolean, tag: String = "") = SpendCoin("$n:0", value, true, selected, "$n", "", tag)
+        val chosen = v.copy(
+            ui = v.ui.copy(spendingCapable = true, spendingEnabled = true, fundingWallets = v.ui.fundingWallets.mapIndexed { i, w ->
+                w.copy(coins = listOf(coin(10 + i, "9500", selected = i == 0)))
+            }),
+            // A change coin is the notebook's own, and counts there.
+            payFrom = v.payFrom.copy(nbPanelCoins = listOf(coin(1, "8000", true), coin(2, "4000", true, "change"), coin(3, "20000", false)), spPanelCoins = listOf(coin(4, "7000", false))),
+        )
+        fun said(open: Boolean, amount: String): Int {
+            views = chosen.copy(payFrom = chosen.payFrom.copy(nbExpanded = open))
+            rule.waitForIdle()
+            return onText(amount)
+        }
+        show(chosen)
+        val notebook = "${java.text.NumberFormat.getIntegerInstance().format(12_000)} sats selected"
+        val wallet = "${java.text.NumberFormat.getIntegerInstance().format(9_500)} sats selected"
+        assertEquals(1, said(open = false, amount = notebook))
+        assertEquals(1, onText(wallet))
+        assertEquals("nothing for a source with no chosen coin", 2, containing("sats selected"))
+        assertEquals("open, its coins say it", 0, said(open = true, amount = notebook))
+        assertEquals("the others stay shut", 1, onText(wallet))
     }
 
     @Test fun aMixThatCanPayWarnsOfTheLinkOnComposeAndReviewIsOn() {
@@ -691,7 +728,7 @@ class WaveFourScreensTest {
         rule.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
     }
 
-    @Test fun theQuantumLineHasTheErrorColourOnlyForAFailure() {
+    @Test fun theQuantumLineHasTheErrorColourExceptForANotice() {
         val v = fixture("quantum-keys-no-key")
         fun said(line: String, kind: QuantumMessageKind, state: QuantumKeyState = v.quantumKeys.pqKeyState) =
             v.copy(quantumKeys = v.quantumKeys.copy(pqImportError = line, pqImportErrorKind = kind, pqKeyState = state))
@@ -717,7 +754,7 @@ class WaveFourScreensTest {
             said("This isn't a quantum key Graffito can read.", QuantumMessageKind.FAILURE) to error,
             said("Not confirmed, so your quantum key was not replaced.", QuantumMessageKind.NOTICE) to normal,
             // No card says that the key could not be read, so this line stays in the bar.
-            said("Could not read your saved quantum key. A new one would replace it.", QuantumMessageKind.KEY_STATE, QuantumKeyState.UNREAD) to normal,
+            said("Could not read your saved quantum key. A new one would replace it.", QuantumMessageKind.KEY_STATE, QuantumKeyState.UNREAD) to error,
         )) {
             views = state
             rule.waitForIdle()
@@ -726,6 +763,23 @@ class WaveFourScreensTest {
             assertEquals(line, want, colour())
             assertEquals("the line opens Advanced: $line", 1, count(Ids.PQ_GENERATE))
         }
+    }
+
+    @Test fun aKeyStateLineStaysInTheBarWhenNoCardSaysIt() {
+        // A key that is shown but could not be read: its card is the ordinary one.
+        val has = fixture("quantum-keys-has-key")
+        val unread = has.copy(quantumKeys = has.quantumKeys.copy(pqKeyState = QuantumKeyState.UNREAD, pqImportErrorKind = QuantumMessageKind.KEY_STATE,
+            pqImportError = "Could not read your saved quantum key. A new one would replace it."))
+        show(unread)
+        assertEquals(1, count(Ids.PQ_MY_KEY))
+        rule.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
+        // A lost key without its line has no card at all.
+        val lost = fixture("quantum-keys-lost")
+        views = lost.copy(ui = lost.ui.copy(pqImportFp = ""))
+        rule.waitForIdle()
+        assertEquals(0, count(Ids.PQ_MY_KEY))
+        rule.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
+        rule.onNodeWithText(lost.quantumKeys.pqImportError).assertIsDisplayed()
     }
 
     /** Remove is on screen with nothing tapped or scrolled, and there is nothing to copy or export. */

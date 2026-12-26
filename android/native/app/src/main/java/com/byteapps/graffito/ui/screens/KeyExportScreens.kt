@@ -294,7 +294,7 @@ fun QuantumKeysScreen(
         bottomBar = {
             PinnedBar {
                 if (quantumLinePinned(ui, view)) {
-                    PinnedStatus(view.pqImportError, Ids.PQ_ERROR, error = view.pqImportErrorKind == QuantumMessageKind.FAILURE)
+                    PinnedStatus(view.pqImportError, Ids.PQ_ERROR, error = view.pqImportErrorKind != QuantumMessageKind.NOTICE)
                 }
                 Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!hasDerived) {

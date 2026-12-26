@@ -176,8 +176,11 @@ class WaveFourScreenshotsTest {
                 ui = pf.ui.copy(watchOnly = true, fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "35,000 sats"),
                 compose = pf.compose.copy(costSize = "", costFee = "", costLine = "", coinsRefused = true),
             )),
+            // Each shut source says how much is selected in it.
             Shot("pay-from-mix-short", Route.PAY_FROM, pf.copy(
-                ui = pf.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "35,000 sats"),
+                ui = pf.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "65,000 sats",
+                    fundingWallets = pf.ui.fundingWallets.map { w -> if (w.id == "bb") w.copy(coins = listOf(pfCoins.payFrom.nbPanelCoins.first().copy(value = "45000", selected = true))) else w }),
+                payFrom = pf.payFrom.copy(nbPanelCoins = pfCoins.payFrom.nbPanelCoins, fundingNotebookBalance = pfCoins.payFrom.fundingNotebookBalance),
                 compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
             )),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
