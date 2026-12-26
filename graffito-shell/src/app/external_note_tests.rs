@@ -484,6 +484,119 @@ fn change_goes_where_it_is_said_to_go_or_is_refused() {
     assert!(built(&st).change > 0);
 }
 
+/// Nothing there, or nothing but blanks or a prefix.
+pub(super) const NOT_TYPED: [&str; 3] = ["", " \t\n ", " bitcoin: "];
+
+/// "Custom address" is picked in Change and `typed` is in its field.
+fn change_to(st: &mut State, typed: &str) {
+    st.dispatch_change(crate::ChangeAction::ChangePick("custom".into()));
+    st.view.ui.change_address = typed.into();
+    st.dispatch_ui(UiAction::ComposeChanged);
+    st.refresh_compose();
+}
+
+/// Sign with a custom change address that is not there or not valid: the words,
+/// nothing built or signed, and no other place named for the change.
+fn no_other_place(st: &mut State, sign: ComposeAction, what: &str) {
+    let says = "change address isn't a valid regtest address";
+    let words = NOT_TYPED.map(|typed| (typed, crate::copy::CHANGE_ADDRESS_EMPTY));
+    for (typed, words) in words.into_iter().chain([("bcrt1nonsense", says)]) {
+        change_to(st, typed);
+        let empty = words != says;
+        st.view.ui.screen = Route::Compose;
+        st.view.ui.status = String::new();
+        st.dispatch_compose(sign.clone());
+        assert!(st.built_psbt.is_none() && st.pending_broadcast.is_none(), "{what} {typed:?}: something was built");
+        assert_eq!((st.view.ui.status.as_str(), st.view.ui.screen), (words, Route::Compose), "{what} {typed:?}");
+        assert_eq!(st.view.ui.spend_enough, empty, "{what} {typed:?}: the coins do cover it");
+        assert_eq!(st.view.change.change_error.is_empty(), empty, "{what} {typed:?}");
+        let line = if empty { "Change: enter an address" } else { "Change: ⚠ invalid" };
+        assert_eq!(st.view.ui.change_amount, line, "{what} {typed:?}");
+    }
+}
+
+#[test]
+fn an_external_wallet_does_not_pay_without_the_change_address() {
+    let (mut st, id) = drafting(ABANDON);
+    pay_outside(&mut st, &id, &THREE[..1]);
+    no_other_place(&mut st, ComposeAction::FundBuild, "external");
+}
+
+#[test]
+fn an_external_wallet_does_not_pay_for_a_watch_only_one_without_the_change_address() {
+    let (mut st, id) = drafting(super::pay_sources_tests::TPUB);
+    pay_outside(&mut st, &id, &THREE[..1]);
+    no_other_place(&mut st, ComposeAction::FundBuild, "watch-only, external");
+}
+
+#[test]
+fn the_notebook_does_not_pay_without_the_change_address() {
+    let (mut st, _) = drafting(ABANDON);
+    no_other_place(&mut st, ComposeAction::ComposeSend, "notebook");
+}
+
+#[test]
+fn a_watch_only_notebook_does_not_pay_without_the_change_address() {
+    let (mut st, _) = drafting(super::pay_sources_tests::TPUB);
+    no_other_place(&mut st, ComposeAction::ComposeSend, "watch-only notebook");
+}
+
+/// The address gets all that is left, and the paying wallet nothing.
+#[test]
+fn a_typed_change_address_gets_the_leftover_of_an_external_wallet() {
+    for material in [ABANDON, super::pay_sources_tests::TPUB] {
+        let (mut st, id) = drafting(material);
+        pay_outside(&mut st, &id, &THREE[..1]);
+        let address = reader(12).address(Network::Regtest);
+        change_to(&mut st, &format!(" bitcoin:{address}?label=x "));
+        sign_outside(&mut st);
+        let change = built(&st).change;
+        assert!(change > 0, "{material}");
+        assert_eq!(paid_to(&st, &address), [change], "{material}");
+        let own = payer_wallet().source(Network::Regtest).unwrap().derive(1, st.funding_change_index).unwrap().address;
+        assert!(paid_to(&st, &own).is_empty(), "{material}");
+    }
+}
+
+/// The notebook pays its leftover to itself or to a typed address. Any other
+/// place is refused, also a typed one when the file of a watch-only notebook
+/// cannot carry it.
+#[test]
+fn the_notebook_refuses_a_change_place_it_does_not_pay() {
+    let address = reader(12).address(Network::Regtest);
+    for material in [ABANDON, super::pay_sources_tests::TPUB] {
+        let (mut st, id) = drafting(material);
+        let sign = |st: &mut State| {
+            st.view.ui.screen = Route::Compose;
+            st.dispatch_compose(ComposeAction::ComposeSend);
+            let raw = st.pending_broadcast.take().map(|p| p.raw_hex);
+            let tx = raw.map(|raw| bitcoin::consensus::encode::deserialize_hex::<bitcoin::Transaction>(&raw).unwrap());
+            tx.or(st.built_psbt.take().map(|b| b.psbt.unsigned_tx))
+        };
+        let paid = |tx: &bitcoin::Transaction, to: &str| {
+            let spk = Recipient::parse(Network::Regtest, to).unwrap().spk;
+            tx.output.iter().any(|o| o.script_pubkey.as_bytes() == spk)
+        };
+        for place in ["spending".into(), format!("wallet:{id}")] {
+            st.dispatch_change(crate::ChangeAction::ChangePick(place.clone()));
+            assert!(sign(&mut st).is_none(), "{material} {place}: something was built");
+            assert_eq!(st.view.ui.status, crate::copy::OWN_CHANGE, "{material} {place}");
+        }
+        st.dispatch_change(crate::ChangeAction::ChangePick("notebook".into()));
+        let own = st.ident.as_ref().unwrap().address.clone();
+        assert!(paid(&sign(&mut st).expect("built"), &own), "{material}");
+        change_to(&mut st, &address);
+        let tx = sign(&mut st);
+        if material == ABANDON {
+            let tx = tx.expect("built");
+            assert!(paid(&tx, &address) && !paid(&tx, &own));
+        } else {
+            assert!(tx.is_none(), "watch-only: something was built");
+            assert_eq!(st.view.ui.status, crate::copy::WATCH_CHANGE);
+        }
+    }
+}
+
 /// A second external wallet beside the payer's: its id.
 fn add_other(st: &mut State) -> String {
     let other = FundingWallet::create(super::pay_sources_tests::TPUB, "Other", Network::Regtest).unwrap();

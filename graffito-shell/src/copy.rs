@@ -244,6 +244,16 @@ pub const NOTE_TOO_LARGE: &str = "Note too large to broadcast";
 /// Sign with an external wallet, when Change names a place it cannot pay.
 pub const EXTERNAL_CHANGE: &str = "The change of an external wallet goes back to that wallet or to an address you enter. Choose one of the two in Change.";
 
+/// Sign, when Change is set to a custom address and none is typed.
+pub const CHANGE_ADDRESS_EMPTY: &str = "Enter the change address, or choose another place in Change.";
+
+/// Sign with the notebook or the spending wallet alone, when Change names
+/// another place than an address.
+pub const OWN_CHANGE: &str = "The change goes back to the notebook or wallet that pays, or to an address you enter. Choose one of the two in Change.";
+
+/// Sign of a watch-only notebook's note with a custom change address.
+pub const WATCH_CHANGE: &str = "The change of a watch-only notebook goes back to that notebook. Choose it in Change.";
+
 /// Sign of a note with a passphrase or quantum protection that anything but the
 /// notebook alone pays for: another wallet, or the notebook together with one.
 pub const LAYERS_NEED_NOTEBOOK: &str = "Pay only from the notebook to use a passphrase or quantum protection, or turn them off for this note.";

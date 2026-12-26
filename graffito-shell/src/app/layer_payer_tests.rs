@@ -7,7 +7,7 @@
 //! (Paid by an external wallet alone: `external_note_tests`.)
 
 use super::boot_keys::QuantumAnswer;
-use super::external_note_tests::{kem, reader};
+use super::external_note_tests::{kem, reader, NOT_TYPED};
 use super::money_text_tests::add_spending;
 use super::unlock_tests::{armor, asks, key, launched, lost, reads, Answer, App};
 use super::*;
@@ -373,6 +373,56 @@ fn a_note_too_large_is_measured_with_a_change_address_that_is_not_valid() {
             assert!(app.st.pending_broadcast.is_none(), "{payer:?}: signed");
         }
     }
+}
+
+/// A custom change address that is not there is refused before the seed is asked
+/// for, and no price is shown; once typed, it gets the leftover.
+fn needs_the_change_address(payer: Payer) {
+    let mut app = writing(true, Ok(None));
+    app.tap(ComposeAction::PqMlkemToggled(false));
+    pay_with(&mut app, payer);
+    app.tap(ChangeAction::ChangePick("custom".into()));
+    for typed in NOT_TYPED {
+        app.st.view.ui.change_address = typed.into();
+        app.tap(UiAction::ComposeChanged);
+        app.st.refresh_compose_from("edit");
+        refuses_with(&mut app, payer, copy::CHANGE_ADDRESS_EMPTY, typed);
+        let v = &app.st.view;
+        assert_eq!((v.compose.cost_line.as_str(), v.ui.cost_total.as_str()), ("", ""), "{payer:?} {typed:?}");
+        assert_eq!(v.ui.change_amount, "Change: enter an address", "{payer:?} {typed:?}");
+        assert!(v.ui.spend_enough, "{payer:?} {typed:?}: the coins do cover it");
+    }
+    let address = reader(12).address(Network::Regtest);
+    app.st.view.ui.change_address = address.clone();
+    app.tap(UiAction::ComposeChanged);
+    app.st.refresh_compose_from("edit");
+    let tx = goes_out(&mut app, payer, "typed");
+    let spk = Recipient::parse(Network::Regtest, &address).unwrap().spk;
+    let last = tx.output.last().unwrap();
+    assert!(last.script_pubkey.as_bytes() == spk && last.value.to_sat() > 10_000, "{payer:?}: {last:?}");
+}
+
+#[test]
+fn the_spending_wallet_does_not_pay_without_the_change_address() {
+    needs_the_change_address(Spending);
+}
+
+#[test]
+fn a_mix_does_not_pay_without_the_change_address() {
+    needs_the_change_address(NotebookAndSpending);
+    needs_the_change_address(NotebookAndChange);
+}
+
+/// The spending wallet alone cannot pay its leftover to the notebook.
+#[test]
+fn the_spending_wallet_refuses_a_change_place_it_does_not_pay() {
+    let mut app = writing(true, Ok(None));
+    app.tap(ComposeAction::PqMlkemToggled(false));
+    pay_with(&mut app, Spending);
+    app.tap(ChangeAction::ChangePick("notebook".into()));
+    refuses_with(&mut app, Spending, copy::OWN_CHANGE, "notebook");
+    app.tap(ChangeAction::ChangePick("spending".into()));
+    goes_out(&mut app, Spending, "spending");
 }
 
 /// The notebook's measure of the note does not outlive the notebook as payer.

@@ -74,9 +74,9 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             _ => other_accounts,
         },
         // Notebook coins are signed with the open notebook's key.
-        Action::Compose(ComposeAction::SpendingComposeSend) => can_send,
+        Action::Compose(ComposeAction::SpendingComposeSend) => can_send && st.change_paid_by("spending").is_ok(),
         Action::Compose(ComposeAction::ComposeSendMixed) =>
-            can_send && !st.two_external_wallets()
+            can_send && !st.two_external_wallets() && st.custom_change().is_ok()
             && st.mixed_selected.iter().any(|(source, ..)| source == "spending" || source == "change"),
         // Combining the open notebook, or fees from an external wallet, too.
         Action::Sweep(SweepAction::SweepSend) =>
@@ -429,7 +429,8 @@ impl State {
         let other_payer = pays_without_notebook(&a);
         let refused = match a {
             Action::Compose(ComposeAction::ComposeSend) =>
-                self.compose_busy || self.view.ui.wallet_scan_busy || self.base_url().is_none(),
+                self.compose_busy || self.view.ui.wallet_scan_busy || self.base_url().is_none()
+                    || self.change_paid_by("notebook").is_err(),
             Action::Compose(ComposeAction::FundBuild) => self.external_problem().is_some(),
             Action::Compose(ComposeAction::SpendingComposeSend | ComposeAction::ComposeSendMixed) =>
                 self.compose_busy || self.view.ui.wallet_scan_busy || self.base_url().is_none() || self.has_layers(),
