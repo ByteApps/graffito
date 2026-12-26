@@ -905,7 +905,7 @@ fn the_result_handlers_show_the_plain_texts() {
 }
 
 /// The end of a scan of the open notebook.
-fn end_scan(st: &mut State, bundle: Option<Result<app_core::notes_core::bundle::SyncBundle, String>>) {
+pub(super) fn end_scan(st: &mut State, bundle: Option<Result<app_core::notes_core::bundle::SyncBundle, String>>) {
     let address = st.ident.as_ref().unwrap().address.clone();
     st.apply_refresh_result(RefreshResult {
         address,
@@ -920,12 +920,12 @@ fn end_scan(st: &mut State, bundle: Option<Result<app_core::notes_core::bundle::
 }
 
 /// A scan of the spending wallet that failed.
-fn fail_spending_scan(st: &mut State, why: &str) {
+pub(super) fn fail_spending_scan(st: &mut State, why: &str) {
     end_spending_scan(st, Err(why.into()));
 }
 
 /// One that went well and found nothing.
-fn pass_spending_scan(st: &mut State) {
+pub(super) fn pass_spending_scan(st: &mut State) {
     let none = app_core::funding::FundingScan { utxos: vec![], next_change_index: 0, used: vec![], next_receive_index: 0 };
     end_spending_scan(st, Ok(none));
 }
@@ -934,7 +934,7 @@ fn end_spending_scan(st: &mut State, scan: Result<app_core::funding::FundingScan
     end_spending_scan_of(st, st.account, scan);
 }
 
-fn end_spending_scan_of(st: &mut State, account: u32, scan: Result<app_core::funding::FundingScan, String>) {
+pub(super) fn end_spending_scan_of(st: &mut State, account: u32, scan: Result<app_core::funding::FundingScan, String>) {
     let r = SpendingRefreshResult { fp8: st.notebooks_fp8.clone().unwrap(), network: st.network, account, scan };
     st.apply_spending_refresh_result(r);
 }

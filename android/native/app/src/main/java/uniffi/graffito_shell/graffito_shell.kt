@@ -11537,6 +11537,14 @@ sealed class SettingsAction {
         companion object
     }
     
+    /**
+     * Settings row "Contacts": the contact list to edit it, not to pick a
+     * recipient (`Route::Contacts` with `ui.pick_mode` = "manage"). Back
+     * returns to Settings. Native-only.
+     */
+    object OpenContacts : SettingsAction()
+    
+    
 
     
 
@@ -11628,6 +11636,7 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
             30 -> SettingsAction.SetAskToUnlock(
                 FfiConverterBoolean.read(buf),
                 )
+            31 -> SettingsAction.OpenContacts
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -11837,6 +11846,12 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
                 + FfiConverterBoolean.allocationSize(value.v1)
             )
         }
+        is SettingsAction.OpenContacts -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: SettingsAction, buf: ByteBuffer) {
@@ -11983,6 +11998,10 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
             is SettingsAction.SetAskToUnlock -> {
                 buf.putInt(30)
                 FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is SettingsAction.OpenContacts -> {
+                buf.putInt(31)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

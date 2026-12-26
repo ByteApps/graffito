@@ -108,6 +108,8 @@ pub const VARIANTS: &[&str] = &[
     "settings-core-node",
     "settings-electrum-node",
     "contacts-sweep",
+    // Contacts opened from Settings, to edit the list (2026-12-26).
+    "contacts-manage",
     // Failure and edge states for design review (2026-12-14): no contacts yet,
     // a typed address the shell refused, a Core check that could not reach the
     // node and one the node answered with a refusal, a custom Esplora URL set,
@@ -210,7 +212,7 @@ const NAMES: &[&str] = &[
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
-    "settings-electrum-node", "contacts-sweep", "contacts-empty", "contacts-invalid-address",
+    "settings-electrum-node", "contacts-sweep", "contacts-manage", "contacts-empty", "contacts-invalid-address",
     "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
     "pay-from-coins", "compose-public", "coins-spending", "sweep-ready", "consolidate-ready",
     "funding-wallets-empty", "funding-wallet-blank",
@@ -593,9 +595,9 @@ fn variant(name: &str) -> Option<Views> {
             v.settings.compose_default_gift = "100".into();
             v.settings.compose_default_gift_error = crate::copy::gift_below_dust(330);
         }
-        "contacts-sweep" => {
+        "contacts-sweep" | "contacts-manage" => {
             v.ui.screen = Route::Contacts;
-            v.ui.pick_mode = "sweep".into();
+            v.ui.pick_mode = if name == "contacts-sweep" { "sweep" } else { "manage" }.into();
             v.ui.contacts = fixture_contacts();
         }
         "account-picker-switch" | "account-picker-loading" => {

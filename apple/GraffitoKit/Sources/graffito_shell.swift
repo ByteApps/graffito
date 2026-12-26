@@ -12181,6 +12181,12 @@ public enum SettingsAction: Equatable, Hashable {
      */
     case setAskToUnlock(Bool
     )
+    /**
+     * Settings row "Contacts": the contact list to edit it, not to pick a
+     * recipient (`Route::Contacts` with `ui.pick_mode` = "manage"). Back
+     * returns to Settings. Native-only.
+     */
+    case openContacts
 
 
 
@@ -12282,6 +12288,8 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         
         case 30: return .setAskToUnlock(try FfiConverterBool.read(from: &buf)
         )
+        
+        case 31: return .openContacts
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -12434,6 +12442,10 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(30))
             FfiConverterBool.write(v1, into: &buf)
             
+        
+        case .openContacts:
+            writeInt(&buf, Int32(31))
+        
         }
     }
 }

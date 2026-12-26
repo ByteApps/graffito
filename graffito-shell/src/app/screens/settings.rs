@@ -1529,7 +1529,7 @@ pub fn on_sweep_open(&mut self) {
             self.spending_refresh_async();
         }
         self.view.ui.sweep_kind = "sweep".into();
-        self.view.ui.pick_mode = "sweep".into();
+        self.set_pick_mode("sweep");
         self.pull_icloud_contacts_on_open();
         self.view.ui.contact_input = "".into();
         self.view.ui.status = "".into();
@@ -1546,7 +1546,7 @@ pub fn on_spending_sweep_here(&mut self) {
         let Ok(d) = src.derive(0, idx) else { return };
         self.pending_spending_sweep_index = Some(idx);
         self.view.ui.sweep_kind = "sweep".into();
-        self.view.ui.pick_mode = "sweep".into();
+        self.set_pick_mode("sweep");
         self.set_sweep_dest(d.address);
     }
 

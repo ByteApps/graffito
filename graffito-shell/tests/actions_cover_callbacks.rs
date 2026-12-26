@@ -62,8 +62,8 @@ fn native_only(global: &str) -> &'static [&'static str] {
         "Home" => &["ShowOnlySenders"],
         "PayFrom" => &["RescanWallet"],
         // The "Block screenshots" switch exists only in the native apps (the Slint app's capture rules are unchanged),
-        // "Ask to unlock" only in the Android one.
-        "Settings" => &["SetBlockScreenshots", "SetAskToUnlock"],
+        // "Ask to unlock" only in the Android one. The Slint app reaches its contacts from the picker only.
+        "Settings" => &["SetBlockScreenshots", "SetAskToUnlock", "OpenContacts"],
         "Ui" => &["OpenQrZoom", "SetPublicKeyRowExpanded", "SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm", "SetCanAskToUnlock"],
         _ => &[],
     }

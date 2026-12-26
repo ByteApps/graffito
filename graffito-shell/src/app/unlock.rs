@@ -127,7 +127,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | SettingsAction::SetComposeDefaultVisibility(_) | SettingsAction::SetComposeDefaultFee(..)
             | SettingsAction::SetComposeDefaultGift(_) | SettingsAction::SetComposeDefaultPayfrom(_)
             | SettingsAction::SetComposeDefaultCoins(_) | SettingsAction::SetComposeDefaultPqMlkem(_) | SettingsAction::SetBlockScreenshots(_)
-            | SettingsAction::SetAskToUnlock(_))
+            | SettingsAction::SetAskToUnlock(_) | SettingsAction::OpenContacts)
         // These bring, stage or make the key they use.
         | Action::BackupWords(BackupWordsAction::BackupContinue | BackupWordsAction::RegenerateWords)
         | Action::ImportKey(ImportKeyAction::ImportChanged(_) | ImportKeyAction::ImportConfirm(_) | ImportKeyAction::ImportScan

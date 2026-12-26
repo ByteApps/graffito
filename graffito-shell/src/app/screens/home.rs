@@ -275,7 +275,7 @@ pub fn on_open_note_web_url(&mut self, url: String) {
 
 pub fn on_compose_open(&mut self) {
         println!("cb: compose-open");
-        self.view.ui.pick_mode = "compose".into();
+        self.set_pick_mode("compose");
         self.pull_icloud_contacts_on_open();
         self.view.ui.contact_input = "".into();
         self.view.ui.status = "".into();

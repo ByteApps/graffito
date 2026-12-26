@@ -87,7 +87,8 @@ pub fn update_change_label(&mut self) {
         if addr.trim().is_empty() {
             "custom address".to_string()
         } else {
-            format!("{}…", &addr[..14.min(addr.len())])
+            // Typed text: cut by characters, a byte can be the middle of one.
+            format!("{}…", addr.chars().take(14).collect::<String>())
         }
     } else if let Some(id) = choice.strip_prefix("wallet:") {
         st.funding_wallets
@@ -120,8 +121,52 @@ pub fn on_change_pick(&mut self, choice: String) {
         let is_default = choice.as_str() == self.view.change.change_default_choice.as_str();
         self.set_compose_override("change", choice.as_str(), is_default);
         self.refresh_compose();
-        if choice.as_str() != "custom" {
+        // Picked on Pay from, where Change is one section, the user stays there.
+        if choice.as_str() != "custom" && self.view.ui.screen != Route::PayFrom {
             self.view.ui.screen = Route::Compose;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ChangeAction, TestHost};
+    use app_core::notes_core::Network;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    /// The place opened last and the choice after a pick there.
+    fn pick(from: Route, choice: &str) -> (Route, String) {
+        let mut st =
+            State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        st.view.ui.screen = from;
+        st.dispatch_change(ChangeAction::ChangePick(choice.into()));
+        (st.view.ui.screen, st.view.ui.change_choice.clone())
+    }
+
+    #[test]
+    fn a_pick_on_pay_from_stays_there() {
+        for choice in ["notebook", "spending", "custom"] {
+            assert_eq!(pick(Route::PayFrom, choice), (Route::PayFrom, choice.to_string()));
+        }
+    }
+
+    #[test]
+    fn a_typed_address_with_other_letters_is_cut_between_them() {
+        let mut st =
+            State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        st.change_choice = "custom".into();
+        st.view.ui.change_address = "bcrt1qqqqqqqqé🙂 and more".into();
+        st.update_change_label();
+        assert_eq!(st.view.ui.change_dest_label, "bcrt1qqqqqqqqé…");
+    }
+
+    /// The Change screen, and the short sheet over the note, as before.
+    #[test]
+    fn a_pick_elsewhere_goes_back_to_the_note() {
+        assert_eq!(pick(Route::Change, "notebook").0, Route::Compose);
+        assert_eq!(pick(Route::Change, "custom").0, Route::Change);
+        assert_eq!(pick(Route::Compose, "spending").0, Route::Compose);
     }
 }

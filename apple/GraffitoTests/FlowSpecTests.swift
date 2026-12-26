@@ -8,7 +8,7 @@ let stateVariantFixtures: Set<String> = [
     "import-key-invalid", "account-picker-switch", "account-picker-loading",
     "note-own-pending", "note-sent-two-recipients", "note-received-unconfirmed", "note-locked",
     "note-orphaned", "home-only-filter", "home-filtered-empty", "import-key-incomplete",
-    "settings-core-node", "settings-electrum-node", "contacts-sweep", "contacts-empty",
+    "settings-core-node", "settings-electrum-node", "contacts-sweep", "contacts-manage", "contacts-empty",
     "contacts-invalid-address", "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
     "pay-from-coins", "compose-public", "coins-spending", "sweep-ready", "consolidate-ready",
     "funding-wallets-empty", "funding-wallet-blank", "funding-wallet-invalid", "export-psbt-multiframe",

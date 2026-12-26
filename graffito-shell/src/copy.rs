@@ -221,6 +221,9 @@ pub const SPENDING_SCANNED: &str = "";
 
 const SPENDING_SCAN_FAILED: &str = "spending wallet scan failed: ";
 
+/// A new contact while the list holds [`crate::app::CONTACTS_CAP`]. The list on screen is one network's, the limit counts them all.
+pub const CONTACTS_FULL: &str = "Your contacts are full: 100 across all networks. Remove one first.";
+
 /// Sign while no coin is chosen.
 pub const NO_COINS_SELECTED: &str = "no coins selected";
 
