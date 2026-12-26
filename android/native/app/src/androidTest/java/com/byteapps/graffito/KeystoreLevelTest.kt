@@ -85,13 +85,17 @@ class KeystoreLevelTest {
         blob.delete()
     }
 
-    /** The `keystore create` lines after [from], once the level line that follows a finished store is in. */
+    /**
+     * The `keystore create` lines of the one store made since [from], once its last line is in: the level that follows
+     * its "keychain store". A load logs a level too, and that of the load before can arrive after [from] (CI, 2026-12-26).
+     */
     private fun createLinesOfAStore(from: Int): List<String> {
-        fun mine() = RealEnv.cbLines().drop(from).filter { it.startsWith("keystore ") && it.contains("account=other") }
+        fun mine() = RealEnv.cbLines().drop(from)
+        fun done(l: List<String>) = l.dropWhile { !it.startsWith("keychain store ") }.any { it.startsWith("keystore level=") && it.contains("account=other") }
         val deadline = System.nanoTime() + 10_000_000_000L
-        while (mine().none { it.startsWith("keystore level=") } && System.nanoTime() < deadline) Thread.sleep(20)
-        assertTrue("the store logged its level: ${mine()}", mine().any { it.startsWith("keystore level=") })
-        return mine().filter { it.startsWith("keystore create") }
+        while (!done(mine()) && System.nanoTime() < deadline) Thread.sleep(20)
+        assertTrue("the store logged its level: ${mine()}", done(mine()))
+        return mine().filter { it.startsWith("keystore create") && it.contains("account=other") }
     }
 
     @Test fun aNewKeyWorksAndReportsWhereItWasMade() {
