@@ -167,7 +167,48 @@ class PayFromRealModeTest {
         theNoteIsAsItWas()
     }
 
+    /** The notebook pays, so its change cannot go to an external wallet: the reason is under the list and in the bar, once each, until it is put right. */
+    @Test fun aPlaceThePayerCannotUseSaysWhyUntilItIsPutRight() {
+        openAtChange()
+        tap(Ids.OPEN_FUNDING)
+        waitRoute(Route.FUNDING_WALLETS)
+        tap(Ids.FUNDING_ADD)
+        waitRoute(Route.FUNDING_WALLET)
+        rule.onNodeWithTag(Ids.FUNDING_DESCRIPTOR_FIELD).performTextReplacement(DESCRIPTOR)
+        rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.FUNDING_SAVE).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
+        tap(Ids.FUNDING_SAVE)
+        // Saved at once; the scan after it finds no node here.
+        rule.waitUntil(WAIT_MS) { model.app.ui().fundingWallets.size == 1 }
+        val wallet = model.app.ui().fundingWallets.single()
+        while (model.app.route() != Route.PAY_FROM) {
+            val from = model.app.route()
+            tap(Ids.NAV_BACK)
+            rule.waitUntil(WAIT_MS) { model.app.route() != from }
+            waitRoute(model.app.route())
+        }
+
+        pick("Back to ${wallet.label}")
+        rule.waitUntil(WAIT_MS) { model.app.ui().changeChoice == "wallet:${wallet.id}" && model.app.change().changeError.isNotEmpty() }
+        val why = model.app.change().changeError
+        rule.waitUntil(WAIT_MS) { shown(why) == 1 }
+        rule.onNodeWithText(why, substring = true).performScrollTo().assertIsDisplayed()
+        assertEquals("no address was typed", 0, shown("paste it again"))
+
+        tap(Ids.NAV_BACK)
+        waitRoute(Route.COMPOSE)
+        rule.waitUntil(WAIT_MS) { shown(why) == 1 }
+        rule.onNodeWithText("Fix the change").settledClick(rule)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.CHANGE_PICK).fetchSemanticsNodes().isNotEmpty() }
+        pick("Back to your notebook")
+        rule.waitUntil(WAIT_MS) { model.app.ui().changeChoice == "notebook" && model.app.change().changeError.isEmpty() }
+        rule.waitUntil(WAIT_MS) { shown(why) == 0 }
+    }
+
+    private fun shown(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size
+
     private companion object {
+        /** Of a public test vector, as in the shell's fixtures. */
+        const val DESCRIPTOR = "tr([73c5da0a/86'/1'/0']tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX/<0;1>/*)"
         const val DRAFT = "a draft that has to stay"
         const val BAD_ADDRESS = "bcrt1pnotanaddress"
     }
