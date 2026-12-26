@@ -2248,6 +2248,14 @@ pub fn sync_and_finalize_payfrom(&mut self) {
     // every branch's own `enough` computation.
     let enough = pf.enough && !st.compose_oversize;
     st.view.ui.spend_enough = enough;
+    // A wallet with its own keys signs a mix with one external wallet, so there
+    // only the price counts; a watch-only one never does. The other refusals of
+    // `external_problem` (layers, change) come at Sign and leave `enough` alone.
+    st.view.compose.coins_refused = !enough
+        && (st.two_external_wallets()
+            || (pf.shape == PayfromShape::Mixed
+                && st.ident.as_ref().and_then(|i| i.full()).is_none()
+                && st.external_pick().is_ok()));
     // What the selection lacks for this note: only a sats comparison can say (an external-only
     // selection has no up-front cost), and only while it really falls short.
     st.view.compose.shortfall_sats = shortfall_text(pf.required, pf.selected, pf.enough);

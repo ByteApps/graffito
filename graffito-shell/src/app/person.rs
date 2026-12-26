@@ -39,7 +39,7 @@ impl PersonFor {
         }
     }
 
-    fn refusal(self) -> &'static str {
+    pub(in crate::app) fn refusal(self) -> &'static str {
         match self {
             PersonFor::ReplaceKey => crate::copy::KEY_NOT_REPLACED,
             PersonFor::EraseKeys => crate::copy::KEYS_NOT_ERASED,

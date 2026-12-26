@@ -1226,3 +1226,94 @@ fn the_quantum_key_has_no_other_way_in_or_out() {
     assert_eq!(uses("store_quantum_key("), ["quantum_keys.rs"]);
     assert_eq!(uses("remove_quantum_key("), ["key_state.rs", "modals.rs", "quantum_keys.rs"]);
 }
+
+// ---- pq_import_error_kind --------------------------------------------------------
+
+/// Each line of the shell that is not about a failure has its kind, and every
+/// other one of `copy.rs`, read from its source, is a failure.
+#[test]
+fn only_the_known_lines_are_anything_but_a_failure() {
+    use QuantumMessageKind::*;
+    let mut notices = vec![copy::WELCOME_BUSY_STATUS];
+    notices.extend([PersonFor::ReplaceQuantum, PersonFor::RemoveQuantum].map(PersonFor::refusal));
+    let mut p = Phone::empty(false);
+    let mut states = Vec::new();
+    for saved in [PqSaved::NotAsked, PqSaved::No, PqSaved::Yes, PqSaved::Unknown, PqSaved::Lost] {
+        p.st.keys.pq_look.set(saved);
+        states.extend(Some(p.st.quantum_key_problem()).filter(|t| !t.is_empty()));
+    }
+    states.dedup();
+    assert_eq!((notices.len(), states.len()), (3, 2));
+    assert!(notices.iter().all(|t| QuantumMessageKind::of(t) == Notice), "{notices:?}");
+    assert!(states.iter().all(|t| QuantumMessageKind::of(t) == KeyState), "{states:?}");
+
+    let mut failures = 0;
+    for item in include_str!("../copy.rs").split("pub const ").skip(1) {
+        let Some((name, rest)) = item.split_once(": &str =") else { continue };
+        let Some(text) = rest.trim_start().strip_prefix('"').and_then(|t| t.split_once("\";")).map(|(t, _)| t) else {
+            assert!(rest.trim_start().starts_with("concat!") || rest.trim_start().starts_with("quantum_loss!"), "{name}");
+            continue;
+        };
+        if !notices.contains(&text) && !states.contains(&text) {
+            assert_eq!(QuantumMessageKind::of(text), Failure, "{name}");
+            failures += 1;
+        }
+    }
+    assert!(failures > 60, "{failures}: were the lines read?");
+    let cut = &copy::QUANTUM_REMOVE_NOT_CONFIRMED[..20];
+    let longer = format!("{} (os error 5)", copy::WELCOME_BUSY_STATUS);
+    for text in ["", "disk full", cut, longer.as_str(), copy::QUANTUM_KEY_READY] {
+        assert_eq!(QuantumMessageKind::of(text), Failure, "{text}");
+    }
+}
+
+#[test]
+fn the_kind_of_the_quantum_line_follows_it() {
+    use QuantumMessageKind::*;
+    let said = |p: &Phone| (p.line().to_string(), p.st.view.quantum_keys.pq_import_error_kind);
+    let is = |p: &Phone, line: &str, kind| assert_eq!(said(p), (line.to_string(), kind));
+    let mut p = Phone::quantum(true, armor(7));
+    is(&p, "", Failure);
+    // Two notices, and a real failure in their place.
+    p.tap(REMOVE);
+    p.tap(REMOVE);
+    is(&p, copy::WELCOME_BUSY_STATUS, Notice);
+    p.answer(false);
+    is(&p, copy::QUANTUM_REMOVE_NOT_CONFIRMED, Notice);
+    p.st.view.quantum_keys.pq_import_text = "not a key".into();
+    p.replace_quantum(IMPORT);
+    is(&p, copy::QUANTUM_KEY_NOT_A_KEY, Failure);
+    p.replace_quantum(GENERATE);
+    is(&p, "", Failure);
+    p.answer(false);
+    is(&p, copy::QUANTUM_REPLACE_NOT_CONFIRMED, Notice);
+    // Confirmed this time, and the key store refuses.
+    p.replace_quantum(GENERATE);
+    SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().store_err = Some("disk full".into()));
+    p.answer(true);
+    is(&p, copy::QUANTUM_KEY_NOT_SAVED, Failure);
+
+    // The state of the key, until a tap says something else or it is gone.
+    for (item, line) in [(lost(), copy::QUANTUM_KEY_LOST_REMOVE), (Err("busy".into()), copy::QUANTUM_KEY_UNREAD_REPLACE)] {
+        let mut p = Phone::quantum(false, item);
+        is(&p, line, KeyState);
+        SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().keeps = true);
+        p.tap(REMOVE);
+        is(&p, copy::QUANTUM_KEY_NOT_REMOVED, Failure);
+        p.back();
+        p.tap(SettingsAction::OpenPqKeys);
+        assert_eq!(p.st.view.quantum_keys.pq_import_error_kind, KeyState);
+        SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().keeps = false);
+        p.tap(REMOVE);
+        is(&p, "", Failure);
+    }
+}
+
+/// Fixtures are not published by the driver, which sets the kind.
+#[test]
+fn every_fixture_has_the_kind_of_its_quantum_line() {
+    for name in crate::fixture::fixture_names() {
+        let q = crate::fixture::fixture(name).unwrap().quantum_keys;
+        assert_eq!(q.pq_import_error_kind, QuantumMessageKind::of(&q.pq_import_error), "{name}");
+    }
+}

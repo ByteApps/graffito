@@ -276,12 +276,14 @@ fn a_saved_quantum_key_changes_only_after_the_check() {
         p.until(line, |a| a.quantum_keys().pq_import_error == *line);
         p.settled();
         assert!(mem_quantum() == first && p.checks() == before + n + 1, "{line}");
+        assert_eq!(p.app.quantum_keys().pq_import_error_kind, graffito_shell::QuantumMessageKind::Notice, "{line}");
     }
     p.answers(true);
     replace();
     p.until("another one", |_| mem_quantum() != first);
     p.settled();
     assert!(mem_quantum().is_some() && p.app.quantum_keys().pq_import_error.is_empty());
+    assert_eq!(p.app.quantum_keys().pq_import_error_kind, graffito_shell::QuantumMessageKind::Failure);
     remove();
     p.until("removed", |a| a.ui().pq_import_fp.is_empty());
     assert!(mem_quantum().is_none() && p.checks() == before + 4);

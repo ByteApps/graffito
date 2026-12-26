@@ -143,6 +143,12 @@ pub struct ComposeView {
     /// by the notebook. Any other note cannot use that key and has `None`.
     /// For a note to myself `pq_mlkem_available` is false exactly at `None`.
     pub pq_key_state: QuantumKeyState,
+    /// Native-only: `ui.spend_enough` is false because the chosen coins cannot
+    /// pay together, so more coins or more funds do not help: coins of two
+    /// external wallets, or, in a watch-only wallet, coins outside the external
+    /// wallet too. False for too few coins, none, or ones that are gone, for a
+    /// note that is too large, and whenever `spend_enough` is true.
+    pub coins_refused: bool,
 }
 
 impl Default for ComposeView {
@@ -213,6 +219,7 @@ impl Default for ComposeView {
             gift_error: Default::default(),
             gift_valid: true,
             pq_key_state: Default::default(),
+            coins_refused: false,
         }
     }
 }
