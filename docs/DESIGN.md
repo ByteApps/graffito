@@ -76,11 +76,12 @@ Use the left column on every platform.
 | Pay from | Pay with | The place for who pays, which coins, and where the leftover goes. |
 | leftover (what remains after the note and its fee); Change (the title of its section and sheet) | leftover funds, left over, remainder | "Leftover" in every sentence and row. "Change" is the name wallets use, so it stays as the title, and in "Fix the change" and "Change address". The section is the last one of Pay from, not a place of its own. |
 | My notebook | Self, an empty To field | The To field's first token and the sender label for the user's own notes. |
+| Contacts (the row in Settings and its screen); Add a contact, Add contact, New contact, Edit contact, Your contacts | Send to, Recent, recipient (on that screen) | From Settings the list is edited and nothing is sent. "Send to" and "Recent" stay on the screens that pick a recipient. |
 | Use a different key… | Switch identity, Reset | Last in Settings, destructive, confirmed. |
 
 **Decided 2026-12-19: "recovery phrase".** The secret is called the *recovery phrase*; "words" names its parts ("Write down your recovery phrase", "Enter words 3, 7 and 11 of your recovery phrase"). Reason: the shell's copy, DESIGN-REVIEW.md and Android already say it, it is the term other wallets and their help pages use, and a single noun reads as one thing to protect.
 
-Settings groups, on every platform: Key and account, Notes, Connection, Advanced, General (Android has them; Apple's are not built). Log names, Rust identifiers and file formats keep their old words; they are not user-facing.
+Settings groups, on every platform: Key and account, Notes, Connection, Advanced, General (Android has them; Apple's are not built). "Contacts" is the first row of Notes, above the writing defaults: it is about who notes go to, not about the key. It is not in the Writing defaults opened from a draft. On its screen a tap on a row edits the contact, so the row's menu has only Remove; an address that is not saved yet opens as "New contact". Log names, Rust identifiers and file formats keep their old words; they are not user-facing.
 
 ## Structure and navigation
 

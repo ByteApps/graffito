@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -111,6 +112,57 @@ class WaveThreeRealModeTest {
         assertEquals("", model.app.compose().sheetKind)
     }
 
+    /** Settings, Contacts, a typed address, Save, the row, Remove, and back: every step is a tap. */
+    @Test fun aContactIsAddedEditedAndRemovedFromSettings() {
+        tap(Ids.DOOR_IMPORT)
+        waitRoute(Route.IMPORT_KEY)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveThreeRealModeTest", RealEnv.ABANDON))
+        rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
+        tap(Ids.IMPORT_CONFIRM)
+        waitRoute(Route.NOTEBOOKS)
+        tap(Ids.TAB_SETTINGS)
+        waitRoute(Route.SETTINGS)
+        // An unfinished edit that the shell refuses is refused before Contacts opens, so nothing is said there.
+        rule.onNodeWithTag(Ids.SET_EXPLORER_CUSTOM).performScrollTo().performTextReplacement("https://name@explorer.example")
+        val from = RealEnv.cbLines().size  // the capture runs on from test to test
+        tap(Ids.OPEN_CONTACTS)
+        waitRoute(Route.CONTACTS)
+        waitText("No contacts yet")
+        fun logged(what: String) = RealEnv.cbLines().drop(from).indexOfFirst { it.contains(what) }
+        rule.waitUntil(WAIT_MS) { logged("set-explorer-custom err=") >= 0 && logged("open-contacts") >= 0 }
+        assertTrue("the edit goes first", logged("set-explorer-custom err=") < logged("open-contacts"))
+        assertEquals("", model.app.ui().status)
+
+        // Not saved yet: a new contact, in the list only after Save.
+        rule.onNodeWithText("Bitcoin address").performScrollTo().performTextReplacement(CONTACT)
+        rule.waitUntil(WAIT_MS) { model.app.ui().contactInput == CONTACT }
+        tap(Ids.PICK_CONTACT)
+        waitText("New contact")
+        assertTrue("nobody is added before Save", model.app.ui().contacts.isEmpty())
+        rule.onNodeWithTag(Ids.MODAL_RENAME_ADDRESS_FIELD).performTextReplacement("Carol")
+        tap(Ids.SAVE_RENAME)
+        rule.waitUntil(WAIT_MS) { model.app.ui().contacts.map { it.address to it.name } == listOf(CONTACT to "Carol") }
+        waitRoute(Route.CONTACTS)
+
+        // The row's tap edits what is saved, and starts no note.
+        tap(Ids.contactRow(0))
+        waitText("Edit contact")
+        tap(Ids.CANCEL_RENAME)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.MODAL_RENAME_ADDRESS).fetchSemanticsNodes().isEmpty() }
+        waitRoute(Route.CONTACTS)
+
+        rule.onNodeWithContentDescription("Contact options").performScrollTo().settledClick(rule)
+        tap(Ids.CONFIRM_REMOVE)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.REMOVE_CONTACT).fetchSemanticsNodes().size == 1 }
+        tap(Ids.REMOVE_CONTACT)
+        waitText("No contacts yet")
+        tap(Ids.NAV_BACK)
+        waitRoute(Route.SETTINGS)
+    }
+
+    private fun waitText(text: String) =
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
+
     @Test fun switchNetworkConfigureACoreNodeWithCredentialsAndSeeItsHealth() {
         // A key first: import the public test phrase through the native import screen.
         tap(Ids.DOOR_IMPORT)
@@ -192,6 +244,8 @@ class WaveThreeRealModeTest {
     }
 
     companion object {
+        /** A regtest address that is nobody's here. */
+        const val CONTACT = "bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f"
         // Made-up fixtures, never a real credential.
         const val USER = "w3-fixture-user"
         const val PASS = "w3-fixture-pass-not-real"

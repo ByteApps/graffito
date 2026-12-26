@@ -3,6 +3,7 @@ package com.byteapps.graffito
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.LocalInputApplied
 import com.byteapps.graffito.ui.ScreenViews
 import com.byteapps.graffito.ui.screens.RenameContactDialog
@@ -17,10 +18,12 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -42,6 +45,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -145,12 +149,15 @@ class WaveThreeScreensTest {
         rule.onNodeWithText("Protects a note to someone who has a quantum key against future quantum computers.").assertExists()
         assertEquals(0, rule.onAllNodesWithText("post-quantum", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
         tap(Ids.OPEN_PQ_KEYS)
+        rule.onNodeWithTag(Ids.OPEN_CONTACTS).performScrollTo().assertTextEquals("Contacts", "The people you write to").assertHeightIsAtLeast(48.dp)
+        tap(Ids.OPEN_CONTACTS)
         tap(Ids.OPEN_RESET_CONFIRM)
         waitDispatched(listOf(
             Action.Settings(SettingsAction.OpenAccountPicker),
             Action.Settings(SettingsAction.RevealPublic),
             Action.Settings(SettingsAction.RevealPrivate),
             Action.Settings(SettingsAction.OpenPqKeys),
+            Action.Settings(SettingsAction.OpenContacts),
             Action.Ui(UiAction.OpenResetConfirm),
         ))
         // Quantum protection is a switch: on in the fixture, so a tap turns it off.
@@ -378,6 +385,8 @@ class WaveThreeScreensTest {
 
         private fun dispatch(a: Action) {
             actions += a
+            // What `on_open_contacts` does: the status is cleared and Settings goes away.
+            if (a == OPEN_CONTACTS) { ui = ui.copy(status = ""); shown = false }
             val address = ((a as? Action.Settings)?.v1 as? SettingsAction.SetExplorerCustom)?.v1 ?: return
             if ('@' in address) view = view.copy(explorerCustomText = stored)
             ui = ui.copy(status = if ('@' in address) REFUSED else "")
@@ -410,6 +419,14 @@ class WaveThreeScreensTest {
             assertEquals(message, want.map { Action.Settings(SettingsAction.SetExplorerCustom(it)) }, actions.toList())
         }
 
+        /** The whole list of actions, and the status they left, once Settings is gone. */
+        fun assertLeftFor(vararg want: Action) {
+            rule.waitUntil(WAIT_MS) { count(Ids.SET_EXPLORER_CUSTOM) == 0 }
+            rule.waitForIdle()
+            assertEquals(want.toList(), actions.toList())
+            assertEquals("no message for the next screen", "", ui.status)
+        }
+
         /** Every value in the saved instance state, with the state objects opened. */
         fun saved(): List<Any?> {
             fun open(v: Any?): List<Any?> = when (v) {
@@ -432,6 +449,21 @@ class WaveThreeScreensTest {
             rule.runOnIdle { shown = true }
             rule.waitUntil(WAIT_MS) { count(Ids.SET_EXPLORER_CUSTOM) == 1 }
         }
+    }
+
+    /** Committed as Settings went away, the refusal came after the status was cleared and showed on Contacts. */
+    @Test fun aRowCommitsAnUnfinishedEditBeforeItsOwnAction() {
+        val shell = ExplorerShell().also { it.show() }
+        shell.enter(LOGIN_ADDRESS)
+        tap(Ids.OPEN_CONTACTS)
+        shell.assertLeftFor(Action.Settings(SettingsAction.SetExplorerCustom(LOGIN_ADDRESS)), OPEN_CONTACTS)
+    }
+
+    @Test fun aRowCommitsAValidUnfinishedEditOnce() {
+        val shell = ExplorerShell().also { it.show() }
+        shell.enter("https://other.example")
+        tap(Ids.OPEN_CONTACTS)
+        shell.assertLeftFor(Action.Settings(SettingsAction.SetExplorerCustom("https://other.example")), OPEN_CONTACTS)
     }
 
     @Test fun aRefusedAddressEnteredAgainIsSentAgain() {
@@ -690,6 +722,168 @@ class WaveThreeScreensTest {
         waitDispatched(listOf(Action.Contacts(ContactsAction.PickContact("bcrt1qexamplefixtureaddress"))))
     }
 
+    // ---- contacts opened from Settings (pick mode "manage") --------------------------------------
+
+    private val sent = java.util.concurrent.CopyOnWriteArrayList<Action>()
+
+    private fun fixtureViews(name: String): ScreenViews = GraffitoApp.newFixture(name).let { ScreenViews.of(it).also { _ -> it.close() } }
+
+    /** The app's content on [views], which a test may change; what it sends goes to [sent]. */
+    private fun launchViews(what: String, views: androidx.compose.runtime.MutableState<ScreenViews>, tag: String) {
+        direct = launchComposeAwaiting(
+            rule, what, readyTimeoutMs = WAIT_MS, ready = { count(tag) == 1 },
+            content = { a -> a.setContent { GraffitoTheme { GraffitoContent(views.value, sent::add) } } },
+        )
+    }
+
+    private fun waitSent(want: List<Action>) {
+        try { rule.waitUntil(WAIT_MS) { sent.toList() == want } } catch (e: Throwable) { /* the assert below says what differs */ }
+        assertEquals(want, sent.toList())
+        sent.clear()
+    }
+
+    private fun isHeading(text: String) =
+        rule.onNode(hasText(text) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).performScrollTo().assertIsDisplayed()
+
+    /** What TalkBack says a double tap on contact row [i] does; null when the row does not say. */
+    private fun rowTapLabel(i: Int): String? = rule.onNodeWithTag(Ids.contactRow(i)).fetchSemanticsNode().config[SemanticsActions.OnClick].label
+
+    @Test fun theWritingDefaultsOfADraftHaveNoContactsRow() {
+        val v = fixtureViews("settings")
+        launchViews("the writing defaults", mutableStateOf(v.copy(settings = v.settings.copy(settingsComposeOnly = true))), Ids.SET_COMPOSE_DEFAULT_GIFT)
+        rule.onNodeWithText("Writing defaults").assertIsDisplayed()
+        assertEquals(0, count(Ids.OPEN_CONTACTS))
+    }
+
+    @Test fun contactsFromSettingsAddsAndEditsAndSendsToNobody() {
+        launch("contacts-manage", Route.CONTACTS)
+        val v = model.views.value!!
+        rule.onNodeWithText("Contacts").assertIsDisplayed()
+        for (h in listOf("Add a contact", "Your contacts")) isHeading(h)
+        for (t in listOf("Send to", "Note to yourself", "My notebook", "Send to an address", "Use this address", "Recent")) assertEquals(t, 0, onText(t))
+        assertEquals("no row for my own notebook, only the button", 1, count(Ids.PICK_CONTACT))
+        rule.onNodeWithTag(Ids.PICK_CONTACT).performScrollTo().assertIsNotEnabled().assertHeightIsAtLeast(48.dp)
+        // A row, a typed address (Done on the keyboard is the button) and the scanner.
+        assertEquals("Edit contact", rowTapLabel(0))
+        rule.onNodeWithTag(Ids.contactRow(0)).performScrollTo().assertHeightIsAtLeast(48.dp)
+        tap(Ids.contactRow(0))
+        rule.onNodeWithText("Bitcoin address").performScrollTo().performTextReplacement("bcrt1qexamplefixtureaddress")
+        waitInputs(listOf(ViewInput.ContactInput("bcrt1qexamplefixtureaddress")))
+        tapText("Add contact")
+        tap(Ids.CONTACT_SCAN)
+        waitDispatched(listOf(
+            Action.Contacts(ContactsAction.PickContact(v.ui.contacts[0].address)),
+            Action.Contacts(ContactsAction.PickContact("bcrt1qexamplefixtureaddress")),
+            Action.Contacts(ContactsAction.ContactScan),
+        ))
+        // The row's tap edits, so its menu has Remove alone.
+        rule.onAllNodesWithContentDescription("Contact options")[1].performScrollTo().settledClick(rule)
+        rule.waitUntil(WAIT_MS) { count(Ids.CONFIRM_REMOVE) == 1 }
+        assertEquals("one way to edit", 0, count(Ids.START_RENAME))
+        tap(Ids.CONFIRM_REMOVE)
+        waitDispatched(listOf(Action.Contacts(ContactsAction.ConfirmRemove(v.ui.contacts[1].address, ""))))
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
+        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test fun aPickersRowsDoNotSayTheyEdit() {
+        launch("contacts", Route.CONTACTS)
+        assertEquals(null, rowTapLabel(0))
+    }
+
+    @Test fun contactsFromSettingsSaysWhatIsWrongUnderTheField() {
+        val v = fixtureViews("contacts-manage")
+        val views = mutableStateOf(v.copy(ui = v.ui.copy(status = CONTACTS_FULL)))
+        launchViews("contacts with a status", views, Ids.CONTACT_SCAN)
+        for (line in listOf(CONTACTS_FULL, "This isn't a regtest address. Check it and try again.")) {
+            views.value = v.copy(ui = v.ui.copy(status = line))
+            rule.waitUntil(WAIT_MS) { onText(line) == 1 }
+            val status = rule.onNodeWithText(line, useUnmergedTree = true).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val button = rule.onNodeWithText("Add contact").fetchSemanticsNode().boundsInRoot
+            assertTrue("above the button, so under the field", status.bottom <= button.top + 1f)
+        }
+    }
+
+    @Test fun contactsFromSettingsSaysHowToAddTheFirstOne() {
+        val v = fixtureViews("contacts-empty")
+        launchViews("contacts with nobody", mutableStateOf(v.copy(ui = v.ui.copy(pickMode = "manage"))), Ids.CONTACT_SCAN)
+        rule.onNodeWithText("No contacts yet").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Add one above. People you write to appear here too.").performScrollTo().assertIsDisplayed()
+        assertEquals(0, onText("Your contacts"))
+    }
+
+    /** The editor over Contacts opened from Settings, for an address that is not in the list. */
+    private fun newContactViews(): ScreenViews {
+        val v = fixtureViews("modal-rename-address")
+        return v.copy(ui = v.ui.copy(pickMode = "manage", renameAddress = NEW_ADDRESS), modalsView = v.modalsView.copy(renameInput = "", renameSynced = false))
+    }
+
+    @Test fun anAddressThatIsNotSavedOpensAsANewContact() {
+        launchViews("the new contact dialog", mutableStateOf(newContactViews()), Ids.MODAL_RENAME_ADDRESS)
+        rule.onNodeWithText("New contact").assertIsDisplayed()
+        for (t in listOf("Edit contact", "Name this contact")) assertEquals(t, 0, onText(t))
+        rule.onNodeWithTag(Ids.SAVE_RENAME).assertTextEquals("Save").assertHeightIsAtLeast(48.dp)
+        // The whole address, to compare a scan with; and neither field has to be filled in.
+        rule.onNodeWithText(NEW_ADDRESS.chunked(4).joinToString(" ")).assertIsDisplayed()
+        assertEquals("under the name and under the key", 2, rule.onAllNodesWithText("Optional", useUnmergedTree = true).fetchSemanticsNodes().size)
+        rule.onNodeWithTag(Ids.MODAL_RENAME_ADDRESS_FIELD).performTextReplacement("Carol")
+        tap(Ids.SAVE_RENAME)
+        tap(Ids.CANCEL_RENAME)
+        waitSent(listOf(Action.Modals(ModalsAction.SaveRename("Carol")), Action.Ui(UiAction.CancelRename)))
+    }
+
+    /** The shell adds the contact as soon as it accepts a key; the title does not change under the user, and Save goes on. */
+    @Test fun aNewContactStaysNewWhenItsKeyIsAccepted() {
+        val v = newContactViews()
+        val views = mutableStateOf(v)
+        launchViews("the new contact dialog", views, Ids.MODAL_RENAME_ADDRESS)
+        rule.onNodeWithTag(Ids.MODAL_RENAME_ADDRESS_FIELD).performTextReplacement("Carol")
+        rule.onNodeWithText("Quantum public key").performScrollTo().performTextReplacement("pq-key-fixture")
+        tap(Ids.SAVE_RENAME)
+        waitSent(listOf(Action.Ui(UiAction.ContactPqSet("pq-key-fixture"))))
+        val added = v.ui.contacts[0].copy(address = NEW_ADDRESS, name = "", pq = true)
+        views.value = v.copy(ui = v.ui.copy(contacts = v.ui.contacts + added, renamePqDisplay = "ML-KEM-768 key"))
+        waitSent(listOf(Action.Modals(ModalsAction.SaveRename("Carol"))))
+        assertEquals(1, onText("New contact"))
+    }
+
+    /** The list filled up while the editor was open: the key's refusal is under the key field, and nothing is saved. */
+    @Test fun aFullListIsSaidWhereKeyErrorsAre() {
+        val v = newContactViews()
+        launchViews("the new contact dialog with a refusal", mutableStateOf(v.copy(modalsView = v.modalsView.copy(renamePqInput = "pq-key-fixture", renamePqError = CONTACTS_FULL))), Ids.MODAL_RENAME_ADDRESS)
+        val error = rule.onNodeWithText(CONTACTS_FULL, useUnmergedTree = true).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val file = rule.onNodeWithTag(Ids.CONTACT_PQ_FILE).fetchSemanticsNode().boundsInRoot
+        val name = rule.onNodeWithTag(Ids.MODAL_RENAME_ADDRESS_FIELD).fetchSemanticsNode().boundsInRoot
+        assertTrue("between the name and From file…", name.bottom <= error.top + 1f && error.bottom <= file.top + 1f)
+        tap(Ids.SAVE_RENAME)
+        waitSent(listOf(Action.Ui(UiAction.ContactPqSet("pq-key-fixture"))))
+    }
+
+    /** A saved contact without a name, tapped in Settings: not a new one. */
+    @Test fun aSavedContactWithoutANameIsNotNew() {
+        val v = newContactViews()
+        val saved = v.copy(ui = v.ui.copy(renameAddress = v.ui.contacts[1].address))
+        val views = mutableStateOf(saved)
+        launchViews("the editor of a nameless contact", views, Ids.MODAL_RENAME_ADDRESS)
+        rule.onNodeWithText("Edit contact").assertIsDisplayed()
+        for (t in listOf("New contact", "Name this contact")) assertEquals(t, 0, onText(t))
+        assertEquals(0, rule.onAllNodesWithText("Optional", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // A picker's own words stay.
+        views.value = saved.copy(ui = saved.ui.copy(pickMode = "compose"))
+        rule.waitUntil(WAIT_MS) { onText("Name this contact") == 1 }
+    }
+
+    @Test fun theRemoveQuestionSaysWhatGoesInEveryMode() {
+        val v = fixtureViews("modal-confirm-remove-address")
+        val views = mutableStateOf(v)
+        launchViews("the remove question", views, Ids.MODAL_CONFIRM_REMOVE)
+        for (mode in listOf("compose", "sweep", "manage")) {
+            views.value = v.copy(ui = v.ui.copy(pickMode = mode))
+            rule.waitForIdle()
+            rule.onNodeWithText("Any name or quantum key saved with it is deleted. Sending to this address again adds it back without them.").assertIsDisplayed()
+        }
+    }
+
     @Test fun renameContactDialogSendsNameSavesAndCancels() {
         launch("modal-rename-address", Route.CONTACTS)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
@@ -780,6 +974,11 @@ class WaveThreeScreensTest {
     }
 
     private companion object {
+        val OPEN_CONTACTS: Action = Action.Settings(SettingsAction.OpenContacts)
+        /** The shell's `copy::CONTACTS_FULL`. */
+        const val CONTACTS_FULL = "Your contacts are full: 100 across all networks. Remove one first."
+        /** In no fixture's list. */
+        const val NEW_ADDRESS = "bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f"
         /** The shell's refusal (`EXPLORER_LOGIN` in its settings.rs). */
         const val REFUSED = "Block explorer: enter the address without a login"
         /** An address with a made-up login: the shell refuses it. */

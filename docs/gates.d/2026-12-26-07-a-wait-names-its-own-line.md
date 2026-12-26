@@ -1,0 +1,1 @@
+- A wait names its own line: `KeystoreLevelTest` took a late log line of an earlier load for the end of its own store (CI, 2026-12-26). Rule: a wait on a log line names something that only its own step prints, or starts at such a line. Gate: `KeystoreLevelTest.createLinesOfAStore`, which counts the level line only after the store's own `keychain store` line.
