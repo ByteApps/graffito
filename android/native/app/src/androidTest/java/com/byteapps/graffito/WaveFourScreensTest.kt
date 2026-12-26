@@ -226,7 +226,7 @@ class WaveFourScreensTest {
         // A change address that cannot be used.
         views = v.copy(ui = v.ui.copy(changeAddress = "bcrt1pnotanaddress"), compose = v.compose.copy(costLine = ""), change = v.change.copy(changeError = "Not a valid regtest address."))
         rule.waitForIdle()
-        rule.onNodeWithText("Not a valid regtest address. Check the address and paste it again.").assertIsDisplayed()
+        rule.onNodeWithText(NOT_AN_ADDRESS).assertIsDisplayed()
         rule.onNodeWithText("Fix the change").settledClick(rule)
         assertEquals(Action.Compose(ComposeAction.CardRow("change")), sent.last())
         // The shell's status comes first in the bar; the line is then in the page.
@@ -293,7 +293,7 @@ class WaveFourScreensTest {
         rule.onNodeWithText(text).assertIsDisplayed()
         assertEquals("$what: one way out", 1, onText("Fix the change"))
         sent.clear()
-        rule.onNodeWithText("Fix the change").assertIsDisplayed().settledClick(rule)
+        rule.onNodeWithText("Fix the change").assertIsDisplayed().assertHeightIsAtLeast(48.dp).settledClick(rule)
         assertEquals(what, listOf<Action>(Action.Compose(ComposeAction.CardRow("change"))), sent)
     }
 
@@ -318,11 +318,12 @@ class WaveFourScreensTest {
             val v = paidBy(p).let { it.copy(ui = it.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress")) }
             val invalid = "Not a valid regtest address."
             set(v.says(invalid))
-            barOffersTheFix("${p.name}, before the tap", "$invalid $PASTE_AGAIN")
+            barOffersTheFix("${p.name}, before the tap", NOT_AN_ADDRESS)
             val atSign = "change address isn't a valid regtest address"
             set(v.says(invalid, status = atSign))
-            barOffersTheFix("${p.name}, after the tap", atSign)
-            assertEquals("${p.name}: the address is spoken of once", 0, containing(invalid))
+            barOffersTheFix("${p.name}, after the tap", NOT_AN_ADDRESS)
+            assertEquals("${p.name}: as the status", NOT_AN_ADDRESS, rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode().config[SemanticsProperties.Text].single().text)
+            assertEquals("${p.name}: the address is spoken of once", 0, containing(invalid) + containing(atSign))
             // Nothing typed is no error until Sign.
             val empty = v.copy(ui = v.ui.copy(changeAddress = ""))
             set(empty.says(""))
@@ -352,12 +353,12 @@ class WaveFourScreensTest {
         rule.onNodeWithText(line).performScrollTo().assertIsDisplayed()
     }
 
-    /** Sign refused [refused], which is on screen; then [solved], and the shell still has the old status. */
-    private fun isSolved(what: String, p: Payer, refused: ScreenViews, solved: ScreenViews) {
+    /** Sign refused [refused], which is on screen as [words]; then [solved], and the shell still has the old status. */
+    private fun isSolved(what: String, p: Payer, refused: ScreenViews, solved: ScreenViews, words: String = refused.ui.status) {
         set(refused)
-        barOffersTheFix(what, refused.ui.status)
+        barOffersTheFix(what, words)
         set(solved.copy(ui = solved.ui.copy(status = refused.ui.status)))
-        assertEquals("$what: the old line is gone", 0, containing(refused.ui.status))
+        assertEquals("$what: the old line is gone", 0, containing(refused.ui.status) + containing(words))
         assertEquals("$what: and its status", 0, count(Ids.STATUS))
         assertEquals("$what: nothing to fix", 0, onText("Fix the change"))
         rule.onNodeWithTag(p.button).assertIsEnabled()
@@ -374,7 +375,7 @@ class WaveFourScreensTest {
             val v = paidBy(p)
             val typed = v.changeTo("custom", GOOD_ADDRESS)
             for (nothing in listOf("", " ", "bitcoin:")) isSolved("${p.name}, \"$nothing\"", p, v.changeTo("custom", nothing).says("", status = CHANGE_ADDRESS_EMPTY), typed)
-            isSolved("${p.name}, wrong", p, v.changeTo("custom", "bcrt1pnotanaddress").says("Not a valid regtest address.", status = "change address isn't a valid regtest address"), typed)
+            isSolved("${p.name}, wrong", p, v.changeTo("custom", "bcrt1pnotanaddress").says("Not a valid regtest address.", status = "change address isn't a valid regtest address"), typed, NOT_AN_ADDRESS)
             if (p.refusal != WATCH_CHANGE) isSolved("${p.name}, place", p, v.changeTo("wallet:bb").says(p.refusal, status = p.refusal), typed)
         }
     }
@@ -414,6 +415,25 @@ class WaveFourScreensTest {
         set(v.says("", status = CHANGE_ADDRESS_EMPTY))
         assertEquals(0, count(Ids.STATUS))
         assertEquals(0, containing(CHANGE_ADDRESS_EMPTY))
+    }
+
+    /** Sign refused the change and the user went to Pay from: the Change section says why, so the status does not. */
+    @Test fun payFromSaysARefusalOfTheChangeOnce() {
+        val v = fixture("pay-from").let { it.copy(ui = it.ui.copy(payFrom = "notebook", fundExternal = false, mixedLinkageHint = false, watchOnly = false)) }
+        set(v.changeTo("wallet:bb").says(OWN_CHANGE, status = OWN_CHANGE))
+        assertEquals(0, count(Ids.STATUS))
+        assertEquals(1, containing(NOTEBOOK_PAYS))
+        set(v.changeTo("custom", "bcrt1pnotanaddress").says("Not a valid regtest address.", status = "change address isn't a valid regtest address"))
+        assertEquals(0, count(Ids.STATUS))
+        assertEquals(1, containing(NOT_AN_ADDRESS))
+        // Nothing typed: Change has no reason of its own, so the status stays.
+        set(v.changeTo("custom").says("", status = CHANGE_ADDRESS_EMPTY))
+        assertEquals(1, count(Ids.STATUS))
+        assertEquals(1, containing(CHANGE_ADDRESS_EMPTY))
+        // Something else went wrong too: both are said.
+        set(v.changeTo("wallet:bb").says(OWN_CHANGE, status = "Refused."))
+        assertEquals(1, onText("Refused."))
+        assertEquals(1, containing(NOTEBOOK_PAYS))
     }
 
     @Test fun aStatusAboutSomethingElseDoesNotHideThatTheChangeIsRefused() {
@@ -1338,7 +1358,7 @@ class WaveFourScreensTest {
         show(v.copy(ui = v.ui.copy(changeChoice = "custom"), change = v.change.copy(changeError = "not a valid regtest address")))
         // The first screen of a new window: it is measured before it is placed, and the insets come after that. The page
         // still has to get to the field.
-        val error = rule.onNodeWithText("not a valid regtest address. Check the address and paste it again.")
+        val error = rule.onNodeWithText(NOT_AN_ADDRESS)
         rule.waitForIdle()
         error.assertIsDisplayed()
         rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].performScrollTo().settledClick(rule)
@@ -1355,11 +1375,16 @@ class WaveFourScreensTest {
         return v.copy(ui = v.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress"), change = v.change.copy(changeError = error))
     }
 
-    /** Pay from, or the short Change sheet over a note, with [pick] in Change and what the shell says of it. */
+    /** Pay from, or the short Change sheet over a note, with [pick] in Change and what the shell says of it: an external wallet pays for its own refusal, the notebook for the others. */
     private fun changeIn(sheet: Boolean, pick: String, error: String, address: String = ""): ScreenViews {
         val v = if (sheet) withSheet("change") else fixture("pay-from")
-        return v.copy(ui = v.ui.copy(changeChoice = pick, changeAddress = address, spendEnough = true, watchOnly = error == WATCH_CHANGE), change = v.change.copy(changeError = error))
+        val external = error == EXTERNAL_CHANGE
+        return v.copy(ui = v.ui.copy(changeChoice = pick, changeAddress = address, spendEnough = true, watchOnly = error == WATCH_CHANGE, mixedLinkageHint = false, status = "",
+            payFrom = if (external) "wallet:${payingWallet().id}" else "notebook", fundExternal = external, fundingReady = external), change = v.change.copy(changeError = error))
     }
+
+    /** The external wallet that pays in [changeIn]: the first of the fixtures. */
+    private fun payingWallet() = fixture("pay-from").ui.fundingWallets.first()
 
     /** The nodes with [text] in the window of the places: with the sheet open, the bar behind it can say the same. */
     private fun besideThePlaces(text: String): List<Int> {
@@ -1390,13 +1415,14 @@ class WaveFourScreensTest {
     @Test fun aRefusedPlaceForTheChangeSaysWhyUnderTheList() {
         var error = Color.Unspecified
         rule.setContent { GraffitoTheme { error = MaterialTheme.colorScheme.error; views?.let { GraffitoContent(it, sent::add, { i -> inputs.add(i); 0L }) } } }
-        for (sheet in listOf(false, true)) for ((pick, words) in listOf("notebook" to EXTERNAL_CHANGE, "wallet:aa" to OWN_CHANGE)) {
+        for (sheet in listOf(false, true)) for ((pick, said, words) in listOf(Triple("notebook", EXTERNAL_CHANGE, walletPays(payingWallet().label)), Triple("wallet:aa", OWN_CHANGE, NOTEBOOK_PAYS))) {
             views = changeIn(sheet, pick, "")
-            rule.waitUntil(WAIT_MS) { count(Ids.CHANGE_PICK) > 0 && onText(EXTERNAL_CHANGE) + onText(OWN_CHANGE) == 0 }
+            rule.waitUntil(WAIT_MS) { count(Ids.CHANGE_PICK) > 0 && containing("pays this note") + onText(EXTERNAL_CHANGE) + onText(OWN_CHANGE) == 0 }
             // The tap on the refused place, then what the shell answers: the reason comes into view by itself.
             rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].performScrollTo().settledClick(rule)
-            views = changeIn(sheet, pick, words)
+            views = changeIn(sheet, pick, said)
             changeSays(sheet, words, error)
+            assertEquals("said once", 0, besideThePlaces(said).size)
             rule.waitForIdle()
             sayError(words).assertIsDisplayed()
             assertTrue("announced", isAnnounced(words))
@@ -1414,16 +1440,15 @@ class WaveFourScreensTest {
             assertFalse(fieldIsRed())
             for (invalid in listOf("Not a valid regtest address.", "not a valid regtest address")) {
                 views = changeIn(sheet, "custom", invalid, "bcrt1pnotanaddress")
-                val shown = invalid.removeSuffix(".") + ". " + PASTE_AGAIN
-                changeSays(sheet, shown, error)
+                changeSays(sheet, NOT_AN_ADDRESS, error)
                 assertTrue("red for \"$invalid\"", fieldIsRed())
-                assertFalse("the red field is what is read out, not the line as well", isAnnounced(shown))
+                assertFalse("the red field is what is read out, not the line as well", isAnnounced(NOT_AN_ADDRESS))
             }
             // A good address, which a watch-only notebook cannot use.
             views = changeIn(sheet, "custom", WATCH_CHANGE, GOOD_ADDRESS)
-            changeSays(sheet, WATCH_CHANGE, error)
+            changeSays(sheet, WATCH_ONLY_PAYS, error)
             assertFalse("nothing is wrong with the address", fieldIsRed())
-            assertTrue("announced", isAnnounced(WATCH_CHANGE))
+            assertTrue("announced", isAnnounced(WATCH_ONLY_PAYS))
             assertEquals(0, containing(PASTE_AGAIN))
         }
     }
@@ -1496,6 +1521,22 @@ class WaveFourScreensTest {
         firstSource().assertIsDisplayed()
     }
 
+    /** The sheet has the places already, so its way to Pay from is for who pays: the sources, not Change. */
+    @Test fun theChangeSheetOpensPayFromAtItsSources() {
+        show(withSheet("change"))
+        rule.waitUntil(WAIT_MS) { onText("Choose who pays…") == 1 }
+        assertEquals(0, onText("More options…"))
+        rule.onNodeWithText("Choose who pays…").performScrollTo().settledClick(rule)
+        assertEquals(listOf<ViewInput>(ViewInput.SheetKind("")), inputs)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+        // Opened at Change it would go down to this field.
+        views = payFromCustom()
+        rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.PAY_FROM)) == 1 && count(Ids.screen(Route.COMPOSE)) == 0 }
+        rule.waitForIdle()
+        firstSource().assertIsDisplayed()
+        rule.onNodeWithTag(Ids.CHANGE_ADDRESS_FIELD).assertIsNotDisplayed()
+    }
+
     @Test fun bothRoutesDrawOnePayFromAndBackIsTheShells() {
         for ((name, route) in listOf("pay-from" to Route.PAY_FROM, "change" to Route.CHANGE)) {
             val v = fixture(name)
@@ -1539,9 +1580,9 @@ class WaveFourScreensTest {
         rule.waitForIdle()
         rule.onNodeWithTag(Ids.CHANGE_ADDRESS_FIELD).assertIsDisplayed()
         views = payFromCustom()
-        rule.waitUntil(WAIT_MS) { onText("Not a valid regtest address. Check the address and paste it again.") == 1 }
+        rule.waitUntil(WAIT_MS) { onText(NOT_AN_ADDRESS) == 1 }
         rule.waitForIdle()
-        rule.onNodeWithText("Not a valid regtest address. Check the address and paste it again.").assertIsDisplayed()
+        rule.onNodeWithText(NOT_AN_ADDRESS).assertIsDisplayed()
     }
 
     @Test fun externalWalletsComeBackToPayFrom() {

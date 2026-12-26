@@ -39,7 +39,7 @@ fun effectiveChangeChoice(ui: UiView, view: ChangeView): String = ui.changeChoic
 
 /**
  * Where the leftover coins of this note go: the last section of Pay from. One choice, a row per place, each saying what
- * that means; the default is marked. A place that cannot be used has the shell's reason under the list or the field.
+ * that means; the default is marked. A place that cannot be used has the reason under the list or the field.
  * [detail] is around that part ([ChangeCard]), for whoever scrolls to it. [inUse]: the last thing the user did was in this section;
  * the screen around it clears that when anything else on it is used.
  */
@@ -105,7 +105,7 @@ internal fun ChangeCard(ui: UiView, view: ChangeView, detail: BringIntoViewReque
             }
         } else if (view.changeError.isNotEmpty()) {
             Text(
-                changeErrorWithHint(view.changeError),
+                changeErrorInChange(ui, view.changeError),
                 Modifier.bringIntoViewRequester(detail).padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
             )
@@ -128,10 +128,12 @@ private fun Choice(place: ChangePlace, selected: Boolean, default: Boolean, disp
 /** The shell says that the typed change address is not one ("Not a valid regtest address."). Its other refusals are whole sentences about the place. */
 internal fun isChangeAddressInvalid(error: String): Boolean = error.trimStart().startsWith("Not a valid", ignoreCase = true)
 
-/** Why the shell refuses the change: for an address that is not one with what to do next, anything else as the shell says it. */
-internal fun changeErrorWithHint(error: String): String =
-    if (!isChangeAddressInvalid(error)) error
-    else error.trimEnd().let { if (it.endsWith(".") || it.endsWith("!") || it.endsWith("?")) it else "$it." } + " Check the address and paste it again."
+/** The two ways the shell says that the typed address is not one: in Change, and in the status after Sign. */
+private val INVALID_ADDRESS = Regex("""(?:not|change address isn't) a valid (\S+) address\.?""", RegexOption.IGNORE_CASE)
+
+/** Why the shell refuses the change, outside Change: an address that is not one with what to do next, anything else as the shell says it. */
+internal fun changeErrorWords(error: String): String =
+    INVALID_ADDRESS.matchEntire(error.trim())?.let { "This is not a valid ${it.groupValues[1]} address. Check it and paste it again." } ?: error
 
 /** `copy::CHANGE_ADDRESS_EMPTY`: Sign says it of a custom address that is not typed yet. The shell has no [ChangeView.changeError] for that. */
 internal const val CHANGE_ADDRESS_EMPTY = "Enter the change address, or choose another place in Change."
@@ -143,6 +145,37 @@ internal const val CHANGE_ADDRESS_INVALID_AT_SIGN = "change address isn't a vali
 internal const val OWN_CHANGE = "The change goes back to the notebook or wallet that pays, or to an address you enter. Choose one of the two in Change."
 internal const val EXTERNAL_CHANGE = "The change of an external wallet goes back to that wallet or to an address you enter. Choose one of the two in Change."
 internal const val WATCH_CHANGE = "The change of a watch-only notebook goes back to that notebook. Choose it in Change."
+
+/**
+ * [error] as Change itself says it. The user is there already, so a refused place says who pays and where that payer can
+ * send the leftover. [payFrom], [external], [mixed] and [watchOnly] are what the shell says of the payer, [label] is the
+ * name of the external wallet in [payFrom]. When they do not name one payer for certain, or several pay, none is named.
+ * An address that is not one, and a refusal not known here, are as in [changeErrorWords].
+ */
+internal fun changeErrorInChange(error: String, payFrom: String, external: Boolean, mixed: Boolean, watchOnly: Boolean, label: String): String {
+    if (error != OWN_CHANGE && error != EXTERNAL_CHANGE && error != WATCH_CHANGE) return changeErrorWords(error)
+    // The shell refuses a typed address of a watch-only notebook too, also when it says OWN_CHANGE of another place.
+    val onlyBack = error == WATCH_CHANGE || (error == OWN_CHANGE && watchOnly && !external)
+    val payer = when {
+        mixed -> null
+        error == EXTERNAL_CHANGE -> label.takeIf { external && it.isNotBlank() }
+        external -> null
+        payFrom == "notebook" -> "This notebook"
+        payFrom == "spending" && !onlyBack -> "The spending wallet"
+        else -> null
+    }
+    return when {
+        onlyBack && payer != null -> "$payer pays this note. Send the leftover back to it."
+        onlyBack -> "Send the leftover back to this notebook."
+        payer != null -> "$payer pays this note. Send the leftover back to it, or to an address you type."
+        else -> "Send the leftover back to the wallet that pays, or to an address you type."
+    }
+}
+
+internal fun changeErrorInChange(ui: UiView, error: String): String = changeErrorInChange(
+    error, ui.payFrom, ui.fundExternal, ui.mixedLinkageHint, ui.watchOnly,
+    ui.fundingWallets.firstOrNull { "wallet:${it.id}" == ui.payFrom }?.label.orEmpty(),
+)
 
 /** Whether [status] is one of Sign's refusals of the change, in force or not. The one place that knows them. */
 private fun isChangeRefusalText(status: String): Boolean =
@@ -171,3 +204,9 @@ internal fun liveStatus(status: String, error: String, choice: String, address: 
     if (isChangeRefusalText(status) && !isChangeRefusal(status, error, choice, address)) "" else status
 
 internal fun liveStatus(ui: UiView, change: ChangeView): String = liveStatus(ui.status, change.changeError, ui.changeChoice, ui.changeAddress)
+
+/** [liveStatus] on the page that has the Change section: a refusal which that section shows itself ([error]) is not said twice. */
+internal fun statusBesideChange(status: String, error: String, choice: String, address: String): String =
+    if (error.isNotEmpty() && isChangeRefusal(status, error, choice, address)) "" else liveStatus(status, error, choice, address)
+
+internal fun statusBesideChange(ui: UiView, change: ChangeView): String = statusBesideChange(ui.status, change.changeError, ui.changeChoice, ui.changeAddress)

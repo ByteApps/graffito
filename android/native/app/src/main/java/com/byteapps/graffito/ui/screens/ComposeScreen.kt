@@ -537,8 +537,8 @@ private fun Problem(title: String, detail: String, action: Pair<String, () -> Un
     }
 }
 
-/** A way out offered beside the reason in the bar. */
-private class BarAction(val label: String, val tag: String?, val onClick: () -> Unit)
+/** A way out offered beside the reason in the bar. [strong]: a tonal button, so that it is seen beside a Review that is on. */
+private class BarAction(val label: String, val tag: String?, val strong: Boolean = false, val onClick: () -> Unit)
 
 /**
  * The pinned primary action, with the reason it is off (and the way out) next to it. A refused change does not turn it
@@ -554,12 +554,12 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
     val useLarger = BarAction("Use larger pieces", Ids.COMPOSE_LARGER_PIECES) { dispatch(Action.Modals(ModalsAction.OversizeBump)) }
     // The Options sheet has no Pay from choice for an external wallet, so this opens the coins themselves.
     val chooseWalletCoins = BarAction("Choose coins", Ids.OPEN_FUNDING_SCREEN) { dispatch(Action.Compose(ComposeAction.OpenFundingScreen)) }
-    val fixChange = BarAction("Fix the change", null) { dispatch(Action.Compose(ComposeAction.CardRow("change"))) }
+    val fixChange = BarAction("Fix the change", null, strong = true) { dispatch(Action.Compose(ComposeAction.CardRow("change"))) }
     val fixGift = BarAction("Fix the gift", null) { dispatch(Action.Compose(ComposeAction.CardRow("gift"))) }
     val over = if (view.oversizeOverChars.isNotEmpty()) " by ${view.oversizeOverChars} characters" else ""
     val needs = if (view.shortfallSats.isNotEmpty()) " Needs about ${view.shortfallSats} more sats." else ""
     val (reason: String, actions: List<BarAction>) = when {
-        change.changeError.isNotEmpty() -> changeErrorWithHint(change.changeError) to listOf(fixChange)
+        change.changeError.isNotEmpty() -> changeErrorWords(change.changeError) to listOf(fixChange)
         !hasText -> "Write a note first." to emptyList()
         composeOversize(view) -> "This note is too long to publish. Shorten it$over." to listOfNotNull(useLarger.takeIf { view.oversizeOfferBump })
         // No amount of funds helps, so Add funds is not offered.
@@ -583,13 +583,13 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
       Column {
         // Only the shell's own status carries the STATUS tag (flows read it); the local reason is plain text.
         if (status.isNotEmpty()) {
-            StatusLine(status, Modifier.padding(start = screenMargin(), end = screenMargin(), top = 12.dp))
+            StatusLine(if (changeInStatus) changeErrorWords(status) else status, Modifier.padding(start = screenMargin(), end = screenMargin(), top = 12.dp))
             // The node refused the fee: the way out is the fee choice, one tap away.
             if (ui.statusFeeTooLow) TextButton(
                 onClick = { dispatch(Action.Compose(ComposeAction.ChangeFee)) },
                 modifier = Modifier.padding(horizontal = screenMargin() - 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
             ) { Text("Change fee") }
-            if (changeInStatus) Row(Modifier.padding(horizontal = screenMargin() - 8.dp)) { BarActions(listOf(fixChange)) }
+            if (changeInStatus) Row(Modifier.padding(horizontal = screenMargin())) { BarActions(listOf(fixChange)) }
         }
         if (showReason) Column(Modifier.fillMaxWidth().padding(start = screenMargin(), end = screenMargin() - 8.dp, top = 8.dp)) {
             // The column's end is 8 dp short for the text buttons; the message keeps the full margin.
@@ -615,10 +615,11 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
 
 @Composable
 private fun BarActions(actions: List<BarAction>) {
-    for (a in actions) TextButton(
-        onClick = a.onClick,
-        modifier = Modifier.heightIn(min = 48.dp).let { m -> if (a.tag != null) m.testTag(a.tag) else m },
-    ) { Text(a.label) }
+    for (a in actions) {
+        val tagged = if (a.tag != null) Modifier.testTag(a.tag) else Modifier
+        if (a.strong) FilledTonalButton(onClick = a.onClick, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).then(tagged)) { Text(a.label) }
+        else TextButton(onClick = a.onClick, modifier = Modifier.heightIn(min = 48.dp).then(tagged)) { Text(a.label) }
+    }
 }
 
 // ---- the per-note sheets ---------------------------------------------------------------------------
@@ -657,7 +658,7 @@ private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dis
                 "fee" -> FeeSheet(view, dispatch, input)
                 "gift" -> GiftSheet(view, dispatch, input)
                 "payfrom" -> PayFromSheet(ui, view, dispatch, input, onOpenChange)
-                "change" -> ChangeSheet(ui, change, dispatch, input, onOpenChange)
+                "change" -> ChangeSheet(ui, change, dispatch, input)
                 "passphrase" -> PassphraseSheet(view, ui.directed, dispatch, input)
                 "quantum" -> QuantumSheet(view, ui.directed, dispatch)
             }
@@ -795,7 +796,7 @@ private fun PayFromSheet(ui: UiView, view: ComposeView, dispatch: (Action) -> Un
 /** The short Change sheet, opened by "Fix the change": the places and the field of [ChangeSection], over the note. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onOpenChange: () -> Unit) {
+private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     val picked = effectiveChangeChoice(ui, change)
     val detail = remember { BringIntoViewRequester() }
     // In a large font the refusal of a pick is below the end of the sheet. A frame first: it is placed by then.
@@ -808,9 +809,10 @@ private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Un
     ChangeCard(ui, change, detail, dispatch, input)
     if (ui.fundingWallets.isNotEmpty()) {
         TextButton(
-            onClick = { input(ViewInput.SheetKind("")); onOpenChange() },
+            // The places are here already; what Pay from adds is its sources, at the top.
+            onClick = { input(ViewInput.SheetKind("")); dispatch(Action.Compose(ComposeAction.OpenFundingScreen)) },
             modifier = Modifier.heightIn(min = 48.dp),
-        ) { Text("More options…") }
+        ) { Text("Choose who pays…") }
     }
 }
 
@@ -835,7 +837,7 @@ fun ChangeAddressField(ui: UiView, change: ChangeView, dispatch: (Action) -> Uni
         supportingText = {
             if (error.isEmpty()) Text("Leaves this wallet: the coin will not be tracked here.")
             else Text(
-                changeErrorWithHint(error), if (invalid) Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                changeErrorInChange(ui, error), if (invalid) Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = MaterialTheme.colorScheme.error,
             )
         },

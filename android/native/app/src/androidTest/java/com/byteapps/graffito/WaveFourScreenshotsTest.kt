@@ -77,6 +77,7 @@ class WaveFourScreenshotsTest {
             compose = typed.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
             change = typed.change.copy(changeError = ""),
         )
+        val payer = typed.ui.fundingWallets.first()
         fun sheet(kind: String, f: (uniffi.graffito_shell.ComposeView) -> uniffi.graffito_shell.ComposeView = { it }) =
             base.copy(compose = f(base.compose.copy(sheetKind = kind)))
         // A per-setting sheet is reached the way a user reaches it: the Options sheet, then the setting's row. The
@@ -170,8 +171,9 @@ class WaveFourScreenshotsTest {
             Shot("sheet-change", Route.COMPOSE, sheet("change")),
             // The external wallet pays, and the leftover was sent to the notebook.
             Shot("sheet-change-refused", Route.COMPOSE, externalShort.copy(
+                ui = externalShort.ui.copy(payFrom = "wallet:${payer.id}"),
                 compose = externalShort.compose.copy(sheetKind = "change"), change = externalShort.change.copy(changeError = EXTERNAL_CHANGE),
-            )) { r -> r.onNode(hasText(EXTERNAL_CHANGE) and hasAnyAncestor(hasScrollAction())).performScrollTo(); Unit },
+            )) { r -> r.onNode(hasText(walletPays(payer.label)) and hasAnyAncestor(hasScrollAction())).performScrollTo(); Unit },
             viaOptions("sheet-passphrase-off", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = false) }),
             viaOptions("sheet-passphrase", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
             viaOptions("sheet-quantum", "Quantum protection", "quantum"),
@@ -204,7 +206,12 @@ class WaveFourScreenshotsTest {
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             // The notebook pays, and the leftover was sent to an external wallet.
             Shot("pay-from-change-refused", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = true, fundExternal = false, payFrom = "notebook", mixedLinkageHint = false, changeChoice = "wallet:${pfCoins.ui.fundingWallets.first().id}"), change = pfCoins.change.copy(changeError = OWN_CHANGE))) { r ->
-                r.onNodeWithText(OWN_CHANGE).performScrollTo(); Unit
+                r.onNodeWithText(NOTEBOOK_PAYS).performScrollTo(); Unit
+            },
+            // The external wallet pays, and the leftover was sent to the notebook.
+            Shot("pay-from-change-refused-external", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = true, fundExternal = true, fundingReady = true,
+                payFrom = "wallet:${pfCoins.ui.fundingWallets.first().id}", mixedLinkageHint = false, watchOnly = false, changeChoice = "notebook"), change = pfCoins.change.copy(changeError = EXTERNAL_CHANGE))) { r ->
+                r.onNodeWithText(walletPays(pfCoins.ui.fundingWallets.first().label)).performScrollTo(); Unit
             },
             Shot("change", Route.CHANGE, ch),
             Shot("change-custom-invalid", Route.CHANGE, ch.copy(ui = ch.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress"), change = ch.change.copy(changeError = "not a valid regtest address"))),

@@ -161,13 +161,13 @@ class PayFromRealModeTest {
         assertEquals(error, model.app.change().changeError)
         assertEquals("the section is as it was left", !open, model.app.payFrom().nbExpanded)
         rule.onNode(hasTestTag(Ids.CHANGE_ADDRESS_FIELD) and hasText(BAD_ADDRESS)).performScrollTo().assertIsDisplayed()
-        assertEquals(1, rule.onAllNodesWithText("Check the address and paste it again.", substring = true).fetchSemanticsNodes().size)
+        assertEquals(1, shown(NOT_AN_ADDRESS))
 
         tap(Ids.NAV_BACK)
         theNoteIsAsItWas()
     }
 
-    /** The notebook pays, so its change cannot go to an external wallet: the reason is under the list and in the bar, once each, until it is put right. */
+    /** The notebook pays, so its change cannot go to an external wallet: the reason is under the list, naming the payer, and in the bar in the shell's words, once each, until it is put right. */
     @Test fun aPlaceThePayerCannotUseSaysWhyUntilItIsPutRight() {
         openAtChange()
         tap(Ids.OPEN_FUNDING)
@@ -175,15 +175,16 @@ class PayFromRealModeTest {
         tap(Ids.FUNDING_ADD)
         waitRoute(Route.FUNDING_WALLET)
         rule.onNodeWithTag(Ids.FUNDING_DESCRIPTOR_FIELD).performTextInput(DESCRIPTOR)
-        try {
-            rule.waitUntil(WAIT_MS) { model.app.fundingWalletScreen().fundingValid }
-        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
-            val v = model.app.fundingWalletScreen()
-            throw AssertionError("not taken as a wallet: '${v.fundingFeedback}', ${v.fundingDescriptor.length} of ${DESCRIPTOR.length} characters, status '${model.app.ui().status}'", e)
-        }
+        waitForTheWallet("not taken as a wallet") { model.app.fundingWalletScreen().fundingValid }
+        // The model knows before the button on screen does.
+        waitForTheWallet("Save stays off") { rule.onNodeWithTag(Ids.FUNDING_SAVE).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.FUNDING_SAVE)
-        // Saved at once; the scan after it finds no node here.
-        rule.waitUntil(WAIT_MS) { model.app.ui().fundingWallets.size == 1 }
+        // Regtest has no node of its own, so the shell saves the wallet, says that it cannot scan it, and stays here. It
+        // draws the list again only when that is opened, which Back does.
+        waitForTheWallet("Save was not answered") { !model.app.fundingWalletScreen().fundingBusy && model.app.ui().status.isNotEmpty() }
+        tap(Ids.NAV_BACK)
+        waitRoute(Route.FUNDING_WALLETS)
+        waitForTheWallet("not in the list") { model.app.ui().fundingWallets.size == 1 }
         val wallet = model.app.ui().fundingWallets.single()
         while (model.app.route() != Route.PAY_FROM) {
             val from = model.app.route()
@@ -195,9 +196,10 @@ class PayFromRealModeTest {
         pick("Back to ${wallet.label}")
         rule.waitUntil(WAIT_MS) { model.app.ui().changeChoice == "wallet:${wallet.id}" && model.app.change().changeError.isNotEmpty() }
         val why = model.app.change().changeError
-        rule.waitUntil(WAIT_MS) { shown(why) == 1 }
-        rule.onNodeWithText(why, substring = true).performScrollTo().assertIsDisplayed()
-        assertEquals("no address was typed", 0, shown("paste it again"))
+        rule.waitUntil(WAIT_MS) { shown(NOTEBOOK_PAYS) == 1 }
+        rule.onNodeWithText(NOTEBOOK_PAYS, substring = true).performScrollTo().assertIsDisplayed()
+        assertEquals("said once", 0, shown(why))
+        assertEquals("no address was typed", 0, shown(PASTE_AGAIN))
 
         tap(Ids.NAV_BACK)
         waitRoute(Route.COMPOSE)
@@ -206,7 +208,19 @@ class PayFromRealModeTest {
         rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.CHANGE_PICK).fetchSemanticsNodes().isNotEmpty() }
         pick("Back to your notebook")
         rule.waitUntil(WAIT_MS) { model.app.ui().changeChoice == "notebook" && model.app.change().changeError.isEmpty() }
-        rule.waitUntil(WAIT_MS) { shown(why) == 0 }
+        rule.waitUntil(WAIT_MS) { shown(why) + shown(NOTEBOOK_PAYS) == 0 }
+    }
+
+    /** Waits for [done] while a wallet is added; on a timeout says [what] and where the app is. */
+    private fun waitForTheWallet(what: String, done: () -> Boolean) {
+        try {
+            rule.waitUntil(WAIT_MS, done)
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val v = model.app.fundingWalletScreen()
+            val ui = model.app.ui()
+            throw AssertionError("$what: on ${model.app.route()}, status '${ui.status}', busy ${v.fundingBusy}, valid ${v.fundingValid}, '${v.fundingFeedback}', " +
+                "${v.fundingDescriptor.length} of ${DESCRIPTOR.length} characters, ${ui.fundingWallets.size} wallets", e)
+        }
     }
 
     private fun shown(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size
