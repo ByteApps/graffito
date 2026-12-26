@@ -136,13 +136,17 @@ class LeavingTheAppRealModeTest {
      * would open the app's own data directory. An activity that is still there ignores them.
      */
     private fun comeBack() {
+        startFromTheShell()
+        takeResumed()
+    }
+
+    private fun startFromTheShell() {
         val pkg = inst.targetContext.packageName
         check(pkg != "com.byteapps.graffito") { "these tests run in the dev app only" }
         TestEnv.shell(
             "am start -n $pkg/${MainActivity::class.java.name} --es $EXTRA_DATA_DIR ${dataDir.absolutePath} " +
                 "--es $EXTRA_NETWORK regtest --ez $EXTRA_AUTH true --ez $EXTRA_CAN_ASK_TO_UNLOCK false",
         )
-        takeResumed()
     }
 
     // ---- the shell's lines -------------------------------------------------------------------------------------
@@ -241,6 +245,64 @@ class LeavingTheAppRealModeTest {
             back()
             waitRoute(Route.NOTEBOOKS)
         }
+    }
+
+    // ---- a phone that is really locked, with a throwaway PIN (PhoneLock: an emulator only) -------------------------
+
+    /** Power button, unlock, the next tap. Returns whether the key was still in memory while the phone was locked. */
+    private fun lockAndUnlock(what: String): Boolean {
+        val from = mark()
+        PhoneLock.lock()
+        awaitStopped("the lock")
+        val kept = keptAfter(from, what)
+        PhoneLock.unlock()
+        takeResumed()
+        openNotebook()
+        val lines = since(from)
+        assertTrue("$what: nothing is lost: $lines", lines.none { it.contains("key-lost") || it.startsWith("keystore create") })
+        assertEquals("$what: asked for exactly when it was dropped, $lines", if (kept) 0 else 1, unlocked(from))
+        back()
+        waitRoute(Route.NOTEBOOKS)
+        return kept
+    }
+
+    /** A key that an earlier build made opens while locked too, so the check at the stop can drop the seed. */
+    @Test fun lockingThePhoneDropsTheSeedOfAnOlderKeyAndTheWalletGoesOn() = PhoneLock.withPin {
+        Ks.makeOldStyleKey(alias)
+        launchWithSavedKey()
+        repeat(2) { assertFalse("the key is dropped", lockAndUnlock("power button, older key, round $it")) }
+    }
+
+    /**
+     * From API 36 the saved key needs the phone unlocked, and the power button locks it before the activity stops. The
+     * check that the saved key still opens is then refused, and what cannot be checked is kept: the seed stays in memory
+     * until the app is left unlocked. Only recorded here, not asserted: whether it should is not decided. What must hold
+     * either way is that the wallet goes on after the unlock.
+     */
+    @Test fun lockingThePhoneLeavesANewWalletUsable() = PhoneLock.withPin {
+        launchWithSavedKey()
+        repeat(2) { lockAndUnlock("power button, new key, round $it") }
+        assertFalse("Home, unlocked, drops it", leave("home after the power button"))
+    }
+
+    /** Behind the lock screen the saved key does not open yet. The return opens the wallet by itself, with no restart. */
+    @Test fun aStartOnALockedPhoneOpensTheWalletAfterTheUnlock() = PhoneLock.withPin {
+        launchWithSavedKey()
+        leave("home, before the start while locked")
+        PhoneLock.lock()
+        inst.runOnMainSync { liveActivities().forEach { it.finish() } }
+        poll("the first activity is gone") { var n = 1; inst.runOnMainSync { n = liveActivities().size }; n == 0 }
+        val from = mark()
+        startFromTheShell()
+        poll("the boot read is over") { since(from).any { it == "boot unlock put off (away)" || it.startsWith("unlock ") } }
+        val lines = since(from)
+        TestEnv.record("start while locked: $lines")
+        assertEquals("the key needs the phone unlocked from API 36", android.os.Build.VERSION.SDK_INT >= 36, "keystore locked account=seed" in lines)
+        assertTrue("nothing is lost: $lines", lines.none { it.contains("key-lost") })
+        PhoneLock.unlock()
+        takeResumed()
+        openNotebook()
+        assertTrue("the return read the key by itself: ${since(from)}", "boot unlock again" in since(from))
     }
 
     /** The key store's key goes away while the app is open: the key in memory is the last copy and stays. */

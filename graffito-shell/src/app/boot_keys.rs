@@ -163,8 +163,8 @@ pub(in crate::app) enum BootAnswer {
     /// Nothing was asked: the app was away, and a prompt belongs to a screen
     /// that somebody looks at.
     NotAsked,
-    /// Read without a prompt: one that went only because the app was away is
-    /// read again at the return.
+    /// Read without a prompt: one that went only because the app was away, or was
+    /// refused because the phone was locked, is read again at the return.
     Read(HeldAnswer),
     /// The system prompt was shown, or was not needed for the answer (nothing
     /// saved, or a lost key): it is not shown again without a tap.
@@ -190,7 +190,11 @@ impl State {
     pub(in crate::app) fn apply_boot_answer(&mut self, r: Result<BootAnswer, WorkerFailed>, alive: &Arc<AtomicBool>) {
         let answer = match r {
             Ok(BootAnswer::NotAsked) => None,
-            Ok(BootAnswer::Read(held)) => held.take_unless_away(),
+            // Started behind the lock screen: the key opens once the phone is
+            // unlocked, and that is when the app comes back.
+            Ok(BootAnswer::Read(held)) => held.take_unless_away().filter(|r| {
+                !(self.keys.material.is_away() && matches!(r, Err(e) if e == keychain::KEY_LOCKED))
+            }),
             Ok(BootAnswer::Prompted(held)) => Some(held.take()),
             Err(WorkerFailed) => Some(Err(KEYCHAIN_WORKER_FAILED.to_string())),
         };

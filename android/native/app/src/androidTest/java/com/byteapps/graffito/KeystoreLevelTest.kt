@@ -1,5 +1,6 @@
 package com.byteapps.graffito
 
+import android.os.Build
 import android.security.keystore.StrongBoxUnavailableException
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -28,7 +29,8 @@ import uniffi.graffito_ffi.testHooksEnabled
  * Steps 1 and 2 of plans/PLAN-graffito-android-keystore-hardening.md against the REAL AndroidKeyStore: a new key is
  * asked for in StrongBox and made in the TEE where there is none (every emulator), the level is reported, and a
  * failed attempt leaves no key and replaces none. A key is made only when the lookup finds none, never on a keystore
- * error, and one that fails its probe is replaced. Host tests cover the decisions (graffito-platform `level.rs`).
+ * error, and one that fails its probe is replaced. Step 3: from API 36 a wallet's new key needs the phone unlocked, and
+ * a locked phone is answered as "locked", with nothing lost or replaced. Host tests cover the decisions (graffito-platform `level.rs`).
  */
 class KeystoreLevelTest {
     companion object {
@@ -37,7 +39,8 @@ class KeystoreLevelTest {
         /** One StrongBox `generateKey` with no fallback; refuses any account not named `bridge-test-*`. */
         @JvmStatic external fun nativeStrongBoxAttempt(account: String): String
 
-        /** "none", "lookup" (getKey throws), "stand-in" (a TEE key plays the StrongBox one) "probe" (and its probe throws) or "probe-tee" (and so does making the TEE key). */
+        /** "none", "lookup" (getKey throws), "stand-in" (a TEE key plays the StrongBox one) "probe" (and its probe throws) or "probe-tee" (and so does making the TEE key).
+         *  "as-seed": no fault, but a new key gets the parameters a wallet's seed gets; "as-seed-refused": and making one that needs the phone unlocked throws; "as-seed-probe": and its probe does. */
         @JvmStatic external fun nativeSetFault(word: String): Boolean
 
         /** The probe text as the key that failed its probe sealed it. */
@@ -45,6 +48,12 @@ class KeystoreLevelTest {
 
         /** The backend's real store; refuses any account not named `bridge-test-*`. */
         @JvmStatic external fun nativeStore(account: String, value: String): Boolean
+
+        /** The same store: "ok", "locked", "key-lost" or "failed". */
+        @JvmStatic external fun nativeStoreAnswer(account: String, value: String): String
+
+        /** The backend's real load, with no prompt: "ok:<value>", "not-found", "locked", "key-lost" or "failed". */
+        @JvmStatic external fun nativeLoad(account: String): String
 
         /** Wipes `bytes` as a load or store does, with `pending` thrown first when it is not null. */
         @JvmStatic external fun nativeWipeBytes(bytes: ByteArray, pending: Throwable?)
@@ -240,6 +249,114 @@ class KeystoreLevelTest {
         }
     }
 
+    // ---- step 3: a wallet's key needs the phone unlocked -----------------------------------------------------------
+
+    private val asked = Build.VERSION.SDK_INT >= 36
+
+    @Test fun aWalletsNewKeyNeedsThePhoneUnlockedFromApi36Only() {
+        assertTrue(nativeSetFault("as-seed"))
+        val from = RealEnv.cbLines().size
+        assertEquals("ok", nativeStoreAnswer(account, "first"))
+        val how = (if (Ks.hasStrongBox) "made" else "unavailable") + if (asked) " unlocked-only=yes" else ""
+        assertEquals(listOf("keystore create account=other strongbox=$how"), createLinesOfAStore(from))
+        assertEquals("ok:first", nativeLoad(account))
+    }
+
+    @Test fun aKeyThatCannotBeMadeUnlockedOnlyIsMadeAsBefore() = fallsBack("as-seed-refused")
+
+    @Test fun anUnlockedOnlyKeyThatFailsItsProbeIsReplacedByOneAsBefore() {
+        fallsBack("as-seed-probe")
+        if (!asked) return
+        val sealedByTheBadKey = nativeTakeProbeBlob()
+        assertTrue("the probe ran", sealedByTheBadKey.isNotEmpty())
+        assertThrows("the key that failed is gone", AEADBadTagException::class.java) { Ks.open(alias, sealedByTheBadKey) }
+    }
+
+    private fun fallsBack(fault: String) {
+        assertTrue(nativeSetFault(fault))
+        val from = RealEnv.cbLines().size
+        assertEquals("a wallet can always be saved", "ok", nativeStoreAnswer(account, "first"))
+        val how = (if (Ks.hasStrongBox) "made" else "unavailable") + if (asked) " unlocked-only=refused" else ""
+        assertEquals(listOf("keystore create account=other strongbox=$how"), createLinesOfAStore(from))
+        assertEquals("ok:first", nativeLoad(account))
+    }
+
+    @Test fun aBlobWhoseKeyIsGoneGetsAnUnlockedOnlyKeyInTheTee() {
+        assertTrue(nativeStore(account, "first"))
+        Ks.store().deleteEntry(alias)
+        assertTrue(nativeSetFault("as-seed"))
+        val from = RealEnv.cbLines().size
+        assertEquals("ok", nativeStoreAnswer(account, "second"))
+        assertEquals(
+            listOf("keystore create account=other strongbox=saved-blob" + if (asked) " unlocked-only=yes" else ""),
+            createLinesOfAStore(from),
+        )
+        assertEquals("ok:second", nativeLoad(account))
+    }
+
+    /**
+     * The whole of step 3 on a really locked phone, with a throwaway PIN. The refusal is also the proof that the key was
+     * made with the flag: Android's KeyInfo does not report it. A key made without it answers while locked, and so does
+     * a wallet's key below API 36.
+     */
+    @Test fun aLockedPhoneIsAnsweredAsLockedAndTheSameKeyOpensAfterTheUnlock() {
+        PhoneLock.requireNoneToStartWith()
+        val plain = "bridge-test-plain"
+        val left = "bridge-test-left"
+        val fresh = "bridge-test-fresh"
+        fun file(a: String) = File(blob.parentFile, "kc-${a.replace('-', '_')}.bin")
+        try {
+            PhoneLock.withPin {
+                assertEquals("ok", nativeStoreAnswer(plain, "plain"))
+                assertTrue(nativeSetFault("as-seed"))
+                assertEquals("ok", nativeStoreAnswer(account, "first"))
+                // A key with no blob, as a process that died before the write leaves it.
+                assertEquals("ok", nativeStoreAnswer(left, "left"))
+                val leftBlob = file(left).readBytes()
+                assertTrue(file(left).delete())
+                val before = blob.readBytes()
+
+                PhoneLock.lock()
+                val from = RealEnv.cbLines().size
+                assertEquals("a key without the flag opens while locked", "ok:plain", nativeLoad(plain))
+                if (!asked) {
+                    assertEquals("below API 36 nothing has changed", "ok:first", nativeLoad(account))
+                    assertEquals("ok", nativeStoreAnswer(account, "second"))
+                } else {
+                    assertEquals("locked", nativeLoad(account))
+                    assertEquals("a store over it", "locked", nativeStoreAnswer(account, "second"))
+                    assertEquals("a store with a key that has no blob", "locked", nativeStoreAnswer(left, "again"))
+                    assertFalse("no blob was written", file(left).exists())
+                    val thrown = assertThrows(java.security.InvalidKeyException::class.java) { Ks.seal(alias, ByteArray(1)) }
+                    TestEnv.record("locked: ${thrown.javaClass.name} <- ${thrown.cause}")
+                    assertEquals("the real exception", "locked", KeystoreFaultClassifierTest.nativeClassify(thrown))
+                    assertEquals("a new key", "locked", nativeStoreAnswer(fresh, "fresh"))
+                    TestEnv.record("a store of a new key while locked: alias left=${Ks.store().containsAlias("graffito.$fresh")}")
+                    assertFalse(file(fresh).exists())
+                    assertTrue("the key is there", Ks.store().containsAlias(alias))
+                    val lines = RealEnv.cbLines().drop(from).filter { it.startsWith("keystore ") }
+                    assertTrue("no key was made or called lost: $lines", lines.none { it.startsWith("keystore create ") || it.contains("key-lost") })
+                }
+                PhoneLock.unlock()
+
+                if (asked) {
+                    assertArrayEquals("the blob is unchanged", before, blob.readBytes())
+                    assertEquals("ok:first", nativeLoad(account))
+                }
+                assertArrayEquals("the same key opens the earlier blob", "first".toByteArray(), Ks.open(alias, before))
+                assertArrayEquals("and the one with no blob was not replaced", "left".toByteArray(), Ks.open("graffito.$left", leftBlob))
+                for (a in listOf(account, left, fresh)) {
+                    assertEquals("$a can be saved again", "ok", nativeStoreAnswer(a, "after"))
+                    assertEquals("ok:after", nativeLoad(a))
+                }
+            }
+            // The PIN is gone again: from API 36 the key outlives it, and below there is none that could go with it.
+            assertEquals("ok:after", nativeLoad(account))
+        } finally {
+            for (a in listOf(plain, left, fresh)) { Ks.store().deleteEntry("graffito.$a"); file(a).delete() }
+        }
+    }
+
     /** The array that held a secret is zeros afterwards, also when the cipher threw, and that exception still arrives. */
     @Test fun aSecretsArrayIsWipedAndAPendingExceptionSurvives() {
         val used = ByteArray(200) { 7 }
@@ -253,6 +370,8 @@ class KeystoreLevelTest {
 
     @Test fun theHooksRefuseRealAccounts() {
         assertFalse(nativeStore("identity-key", "x"))
+        assertEquals("refused", nativeStoreAnswer("identity-key", "x"))
+        assertEquals("refused", nativeLoad("identity-key"))
         assertEquals("refused", nativeStrongBoxAttempt("identity-key"))
     }
 

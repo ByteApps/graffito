@@ -140,6 +140,33 @@ fn a_prompt_waits_for_the_app_to_be_on_screen() {
     put_off_and_return(&mut st, |cell| read_for_boot(cell, true, || panic!("a prompt while away")));
 }
 
+/// Started on a locked phone, without asking: the saved key does not open yet,
+/// and the return reads it again. On screen the same answer leaves the door, and
+/// any other error is no reason to read again.
+#[test]
+fn a_boot_read_that_the_locked_phone_refused_runs_again_at_the_return() {
+    let refused = |cell: &SeedCell, e: &str| read_for_boot(cell, false, || Err(e.to_string()));
+    let mut st = boot_with(None, false);
+    put_off_and_return(&mut st, |cell| refused(cell, keychain::KEY_LOCKED));
+
+    for (away, e, line) in [(false, keychain::KEY_LOCKED, crate::copy::NOT_UNLOCKED), (true, "busy", "keychain: busy")] {
+        let mut st = boot_with(None, false);
+        let alive = asked(&mut st);
+        if away {
+            st.keys.material.leave();
+        }
+        let r = refused(&st.keys.material, e);
+        let again = started(|| {
+            st.apply_boot_answer(Ok(r), &alive);
+            st.keys.material.come_back();
+            st.unlock_on_return(&alive);
+        });
+        assert!(again.is_empty(), "{e}: never in a loop");
+        assert!(st.view.onboarding.saved_key_present && !st.view.onboarding.key_lost, "{e}: the door");
+        assert_eq!(st.view.ui.status.as_str(), line);
+    }
+}
+
 /// The phone's own PIN screen stops the app. Its answer is kept until the app
 /// is back, and the return starts no second prompt, before the answer is
 /// handled or after.
