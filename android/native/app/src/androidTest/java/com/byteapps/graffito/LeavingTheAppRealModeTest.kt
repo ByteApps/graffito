@@ -538,6 +538,7 @@ class LeavingTheAppRealModeTest {
             val end = SystemClock.elapsedRealtime() + 3_000
             while (lifecycle() == Lifecycle.State.CREATED && SystemClock.elapsedRealtime() < end) Thread.sleep(20)
         }
+        TestEnv.touchMode()
         takeResumed()
         waitRoute(Route.QUANTUM_KEYS)
         tap(Ids.NAV_BACK)

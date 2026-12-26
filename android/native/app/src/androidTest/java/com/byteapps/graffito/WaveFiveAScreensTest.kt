@@ -434,6 +434,7 @@ class WaveFiveAScreensTest {
     }
 
     @Test fun openingTheFormClearsFocusAndHidesTheKeyboard() {
+        TestEnv.touchMode() // outside it a cleared focus goes back to the first field
         val v = fixture("sweep-ready")
         var hides = 0
         var focused = false

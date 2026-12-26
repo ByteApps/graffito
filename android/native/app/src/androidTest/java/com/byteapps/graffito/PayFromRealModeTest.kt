@@ -135,6 +135,7 @@ class PayFromRealModeTest {
         rule.onAllNodesWithTag(Ids.COMPOSE_ADD_FUNDS)[0].performScrollTo().settledClick(rule)
         rule.waitUntil(WAIT_MS) { model.app.ui().qrZoomOpen }
         TestEnv.shell("input keyevent 4")
+        TestEnv.touchMode()
         rule.waitUntil(WAIT_MS) { !model.app.ui().qrZoomOpen }
         waitRoute(Route.PAY_FROM)
         tap(Ids.NAV_BACK)
