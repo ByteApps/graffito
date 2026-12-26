@@ -1,5 +1,11 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.layout.size
@@ -107,23 +113,41 @@ fun StatusLine(status: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * The shell's message inside a [PinnedBar]: always in view, above the keyboard. It wraps, and scrolls in itself when
- * it is very long, so a large font with the keyboard up still leaves room for the field. Nothing without a message.
+ * The shell's message inside a [PinnedBar]: always in view, above the keyboard. It wraps and takes the height it needs,
+ * up to 40% of the screen ([PINNED_STATUS_MIN] with the keyboard up, so a large font still leaves room for the field).
+ * A longer one scrolls in itself, with an arrow under it while more is below. Nothing without a message.
  * [error]: it is known to be one, and is coloured as [StatusLine] is.
  */
 @Composable
 fun PinnedStatus(status: String, tag: String = Ids.STATUS, error: Boolean = false) {
     if (status.isEmpty()) return
-    Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 12.dp)) {
-        // Not [StatusLine]: that one is error-coloured, and the shell does not say which of its messages are errors
-        // (a sync that finishes while Settings is open is one of them).
-        Text(
-            status, Modifier.fillMaxWidth().testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+    val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val share = (LocalConfiguration.current.screenHeightDp * 0.4f).dp
+    val max = if (keyboardUp) PINNED_STATUS_MIN else maxOf(PINNED_STATUS_MIN, share)
+    val scroll = rememberScrollState()
+    Column {
+        Column(Modifier.heightIn(max = max).verticalScroll(scroll).padding(horizontal = screenMargin(), vertical = 12.dp)) {
+            // Not [StatusLine]: that one is error-coloured, and the shell does not say which of its messages are errors
+            // (a sync that finishes while Settings is open is one of them).
+            Text(
+                status, Modifier.fillMaxWidth().testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        // TalkBack reads the whole message, so the arrow is decoration.
+        if (scroll.canScrollForward) Icon(
+            Icons.Filled.KeyboardArrowDown, contentDescription = null,
+            Modifier.align(Alignment.CenterHorizontally).testTag(PINNED_STATUS_MORE),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
+
+private val PINNED_STATUS_MIN = 160.dp
+
+/** The "more below" arrow of [PinnedStatus]; not a control, so it has no shell id. */
+const val PINNED_STATUS_MORE = "pinnedStatusMore"
 
 /** Keys, addresses and hashes: monospaced, middle-truncated when [middle] is set. */
 @Composable

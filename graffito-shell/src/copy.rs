@@ -200,7 +200,7 @@ pub const CHOSEN_COINS_GONE: &str = "The coins you chose are gone. Choose coins 
 
 /// Compose and Sign, when the chosen coins are from two external wallets: one
 /// file is signed by one wallet.
-pub const ONE_EXTERNAL_WALLET: &str = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from.";
+pub const ONE_EXTERNAL_WALLET: &str = "Only one external wallet can pay for a note. Choose coins from only one of them.";
 
 /// Compose and Sign with an external wallet, when coins of the notebook or the
 /// spending wallet are chosen too.

@@ -133,6 +133,10 @@ class WaveFourScreenshotsTest {
             Shot("compose-signing", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "signing"))),
             Shot("compose-broadcasting", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "broadcasting"))),
             Shot("compose-insufficient-funds", Route.COMPOSE, typed.copy(ui = typed.ui.copy(spendEnough = false))),
+            Shot("compose-mix-two-wallets", Route.COMPOSE, typed.copy(
+                ui = typed.ui.copy(mixedLinkageHint = true, spendEnough = false),
+                compose = typed.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them."),
+            )),
             Shot("compose-gift-too-small", Route.COMPOSE, typed.copy(compose = typed.compose.copy(giftSats = "100", giftValid = false, giftError = "below dust (330 sats)"))),
             Shot("compose-too-large", Route.COMPOSE, typed.copy(compose = typed.compose.copy(costSize = "", costFee = "", costLine = "note is too large to broadcast"))),
             Shot("compose-send-failed", Route.COMPOSE, typed.copy(ui = typed.ui.copy(status = "Could not publish: Your node said “400: bad-txns-in-belowout”. Check your node in Settings, then try again."))),
@@ -159,6 +163,10 @@ class WaveFourScreenshotsTest {
                 payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false),
             )) { r -> r.onNodeWithText("Check this wallet again").performScrollTo(); Unit },
             Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
+            Shot("pay-from-two-wallets", Route.PAY_FROM, pf.copy(
+                ui = pf.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "35,000 sats"),
+                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them."),
+            )),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             Shot("change", Route.CHANGE, ch),
             Shot("change-custom-invalid", Route.CHANGE, ch.copy(ui = ch.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress"), change = ch.change.copy(changeError = "not a valid regtest address"))),
@@ -224,5 +232,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 55 }
+    companion object { const val SHOT_COUNT = 57 }
 }

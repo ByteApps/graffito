@@ -182,6 +182,9 @@ class OnboardingScreenshotsTest {
         snap("import-not-confirmed")
         show(over.copy(importKey = over.importKey.copy(importNotice = "Not saved: this phone still has its old key. Try again to replace it.")))
         snap("import-not-saved")
+        // A message longer than its share of the screen: it scrolls, the arrow says so, and Import stays.
+        show(over.copy(importKey = over.importKey.copy(importNotice = List(8) { "Not saved: this phone still has its old key. Try again to replace it." }.joinToString(" "))))
+        snap("import-notice-more")
         // The same question while the saved key can no longer be opened.
         show(over.copy(onboarding = fixture("onboarding-key-lost").onboarding))
         rule.onNodeWithTag(Ids.IMPORT_CONFIRM).settledClick(rule)
@@ -241,7 +244,7 @@ class OnboardingScreenshotsTest {
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_DICE_CLEAR_CONFIRM).fetchSemanticsNodes().size == 1 }
         rule.waitForIdle(); Thread.sleep(900)
         snap("dice-start-over-dialog")
-        assertEquals(26, n)
+        assertEquals(27, n)
         // Collected over the whole pass so one run names every offender, not only the first.
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }
