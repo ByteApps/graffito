@@ -129,9 +129,13 @@ fun composeOversize(view: ComposeView): Boolean = view.costLine.contains("too la
 /** An external wallet is set, but its chosen coins or its change stop Review: the bar says why. */
 private fun externalStopsReview(ui: UiView): Boolean = ui.fundExternal && ui.fundingReady && !ui.spendEnough
 
-/** A mix of wallets cannot pay and the shell has a line that says why: the bar and Pay from show it instead of the generic reason. */
-internal fun mixCannotPay(ui: UiView, view: ComposeView): Boolean =
+/** A mix of wallets cannot pay and the shell has a line that says why: the bar shows it instead of the generic reason. */
+private fun mixCannotPay(ui: UiView, view: ComposeView): Boolean =
     !ui.fundExternal && !ui.spendEnough && ui.mixedLinkageHint && view.costLine.isNotEmpty()
+
+/** The shell's own sentence for why the chosen coins cannot pay, or null: Pay from gives the same reason as the bar here. */
+internal fun whyCoinsCannotPay(ui: UiView, view: ComposeView): String? =
+    view.costLine.takeIf { it.isNotEmpty() && !composeOversize(view) && (mixCannotPay(ui, view) || externalStopsReview(ui)) }
 
 /** What the Review button says (UX plan: "Review"; watch-only and external signing continue to "Sign on another device"). */
 fun composeReviewLabel(ui: UiView, view: ComposeView): String = when {

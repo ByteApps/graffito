@@ -81,13 +81,13 @@ fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch:
                         if (view.payfromRequiredLine.isNotEmpty()) SummaryLine("Needed", view.payfromRequiredLine)
                         if (ui.payfromSelectedLine.isNotEmpty()) SummaryLine("Selected", ui.payfromSelectedLine)
                         // The shell's own reason, as in Compose: more coins or funds would not help then.
-                        val mixReason = compose.costLine.takeIf { mixCannotPay(ui, compose) && !composeOversize(compose) }
+                        val reason = whyCoinsCannotPay(ui, compose)
                         if (!ui.spendEnough) {
                             Text(
-                                mixReason ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
+                                reason ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
-                            if (mixReason == null) TextButton(
+                            if (reason == null) TextButton(
                                 onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
                             ) { Text("Add funds") }
