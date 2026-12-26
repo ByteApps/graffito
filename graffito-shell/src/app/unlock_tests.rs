@@ -898,16 +898,28 @@ fn after_a_failed_store_sign_uses_what_is_saved() {
         app.tap(QuantumKeysAction::PqImportSubmit);
     };
     let generate = |app: &mut App| app.tap(QuantumKeysAction::PqGenerate);
-    for (what, make) in [("import", &import as &dyn Fn(&mut App)), ("generate", &generate)] {
+    // Only the exact refusal of a locked phone says so.
+    let longer = format!("{} :: x", keychain::KEY_LOCKED);
+    let failures = [
+        ("disk full", copy::QUANTUM_KEY_NOT_SAVED),
+        (longer.as_str(), copy::QUANTUM_KEY_NOT_SAVED),
+        (keychain::KEY_LOCKED, copy::QUANTUM_KEY_NOT_SAVED_LOCKED),
+    ];
+    let ways = [("import", &import as &dyn Fn(&mut App)), ("generate", &generate)];
+    for ((what, make), (store_err, says)) in ways.into_iter().flat_map(|w| failures.map(|f| (w, f))) {
+        let what = format!("{what}: {store_err}");
         for (now, sealed) in [(armor(7), Some(7)), (armor(8), Some(8)), (Err("busy".into()), None), (Ok(None), None)] {
             let mut app = launched(true, armor(7));
             app.tap(SettingsAction::OpenPqKeys);
             assert!(!app.st.view.ui.pq_import_fp.is_empty());
+            let wallet = |app: &App| (app.st.has_material(), app.st.ident.as_ref().map(|i| i.address.to_string()));
+            let before = wallet(&app);
             make(&mut app);
             assert!(app.st.view.ui.pq_show_replace_confirm, "{what}");
-            holds(now.clone(), Some("disk full"));
+            holds(now.clone(), Some(store_err));
             app.tap(UiAction::PqReplaceConfirm);
-            assert_eq!(app.st.view.quantum_keys.pq_import_error, copy::QUANTUM_KEY_NOT_SAVED, "{what}");
+            assert_eq!(app.st.view.quantum_keys.pq_import_error, says, "{what}");
+            assert_eq!(wallet(&app), before, "{what}");
             assert!(app.st.keys.pq_imported.is_none() && app.st.view.ui.pq_import_fp.is_empty(), "{what}");
             // A second try may replace a key: asked again.
             make(&mut app);

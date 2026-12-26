@@ -135,6 +135,10 @@ pub const QUANTUM_KEY_FILE_UNREADABLE: &str = "That file could not be read.";
 /// Quantum keys, when a new key could not be written to the key store.
 pub const QUANTUM_KEY_NOT_SAVED: &str = "Your quantum key could not be saved. Try again.";
 
+/// [`QUANTUM_KEY_NOT_SAVED`], when the key store refused because the phone is locked.
+pub const QUANTUM_KEY_NOT_SAVED_LOCKED: &str =
+    "Your quantum key could not be saved because the phone is locked. Unlock it, then try again.";
+
 /// `ui.status` while a tap on Sign waits for the imported quantum key.
 pub const QUANTUM_KEY_READING: &str = "Reading your quantum key…";
 

@@ -239,7 +239,11 @@ fn save_quantum_key(&mut self, from: &str, armor: &str) -> bool {
     if let Err(e) = boot_keys::store_quantum_key(armor) {
         println!("cb: pq-key-{from} err={e}");
         self.quantum_key_not_saved();
-        self.view.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_NOT_SAVED.into();
+        self.view.quantum_keys.pq_import_error = match e == keychain::KEY_LOCKED {
+            true => crate::copy::QUANTUM_KEY_NOT_SAVED_LOCKED,
+            false => crate::copy::QUANTUM_KEY_NOT_SAVED,
+        }
+        .into();
         return false;
     }
     true
