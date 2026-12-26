@@ -43,7 +43,6 @@ import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.ScreenScaffold
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ComposeAction
-import uniffi.graffito_shell.ComposeView
 import uniffi.graffito_shell.PayFromAction
 import uniffi.graffito_shell.PayFromView
 import uniffi.graffito_shell.Route
@@ -63,10 +62,12 @@ private fun groupedSats(value: String): String =
  * Choose the coins a note spends: a summary of what is required against what is selected, then each source
  * (notebook, spending wallet, external wallets) as a section that opens on its own. A coin tap includes or
  * excludes it; a header tap only shows or hides the section. The one insufficiency message sits under the summary.
+ * [reason] is the shell's sentence for why these coins cannot pay ([whyCoinsCannotPay]), or null. This route is not a
+ * secure one, so it gets that line only, never the whole Compose view.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
+fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
     ScreenScaffold(
         Route.PAY_FROM, "Pay from", onBack, compact = true,
         actions = {
@@ -84,10 +85,10 @@ fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch:
                         if (view.payfromRequiredLine.isNotEmpty()) SummaryLine("Needed", view.payfromRequiredLine)
                         if (ui.payfromSelectedLine.isNotEmpty()) SummaryLine("Selected", ui.payfromSelectedLine)
                         // The shell's own reason, as in Compose; with no coin chosen, what to do.
-                        val reason = whyCoinsCannotPay(ui, compose).takeUnless { it == NO_COINS_SELECTED }
+                        val shown = reason.takeUnless { it == NO_COINS_SELECTED }
                         if (!ui.spendEnough) {
                             Text(
-                                reason ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
+                                shown ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             TextButton(
@@ -120,7 +121,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch:
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
-            if (ui.mixedLinkageHint && whyCoinsCannotPay(ui, compose) == null) {
+            if (ui.mixedLinkageHint && reason == null) {
                 Text(
                     "This note spends coins from more than one wallet: their addresses become publicly linked on-chain.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,

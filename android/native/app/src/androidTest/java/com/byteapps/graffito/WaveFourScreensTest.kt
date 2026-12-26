@@ -434,6 +434,22 @@ class WaveFourScreensTest {
         rule.onNodeWithText(gone).assertIsDisplayed()
     }
 
+    @Test fun aMixThatCanPayWarnsOfTheLinkOnComposeAndReviewIsOn() {
+        val n = notebookCompose()
+        show(n.copy(ui = n.ui.copy(mixedLinkageHint = true, spendEnough = true), compose = n.compose.copy(composeText = "Hello", costLine = "")))
+        rule.onNodeWithText("This note spends coins from more than one wallet").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag(Ids.COMPOSE_SEND_MIXED).assertIsDisplayed().assertIsEnabled()
+        tap(Ids.COMPOSE_SEND_MIXED)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.ComposeSendMixed)), sent)
+    }
+
+    @Test fun aMixThatCanPayWarnsOfTheLinkOnPayFrom() {
+        val p = fixture("pay-from")
+        show(p.copy(ui = p.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = true), compose = p.compose.copy(costLine = "")))
+        rule.onNodeWithText("This note spends coins from more than one wallet", substring = true).performScrollTo().assertIsDisplayed()
+        assertEquals("nothing falls short", 0, containing("do not cover"))
+    }
+
     @Test fun aWatchOnlyNotebookWarnsThatItsNotesArePublic() {
         val v = notebookCompose()
         show(v.copy(ui = v.ui.copy(watchOnly = true, directed = false), compose = v.compose.copy(composePrivate = true)))

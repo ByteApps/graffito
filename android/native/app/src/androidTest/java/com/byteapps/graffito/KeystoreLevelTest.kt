@@ -380,7 +380,11 @@ class KeystoreLevelTest {
                     assertArrayEquals("the blob is as it was", lostBlob, file(lost).readBytes())
                     assertEquals("and still says why it does not open", "key-lost", nativeLoad(lost))
                     assertTrue("the key is there", Ks.store().containsAlias(alias))
-                    val lines = RealEnv.cbLines().drop(from).filter { it.startsWith("keystore ") }
+                    // The lines come through logcat, a little late: the last one says key-lost.
+                    fun mine() = RealEnv.cbLines().drop(from).filter { it.startsWith("keystore ") }
+                    val end = System.nanoTime() + 10_000_000_000L
+                    while (mine().none { it.contains("key-lost") } && System.nanoTime() < end) Thread.sleep(20)
+                    val lines = mine()
                     assertTrue("no key was kept, and only the lost one is called lost: $lines", lines.none { it.startsWith("keystore create ") } && lines.count { it.contains("key-lost") } == 1)
                 }
                 PhoneLock.unlock()
@@ -409,6 +413,18 @@ class KeystoreLevelTest {
             assertEquals("ok:after", nativeLoad(account))
         } finally {
             for (a in listOf(plain, left, fresh, lost)) { Ks.store().deleteEntry("graffito.$a"); file(a).delete() }
+        }
+    }
+
+    /** A test that fails while the phone is locked says why, and leaves an open emulator to the tests after it. */
+    @Test fun aFailureOnALockedPhoneIsReportedAndTheLockIsGone() {
+        PhoneLock.requireNoneToStartWith() // outside assertThrows: on a phone it skips the test
+        val guard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(KeyguardManager::class.java)
+        repeat(3) { round ->
+            val why = assertThrows(IllegalArgumentException::class.java) { PhoneLock.withPin { PhoneLock.lock(); throw IllegalArgumentException("round $round") } }
+            assertEquals("round $round", why.message)
+            assertTrue("${why.suppressed.toList()}", why.suppressed.isEmpty())
+            assertFalse("round $round", guard.isDeviceSecure || guard.isDeviceLocked || guard.isKeyguardLocked)
         }
     }
 
