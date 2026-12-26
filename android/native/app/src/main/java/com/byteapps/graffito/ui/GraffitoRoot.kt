@@ -103,6 +103,7 @@ import com.byteapps.graffito.ui.screens.FundRenameDialog
 import com.byteapps.graffito.ui.screens.QuizScreen
 import com.byteapps.graffito.ui.screens.TermsScreen
 import com.byteapps.graffito.ui.screens.WelcomeCallbacks
+import com.byteapps.graffito.ui.screens.whyCoinsCannotPay
 import uniffi.graffito_ffi.ViewSection
 import kotlinx.coroutines.delay
 import uniffi.graffito_ffi.GraffitoApp
@@ -636,7 +637,7 @@ fun GraffitoContent(
                 Route.COMPOSE -> ComposeScreen(ui, views.compose, views.change, dispatch, input, onBack = back)
                 Route.CONFIRM -> ConfirmScreen(ui, views.confirm, onBroadcast = { dispatch(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)) }, onBack = back,
                     onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
-                Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, views.compose, dispatch, input, onBack = back)
+                Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, whyCoinsCannotPay(ui, views.compose), dispatch, input, onBack = back)
                 Route.CHANGE -> ChangeScreen(ui, views.change, dispatch, input, onBack = back)
                 Route.COINS -> CoinsScreen(
                     ui, views.coins,
