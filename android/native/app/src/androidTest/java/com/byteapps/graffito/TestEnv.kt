@@ -141,6 +141,12 @@ object TestEnv {
         override fun after() { restoreSetting("global", "hide_error_dialogs", previous) }
     }
 
+    /**
+     * Back to touch mode, as with a finger on the screen. A real key press (a typed PIN, `input keyevent`) takes the
+     * whole device out of it, for the tests that follow too: a cleared focus then goes to the first field again.
+     */
+    fun touchMode() = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+
     /** A line in pre-settings.txt of the test output (and the log): the device state before a test changed it. */
     fun record(line: String) {
         android.util.Log.i("GraffitoTest", line)

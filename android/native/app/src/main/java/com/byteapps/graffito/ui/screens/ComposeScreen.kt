@@ -187,6 +187,8 @@ fun ComposeScreen(
     change: ChangeView,
     dispatch: (Action) -> Unit,
     input: (ViewInput) -> Long,
+    /** Opens Pay from with its last section, Change, in view. */
+    onOpenChange: () -> Unit,
     onBack: () -> Unit,
 ) {
     val text = rememberShellField(view.composeText, ViewSection.COMPOSE) { t ->
@@ -232,7 +234,7 @@ fun ComposeScreen(
     }
 
     if (view.cardOpen && view.sheetKind.isEmpty()) OptionsSheet(ui, view, change, dispatch, input)
-    if (view.sheetKind.isNotEmpty()) OverrideSheet(ui, view, change, dispatch, input)
+    if (view.sheetKind.isNotEmpty()) OverrideSheet(ui, view, change, dispatch, input, onOpenChange)
     if (askDiscard) {
         AlertDialog(
             onDismissRequest = { askDiscard = false },
@@ -310,10 +312,11 @@ private fun cap(s: String): String = s.replaceFirstChar { it.uppercase() }
 /** The fee row's value without the rate ("normal · 2 sat/vB · ~360 sats" reads "Normal · ~360 sats"); the rate lives in the Fee sheet. */
 private fun feeValue(s: String): String = cap(s.split(" · ").filterNot { it.contains("sat/vB") }.joinToString(" · "))
 
-/** Where the leftover goes, in the Change screen's own words. */
-private fun changeValue(ui: UiView, change: ChangeView): String = when (effectiveChangeChoice(ui, change)) {
-    "notebook" -> "Back to your notebook"
-    else -> cap(ui.changeDestLabel)
+/** Where the leftover goes, after "Leftover: ". */
+private fun leftoverPlace(ui: UiView, change: ChangeView): String {
+    val choice = effectiveChangeChoice(ui, change)
+    if (choice == "notebook") return "back to your notebook"
+    return ui.fundingWallets.firstOrNull { choice == "wallet:${it.id}" }?.let { "back to ${it.label}" } ?: ui.changeDestLabel
 }
 
 // Whoever pays: the shell refuses a layer the payer cannot carry, so its row must be there to turn it off.
@@ -381,6 +384,8 @@ private fun OptionsRow(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit
     }
 }
 
+private fun changedNote(overridden: Boolean) = if (overridden) " · changed for this note" else ""
+
 /** The options sheet: one row per setting with its current value (each opens that setting's sheet), then Reset and Edit defaults. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -396,12 +401,12 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             Text("Options for this note", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-            @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false, error: Boolean = false) {
+            @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false, error: Boolean = false, open: (() -> Unit)? = null) {
                 ListItem(
                     headlineContent = { Text(title) },
                     supportingContent = {
                         Text(
-                            value + if (overridden) " · changed for this note" else "",
+                            value + changedNote(overridden),
                             color = when {
                                 error -> MaterialTheme.colorScheme.error
                                 muted -> MaterialTheme.colorScheme.outline
@@ -410,24 +415,21 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
                         )
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { dispatch(Action.Compose(ComposeAction.CardRow(key))) }.testTag(Ids.CARD_ROW),
+                    modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { if (open != null) open() else dispatch(Action.Compose(ComposeAction.CardRow(key))) }.testTag(Ids.CARD_ROW),
                 )
             }
             if (!ui.watchOnly) row("Visibility", view.cardVisibilityValue, view.ovVisibility, "visibility")
             row("Fee", feeValue(view.cardFeeValue), view.ovFee, "fee")
             if (ui.directed) row("Gift", view.pillGift.removePrefix("Gift ").let { if (it.isNotEmpty() && it.all(Char::isDigit)) "$it sats" else it }, view.ovGift, "gift")
-            if (!ui.fundExternal) {
-                row("Pay from", view.pillPayfrom, view.ovPayfrom, "payfrom")
-            } else {
-                // Funded by an external wallet: nothing to choose here, so a row that only says which.
-                ListItem(
-                    headlineContent = { Text("Pay from") },
-                    supportingContent = { Text(view.payfromSourceLabel.ifEmpty { view.payFromLabel }) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.heightIn(min = 56.dp),
-                )
-            }
-            row("Change", changeValue(ui, change), view.ovChange, "change")
+            // One row for who pays and where the leftover goes. An external wallet has no choice of payer in the sheet,
+            // so its row opens the coins themselves.
+            // Each line says for itself whether it was changed for this note.
+            val payer = if (ui.fundExternal) view.payfromSourceLabel.ifEmpty { view.payFromLabel } else view.pillPayfrom
+            row(
+                "Pay from", payer + changedNote(view.ovPayfrom) + "\nLeftover: " + leftoverPlace(ui, change) + changedNote(view.ovChange),
+                false, "payfrom",
+                open = if (ui.fundExternal) ({ input(ViewInput.CardOpen(false)); dispatch(Action.Compose(ComposeAction.OpenFundingScreen)) }) else null,
+            )
             if (passphraseOffered(ui, view)) row("Passphrase", view.cardPassphraseValue, view.ovPassphrase, "passphrase")
             if (quantumOffered(ui, view)) {
                 row(
@@ -623,7 +625,7 @@ private fun hasDefault(kind: String, view: ComposeView): Boolean = when (kind) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onOpenChange: () -> Unit) {
     val kind = view.sheetKind
     val overlay = LocalOverlaySecurity.current
     // The passphrase sheet holds a secret; every other sheet sits over the compose screen, which is capture-proof for a private note.
@@ -642,27 +644,30 @@ private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dis
                 "visibility" -> VisibilitySheet(ui, view, dispatch)
                 "fee" -> FeeSheet(view, dispatch, input)
                 "gift" -> GiftSheet(view, dispatch, input)
-                "payfrom" -> PayFromSheet(ui, dispatch, input)
-                "change" -> ChangeSheet(ui, change, dispatch, input)
+                "payfrom" -> PayFromSheet(ui, view, dispatch, input, onOpenChange)
+                "change" -> ChangeSheet(ui, change, dispatch, input, onOpenChange)
                 "passphrase" -> PassphraseSheet(view, ui.directed, dispatch, input)
                 "quantum" -> QuantumSheet(view, ui.directed, dispatch)
             }
-            if (hasDefault(kind, view)) {
-                val label = if (kind == "passphrase") "Make this cost my default" else "Make this my default"
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .selectable(selected = view.promoteDefault, role = Role.Checkbox, onClick = { input(ViewInput.PromoteDefault(!view.promoteDefault)) }),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = view.promoteDefault, onCheckedChange = null)
-                    Text(label, Modifier.padding(start = 12.dp))
-                }
-            }
+            // Pay from has it right under the payers, the only thing it saves.
+            if (kind != "payfrom" && hasDefault(kind, view)) PromoteDefault(if (kind == "passphrase") "Make this cost my default" else "Make this my default", view, input)
             FilledTonalButton(
                 onClick = { dispatch(Action.Compose(ComposeAction.SheetDone)) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.SHEET_DONE),
             ) { Text("Done") }
         }
+    }
+}
+
+@Composable
+private fun PromoteDefault(label: String, view: ComposeView, input: (ViewInput) -> Long) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(selected = view.promoteDefault, role = Role.Checkbox, onClick = { input(ViewInput.PromoteDefault(!view.promoteDefault)) }),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = view.promoteDefault, onCheckedChange = null)
+        Text(label, Modifier.padding(start = 12.dp))
     }
 }
 
@@ -753,7 +758,7 @@ private fun GiftSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (Vie
 }
 
 @Composable
-private fun PayFromSheet(ui: UiView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+private fun PayFromSheet(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onOpenChange: () -> Unit) {
     Column(Modifier.selectableGroup()) {
         ChoiceRowItem("Notebook", ui.payFromBalance.takeIf { ui.payFrom == "notebook" }, ui.payFrom == "notebook", Ids.SET_PAY_FROM) {
             dispatch(Action.Ui(UiAction.SetPayFrom("notebook")))
@@ -764,14 +769,19 @@ private fun PayFromSheet(ui: UiView, dispatch: (Action) -> Unit, input: (ViewInp
             }
         }
     }
+    PromoteDefault("Make this my default", view, input)
     TextButton(
         onClick = { input(ViewInput.SheetKind("")); dispatch(Action.Compose(ComposeAction.OpenFundingScreen)) },
         modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_FUNDING_SCREEN),
     ) { Text("Manage coins and sources…") }
+    TextButton(
+        onClick = { input(ViewInput.SheetKind("")); onOpenChange() },
+        modifier = Modifier.heightIn(min = 48.dp),
+    ) { Text("Change where the leftover goes…") }
 }
 
 @Composable
-private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onOpenChange: () -> Unit) {
     Column(Modifier.selectableGroup()) {
         if (ui.spendingCapable && ui.spendingEnabled) {
             ChoiceRowItem("Spending wallet (a new address)", null, effectiveChangeChoice(ui, change) == "spending", Ids.CHANGE_PICK) {
@@ -784,7 +794,7 @@ private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Un
     if (effectiveChangeChoice(ui, change) == "custom") ChangeAddressField(ui, change, dispatch, input)
     if (ui.fundingWallets.isNotEmpty()) {
         TextButton(
-            onClick = { input(ViewInput.SheetKind("")); dispatch(Action.Compose(ComposeAction.ChangeOpen)) },
+            onClick = { input(ViewInput.SheetKind("")); onOpenChange() },
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text("More options…") }
     }

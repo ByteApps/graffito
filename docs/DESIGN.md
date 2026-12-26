@@ -73,7 +73,8 @@ Use the left column on every platform.
 | Send all funds out | Sweep (alone) | "Sweep" may be the caption, in Wallet only. |
 | Quantum key (the object), Quantum protection (the setting) | Post-quantum | |
 | Writing defaults, Transaction details | Compose defaults | |
-| Pay from | Pay with | |
+| Pay from | Pay with | The place for who pays, which coins, and where the leftover goes. |
+| leftover (what remains after the note and its fee); Change (the title of its section and sheet) | leftover funds, left over, remainder | "Leftover" in every sentence and row. "Change" is the name wallets use, so it stays as the title, and in "Fix the change" and "Change address". The section is the last one of Pay from, not a place of its own. |
 | My notebook | Self, an empty To field | The To field's first token and the sender label for the user's own notes. |
 | Contacts (the row in Settings and its screen); Add a contact, Add contact, New contact, Edit contact, Your contacts | Send to, Recent, recipient (on that screen) | From Settings the list is edited and nothing is sent. "Send to" and "Recent" stay on the screens that pick a recipient. |
 | Use a different key… | Switch identity, Reset | Last in Settings, destructive, confirmed. |
@@ -102,6 +103,8 @@ Android cells describe code. Apple cells end with **built**, **plan** (decided i
 | Create action | Main button in the bottom toolbar: plan | Toolbar button: plan | Toolbar button: plan | FAB on a notebook, tonal while it is empty and nothing can pay for a note (Receive is the main button then); extended FAB on Notebooks |
 | Terms | Full-screen cover on first run: built | Same: built | Sheet: built | Full screen |
 | First run | Full-screen pages: built | Centred readable column: built | Whole window, centred column: built. Return advances: plan | Full-screen pages |
+
+**Pay from is one place** (Android; not built on Apple): the summary, the sources with their coins, then Change as the last section. The options of a note have one row for it, with a line for who pays and a line for the leftover ("Leftover: back to your notebook"); each line says for itself when it was changed for this note. The row opens a short Pay from sheet: the payers, "Make this my default" right under them because it saves the payer only, then "Manage coins and sources…" and "Change where the leftover goes…". When an external wallet pays there is no payer to choose, so the row opens Pay from itself. "Change where the leftover goes…" opens Pay from with Change in view. Each place for the leftover has one short line. One short sheet is left beside this: "Fix the change", offered next to Review when an external wallet pays and the typed address is refused, opens the Change sheet over the note, with the places and the address field; its "More options…" opens Pay from at Change. Change is always there, as every note may have a leftover. Picking a place for the leftover stays on Pay from, as picking a coin does; Back ends in the note being written.
 
 **Decided 2026-12-19: iPad.** No iPad-specific layout is in code. The root switches on `horizontalSizeClass`: regular width shows the Mac's `NavigationSplitView`, compact width (Slide Over, narrow Split View) shows the iPhone `TabView`. A split view left alone would collapse to a single stack, not tabs, which is why the root switches. Both roots are derived from the shell's route, so resizing loses nothing. Sheets are form sheets. One departure from the approved mockup: the mockup gives iPad a tabbed settings window like the Mac's, but iPadOS has no Settings scene, so Settings is the last sidebar item and opens a grouped list.
 
