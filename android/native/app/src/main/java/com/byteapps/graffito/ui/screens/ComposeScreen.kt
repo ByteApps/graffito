@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -60,11 +61,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.AnnotatedString
@@ -73,8 +76,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -562,10 +567,9 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
         ui.directed && !view.giftValid -> "The gift is too small." to listOf(fixGift)
         // The shell's own sentence says what is wrong with the chosen coins; it has none when no coin is chosen.
         externalStopsReview(ui) && view.costLine.isNotEmpty() -> view.costLine to listOf(chooseWalletCoins)
-        // The shell also puts other build errors in changeError (coins of two external wallets with a notebook coin):
-        // without a typed change address there is no address to fix.
+        // Without a typed change address, an address that is not valid is not the user's to fix. A refused place is.
         externalStopsReview(ui) && change.changeError.isNotEmpty() ->
-            if (ui.changeAddress.isNotBlank()) changeErrorWithHint(change.changeError) to listOf(fixChange)
+            if (ui.changeAddress.isNotBlank() || !isChangeAddressInvalid(change.changeError)) changeErrorWithHint(change.changeError) to listOf(fixChange)
             else "These coins can't pay together. Choose coins from one external wallet." to listOf(chooseWalletCoins)
         // Coins are chosen, but too few.
         externalStopsReview(ui) && needs.isNotEmpty() -> "Not enough funds for this note.$needs" to listOf(chooseWalletCoins)
@@ -780,18 +784,20 @@ private fun PayFromSheet(ui: UiView, view: ComposeView, dispatch: (Action) -> Un
     ) { Text("Change where the leftover goes…") }
 }
 
+/** The short Change sheet, opened by "Fix the change": the places and the field of [ChangeSection], over the note. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onOpenChange: () -> Unit) {
-    Column(Modifier.selectableGroup()) {
-        if (ui.spendingCapable && ui.spendingEnabled) {
-            ChoiceRowItem("Spending wallet (a new address)", null, effectiveChangeChoice(ui, change) == "spending", Ids.CHANGE_PICK) {
-                dispatch(Action.Change(ChangeAction.ChangePick("spending")))
-            }
+    val picked = effectiveChangeChoice(ui, change)
+    val detail = remember { BringIntoViewRequester() }
+    // In a large font the refusal of a pick is below the end of the sheet. A frame first: it is placed by then.
+    LaunchedEffect(picked, change.changeError) {
+        if (picked != "custom" && change.changeError.isNotEmpty()) {
+            withFrameNanos { }
+            detail.bringIntoView()
         }
-        ChoiceRowItem("Back to your notebook", null, effectiveChangeChoice(ui, change) == "notebook", Ids.CHANGE_PICK) { dispatch(Action.Change(ChangeAction.ChangePick("notebook"))) }
-        ChoiceRowItem("Custom address…", null, effectiveChangeChoice(ui, change) == "custom", Ids.CHANGE_PICK) { dispatch(Action.Change(ChangeAction.ChangePick("custom"))) }
     }
-    if (effectiveChangeChoice(ui, change) == "custom") ChangeAddressField(ui, change, dispatch, input)
+    ChangeCard(ui, change, detail, dispatch, input)
     if (ui.fundingWallets.isNotEmpty()) {
         TextButton(
             onClick = { input(ViewInput.SheetKind("")); onOpenChange() },
@@ -800,11 +806,11 @@ private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Un
     }
 }
 
-/** The shell's refusal of a custom change address, as a sentence, with what to do next. */
-fun changeErrorWithHint(error: String): String =
-    error.trimEnd().let { if (it.endsWith(".") || it.endsWith("!") || it.endsWith("?")) it else "$it." } + " Check the address and paste it again."
-
-/** The custom change address: edits go to the shell, which validates and says why in [ChangeView.changeError]. */
+/**
+ * The custom change address: edits go to the shell, which validates and says why in [ChangeView.changeError]. The field
+ * is red, which TalkBack reads out, only when the address itself is wrong. A refusal of a good address (a watch-only
+ * notebook) has the error colour in its line alone, and is announced by it.
+ */
 @Composable
 fun ChangeAddressField(ui: UiView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     val address = rememberShellField(ui.changeAddress, ViewSection.UI) { t ->
@@ -812,12 +818,18 @@ fun ChangeAddressField(ui: UiView, change: ChangeView, dispatch: (Action) -> Uni
         dispatch(Action.Ui(UiAction.ComposeChanged))
         n
     }
+    val error = change.changeError
+    val invalid = isChangeAddressInvalid(error)
     ShellTextField(
         address, Modifier.testTag(Ids.CHANGE_ADDRESS_FIELD), label = "Change address", singleLine = true,
-        isError = change.changeError.isNotEmpty(),
+        isError = invalid,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
         supportingText = {
-            Text(if (change.changeError.isEmpty()) "Leaves this wallet: the coin will not be tracked here." else changeErrorWithHint(change.changeError))
+            if (error.isEmpty()) Text("Leaves this wallet: the coin will not be tracked here.")
+            else Text(
+                changeErrorWithHint(error), if (invalid) Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error,
+            )
         },
     )
     OutlinedButton(

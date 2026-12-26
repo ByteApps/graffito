@@ -11,7 +11,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -35,6 +38,7 @@ import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.ScreenViews
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -239,6 +243,18 @@ class WaveFourScreensTest {
             compose = v.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = "", shortfallSats = ""),
             change = v.change.copy(changeError = ""),
         )
+    }
+
+    @Test fun aRefusedPlaceForTheChangeIsNotAProblemOfTheCoins() {
+        val v = externalStopped()
+        // No coin is chosen, and the place picked for the change is refused too. No address was typed.
+        show(v.copy(change = v.change.copy(changeError = EXTERNAL_CHANGE)))
+        rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
+        rule.onNodeWithText(EXTERNAL_CHANGE).assertIsDisplayed()
+        assertEquals(0, containing("can't pay together"))
+        assertEquals(0, containing(PASTE_AGAIN))
+        rule.onNodeWithText("Fix the change").settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("change"))), sent)
     }
 
     @Test fun coinsThatCannotPayTogetherAreNotAChangeAddressProblem() {
@@ -1187,6 +1203,96 @@ class WaveFourScreensTest {
     private fun payFromCustom(error: String = "Not a valid regtest address."): ScreenViews {
         val v = fixture("pay-from")
         return v.copy(ui = v.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress"), change = v.change.copy(changeError = error))
+    }
+
+    /** Pay from, or the short Change sheet over a note, with [pick] in Change and what the shell says of it. */
+    private fun changeIn(sheet: Boolean, pick: String, error: String, address: String = ""): ScreenViews {
+        val v = if (sheet) withSheet("change") else fixture("pay-from")
+        return v.copy(ui = v.ui.copy(changeChoice = pick, changeAddress = address, spendEnough = true, watchOnly = error == WATCH_CHANGE), change = v.change.copy(changeError = error))
+    }
+
+    private fun sayError(text: String) = rule.onNodeWithText(text, useUnmergedTree = true)
+
+    private fun colourOf(text: String): Color {
+        val out = mutableListOf<TextLayoutResult>()
+        sayError(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(out) }
+        return out.single().layoutInput.style.color
+    }
+
+    /** Shown for a pick or a field of [changeIn] in both places: once, in the error colour, and in view. */
+    private fun changeSays(sheet: Boolean, shown: String, error: Color) {
+        val where = "\"$shown\" ${if (sheet) "in the sheet" else "on Pay from"}"
+        rule.waitUntil(WAIT_MS) { onText(shown) >= 1 }
+        assertEquals("$where, once", 1, rule.onAllNodesWithText(shown, substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(where, error, colourOf(shown))
+    }
+
+    private fun isAnnounced(text: String) = sayError(text).fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite
+    private fun fieldIsRed() = SemanticsProperties.Error in rule.onNodeWithTag(Ids.CHANGE_ADDRESS_FIELD).fetchSemanticsNode().config
+
+    @Test fun aRefusedPlaceForTheChangeSaysWhyUnderTheList() {
+        var error = Color.Unspecified
+        rule.setContent { GraffitoTheme { error = MaterialTheme.colorScheme.error; views?.let { GraffitoContent(it, sent::add, { i -> inputs.add(i); 0L }) } } }
+        for (sheet in listOf(false, true)) for ((pick, words) in listOf("notebook" to EXTERNAL_CHANGE, "wallet:aa" to OWN_CHANGE)) {
+            views = changeIn(sheet, pick, "")
+            rule.waitUntil(WAIT_MS) { count(Ids.CHANGE_PICK) > 0 && onText(EXTERNAL_CHANGE) + onText(OWN_CHANGE) == 0 }
+            // The tap on the refused place, then what the shell answers: the reason comes into view by itself.
+            rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].performScrollTo().settledClick(rule)
+            views = changeIn(sheet, pick, words)
+            changeSays(sheet, words, error)
+            rule.waitForIdle()
+            sayError(words).assertIsDisplayed()
+            assertTrue("announced", isAnnounced(words))
+            assertEquals("no address to paste", 0, containing(PASTE_AGAIN))
+            assertEquals(0, count(Ids.CHANGE_ADDRESS_FIELD))
+        }
+    }
+
+    @Test fun onlyAnAddressThatIsNotOneTurnsTheFieldRed() {
+        var error = Color.Unspecified
+        rule.setContent { GraffitoTheme { error = MaterialTheme.colorScheme.error; views?.let { GraffitoContent(it, sent::add, { i -> inputs.add(i); 0L }) } } }
+        for (sheet in listOf(false, true)) {
+            views = changeIn(sheet, "custom", "")
+            rule.waitUntil(WAIT_MS) { count(Ids.CHANGE_ADDRESS_FIELD) == 1 }
+            assertFalse(fieldIsRed())
+            for (invalid in listOf("Not a valid regtest address.", "not a valid regtest address")) {
+                views = changeIn(sheet, "custom", invalid, "bcrt1pnotanaddress")
+                val shown = invalid.removeSuffix(".") + ". " + PASTE_AGAIN
+                changeSays(sheet, shown, error)
+                assertTrue("red for \"$invalid\"", fieldIsRed())
+                assertFalse("the red field is what is read out, not the line as well", isAnnounced(shown))
+            }
+            // A good address, which a watch-only notebook cannot use.
+            views = changeIn(sheet, "custom", WATCH_CHANGE, "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe")
+            changeSays(sheet, WATCH_CHANGE, error)
+            assertFalse("nothing is wrong with the address", fieldIsRed())
+            assertTrue("announced", isAnnounced(WATCH_CHANGE))
+            assertEquals(0, containing(PASTE_AGAIN))
+        }
+    }
+
+    @Test fun theChangeSheetHasThePlacesOfPayFrom() {
+        fun rows() = rule.onAllNodesWithTag(Ids.CHANGE_PICK).fetchSemanticsNodes().map { n -> n.config[SemanticsProperties.Text].map { it.text } }
+        val payFrom = fixture("pay-from")
+        val wallets = payFrom.ui.fundingWallets
+        assertTrue("an external wallet to offer", wallets.isNotEmpty())
+        for (spending in listOf(false, true)) {
+            fun same(v: ScreenViews) = v.copy(ui = v.ui.copy(spendingCapable = spending, spendingEnabled = spending, fundingWallets = wallets,
+                payFrom = "wallet:${wallets[0].id}", fundExternal = true, fundingReady = true, changeChoice = "notebook"), change = payFrom.change)
+            val here = same(payFrom)
+            if (views == null) show(here) else views = here
+            rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.PAY_FROM)) == 1 && count(Ids.screen(Route.COMPOSE)) == 0 }
+            val listed = rows()
+            views = same(withSheet("change"))
+            rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.PAY_FROM)) == 0 && count(Ids.CHANGE_PICK) > 0 }
+            assertEquals(listed, rows())
+            val names = (if (spending) listOf("Spending wallet") else emptyList()) + "Back to your notebook (default)" + wallets.map { "Back to ${it.label}" } + "Custom address…"
+            assertEquals(names, listed.map { row -> row.firstOrNull { it in names } })
+            // The wallet that pays can be picked right there.
+            sent.clear()
+            rule.onNode(hasTestTag(Ids.CHANGE_PICK) and hasText("Back to ${wallets[0].label}")).performScrollTo().settledClick(rule)
+            assertEquals(listOf<Action>(Action.Change(ChangeAction.ChangePick("wallet:${wallets[0].id}"))), sent)
+        }
     }
 
     @Test fun theOptionsHaveOneRowForPayFromAndChange() {

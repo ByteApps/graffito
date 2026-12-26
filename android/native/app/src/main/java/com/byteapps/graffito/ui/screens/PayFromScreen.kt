@@ -96,7 +96,7 @@ fun PayFromScreen(
 ) {
     val scroll = rememberScrollState()
     val changeSection = remember { BringIntoViewRequester() }
-    val customField = remember { BringIntoViewRequester() }
+    val changeDetail = remember { BringIntoViewRequester() }
     LaunchedEffect(Unit) {
         if (!atChange) return@LaunchedEffect
         onChangeShown()
@@ -110,10 +110,10 @@ fun PayFromScreen(
             if (scroll.maxValue == length) return@repeat
             length = scroll.maxValue
             changeSection.bringIntoView()
-            if (effectiveChangeChoice(ui, change) == "custom") customField.bringIntoView()
+            if (effectiveChangeChoice(ui, change) == "custom" || change.changeError.isNotEmpty()) changeDetail.bringIntoView()
         }
     }
-    // Whatever is used outside the Change section ends the use of that section (it scrolls to its field only while in use).
+    // Whatever is used outside the Change section ends the use of that section (it scrolls to its field or its refusal only while in use).
     val changeInUse = remember { mutableStateOf(false) }
     val act = { a: Action -> changeInUse.value = false; dispatch(a) }
     ScreenScaffold(
@@ -178,7 +178,7 @@ fun PayFromScreen(
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
             StatusLine(ui.status)
-            ChangeSection(ui, change, customField, changeInUse, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
+            ChangeSection(ui, change, changeDetail, changeInUse, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
         }
     }
 }

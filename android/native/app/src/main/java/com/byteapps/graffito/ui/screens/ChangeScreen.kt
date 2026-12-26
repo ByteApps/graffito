@@ -21,8 +21,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
@@ -37,22 +39,23 @@ fun effectiveChangeChoice(ui: UiView, view: ChangeView): String = ui.changeChoic
 
 /**
  * Where the leftover coins of this note go: the last section of Pay from. One choice, a row per place, each saying what
- * that means; the default is marked. A custom address is checked by the shell and the reason is shown under the field.
- * [customField] is around that field, for whoever scrolls to it. [inUse]: the last thing the user did was in this section;
+ * that means; the default is marked. A place that cannot be used has the shell's reason under the list or the field.
+ * [detail] is around that part ([ChangeCard]), for whoever scrolls to it. [inUse]: the last thing the user did was in this section;
  * the screen around it clears that when anything else on it is used.
  */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-internal fun ChangeSection(ui: UiView, view: ChangeView, customField: BringIntoViewRequester, inUse: MutableState<Boolean>, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, modifier: Modifier = Modifier) {
-    val custom = effectiveChangeChoice(ui, view) == "custom"
+internal fun ChangeSection(ui: UiView, view: ChangeView, detail: BringIntoViewRequester, inUse: MutableState<Boolean>, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, modifier: Modifier = Modifier) {
+    val picked = effectiveChangeChoice(ui, view)
+    val custom = picked == "custom"
     val act = { a: Action -> inUse.value = true; dispatch(a) }
-    // The field opens below the list, and its error below the field: both are brought into view when they appear, but
+    // The field and a refusal open below the list: they are brought into view when they appear or the pick changes, but
     // only while the user is here. A coin tapped above can change the error too, and must not move the page.
     val wasCustom = remember { booleanArrayOf(custom) }
-    LaunchedEffect(custom, view.changeError) {
+    LaunchedEffect(picked, view.changeError) {
         val opened = custom && !wasCustom[0]
         wasCustom[0] = custom
-        if (inUse.value && (opened || (custom && view.changeError.isNotEmpty()))) customField.bringIntoView()
+        if (inUse.value && (opened || view.changeError.isNotEmpty())) detail.bringIntoView()
     }
     Column(modifier.fillMaxWidth()) {
         Text("Change", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
@@ -60,44 +63,72 @@ internal fun ChangeSection(ui: UiView, view: ChangeView, customField: BringIntoV
             "The leftover after the note and its fee. Choose where it goes.",
             Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.selectableGroup()) {
-                if (ui.spendingCapable && ui.spendingEnabled) {
-                    Choice(
-                        // The shell's line is "<address> · change #<n>".
-                        "Spending wallet", view.changeSpendingLine.substringBefore(" · ").let { if (it.isEmpty()) "A new address keeps your funds unlinked." else "New address $it, keeps your funds unlinked." },
-                        "spending", ui, view, act,
-                    )
-                }
-                Choice("Back to your notebook", "The leftover returns to this notebook.", "notebook", ui, view, act)
-                for (fw in ui.fundingWallets) {
-                    Choice("Back to ${fw.label}", if (fw.changeAddr.isEmpty()) "The leftover returns to this wallet." else "New address ${fw.changeAddr}", "wallet:${fw.id}", ui, view, act)
-                }
-                Choice("Custom address…", "Send it to an address you type.", "custom", ui, view, act)
+        ChangeCard(ui, view, detail, act, input, Modifier.onFocusChanged { if (it.hasFocus) inUse.value = true })
+    }
+}
+
+/** A place for the leftover: the shell's [key] for it, its name and one line on what it means. */
+internal data class ChangePlace(val key: String, val title: String, val line: String)
+
+/** Every place Change offers, in order. The one list: Pay from and the short Change sheet both draw it. */
+internal fun changePlaces(ui: UiView, view: ChangeView): List<ChangePlace> = buildList {
+    if (ui.spendingCapable && ui.spendingEnabled) {
+        // The shell's line is "<address> · change #<n>".
+        val address = view.changeSpendingLine.substringBefore(" · ")
+        add(ChangePlace("spending", "Spending wallet", if (address.isEmpty()) "A new address keeps your funds unlinked." else "New address $address, keeps your funds unlinked."))
+    }
+    add(ChangePlace("notebook", "Back to your notebook", "The leftover returns to this notebook."))
+    for (fw in ui.fundingWallets) {
+        add(ChangePlace("wallet:${fw.id}", "Back to ${fw.label}", if (fw.changeAddr.isEmpty()) "The leftover returns to this wallet." else "New address ${fw.changeAddr}"))
+    }
+    add(ChangePlace("custom", "Custom address…", "Send it to an address you type."))
+}
+
+/**
+ * The places, and under them what goes with the pick: the field of a custom address with its error, or why the shell
+ * refuses the place that is picked. So a refusal is shown once. [detail] is around that part, for whoever scrolls to it.
+ */
+@Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+internal fun ChangeCard(ui: UiView, view: ChangeView, detail: BringIntoViewRequester, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, fieldModifier: Modifier = Modifier) {
+    val picked = effectiveChangeChoice(ui, view)
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.selectableGroup()) {
+            for (place in changePlaces(ui, view)) Choice(place, picked == place.key, view.changeDefaultChoice == place.key, dispatch)
+        }
+        if (picked == "custom") {
+            Column(
+                Modifier.bringIntoViewRequester(detail).then(fieldModifier).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChangeAddressField(ui, view, dispatch, input)
             }
-            if (custom) {
-                Column(
-                    Modifier.bringIntoViewRequester(customField).onFocusChanged { if (it.hasFocus) inUse.value = true }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ChangeAddressField(ui, view, act, input)
-                }
-            } else if (view.changeError.isNotEmpty()) {
-                Text(changeErrorWithHint(view.changeError), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            }
+        } else if (view.changeError.isNotEmpty()) {
+            Text(
+                changeErrorWithHint(view.changeError),
+                Modifier.bringIntoViewRequester(detail).padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }
 
 @Composable
-private fun Choice(title: String, meaning: String, key: String, ui: UiView, view: ChangeView, dispatch: (Action) -> Unit) {
-    val selected = effectiveChangeChoice(ui, view) == key
+private fun Choice(place: ChangePlace, selected: Boolean, default: Boolean, dispatch: (Action) -> Unit) {
     ListItem(
-        headlineContent = { Text(title + if (view.changeDefaultChoice == key) " (default)" else "") },
-        supportingContent = { Text(meaning) },
+        headlineContent = { Text(place.title + if (default) " (default)" else "") },
+        supportingContent = { Text(place.line) },
         leadingContent = { RadioButton(selected = selected, onClick = null) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = { dispatch(Action.Change(ChangeAction.ChangePick(key))) })
+            .selectable(selected = selected, role = Role.RadioButton, onClick = { dispatch(Action.Change(ChangeAction.ChangePick(place.key))) })
             .testTag(Ids.CHANGE_PICK),
     )
 }
+
+/** The shell says that the typed change address is not one ("Not a valid regtest address."). Its other refusals are whole sentences about the place. */
+internal fun isChangeAddressInvalid(error: String): Boolean = error.trimStart().startsWith("Not a valid", ignoreCase = true)
+
+/** Why the shell refuses the change: for an address that is not one with what to do next, anything else as the shell says it. */
+internal fun changeErrorWithHint(error: String): String =
+    if (!isChangeAddressInvalid(error)) error
+    else error.trimEnd().let { if (it.endsWith(".") || it.endsWith("!") || it.endsWith("?")) it else "$it." } + " Check the address and paste it again."

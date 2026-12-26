@@ -160,6 +160,10 @@ class WaveFourScreenshotsTest {
             viaOptions("sheet-pay-from", "Pay from", "payfrom"),
             // Not from the options: "Fix the change" in the bar opens it.
             Shot("sheet-change", Route.COMPOSE, sheet("change")),
+            // The external wallet pays, and the leftover was sent to the notebook.
+            Shot("sheet-change-refused", Route.COMPOSE, externalShort.copy(
+                compose = externalShort.compose.copy(sheetKind = "change"), change = externalShort.change.copy(changeError = EXTERNAL_CHANGE),
+            )) { r -> r.onNodeWithText(EXTERNAL_CHANGE).performScrollTo(); Unit },
             viaOptions("sheet-passphrase-off", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = false) }),
             viaOptions("sheet-passphrase", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
             viaOptions("sheet-quantum", "Quantum protection", "quantum"),
@@ -190,6 +194,10 @@ class WaveFourScreenshotsTest {
                 compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
             )),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
+            // The notebook pays, and the leftover was sent to an external wallet.
+            Shot("pay-from-change-refused", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = true, fundExternal = false, payFrom = "notebook", mixedLinkageHint = false, changeChoice = "wallet:${pfCoins.ui.fundingWallets.first().id}"), change = pfCoins.change.copy(changeError = OWN_CHANGE))) { r ->
+                r.onNodeWithText(OWN_CHANGE).performScrollTo(); Unit
+            },
             Shot("change", Route.CHANGE, ch),
             Shot("change-custom-invalid", Route.CHANGE, ch.copy(ui = ch.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress"), change = ch.change.copy(changeError = "not a valid regtest address"))),
         )
@@ -254,5 +262,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 61 }
+    companion object { const val SHOT_COUNT = 63 }
 }
