@@ -3,13 +3,21 @@
 
 use crate::app::*;
 
+/// A place for the change as `change_choice` names it.
+fn place_key(place: &app_core::mixed::ChangeDefault) -> String {
+    match place {
+        app_core::mixed::ChangeDefault::Spending => "spending".to_string(),
+        app_core::mixed::ChangeDefault::Notebook => "notebook".to_string(),
+        app_core::mixed::ChangeDefault::Wallet(id) => format!("wallet:{id}"),
+    }
+}
+
 impl State {
-/// Recompute the Change screen/nav-row's resolved destination — respects an
-/// explicit `change_choice` pick made this session; otherwise applies
+/// Where the change goes while nothing is picked:
 /// `app_core::mixed::resolve_change_default` (Sal's rule: spending wallet
 /// enabled + participating wins, else a single participating external
 /// wallet, else the notebook).
-pub fn update_change_label(&mut self) {
+fn default_change(&self) -> app_core::mixed::ChangeDefault {
     let st = self;
     let sources: std::collections::HashSet<&str> =
         st.mixed_selected.iter().map(|(s, _, _)| s.as_str()).collect();
@@ -32,18 +40,24 @@ pub fn update_change_label(&mut self) {
     } else {
         None
     };
-    let default = app_core::mixed::resolve_change_default(
-        spending_enabled,
-        spending_participates,
-        only_external.as_deref(),
-    );
+    app_core::mixed::resolve_change_default(spending_enabled, spending_participates, only_external.as_deref())
+}
 
-    let default_str = match &default {
-        app_core::mixed::ChangeDefault::Spending => "spending".to_string(),
-        app_core::mixed::ChangeDefault::Notebook => "notebook".to_string(),
-        app_core::mixed::ChangeDefault::Wallet(id) => format!("wallet:{id}"),
-    };
-    st.view.change.change_default_choice = default_str.clone().into();
+/// The place Change names: an explicit pick this session (including "custom")
+/// always wins; the default only applies while `change_choice` is unset.
+pub(in crate::app) fn change_place(&self) -> String {
+    if self.change_choice.is_empty() { place_key(&self.default_change()) } else { self.change_choice.clone() }
+}
+
+/// Recompute the Change screen/nav-row's resolved destination
+/// ([`Self::change_place`]) and its default.
+pub fn update_change_label(&mut self) {
+    let st = self;
+    let spending_enabled =
+        st.spending_capable && st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false);
+    let default = st.default_change();
+    let default_str = place_key(&default);
+    st.view.change.change_default_choice = default_str;
     let default_reason = match &default {
         app_core::mixed::ChangeDefault::Spending => "the spending wallet is paying".to_string(),
         app_core::mixed::ChangeDefault::Notebook => "no spending wallet enabled".to_string(),
@@ -73,9 +87,7 @@ pub fn update_change_label(&mut self) {
         String::new()
     };
     st.view.change.change_spending_line = spending_line.into();
-    // An explicit pick this session (including "custom") always wins; the
-    // default only applies while `change_choice` is unset.
-    let choice = if st.change_choice.is_empty() { default_str } else { st.change_choice.clone() };
+    let choice = st.change_place();
     st.view.ui.change_choice = choice.clone().into();
 
     let label = if choice == "spending" {
