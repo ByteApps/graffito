@@ -1266,7 +1266,8 @@ pub fn refresh_compose_pq(
             QuantumKeyState::Checking if st.pq_mlkem_user_off && st.quantum_ask().is_none() => {
                 crate::copy::QUANTUM_KEY_CHECKED_WHEN_ON
             }
-            QuantumKeyState::Checking => crate::copy::QUANTUM_KEY_CHECKING,
+            QuantumKeyState::Checking if st.pq_mlkem_user_off => crate::copy::QUANTUM_KEY_CHECKING,
+            QuantumKeyState::Checking => crate::copy::QUANTUM_KEY_CHECKING_ON,
             QuantumKeyState::None => "add a quantum key first (Settings → Quantum keys) to add this layer",
         };
         let (available, caption) = (key_state != QuantumKeyState::None, caption.to_string());

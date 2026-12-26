@@ -121,11 +121,36 @@ pub const QUANTUM_KEY_LOST_REMOVE: &str = "Your saved quantum key can no longer 
 /// Quantum keys, when the saved key could not be read.
 pub const QUANTUM_KEY_UNREAD_REPLACE: &str = "Could not read your saved quantum key. A new one would replace it.";
 
+/// Quantum keys, when the text to import is no key that can be used. What the
+/// parser says about it is not shown.
+pub const QUANTUM_KEY_NOT_A_KEY: &str = "This isn't a quantum key Graffito can read.";
+
+/// Quantum keys, when Paste found no text.
+pub const QUANTUM_KEY_CLIPBOARD_EMPTY: &str = "Nothing to paste. Copy your quantum key first.";
+
+/// Quantum keys, when the chosen file could not be read. The error's own text is
+/// not shown.
+pub const QUANTUM_KEY_FILE_UNREADABLE: &str = "That file could not be read.";
+
+/// Quantum keys, when a new key could not be written to the key store.
+pub const QUANTUM_KEY_NOT_SAVED: &str = "Your quantum key could not be saved. Try again.";
+
 /// `ui.status` while a tap on Sign waits for the imported quantum key.
 pub const QUANTUM_KEY_READING: &str = "Reading your quantum key…";
 
 /// Compose, card and explanation, while it is not known whether there is one.
 pub const QUANTUM_KEY_CHECKING: &str = "Checking your quantum key…";
+
+/// What losing the quantum key means for a note that uses it. A wallet made from
+/// a single key has no recovery phrase, so both are named.
+macro_rules! quantum_loss {
+    () => {
+        "If you lose your quantum key and its backup, you can't read this note, even with your recovery phrase or wallet key."
+    };
+}
+
+/// The explanation while it is not known, when protection is on.
+pub const QUANTUM_KEY_CHECKING_ON: &str = concat!("Checking your quantum key… ", quantum_loss!());
 
 /// The explanation when protection is off and nothing was asked: nothing is
 /// being checked then.
@@ -139,13 +164,13 @@ pub const QUANTUM_KEY_NOT_USED: &str = "This note doesn't use your quantum key."
 pub const QUANTUM_KEY_UNREAD_CARD: &str = "Quantum key couldn't be read";
 
 /// Its explanation.
-pub const QUANTUM_KEY_UNREAD_RETRY: &str = "Couldn't read your quantum key. It is tried again when you sign.";
+pub const QUANTUM_KEY_UNREAD_RETRY: &str = concat!("Couldn't read your quantum key. It is tried again when you sign. ", quantum_loss!());
 
 /// The explanation when the key is in memory.
-pub const QUANTUM_KEY_READY: &str = "If you lose your quantum key, you lose this note, even with your recovery phrase or key backup.";
+pub const QUANTUM_KEY_READY: &str = quantum_loss!();
 
 /// Its explanation, when the key is saved and not read yet.
-pub const QUANTUM_KEY_SAVED: &str = "Your quantum key is saved. It is read when you sign. If you lose your quantum key, you lose this note, even with your recovery phrase or key backup.";
+pub const QUANTUM_KEY_SAVED: &str = concat!("Your quantum key is saved. It is read when you sign. ", quantum_loss!());
 
 /// `ui.status` when the prompt for the saved key was cancelled or not answered,
 /// at launch or from Welcome's door. Only for a key that was found before the

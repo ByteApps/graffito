@@ -399,7 +399,7 @@ class WaveFourScreensTest {
             compose = v.compose.copy(sheetKind = sheet, cardOpen = sheet.isEmpty()))
     }
 
-    private val selfWarning = "If you lose your quantum key, you lose this note"
+    private val selfWarning = "If you lose your quantum key and its backup, you can't read this note"
     private fun quantumRow() = rule.onAllNodes(hasTestTag(Ids.CARD_ROW) and hasText("Quantum protection")).fetchSemanticsNodes().size
     private fun containing(t: String) = rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().size
 
@@ -431,7 +431,7 @@ class WaveFourScreensTest {
         for (state in listOf("checking", "unread", "lost")) {
             views = selfNote(state, sheet = "quantum")
             rule.waitForIdle()
-            assertEquals(state, 0, containing(selfWarning))
+            assertEquals(state, if (state == "lost") 0 else 1, containing(selfWarning))
             assertEquals(state, 1, onText(views!!.compose.pqMlkemCaption))
             assertEquals(state, if (state == "lost") 1 else 0, count(Ids.OPEN_PQ_KEYS))
         }
@@ -477,6 +477,9 @@ class WaveFourScreensTest {
     @Test fun aLostQuantumKeyCanOnlyBeRemoved() {
         show(fixture("quantum-keys-lost"))
         removeIsInViewAlone()
+        tap(Ids.PQ_REMOVE_KEY)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 1 }
+        assertEquals(1, onText("Notes sealed to this key can't be read unless you have a backup of it. This cannot be undone."))
     }
 
     @Test fun aLostQuantumKeyOpensAdvancedWithoutAnErrorLineAndItCanBeClosed() {

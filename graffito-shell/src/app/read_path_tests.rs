@@ -1287,7 +1287,7 @@ fn the_activity_row_offers_speed_up_only_where_the_shared_predicate_accepts() {
 #[test]
 fn self_note_texts_never_promise_a_recovery_phrase_alone() {
     use app_core::notes_core::envelope::{FLAG_MLKEM as K, FLAG_PRIVATE as P, FLAG_PW as W};
-    let mut texts = vec![crate::copy::QUANTUM_KEY_READY.to_string(), crate::copy::QUANTUM_KEY_SAVED.to_string()];
+    let mut texts = Vec::new();
     for flags in [P, P | W, P | K, P | K | W] {
         texts.push(readers_line(Some(flags), None, ""));
     }
@@ -1297,8 +1297,14 @@ fn self_note_texts_never_promise_a_recovery_phrase_alone() {
     n.locked = Some(app_core::notes_core::pq::LockedBody::new_self(K, vec![1], [3; 36]));
     refresh_note_unlock_ui(&mut st.view, &n);
     texts.push(st.view.ui.note_unlock_caption.clone());
-    for t in &texts {
-        assert!(t.contains("recovery phrase or key backup"), "{t}");
-        assert!(!t.replace("recovery phrase or key backup", "").contains("recovery phrase"), "{t}");
+    let mut rules: Vec<(&str, &str)> = texts.iter().map(|t| (t.as_str(), "recovery phrase or key backup")).collect();
+    // These speak of the quantum key's backup too, so the wallet's own is "wallet key".
+    use crate::copy::{QUANTUM_KEY_CHECKING_ON, QUANTUM_KEY_READY, QUANTUM_KEY_SAVED, QUANTUM_KEY_UNREAD_RETRY};
+    for t in [QUANTUM_KEY_READY, QUANTUM_KEY_SAVED, QUANTUM_KEY_CHECKING_ON, QUANTUM_KEY_UNREAD_RETRY] {
+        rules.push((t, "recovery phrase or wallet key"));
+    }
+    for (t, both) in rules {
+        assert!(t.contains(both), "{t}");
+        assert!(!t.replace(both, "").contains("recovery phrase"), "{t}");
     }
 }

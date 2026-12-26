@@ -4,6 +4,7 @@
 use crate::app::person::PersonFor;
 use crate::app::*;
 use crate::QuantumKeysAction;
+use app_core::pgp_import::ImportError;
 
 /// `pq-key-level` (Slint UI string) <-> `passphrase::MlKemLevel` — the
 /// UI only ever needs the short "512"/"768"/"1024" form; config.json and
@@ -158,6 +159,14 @@ pub fn do_pq_import(&mut self) {
     s.view.quantum_keys.pq_import_error = "".into();
     let imported = match app_core::pgp_import::parse_mlkem_key(&text) {
         Ok(v) => v,
+        // Its detail is for a developer and comes from parsing the key text:
+        // neither the screen nor the log gets it.
+        Err(ImportError::NotPgp | ImportError::ParseFailed(_) | ImportError::WrongAlg(_)) => {
+            println!("cb: pq-key-import err=not-a-key");
+            s.view.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_NOT_A_KEY.into();
+            return;
+        }
+        // The others say what to do about the key.
         Err(e) => {
             println!("cb: pq-key-import err={e}");
             s.view.quantum_keys.pq_import_error = e.to_string().into();
@@ -230,7 +239,7 @@ fn save_quantum_key(&mut self, from: &str, armor: &str) -> bool {
     if let Err(e) = boot_keys::store_quantum_key(armor) {
         println!("cb: pq-key-{from} err={e}");
         self.quantum_key_not_saved();
-        self.view.quantum_keys.pq_import_error = format!("couldn't save this key: {e}").into();
+        self.view.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_NOT_SAVED.into();
         return false;
     }
     true
@@ -351,8 +360,14 @@ pub fn on_pq_save_public(&mut self) {
 pub fn on_pq_import_paste(&mut self) {
         match self.host.clipboard_text() {
             Some(text) => self.view.quantum_keys.pq_import_text = crate::Secret::from(text.as_str()),
-            None => self.view.quantum_keys.pq_import_error = "clipboard empty".into(),
+            None => self.view.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_CLIPBOARD_EMPTY.into(),
         }
+    }
+
+/// The error's text is the host's own: it is neither shown nor logged.
+fn quantum_file_unreadable(&mut self) {
+        println!("cb: pq-key-import err=file-unreadable");
+        self.view.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_FILE_UNREADABLE.into();
     }
 
 pub fn on_pq_import_file(&mut self) {
@@ -360,10 +375,10 @@ pub fn on_pq_import_file(&mut self) {
         match self.host.pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])], true) {
             Ok(Some(f)) => match f.into_text() {
                 Ok(text) => self.view.quantum_keys.pq_import_text = text.trim().into(),
-                Err(e) => self.view.quantum_keys.pq_import_error = format!("file: {e}").into(),
+                Err(_) => self.quantum_file_unreadable(),
             },
             Ok(None) => {}
-            Err(e) => self.view.quantum_keys.pq_import_error = format!("file: {e}").into(),
+            Err(_) => self.quantum_file_unreadable(),
         }
     }
 

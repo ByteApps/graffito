@@ -434,7 +434,7 @@ export component PqBackupConfirmModal inherits Rectangle {
                     color: Pal.text;
                 }
                 Caption {
-                    text: "Anyone who gets this key can read notes sealed to it. It already recovers from your seed phrase — only do this if you want a separate copy.";
+                    text: "Anyone who gets this key can read notes sealed to it. It already recovers from your recovery phrase — only do this if you want a separate copy.";
                     color: Pal.warn;
                 }
                 HorizontalLayout {
@@ -477,7 +477,7 @@ export component PqReplaceConfirmModal inherits Rectangle {
                     color: Pal.text;
                 }
                 Caption {
-                    text: "Notes sealed to your CURRENT key become permanently unreadable unless you exported it first. This cannot be undone.";
+                    text: "Notes sealed to this key can't be read again unless you have a backup of it. This cannot be undone.";
                     color: Pal.warn;
                 }
                 HorizontalLayout {

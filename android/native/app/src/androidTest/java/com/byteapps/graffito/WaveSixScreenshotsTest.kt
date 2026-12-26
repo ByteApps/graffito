@@ -88,7 +88,7 @@ class WaveSixScreenshotsTest {
             // A refusal is the shell's own string; it opens Advanced by itself.
             Shot(
                 "quantum-keys-import-error", Route.QUANTUM_KEYS,
-                noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqImportError = "unrecognised key format")),
+                noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqImportError = "This isn't a quantum key Graffito can read.")),
             ) { it.onNodeWithTag(Ids.PQ_ERROR).performScrollTo(); Unit },
             // A remove whose prompt was not passed: the user is still at Remove, and sees the line from there.
             Shot(
