@@ -256,7 +256,8 @@ fun RenameContactDialog(
                     supportingText = optional,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
-                Text("Quantum key", style = MaterialTheme.typography.titleSmall)
+                // A new contact has only the field, whose label says it: without the heading "From file…" stays in sight at 200 %.
+                if (!isNew) Text("Quantum key", style = MaterialTheme.typography.titleSmall)
                 if (hasKey) {
                     Text(ui.renamePqDisplay, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (removeKey) {
