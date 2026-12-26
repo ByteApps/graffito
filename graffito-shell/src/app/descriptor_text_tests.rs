@@ -205,15 +205,49 @@ fn the_inside_of_another_form_is_not_a_wallet() {
     assert_eq!(st.funding_wallets.iter().map(|w| &*w.descriptor).collect::<Vec<_>>(), [&*quoted()]);
 }
 
-/// A script tree is part of the address, so it is never cut off.
+/// A script tree is part of the address: found whole, and refused by name.
 #[test]
-fn a_script_tree_stays_with_its_key() {
+fn a_script_tree_is_refused_and_not_cut_off() {
+    const WHY: &str = "funding: unsupported descriptor type: taproot with a script tree";
     let tree = format!("tr([73c5da0a/86'/1'/0']{TPUB}/<0;1>/*,{{pk({TPUB}/<2;3>/*),pk({TPUB}/<4;5>/*)}})");
-    for text in [tree.clone(), format!("\"{tree}\""), format!("'{tree}',")] {
-        assert_eq!(extract_descriptor(&text), tree);
-        let line = accepted(&typed(&text));
-        assert!(line.ends_with(&first_address(&tree)) && !line.ends_with(&first_address(&quoted())));
+    for form in [tree.clone(), tree.replace('\'', "h")] {
+        for text in [form.clone(), format!("\"{form}\""), format!("'{form}',")] {
+            assert_eq!(extract_descriptor(&text), form);
+            for mut st in [typed(&text), scanned(&text), picked(&text)] {
+                assert!(!st.view.funding_wallet_screen.funding_valid);
+                assert_eq!(st.view.funding_wallet_screen.funding_feedback, WHY);
+                run(&mut st, Screen::FundingUse);
+                assert_eq!(st.view.ui.status, WHY);
+                assert!(st.funding_wallets.is_empty());
+            }
+        }
     }
+    // In a file with others, only the others are added.
+    let st = picked(&format!("{tree}\n{}", segwit()));
+    assert_eq!(st.funding_wallets.iter().map(|w| &*w.descriptor).collect::<Vec<_>>(), [&*segwit()]);
+}
+
+/// Only adding refuses: a wallet already saved with a script tree is used as before.
+#[test]
+fn a_saved_wallet_with_a_script_tree_is_still_used() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = take_all();
+    let (url, release) = slow_node();
+    let (mut st, _) = add_screen();
+    st.node_urls.insert(NET.as_str().to_string(), url);
+    let mut old = FundingWallet::create(&quoted(), "", NET).unwrap();
+    old.descriptor = format!("tr({TPUB}/<0;1>/*,pk({TPUB}/<2;3>/*))");
+    let id = old.id.clone();
+    st.funding_wallets.push(old);
+    run(&mut st, FundingWalletsAction::UseFundingWallet(id));
+    let (status, started) = (st.view.ui.status.clone(), st.funding_act.is_some());
+    release.store(true, Ordering::SeqCst);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while st.funding_act.is_some() && std::time::Instant::now() < deadline {
+        st.drain_pending(&mut |_| {}, &mut |_| {});
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(started, "its scan starts: {status}");
 }
 
 /// The import of a watch-only notebook takes the text as it is.

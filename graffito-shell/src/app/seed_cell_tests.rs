@@ -447,3 +447,16 @@ fn a_pasted_descriptor_is_found_without_a_copy() {
         assert!(input.as_bytes().as_ptr_range().contains(&got.as_ptr()) || got.is_empty(), "a slice of the input");
     }
 }
+
+/// A watch-only notebook with a script tree imports and opens again; only
+/// adding an external wallet refuses one.
+#[test]
+fn a_watch_only_notebook_with_a_script_tree_imports_and_opens_again() {
+    let d = format!("tr([73c5da0a/86'/1'/0']{TPUB}/<0;1>/*,pk({TPUB}/<2;3>/*))");
+    let want = app_core::funding::FundingSource::parse(&d, Network::Regtest).unwrap().derive(0, 0).unwrap().address;
+    for st in [import(&d), booted(&d), restored(&d)] {
+        let ident = st.ident.as_ref().expect("open");
+        assert!(ident.is_watch());
+        assert_eq!(ident.address, want);
+    }
+}
