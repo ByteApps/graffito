@@ -418,6 +418,7 @@ class KeystoreLevelTest {
 
     /** A test that fails while the phone is locked says why, and leaves an open emulator to the tests after it. */
     @Test fun aFailureOnALockedPhoneIsReportedAndTheLockIsGone() {
+        PhoneLock.requireNoneToStartWith() // outside assertThrows: on a phone it skips the test
         val guard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(KeyguardManager::class.java)
         repeat(3) { round ->
             val why = assertThrows(IllegalArgumentException::class.java) { PhoneLock.withPin { PhoneLock.lock(); throw IllegalArgumentException("round $round") } }
