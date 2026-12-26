@@ -2,10 +2,13 @@ package com.byteapps.graffito
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.byteapps.graffito.ui.GraffitoContent
@@ -33,7 +37,9 @@ import org.junit.Rule
 import org.junit.Test
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import com.byteapps.graffito.ui.screens.COINS_REFUSED
 import com.byteapps.graffito.ui.screens.PINNED_STATUS_MORE
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
@@ -42,7 +48,10 @@ import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ConfirmAction
 import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.PayFromAction
+import uniffi.graffito_shell.QuantumKeyState
+import uniffi.graffito_shell.QuantumMessageKind
 import uniffi.graffito_shell.SettingsAction
+import uniffi.graffito_shell.SpendCoin
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
 
@@ -275,7 +284,7 @@ class WaveFourScreensTest {
         val n = notebookCompose()
         val v = n.copy(
             ui = n.ui.copy(mixedLinkageHint = true, spendEnough = false),
-            compose = n.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = line),
+            compose = n.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = line, coinsRefused = true),
         )
         show(v)
         rule.onNodeWithTag(Ids.COMPOSE_SEND_MIXED).assertIsNotEnabled()
@@ -285,10 +294,44 @@ class WaveFourScreensTest {
         assertEquals("nothing is spent, so nothing gets linked", 0, onText("This note spends coins from more than one wallet"))
         rule.onNodeWithText("Choose coins").settledClick(rule)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
-        // No line from the shell: the generic reason.
-        views = v.copy(compose = v.compose.copy(costLine = ""))
+        // Too few coins and no line from the shell: the generic reason.
+        views = v.copy(compose = v.compose.copy(costLine = "", coinsRefused = false))
         rule.waitForIdle()
         rule.onNodeWithText("Not enough funds for this note.").assertIsDisplayed()
+    }
+
+    /** A watch-only notebook whose chosen coins are refused; the shell's cost line [line] is not about that. */
+    private fun watchOnlyRefused(v: ScreenViews, line: String, external: Boolean = false) = v.copy(
+        ui = v.ui.copy(watchOnly = true, fundExternal = external, fundingReady = external, mixedLinkageHint = true, spendEnough = false, status = ""),
+        compose = v.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = line, coinsRefused = true),
+    )
+
+    @Test fun refusedCoinsWithoutALineOfTheShellSayWhyInTheBar() {
+        val v = notebookCompose()
+        // Lines about something else: no coin of the active external wallet, and chosen coins that are gone.
+        val none = "no coins selected"
+        val gone = "The coins you chose are gone. Choose coins in Pay from."
+        for (state in listOf(watchOnlyRefused(v, ""), watchOnlyRefused(v, none, external = true), watchOnlyRefused(v, gone, external = true))) {
+            if (views == null) show(state) else views = state
+            rule.waitForIdle()
+            rule.onNodeWithText(COINS_REFUSED).assertIsDisplayed()
+            rule.onNodeWithTag(Ids.COMPOSE_SEND_MIXED).assertIsNotEnabled()
+            assertEquals(0, containing("Not enough funds"))
+            assertEquals("not said in the page either", 0, onText(none) + onText(gone))
+            assertEquals("more funds do not help", 0, count(Ids.COMPOSE_ADD_FUNDS))
+            assertEquals("nothing is spent, so nothing gets linked", 0, onText("This note spends coins from more than one wallet"))
+        }
+        tapDisplayed("Choose coins")
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+    }
+
+    @Test fun aMixThatIsTooSmallSaysSoAndStillWarnsOfTheLink() {
+        val short = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."
+        val n = notebookCompose()
+        show(n.copy(ui = n.ui.copy(mixedLinkageHint = true, spendEnough = false), compose = n.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = short)))
+        rule.onNodeWithText(short).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.COMPOSE_SEND_MIXED).assertIsNotEnabled()
+        rule.onNodeWithText("This note spends coins from more than one wallet").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun theLongestStatusIsWholeInThePinnedBarAtTheLargestFont() {
@@ -409,7 +452,7 @@ class WaveFourScreensTest {
     @Test fun payFromSaysTheShellsReasonForAMixThatCannotPay() {
         val line = "Only one external wallet can pay for a note. Choose coins from only one of them."
         val p = fixture("pay-from")
-        val v = p.copy(ui = p.ui.copy(payfromSelectedLine = "35,000 sats"), compose = p.compose.copy(costSize = "", costFee = "", costLine = line))
+        val v = p.copy(ui = p.ui.copy(payfromSelectedLine = "35,000 sats"), compose = p.compose.copy(costSize = "", costFee = "", costLine = line, coinsRefused = true))
         // The last coin tapped was the notebook's; then an external wallet's.
         val notebookLast = v.copy(ui = v.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false))
         val externalLast = v.copy(ui = v.ui.copy(fundExternal = true, fundingReady = true, mixedLinkageHint = false, spendEnough = false))
@@ -420,18 +463,82 @@ class WaveFourScreensTest {
             rule.onNodeWithText(line).assertIsDisplayed()
             assertEquals(0, rule.onAllNodesWithText("Select more coins", substring = true).fetchSemanticsNodes().size)
             assertEquals(0, rule.onAllNodesWithText("This note spends coins from more than one wallet", substring = true).fetchSemanticsNodes().size)
-            assertEquals("Add funds stays: the reason may also be a shortfall", 1, count(Ids.COMPOSE_ADD_FUNDS))
+            assertEquals("more funds do not help", 0, count(Ids.COMPOSE_ADD_FUNDS))
         }
         // The last coin was tapped off: the shell's line is only a fragment, so the whole sentence stays.
-        views = externalLast.copy(ui = externalLast.ui.copy(payfromSelectedLine = "0 sats"), compose = v.compose.copy(costLine = "no coins selected"))
+        views = externalLast.copy(ui = externalLast.ui.copy(payfromSelectedLine = "0 sats"), compose = v.compose.copy(costLine = "no coins selected", coinsRefused = false))
         rule.waitForIdle()
         rule.onNodeWithText("Select more coins", substring = true).assertIsDisplayed()
         assertEquals(0, onText("no coins selected"))
         // Nothing is chosen because the chosen coins are gone: that is a reason.
         val gone = "The coins you chose are gone. Choose coins in Pay from."
-        views = externalLast.copy(ui = externalLast.ui.copy(payfromSelectedLine = "0 sats"), compose = v.compose.copy(costLine = gone))
+        views = externalLast.copy(ui = externalLast.ui.copy(payfromSelectedLine = "0 sats"), compose = v.compose.copy(costLine = gone, coinsRefused = false))
         rule.waitForIdle()
         rule.onNodeWithText(gone).assertIsDisplayed()
+    }
+
+    @Test fun payFromSaysWhyCoinsAreRefusedWithoutALineOfTheShell() {
+        val p = fixture("pay-from")
+        val refused = watchOnlyRefused(p, "")
+        // The fee estimate of an empty note is the cost line of a watch-only notebook: it is no reason.
+        val fee = "~154 sats fee minimum"
+        val emptyNote = watchOnlyRefused(p, fee).let { it.copy(compose = it.compose.copy(composeText = "")) }
+        show(refused)
+        for (state in listOf(refused, emptyNote)) {
+            views = state
+            rule.waitForIdle()
+            rule.onNodeWithText(COINS_REFUSED).assertIsDisplayed()
+            assertEquals(0, onText(fee))
+            assertEquals(0, containing("do not cover"))
+            assertEquals(0, count(Ids.COMPOSE_ADD_FUNDS))
+            assertEquals(0, containing("This note spends coins from more than one wallet"))
+        }
+    }
+
+    @Test fun payFromOffersAddFundsAndWarnsOfTheLinkForAMixThatIsTooSmall() {
+        val short = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."
+        val p = fixture("pay-from")
+        show(p.copy(ui = p.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false), compose = p.compose.copy(costSize = "", costFee = "", costLine = short)))
+        // The shell's line is for Compose: here it would send the user to the screen that is open.
+        val here = "The selected coins do not cover the note and its fee. Select more coins, or add funds."
+        rule.onNodeWithText(here).assertIsDisplayed()
+        assertEquals(0, onText(short))
+        tap(Ids.COMPOSE_ADD_FUNDS)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
+        val warning = rule.onNodeWithText("This note spends coins from more than one wallet", substring = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("under the card", warning.top > rule.onNodeWithText("Add funds").fetchSemanticsNode().boundsInRoot.top)
+        assertTrue("above the wallets", warning.bottom <= rule.onNodeWithText("Notebook").fetchSemanticsNode().boundsInRoot.top)
+        // An external wallet alone that is too small gets the same line from the shell.
+        views = p.copy(ui = p.ui.copy(fundExternal = true, fundingReady = true, mixedLinkageHint = false, spendEnough = false), compose = p.compose.copy(costSize = "", costFee = "", costLine = short))
+        rule.waitForIdle()
+        rule.onNodeWithText(here).assertIsDisplayed()
+        assertEquals(0, onText(short))
+        assertEquals(1, count(Ids.COMPOSE_ADD_FUNDS))
+    }
+
+    @Test fun aShutSourceSaysHowMuchIsSelectedInIt() {
+        val v = payFromClosed()
+        fun coin(n: Int, value: String, selected: Boolean, tag: String = "") = SpendCoin("$n:0", value, true, selected, "$n", "", tag)
+        val chosen = v.copy(
+            ui = v.ui.copy(spendingCapable = true, spendingEnabled = true, fundingWallets = v.ui.fundingWallets.mapIndexed { i, w ->
+                w.copy(coins = listOf(coin(10 + i, "9500", selected = i == 0)))
+            }),
+            // A change coin is the notebook's own, and counts there.
+            payFrom = v.payFrom.copy(nbPanelCoins = listOf(coin(1, "8000", true), coin(2, "4000", true, "change"), coin(3, "20000", false)), spPanelCoins = listOf(coin(4, "7000", false))),
+        )
+        fun said(open: Boolean, amount: String): Int {
+            views = chosen.copy(payFrom = chosen.payFrom.copy(nbExpanded = open))
+            rule.waitForIdle()
+            return onText(amount)
+        }
+        show(chosen)
+        val notebook = "${java.text.NumberFormat.getIntegerInstance().format(12_000)} sats selected"
+        val wallet = "${java.text.NumberFormat.getIntegerInstance().format(9_500)} sats selected"
+        assertEquals(1, said(open = false, amount = notebook))
+        assertEquals(1, onText(wallet))
+        assertEquals("nothing for a source with no chosen coin", 2, containing("sats selected"))
+        assertEquals("open, its coins say it", 0, said(open = true, amount = notebook))
+        assertEquals("the others stay shut", 1, onText(wallet))
     }
 
     @Test fun aMixThatCanPayWarnsOfTheLinkOnComposeAndReviewIsOn() {
@@ -606,6 +713,73 @@ class WaveFourScreensTest {
         rule.onNodeWithTag(Ids.PQ_ADVANCED_TOGGLE).performScrollTo()
         tap(Ids.PQ_ADVANCED_TOGGLE)
         rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_KEY) == 0 }
+    }
+
+    @Test fun aLostQuantumKeyIsSaidByItsCardAlone() {
+        val v = fixture("quantum-keys-lost")
+        assertEquals(QuantumMessageKind.KEY_STATE, v.quantumKeys.pqImportErrorKind)
+        show(v)
+        removeIsInViewAlone()
+        assertEquals("the card says it", 1, count(Ids.PQ_MY_KEY))
+        assertEquals("so the bar does not", 0, count(Ids.PQ_ERROR))
+        // What a tap led to is said in the bar, also for a lost key.
+        views = v.copy(quantumKeys = v.quantumKeys.copy(pqImportError = "Your quantum key could not be removed.", pqImportErrorKind = QuantumMessageKind.FAILURE))
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
+    }
+
+    @Test fun theQuantumLineHasTheErrorColourExceptForANotice() {
+        val v = fixture("quantum-keys-no-key")
+        fun said(line: String, kind: QuantumMessageKind, state: QuantumKeyState = v.quantumKeys.pqKeyState) =
+            v.copy(quantumKeys = v.quantumKeys.copy(pqImportError = line, pqImportErrorKind = kind, pqKeyState = state))
+        var error = Color.Unspecified
+        var normal = Color.Unspecified
+        views = v
+        rule.setContent {
+            GraffitoTheme {
+                error = MaterialTheme.colorScheme.error
+                normal = MaterialTheme.colorScheme.onSurface
+                GraffitoContent(views!!, sent::add, { 0L })
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("two colours", error != normal)
+        assertEquals("Advanced starts closed", 0, count(Ids.PQ_GENERATE))
+        fun colour(): Color {
+            val out = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(out) }
+            return out.single().layoutInput.style.color
+        }
+        for ((state, want) in listOf(
+            said("This isn't a quantum key Graffito can read.", QuantumMessageKind.FAILURE) to error,
+            said("Not confirmed, so your quantum key was not replaced.", QuantumMessageKind.NOTICE) to normal,
+            // No card says that the key could not be read, so this line stays in the bar.
+            said("Could not read your saved quantum key. A new one would replace it.", QuantumMessageKind.KEY_STATE, QuantumKeyState.UNREAD) to error,
+        )) {
+            views = state
+            rule.waitForIdle()
+            val line = state.quantumKeys.pqImportError
+            assertEquals(line, 1, onText(line))
+            assertEquals(line, want, colour())
+            assertEquals("the line opens Advanced: $line", 1, count(Ids.PQ_GENERATE))
+        }
+    }
+
+    @Test fun aKeyStateLineStaysInTheBarWhenNoCardSaysIt() {
+        // A key that is shown but could not be read: its card is the ordinary one.
+        val has = fixture("quantum-keys-has-key")
+        val unread = has.copy(quantumKeys = has.quantumKeys.copy(pqKeyState = QuantumKeyState.UNREAD, pqImportErrorKind = QuantumMessageKind.KEY_STATE,
+            pqImportError = "Could not read your saved quantum key. A new one would replace it."))
+        show(unread)
+        assertEquals(1, count(Ids.PQ_MY_KEY))
+        rule.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
+        // A lost key without its line has no card at all.
+        val lost = fixture("quantum-keys-lost")
+        views = lost.copy(ui = lost.ui.copy(pqImportFp = ""))
+        rule.waitForIdle()
+        assertEquals(0, count(Ids.PQ_MY_KEY))
+        rule.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
+        rule.onNodeWithText(lost.quantumKeys.pqImportError).assertIsDisplayed()
     }
 
     /** Remove is on screen with nothing tapped or scrolled, and there is nothing to copy or export. */
@@ -887,6 +1061,14 @@ class WaveFourScreensTest {
         assertEquals(1, onText("Add funds"))
         assertTrue("the one button is the card's", top("Add funds") < top("No coins here yet"))
         assertEquals(0, onText("Refresh balances"))
+        // The coins are refused: the card has no such button, so the panel keeps its own.
+        sent.clear()
+        views = v.copy(ui = v.ui.copy(spendEnough = false), compose = v.compose.copy(coinsRefused = true))
+        rule.waitForIdle()
+        assertEquals(1, onText("Add funds"))
+        assertTrue("the one button is the panel's", top("Add funds") > top("No coins here yet"))
+        tap(Ids.COMPOSE_ADD_FUNDS)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
     }
 
     @Test fun theEmptySpendingPanelRefreshesTheBalances() {
