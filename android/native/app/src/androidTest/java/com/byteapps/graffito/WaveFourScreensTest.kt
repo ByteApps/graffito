@@ -1170,8 +1170,10 @@ class WaveFourScreensTest {
     @Test fun changePicksADestinationAndShowsTheShellsError() {
         val v = fixture("change")
         show(v.copy(ui = v.ui.copy(changeChoice = "custom"), change = v.change.copy(changeError = "not a valid regtest address")))
-        rule.onNodeWithText("not a valid regtest address. Check the address and paste it again.").assertIsDisplayed()
-        rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].settledClick(rule)
+        // The page opens at its top and then scrolls to the field.
+        val error = rule.onNodeWithText("not a valid regtest address. Check the address and paste it again.")
+        rule.waitUntil(WAIT_MS) { try { error.assertIsDisplayed(); true } catch (e: AssertionError) { false } }
+        rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].performScrollTo().settledClick(rule)
         assertTrue(sent.single() is Action.Change)
         assertTrue((sent.single() as Action.Change).v1 is ChangeAction.ChangePick)
     }

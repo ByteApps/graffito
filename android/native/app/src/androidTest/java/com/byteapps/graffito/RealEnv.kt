@@ -135,7 +135,7 @@ object RealEnv {
     /** Wave 6 (key export, no node). Its notebook-1 regtest WIF is pinned in graffito-shell (`WAVE6_NB1_WIF`). */
     const val WAVE6_MNEMONIC = "scheme spot photo card baby mountain device kick cradle pact join borrow"
     /** [PayFromRealModeTest] (no node). */
-    const val PAY_FROM_MNEMONIC = "ozone drill grab fiber curtain grace pudding thank cruise elder eight picture"
+    const val PAY_FROM_MNEMONIC = "ozone drill grab fiber curtain grace pudding thank cruise elder eight picnic"
     /** m/86'/1'/0'/0/1 of [WAVE6_MNEMONIC], regtest WIF; cross-checked against rust-bitcoin in graffito-shell. */
     const val WAVE6_NB1_WIF = "cPQhPePrcLHM9NvYrJj6F7S9hsSq91kq6u6CxrsNJTg5Qg8NLhWU"
 
