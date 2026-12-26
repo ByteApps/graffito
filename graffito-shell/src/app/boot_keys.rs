@@ -12,10 +12,10 @@ use crate::app::*;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// The `e` of the `keychain: {e}` status a restore or the boot auto-unlock
-/// shows when its worker panicked. Fixed text: the panic payload never
-/// reaches a status, the views or the FFI; the default panic hook still
-/// prints it to stderr.
+/// The error of a read whose worker panicked, for the log; the screens show
+/// their own line, as for any other error of the key store. Fixed text: the
+/// panic payload never reaches a status, the views or the FFI; the default
+/// panic hook still prints it to stderr.
 /// Neither the [`keychain::KEY_LOST`] sentinel nor `"cancelled"`.
 pub const KEYCHAIN_WORKER_FAILED: &str = "the saved key could not be read";
 

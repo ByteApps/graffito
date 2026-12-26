@@ -280,7 +280,7 @@ fn a_tap_that_is_not_unlocked_changes_nothing_and_never_asks_again() {
         (Err("cancelled".into()), copy::UNLOCK_CANCELLED),
         (Err(keychain::KEY_LOCKED.into()), copy::UNLOCK_CANCELLED),
         (Ok(None), copy::UNLOCK_NO_KEY),
-        (Err("busy".into()), "keychain: busy"),
+        (Err("busy".into()), copy::SAVED_KEY_UNREAD),
         (key(OTHER), copy::UNLOCK_OTHER_WALLET),
         (Err(keychain::KEY_LOST.into()), copy::KEYSTORE_KEY_LOST_TITLE),
     ];

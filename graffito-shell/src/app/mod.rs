@@ -2033,6 +2033,8 @@ mod block_screenshots_tests;
 #[cfg(test)]
 mod ask_to_unlock_tests;
 #[cfg(test)]
+mod key_error_words_tests;
+#[cfg(test)]
 mod key_lost_tests;
 #[cfg(test)]
 mod key_storage_tests;

@@ -1061,7 +1061,7 @@ fn a_direct_change_of_the_quantum_key_is_refused() {
         let mut p = Phone::new(true);
         p.acknowledge();
         p.st.pass_person_for_test(quantum);
-        assert_eq!(p.st.store_seed(OTHER).unwrap_err(), copy::KEY_NOT_REPLACED);
+        assert_eq!(p.st.store_seed(OTHER).unwrap_err().line(), copy::KEY_NOT_REPLACED);
         p.kept("a permission for the quantum key");
         let mut p = Phone::open(true, SAVED);
         p.st.pass_person_for_test(quantum);
