@@ -408,7 +408,7 @@ class WaveFourScreensTest {
     @Test fun payFromSaysTheShellsReasonForAMixThatCannotPay() {
         val line = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from."
         val p = fixture("pay-from")
-        val v = p.copy(compose = p.compose.copy(costSize = "", costFee = "", costLine = line))
+        val v = p.copy(ui = p.ui.copy(payfromSelectedLine = "35,000 sats"), compose = p.compose.copy(costSize = "", costFee = "", costLine = line))
         // The last coin tapped was the notebook's; then an external wallet's.
         val notebookLast = v.copy(ui = v.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false))
         val externalLast = v.copy(ui = v.ui.copy(fundExternal = true, fundingReady = true, mixedLinkageHint = false, spendEnough = false))
