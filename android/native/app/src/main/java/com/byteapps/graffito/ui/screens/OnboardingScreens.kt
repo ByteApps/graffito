@@ -234,7 +234,7 @@ fun OnboardingScreen(
         )
     }
     pendingCreate?.let { create ->
-        KeyLostReplaceDialog(
+        ReplaceKeyDialog(
             title = view.createReplaceTitle,
             warning = view.createReplaceWarning,
             onConfirm = { pendingCreate = null; callbacks.onAcknowledgeReplace(); create() },
@@ -261,16 +261,17 @@ private fun KeyLostCard(title: String, body: String) {
 }
 
 /**
- * Before any create while a saved wallet is on the phone (key-lost or not): the new key is saved over the old wallet
- * file. Title and warning come from the shell (`graffito_shell::copy`); the tags keep their key-lost names.
+ * Before any create or import while a saved wallet is on the phone (key-lost or not): the new key is saved over the old
+ * wallet file. Title and warning come from the shell (`graffito_shell::copy`); the tags keep their key-lost names.
  */
 @Composable
-private fun KeyLostReplaceDialog(title: String, warning: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+internal fun ReplaceKeyDialog(title: String, warning: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.KEY_LOST_CONFIRM),
+        properties = secureDialogProperties(),
         title = { Text(title.ifEmpty { "Replace the saved key?" }) },
-        text = { Text(warning, style = MaterialTheme.typography.bodyMedium) },
+        text = { Text(warning, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.KEY_LOST_CONFIRM_CREATE)) {
                 Text("Replace key", color = MaterialTheme.colorScheme.error)

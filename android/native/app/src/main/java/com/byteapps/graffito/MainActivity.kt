@@ -14,7 +14,7 @@ import uniffi.graffito_ffi.testHooksEnabled
 /** Intent extra naming a bridge fixture to start on; honoured only with test hooks. */
 const val EXTRA_FIXTURE = "fixture"
 
-/** Test hooks only: app data directory, network override and the `authenticate` answer of a real app. */
+/** Test hooks only: app data directory, network override and, in an instrumented run only, the `authenticate` answer of a real app. */
 const val EXTRA_DATA_DIR = "data_dir"
 const val EXTRA_NETWORK = "network"
 const val EXTRA_AUTH = "auth_answer"
@@ -22,8 +22,16 @@ const val EXTRA_AUTH = "auth_answer"
 /** Test hooks only: forces the "Block screenshots" setting (boolean); absent reads the user's setting. */
 const val EXTRA_BLOCK_SCREENSHOTS = "block_screenshots"
 
-/** Test hooks only: whether the app says it can ask to unlock (boolean); absent asks the device. */
+/** Test hooks in an instrumented run only: whether the app says it can ask to unlock (boolean); absent asks the device. */
 const val EXTRA_CAN_ASK_TO_UNLOCK = "can_ask_to_unlock"
+
+/**
+ * Set by the instrumented tests, which run in the app's process: true only in an instrumented run. The extras that
+ * answer for the screen lock count only then, so a test-hooks build started from a shell still asks for it.
+ */
+internal object InstrumentedRun {
+    @Volatile var active = false
+}
 
 class MainActivity : ComponentActivity() {
     /** Test surface: true once onCreate turned the Recents screenshot off (there is no getter for it). */
@@ -61,7 +69,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         model.host.attach(this, { types -> openDocument.launch(types) }, { name -> createDocument.launch(name) })
-        // After attach, so that work let go by the return finds an activity; a picker's result comes after onStart.
+        // Also reads the screen lock again. After attach, so that work let go by the return finds an activity; a picker's result comes after onStart.
         model.enteredForeground()
     }
 
@@ -88,13 +96,14 @@ class MainActivity : ComponentActivity() {
 
     private fun startOptions(intent: Intent?): StartOptions {
         if (!testHooksEnabled() || intent == null) return StartOptions()
+        val instrumented = InstrumentedRun.active
         return StartOptions(
             fixture = intent.getStringExtra(EXTRA_FIXTURE),
             dataDir = intent.getStringExtra(EXTRA_DATA_DIR),
             network = intent.getStringExtra(EXTRA_NETWORK),
-            authAnswer = if (intent.hasExtra(EXTRA_AUTH)) intent.getBooleanExtra(EXTRA_AUTH, false) else null,
+            authAnswer = if (instrumented && intent.hasExtra(EXTRA_AUTH)) intent.getBooleanExtra(EXTRA_AUTH, false) else null,
             blockScreenshots = if (intent.hasExtra(EXTRA_BLOCK_SCREENSHOTS)) intent.getBooleanExtra(EXTRA_BLOCK_SCREENSHOTS, false) else null,
-            canAskToUnlock = if (intent.hasExtra(EXTRA_CAN_ASK_TO_UNLOCK)) intent.getBooleanExtra(EXTRA_CAN_ASK_TO_UNLOCK, false) else null,
+            canAskToUnlock = if (instrumented && intent.hasExtra(EXTRA_CAN_ASK_TO_UNLOCK)) intent.getBooleanExtra(EXTRA_CAN_ASK_TO_UNLOCK, false) else null,
         )
     }
 }

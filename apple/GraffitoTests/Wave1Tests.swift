@@ -466,8 +466,7 @@ final class Wave1Tests: XCTestCase {
     /// create over it (`cb: door-create refused saved-wallet`). Before each
     /// real app starts, a throwaway app removes any saved key by dispatching
     /// the shell's own `ResetIdentity` (the action Settings' reset confirm
-    /// sends; here it is dispatched straight from Terms, with no confirm
-    /// shown), so every test starts with an empty store whatever ran before
+    /// sends; here both are dispatched straight from Terms), so every test starts with an empty store whatever ran before
     /// it, a failed test included. The UI tests need none of this: each launch
     /// is a new process.
     private func clearSavedKey() async throws {
@@ -476,6 +475,7 @@ final class Wave1Tests: XCTestCase {
         try await waitForBootCheck(m)
         // `createReplacesSaved` also covers the auto-unlock and key-lost shapes.
         guard m.onboarding.savedKeyPresent || m.onboarding.createReplacesSaved else { return }
+        m.dispatch(.ui(.openResetConfirm)) // the shell erases only from its question
         m.dispatch(.modals(.resetIdentity))
         // Wait for the result: a shut-down app runs no handlers.
         try await wait("leftover key removed") { !m.onboarding.savedKeyPresent && !m.onboarding.createReplacesSaved }

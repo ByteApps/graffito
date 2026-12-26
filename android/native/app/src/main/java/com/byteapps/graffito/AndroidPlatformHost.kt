@@ -24,6 +24,8 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import uniffi.graffito_ffi.FileFilter
 import uniffi.graffito_ffi.PickedContent
 import uniffi.graffito_ffi.PickedSecret
@@ -72,6 +74,11 @@ class AndroidPlatformHost(
     /** What the last check said or, with [authenticateStub], would have said (tests); null before the first one. */
     @Volatile internal var lastAuthWords: AuthWords? = null
         private set
+
+    private val _checking = MutableStateFlow(false)
+
+    /** True from the moment a screen lock check is asked for until its answer, however it ends: a control whose tap is waiting for it is disabled. */
+    val checking: StateFlow<Boolean> = _checking
 
     // ---- activity link (main thread) -------------------------------------------
 
@@ -392,6 +399,7 @@ class AndroidPlatformHost(
         val signal = CancellationSignal()
         pendingAuth = check
         authCancel = signal
+        _checking.value = true
         main.post {
             if (check.isOver()) return@post
             try {
@@ -427,7 +435,7 @@ class AndroidPlatformHost(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt(); check.end(); signal.cancel(); return false
         } finally {
-            pendingAuth = null; authCancel = null
+            pendingAuth = null; authCancel = null; _checking.value = false
         }
         return check.granted()
     }
@@ -490,11 +498,18 @@ class AndroidPlatformHost(
         val UNLOCK_REASONS = setOf("unlock your Graffito identity", "Unlock your wallet")
         /** The reason before "Ask to unlock" is turned off (graffito-shell/src/copy.rs). */
         const val ASK_TO_UNLOCK_OFF_REASON = "Turn off asking to unlock"
+        /** The reason before a new key replaces the saved one (same file). */
+        const val REPLACE_KEY_REASON = "Replace your saved key"
+        /** The reason before the saved keys are erased (same file). */
+        const val ERASE_KEYS_REASON = "Remove your keys"
+        /** The reasons before the saved quantum key is replaced or removed (same file). */
+        const val REPLACE_QUANTUM_REASON = "Replace your quantum key"
+        const val REMOVE_QUANTUM_REASON = "Remove your quantum key"
 
-        /** What the prompt says for the shell's [reason]. The two known kinds need no second line; any other reason is one. */
+        /** What the prompt says for the shell's [reason]. The known ones need no second line; any other reason is one. */
         fun authWords(reason: String): AuthWords = when (reason) {
             in UNLOCK_REASONS -> AuthWords("Unlock Graffito", null)
-            ASK_TO_UNLOCK_OFF_REASON -> AuthWords("Turn off asking to unlock", null)
+            ASK_TO_UNLOCK_OFF_REASON, REPLACE_KEY_REASON, ERASE_KEYS_REASON, REPLACE_QUANTUM_REASON, REMOVE_QUANTUM_REASON -> AuthWords(reason, null)
             else -> AuthWords("Reveal secret", reason)
         }
 

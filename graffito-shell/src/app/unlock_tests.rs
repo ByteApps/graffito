@@ -447,6 +447,7 @@ fn a_reveal_and_a_seed_tap_never_ask_together() {
 
     app.tap(SettingsAction::RevealPrivate);
     assert!(app.st.keys.reveal_asked);
+    app.tap(UiAction::OpenResetConfirm);
     app.tap(ModalsAction::ResetIdentity); // drops that answer
     assert!(!app.st.keys.reveal_asked);
 }
@@ -494,6 +495,7 @@ fn an_answer_after_the_user_moved_on_is_discarded() {
 
     let mut app = App::locked(on(funded(), Route::Settings));
     app.tap(SettingsAction::SetNetwork("signet".into()));
+    app.tap(UiAction::OpenResetConfirm);
     app.tap(ModalsAction::ResetIdentity);
     assert!(app.st.keys.pending_unlock.is_none());
     app.answer(key(ABANDON));

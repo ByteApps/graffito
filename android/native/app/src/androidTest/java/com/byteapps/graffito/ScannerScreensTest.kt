@@ -192,7 +192,7 @@ class ScannerScreensTest {
         rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 0 }
         assertTrue("nothing goes into the field", model.app.dispatched().isEmpty())
         assertTrue(model.app.importKey().importText.isEmpty())
-        assertEquals("scan: that QR code holds no key", model.app.importKey().importNotice)
+        assertEquals("That QR code doesn't hold a key.", model.app.importKey().importNotice)
     }
 
     @Test fun withNoScanOpenInjectingDoesNothing() {

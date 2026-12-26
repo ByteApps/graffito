@@ -1,7 +1,9 @@
 //! Screen.quantum-keys — handlers moved out of `lib.rs` verbatim (U4,
 //! plans/PLAN-graffito-app-arch.md).
 
+use crate::app::person::PersonFor;
 use crate::app::*;
+use crate::QuantumKeysAction;
 
 /// `pq-key-level` (Slint UI string) <-> `passphrase::MlKemLevel` — the
 /// UI only ever needs the short "512"/"768"/"1024" form; config.json and
@@ -118,9 +120,8 @@ pub fn update_pq_keys_screen(&mut self) {
 /// (`app_core::pqkeys::generate_native_private`, plans/PLAN-graffito-quantum-key.md)
 /// — from the level/extra-entropy fields on screen 29, store it into the
 /// SAME `pq-imported` Keychain slot the import flow writes, and update
-/// in-memory state. Called directly when no key exists yet, or from
-/// `on_pq_replace_confirm` once the replace guard is confirmed — never
-/// called while a key exists without that confirm having fired first.
+/// in-memory state. Called by [`State::make_quantum_key`], after the question
+/// and the prompt a saved key needs.
 pub fn do_pq_generate(&mut self) {
     let s = self;
     // Same level as the notebook's derived key — the screen has ONE
@@ -136,29 +137,21 @@ pub fn do_pq_generate(&mut self) {
             return;
         }
     };
-    match boot_keys::store_quantum_key(&armor) {
-        Ok(()) => {
-            let fp = app_core::pqkeys::fingerprint(&kp);
-            println!("cb: pq-key-generate ok level={} fp={fp}", pq_level_str(level));
-            s.view.quantum_keys.pq_gen_extra = "".into();
-            s.view.ui.pq_import_source = "Generated on this device".into();
-            s.keys.pq_imported = Some(kp);
-            s.quantum_key_changed(PqSaved::Yes);
-            s.update_pq_keys_screen();
-        }
-        Err(e) => {
-            println!("cb: pq-key-generate err={e}");
-            s.quantum_key_not_saved();
-            s.view.quantum_keys.pq_import_error = format!("couldn't save this key: {e}").into();
-        }
+    if s.save_quantum_key("generate", &armor) {
+        let fp = app_core::pqkeys::fingerprint(&kp);
+        println!("cb: pq-key-generate ok level={} fp={fp}", pq_level_str(level));
+        s.view.quantum_keys.pq_gen_extra = "".into();
+        s.view.ui.pq_import_source = "Generated on this device".into();
+        s.keys.pq_imported = Some(kp);
+        s.quantum_key_changed(PqSaved::Yes);
+        s.update_pq_keys_screen();
     }
 }
 
 /// Import an external "My quantum key" secret (OpenPGP or Graffito-native
 /// armor) from screen 29's paste/file text field into the SAME
 /// `pq-imported` Keychain slot [`do_pq_generate`] writes. Same calling
-/// convention: direct when no key exists yet, or from
-/// `on_pq_replace_confirm` after the replace guard fires.
+/// convention.
 pub fn do_pq_import(&mut self) {
     let s = self;
     let text = zeroize::Zeroizing::new(s.view.quantum_keys.pq_import_text.as_str().to_string());
@@ -179,21 +172,14 @@ pub fn do_pq_import(&mut self) {
             return;
         }
     };
-    match boot_keys::store_quantum_key(&armor) {
-        Ok(()) => {
-            let fp = app_core::pqkeys::fingerprint(&kp);
-            println!("cb: pq-key-import ok fp={fp}");
-            s.view.quantum_keys.pq_import_text = "".into();
-            s.view.ui.pq_import_source = pq_import_source_label(&imported.source).into();
-            s.keys.pq_imported = Some(kp);
-            s.quantum_key_changed(PqSaved::Yes);
-            s.update_pq_keys_screen();
-        }
-        Err(e) => {
-            println!("cb: pq-key-import err={e}");
-            s.quantum_key_not_saved();
-            s.view.quantum_keys.pq_import_error = format!("couldn't save this key: {e}").into();
-        }
+    if s.save_quantum_key("import", &armor) {
+        let fp = app_core::pqkeys::fingerprint(&kp);
+        println!("cb: pq-key-import ok fp={fp}");
+        s.view.quantum_keys.pq_import_text = "".into();
+        s.view.ui.pq_import_source = pq_import_source_label(&imported.source).into();
+        s.keys.pq_imported = Some(kp);
+        s.quantum_key_changed(PqSaved::Yes);
+        s.update_pq_keys_screen();
     }
 }
 
@@ -234,6 +220,49 @@ pub fn ensure_pq_imported_loaded(&mut self) {
 }
 
 impl State {
+/// Write a new quantum key: the one way it gets to the key store. `false`: it was
+/// not written and the screen says why. Another one is written over only as
+/// [`State::may_change_quantum`] allows; refused, nothing has changed.
+fn save_quantum_key(&mut self, from: &str, armor: &str) -> bool {
+    if !self.may_change_quantum(PersonFor::ReplaceQuantum) {
+        return false;
+    }
+    if let Err(e) = boot_keys::store_quantum_key(armor) {
+        println!("cb: pq-key-{from} err={e}");
+        self.quantum_key_not_saved();
+        self.view.quantum_keys.pq_import_error = format!("couldn't save this key: {e}").into();
+        return false;
+    }
+    true
+}
+
+/// Generate or Import. A key that is saved, or may be, is replaced after the
+/// question (`asked`) and then the prompt; the permission of that prompt stands
+/// for both when the tap runs again.
+pub(in crate::app) fn make_quantum_key(&mut self, kind: PqReplaceKind, asked: bool) {
+    if !asked && !self.person_passed(PersonFor::ReplaceQuantum) && self.quantum_key_may_be_saved() {
+        self.pq_pending_replace = Some(kind);
+        self.view.ui.pq_show_replace_confirm = true;
+        return;
+    }
+    // Text that is no private key gets its own line, and nobody is asked for it.
+    let (usable, again) = match kind {
+        PqReplaceKind::Generate => (true, QuantumKeysAction::PqGenerate),
+        PqReplaceKind::Import => (
+            app_core::pgp_import::parse_mlkem_key(self.view.quantum_keys.pq_import_text.as_str())
+                .is_ok_and(|k| k.secret.is_some()),
+            QuantumKeysAction::PqImportSubmit,
+        ),
+    };
+    if usable && self.quantum_waits_for_person(PersonFor::ReplaceQuantum, again) {
+        return;
+    }
+    match kind {
+        PqReplaceKind::Generate => self.do_pq_generate(),
+        PqReplaceKind::Import => self.do_pq_import(),
+    }
+}
+
 /// A store of a new key failed: the store may hold either key, or none, so the
 /// one in memory does not count any more.
 fn quantum_key_not_saved(&mut self) {
@@ -244,10 +273,11 @@ fn quantum_key_not_saved(&mut self) {
 }
 
 /// Whether a new key may take the place of a saved one, readable or not: the
-/// user is asked first.
+/// user is asked first. "None" is asked for again: it is what the write goes by.
 fn quantum_key_may_be_saved(&self) -> bool {
     self.keys.pq_imported.is_some()
         || matches!(self.keys.pq_look.saved, PqSaved::Yes | PqSaved::Unknown | PqSaved::Lost)
+        || boot_keys::quantum_key_present() != Ok(false)
 }
 
 /// Where a new wallet lands: say that it would use the quantum key of the
@@ -338,24 +368,21 @@ pub fn on_pq_import_file(&mut self) {
     }
 
 pub fn on_pq_generate(&mut self) {
-        if self.quantum_key_may_be_saved() {
-            self.pq_pending_replace = Some(PqReplaceKind::Generate);
-            self.view.ui.pq_show_replace_confirm = true;
-            return;
-        }
-        self.do_pq_generate();
+        self.make_quantum_key(PqReplaceKind::Generate, false);
     }
 
 pub fn on_pq_import_submit(&mut self) {
-        if self.quantum_key_may_be_saved() {
-            self.pq_pending_replace = Some(PqReplaceKind::Import);
-            self.view.ui.pq_show_replace_confirm = true;
-            return;
-        }
-        self.do_pq_import();
+        self.make_quantum_key(PqReplaceKind::Import, false);
     }
 
+/// The front end has asked before it sends this, where it asks at all; the
+/// prompt comes after that.
 pub fn on_pq_import_remove(&mut self) {
+        if self.quantum_waits_for_person(PersonFor::RemoveQuantum, QuantumKeysAction::PqImportRemove)
+            || !self.may_change_quantum(PersonFor::RemoveQuantum)
+        {
+            return;
+        }
         let gone = boot_keys::remove_quantum_key();
         // Also when it is still saved: that copy may no longer open, and no new
         // note may be sealed to a key that is only in memory. Sign reads it.

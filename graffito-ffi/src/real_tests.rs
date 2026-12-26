@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 mod away;
 #[path = "ask_to_unlock_tests.rs"]
 mod ask_to_unlock;
+#[path = "replace_key_tests.rs"]
+mod replace_key;
 
 static REAL_LOCK: Mutex<()> = Mutex::new(());
 
@@ -60,6 +62,8 @@ struct RecHost {
     clipboard: Mutex<Option<String>>,
     /// `authenticate` answers "not verified".
     refuses: std::sync::atomic::AtomicBool,
+    /// Runs while the next `authenticate` is up, and answers it.
+    during_check: Mutex<Option<Box<dyn FnOnce() -> bool + Send>>>,
     /// What `pick_secret_file` returns once.
     secret_pick: Mutex<Option<PickedSecret>>,
     /// Content handed to `save_secret_file` (for the no-temp-copy check).
@@ -140,6 +144,10 @@ impl PlatformHost for RecHost {
     }
     fn authenticate(&self, _reason: String) -> bool {
         self.rec("authenticate");
+        let during = self.during_check.lock().unwrap().take();
+        if let Some(during) = during {
+            return during();
+        }
         !self.refuses.load(std::sync::atomic::Ordering::SeqCst)
     }
     fn set_secure_screen(&self, on: bool) {
@@ -1376,7 +1384,7 @@ fn an_import_paste_error_is_a_notice_that_back_clears() {
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
     f.wait("import", |a| a.route() == Route::ImportKey);
     f.app.dispatch(Action::ImportKey(ImportKeyAction::PasteImport));
-    f.wait("notice", |a| a.import_key().import_notice == "clipboard empty");
+    f.wait("notice", |a| a.import_key().import_notice == graffito_shell::copy::IMPORT_CLIPBOARD_EMPTY);
     assert!(!f.app.import_key().import_ready);
     assert!(f.app.ui().status.is_empty(), "not the status path");
     f.app.dispatch(Action::Ui(UiAction::NavBack));
@@ -1508,7 +1516,7 @@ fn key_scan_flow(f: &Fixture) {
     let s = f.app.scan_session();
     let blob: Vec<u8> = (0..17u8).map(|i| 0x80 | i).collect();
     assert_eq!(push(&s, &blob, 0), ScanStep::Done);
-    f.wait("notice", |a| a.import_key().import_notice == graffito_shell::scan::IMPORT_SCAN_UNREADABLE);
+    f.wait("notice", |a| a.import_key().import_notice == graffito_shell::copy::IMPORT_SCAN_UNREADABLE);
     assert!(!f.app.ui().scanning);
     assert_eq!(f.app.import_key().import_text.as_str(), LEGAL, "field unchanged");
 }

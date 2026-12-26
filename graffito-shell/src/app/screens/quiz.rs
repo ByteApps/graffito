@@ -47,6 +47,9 @@ pub fn on_quiz_submit(&mut self, answer: &str) {
             self.view.ui.status = "mismatch — check your written words and try again".into();
             return;
         }
+        if self.quiz_waits_for_person(answer) {
+            return;
+        }
         // A freshly created seed is a NEW identity — start at account 0, never
         // inheriting a persisted account from a previous identity (Sal
         // 2026-07-22; config.account survives an identity reset).

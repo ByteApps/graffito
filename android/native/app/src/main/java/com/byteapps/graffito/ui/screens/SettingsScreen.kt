@@ -46,9 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -141,22 +139,12 @@ fun SettingsScreen(
 
 /**
  * The shell's status line, pinned: Settings is a long list, and a message under its last row was never seen. It takes
- * its own space at the bottom (the list ends above it), wraps, and scrolls in itself when it is very long, so a large
- * font with the keyboard up still leaves room for the field. Gone as soon as the shell clears the status.
+ * its own space at the bottom (the list ends above it). Gone as soon as the shell clears the status.
  */
 @Composable
 private fun SettingsStatusBar(status: String) {
     if (status.isEmpty()) return
-    PinnedBar {
-        Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 12.dp)) {
-            // Not [StatusLine]: that one is error-coloured, and the shell does not say which of its messages are errors
-            // (a sync that finishes while Settings is open is one of them).
-            Text(
-                status, Modifier.fillMaxWidth().testTag(Ids.STATUS).semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
+    PinnedBar { PinnedStatus(status) }
 }
 
 // ---- building blocks ---------------------------------------------------------------------------

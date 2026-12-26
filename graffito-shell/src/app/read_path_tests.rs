@@ -545,6 +545,7 @@ fn only_mode_entries_die_with_a_reset_an_archive_and_a_gone_notebook() {
     // Reset clears everything.
     st.only_senders.insert(own, vec![ALICE.into()]);
     st.unaccepted.insert("x".into());
+    st.on_open_reset_confirm();
     st.on_reset_identity();
     assert!(st.only_senders.is_empty() && st.unaccepted.is_empty());
 }
@@ -747,6 +748,7 @@ fn leaving_the_note_screen_clears_its_text_and_passphrase_and_returning_reopens_
     assert_eq!(st.view.note.note_body, "only for the open screen");
     assert!(st.view.note.note_detail.contains("only for the open screen"));
     // Reset clears it too.
+    st.on_open_reset_confirm();
     st.on_reset_identity();
     assert_eq!(st.view.note.note_body, "");
 }

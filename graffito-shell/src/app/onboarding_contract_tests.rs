@@ -607,6 +607,7 @@ fn import_suggestions_are_cleared_on_confirm_and_reset() {
     typed(&mut st, "abandon act");
     assert!(!suggestion_words(&st).is_empty());
     assert!(!st.view.import_key.import_suggestions.is_empty());
+    st.on_open_reset_confirm();
     st.on_reset_identity();
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert!(st.view.import_key.import_text.is_empty());
@@ -912,15 +913,28 @@ fn a_paste_or_file_error_leaves_readiness_alone_and_uses_the_status() {
     assert!(st.view.import_key.import_ready, "the text did not change");
     assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Valid(_)));
     assert!(st.view.ui.status.is_empty(), "not the toast/status path");
-    assert_eq!(st.view.import_key.import_notice, "clipboard empty");
+    assert_eq!(st.view.import_key.import_notice, crate::copy::IMPORT_CLIPBOARD_EMPTY);
     // The next edit clears it.
     typed(&mut st, ABANDON);
     assert!(st.view.import_key.import_notice.is_empty());
     // Leaving the screen clears it too.
     run(&mut st, ImportKeyAction::PasteImport);
-    assert_eq!(st.view.import_key.import_notice, "clipboard empty");
+    assert_eq!(st.view.import_key.import_notice, crate::copy::IMPORT_CLIPBOARD_EMPTY);
     back(&mut st);
     assert!(st.view.import_key.import_notice.is_empty());
+}
+
+/// The error can name the file or quote what is in it: the view says neither.
+#[test]
+fn an_unreadable_key_file_says_only_that() {
+    let mut st = stub();
+    let host = Arc::new(TestHost::new());
+    host.fail_next_pick("read failed: my-key-backup.txt");
+    st.host = host;
+    st.view.ui.screen = Route::ImportKey;
+    run(&mut st, ImportKeyAction::ImportFile);
+    assert_eq!(st.view.import_key.import_notice, crate::copy::IMPORT_FILE_UNREADABLE);
+    assert!(!format!("{:?}", st.view.import_key).contains("my-key-backup") && st.view.ui.status.is_empty());
 }
 
 #[test]
@@ -928,7 +942,7 @@ fn a_successful_paste_clears_the_notice() {
     let mut st = stub();
     st.view.ui.screen = Route::ImportKey;
     run(&mut st, ImportKeyAction::PasteImport);
-    assert_eq!(st.view.import_key.import_notice, "clipboard empty");
+    assert_eq!(st.view.import_key.import_notice, crate::copy::IMPORT_CLIPBOARD_EMPTY);
     st.host.set_clipboard_text(ABANDON);
     run(&mut st, ImportKeyAction::PasteImport);
     assert!(st.view.import_key.import_notice.is_empty());

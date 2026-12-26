@@ -167,8 +167,28 @@ class OnboardingScreenshotsTest {
         show(fixture("import-key-invalid"))
         snap("import-invalid")
         val invalid = feedbackArea("import-invalid")
-        show(fixture("import-key").let { it.copy(importKey = it.importKey.copy(importText = secret(""), importReady = false, importFeedbackKind = ImportFeedbackKind.Empty, importNotice = "Clipboard is empty.", importSuggestions = secret(""))) })
+        show(fixture("import-key").let { it.copy(importKey = it.importKey.copy(importText = secret(""), importReady = false, importFeedbackKind = ImportFeedbackKind.Empty, importNotice = "Nothing to paste. Copy your recovery phrase or key first.", importSuggestions = secret(""))) })
         snap("import-notice")
+
+        // Import over a saved key: the question, opened with Import, and the line after a prompt that was not passed.
+        val over = fixture("import-key-valid").copy(onboarding = fixture("onboarding-saved-key").onboarding)
+        show(over)
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).settledClick(rule)
+        rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.KEY_LOST_CONFIRM).fetchSemanticsNodes().size == 1 }
+        rule.waitForIdle(); Thread.sleep(700)
+        snap("import-replace-dialog")
+        rule.onNodeWithText("Cancel").settledClick(rule); rule.waitForIdle(); Thread.sleep(400)
+        show(over.copy(importKey = over.importKey.copy(importNotice = "Not confirmed, so your saved key was not replaced.")))
+        snap("import-not-confirmed")
+        show(over.copy(importKey = over.importKey.copy(importNotice = "Not saved: this phone still has its old key. Try again to replace it.")))
+        snap("import-not-saved")
+        // The same question while the saved key can no longer be opened.
+        show(over.copy(onboarding = fixture("onboarding-key-lost").onboarding))
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).settledClick(rule)
+        rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.KEY_LOST_CONFIRM).fetchSemanticsNodes().size == 1 }
+        rule.waitForIdle(); Thread.sleep(700)
+        snap("import-replace-dialog-key-lost")
+        rule.onNodeWithText("Cancel").settledClick(rule); rule.waitForIdle(); Thread.sleep(400)
 
         // Import: a phrase still being typed is neutral, not an error: the core says "N of 12 words".
         show(fixture("import-key-incomplete"))
@@ -221,7 +241,7 @@ class OnboardingScreenshotsTest {
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_DICE_CLEAR_CONFIRM).fetchSemanticsNodes().size == 1 }
         rule.waitForIdle(); Thread.sleep(900)
         snap("dice-start-over-dialog")
-        assertEquals(22, n)
+        assertEquals(26, n)
         // Collected over the whole pass so one run names every offender, not only the first.
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

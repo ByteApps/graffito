@@ -131,6 +131,24 @@ class AuthPromptTest {
         assertThrows(TimeoutException::class.java) { noticeOfAnUnansweredCheck(host, PROMPT_UP_MS) }
     }
 
+    /** [AndroidPlatformHost.checking] while a check waits for its answer, here for the time limit of a held main thread, so no prompt opens. */
+    @Test fun aCheckIsReportedWhileItWaitsAndNotAfter() {
+        val host = AndroidPlatformHost(target, authTimeoutMs = 2_000)
+        assertFalse("nothing asked yet", host.checking.value)
+        val release = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post { release.await(WAIT_MS, TimeUnit.MILLISECONDS) }
+        try {
+            val answer = ask(host)
+            val end = System.currentTimeMillis() + 1_500
+            while (!host.checking.value && System.currentTimeMillis() < end) Thread.sleep(10)
+            assertTrue("a check is up", host.checking.value)
+            assertFalse(answer.get(WAIT_MS, TimeUnit.MILLISECONDS))
+            assertFalse("and over", host.checking.value)
+        } finally {
+            release.countDown()
+        }
+    }
+
     /** The outcome rules behind the prompt, without one: a real success needs a person. */
     @Test fun nothingAfterTheLimitGrantsAndOnlyOneAnswerSpeaks() {
         fun check() = AndroidPlatformHost.AuthCheck()

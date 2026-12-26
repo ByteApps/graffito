@@ -59,6 +59,43 @@ pub const ASK_TO_UNLOCK_KEPT: &str = "Not confirmed, so Graffito still asks to u
 /// `ui.status` when the choice could not be written.
 pub const ASK_TO_UNLOCK_UNSAVED: &str = "Could not save this setting, so nothing was changed.";
 
+/// The system prompt's reason before a new key replaces the saved one.
+pub const REPLACE_KEY_REASON: &str = "Replace your saved key";
+
+/// The system prompt's reason before Settings erases the wallet.
+pub const ERASE_KEYS_REASON: &str = "Remove your keys";
+
+/// That check was not passed, or not taken any more: nothing was written.
+pub const KEY_NOT_REPLACED: &str = "Not confirmed, so your saved key was not replaced.";
+
+/// The check before an erase was not passed: nothing was deleted.
+pub const KEYS_NOT_ERASED: &str = "Not confirmed, so your keys were not removed.";
+
+/// The system prompt's reasons before the saved quantum key is replaced or
+/// removed.
+pub const REPLACE_QUANTUM_REASON: &str = "Replace your quantum key";
+pub const REMOVE_QUANTUM_REASON: &str = "Remove your quantum key";
+
+/// That check was not passed, or not taken any more: the quantum key stays.
+pub const QUANTUM_REPLACE_NOT_CONFIRMED: &str = "Not confirmed, so your quantum key was not replaced.";
+pub const QUANTUM_REMOVE_NOT_CONFIRMED: &str = "Not confirmed, so your quantum key was not removed.";
+
+/// A new key without an answer to "Replace the saved key?", whether or not the
+/// saved one can still be opened.
+pub const SAVED_KEY_STAYS: &str = "Not saved: this phone still has its old key. Try again to replace it.";
+
+/// The import screen's notice when Paste found no text.
+pub const IMPORT_CLIPBOARD_EMPTY: &str = "Nothing to paste. Copy your recovery phrase or key first.";
+
+/// The import screen's notice when the chosen file could not be read. The
+/// error's own text is not shown.
+pub const IMPORT_FILE_UNREADABLE: &str = "Couldn't read that file.";
+
+/// The import screen's notice when a key scan read a QR code that holds no key
+/// text (empty, or binary that is not a compact SeedQR). The field keeps what it
+/// had; nothing scanned is written into it.
+pub const IMPORT_SCAN_UNREADABLE: &str = "That QR code doesn't hold a key.";
+
 /// `ui.status` when the key store has no key for the open wallet.
 pub const UNLOCK_NO_KEY: &str = "Could not unlock: no saved key was found.";
 
@@ -354,10 +391,10 @@ pub const KEYSTORE_KEY_LOST_TITLE: &str = "Your saved key can't be opened on thi
 /// The key-lost card's explanation (`OnboardingView::key_lost_body`).
 pub const KEYSTORE_KEY_LOST_BODY: &str = "Your phone's key store no longer has what unlocks your saved key. Restore it from your recovery phrase or key backup (WIF, xprv or hex). Nothing has been deleted. Restoring or creating a key replaces the saved key.";
 
-/// The confirmation before "Create a new key" from the key-lost card
-/// (`OnboardingView::key_lost_replace_warning`): creating saves a new key
-/// over the old wallet file.
-pub const KEYSTORE_KEY_LOST_REPLACE_WARNING: &str = "A new key replaces the saved key on this phone. The old key can then only come back from its recovery phrase or key backup.";
+/// The question before a create or an import while the saved key can no longer
+/// be opened (`OnboardingView::key_lost_replace_warning`): the new key is saved
+/// over the old wallet file. It can be the same key again, from its backup.
+pub const KEYSTORE_KEY_LOST_REPLACE_WARNING: &str = "If you replace the saved key on this phone with a different one, the old key can only come back from its recovery phrase or key backup.";
 
 /// The title of the confirmation before any create while a saved wallet is
 /// on this phone (`OnboardingView::create_replace_title`), key-lost or not.
@@ -365,9 +402,9 @@ pub const SAVED_WALLET_REPLACE_TITLE: &str = "Replace the saved key?";
 
 /// The confirmation's warning when this phone has a saved wallet that is not
 /// known to be lost (`OnboardingView::create_replace_warning`): a relaunch
-/// with auto-unlock off, or before the boot unlock has answered. Creating
-/// saves the new key over it.
-pub const SAVED_WALLET_REPLACE_WARNING: &str = "This phone already has a saved key. A new key replaces it. The old key can then only come back from its recovery phrase or key backup.";
+/// with auto-unlock off, or before the boot unlock has answered. A create or
+/// an import saves its key over it.
+pub const SAVED_WALLET_REPLACE_WARNING: &str = "This phone already has a saved key. If you replace it with a different one, the old key can only come back from its recovery phrase or key backup.";
 
 /// `SettingsView::key_storage_line`, by the level Android reports for the
 /// saved key. Worded as a report: the app does not verify it.

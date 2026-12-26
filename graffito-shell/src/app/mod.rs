@@ -12,6 +12,7 @@ pub mod screens;
 pub mod util;
 pub mod key_state;
 mod seed_cell;
+mod person;
 pub(crate) mod away;
 pub(crate) mod unlock;
 
@@ -261,6 +262,9 @@ pub(crate) enum WelcomeBusy {
     /// `RestoreSavedKey` was accepted and its keychain read runs on a worker;
     /// ended by [`State::finish_restore`].
     Restore,
+    /// A create over the saved key waits for the system prompt; ended by
+    /// [`State::finish_person`].
+    Person,
 }
 
 /// [`State::create_replace_ack`]: which create confirmation the user
@@ -546,6 +550,8 @@ pub struct State {
     /// `BootOptions::can_ask_to_unlock`, then what `UiAction::SetCanAskToUnlock`
     /// says.
     pub(in crate::app) can_ask_to_unlock: bool,
+    /// `BootOptions::asks_before_import`.
+    pub(in crate::app) asks_before_import: bool,
     /// The user's saved choice (config.json "ask_to_unlock"); `None` = never
     /// chosen, which is on. What counts is [`State::asks_to_unlock`].
     pub(in crate::app) ask_to_unlock_saved: Option<bool>,
@@ -1523,6 +1529,8 @@ impl State {
                 pq_look: Default::default(),
                 pending_unlock: None,
                 reveal_asked: false,
+                person_ask: None,
+                person_pass: None,
                 material: Default::default(),
                 pending_import: None,
                 pending_mnemonic: None,
@@ -1582,6 +1590,7 @@ impl State {
             block_screenshots: false,
             block_screenshots_saved: None,
             can_ask_to_unlock: false,
+            asks_before_import: false,
             ask_to_unlock_saved: None,
             ask_off: AskOff::Idle,
             saved_key_present: false,
@@ -1786,7 +1795,7 @@ pub fn settle_create_guard(&mut self) {
     let applies = self.create_replaces_saved();
     if !applies && self.create_replace_ack != CreateReplaceAck::None {
         println!("cb: create acknowledge-replace cleared");
-        self.create_replace_ack = CreateReplaceAck::None;
+        self.forget_replace_consent();
     }
     self.view.onboarding.set_create_replaces_saved(applies);
     self.view.onboarding.create_guard_pending = self.boot_check_pending;
@@ -1802,18 +1811,31 @@ pub fn settle_create_guard(&mut self) {
 /// once and changes nothing. Evaluated from the source fields, never from
 /// the published flag.
 pub(crate) fn create_refused(&self) -> bool {
-    if self.view.onboarding.key_lost {
-        if self.create_replace_ack != CreateReplaceAck::KeyLost {
-            println!("cb: door-create refused key-lost");
-            return true;
-        }
-        return false;
+    let refused = self.replace_unanswered();
+    if refused {
+        println!("cb: door-create refused {}", if self.view.onboarding.key_lost { "key-lost" } else { "saved-wallet" });
     }
-    if self.create_replaces_saved() && self.create_replace_ack == CreateReplaceAck::None {
-        println!("cb: door-create refused saved-wallet");
-        return true;
+    refused
+}
+
+/// Whether a saved key would be replaced without an answer to the question that
+/// goes with what is known of it now. At the quiz an answer from before the key
+/// was lost still counts: the new words are written down, and there is less to
+/// replace than when it was given.
+pub(in crate::app) fn replace_unanswered(&self) -> bool {
+    match self.view.onboarding.key_lost {
+        true if self.view.ui.screen == Route::Quiz => self.create_replace_ack == CreateReplaceAck::None,
+        true => self.create_replace_ack != CreateReplaceAck::KeyLost,
+        false => self.create_replaces_saved() && self.create_replace_ack == CreateReplaceAck::None,
     }
-    false
+}
+
+/// The answer to that question.
+pub(in crate::app) fn replace_ack_now(&self) -> CreateReplaceAck {
+    match self.view.onboarding.key_lost {
+        true => CreateReplaceAck::KeyLost,
+        false => CreateReplaceAck::SavedWallet,
+    }
 }
 
 /// Whether the pending boot check is the ONLY thing guarding a create: no
@@ -2004,6 +2026,8 @@ mod key_lost_tests;
 mod key_storage_tests;
 #[cfg(test)]
 mod create_guard_tests;
+#[cfg(test)]
+mod replace_key_tests;
 #[cfg(test)]
 mod driver_boot_order_tests;
 #[cfg(test)]

@@ -232,7 +232,7 @@ fn a_qr_with_no_key_is_refused_and_writes_nothing_into_the_field() {
     assert_eq!(push(&s, &blob, 0), ScanStep::Done);
     assert!(app.dispatched().is_empty(), "no import action");
     assert!(app.import_key().import_text.is_empty());
-    assert_eq!(app.import_key().import_notice, graffito_shell::scan::IMPORT_SCAN_UNREADABLE);
+    assert_eq!(app.import_key().import_notice, graffito_shell::copy::IMPORT_SCAN_UNREADABLE);
     assert!(!app.ui().scanning, "the scanner closes so the notice shows");
 }
 

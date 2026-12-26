@@ -496,6 +496,46 @@ fn sources(st: &State) -> Vec<&str> {
     st.mixed_selected.iter().map(|(s, ..)| s.as_str()).collect()
 }
 
+/// The mixed Sign with the seed locked: coins of two external wallets are
+/// refused before anything is asked, and with one of them the seed is asked for.
+#[test]
+fn coins_of_two_external_wallets_are_refused_before_the_seed() {
+    for own in ["spending", "change"] {
+        let (mut st, desk) = drafting(ABANDON);
+        let other = add_other(&mut st);
+        pay_outside(&mut st, &desk, &THREE[..1]);
+        st.payfrom_wallet_coins.insert(other.clone(), found(&[(7, 90_000)]).utxos);
+        super::money_text_tests::add_spending(&mut st, 90_000);
+        st.spending_scanned = true;
+        st.change_coins = vec![app_core::chain::ChangeCoin {
+            index: 0,
+            address: String::new(),
+            script_pubkey_hex: String::new(),
+            txid: "ef".repeat(32),
+            vout: 1,
+            value: 40_000,
+            confirmed: true,
+        }];
+        let (panel, coin) = match own {
+            "spending" => ("spending", format!("{}:0", "ab".repeat(32))),
+            _ => ("notebook", format!("{}:1", "ef".repeat(32))),
+        };
+        st.dispatch_pay_from(PayFromAction::ToggleCoin(panel.into(), coin));
+        toggle(&mut st, &other, 7);
+        assert!(sources(&st).contains(&own) && st.two_external_wallets(), "{:?}", sources(&st));
+        st.view.ui.screen = Route::Compose;
+        st.keys.pq_look.set(PqSaved::No); // Compose has asked
+        let mut app = super::unlock_tests::App::locked(st);
+        app.tap(ComposeAction::ComposeSendMixed);
+        assert_eq!((app.asked(), app.status()), (0, crate::copy::ONE_EXTERNAL_WALLET), "{own}");
+        assert!(app.st.keys.pending_unlock.is_none() && app.st.pending_broadcast.is_none(), "{own}");
+        assert!(app.st.built_psbt.is_none() && app.st.view.ui.screen == Route::Compose, "{own}");
+        toggle(&mut app.st, &other, 7);
+        app.tap(ComposeAction::ComposeSendMixed);
+        assert_eq!((app.asked(), app.status()), (1, crate::copy::UNLOCK_WAITING), "{own}: one wallet");
+    }
+}
+
 #[test]
 fn another_external_wallet_put_to_use_replaces_the_first() {
     let (mut st, desk) = drafting(ABANDON);

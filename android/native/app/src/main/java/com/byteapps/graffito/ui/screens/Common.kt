@@ -27,6 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,6 +104,25 @@ fun StatusLine(status: String, modifier: Modifier = Modifier) {
         status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
         modifier = modifier.fillMaxWidth().testTag(Ids.STATUS),
     )
+}
+
+/**
+ * The shell's message inside a [PinnedBar]: always in view, above the keyboard. It wraps, and scrolls in itself when
+ * it is very long, so a large font with the keyboard up still leaves room for the field. Nothing without a message.
+ * [error]: it is known to be one, and is coloured as [StatusLine] is.
+ */
+@Composable
+fun PinnedStatus(status: String, tag: String = Ids.STATUS, error: Boolean = false) {
+    if (status.isEmpty()) return
+    Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 12.dp)) {
+        // Not [StatusLine]: that one is error-coloured, and the shell does not say which of its messages are errors
+        // (a sync that finishes while Settings is open is one of them).
+        Text(
+            status, Modifier.fillMaxWidth().testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }
 
 /** Keys, addresses and hashes: monospaced, middle-truncated when [middle] is set. */

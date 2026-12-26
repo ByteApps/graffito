@@ -101,6 +101,18 @@ class AskToUnlockRealModeTest {
         assertEquals(AuthPromptTest.deviceSecure(), model.app.settings().askToUnlock)
     }
 
+    /** The same extras in a test-hooks build that no test started: they answer nothing, and the phone decides. */
+    @Test fun outsideAnInstrumentedRunTheExtrasDoNotAnswer() {
+        InstrumentedRun.active = false
+        try {
+            launch(canAsk = !AuthPromptTest.deviceSecure(), auth = true)
+            assertNull("no answer for the screen lock check", model.host.authenticateStub)
+            assertEquals("the phone says whether it can ask", AuthPromptTest.deviceSecure(), model.canAskToUnlock.value)
+        } finally {
+            InstrumentedRun.active = true
+        }
+    }
+
     @Test fun openingTheAppAsksAndTheSwitchTurnsItOffOnlyAfterACheck() {
         launch()
         importKey()

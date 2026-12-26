@@ -27,6 +27,12 @@ pub struct BootOptions {
     /// that has a screen lock. `false` everywhere else (the default): then
     /// `"ask_to_unlock"` is not looked at and every read stays as it was.
     pub can_ask_to_unlock: bool,
+    /// Whether this front end shows the replace question before an import over
+    /// a saved key and sends its answer (`CreateAcknowledgeReplace`) first; an
+    /// import without it is then refused. Not needed with `can_ask_to_unlock`,
+    /// which includes it. `false` (the default: the Slint app, the Apple app)
+    /// until its import screen asks: an import goes through as it always did.
+    pub asks_before_import: bool,
 }
 
 /// [`boot_state`] in the shape the Slint adapter holds it.
@@ -214,6 +220,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
             pq_look: Default::default(),
             pending_unlock: None,
             reveal_asked: false,
+            person_ask: None,
+            person_pass: None,
             material: Default::default(),
             pending_import: None,
             pending_mnemonic: None,
@@ -265,6 +273,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         block_screenshots,
         block_screenshots_saved,
         can_ask_to_unlock: opts.can_ask_to_unlock,
+        asks_before_import: opts.asks_before_import,
         ask_to_unlock_saved,
         ask_off: AskOff::Idle,
         saved_key_present: false,

@@ -147,6 +147,7 @@ fn an_identity_reset_drops_the_staged_phrase() {
     let mut st = staged();
     // The confirmed step of Settings' reset (the test `run` helper does not
     // route Modals actions).
+    st.on_open_reset_confirm();
     st.dispatch_modals(crate::ModalsAction::ResetIdentity);
     st.settle_screens();
     assert_eq!(st.view.ui.screen, Route::Onboarding);

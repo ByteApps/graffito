@@ -1,0 +1,1 @@
+- Launch extras for tests: The extras that answer for the screen lock count only in an instrumented run. Gate: `AskToUnlockRealModeTest.outsideAnInstrumentedRunTheExtrasDoNotAnswer`.

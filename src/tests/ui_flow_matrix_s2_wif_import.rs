@@ -49,6 +49,7 @@ fn wif_import_lands_on_home_with_pinned_address() {
     assert_eq!(ident.address, PINNED_WIF_ADDR);
     assert_eq!(ident.kind, "wif");
 
+    app.global::<Ui>().set_show_reset_confirm(true); // Settings' own tap
     st.sync_in(&app);
     st.on_reset_identity();
     st.sync_out(&app);

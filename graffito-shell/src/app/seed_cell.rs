@@ -241,6 +241,21 @@ impl SeedCell {
         self.inner().away
     }
 
+    /// Called on a worker: which stay on screen this is, once the app is there.
+    /// `None` when it has not come back after `wait`.
+    pub(in crate::app) fn wait_here(&self, wait: Duration) -> Option<u64> {
+        let waited = self.0 .1.wait_timeout_while(self.inner(), wait, |c| c.away);
+        let (c, _) = waited.unwrap_or_else(|e| e.into_inner());
+        (!c.away).then_some(c.epoch)
+    }
+
+    /// Whether the app has not left the screen since [`SeedCell::wait_here`]
+    /// gave `epoch`.
+    pub(in crate::app) fn is_here(&self, epoch: u64) -> bool {
+        let c = self.inner();
+        !c.away && c.epoch == epoch
+    }
+
     pub(in crate::app) fn note_can_ask(&self, can: bool) {
         self.inner().can_ask = Some(can);
     }

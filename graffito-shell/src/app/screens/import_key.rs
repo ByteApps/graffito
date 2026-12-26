@@ -131,6 +131,7 @@ impl State {
 /// (the action's `Secret`); this handler makes no plain copy of it.
 pub fn on_import_changed(&mut self, text: &str) {
         self.view.import_key.import_notice = "".into();
+        self.import_text_changed(text); // may say that a waiting Confirm was given up
         let t = text.trim();
         if t.is_empty() {
             self.view.import_key.import_feedback = "".into();
@@ -240,6 +241,9 @@ pub fn on_import_confirm(&mut self, text: &str) {
         }
         let hierarchical = is_hierarchical(text.trim(), self.network);
         drop(parsed);
+        if self.import_waits_for_person(text.trim()) {
+            return;
+        }
         match self.activate_at(0, 0, text.trim(), SeedSource::Save) {
             Ok(()) => {
                 println!("cb: import ok");
@@ -266,6 +270,7 @@ pub fn on_import_confirm(&mut self, text: &str) {
             Err(e) => {
                 // A fixed token: the error's text stays in the view only.
                 println!("cb: import err=activate");
+                self.import_failed();
                 // Not `import_invalid`: the text itself parsed, so a retry
                 // (a keychain hiccup) must stay possible.
                 self.view.import_key.import_feedback_ok = false;
@@ -288,7 +293,7 @@ pub fn on_paste_import(&mut self) {
                 ));
             }
             None => {
-                self.import_invalid("clipboard empty".into());
+                self.import_invalid(crate::copy::IMPORT_CLIPBOARD_EMPTY.into());
             }
         }
     }
@@ -312,8 +317,8 @@ pub fn on_import_file(&mut self) {
                         crate::ImportKeyAction::ImportChanged(crate::Secret::from(text.trim())).into(),
                     ));
                 }
-                Err(e) => {
-                    self.import_invalid(format!("file: {e}"));
+                Err(_) => {
+                    self.import_invalid(crate::copy::IMPORT_FILE_UNREADABLE.into());
                 }
             }
         }

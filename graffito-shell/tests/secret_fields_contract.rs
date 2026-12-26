@@ -19,6 +19,8 @@ const KEY_STATE_FIELDS: &[&str] = &[
     "pending_unlock",
     "pq_look",
     "reveal_asked",
+    "person_ask",
+    "person_pass",
     "pq_passphrase_generated",
     "reveal_formats",
 ];

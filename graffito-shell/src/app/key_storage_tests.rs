@@ -117,6 +117,7 @@ fn a_reset_takes_the_line_and_the_warning_down() {
         open_settings(&mut st);
         assert!(!line(&st).is_empty() || warning(&st).0, "something to take down");
         // The backend forgets the level on a delete; the view must not depend on it.
+        st.on_open_reset_confirm();
         st.dispatch_modals(ModalsAction::ResetIdentity);
         assert_eq!(st.view.ui.screen, Route::Onboarding);
         assert_eq!((line(&st), warning(&st)), ("", NO_WARNING), "{level:?}");

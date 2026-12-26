@@ -127,6 +127,7 @@ pub enum HostCall {
 pub struct TestHost {
     calls: Mutex<Vec<HostCall>>,
     clipboard: Mutex<Option<String>>,
+    pick_error: Mutex<Option<String>>,
 }
 
 impl TestHost {
@@ -142,6 +143,11 @@ impl TestHost {
     /// Preload the clipboard as if the user had copied `text`.
     pub fn set_clipboard(&self, text: &str) {
         *self.clipboard.lock().expect("clipboard") = Some(text.to_string());
+    }
+
+    /// The next `pick_file` fails with `error` instead of cancelling.
+    pub fn fail_next_pick(&self, error: &str) {
+        *self.pick_error.lock().expect("pick_error") = Some(error.to_string());
     }
 
     fn rec(&self, c: HostCall) {
@@ -165,7 +171,7 @@ impl Host for TestHost {
     }
     fn pick_file(&self, _filters: FileFilters<'_>, _secret: bool) -> Result<Option<PickedFile>, String> {
         self.rec(HostCall::PickFile);
-        Ok(None)
+        self.pick_error.lock().expect("pick_error").take().map_or(Ok(None), Err)
     }
     fn save_file(&self, name: &str, data: &[u8], _secret: bool) -> Result<bool, String> {
         self.rec(HostCall::SaveFile(name.to_string()));

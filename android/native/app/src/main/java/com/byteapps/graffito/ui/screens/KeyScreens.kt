@@ -104,6 +104,7 @@ import uniffi.graffito_shell.BackupWordsView
 import uniffi.graffito_shell.DiceView
 import uniffi.graffito_shell.ImportFeedbackKind
 import uniffi.graffito_shell.ImportKeyView
+import uniffi.graffito_shell.OnboardingView
 import uniffi.graffito_shell.QuizView
 import uniffi.graffito_shell.Route
 
@@ -471,27 +472,52 @@ fun applySuggestion(text: String, suggestion: String): String {
     return "$head$suggestion "
 }
 
+/**
+ * While a saved wallet would be written over (`onboarding.createReplacesSaved`), Import first asks, with the dialog the
+ * create doors use; Cancel leaves everything as it is. The answer goes to the shell before the import does, and the
+ * shell then shows the system prompt ([lockCheckUp]) unless the saved key is lost or the phone has no screen lock.
+ */
 @Composable
 fun ImportKeyScreen(
     view: ImportKeyView,
+    onboarding: OnboardingView,
+    /** A screen lock check is up (`AndroidPlatformHost.checking`): the import is waiting for its answer. */
+    lockCheckUp: Boolean,
     onText: (String) -> Long,
     onPaste: () -> Unit,
     onScan: () -> Unit,
     onFile: () -> Unit,
+    /** The question was answered: `OnboardingAction.CreateAcknowledgeReplace`. */
+    onAcknowledgeReplace: () -> Unit,
     onConfirm: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val field = rememberShellField(view.importText.reveal(), ViewSection.IMPORT_KEY, onText)
     // Confirm activates the key and then leaves the screen: a second tap before that must not run it again.
     val guard = rememberActionGuard(ViewSection.IMPORT_KEY)
+    // The question is up. Only that: the text stays in its field until it is sent.
+    var asking by remember { mutableStateOf(false) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val confirm = {
+        // Before the boot check has answered, the shell does not take an answer; it refuses the import and says why.
+        if (onboarding.createReplacesSaved && !onboarding.createGuardPending) {
+            // Closes the keyboard, for the dialog and for the line that may follow it.
+            focus.clearFocus()
+            asking = true
+        } else {
+            guard.run { onConfirm(field.text) }
+        }
+    }
     val kind = view.importFeedbackKind
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     ScreenScaffold(
         Route.IMPORT_KEY, "Import key", onBack, compact = true,
         bottomBar = {
             PinnedBar {
+                // Above the button and the keyboard, not under the field, which a long phrase in a large font scrolls away.
+                PinnedStatus(view.importNotice)
                 MainButton(
-                    onClick = { guard.run { onConfirm(field.text) } }, enabled = view.importReady && !guard.busy,
+                    onClick = confirm, enabled = view.importReady && !guard.busy && !lockCheckUp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.IMPORT_CONFIRM),
                 ) { Text("Import") }
             }
@@ -507,19 +533,15 @@ fun ImportKeyScreen(
                     // One line is always reserved, so the help text below does not jump as the feedback comes and goes.
                     Box(Modifier.testTag(Ids.IMPORT_FEEDBACK).semantics(mergeDescendants = true) {}) {
                         Text("\u00A0", style = MaterialTheme.typography.bodySmall)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            // A notice ("Clipboard is empty.") is information, not an error.
-                            if (view.importNotice.isNotEmpty()) Text(view.importNotice, color = muted)
-                            when (kind) {
-                                // Not wrong, just not finished: the core's "N of 12 words", in the neutral colour.
-                                is ImportFeedbackKind.Incomplete -> Text(kind.v1, color = muted)
-                                is ImportFeedbackKind.Valid -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(16.dp), tint = successColor)
-                                    Text("${kind.v1} · OK", color = muted)
-                                }
-                                is ImportFeedbackKind.Invalid -> Text(kind.v1, color = MaterialTheme.colorScheme.error)
-                                else -> {}
+                        when (kind) {
+                            // Not wrong, just not finished: the core's "N of 12 words", in the neutral colour.
+                            is ImportFeedbackKind.Incomplete -> Text(kind.v1, color = muted)
+                            is ImportFeedbackKind.Valid -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(16.dp), tint = successColor)
+                                Text("${kind.v1} · OK", color = muted)
                             }
+                            is ImportFeedbackKind.Invalid -> Text(kind.v1, color = MaterialTheme.colorScheme.error)
+                            else -> {}
                         }
                     }
                 },
@@ -549,6 +571,14 @@ fun ImportKeyScreen(
                 ListItem(headlineContent = { Text("From file…") }, leadingContent = { RowIcon(FolderIcon) }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onFile() }.testTag(Ids.IMPORT_FILE))
             }
         }
+    }
+    if (asking) {
+        ReplaceKeyDialog(
+            title = onboarding.createReplaceTitle,
+            warning = onboarding.createReplaceWarning,
+            onConfirm = { asking = false; guard.run { onAcknowledgeReplace(); onConfirm(field.text) } },
+            onCancel = { asking = false },
+        )
     }
 }
 

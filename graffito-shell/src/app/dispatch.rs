@@ -335,6 +335,9 @@ impl State {
     }
 
     pub fn dispatch_onboarding(&mut self, a: OnboardingAction) {
+        if self.create_waits_for_person(&a) {
+            return;
+        }
         match a {
             // Every Welcome door passes Welcome's gate first (refused while
             // busy, answered with a status; off Welcome, silently); see
@@ -459,6 +462,11 @@ impl State {
                 // so it and its grid copies go now.
                 self.clear_pending_mnemonic();
             }
+            // Back on Welcome from a create or the import: a new key over the
+            // saved one starts with the question again.
+            if self.view.ui.screen == Route::Onboarding {
+                self.forget_replace_consent();
+            }
             // Leaving Quantum keys drops its two secret fields: a pasted
             // private key and the extra entropy (both zeroize on drop).
             if from == Route::QuantumKeys && self.view.ui.screen != Route::QuantumKeys {
@@ -566,6 +574,7 @@ mod select_tab_tests {
         // Handlers that reach keychain:: (settings entry, node handlers, reset).
         st.dispatch_ui(UiAction::SelectTab(ShellTab::Settings));
         st.on_set_node_preset(0);
+        st.on_open_reset_confirm();
         st.on_reset_identity();
         // Every entry point directly.
         let _ = keychain::identity_exists("hermetic-probe");

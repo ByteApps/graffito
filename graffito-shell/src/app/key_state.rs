@@ -177,6 +177,11 @@ pub struct KeyState {
     pub(in crate::app) pending_unlock: Option<unlock::PendingUnlock>,
     /// A reveal of the private keys waits for its own prompt.
     pub(in crate::app) reveal_asked: bool,
+    /// The prompt before the saved key is replaced or removed, with the tap that
+    /// waits for it: it can carry a typed key or recovery words.
+    pub(in crate::app) person_ask: Option<person::PersonAsk>,
+    /// That prompt was passed: one permission, for one write or one erase.
+    pub(in crate::app) person_pass: Option<person::PersonPass>,
     pub(in crate::app) material: SeedCell, // the session's only copy of the seed: avoids re-prompting Touch ID
     pub(in crate::app) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
@@ -201,6 +206,19 @@ pub struct KeyState {
 thread_local! {
     /// Test seam: the next [`State::store_seed`] on this thread fails.
     pub(crate) static FAIL_NEXT_SEED_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test seam: the item [`State::store_seed`] writes and an erase deletes on
+    /// this thread, so that a test can look at it: every test of the process
+    /// shares the key store.
+    pub(crate) static SEED_ACCOUNT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// The key store item of the wallet's key.
+pub(in crate::app) fn seed_account() -> &'static str {
+    #[cfg(test)]
+    if let Some(account) = SEED_ACCOUNT.with(|a| a.get()) {
+        return account;
+    }
+    KEYCHAIN_ACCOUNT
 }
 
 impl State {
@@ -252,7 +270,11 @@ impl State {
     /// Apple does until the new key is staged, and then loses it if the last
     /// step fails. So nothing is written over the open wallet by another one
     /// while its seed is not in memory: the saved item may be the last copy.
+    ///
+    /// Another key is written over the saved one only as
+    /// [`State::may_store_seed`] allows; refused, nothing has changed.
     pub(in crate::app) fn store_seed(&mut self, text: &str) -> Result<(), String> {
+        self.may_store_seed(text)?;
         let synced = self.icloud_backup;
         // Not dropped while the write runs: if it fails, this may be the last copy.
         let before = self.keys.material.origin();
@@ -264,10 +286,10 @@ impl State {
         #[cfg(test)]
         let r = match FAIL_NEXT_SEED_STORE.with(|f| f.replace(false)) {
             true => Err("store test seam".to_string()),
-            false => keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced),
+            false => keychain::store_secret_protected(seed_account(), text.trim(), synced),
         };
         #[cfg(not(test))]
-        let r = keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced);
+        let r = keychain::store_secret_protected(seed_account(), text.trim(), synced);
         if r.is_err() {
             self.seed_store_failures += 1;
             // It may have been dropped just before the write began.
@@ -603,7 +625,7 @@ impl State {
         // material already in hand) leaves it, and no status update touches it.
         // A new identity is active: whatever was acknowledged before is about a
         // wallet that is no longer the one on screen.
-        st.create_replace_ack = CreateReplaceAck::None;
+        st.forget_replace_consent();
         if source == SeedSource::ReadBack {
             st.keys.pq_look.left = false; // the wallet that was to be erased, and its key
         }
@@ -643,8 +665,8 @@ impl State {
             fees_fetch_gen: _, fees_failed: _, fees_node: _, fees_no_estimate: _,
             fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
             pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
-            block_screenshots_saved: _, can_ask_to_unlock: _, ask_to_unlock_saved: _, saved_key_present: _, welcome_answers: _,
-            create_replace_ack: _, boot_check_pending: _, unlock_asked: _, seed_store_failures: _, unlock_unproven: _, welcome_busy: _, new_word_count: _,
+            block_screenshots_saved: _, can_ask_to_unlock: _, asks_before_import: _, ask_to_unlock_saved: _, saved_key_present: _, welcome_answers: _,
+            create_replace_ack, boot_check_pending: _, unlock_asked: _, seed_store_failures: _, unlock_unproven: _, welcome_busy: _, new_word_count: _,
             funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
             bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
             last_sync: _,
@@ -677,10 +699,16 @@ impl State {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
             pq_passphrase_generated, pq_imported, material, pending_import, pending_mnemonic,
             dice_rolls, reveal_formats, pq_look, pending_unlock, reveal_asked,
+            person_ask, person_pass,
         } = keys;
         pq_look.set(PqSaved::NotAsked); // drops an answer still on its way
         *pending_unlock = None; // its answer is dropped by `wallet_gen`
         *reveal_asked = false; // that answer too
+        if let Some(ask) = person_ask {
+            ask.give_up(); // its prompt may still be up
+        }
+        *person_pass = None;
+        *create_replace_ack = CreateReplaceAck::None;
         *pq_passphrase_generated = None;
         *pq_imported = None; // the reset deletes its item too
         material.clear(); // in place: every handle to the cell is emptied
