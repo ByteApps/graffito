@@ -61,8 +61,12 @@ import uniffi.graffito_shell.ModalsView
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.UiView
 
-/** The contacts screen's title: it is the recipient picker of compose, adding a recipient to a multi-recipient note, and the sweep destination picker. */
+/** Opened from Settings to edit the list; the other modes ("compose", "sweep") pick somebody. */
+private fun managing(ui: UiView): Boolean = ui.pickMode == "manage"
+
+/** The contacts screen's title: the list opened from Settings, the recipient picker of compose, adding a recipient to a multi-recipient note, and the sweep destination picker. */
 fun contactsTitle(ui: UiView): String = when {
+    managing(ui) -> "Contacts"
     ui.pickingExtra -> "Add recipient"
     ui.pickMode == "sweep" -> "Send all funds to"
     else -> "Send to"
@@ -84,14 +88,18 @@ class ContactsCallbacks(
  * sweeping or adding an extra recipient), an address to send to (typed or pasted) and the recent
  * recipients, each with an "Edit contact" and Remove menu. "Scan QR code" opens the camera scanner (a scanned address goes
  * straight to Compose); the iCloud "Sync now" button is Apple-only.
+ *
+ * Opened from Settings it edits the list instead: a tapped row, a typed and a scanned address all open the contact
+ * editor (the shell does that for `PickContact`), so a row's menu has only Remove.
  */
 @Composable
 fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
     val sweep = ui.pickMode == "sweep"
+    val manage = managing(ui)
     val address = rememberShellField(ui.contactInput, ViewSection.UI, cb.onAddress)
     ScreenScaffold(Route.CONTACTS, contactsTitle(ui), cb.onBack, compact = true) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = rowInset()).padding(bottom = 24.dp)) {
-            if (!sweep && !ui.pickingExtra) {
+            if (!sweep && !manage && !ui.pickingExtra) {
                 Section("Note to yourself")
                 ListItem(
                     headlineContent = { Text("My notebook", style = MaterialTheme.typography.titleMedium) },
@@ -100,7 +108,7 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
                 )
                 HorizontalDivider()
             }
-            Section(if (sweep) "Destination address" else "Send to an address")
+            Section(if (manage) "Add a contact" else if (sweep) "Destination address" else "Send to an address")
             // Sweep leaves the wallet: the destination is an external address (moving coins between notebooks is Consolidate).
             if (sweep) {
                 Text(
@@ -119,7 +127,7 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
             MainButton(
                 onClick = { cb.onPick(address.text) }, enabled = address.text.isNotBlank(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.PICK_CONTACT),
-            ) { Text(if (sweep) "Send all funds here" else "Use this address") }
+            ) { Text(if (manage) "Add contact" else if (sweep) "Send all funds here" else "Use this address") }
             androidx.compose.material3.OutlinedButton(
                 onClick = cb.onScan,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.CONTACT_SCAN),
@@ -129,12 +137,12 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
             }
             if (ui.contacts.isEmpty()) {
                 // Its action is on screen above: the address field and Scan QR code.
-                EmptyState("No contacts yet", "People you write to appear here.")
+                EmptyState("No contacts yet", if (manage) "Add one above. People you write to appear here too." else "People you write to appear here.")
             }
             if (ui.contacts.isNotEmpty()) {
-                Section("Recent")
+                Section(if (manage) "Your contacts" else "Recent")
                 ui.contacts.forEachIndexed { i, c ->
-                    ContactRow(i, c, cb)
+                    ContactRow(i, c, cb, manage)
                     HorizontalDivider()
                 }
             }
@@ -151,7 +159,7 @@ private fun Section(text: String) {
 }
 
 @Composable
-private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
+private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks, manage: Boolean) {
     var menu by remember { mutableStateOf(false) }
     ListItem(
         leadingContent = when (c.syncStatus) {
@@ -178,7 +186,8 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Contact options")
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
+                        // The tap on the row edits already when the list is there to be edited.
+                        if (!manage) DropdownMenuItem(
                             text = { Text("Edit contact") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.START_RENAME),
                             onClick = { menu = false; cb.onRename(c.address, c.name, c.synced) },
                         )
@@ -190,7 +199,7 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
                 }
             }
         },
-        modifier = Modifier.heightIn(min = 72.dp).clickable { cb.onPick(c.address) }.testTag(Ids.contactRow(index)),
+        modifier = Modifier.heightIn(min = 72.dp).clickable(onClickLabel = if (manage) "Edit contact" else null) { cb.onPick(c.address) }.testTag(Ids.contactRow(index)),
     )
 }
 
@@ -198,7 +207,8 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
  * Name a contact (Modal.RENAME_ADDRESS): the name, and the contact's post-quantum public key (set or removed).
  * A key pasted (or read from a file) is applied by Save itself: Save sets the key first, and only when the shell
  * accepted it saves the name and closes. A refused key shows the shell's error under the field and the dialog
- * stays open. The iCloud "Save to iCloud" choice is Apple-only. Cancel and dismiss are the shell's `CancelRename`.
+ * stays open. An address that is not saved yet (Contacts opened from Settings) is a new contact, added by Save.
+ * The iCloud "Save to iCloud" choice is Apple-only. Cancel and dismiss are the shell's `CancelRename`.
  */
 @Composable
 fun RenameContactDialog(
@@ -213,6 +223,9 @@ fun RenameContactDialog(
     onCancel: () -> Unit,
 ) {
     val initialName = remember { modals.renameInput }
+    // Decided when the editor opens: a key the shell accepts adds the contact while the dialog is still up. The shell
+    // sends a saved contact's address as the list spells it, so an exact comparison is right.
+    val isNew = remember(ui.renameAddress) { ui.contacts.none { it.address == ui.renameAddress } }
     val name = rememberShellField(modals.renameInput, ViewSection.MODALS, onName)
     // Editing the key cancels a Save that is still waiting for the shell's answer about the previous text.
     var waiting by remember { mutableStateOf(false) }
@@ -231,13 +244,13 @@ fun RenameContactDialog(
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.MODAL_RENAME_ADDRESS),
-        title = { Text(if (initialName.isNotEmpty()) "Edit contact" else "Name this contact") },
+        title = { Text(if (isNew) "New contact" else if (initialName.isNotEmpty()) "Edit contact" else "Name this contact") },
         text = {
             ExcludeFromAutofill()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MonoText(ui.renameAddress, middle = true)
                 ShellTextField(
-                    name, Modifier.testTag(Ids.MODAL_RENAME_ADDRESS_FIELD), singleLine = true, label = "Name", placeholder = "Leave empty to clear the name",
+                    name, Modifier.testTag(Ids.MODAL_RENAME_ADDRESS_FIELD), singleLine = true, label = "Name", placeholder = if (isNew) "Optional" else "Leave empty to clear the name",
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
                 Text("Quantum key", style = MaterialTheme.typography.titleSmall)
@@ -278,7 +291,8 @@ fun RemoveContactDialog(ui: UiView, modals: ModalsView, onRemove: (String) -> Un
                 if (modals.confirmRemoveName.isNotEmpty()) Text(modals.confirmRemoveName, style = MaterialTheme.typography.titleMedium)
                 MonoText(ui.confirmRemoveAddress, middle = true)
                 Text(
-                    "Only removes it from recents. Sending to this address again adds it back.",
+                    if (managing(ui)) "Only removes it from your contacts. Sending to this address again adds it back."
+                    else "Only removes it from recents. Sending to this address again adds it back.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

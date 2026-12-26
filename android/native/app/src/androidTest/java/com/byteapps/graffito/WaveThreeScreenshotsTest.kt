@@ -78,12 +78,20 @@ class WaveThreeScreenshotsTest {
         )
         // A contact that already has a key: it is shown, with Remove.
         val renameHasKey = rename.copy(ui = rename.ui.copy(renamePqDisplay = "ML-KEM-768 key"))
+        val manage = fixture("contacts-manage")
+        val empty = fixture("contacts-empty")
+        val newContact = rename.copy(
+            ui = rename.ui.copy(pickMode = "manage", renameAddress = "bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f"),
+            modalsView = rename.modalsView.copy(renameInput = "", renameSynced = false),
+        )
         val toText = { t: String -> { r: ComposeTestRule -> r.onNodeWithText(t).performScrollTo(); Unit } }
         val toTag = { t: String -> { r: ComposeTestRule -> r.onNodeWithTag(t).performScrollTo(); Unit } }
         val open = { title: String -> { r: ComposeTestRule -> r.onNodeWithText(title).performScrollTo().settledClick(r); Unit } }
         return listOf(
             Shot("settings-top", Route.SETTINGS, settings),
             Shot("settings-notes", Route.SETTINGS, settings, toText("Coin selection")),
+            // The first row of Notes, with the writing defaults under it.
+            Shot("settings-contacts", Route.SETTINGS, settings, toText("New notes")),
             Shot("settings-connection", Route.SETTINGS, settings, toText("Block explorer")),
             Shot("settings-advanced", Route.SETTINGS, settings, toText("Transaction locktime")),
             Shot("settings-bottom", Route.SETTINGS, settings, toTag(Ids.OPEN_RESET_CONFIRM)),
@@ -120,13 +128,18 @@ class WaveThreeScreenshotsTest {
             Shot("settings-long-status", Route.SETTINGS, settings.copy(ui = settings.ui.copy(status = LONG_STATUS))),
             Shot("settings-status-more", Route.SETTINGS, settings.copy(ui = settings.ui.copy(status = List(8) { LONG_STATUS }.joinToString(" ")))),
             Shot("contacts", Route.CONTACTS, contacts),
-            Shot("contacts-empty", Route.CONTACTS, fixture("contacts-empty")),
+            Shot("contacts-empty", Route.CONTACTS, empty),
             Shot("contacts-invalid-address", Route.CONTACTS, fixture("contacts-invalid-address")),
             Shot("contacts-row-menu", Route.CONTACTS, contacts) { it.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().settledClick(it) },
             Shot("contacts-sweep", Route.CONTACTS, fixture("contacts-sweep")),
             Shot("contacts-rename-dialog", Route.CONTACTS, fixture("modal-rename-address")),
             Shot("contacts-rename-invalid-key", Route.CONTACTS, renameInvalid, { r -> r.onNodeWithTag(Ids.SAVE_RENAME).settledClick(r); Unit }),
             Shot("contacts-rename-has-key", Route.CONTACTS, renameHasKey),
+            // Opened from Settings: the list to edit it, with nobody in it, and the editor for an address that is not saved.
+            Shot("contacts-manage", Route.CONTACTS, manage),
+            Shot("contacts-manage-empty", Route.CONTACTS, empty.copy(ui = empty.ui.copy(pickMode = "manage"))),
+            Shot("contacts-new-dialog", Route.CONTACTS, newContact),
+            Shot("contacts-new-full", Route.CONTACTS, newContact.copy(modalsView = newContact.modalsView.copy(renamePqInput = "a-key", renamePqError = CONTACTS_FULL))),
             Shot("contacts-remove-dialog", Route.CONTACTS, fixture("modal-confirm-remove-address")),
         )
     }
@@ -137,6 +150,9 @@ class WaveThreeScreenshotsTest {
 
     /** `copy::NODE_FEE_TOO_LOW_SAVED`. */
     private val LONG_STATUS = "Your node turned this note down because the fee is too low. The note is saved. If it has Speed up, use that to raise the fee. If not, write it again with a higher fee."
+
+    /** `copy::CONTACTS_FULL`. */
+    private val CONTACTS_FULL = "Your contacts are full: 100 across all networks. Remove one first."
 
     private fun variant(name: String, night: Boolean, scale: Float) {
         if (!saved) {
@@ -180,7 +196,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(37, all.size)
+        assertEquals(42, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

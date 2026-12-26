@@ -101,7 +101,7 @@ fun customSummary(value: String): String = if (value.isBlank()) "Custom, not set
 private fun String.capitalised(): String = replaceFirstChar { it.uppercase() }
 
 /**
- * Settings (Settings tab root): a sectioned list. Key and account, Notes (the compose defaults),
+ * Settings (Settings tab root): a sectioned list. Key and account, Notes (Contacts, then the compose defaults),
  * Connection (network, Bitcoin node, block explorer), Advanced (note size, locktime) and General
  * (About and help, then the destructive "Use a different key…" last). Every row sends the shell's own
  * Settings action; nothing here decides policy. Rows for screens built in later waves (private keys,
@@ -407,7 +407,12 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
 
 @Composable
 private fun NotesSection(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, header: Boolean) {
-    if (header) SectionHeader("Notes")
+    if (header) {
+        SectionHeader("Notes")
+        // Above the hint, which is about the rows under it. Not in "Writing defaults" (no header), opened from a draft.
+        SettingsRow("Contacts", "The people you write to", { dispatch(Action.Settings(SettingsAction.OpenContacts)) }, Ids.OPEN_CONTACTS)
+        HorizontalDivider()
+    }
     InfoHint("What a new note starts with.", "Writing defaults", "Each of these can be changed for one note while you are writing it.")
     ChoiceRow(
         "New notes", listOf("private" to "Private", "public" to "Public"), view.composeDefaultVisibility,
