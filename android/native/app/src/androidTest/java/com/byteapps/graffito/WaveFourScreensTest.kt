@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.byteapps.graffito.ui.screens.CHANGE_ADDRESS_EMPTY
 import com.byteapps.graffito.ui.screens.COINS_REFUSED
 import com.byteapps.graffito.ui.screens.PINNED_STATUS_MORE
 import uniffi.graffito_ffi.GraffitoApp
@@ -257,22 +258,102 @@ class WaveFourScreensTest {
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("change"))), sent)
     }
 
-    @Test fun coinsThatCannotPayTogetherAreNotAChangeAddressProblem() {
-        val v = externalStopped()
-        // The shell's error for coins it cannot build with; the user typed no change address. A shortfall comes second.
-        for (typed in listOf("", " ")) for (missing in listOf("", "1,234")) {
-            val stopped = v.copy(ui = v.ui.copy(changeAddress = typed), compose = v.compose.copy(shortfallSats = missing),
-                change = v.change.copy(changeError = "Not a valid regtest address."))
-            if (views == null) show(stopped) else views = stopped
-            rule.waitForIdle()
-            rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
-            rule.onNodeWithText("These coins can't pay together. Choose coins from one external wallet.").assertIsDisplayed()
-            assertEquals(0, onText("Fix the change"))
-            assertEquals(0, onText("Not a valid regtest address. Check the address and paste it again."))
-            sent.clear()
-            tapDisplayed("Choose coins")
-            assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+    /** Each kind of payer, its Review button, and what the shell says of a place it cannot send the change to. */
+    private class Payer(val name: String, val button: String, val refusal: String, val note: (ScreenViews) -> ScreenViews)
+
+    private val payers = listOf(
+        Payer("the notebook", Ids.COMPOSE_SEND, OWN_CHANGE) { it },
+        Payer("the spending wallet", Ids.COMPOSE_SEND_SPENDING, OWN_CHANGE) { it.copy(ui = it.ui.copy(payFrom = "spending")) },
+        Payer("a mix", Ids.COMPOSE_SEND_MIXED, OWN_CHANGE) { it.copy(ui = it.ui.copy(mixedLinkageHint = true)) },
+        Payer("an external wallet", Ids.FUND_BUILD, EXTERNAL_CHANGE) { it.copy(ui = it.ui.copy(payFrom = "wallet:aa", fundExternal = true, fundingReady = true)) },
+        Payer("a watch-only notebook", Ids.COMPOSE_SEND, WATCH_CHANGE) { it.copy(ui = it.ui.copy(watchOnly = true, directed = false), compose = it.compose.copy(composePrivate = false)) },
+    )
+
+    /** A note that [p] can pay for. */
+    private fun paidBy(p: Payer): ScreenViews {
+        val v = notebookCompose()
+        return p.note(v.copy(compose = v.compose.copy(composeText = "Hello"), change = v.change.copy(changeError = "")))
+    }
+
+    private fun ScreenViews.says(changeError: String, status: String = "") = copy(ui = ui.copy(status = status), change = change.copy(changeError = changeError))
+
+    private fun set(v: ScreenViews) {
+        if (views == null) show(v) else views = v
+        rule.waitForIdle()
+    }
+
+    /** The bar has [text] once, on screen, with "Fix the change", which opens the Change sheet. */
+    private fun barOffersTheFix(what: String, text: String) {
+        assertEquals("$what: once", 1, containing(text))
+        rule.onNodeWithText(text).assertIsDisplayed()
+        assertEquals("$what: one way out", 1, onText("Fix the change"))
+        sent.clear()
+        rule.onNodeWithText("Fix the change").assertIsDisplayed().settledClick(rule)
+        assertEquals(what, listOf<Action>(Action.Compose(ComposeAction.CardRow("change"))), sent)
+    }
+
+    @Test fun whoeverPaysTheBarSaysThatTheChangeIsRefusedBeforeAndAfterSign() {
+        for (p in payers) {
+            val v = paidBy(p)
+            set(v)
+            assertEquals("${p.name}: nothing to fix", 0, onText("Fix the change"))
+            rule.onNodeWithTag(p.button).assertIsEnabled()
+            set(v.says(p.refusal))
+            barOffersTheFix("${p.name}, before the tap", p.refusal)
+            // Sign is still there to be tapped: the shell refuses, in the same words.
+            rule.onNodeWithTag(p.button).assertIsEnabled()
+            set(v.says(p.refusal, status = p.refusal))
+            barOffersTheFix("${p.name}, after the tap", p.refusal)
+            rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed()
         }
+    }
+
+    @Test fun whoeverPaysTheBarSaysThatTheChangeAddressIsWrongOrMissing() {
+        for (p in payers) {
+            val v = paidBy(p).let { it.copy(ui = it.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress")) }
+            val invalid = "Not a valid regtest address."
+            set(v.says(invalid))
+            barOffersTheFix("${p.name}, before the tap", "$invalid $PASTE_AGAIN")
+            val atSign = "change address isn't a valid regtest address"
+            set(v.says(invalid, status = atSign))
+            barOffersTheFix("${p.name}, after the tap", atSign)
+            assertEquals("${p.name}: the address is spoken of once", 0, containing(invalid))
+            // Nothing typed is no error until Sign.
+            val empty = v.copy(ui = v.ui.copy(changeAddress = ""))
+            set(empty.says(""))
+            assertEquals(p.name, 0, onText("Fix the change"))
+            set(empty.says("", status = CHANGE_ADDRESS_EMPTY))
+            barOffersTheFix("${p.name}, nothing typed", CHANGE_ADDRESS_EMPTY)
+        }
+    }
+
+    @Test fun aRefusedChangeGoesBeforeAShortageAndAShortageKeepsItsWords() {
+        for (p in payers) {
+            val v = paidBy(p).let { it.copy(ui = it.ui.copy(spendEnough = false), compose = it.compose.copy(costSize = "", costFee = "", costLine = "", shortfallSats = "1,234")) }
+            val short = "Not enough funds for this note. Needs about 1,234 more sats."
+            set(v.says(p.refusal))
+            barOffersTheFix(p.name, p.refusal)
+            assertEquals(p.name, 0, onText(short))
+            rule.onNodeWithTag(p.button).assertIsNotEnabled()
+            set(v.says(""))
+            rule.onNodeWithText(short).assertIsDisplayed()
+            assertEquals(p.name, 0, onText("Fix the change"))
+        }
+        // The shell's line about the coins is not lost: it is in the page while the bar speaks of the change.
+        val line = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."
+        val v = externalStopped().let { it.copy(compose = it.compose.copy(costLine = line)) }
+        set(v.says(EXTERNAL_CHANGE))
+        barOffersTheFix("with a line about the coins", EXTERNAL_CHANGE)
+        rule.onNodeWithText(line).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun aStatusAboutSomethingElseDoesNotHideThatTheChangeIsRefused() {
+        val v = paidBy(payers.first())
+        set(v.says(OWN_CHANGE, status = "Refused."))
+        rule.onNodeWithText("Refused.").assertIsDisplayed()
+        barOffersTheFix("beside another status", OWN_CHANGE)
+        set(v.says("", status = "Refused."))
+        assertEquals("the change is fine", 0, onText("Fix the change"))
     }
 
     @Test fun tooFewCoinsWithAnExternalWalletNamesTheShortfall() {
@@ -1211,7 +1292,14 @@ class WaveFourScreensTest {
         return v.copy(ui = v.ui.copy(changeChoice = pick, changeAddress = address, spendEnough = true, watchOnly = error == WATCH_CHANGE), change = v.change.copy(changeError = error))
     }
 
-    private fun sayError(text: String) = rule.onNodeWithText(text, useUnmergedTree = true)
+    /** The nodes with [text] in the window of the places: with the sheet open, the bar behind it can say the same. */
+    private fun besideThePlaces(text: String): List<Int> {
+        val window = rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].fetchSemanticsNode().root
+        val nodes = rule.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+        return nodes.indices.filter { nodes[it].root === window }
+    }
+
+    private fun sayError(text: String) = rule.onAllNodesWithText(text, substring = true, useUnmergedTree = true)[besideThePlaces(text).single()]
 
     private fun colourOf(text: String): Color {
         val out = mutableListOf<TextLayoutResult>()
@@ -1222,8 +1310,8 @@ class WaveFourScreensTest {
     /** Shown for a pick or a field of [changeIn] in both places: once, in the error colour, and in view. */
     private fun changeSays(sheet: Boolean, shown: String, error: Color) {
         val where = "\"$shown\" ${if (sheet) "in the sheet" else "on Pay from"}"
-        rule.waitUntil(WAIT_MS) { onText(shown) >= 1 }
-        assertEquals("$where, once", 1, rule.onAllNodesWithText(shown, substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+        rule.waitUntil(WAIT_MS) { besideThePlaces(shown).isNotEmpty() }
+        assertEquals("$where, once", 1, besideThePlaces(shown).size)
         assertEquals(where, error, colourOf(shown))
     }
 
@@ -1288,10 +1376,17 @@ class WaveFourScreensTest {
             assertEquals(listed, rows())
             val names = (if (spending) listOf("Spending wallet") else emptyList()) + "Back to your notebook (default)" + wallets.map { "Back to ${it.label}" } + "Custom address…"
             assertEquals(names, listed.map { row -> row.firstOrNull { it in names } })
-            // The wallet that pays can be picked right there.
-            sent.clear()
-            rule.onNode(hasTestTag(Ids.CHANGE_PICK) and hasText("Back to ${wallets[0].label}")).performScrollTo().settledClick(rule)
-            assertEquals(listOf<Action>(Action.Change(ChangeAction.ChangePick("wallet:${wallets[0].id}"))), sent)
+            // Every row picks its own place, in both; the wallet that pays is one of them.
+            val keys = (if (spending) listOf("spending") else emptyList()) + "notebook" + wallets.map { "wallet:${it.id}" } + "custom"
+            fun tapEachRow() {
+                sent.clear()
+                for (i in keys.indices) rule.onAllNodesWithTag(Ids.CHANGE_PICK)[i].performScrollTo().settledClick(rule)
+                assertEquals(keys.map<String, Action> { Action.Change(ChangeAction.ChangePick(it)) }, sent)
+            }
+            tapEachRow()
+            views = here
+            rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.PAY_FROM)) == 1 && count(Ids.screen(Route.COMPOSE)) == 0 }
+            tapEachRow()
         }
     }
 

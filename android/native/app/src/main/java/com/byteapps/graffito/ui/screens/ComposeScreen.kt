@@ -223,7 +223,7 @@ fun ComposeScreen(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            CostSection(ui, view, text.text.isNotBlank())
+            CostSection(ui, view, change, text.text.isNotBlank())
             OptionsRow(ui, view, dispatch)
             Problems(ui, view)
             // A watch-only notebook builds public notes only, whatever the (private) draft flag says.
@@ -460,7 +460,7 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
 
 /** One line, "Costs about N sats", that opens the breakdown (the UX plan's decision 10). */
 @Composable
-private fun CostSection(ui: UiView, view: ComposeView, hasText: Boolean) {
+private fun CostSection(ui: UiView, view: ComposeView, change: ChangeView, hasText: Boolean) {
     var open by rememberSaveable { mutableStateOf(false) }
     val structured = view.costSize.isNotEmpty() || view.costFee.isNotEmpty()
     if (structured) {
@@ -490,10 +490,10 @@ private fun CostSection(ui: UiView, view: ComposeView, hasText: Boolean) {
             }
         }
     } else if (view.costLine.isNotEmpty() && !composeOversize(view) &&
-        !((externalStopsReview(ui) || (hasText && (view.coinsRefused || mixFallsShort(ui, view)))) && ui.status.isEmpty())
+        !((externalStopsReview(ui) || (hasText && (view.coinsRefused || mixFallsShort(ui, view)))) && ui.status.isEmpty() && change.changeError.isEmpty())
     ) {
         // What stops Review (an oversize note, an external wallet's coins, a mix that cannot pay) is said in the bottom
-        // bar, next to the button.
+        // bar, next to the button. While the bar speaks of something else, a status or the change, the line is here.
         Text(view.costLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -537,10 +537,13 @@ private fun Problem(title: String, detail: String, action: Pair<String, () -> Un
     }
 }
 
-/** A way out offered beside the reason Review is off. */
+/** A way out offered beside the reason in the bar. */
 private class BarAction(val label: String, val tag: String?, val onClick: () -> Unit)
 
-/** The pinned primary action, with the reason it is off (and the way out) next to it. */
+/**
+ * The pinned primary action, with the reason it is off (and the way out) next to it. A refused change does not turn it
+ * off, but Sign would refuse the note: the bar says so before the tap, whoever pays, and ahead of any other reason.
+ */
 @Composable
 private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText: Boolean, dispatch: (Action) -> Unit) {
     val enabled = composeReviewEnabled(ui, view, hasText)
@@ -556,7 +559,7 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
     val over = if (view.oversizeOverChars.isNotEmpty()) " by ${view.oversizeOverChars} characters" else ""
     val needs = if (view.shortfallSats.isNotEmpty()) " Needs about ${view.shortfallSats} more sats." else ""
     val (reason: String, actions: List<BarAction>) = when {
-        ui.status.isNotEmpty() -> ui.status to emptyList()
+        change.changeError.isNotEmpty() -> changeErrorWithHint(change.changeError) to listOf(fixChange)
         !hasText -> "Write a note first." to emptyList()
         composeOversize(view) -> "This note is too long to publish. Shorten it$over." to listOfNotNull(useLarger.takeIf { view.oversizeOfferBump })
         // No amount of funds helps, so Add funds is not offered.
@@ -567,15 +570,14 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
         ui.directed && !view.giftValid -> "The gift is too small." to listOf(fixGift)
         // The shell's own sentence says what is wrong with the chosen coins; it has none when no coin is chosen.
         externalStopsReview(ui) && view.costLine.isNotEmpty() -> view.costLine to listOf(chooseWalletCoins)
-        // Without a typed change address, an address that is not valid is not the user's to fix. A refused place is.
-        externalStopsReview(ui) && change.changeError.isNotEmpty() ->
-            if (ui.changeAddress.isNotBlank() || !isChangeAddressInvalid(change.changeError)) changeErrorWithHint(change.changeError) to listOf(fixChange)
-            else "These coins can't pay together. Choose coins from one external wallet." to listOf(chooseWalletCoins)
         // Coins are chosen, but too few.
         externalStopsReview(ui) && needs.isNotEmpty() -> "Not enough funds for this note.$needs" to listOf(chooseWalletCoins)
         externalStopsReview(ui) -> "Choose coins to pay for this note." to listOf(chooseWalletCoins)
         else -> "" to emptyList()
     }
+    // After Sign the status says it, so the reason does not; beside a status about something else it stays.
+    val changeInStatus = isChangeRefusal(ui.status, change.changeError)
+    val showReason = if (ui.status.isEmpty()) reason.isNotEmpty() else change.changeError.isNotEmpty() && !changeInStatus
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
       Column {
         // Only the shell's own status carries the STATUS tag (flows read it); the local reason is plain text.
@@ -586,15 +588,12 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
                 onClick = { dispatch(Action.Compose(ComposeAction.ChangeFee)) },
                 modifier = Modifier.padding(horizontal = screenMargin() - 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
             ) { Text("Change fee") }
-        } else if (reason.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = screenMargin(), end = screenMargin() - 8.dp, top = 8.dp)) {
+            if (changeInStatus) Row(Modifier.padding(horizontal = screenMargin() - 8.dp)) { BarActions(listOf(fixChange)) }
+        }
+        if (showReason) Column(Modifier.fillMaxWidth().padding(start = screenMargin(), end = screenMargin() - 8.dp, top = 8.dp)) {
             // The column's end is 8 dp short for the text buttons; the message keeps the full margin.
             Text(reason, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-            if (actions.isNotEmpty()) Row {
-                for (a in actions) TextButton(
-                    onClick = a.onClick,
-                    modifier = Modifier.heightIn(min = 48.dp).let { m -> if (a.tag != null) m.testTag(a.tag) else m },
-                ) { Text(a.label) }
-            }
+            if (actions.isNotEmpty()) Row { BarActions(actions) }
         }
         MainButton(
             onClick = { if (enabled) dispatch(composeReviewAction(ui)) },
@@ -611,6 +610,14 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
         }
       }
     }
+}
+
+@Composable
+private fun BarActions(actions: List<BarAction>) {
+    for (a in actions) TextButton(
+        onClick = a.onClick,
+        modifier = Modifier.heightIn(min = 48.dp).let { m -> if (a.tag != null) m.testTag(a.tag) else m },
+    ) { Text(a.label) }
 }
 
 // ---- the per-note sheets ---------------------------------------------------------------------------

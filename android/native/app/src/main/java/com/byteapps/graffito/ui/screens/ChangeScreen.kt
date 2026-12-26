@@ -132,3 +132,13 @@ internal fun isChangeAddressInvalid(error: String): Boolean = error.trimStart().
 internal fun changeErrorWithHint(error: String): String =
     if (!isChangeAddressInvalid(error)) error
     else error.trimEnd().let { if (it.endsWith(".") || it.endsWith("!") || it.endsWith("?")) it else "$it." } + " Check the address and paste it again."
+
+/** `copy::CHANGE_ADDRESS_EMPTY`: Sign says it of a custom address that is not typed yet. The shell has no [ChangeView.changeError] for that. */
+internal const val CHANGE_ADDRESS_EMPTY = "Enter the change address, or choose another place in Change."
+
+/** Sign's status about an address that is not one ("change address isn't a valid regtest address"). */
+internal const val CHANGE_ADDRESS_INVALID_AT_SIGN = "change address isn't a valid"
+
+/** Whether the status is the shell's refusal of the change. [error] is what Change says of it now ([ChangeView.changeError]). */
+internal fun isChangeRefusal(status: String, error: String): Boolean =
+    status == CHANGE_ADDRESS_EMPTY || error.isNotEmpty() && (status == error || status.startsWith(CHANGE_ADDRESS_INVALID_AT_SIGN))

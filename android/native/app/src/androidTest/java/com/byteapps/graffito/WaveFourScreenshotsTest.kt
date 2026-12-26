@@ -8,6 +8,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
@@ -137,6 +139,10 @@ class WaveFourScreenshotsTest {
             Shot("compose-watch-only", Route.COMPOSE, base.copy(ui = base.ui.copy(watchOnly = true, directed = false))),
             Shot("compose-signing", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "signing"))),
             Shot("compose-broadcasting", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "broadcasting"))),
+            // The notebook pays and can; the leftover was sent to an external wallet.
+            Shot("compose-change-refused", Route.COMPOSE, typed.copy(
+                ui = typed.ui.copy(changeChoice = "wallet:${typed.ui.fundingWallets.first().id}"), change = typed.change.copy(changeError = OWN_CHANGE),
+            )),
             Shot("compose-insufficient-funds", Route.COMPOSE, typed.copy(ui = typed.ui.copy(spendEnough = false))),
             Shot("compose-mix-two-wallets", Route.COMPOSE, typed.copy(
                 ui = typed.ui.copy(mixedLinkageHint = true, spendEnough = false),
@@ -163,7 +169,7 @@ class WaveFourScreenshotsTest {
             // The external wallet pays, and the leftover was sent to the notebook.
             Shot("sheet-change-refused", Route.COMPOSE, externalShort.copy(
                 compose = externalShort.compose.copy(sheetKind = "change"), change = externalShort.change.copy(changeError = EXTERNAL_CHANGE),
-            )) { r -> r.onNodeWithText(EXTERNAL_CHANGE).performScrollTo(); Unit },
+            )) { r -> r.onNode(hasText(EXTERNAL_CHANGE) and hasAnyAncestor(hasScrollAction())).performScrollTo(); Unit },
             viaOptions("sheet-passphrase-off", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = false) }),
             viaOptions("sheet-passphrase", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
             viaOptions("sheet-quantum", "Quantum protection", "quantum"),
@@ -262,5 +268,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 63 }
+    companion object { const val SHOT_COUNT = 64 }
 }
