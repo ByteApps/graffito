@@ -510,7 +510,7 @@ fn device_locked(env: &mut JNIEnv) -> bool {
     })
 }
 
-/// For what a refused read means ([`Proofs::refused`]); `None` without an answer.
+/// For what a refused read means ([`Proofs::read`]); `None` without an answer.
 fn phone_is_locked() -> Option<bool> {
     with_env(device_locked_answer).ok()
 }
@@ -1091,16 +1091,11 @@ pub fn icloud_available() -> bool {
 }
 
 pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
-    let turn = PROOFS.turn(account);
-    let answer = read_item(account);
-    if matches!(&answer, Err(e) if e == KEY_LOCKED) {
-        PROOFS.refused(account, turn, phone_is_locked());
-    }
-    answer
+    PROOFS.read(account, PROOFS.turn(account), || read_item(account), phone_is_locked).0
 }
 
-/// The load itself. A refusal as locked is not judged here: [`saved_item_is`]
-/// reads once more before it does.
+/// One read. A refusal as locked is not judged here: [`Proofs::read`] does, and
+/// may read once more before.
 fn read_item(account: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     let turn = PROOFS.turn(account);

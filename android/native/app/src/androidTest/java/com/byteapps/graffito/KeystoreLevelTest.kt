@@ -303,15 +303,14 @@ class KeystoreLevelTest {
 
     @Test fun aKeyRefusedForGoodOnAnUnlockedPhoneIsMadeAsBefore() =
         // Every probe is refused, so a key in StrongBox made as before fails its own too.
-        fallsBack("as-seed-locked", if (Ks.hasStrongBox) listOf("made", "probe-failed") else listOf("unavailable"))
+        fallsBack("as-seed-locked", if (Ks.hasStrongBox) "probe-failed" else "unavailable")
 
-    private fun fallsBack(fault: String, strongbox: List<String> = listOf(if (Ks.hasStrongBox) "made" else "unavailable")) {
+    private fun fallsBack(fault: String, strongbox: String = if (Ks.hasStrongBox) "made" else "unavailable") {
         assertTrue(nativeSetFault(fault))
         val from = RealEnv.cbLines().size
         assertEquals("a wallet can always be saved", "ok", nativeStoreAnswer(account, "first"))
         val flag = if (asked) " unlocked-only=refused" else ""
-        val lines = createLinesOfAStore(from)
-        assertTrue("$lines", lines in strongbox.map { listOf("keystore create account=other strongbox=$it$flag") })
+        assertEquals(listOf("keystore create account=other strongbox=$strongbox$flag"), createLinesOfAStore(from))
         assertEquals("ok:first", nativeLoad(account))
     }
 

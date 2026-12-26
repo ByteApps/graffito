@@ -1,14 +1,16 @@
 //! "Still saved, and the same text", for a phone that is locked: the key store
 //! then refuses to open the item, and [`KEY_LOCKED`] alone says nothing about
 //! it. It counts only with a proof this process has from before: a store or a
-//! load that had both the sealed file and its text.
+//! load that had both the sealed file and its text. A load reads by the first four
+//! rows too ([`Proofs::read`]), and its error stays an error.
 //!
 //! | after [`KEY_LOCKED`] | answer |
 //! |---|---|
-//! | the phone says that it is not locked: it was perhaps just unlocked | read once more, after [`READ_AGAIN_AFTER`]; what follows is for a second refusal |
-//! | no proof, or a store, a delete or a failed open since the check began | the error (keep) |
+//! | the phone says that it is not locked: it was perhaps just unlocked | read once more, after [`READ_AGAIN_AFTER`]; an item that opens then is opened, and what follows is for a second refusal |
 //! | the phone still says that it is not locked: the refusal has another reason | the error (keep), also from then on: the proof is gone until the item was opened again |
 //! | the phone gives no answer, the first or the second time | the error (keep); the proof stays |
+//! | the phone says that it is locked, for a load | the error; the proof stays |
+//! | no proof, or a store, a delete or a failed open since the check began | the error (keep) |
 //! | the file is not byte for byte the proven one, or cannot be read | the error (keep) |
 //! | the key is not positively there | the error (keep) |
 //! | all of it holds | the caller compares its text with the proven one |
@@ -144,11 +146,36 @@ impl Proofs {
     /// A read of `turn` was refused with [`KEY_LOCKED`], and `locked` is what the
     /// phone said then: is it the lock? If it positively is not, the item is
     /// doubted; without an answer nothing changes.
-    pub fn refused(&self, account: &str, turn: u64, locked: Option<bool>) -> bool {
+    fn refused(&self, account: &str, turn: u64, locked: Option<bool>) -> bool {
         if locked == Some(false) {
             self.doubted(account, turn);
         }
         locked == Some(true)
+    }
+
+    /// What a load and a check do first, with the `turn` from before it: `read`, and
+    /// once more if it is refused by a phone that says it is not locked (`locked`
+    /// asks it). The last answer, and whether it is the lock's.
+    pub fn read(
+        &self,
+        account: &str,
+        turn: u64,
+        mut read: impl FnMut() -> Result<Option<Zeroizing<String>>, String>,
+        mut locked: impl FnMut() -> Option<bool>,
+    ) -> (Result<Option<Zeroizing<String>>, String>, bool) {
+        let is_refused = |answer: &Result<_, String>| matches!(answer, Err(e) if e == KEY_LOCKED);
+        let mut answer = read();
+        let mut says = None;
+        if is_refused(&answer) {
+            says = locked();
+            if says == Some(false) {
+                std::thread::sleep(READ_AGAIN_AFTER);
+                answer = read();
+                says = if is_refused(&answer) { locked() } else { None };
+            }
+        }
+        let is_the_lock = self.refused(account, turn, says);
+        (answer, is_the_lock)
     }
 
     /// `blob`, read or written in `turn`, holds `text`. Only for the wallet's own
@@ -165,37 +192,23 @@ impl Proofs {
         }
     }
 
-    /// The answer of `saved_item_is` (the table above). `read` is the load
-    /// without [`Self::refused`], `locked` asks the phone itself, `blob` reads the
-    /// file and `key` looks for its key without using it; these three run only
-    /// after [`KEY_LOCKED`]. `read` and `locked` run twice at most. The
-    /// turn is looked at after them, so a store or a delete that began meanwhile is noticed.
+    /// The answer of `saved_item_is` (the table above). `read` and
+    /// `locked` are for [`Self::read`]; `blob` reads the file and `key` looks for its
+    /// key without using it, both only when it is the lock. The turn is looked at
+    /// after them, so a store or a delete that began meanwhile is noticed.
     pub fn check(
         &self,
         account: &str,
         same: &mut dyn FnMut(SavedItem) -> bool,
-        mut read: impl FnMut() -> Result<Option<Zeroizing<String>>, String>,
-        mut locked: impl FnMut() -> Option<bool>,
+        read: impl FnMut() -> Result<Option<Zeroizing<String>>, String>,
+        locked: impl FnMut() -> Option<bool>,
         blob: impl FnOnce() -> Option<Vec<u8>>,
         key: impl FnOnce() -> LoadOutcome,
     ) -> Result<bool, String> {
         let turn = self.turn(account);
-        let is_refused = |answer: &Result<_, String>| matches!(answer, Err(e) if e == KEY_LOCKED);
-        let mut answer = read();
-        if !is_refused(&answer) {
+        let (answer, is_the_lock) = self.read(account, turn, read, locked);
+        if !is_the_lock {
             return super::opened_is(answer, same);
-        }
-        let mut says = locked();
-        if says == Some(false) {
-            std::thread::sleep(READ_AGAIN_AFTER);
-            answer = read();
-            if !is_refused(&answer) {
-                return super::opened_is(answer, same);
-            }
-            says = locked();
-        }
-        if !self.refused(account, turn, says) {
-            return Err(KEY_LOCKED.to_string());
         }
         let on_disk = blob();
         let key_there = key() == LoadOutcome::Decrypted;
@@ -349,9 +362,36 @@ mod tests {
         assert_eq!(ask(&p, SEED, OTHER), Ok(true));
     }
 
-    /// What a load does with a refusal.
+    /// A load: the same reads, the same doubt, and its own answer.
     #[test]
-    fn a_refused_load_costs_the_proof_only_when_the_phone_says_it_is_not_locked() {
+    fn a_load_reads_once_more_too_and_only_a_second_refusal_costs_the_proof() {
+        let opened = || Ok(Some(ABANDON.to_string().into()));
+        let (yes, no) = (Some(true), Some(false));
+        for (reads, says, opens, is_the_lock, proof) in [
+            (vec![opened()], vec![], true, false, true),
+            (vec![locked(), opened()], vec![no], true, false, true),
+            (vec![locked()], vec![yes], false, true, true),
+            (vec![locked()], vec![None], false, false, true),
+            (vec![locked(), locked()], vec![no, yes], false, true, true),
+            (vec![locked(), locked()], vec![no, None], false, false, true),
+            (vec![locked(), locked()], vec![no, no], false, false, false),
+        ] {
+            let p = sealed(SEED);
+            let (mut reads, mut asked) = (reads.into_iter(), says.iter());
+            let start = std::time::Instant::now();
+            let (answer, lock) = p.read(SEED, p.turn(SEED), || reads.next().expect("a read too many"), || *asked.next().expect("asked once too often"));
+            assert_eq!((reads.len(), asked.len()), (0, 0), "{says:?}: a read or a question is missing");
+            assert!(start.elapsed() >= READ_AGAIN_AFTER || says.first() != Some(&no), "{says:?}");
+            let text = answer.map(|t| t.map(|t| t.to_string()));
+            assert_eq!(text, if opens { Ok(Some(ABANDON.into())) } else { Err(KEY_LOCKED.into()) }, "{says:?}");
+            assert_eq!(lock, is_the_lock, "{says:?}");
+            assert_eq!(ask(&p, SEED, ABANDON).is_ok(), proof, "{says:?}");
+        }
+    }
+
+    /// What a refusal does to the proof.
+    #[test]
+    fn a_refusal_costs_the_proof_only_when_the_phone_says_it_is_not_locked() {
         for (says, is_the_lock, proof) in [(Some(true), true, true), (None, false, true), (Some(false), false, false)] {
             let p = sealed(SEED);
             assert_eq!(p.refused(SEED, p.turn(SEED), says), is_the_lock);
@@ -475,12 +515,12 @@ mod tests {
         };
         in_order("pub fn store_secret_protected(", &["STORE_LOCK.hold()", "PROOFS.forget(account)", "with_env_fault(", "write_atomic(&path, &blob)", "?;", "PROOFS.proven(account, turn, &blob, secret)"]);
         in_order("pub fn delete_secret(", &["STORE_LOCK.hold()", "PROOFS.forget(account)", "remove_file("]);
-        in_order("pub fn load_secret_protected(", &["PROOFS.turn(account)", "read_item(account)", "e == KEY_LOCKED", "PROOFS.refused(account, turn, phone_is_locked())"]);
+        in_order("pub fn load_secret_protected(", &["PROOFS.read(account, PROOFS.turn(account), || read_item(account), phone_is_locked).0"]);
         in_order("fn read_item(", &["PROOFS.turn(account)", "std::fs::read(", "with_env_fault(", "PROOFS.doubted(account, turn)", "secret_text(pt)?", "PROOFS.proven(account, turn, &blob, &s)"]);
         in_order("fn look_for_key(", &["PROOFS.turn(account)", "load_keystore(", "LoadOutcome::KeyLost(_)", "PROOFS.doubted(account, turn)"]);
         in_order("pub fn saved_item_is(", &["PROOFS.check(", "|| read_item(account)", "phone_is_locked,", "std::fs::read(blob_path(account)).ok()", "look_for_key(account)"]);
         assert_eq!(src.matches("PROOFS.proven(").count(), 2);
-        // The check judges a refusal itself, after its second read.
+        // `Proofs::read` judges a refusal, once, after its second read.
         assert!(!body("pub fn saved_item_is(").contains("load_secret"));
         assert!(!body("fn read_item(").contains("refused("));
         // No answer from the phone: keep the copy here, make no weaker key there.
