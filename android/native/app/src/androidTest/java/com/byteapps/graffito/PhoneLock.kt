@@ -73,6 +73,7 @@ object PhoneLock {
             while (guard.isDeviceLocked && SystemClock.elapsedRealtime() < tryEnd) Thread.sleep(50)
         }
         await("the keyguard is gone") { !guard.isKeyguardLocked }
+        TestEnv.touchMode()
     }
 
     private fun await(what: String, ok: () -> Boolean) {
