@@ -497,6 +497,27 @@ impl Drop for ComposeRefreshStopwatch {
     }
 }
 
+/// The payer of a note that coins of several sources pay for, or coins of the
+/// change chain, for [`State::change_paid_by`].
+pub(in crate::app) const MIX: &str = "mix";
+
+/// Why the leftover cannot go where Change says: a line of `copy`, or a typed
+/// address that does not parse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) enum ChangeRefused {
+    Line(&'static str),
+    Invalid,
+}
+
+impl ChangeRefused {
+    fn words(self, network: Network) -> String {
+        match self {
+            Self::Line(why) => why.into(),
+            Self::Invalid => format!("change address isn't a valid {} address", network.as_str()),
+        }
+    }
+}
+
 impl State {
 /// The active external funding wallet's Activity pill value
 /// (`"wallet:<label>"`), or `None` if no funding wallet is active — used
@@ -935,7 +956,7 @@ pub fn refresh_compose_locktime_panel(&mut self) {
 /// (watch-only can't seal anything). Who pays does not matter here: only the
 /// notebook's own builder carries the layers (see
 /// `ComposeRequest::pq_password`'s doc), and with any other payer they stay
-/// shown and Sign refuses them (`layers_allow_other_payer`,
+/// shown and Sign refuses them (`other_payer_may_build`,
 /// `external_problem`). Covers BOTH a directed note (`st.to_address` set)
 /// and a self-note (`st.to_address` empty) since plans/PLAN-graffito-self-pw.md —
 /// before that, self-notes were excluded entirely. Shared by the panel
@@ -957,26 +978,103 @@ pub fn two_external_wallets(&self) -> bool {
 
 /// Why a note paid by an external wallet cannot be built as Compose shows it,
 /// apart from its text and its price.
-pub fn external_problem(&self) -> Option<&'static str> {
+pub fn external_problem(&self) -> Option<String> {
     if self.two_external_wallets() {
-        return Some(crate::copy::ONE_EXTERNAL_WALLET);
+        return Some(crate::copy::ONE_EXTERNAL_WALLET.into());
     }
     if let Err(why) = self.external_pick() {
-        return Some(why);
+        return Some(why.into());
     }
     // Its file spends the external wallet's coins and no others.
     if self.payfrom_state().shape == PayfromShape::Mixed {
-        return Some(crate::copy::EXTERNAL_COINS_ONLY);
+        return Some(crate::copy::EXTERNAL_COINS_ONLY.into());
     }
     if self.has_layers() {
-        return Some(crate::copy::LAYERS_NEED_NOTEBOOK);
+        return Some(crate::copy::LAYERS_NEED_NOTEBOOK.into());
     }
-    // Blank and "custom" come with `change_address`; the paying wallet is the default.
-    let own = self.active_funding_id.as_ref().map(|id| format!("wallet:{id}"));
+    self.external_change().err().map(|why| why.words(self.network))
+}
+
+/// [`Self::change_paid_by`] for the external wallet in use.
+fn external_change(&self) -> Result<Option<Recipient>, ChangeRefused> {
+    self.change_paid_by(&self.active_external())
+}
+
+/// The external wallet in use as a payer: "wallet:<id>", or "" without one.
+fn active_external(&self) -> String {
+    self.active_funding_id.as_ref().map(|id| format!("wallet:{id}")).unwrap_or_default()
+}
+
+/// The address of a "custom" change choice as typed; `None` for any other choice.
+fn typed_change(&self) -> Option<String> {
+    (self.change_choice == "custom").then(|| normalize_addr(&self.view.ui.change_address))
+}
+
+/// Where a "custom" change choice sends the leftover; `None` for any other
+/// choice. The one reading of that address; whether the payer can send it there
+/// is for [`Self::change_paid_by`].
+fn custom_change(&self) -> Result<Option<Recipient>, ChangeRefused> {
+    match self.typed_change() {
+        None => Ok(None),
+        Some(typed) if typed.is_empty() => Err(ChangeRefused::Line(crate::copy::CHANGE_ADDRESS_EMPTY)),
+        Some(typed) => Recipient::parse(self.network, &typed).map(Some).map_err(|_| ChangeRefused::Invalid),
+    }
+}
+
+/// Where the leftover goes when `payer` pays ("notebook", "spending" or
+/// "wallet:<id>" alone, or [`MIX`]); `None` is the place of [`Self::change_place`],
+/// which for one payer alone is that payer. The one rule for the preview, Sign
+/// and the questions before it: a place that the builder of `payer` cannot pay is
+/// refused, never replaced by another. A payer alone can send it nowhere else but
+/// to a typed address, and a watch-only notebook not even there.
+pub(in crate::app) fn change_paid_by(&self, payer: &str) -> Result<Option<Recipient>, ChangeRefused> {
     match self.change_choice.as_str() {
-        "" | "custom" => None,
-        c if Some(c) == own.as_deref() => None,
-        _ => Some(crate::copy::EXTERNAL_CHANGE),
+        "custom" => {
+            let to = self.custom_change()?;
+            let watch = self.ident.as_ref().is_some_and(|i| i.is_watch());
+            if watch && payer == "notebook" { Err(ChangeRefused::Line(crate::copy::WATCH_CHANGE)) } else { Ok(to) }
+        }
+        _ if payer == MIX && self.mix_can_pay(&self.change_place()) => Ok(None),
+        "" if payer != MIX => Ok(None),
+        own if own == payer => Ok(None),
+        _ if payer.starts_with("wallet:") || payer.is_empty() => Err(ChangeRefused::Line(crate::copy::EXTERNAL_CHANGE)),
+        _ => Err(ChangeRefused::Line(crate::copy::OWN_CHANGE)),
+    }
+}
+
+/// Whether the builder of a mix knows an address of `place`: always one of the
+/// notebook, and of an external wallet only while its coins are in the mix.
+fn mix_can_pay(&self, place: &str) -> bool {
+    match place.strip_prefix("wallet:") {
+        Some(id) => self.funding.is_some()
+            && self.active_funding_id.as_deref() == Some(id)
+            && self.mixed_selected.iter().any(|(source, ..)| source == place),
+        None => place != "spending" || self.spending_source.is_some(),
+    }
+}
+
+/// [`Self::change_paid_by`] for the preview: the typed address if there is one,
+/// and the line about the change while it is refused. The Change section gets
+/// the reason, and the verdict about the coins is left alone.
+fn change_preview(&mut self, payer: &str) -> (Option<Recipient>, Option<String>) {
+    let (to, error, line) = match self.change_paid_by(payer) {
+        Ok(to) => (to, String::new(), None),
+        Err(why) => {
+            let (error, line) = self.change_refused_lines(why);
+            (None, error, Some(line))
+        }
+    };
+    self.view.change.change_error = error;
+    (to, line)
+}
+
+/// The preview's (error in the Change section, line about the change) while the
+/// place is refused. An address not typed yet is no error there.
+fn change_refused_lines(&self, why: ChangeRefused) -> (String, String) {
+    match why {
+        ChangeRefused::Line(crate::copy::CHANGE_ADDRESS_EMPTY) => (String::new(), "Change: enter an address".into()),
+        ChangeRefused::Line(why) => (why.into(), why.into()),
+        ChangeRefused::Invalid => (format!("Not a valid {} address.", self.network.as_str()), "Change: ⚠ invalid".into()),
     }
 }
 
@@ -996,24 +1094,26 @@ pub(in crate::app) fn has_layers(&self) -> bool {
 }
 
 /// The step before anything is built for a note that the spending wallet or
-/// several sources pay for. `false`: the note has a layer, or whether it has
-/// one could not be read, and the status says so.
-fn layers_allow_other_payer(&mut self) -> bool {
+/// several sources ([`MIX`]) pay for. `false`, and the status says why: the note
+/// has a layer, is too large (read again from the note as it is now), its change
+/// place is refused, or whether it has the quantum layer could not be read. That
+/// comes last: nothing is asked about a note that is refused anyway.
+fn other_payer_may_build(&mut self, payer: &str) -> bool {
     self.refresh_compose_pq();
     if self.has_layers() {
         self.view.ui.status = crate::copy::LAYERS_NEED_NOTEBOOK.into();
         return false;
     }
-    self.no_quantum_key_for_sign()
-}
-
-/// The size limit, for the same two: read again from the note as it is now.
-fn fits_for_other_payer(&mut self) -> bool {
     self.refresh_compose_from("send");
     if self.compose_oversize {
         self.view.ui.status = crate::copy::NOTE_TOO_LARGE.into();
+        return false;
     }
-    !self.compose_oversize
+    if let Err(why) = self.change_paid_by(payer) {
+        self.view.ui.status = why.words(self.network);
+        return false;
+    }
+    self.no_quantum_key_for_sign()
 }
 
 /// Whether `text` is more than one transaction can carry, given its
@@ -1031,8 +1131,7 @@ pub fn external_cost(&self, coins: usize, total: u64) -> Option<ExternalCost> {
             (bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH, 34),
         app_core::funding::FundingKind::Wpkh => (bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX, 22),
     };
-    let typed = normalize_addr(self.view.ui.change_address.as_str());
-    let change_len = Recipient::parse(self.network, &typed).map(|r| r.spk.len()).unwrap_or(own_change);
+    let change_len = self.custom_change().ok().flatten().map_or(own_change, |r| r.spk.len());
     self.funded_cost(&vec![input; coins.max(1)], change_len, true, total)
 }
 
@@ -1437,28 +1536,15 @@ pub fn mixed_sync_source(&mut self, source: &str, coins: &[(String, u32)]) {
 }
 
 /// Resolve the mixed-compose builder arguments from the live selection.
-/// `Err` for a "custom" change choice whose typed address doesn't parse, and
-/// for coins of two external wallets.
+/// `Err` for coins of two external wallets, and for a change place that
+/// [`Self::change_paid_by`] refuses.
 pub fn mixed_compose_args(&self) -> Result<MixedComposeArgs, String> {
-    let change = self.mixed_custom_change();
-    let args = self.mixed_args_with_change(change.clone().unwrap_or_default())?;
-    change.map(|_| args)
+    let change = self.change_paid_by(MIX).map_err(|why| why.words(self.network))?;
+    self.mixed_args_with_change(change.map(|r| r.spk))
 }
 
-/// The script of a "custom" change choice; `None` for any other choice and
-/// while no address is typed. `Err`: the typed address doesn't parse.
-fn mixed_custom_change(&self) -> Result<Option<Vec<u8>>, String> {
-    let addr = normalize_addr(self.view.ui.change_address.as_str());
-    if self.view.ui.change_choice != "custom" || addr.is_empty() {
-        return Ok(None);
-    }
-    Recipient::parse(self.network, &addr)
-        .map(|r| Some(r.spk))
-        .map_err(|_| format!("change address isn't a valid {} address", self.network.as_str()))
-}
-
-/// [`Self::mixed_compose_args`] with the custom change already read, so that
-/// its `Err` never is about the change address.
+/// [`Self::mixed_compose_args`] with the change already read, so that its `Err`
+/// never is about the change.
 fn mixed_args_with_change(&self, change_override: Option<Vec<u8>>) -> Result<MixedComposeArgs, String> {
     let st = self;
     // `funding` holds one wallet: the other's coins could not be spent.
@@ -1555,9 +1641,8 @@ fn mixed_args_with_change(&self, change_override: Option<Vec<u8>>) -> Result<Mix
         }
     }
 
-    // Change: an explicit "custom" pick (`change_override`) overrides; otherwise the resolved
-    // default already reflected in `change-choice`.
-    let choice = st.view.ui.change_choice.to_string();
+    // Change: an explicit "custom" pick (`change_override`) overrides.
+    let choice = st.change_place();
     let change_default = match choice.as_str() {
         "spending" => app_core::mixed::ChangeDefault::Spending,
         c if c.starts_with("wallet:") => {
@@ -1998,14 +2083,9 @@ pub fn payfrom_state(&self) -> PayfromState {
     // `gift` is already 0 for a self-note, so this is 0 there regardless
     // of the `.max(1)` below (empty `recipient_spk_lens`).
     let total_sent = gift * recipient_spk_lens.len().max(1) as u64;
-    let change_raw = st.view.ui.change_address.to_string();
-    let change_trim = change_raw.trim();
-    let custom_change = if change_trim.is_empty() { None } else { Recipient::parse(net, change_trim).ok() };
-    // An explicitly-typed change address that DOESN'T parse is invalid —
-    // gate Sign on it same as before (each branch used to bail out on this
-    // independently; now it's one check).
-    let change_valid = change_trim.is_empty() || custom_change.is_some();
-    let custom_change_spk_len = custom_change.map(|r| r.spk.len());
+    // A refused change place is not about the coins, which is what `enough` says
+    // to a front end ("not enough funds"): Sign and the Change section say it.
+    let custom_change_spk_len = st.custom_change().ok().flatten().map(|r| r.spk.len());
 
     // Fee estimate for a "funded" shape (spending / mixed): reuses the real
     // sealer (`sealed_note_payloads`, the same primitive `build_funding_psbt_amount`/
@@ -2208,8 +2288,7 @@ pub fn payfrom_state(&self) -> PayfromState {
 
     // One wallet signs one file. An external-only choice without a price (its
     // wallet is not loaded) pays for nothing; without text there is no note.
-    let enough = change_valid
-        && !st.two_external_wallets()
+    let enough = !st.two_external_wallets()
         && required.is_some_and(|r| selected >= r)
         && !(matches!(shape, PayfromShape::External(_)) && text.is_empty());
 
@@ -2620,25 +2699,14 @@ pub fn refresh_compose_inner(&mut self) {
     // Change-address destination label + validation. A valid custom change
     // address also yields its scriptPubKey length so the fee/change preview
     // sizes the real change output (not the assumed taproot one).
-    let change_raw = st.view.ui.change_address.to_string();
-    let change_trim = change_raw.trim();
-    let (change_dest, change_err, change_spk_len) = if change_trim.is_empty() {
-        ("your address".to_string(), String::new(), None)
-    } else {
-        match Recipient::parse(net, change_trim) {
-            Ok(r) => (
-                format!("{}…", &change_trim[..14.min(change_trim.len())]),
-                String::new(),
-                Some(r.spk.len()),
-            ),
-            Err(_) => (
-                "⚠ invalid".to_string(),
-                format!("Not a valid {} address.", net.as_str()),
-                None,
-            ),
-        }
+    let (custom, refused_line) = st.change_preview("notebook");
+    let change_refused = refused_line.is_some();
+    let change_spk_len = custom.as_ref().map(|r| r.spk.len());
+    let change_line = match (refused_line, custom) {
+        (Some(line), _) => line,
+        (None, Some(r)) => format!("Change to {}…", &r.address[..14.min(r.address.len())]),
+        (None, None) => "Change to your address".to_string(),
     };
-    st.view.change.change_error = change_err.clone().into();
 
     // Pay-from screen summary card / Sign gate: computed ONCE, centrally, by
     // `payfrom_state` inside `sync_and_finalize_payfrom` below — from the
@@ -2706,7 +2774,7 @@ pub fn refresh_compose_inner(&mut self) {
             .map(|fee| format!("~{} sats fee minimum", commas(fee)))
             .unwrap_or_default();
         set_cost_status(&mut st.view, min_line);
-        st.view.ui.change_amount = format!("Change to {change_dest}").into();
+        st.view.ui.change_amount = change_line;
         st.compose_oversize = false;
         st.sync_and_finalize_payfrom();
         return;
@@ -2763,7 +2831,8 @@ pub fn refresh_compose_inner(&mut self) {
                 fold.map(|(nominal, folded)| nominal + folded).unwrap_or(fee),
                 sent,
             );
-            st.view.ui.change_amount = format!("Change to {change_dest} · ~{change} sats").into();
+            st.view.ui.change_amount =
+                if change_refused { change_line } else { format!("{change_line} · ~{change} sats") };
         }
         // Over the per-tx broadcast ceiling: vsize > 100 kB (Ok arm) or the
         // body needs > 255 chunks (Err arm). Sign is gated off via
@@ -2900,19 +2969,13 @@ pub fn funding_compose_ui(&mut self, text: &str) {
         None => {}
     }
 
-    // Change: blank = the funding wallet's own change; a valid custom address
-    // overrides it. Same validation/label pattern as the self-funded path.
-    let change_trim = st.view.ui.change_address.trim().to_string();
-    if change_trim.is_empty() {
-        st.view.ui.change_amount = "Change to funding wallet".into();
-        st.view.change.change_error = "".into();
-    } else if Recipient::parse(net, &normalize_addr(&change_trim)).is_ok() {
-        st.view.ui.change_amount = format!("Change to {}…", &change_trim[..14.min(change_trim.len())]).into();
-        st.view.change.change_error = "".into();
-    } else {
-        st.view.ui.change_amount = "Change: ⚠ invalid".into();
-        st.view.change.change_error = format!("Not a valid {} address.", net.as_str()).into();
-    }
+    // Change: the funding wallet's own, unless a custom address is chosen.
+    let payer = st.active_external();
+    st.view.ui.change_amount = match st.change_preview(&payer) {
+        (_, Some(line)) => line,
+        (Some(r), None) => format!("Change to {}…", &r.address[..14.min(r.address.len())]),
+        (None, None) => "Change to funding wallet".into(),
+    };
 }
 
 /// Internal-spending-wallet variant of the compose coin panel (funding-
@@ -2968,19 +3031,12 @@ pub fn spending_compose_ui(&mut self, text: &str) {
         )
         .into();
 
-    // Change destination: blank = a fresh spending-wallet address; a valid
-    // custom address overrides it — same pattern as the other two panels.
-    let change_trim = st.view.ui.change_address.trim().to_string();
-    let change = if change_trim.is_empty() {
-        Ok(None)
-    } else {
-        Recipient::parse(net, &normalize_addr(&change_trim)).map(|r| Some(r.spk))
-    };
-    let bad_change = change.is_err();
-    st.view.change.change_error =
-        if bad_change { format!("Not a valid {} address.", net.as_str()) } else { String::new() };
-    // An address that is not valid yet is measured as this wallet's own change.
-    let change_override_spk = change.unwrap_or_default();
+    // Change destination: a fresh spending-wallet address, unless a custom
+    // address is chosen.
+    let (custom, refused_line) = st.change_preview("spending");
+    // While the address is refused, the size is that with this wallet's own change.
+    let custom_line = custom.as_ref().map(|r| format!("Change to {}…", &r.address[..14.min(r.address.len())]));
+    let change_override_spk = custom.map(|r| r.spk);
 
     // Without a coin the note is not measured: Sign is off for want of funds,
     // and the builder refuses an empty selection whatever the size.
@@ -2991,12 +3047,12 @@ pub fn spending_compose_ui(&mut self, text: &str) {
         st.view.compose.oversize_offer_bump = false;
         st.view.compose.oversize_over_chars = String::new();
         set_cost_status(&mut st.view, crate::copy::NOTE_TOO_LARGE.into());
-        st.view.ui.change_amount = if bad_change { "Change: ⚠ invalid".into() } else { String::new() };
+        st.view.ui.change_amount = refused_line.unwrap_or_default();
         return;
     }
-    if bad_change {
+    if let Some(line) = refused_line {
         set_cost_status(&mut st.view, String::new());
-        st.view.ui.change_amount = "Change: ⚠ invalid".into();
+        st.view.ui.change_amount = line;
         return;
     }
     if n == 0 {
@@ -3011,12 +3067,8 @@ pub fn spending_compose_ui(&mut self, text: &str) {
     }
     if text.is_empty() {
         set_cost_status(&mut st.view, String::new());
-        st.view.ui.change_amount = if change_override_spk.is_some() {
-                format!("Change to {}…", &change_trim[..14.min(change_trim.len())])
-            } else {
-                "Change to a fresh spending-wallet address".to_string()
-            }
-            .into();
+        st.view.ui.change_amount =
+            custom_line.unwrap_or_else(|| "Change to a fresh spending-wallet address".to_string());
         return;
     }
     let (Some(source), Some(store), Some(identity)) = (
@@ -3041,7 +3093,6 @@ pub fn spending_compose_ui(&mut self, text: &str) {
     let n_recipients = recipients.len();
     let rate: f64 = st.view.compose.rate_text.trim().parse().unwrap_or(1.0);
     let change_index = store.spending.next_change;
-    let has_custom_change = change_override_spk.is_some();
     // Spend exactly the coins selected in the coin-control list below —
     // mirrors the notebook path's `compose_*_exact`.
     let selected_coins: Vec<app_core::funding::FundingUtxo> = st
@@ -3146,16 +3197,8 @@ pub fn spending_compose_ui(&mut self, text: &str) {
                 built.fee,
                 built.sent_to_recipient,
             );
-            st.view.ui.change_amount = if has_custom_change {
-                    format!(
-                        "Change to {}… · ~{} sats",
-                        &change_trim[..14.min(change_trim.len())],
-                        commas(built.change)
-                    )
-                } else {
-                    format!("Change to a fresh spending-wallet address · ~{} sats", commas(built.change))
-                }
-                .into();
+            let to = custom_line.unwrap_or_else(|| "Change to a fresh spending-wallet address".to_string());
+            st.view.ui.change_amount = format!("{to} · ~{} sats", commas(built.change));
         }
         Err(e) => {
             set_cost_status(&mut st.view, String::new());
@@ -3182,24 +3225,21 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
     let st = self;
     let net = st.network;
     st.compose_oversize = false; // until the note is measured below
-    let change = st.mixed_custom_change();
-    let bad_change = change.is_err();
-    st.view.change.change_error =
-        if bad_change { format!("Not a valid {} address.", net.as_str()) } else { String::new() };
-    let args = match st.mixed_args_with_change(change.unwrap_or_default()) {
+    let (custom, refused_line) = st.change_preview(MIX);
+    let custom_dest = custom.as_ref().map(|r| format!("{}…", &r.address[..14.min(r.address.len())]));
+    let args = match st.mixed_args_with_change(custom.map(|r| r.spk)) {
         Ok(a) => a,
         Err(why) => {
             // The note is not measured: only one of the two wallets has its
             // coins at hand. The builder takes the same arguments, so it
             // refuses before the size matters.
             set_cost_status(&mut st.view, why);
-            st.view.ui.change_amount = if bad_change { "Change: ⚠ invalid".into() } else { String::new() };
+            st.view.ui.change_amount = refused_line.unwrap_or_default();
             return;
         }
     };
-    let change_dest = if args.change_override.is_some() {
-        let t = st.view.ui.change_address.trim().to_string();
-        format!("{}…", &t[..14.min(t.len())])
+    let change_dest = if let Some(dest) = custom_dest {
+        dest
     } else {
         match &args.change_default {
             app_core::mixed::ChangeDefault::Spending => "a fresh spending-wallet address".to_string(),
@@ -3207,7 +3247,8 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
             app_core::mixed::ChangeDefault::Wallet(_) => "the funding wallet".to_string(),
         }
     };
-    let change_line = if bad_change { "Change: ⚠ invalid".into() } else { format!("Change to {change_dest}") };
+    let change_refused = refused_line.is_some();
+    let change_line = refused_line.unwrap_or_else(|| format!("Change to {change_dest}"));
     if text.is_empty() {
         set_cost_status(&mut st.view, String::new());
         st.view.ui.change_amount = change_line;
@@ -3259,7 +3300,7 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
         st.view.ui.change_amount = change_line;
         return;
     }
-    if bad_change {
+    if change_refused {
         set_cost_status(&mut st.view, String::new());
         st.view.ui.change_amount = change_line;
         return;
@@ -3742,7 +3783,7 @@ pub fn on_fund_build(&mut self) {
             return;
         }
         if let Some(why) = self.external_problem() {
-            self.view.ui.status = why.into();
+            self.view.ui.status = why;
             return;
         }
         // Exactly the chosen coins, the first of which a private note is bound to.
@@ -3762,20 +3803,9 @@ pub fn on_fund_build(&mut self) {
             if recipients.len() >= 2 { recipients.iter().map(|rc| rc.address.clone()).collect() } else { Vec::new() };
         let gift = if recipients.is_empty() { 0 } else { self.compose_gift() };
         let chunk = self.store.as_ref().map(|st| st.chunk_size).unwrap_or(DEFAULT_CHUNK);
-        // Change destination: blank field = the funding wallet's own change
-        // address; a valid custom address overrides it.
-        let change_raw = normalize_addr(self.view.ui.change_address.as_str());
-        let change_override = if change_raw.is_empty() {
-            None
-        } else {
-            match Recipient::parse(net, &change_raw) {
-                Ok(r) => Some(r.spk),
-                Err(_) => {
-                    self.view.ui.status = format!("change address isn't a valid {} address", net.as_str()).into();
-                    return;
-                }
-            }
-        };
+        // The funding wallet's own change, unless a custom address is chosen.
+        let Ok(change) = self.external_change() else { return }; // `external_problem` says why
+        let change_override = change.map(|r| r.spk);
         // A note to myself has the quantum layer if a key is saved.
         if !self.no_quantum_key_for_sign() {
             return;
@@ -3935,12 +3965,14 @@ pub fn on_compose_send(&mut self) {
             self.view.ui.status = "empty note or bad fee rate".into();
             return;
         }
-        // Optional custom change address (empty = back to self).
-        let change_addr = normalize_addr(self.view.ui.change_address.as_str());
-        if !change_addr.is_empty() && Recipient::parse(self.network, &change_addr).is_err() {
-            self.view.ui.status = format!("change address isn't a valid {} address", self.network.as_str()).into();
-            return;
-        }
+        // Back to the notebook, unless a custom address is chosen.
+        let change_to = match self.change_paid_by("notebook") {
+            Ok(to) => to.map(|r| r.address),
+            Err(why) => {
+                self.view.ui.status = why.words(self.network);
+                return;
+            }
+        };
         let net = self.network;
         let to = self.to_address.clone();
         if self.base_url().is_none() {
@@ -4078,7 +4110,6 @@ pub fn on_compose_send(&mut self) {
         let gift_amount = to
             .as_ref()
             .map(|_| self.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS));
-        let change_to = (!change_addr.is_empty()).then(|| change_addr.clone());
         // Multi-recipient (notebook-funded compose only, see State::
         // to_addresses_extra): the compose screen's removable To-chips,
         // beyond the primary `to`. Empty for every other pay-from source
@@ -4258,7 +4289,7 @@ pub fn on_spending_compose_send(&mut self) {
             self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
-        if !self.layers_allow_other_payer() || !self.fits_for_other_payer() {
+        if !self.other_payer_may_build("spending") {
             return;
         }
         let to = self.to_address.clone();
@@ -4285,18 +4316,15 @@ pub fn on_spending_compose_send(&mut self) {
         };
         let recipient_addrs: Vec<String> =
             if recipients.len() >= 2 { recipients.iter().map(|r| r.address.clone()).collect() } else { Vec::new() };
-        let change_raw = normalize_addr(self.view.ui.change_address.as_str());
-        let change_override = if change_raw.is_empty() {
-            None
-        } else {
-            match Recipient::parse(net, &change_raw) {
-                Ok(r) => Some(r.spk),
-                Err(_) => {
-                    self.view.ui.status = format!("change address isn't a valid {} address", net.as_str()).into();
-                    return;
-                }
+        let change_to = match self.change_paid_by("spending") {
+            Ok(to) => to,
+            Err(why) => {
+                self.view.ui.status = why.words(net);
+                return;
             }
         };
+        let change_raw = change_to.as_ref().map(|r| r.address.clone()).unwrap_or_default();
+        let change_override = change_to.map(|r| r.spk);
         let Some(source) = self.spending_source.clone() else {
             self.view.ui.status = "spending wallet not scanned yet".into();
             return;
@@ -4515,7 +4543,7 @@ pub fn on_compose_send_mixed(&mut self) {
             self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
-        if !self.layers_allow_other_payer() || !self.fits_for_other_payer() {
+        if !self.other_payer_may_build(MIX) {
             return;
         }
         let to = self.to_address.clone();
@@ -4877,9 +4905,9 @@ pub fn on_compose_send_mixed(&mut self) {
         // derived and not yet "used" bookkeeping, so — like the spending
         // path — it must be added on top of `confirm_self_spks`'s set. A
         // notebook-default change needs no augmentation (already covered).
-        let choice = self.view.ui.change_choice.to_string();
-        let expected_change = if choice == "custom" {
-            Some(normalize_addr(self.view.ui.change_address.as_str()))
+        let custom = self.typed_change();
+        let expected_change = if custom.is_some() {
+            custom
         } else {
             if change_default == app_core::mixed::ChangeDefault::Spending && built_change > 0 {
                 if let Some(src) = self.spending_source.as_ref() {
