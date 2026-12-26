@@ -136,7 +136,7 @@ Workflow: `.github/workflows/ci.yml`. (The key-review gate is its own workflow, 
 | iOS app (build) | The Slint app compiles for iOS. | That it runs. |
 | Android app (build) | The Slint app builds for Android. | That it runs. |
 | Native Android dependencies | Every Gradle plugin and dependency downloads, once per run; the 4 shards get them from this job as an artifact kept for 1 day (after that, re-run all jobs, not only the failed ones). | Anything about the app beyond that both APKs compile. |
-| Native Android tests (4 shards) | The Compose UI against the real and fixture shell on an emulator, with a test count floor per run. | Real devices, the Apple UI, mainnet. |
+| Native Android tests (4 shards) | The Compose UI against the real and fixture shell on an emulator, with a test count floor per run. Shard 0 also runs the JVM unit tests (`app/src/test`), with a floor of their own. | Real devices, the Apple UI, mainnet. |
 | Native Android app | The APK builds and the shard results are complete and balanced. Skipped, with the Android jobs, when a PR changes only docs/, plans/ or top-level *.md files. | Release signing. |
 | Re-run Apple jobs after a runner shortage | Retries Apple jobs when the runner pool, not the code, failed them. | Code quality. |
 
