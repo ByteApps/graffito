@@ -175,13 +175,43 @@ class WaveTwoPendingNoteTest {
         assertEquals(1, count(Ids.ACT_RETRY))
     }
 
-    /** Orphaned and Dropped: the icon has the error colour, the words do not. The icon has no semantics, so its pixels are read. */
-    @Test fun aBadStatusHasItsColourOnAnErrorIconAndNotOnTheWords() {
+    @Test fun aDroppedNoteThatCannotBeSentAgainDoesNotSaySo() {
+        show("note-orphaned") { v -> v.copy(note = v.note.copy(noteStatus = NoteStatus.DROPPED, noteCanResend = false)) }
+        rule.onNodeWithText("The network dropped this note, so it is not on the chain.").assertIsDisplayed()
+        assertEquals("no advice without its button", 0, rule.onAllNodesWithText("Send it again", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, count(Ids.ACT_RETRY))
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
+        assertEquals(0, count(Ids.ACT_RETRY))
+    }
+
+    /** The shell allows Send again in every state here: it is under the status of a Dropped or Orphaned note, else in the menu, never both. */
+    @Test fun sendAgainIsInOnePlaceOnly() {
+        var views by mutableStateOf(fixture("note-orphaned"))
+        rule.setContent { GraffitoTheme { GraffitoContent(views, sent::add, { 0L }) } }
+        val places = listOf(NoteStatus.DROPPED to 1, NoteStatus.ORPHANED to 1, NoteStatus.PENDING to 0, NoteStatus.CONFIRMED to 0)
+        fun set(s: NoteStatus) {
+            views = views.copy(note = views.note.copy(noteStatus = s, noteCanResend = true))
+            rule.waitForIdle()
+        }
+        for ((status, onPage) in places) { set(status); assertEquals("$status: under the status", onPage, count(Ids.ACT_RETRY)) }
+        // The menu stays open while the note's state changes under it.
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
+        for ((status, _) in places) {
+            set(status)
+            rule.onNodeWithText("Copy text").assertIsDisplayed()
+            assertEquals("$status: once with the menu open", 1, count(Ids.ACT_RETRY))
+        }
+    }
+
+    /** Dropped has an error icon in the error colour, Orphaned a warning icon in the label colour, and the words are never in the error colour. The icons have no semantics, so their pixels are read. */
+    @Test fun aBadStatusHasItsColourOnItsIconAndNotOnTheWords() {
         var views by mutableStateOf(fixture("note-orphaned"))
         var error = Color.Unspecified
+        var label = Color.Unspecified
         rule.setContent {
             GraffitoTheme {
                 error = MaterialTheme.colorScheme.error
+                label = MaterialTheme.colorScheme.onSurface
                 GraffitoContent(views, sent::add, { 0L })
             }
         }
@@ -190,28 +220,29 @@ class WaveTwoPendingNoteTest {
             node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(out) }
             return out.single().layoutInput.style.color
         }
-        for ((status, why) in listOf(
-            NoteStatus.ORPHANED to "The block that held this note was replaced. It may confirm again.",
-            NoteStatus.DROPPED to "The network dropped this note, so it is not on the chain. Send it again to publish it.",
+        for ((status, why, tint) in listOf(
+            Triple(NoteStatus.ORPHANED, "The block that held this note was replaced. It may confirm again.", label),
+            Triple(NoteStatus.DROPPED, "The network dropped this note, so it is not on the chain.", error),
         )) {
             views = views.copy(note = views.note.copy(noteStatus = status))
             rule.waitForIdle()
             assertTrue("$status: the word is not in the error colour", colourOf(rule.onNodeWithTag(Ids.NOTE_STATUS)) != error)
             assertTrue("$status: nor is the sentence", colourOf(rule.onNodeWithText(why)) != error)
-            // Left of the word, on its line: how wide is what has the error colour, and is there a mark in its middle?
+            // Left of the word, on its line: how wide is what has the icon's colour, and is there a mark in its middle?
             val word = rule.onNodeWithTag(Ids.NOTE_STATUS).fetchSemanticsNode().boundsInRoot
             val px = rule.onRoot().captureToImage().toPixelMap()
-            fun isError(x: Int, y: Int): Boolean = px[x, y].let {
-                kotlin.math.abs(it.red - error.red) < 0.02f && kotlin.math.abs(it.green - error.green) < 0.02f && kotlin.math.abs(it.blue - error.blue) < 0.02f
+            fun has(x: Int, y: Int, c: Color): Boolean = px[x, y].let {
+                kotlin.math.abs(it.red - c.red) < 0.02f && kotlin.math.abs(it.green - c.green) < 0.02f && kotlin.math.abs(it.blue - c.blue) < 0.02f
             }
             val rows = word.top.toInt() until word.bottom.toInt()
-            val columns = (0 until word.left.toInt()).filter { x -> rows.any { y -> isError(x, y) } }
-            assertTrue("$status: something left of the word has the error colour", columns.isNotEmpty())
+            val columns = (0 until word.left.toInt()).filter { x -> rows.any { y -> has(x, y, tint) } }
+            assertTrue("$status: something left of the word has the icon's colour", columns.isNotEmpty())
+            if (tint != error) assertTrue("$status: nothing has the error colour", (0 until word.left.toInt()).none { x -> rows.any { y -> has(x, y, error) } })
             val dp = with(rule.density) { (columns.last() - columns.first() + 1).toDp().value }
             assertTrue("$status: an icon, not an 8 dp dot ($dp dp)", dp > 12f)
             val middle = (columns.first() + columns.last()) / 2
-            val inside = rows.filter { isError(middle, it) }
-            assertTrue("$status: the disc has the exclamation mark in it", (inside.first()..inside.last()).any { !isError(middle, it) })
+            val inside = rows.filter { has(middle, it, tint) }
+            assertTrue("$status: the icon has the exclamation mark in it", (inside.first()..inside.last()).any { !has(middle, it, tint) })
         }
     }
 
@@ -235,7 +266,7 @@ class WaveTwoPendingNoteTest {
 
     @Test fun confirmedAndPendingNotesHaveNoExplanationLine() {
         show("note-own-pending")
-        assertEquals(0, onText("The network dropped this note, so it is not on the chain. Send it again to publish it."))
+        assertEquals(0, rule.onAllNodesWithText("The network dropped this note", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, onText("The block that held this note was replaced. It may confirm again."))
     }
 

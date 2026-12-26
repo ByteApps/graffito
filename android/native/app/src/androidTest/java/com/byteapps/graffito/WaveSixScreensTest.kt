@@ -246,13 +246,13 @@ class WaveSixScreensTest {
     @Test fun quantumKeysUsesTheGuidesWords() {
         launch("quantum-keys-no-key", Route.QUANTUM_KEYS)
         rule.waitUntil(WAIT_MS) { textCount("A quantum receive key for this notebook") == 1 }
-        // What the words promise is unchanged: resistant, from the recovery phrase, and which key seals a self-note.
-        assertEquals(1, textCount("quantum-resistant protection — it recovers automatically from your recovery phrase."))
-        assertEquals(1, textCount("Derived from your key — recovers with your recovery phrase; backup is optional."))
+        // What the words promise is true for a key without a recovery phrase too: it comes back with the key; and which key seals a self-note.
+        assertEquals(1, textCount("with quantum protection — it comes back whenever you restore your key."))
+        assertEquals(1, textCount("Derived from your key — it comes back whenever you restore that key; backup is optional."))
         tap(Ids.PQ_ADVANCED_TOGGLE)
         rule.waitUntil(WAIT_MS) { count(Ids.PQ_GENERATE) == 1 }
         assertEquals(1, textCount("does NOT come from your recovery phrase"))
-        assertEquals(1, textCount("use THIS key, never your notebook's quantum key above."))
+        assertEquals(1, textCount("use THIS key, never your notebook's quantum key."))
         assertEquals(1, textCount("Extra randomness (optional)"))
         for (old in listOf("post-quantum", "seed", "entropy")) {
             val n = rule.onAllNodesWithText(old, substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().size
@@ -290,7 +290,7 @@ class WaveSixScreensTest {
 
     @Test fun theDerivedKeyOffersItsOptionalBackup() {
         launch("quantum-keys-no-key", Route.QUANTUM_KEYS)
-        rule.onNodeWithText("Optional — this key already recovers from your recovery phrase", substring = true).assertExists()
+        rule.onNodeWithText("Optional — this key comes back whenever you restore your key.", substring = true).assertExists()
         tap(Ids.PQ_OPEN_BACKUP)
         waitDispatched(listOf(Action.Ui(UiAction.OpenPqBackupConfirm)))
     }

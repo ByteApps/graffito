@@ -298,7 +298,7 @@ fun QuantumKeysScreen(
                 }
                 Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!hasDerived) {
-                        Text("View-only keys have no quantum key to share.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("This key has no quantum key to share.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     MainButton(
                         onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqCopyPublic)) }, enabled = hasDerived,
@@ -310,7 +310,7 @@ fun QuantumKeysScreen(
     ) { pad ->
         ScreenColumn(pad, ime = false) {
             Text(
-                "A quantum receive key for this notebook, layered on top of your normal note encryption. Share the public half so others can seal directed notes to you with quantum-resistant protection — it recovers automatically from your recovery phrase.",
+                "A quantum receive key for this notebook, layered on top of your normal note encryption. Share the public half so others can seal directed notes to you with quantum protection — it comes back whenever you restore your key.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (hasDerived) {
@@ -320,14 +320,14 @@ fun QuantumKeysScreen(
                         Text(levelName, style = MaterialTheme.typography.bodyMedium)
                         MonoText(view.pqKeyFingerprint, Modifier.testTag(Ids.PQ_FINGERPRINT), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            "Derived from your key — recovers with your recovery phrase; backup is optional.",
+                            "Derived from your key — it comes back whenever you restore that key; backup is optional.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Text("Backup", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Optional — this key already recovers from your recovery phrase. Only do this if you want a separate copy outside the app.",
+                    "Optional — this key comes back whenever you restore your key. Only do this if you want a separate copy outside the app.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(
@@ -355,7 +355,7 @@ fun QuantumKeysScreen(
                 HorizontalDivider()
                 Text("My quantum key", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "A personal ML-KEM key that does NOT come from your recovery phrase — generate one here, or import one (a Graffito private-key export, or an OpenPGP key with an RFC 9980 ML-KEM-768+X25519 component). Self-notes sealed with quantum protection use THIS key, never your notebook's quantum key above.",
+                    "A personal ML-KEM key that does NOT come from your recovery phrase — generate one here, or import one (a Graffito private-key export, or an OpenPGP key with an RFC 9980 ML-KEM-768+X25519 component). Self-notes sealed with quantum protection use THIS key, never your notebook's quantum key.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (ui.pqImportFp.isNotEmpty()) {
@@ -491,7 +491,7 @@ fun PqBackupConfirmDialog(onCopy: () -> Unit, onCancel: () -> Unit) {
         title = { Text("Back up your quantum private key?") },
         text = {
             Text(
-                "Anyone who gets this key can read notes sealed to it. It already recovers from your recovery phrase — only do this if you want a separate copy.",
+                "Anyone who gets this key can read notes sealed to it. It comes back whenever you restore your key — only do this if you want a separate copy.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

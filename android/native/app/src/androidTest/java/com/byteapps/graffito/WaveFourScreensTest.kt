@@ -412,6 +412,7 @@ class WaveFourScreensTest {
         }
         rule.waitUntil(WAIT_MS) { count(Ids.SET_COIN_STRATEGY) >= 2 }
         val labels = listOf("Fewest coins", "Smallest coins first")
+        // Material's own minimum touch area makes a chip this high; nothing in the screen asks for it. This guards that.
         for (l in labels) {
             val chip = rule.onAllNodes(hasTestTag(Ids.SET_COIN_STRATEGY) and hasText(l))[0].fetchSemanticsNode()
             assertTrue("$l is at least 48 dp high", chip.size.height >= with(rule.density) { 48.dp.toPx() } - 1f)
@@ -804,6 +805,26 @@ class WaveFourScreensTest {
             assertEquals(line, want, colour())
             assertEquals("the line opens Advanced: $line", 1, count(Ids.PQ_GENERATE))
         }
+    }
+
+    @Test fun quantumKeysPromisesNoRecoveryPhraseToAKeyWithoutOne() {
+        // An imported xprv: a quantum key comes from it, and there is no phrase. The view does not tell the two apart.
+        val v = fixture("quantum-keys-no-key")
+        show(v)
+        fun phrases() = rule.onAllNodesWithText("recovery phrase", substring = true).fetchSemanticsNodes().size
+        assertEquals(1, onText("Derived from your key — it comes back whenever you restore that key; backup is optional."))
+        assertEquals("nothing says a phrase brings it back", 0, phrases())
+        tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_GENERATE) == 1 }
+        assertEquals("only that my quantum key does not come from one", 1, phrases())
+        assertEquals(1, rule.onAllNodesWithText("does NOT come from your recovery phrase", substring = true).fetchSemanticsNodes().size)
+        // A single private key (WIF, hex): no quantum key comes from it, and it is not view-only.
+        views = v.copy(ui = v.ui.copy(watchOnly = false), quantumKeys = v.quantumKeys.copy(pqKeyFingerprint = ""))
+        rule.waitForIdle()
+        rule.onNodeWithText("This key has no quantum key to share.").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("View-only", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithTag(Ids.PQ_COPY_PUBLIC).assertIsNotEnabled()
+        assertEquals("no backup of a key that is not there", 0, count(Ids.PQ_OPEN_BACKUP))
     }
 
     @Test fun aKeyStateLineStaysInTheBarWhenNoCardSaysIt() {

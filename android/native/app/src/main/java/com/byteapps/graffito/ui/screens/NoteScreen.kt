@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -215,8 +216,8 @@ private fun Header(v: NoteView, notebookTitle: String) {
 
 /**
  * The status line with its mark; "Speed up" sits at its end while the shell says the note can be bumped.
- * An Orphaned or Dropped note has an error icon, which alone carries the colour, and a one-line explanation under the
- * status. "Send again" is a tonal button under that, only while the shell accepts it ([canResend]; today it accepts it
+ * A Dropped note has an error icon, which alone carries the colour, an Orphaned one a warning icon (it may confirm
+ * again); both have an explanation under the status. "Send again" is a tonal button under that, only while the shell accepts it ([canResend]; today it accepts it
  * for own pending notes only).
  */
 @Composable
@@ -225,15 +226,16 @@ private fun StatusRow(
     canResend: Boolean = false, onResend: () -> Unit = {},
 ) {
     val word = statusWord(status)
-    val why = statusExplanation(status)
+    val why = statusExplanation(status, canResend)
     val words = if (why != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (status) {
                 uniffi.graffito_shell.NoteStatus.CONFIRMED -> {}
                 uniffi.graffito_shell.NoteStatus.PENDING -> PendingClock()
-                // The word beside it says the status, so no description.
-                else -> Icon(com.byteapps.graffito.ui.ErrorIcon, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+                // The word beside the icon says the status, so no description.
+                uniffi.graffito_shell.NoteStatus.ORPHANED -> Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+                uniffi.graffito_shell.NoteStatus.DROPPED -> Icon(com.byteapps.graffito.ui.ErrorIcon, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
             }
             Text(
                 if (status == uniffi.graffito_shell.NoteStatus.CONFIRMED && height > 0) "Confirmed · block ${groupDigits(height.toString())}" else word,
@@ -250,9 +252,10 @@ private fun StatusRow(
     }
 }
 
-/** Why a note is Orphaned or Dropped; null for the states that need no explanation. */
-fun statusExplanation(status: uniffi.graffito_shell.NoteStatus): String? = when (status) {
-    uniffi.graffito_shell.NoteStatus.DROPPED -> "The network dropped this note, so it is not on the chain. Send it again to publish it."
+/** Why a note is Orphaned or Dropped; null for the states that need no explanation. "Send it again" is said only with its button ([canResend]). */
+fun statusExplanation(status: uniffi.graffito_shell.NoteStatus, canResend: Boolean): String? = when (status) {
+    uniffi.graffito_shell.NoteStatus.DROPPED ->
+        "The network dropped this note, so it is not on the chain." + if (canResend) " Send it again to publish it." else ""
     uniffi.graffito_shell.NoteStatus.ORPHANED -> "The block that held this note was replaced. It may confirm again."
     else -> null
 }
