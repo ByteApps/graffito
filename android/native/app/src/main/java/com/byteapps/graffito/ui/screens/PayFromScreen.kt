@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -35,13 +38,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.ScreenScaffold
+import kotlinx.coroutines.flow.first
 import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.ChangeView
 import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.PayFromAction
 import uniffi.graffito_shell.PayFromView
@@ -66,22 +76,41 @@ private fun selectedLine(coins: List<SpendCoin>): String? =
  * Choose the coins a note spends: a summary of what is required against what is selected, then each source
  * (notebook, spending wallet, external wallets) as a section that opens on its own. A coin tap includes or
  * excludes it; a header tap only shows or hides the section. The one insufficiency message sits under the summary.
+ * The last section says where the leftover goes ([ChangeSection]).
+ * Both of the shell's routes for it, Pay from and Change, draw this one place. The app opens it by Pay from only: the
+ * shell reads the coins, repaints after a refresh and answers "Add funds" on that route alone. [atChange] opens it with
+ * the last section in view; [onChangeShown] then says that this was done, so a return here starts at the top.
  * [reason] is the sentence for why these coins cannot pay ([whyCoinsCannotPay]), or null; [refused]: more funds would
  * not help (`ComposeView.coinsRefused`). This route is not a secure one, so it gets that line and that answer only,
  * never the whole Compose view.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, refused: Boolean, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
+fun PayFromScreen(
+    ui: UiView, view: PayFromView, change: ChangeView, reason: String?, refused: Boolean,
+    dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit,
+    route: Route = Route.PAY_FROM, atChange: Boolean = false, onChangeShown: () -> Unit = {},
+) {
+    val scroll = rememberScrollState()
+    val changeSection = remember { BringIntoViewRequester() }
+    val customField = remember { BringIntoViewRequester() }
+    LaunchedEffect(Unit) {
+        if (!atChange) return@LaunchedEffect
+        onChangeShown()
+        // Nothing can scroll before the first layout.
+        snapshotFlow { scroll.maxValue }.first { it != Int.MAX_VALUE }
+        changeSection.bringIntoView()
+        if (effectiveChangeChoice(ui, change) == "custom") customField.bringIntoView()
+    }
     ScreenScaffold(
-        Route.PAY_FROM, "Pay from", onBack, compact = true,
+        route, "Pay from", onBack, compact = true,
         actions = {
             IconButton(onClick = { dispatch(Action.PayFrom(PayFromAction.FundingRefresh)) }, modifier = Modifier.size(48.dp).testTag(Ids.FUNDING_REFRESH)) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh balances")
             }
         },
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(scroll).padding(horizontal = screenMargin(), vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Drawn only when it has something to say: a line, or funds that fall short.
             if (view.payfromRequiredLine.isNotEmpty() || ui.payfromSelectedLine.isNotEmpty() || !ui.spendEnough) {
                 val cardModifier = Modifier.fillMaxWidth()
@@ -135,6 +164,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, reason: String?, refused: Boole
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
             StatusLine(ui.status)
+            ChangeSection(ui, change, customField, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
         }
     }
 }
@@ -171,7 +201,8 @@ private fun Source(title: String, summary: String, selected: String?, expanded: 
                 supportingContent = listOfNotNull(summary.takeIf { it.isNotEmpty() }, selected.takeIf { !expanded }).takeIf { it.isNotEmpty() }
                     ?.let { lines -> { Column { for (line in lines) Text(line) } } },
                 trailingContent = { Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = if (expanded) "Hide coins" else "Show coins") },
-                modifier = Modifier.heightIn(min = 56.dp).clickable(enabled = enabled) { dispatch(Action.PayFrom(PayFromAction.PayfromExpand(key))) }.testTag(Ids.PAYFROM_EXPAND),
+                modifier = Modifier.heightIn(min = 56.dp).clickable(enabled = enabled) { dispatch(Action.PayFrom(PayFromAction.PayfromExpand(key))) }
+                    .semantics { heading() }.testTag(Ids.PAYFROM_EXPAND),
             )
             if (expanded) {
                 HorizontalDivider()

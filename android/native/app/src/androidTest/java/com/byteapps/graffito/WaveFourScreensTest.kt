@@ -1,5 +1,8 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.isHeading
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +55,7 @@ import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.PayFromAction
 import uniffi.graffito_shell.QuantumKeyState
 import uniffi.graffito_shell.QuantumMessageKind
+import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.SpendCoin
 import uniffi.graffito_shell.UiAction
@@ -1161,7 +1165,7 @@ class WaveFourScreensTest {
         assertEquals("nothing more is sent", rescan, sent)
     }
 
-    // ---- change ----------------------------------------------------------------------------------
+    // ---- change: the last section of Pay from ----------------------------------------------------
 
     @Test fun changePicksADestinationAndShowsTheShellsError() {
         val v = fixture("change")
@@ -1170,5 +1174,106 @@ class WaveFourScreensTest {
         rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].settledClick(rule)
         assertTrue(sent.single() is Action.Change)
         assertTrue((sent.single() as Action.Change).v1 is ChangeAction.ChangePick)
+    }
+
+    private fun changeHeading() = rule.onNode(hasText("Change") and isHeading())
+    private fun firstSource() = rule.onAllNodesWithTag(Ids.PAYFROM_EXPAND)[0]
+
+    /** A custom address the shell refuses, on Pay from. */
+    private fun payFromCustom(error: String = "Not a valid regtest address."): ScreenViews {
+        val v = fixture("pay-from")
+        return v.copy(ui = v.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress"), change = v.change.copy(changeError = error))
+    }
+
+    @Test fun theOptionsHaveOneRowForPayFromAndChange() {
+        val n = notebookCompose()
+        val v = n.copy(compose = n.compose.copy(cardOpen = true, pillPayfrom = "Notebook"))
+        show(v)
+        rule.waitUntil(WAIT_MS) { optionRows("Pay from") == 1 }
+        assertEquals("no row of its own", 0, optionRows("Change"))
+        assertEquals("the row says both", 1, containing("Notebook\nChange: Back to your notebook"))
+        optionRow("Pay from").performScrollTo().settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("payfrom"))), sent)
+        // Paid by an external wallet: the sheet has no such payer to choose, so the row opens the coins.
+        sent.clear(); inputs.clear()
+        views = v.copy(ui = v.ui.copy(payFrom = "wallet:aa", fundExternal = true, fundingReady = true), compose = v.compose.copy(payfromSourceLabel = "Cold wallet"))
+        rule.waitUntil(WAIT_MS) { containing("Cold wallet\nChange: Back to your notebook") == 1 }
+        optionRow("Pay from").performScrollTo().settledClick(rule)
+        assertEquals("the options are not open again on the way back", listOf<ViewInput>(ViewInput.CardOpen(false)), inputs)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+    }
+
+    @Test fun theChangeRowOfTheSheetOpensPayFromAtItsLastSectionOnce() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(sheetKind = "payfrom")))
+        rule.waitUntil(WAIT_MS) { onText("Change") == 1 }
+        rule.onNodeWithText("Change").settledClick(rule)
+        assertEquals(listOf<ViewInput>(ViewInput.SheetKind("")), inputs)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+        val payFrom = fixture("pay-from")
+        views = payFrom
+        rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.PAY_FROM)) == 1 && count(Ids.screen(Route.COMPOSE)) == 0 }
+        changeHeading().assertIsDisplayed()
+        // Shown once: back from the external wallets it starts at the sources again.
+        views = payFrom.copy(ui = payFrom.ui.copy(screen = Route.FUNDING_WALLETS))
+        rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.PAY_FROM)) == 0 }
+        views = payFrom
+        rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.FUNDING_WALLETS)) == 0 }
+        firstSource().assertIsDisplayed()
+    }
+
+    @Test fun bothRoutesDrawOnePayFromAndBackIsTheShells() {
+        for ((name, route) in listOf("pay-from" to Route.PAY_FROM, "change" to Route.CHANGE)) {
+            val v = fixture(name)
+            if (views == null) show(v) else views = v
+            rule.waitUntil(WAIT_MS) { count(Ids.screen(route)) == 1 && onText("Pay from") == 1 }
+            if (route == Route.CHANGE) changeHeading().assertIsDisplayed() else firstSource().assertIsDisplayed()
+            // The other end is there too.
+            firstSource().performScrollTo().assertIsDisplayed()
+            changeHeading().performScrollTo().assertIsDisplayed()
+            // A row for each external wallet, the notebook and a custom address, and the spending wallet when it is on.
+            val spending = if (v.ui.spendingCapable && v.ui.spendingEnabled) 1 else 0
+            assertEquals(v.ui.fundingWallets.size + 2 + spending, count(Ids.CHANGE_PICK))
+            assertEquals("the default is marked", 1, onText("Back to your notebook (default)"))
+            sent.clear()
+            tap(Ids.NAV_BACK)
+            assertEquals(listOf<Action>(Action.Ui(UiAction.NavBack)), sent)
+        }
+    }
+
+    @Test fun aCustomAddressDoesNotTakePayFromAwayFromItsSources() {
+        show(payFromCustom())
+        rule.waitUntil(WAIT_MS) { count(Ids.CHANGE_ADDRESS_FIELD) == 1 }
+        firstSource().assertIsDisplayed()
+        rule.onNodeWithTag(Ids.CHANGE_ADDRESS_FIELD).assertIsNotDisplayed()
+    }
+
+    @Test fun theCustomAddressAndItsErrorComeIntoViewInTheLargestFont() {
+        val v = fixture("pay-from")
+        views = v
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2.0f)) {
+                GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }) }
+            }
+        }
+        val custom = rule.onNode(hasTestTag(Ids.CHANGE_PICK) and hasText("Custom address…"))
+        custom.performScrollTo().settledClick(rule)
+        assertEquals(listOf<Action>(Action.Change(ChangeAction.ChangePick("custom"))), sent)
+        custom.assertHeightIsAtLeast(48.dp)
+        views = payFromCustom(error = "")
+        rule.waitUntil(WAIT_MS) { count(Ids.CHANGE_ADDRESS_FIELD) == 1 }
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.CHANGE_ADDRESS_FIELD).assertIsDisplayed()
+        views = payFromCustom()
+        rule.waitUntil(WAIT_MS) { onText("Not a valid regtest address. Check the address and paste it again.") == 1 }
+        rule.waitForIdle()
+        rule.onNodeWithText("Not a valid regtest address. Check the address and paste it again.").assertIsDisplayed()
+    }
+
+    @Test fun externalWalletsComeBackToPayFrom() {
+        show(fixture("pay-from"))
+        tap(Ids.OPEN_FUNDING)
+        assertEquals(listOf<ViewInput>(ViewInput.FundingReturn(Route.PAY_FROM)), inputs)
+        assertEquals(listOf<Action>(Action.Ui(UiAction.OpenFunding)), sent)
     }
 }

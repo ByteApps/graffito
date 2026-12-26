@@ -73,7 +73,8 @@ Use the left column on every platform.
 | Send all funds out | Sweep (alone) | "Sweep" may be the caption, in Wallet only. |
 | Quantum key (the object), Quantum protection (the setting) | Post-quantum | |
 | Writing defaults, Transaction details | Compose defaults | |
-| Pay from | Pay with | |
+| Pay from | Pay with | The place for who pays, which coins, and where the leftover goes. |
+| Change (the leftover after the note and its fee) | | The last section of Pay from, not a place of its own. |
 | My notebook | Self, an empty To field | The To field's first token and the sender label for the user's own notes. |
 | Use a different key… | Switch identity, Reset | Last in Settings, destructive, confirmed. |
 
@@ -101,6 +102,8 @@ Android cells describe code. Apple cells end with **built**, **plan** (decided i
 | Create action | Main button in the bottom toolbar: plan | Toolbar button: plan | Toolbar button: plan | FAB on a notebook, tonal while it is empty and nothing can pay for a note (Receive is the main button then); extended FAB on Notebooks |
 | Terms | Full-screen cover on first run: built | Same: built | Sheet: built | Full screen |
 | First run | Full-screen pages: built | Centred readable column: built | Whole window, centred column: built. Return advances: plan | Full-screen pages |
+
+**Pay from is one place** (Android; not built on Apple): the summary, the sources with their coins, then Change as the last section. The options of a note have one row for it, which says both who pays and where the leftover goes. The row opens a short sheet for the payer, with a way to the coins and a way to Change; when an external wallet pays there is no payer to choose, so the row opens Pay from itself. The way to Change opens Pay from with that section in view. Change is always there, as every note may have a leftover. Back ends in the note being written, and so does picking a place for the leftover; only a custom address, which still has to be typed, stays.
 
 **Decided 2026-12-19: iPad.** No iPad-specific layout is in code. The root switches on `horizontalSizeClass`: regular width shows the Mac's `NavigationSplitView`, compact width (Slide Over, narrow Split View) shows the iPhone `TabView`. A split view left alone would collapse to a single stack, not tabs, which is why the root switches. Both roots are derived from the shell's route, so resizing loses nothing. Sheets are form sheets. One departure from the approved mockup: the mockup gives iPad a tabbed settings window like the Mac's, but iPadOS has no Settings scene, so Settings is the last sidebar item and opens a grouped list.
 

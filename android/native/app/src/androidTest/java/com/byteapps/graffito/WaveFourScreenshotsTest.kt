@@ -153,7 +153,8 @@ class WaveFourScreenshotsTest {
             viaOptions("sheet-gift", "Gift", "gift"),
             viaOptions("sheet-gift-error", "Gift", "gift", { it.copy(giftSats = "100", giftValid = false, giftError = "below dust (330 sats)") }),
             viaOptions("sheet-pay-from", "Pay from", "payfrom"),
-            viaOptions("sheet-change", "Change", "change"),
+            // Not from the options: "Fix the change" in the bar opens it.
+            Shot("sheet-change", Route.COMPOSE, sheet("change")),
             viaOptions("sheet-passphrase-off", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = false) }),
             viaOptions("sheet-passphrase", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
             viaOptions("sheet-quantum", "Quantum protection", "quantum"),

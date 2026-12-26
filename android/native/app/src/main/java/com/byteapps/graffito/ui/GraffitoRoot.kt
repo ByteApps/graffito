@@ -58,7 +58,6 @@ import com.byteapps.graffito.ui.screens.privateKeyCopyAction
 import com.byteapps.graffito.ui.screens.ActivityScreen
 import com.byteapps.graffito.ui.screens.BumpDialog
 import com.byteapps.graffito.ui.screens.HomeScreen
-import com.byteapps.graffito.ui.screens.ChangeScreen
 import com.byteapps.graffito.ui.screens.CoinsCallbacks
 import com.byteapps.graffito.ui.screens.CoinsScreen
 import com.byteapps.graffito.ui.screens.SweepScreen
@@ -440,6 +439,8 @@ fun GraffitoContent(
     val refreshNotebooks = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.RefreshNotebooks)) }
 
     val tab = Tab.of(route)
+    // Compose asked for the last section of Pay from; over once that is shown. Not where the app is: the route says that.
+    var payFromAtChange by remember { mutableStateOf(false) }
     // The shell exposes no list of rolls (contract request), so the screen keeps the ones tapped here.
     val rolls = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
     val latest = androidx.compose.runtime.rememberUpdatedState(views)
@@ -634,11 +635,13 @@ fun GraffitoContent(
                         onBack = back,
                     ),
                 )
-                Route.COMPOSE -> ComposeScreen(ui, views.compose, views.change, dispatch, input, onBack = back)
+                Route.COMPOSE -> ComposeScreen(ui, views.compose, views.change, dispatch, input, onOpenChange = { payFromAtChange = true; dispatch(Action.Compose(ComposeAction.OpenFundingScreen)) }, onBack = back)
                 Route.CONFIRM -> ConfirmScreen(ui, views.confirm, onBroadcast = { dispatch(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)) }, onBack = back,
                     onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
-                Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, whyCoinsCannotPay(ui, views.compose), views.compose.coinsRefused, dispatch, input, onBack = back)
-                Route.CHANGE -> ChangeScreen(ui, views.change, dispatch, input, onBack = back)
+                Route.PAY_FROM, Route.CHANGE -> PayFromScreen(
+                    ui, views.payFrom, views.change, whyCoinsCannotPay(ui, views.compose), views.compose.coinsRefused, dispatch, input, onBack = back,
+                    route = r, atChange = payFromAtChange || r == Route.CHANGE, onChangeShown = { payFromAtChange = false },
+                )
                 Route.COINS -> CoinsScreen(
                     ui, views.coins,
                     CoinsCallbacks(
