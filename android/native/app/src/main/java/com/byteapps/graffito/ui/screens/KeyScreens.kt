@@ -600,7 +600,7 @@ fun AccountPickerScreen(
 ) {
     val mode = view.accountPickMode
     val notebooks = mode == "notebook" || mode == "wconsol"
-    val title = when (mode) { "notebook" -> "New notebook"; "wconsol" -> "Consolidate to"; else -> "Choose account" }
+    val title = when (mode) { "notebook" -> "New notebook"; "wconsol" -> "Combine coins into"; else -> "Choose account" }
     // A pick activates or creates something; it runs once until the shell publishes a change.
     val pick = rememberActionGuard(ViewSection.ACCOUNT_PICKER)
     val loading = view.accountsLoading

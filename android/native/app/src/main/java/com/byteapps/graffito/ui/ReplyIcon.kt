@@ -54,6 +54,14 @@ val TuneIcon: ImageVector = ImageVector.Builder(
     fill = SolidColor(Color.Black),
 ).build()
 
+/** An exclamation mark in a disc for a status that is an error (the Material "error" shape, Apache-2.0); material-icons-core has none. */
+val ErrorIcon: ImageVector = ImageVector.Builder(
+    name = "Error", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
+).addPath(
+    pathData = addPathNodes("M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-2h2v2zM13,13h-2V7h2v6z"),
+    fill = SolidColor(Color.Black),
+).build()
+
 /** A clock for "Pending" (the Material "schedule" outlined shape, Apache-2.0); material-icons-core has none. */
 val ScheduleIcon: ImageVector = ImageVector.Builder(
     name = "Schedule", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,

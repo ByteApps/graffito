@@ -39,9 +39,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.screens.COINS_REFUSED
 import com.byteapps.graffito.ui.screens.PINNED_STATUS_MORE
 import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_shell.AccountPickerAction
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ComposeAction
@@ -370,12 +372,51 @@ class WaveFourScreensTest {
         assertEquals("the whole button is in view", button.size.height.toFloat(), button.boundsInWindow.height, 1f)
     }
 
+    @Test fun oneTapOnAnAccountRowIsTheWholeChoice() {
+        val v = fixture("account-picker-switch")
+        val combine = v.copy(accountPicker = v.accountPicker.copy(accountPickMode = "wconsol"))
+        show(v)
+        for ((title, state) in listOf("Choose account" to v, "Combine coins into" to combine)) {
+            views = state
+            rule.waitForIdle()
+            rule.onNodeWithText(title).assertIsDisplayed()
+            assertEquals("the old title is gone", 0, onText("Consolidate to"))
+            sent.clear()
+            tap(Ids.accountRow(2))
+            assertEquals(title, listOf<Action>(Action.AccountPicker(AccountPickerAction.PickAccount(2))), sent)
+            // The fixture stays on the picker: nothing on it asks for a second tap.
+            val more = listOf("OK", "Done", "Confirm", "Continue", "Choose", "Select").filter { onText(it) > 0 }
+            assertEquals("no confirm button", emptyList<String>(), more)
+            // The picker lets one pick run until the shell publishes something.
+            views = state.copy(changes = state.changes + (uniffi.graffito_ffi.ViewSection.ACCOUNT_PICKER to (state.changes[uniffi.graffito_ffi.ViewSection.ACCOUNT_PICKER] ?: 0L) + 1L))
+            rule.waitForIdle()
+        }
+    }
+
     @Test fun theChosenCoinStrategyHasACheck() {
         val v = fixture("pay-from-coins")
         show(v.copy(payFrom = v.payFrom.copy(nbExpanded = true)))
         rule.waitUntil(WAIT_MS) { count(Ids.SET_COIN_STRATEGY) >= 2 }
         val room = listOf("Fewest coins", "Smallest coins first").map { rule.chipLeadingRoom(Ids.SET_COIN_STRATEGY, it) }
         assertEquals("one of the two has the check: $room", 1, room.count { it > room.min() * 1.5f })
+    }
+
+    @Test fun theCoinStrategyChipsAreTallEnoughToTapAndKeepAGapWhenTheyWrap() {
+        val v = fixture("pay-from-coins")
+        views = v.copy(payFrom = v.payFrom.copy(nbExpanded = true))
+        rule.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, fontScale = 2f)) {
+                GraffitoTheme { GraffitoContent(views!!, sent::add, { 0L }) }
+            }
+        }
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_COIN_STRATEGY) >= 2 }
+        val labels = listOf("Fewest coins", "Smallest coins first")
+        for (l in labels) {
+            val chip = rule.onAllNodes(hasTestTag(Ids.SET_COIN_STRATEGY) and hasText(l))[0].fetchSemanticsNode()
+            assertTrue("$l is at least 48 dp high", chip.size.height >= with(rule.density) { 48.dp.toPx() } - 1f)
+        }
+        rule.assertWrappedChipsHaveAGap(Ids.SET_COIN_STRATEGY, labels)
     }
 
     @Test fun aGiftBelowDustIsExplainedAndBlocksReview() {

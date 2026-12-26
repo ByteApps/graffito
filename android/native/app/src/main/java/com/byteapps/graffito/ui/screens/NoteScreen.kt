@@ -26,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,7 +85,7 @@ class NoteCallbacks(
 fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallbacks) {
     // Everything comes from the structured fields; the shell's combined `note_detail` string is not read.
     val canResend = view.noteCanResend
-    // Orphaned and Dropped notes offer "Send again" beside the status (when the shell accepts it), not in the menu.
+    // Orphaned and Dropped notes offer "Send again" under the status (when the shell accepts it), not in the menu.
     val resendHere = view.noteStatus == uniffi.graffito_shell.NoteStatus.ORPHANED || view.noteStatus == uniffi.graffito_shell.NoteStatus.DROPPED
     val locked = ui.noteLocked
     val body = view.noteBody
@@ -214,8 +215,9 @@ private fun Header(v: NoteView, notebookTitle: String) {
 
 /**
  * The status line with its mark; "Speed up" sits at its end while the shell says the note can be bumped.
- * An Orphaned or Dropped note gets a one-line explanation under the status, and "Send again"
- * only while the shell accepts it ([canResend]; today it accepts it for own pending notes only).
+ * An Orphaned or Dropped note has an error icon, which alone carries the colour, and a one-line explanation under the
+ * status. "Send again" is a tonal button under that, only while the shell accepts it ([canResend]; today it accepts it
+ * for own pending notes only).
  */
 @Composable
 private fun StatusRow(
@@ -223,27 +225,28 @@ private fun StatusRow(
     canResend: Boolean = false, onResend: () -> Unit = {},
 ) {
     val word = statusWord(status)
-    val color = statusColor(status)
     val why = statusExplanation(status)
+    val words = if (why != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (status) {
                 uniffi.graffito_shell.NoteStatus.CONFIRMED -> {}
                 uniffi.graffito_shell.NoteStatus.PENDING -> PendingClock()
-                else -> Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                // The word beside it says the status, so no description.
+                else -> Icon(com.byteapps.graffito.ui.ErrorIcon, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
             }
             Text(
                 if (status == uniffi.graffito_shell.NoteStatus.CONFIRMED && height > 0) "Confirmed · block ${groupDigits(height.toString())}" else word,
-                Modifier.weight(1f).testTag(Ids.NOTE_STATUS), style = MaterialTheme.typography.bodyMedium, color = color,
+                Modifier.weight(1f).testTag(Ids.NOTE_STATUS), style = MaterialTheme.typography.bodyMedium, color = words,
             )
             if (speedUp) {
                 TextButton(onClick = onSpeedUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_BUMP_OPEN)) { Text("Speed up") }
             }
-            if (canResend) {
-                TextButton(onClick = onResend, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_RETRY)) { Text("Send again") }
-            }
         }
-        if (why != null) Text(why, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        if (why != null) Text(why, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = words)
+        if (canResend) {
+            FilledTonalButton(onClick = onResend, modifier = Modifier.padding(bottom = 8.dp).heightIn(min = 48.dp).testTag(Ids.ACT_RETRY)) { Text("Send again") }
+        }
     }
 }
 

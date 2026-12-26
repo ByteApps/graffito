@@ -310,7 +310,7 @@ fun QuantumKeysScreen(
     ) { pad ->
         ScreenColumn(pad, ime = false) {
             Text(
-                "A post-quantum receive key for this notebook, layered on top of your normal note encryption. Share the public half so others can seal directed notes to you with quantum-resistant protection — it recovers automatically from your recovery phrase.",
+                "A quantum receive key for this notebook, layered on top of your normal note encryption. Share the public half so others can seal directed notes to you with quantum-resistant protection — it recovers automatically from your recovery phrase.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (hasDerived) {
@@ -320,7 +320,7 @@ fun QuantumKeysScreen(
                         Text(levelName, style = MaterialTheme.typography.bodyMedium)
                         MonoText(view.pqKeyFingerprint, Modifier.testTag(Ids.PQ_FINGERPRINT), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            "Derived from your seed — recovers with your recovery phrase; backup is optional.",
+                            "Derived from your key — recovers with your recovery phrase; backup is optional.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -355,7 +355,7 @@ fun QuantumKeysScreen(
                 HorizontalDivider()
                 Text("My quantum key", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "A personal ML-KEM key that does NOT come from your recovery phrase — generate one here, or import one (a Graffito private-key export, or an OpenPGP key with an RFC 9980 ML-KEM-768+X25519 component). Self-notes sealed with quantum protection use THIS key, never the seed-derived one above.",
+                    "A personal ML-KEM key that does NOT come from your recovery phrase — generate one here, or import one (a Graffito private-key export, or an OpenPGP key with an RFC 9980 ML-KEM-768+X25519 component). Self-notes sealed with quantum protection use THIS key, never your notebook's quantum key above.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (ui.pqImportFp.isNotEmpty()) {
@@ -402,7 +402,7 @@ fun QuantumKeysScreen(
                 Text("Generated at the parameter level chosen above ($levelName).", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ShellTextField(
                     state = extra, modifier = Modifier.testTag(Ids.PQ_EXTRA_FIELD),
-                    label = "Extra entropy (optional)", placeholder = "e.g. a passphrase or dice rolls",
+                    label = "Extra randomness (optional)", placeholder = "e.g. a passphrase or dice rolls",
                     singleLine = true, sensitiveClipboard = true, keyboardOptions = secretKeyboard(ImeAction.Done),
                     supportingText = {
                         Text("Type anything — a passphrase, dice rolls. Mixed WITH the system's randomness, it can only add strength, never replace it.")

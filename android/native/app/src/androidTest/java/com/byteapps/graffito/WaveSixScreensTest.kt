@@ -243,6 +243,23 @@ class WaveSixScreensTest {
         backSendsNavBack()
     }
 
+    @Test fun quantumKeysUsesTheGuidesWords() {
+        launch("quantum-keys-no-key", Route.QUANTUM_KEYS)
+        rule.waitUntil(WAIT_MS) { textCount("A quantum receive key for this notebook") == 1 }
+        // What the words promise is unchanged: resistant, from the recovery phrase, and which key seals a self-note.
+        assertEquals(1, textCount("quantum-resistant protection — it recovers automatically from your recovery phrase."))
+        assertEquals(1, textCount("Derived from your key — recovers with your recovery phrase; backup is optional."))
+        tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_GENERATE) == 1 }
+        assertEquals(1, textCount("does NOT come from your recovery phrase"))
+        assertEquals(1, textCount("use THIS key, never your notebook's quantum key above."))
+        assertEquals(1, textCount("Extra randomness (optional)"))
+        for (old in listOf("post-quantum", "seed", "entropy")) {
+            val n = rule.onAllNodesWithText(old, substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().size
+            assertEquals("\"$old\" is not on the screen", 0, n)
+        }
+    }
+
     @Test fun aSeparateQuantumKeyShowsItsFingerprintAndCopiesItsPublicHalf() {
         launch("quantum-keys-has-key", Route.QUANTUM_KEYS)
         val ui = fixtureApp("quantum-keys-has-key").ui()

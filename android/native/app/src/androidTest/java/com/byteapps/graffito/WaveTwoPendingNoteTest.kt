@@ -1,6 +1,18 @@
 package com.byteapps.graffito
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -33,6 +45,7 @@ import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ActivityAction
 import uniffi.graffito_shell.NoteAction
+import uniffi.graffito_shell.NoteStatus
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
 
@@ -160,6 +173,64 @@ class WaveTwoPendingNoteTest {
         // One entry point only: the overflow menu does not repeat it.
         rule.onNodeWithContentDescription("More options").settledClick(rule)
         assertEquals(1, count(Ids.ACT_RETRY))
+    }
+
+    /** Orphaned and Dropped: the icon has the error colour, the words do not. The icon has no semantics, so its pixels are read. */
+    @Test fun aBadStatusHasItsColourOnAnErrorIconAndNotOnTheWords() {
+        var views by mutableStateOf(fixture("note-orphaned"))
+        var error = Color.Unspecified
+        rule.setContent {
+            GraffitoTheme {
+                error = MaterialTheme.colorScheme.error
+                GraffitoContent(views, sent::add, { 0L })
+            }
+        }
+        fun colourOf(node: SemanticsNodeInteraction): Color {
+            val out = mutableListOf<TextLayoutResult>()
+            node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(out) }
+            return out.single().layoutInput.style.color
+        }
+        for ((status, why) in listOf(
+            NoteStatus.ORPHANED to "The block that held this note was replaced. It may confirm again.",
+            NoteStatus.DROPPED to "The network dropped this note, so it is not on the chain. Send it again to publish it.",
+        )) {
+            views = views.copy(note = views.note.copy(noteStatus = status))
+            rule.waitForIdle()
+            assertTrue("$status: the word is not in the error colour", colourOf(rule.onNodeWithTag(Ids.NOTE_STATUS)) != error)
+            assertTrue("$status: nor is the sentence", colourOf(rule.onNodeWithText(why)) != error)
+            // Left of the word, on its line: how wide is what has the error colour, and is there a mark in its middle?
+            val word = rule.onNodeWithTag(Ids.NOTE_STATUS).fetchSemanticsNode().boundsInRoot
+            val px = rule.onRoot().captureToImage().toPixelMap()
+            fun isError(x: Int, y: Int): Boolean = px[x, y].let {
+                kotlin.math.abs(it.red - error.red) < 0.02f && kotlin.math.abs(it.green - error.green) < 0.02f && kotlin.math.abs(it.blue - error.blue) < 0.02f
+            }
+            val rows = word.top.toInt() until word.bottom.toInt()
+            val columns = (0 until word.left.toInt()).filter { x -> rows.any { y -> isError(x, y) } }
+            assertTrue("$status: something left of the word has the error colour", columns.isNotEmpty())
+            val dp = with(rule.density) { (columns.last() - columns.first() + 1).toDp().value }
+            assertTrue("$status: an icon, not an 8 dp dot ($dp dp)", dp > 12f)
+            val middle = (columns.first() + columns.last()) / 2
+            val inside = rows.filter { isError(middle, it) }
+            assertTrue("$status: the disc has the exclamation mark in it", (inside.first()..inside.last()).any { !isError(middle, it) })
+        }
+    }
+
+    @Test fun sendAgainOnADroppedNoteIsATonalButtonUnderTheExplanation() {
+        var tonal = Color.Unspecified
+        val v = fixture("note-orphaned")
+        shown = v.copy(note = v.note.copy(noteStatus = NoteStatus.DROPPED, noteCanResend = true))
+        rule.setContent {
+            GraffitoTheme {
+                tonal = MaterialTheme.colorScheme.secondaryContainer
+                GraffitoContent(shown, sent::add, { 0L })
+            }
+        }
+        val button = rule.onNodeWithTag(Ids.ACT_RETRY).assertIsDisplayed()
+        val px = button.captureToImage().toPixelMap()
+        val fill = px[px.width / 2, px.height / 6]
+        assertTrue("the fill of a tonal button: $fill", kotlin.math.abs(fill.red - tonal.red) < 0.02f && kotlin.math.abs(fill.green - tonal.green) < 0.02f && kotlin.math.abs(fill.blue - tonal.blue) < 0.02f)
+        val why = rule.onNodeWithText("The network dropped this note, so it is not on the chain. Send it again to publish it.").fetchSemanticsNode().boundsInRoot
+        assertTrue("under the explanation", button.fetchSemanticsNode().boundsInRoot.top >= why.bottom)
     }
 
     @Test fun confirmedAndPendingNotesHaveNoExplanationLine() {
