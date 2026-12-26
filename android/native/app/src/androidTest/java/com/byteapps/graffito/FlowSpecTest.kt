@@ -77,6 +77,20 @@ class FlowSpecTest {
     }
 
     @Test
+    fun theGraphicsDriversTextIsTakenOutOfTheLogLines() {
+        fun read(vararg l: String) = DriverText().let { d -> l.flatMap { d.take(it) } }
+        val gl = "s_glBindAttribLocation: bind attrib 0 name inPosition"
+        val lost = "cb: keystore key-lost account=seed reason=alias-missing"
+        val next = "cb: unlock key-lost"
+        assertEquals("before the line break", listOf(lost, next), read("$lost$gl", "", next))
+        assertEquals("instead of the line break", listOf(lost, next), read("$lost$gl", next))
+        assertEquals("inside the line", listOf(lost, next), read("cb: keystore key-lost account=$gl", "seed reason=alias-missing", next))
+        assertEquals("twice inside it", listOf(lost), read("cb: keystore $gl", "key-lost $gl", "account=seed reason=alias-missing"))
+        assertEquals("in front of it", listOf(lost), read(gl, lost))
+        assertEquals("untouched", listOf(lost, "", next), read(lost, "", next))
+    }
+
+    @Test
     fun expectCbSurvivesALogThatRestarts() {
         val f = FlowSpec.parse("""
             {"id":"T","title":"t","preconditions":{"fresh_identity":false,"node":false,"network":"regtest"},
