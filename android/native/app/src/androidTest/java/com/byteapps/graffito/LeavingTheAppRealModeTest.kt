@@ -114,6 +114,7 @@ class LeavingTheAppRealModeTest {
     private fun awaitStopped(how: String) = poll("$how stops the activity") { lifecycle() == Lifecycle.State.CREATED }
 
     private fun home() {
+        takeResumed() // a turned screen can have made another activity since the last look
         TestEnv.shell("input keyevent KEYCODE_HOME")
         awaitStopped("Home")
     }

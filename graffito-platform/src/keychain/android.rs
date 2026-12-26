@@ -265,8 +265,8 @@ fn key_for_store<'e>(
 ///
 /// ONLY with [`STORE_LOCK`] held, for an alias where [`get_key`] had found none
 /// and `generateKey` then succeeded in the same call: what is under it is that
-/// key, or a second one from the same call, and neither has sealed more than the
-/// probe text. A delete that fails leaves it, as before.
+/// key, or a later one from the same call, and none of them has sealed more than
+/// the probe text. A delete that fails leaves it, as before.
 fn delete_unused_key(env: &mut JNIEnv, ks: &JObject, alias_str: &str, failed: jni::errors::Error) -> jni::errors::Error {
     let failed = GenerateFailure::capture(env, failed);
     if delete_entry(env, ks, alias_str).is_err() {
@@ -510,10 +510,9 @@ fn device_locked(env: &mut JNIEnv) -> bool {
     })
 }
 
-/// For [`saved_item_is`]. No answer counts as not locked: the caller then keeps
-/// its copy, and the proof is gone.
-fn phone_is_locked() -> bool {
-    with_env(device_locked_answer).unwrap_or(false)
+/// For what a refused read means ([`Proofs::refused`]); `None` without an answer.
+fn phone_is_locked() -> Option<bool> {
+    with_env(device_locked_answer).ok()
 }
 
 /// The level the OS reports for `key`. Never fails: any error is cleared and
@@ -1092,6 +1091,17 @@ pub fn icloud_available() -> bool {
 }
 
 pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
+    let turn = PROOFS.turn(account);
+    let answer = read_item(account);
+    if matches!(&answer, Err(e) if e == KEY_LOCKED) {
+        PROOFS.refused(account, turn, phone_is_locked());
+    }
+    answer
+}
+
+/// The load itself. A refusal as locked is not judged here: [`saved_item_is`]
+/// reads once more before it does.
+fn read_item(account: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     let turn = PROOFS.turn(account);
     let path = blob_path(account);
@@ -1437,6 +1447,7 @@ pub fn item_present(account: &str) -> Result<bool, String> {
 /// then, a store or load of this process from before counts instead, if the phone
 /// says it is locked and the file and its key are still there (`super::proof` has
 /// the table). Without that it is an error like any other: the caller keeps its copy.
+/// Refused on a phone that says it is not locked, it is read once more.
 ///
 /// FOR AN AUTH-BOUND KEY: this decrypt then fails with
 /// `UserNotAuthenticatedException`, so every copy would be kept. The question becomes
@@ -1449,7 +1460,7 @@ pub fn saved_item_is(account: &str, same: &mut dyn FnMut(SavedItem) -> bool) -> 
     PROOFS.check(
         account,
         same,
-        || load_secret_protected(account, ""),
+        || read_item(account),
         phone_is_locked,
         || std::fs::read(blob_path(account)).ok(),
         || look_for_key(account),

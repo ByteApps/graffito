@@ -40,7 +40,7 @@
 //! | the attempt | what happens | `unlocked-only=` in the log |
 //! |---|---|---|
 //! | key made, probe text sealed and opened | used | `yes` |
-//! | anything failed, the phone not locked | the first table once more, without the flag: the key every earlier build made | `refused` |
+//! | anything failed, the phone not locked; on a locked phone, a failure other than the lock | the first table once more, without the flag: the key every earlier build made | `refused` |
 //! | the phone is locked | the store fails with `KEY_LOCKED`; no other key is made, and one just made for an alias that had none is deleted | none |
 //! | another account, or below API 36 | not attempted, `setUnlockedDeviceRequired` is not called | none |
 //!

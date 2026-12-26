@@ -495,7 +495,7 @@ fn locked_store(account: &'static str, saved: Option<Zeroizing<String>>) -> Arc<
 
 fn refused(proofs: &Proofs, account: &str, same: &mut dyn FnMut(SavedItem) -> bool) -> Result<bool, String> {
     let read = || Err(keychain::KEY_LOCKED.to_string());
-    proofs.check(account, same, read, || true, || Some(BLOB.to_vec()), || LoadOutcome::Decrypted)
+    proofs.check(account, same, read, || Some(true), || Some(BLOB.to_vec()), || LoadOutcome::Decrypted)
 }
 
 /// The power button locks the phone before the app hears of it, so the saved key
