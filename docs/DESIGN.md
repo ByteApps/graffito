@@ -145,7 +145,7 @@ Rules that go with the table:
 - An error is never an alert. Alerts are for decisions.
 - A dialog has one commit button, and it commits every field in the dialog.
 - Anything that can open from inside a sheet or dialog (the scanner) opens above it.
-- Creating or importing a key while a saved key or wallet file exists asks first ("Replace the saved key?"), then the system's fingerprint or PIN check, on every platform.
+- Creating or importing a key while a saved key or wallet file exists asks first ("Replace the saved key?"), then asks for device authentication (fingerprint, face, PIN or passcode), on every platform. There is no device authentication when the device has no screen lock or the saved key can no longer be opened; the question is still asked. Replacing or removing the quantum key, and "Use a different key…", follow the same order.
 - The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: the view's picked format says whether Copy is offered (`recovery`, as words or SeedQR: no button), and the shell refuses a copy of the phrase whatever a front end sends (`on_copy_secret`).
 
 ## Visual system
