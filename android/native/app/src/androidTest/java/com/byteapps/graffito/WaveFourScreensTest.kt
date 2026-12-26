@@ -404,6 +404,19 @@ class WaveFourScreensTest {
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
     }
 
+    /** Where "Choose coins" of that mix leads: the same reason, and not "select more coins, or add funds". */
+    @Test fun payFromSaysTheShellsReasonForAMixThatCannotPay() {
+        val line = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from."
+        val v = fixture("pay-from")
+        show(v.copy(
+            ui = v.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false),
+            compose = v.compose.copy(costSize = "", costFee = "", costLine = line),
+        ))
+        rule.onNodeWithText(line).assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Select more coins", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, count(Ids.COMPOSE_ADD_FUNDS))
+    }
+
     @Test fun aWatchOnlyNotebookWarnsThatItsNotesArePublic() {
         val v = notebookCompose()
         show(v.copy(ui = v.ui.copy(watchOnly = true, directed = false), compose = v.compose.copy(composePrivate = true)))

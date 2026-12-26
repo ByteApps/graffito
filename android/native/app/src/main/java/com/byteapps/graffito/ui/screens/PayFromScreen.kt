@@ -43,6 +43,7 @@ import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.ScreenScaffold
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ComposeAction
+import uniffi.graffito_shell.ComposeView
 import uniffi.graffito_shell.PayFromAction
 import uniffi.graffito_shell.PayFromView
 import uniffi.graffito_shell.Route
@@ -62,7 +63,7 @@ private fun groupedSats(value: String): String =
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
+fun PayFromScreen(ui: UiView, view: PayFromView, compose: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
     ScreenScaffold(
         Route.PAY_FROM, "Pay from", onBack, compact = true,
         actions = {
@@ -79,12 +80,14 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (view.payfromRequiredLine.isNotEmpty()) SummaryLine("Needed", view.payfromRequiredLine)
                         if (ui.payfromSelectedLine.isNotEmpty()) SummaryLine("Selected", ui.payfromSelectedLine)
+                        // The shell's own reason, as in Compose: more coins or funds would not help then.
+                        val mixReason = compose.costLine.takeIf { mixCannotPay(ui, compose) && !composeOversize(compose) }
                         if (!ui.spendEnough) {
                             Text(
-                                "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
+                                mixReason ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
-                            TextButton(
+                            if (mixReason == null) TextButton(
                                 onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
                             ) { Text("Add funds") }
