@@ -121,6 +121,11 @@ class WaveFourScreenshotsTest {
             // The shell's own public draft (fixture "compose-public"); the typed shot above is the private one.
             Shot("compose-public-draft", Route.COMPOSE, publicDraft),
             Shot("compose-options-sheet", Route.COMPOSE, base.copy(compose = base.compose.copy(cardOpen = true))),
+            // Only the place for the leftover was changed: the mark is on its line, not on the payer's.
+            Shot("compose-options-leftover-changed", Route.COMPOSE, base.copy(
+                ui = base.ui.copy(changeChoice = "wallet:${base.ui.fundingWallets.first().id}"),
+                compose = base.compose.copy(cardOpen = true, ovPayfrom = false, ovChange = true, hasOverrides = true),
+            )) { r -> r.onNode(hasTestTag(Ids.CARD_ROW) and hasText("Pay from")).performScrollTo(); Unit },
             Shot("compose-external-wallet", Route.COMPOSE, c0),
             Shot("compose-external-short", Route.COMPOSE, externalShort),
             Shot("compose-external-no-coins", Route.COMPOSE, externalShort.copy(compose = externalShort.compose.copy(costLine = ""))),
@@ -249,5 +254,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 60 }
+    companion object { const val SHOT_COUNT = 61 }
 }

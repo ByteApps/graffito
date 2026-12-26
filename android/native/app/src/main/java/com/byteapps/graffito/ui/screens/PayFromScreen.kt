@@ -41,7 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.ScreenScaffold
-import kotlinx.coroutines.flow.first
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeView
 import uniffi.graffito_shell.ComposeAction
@@ -61,6 +60,9 @@ import uniffi.graffito_shell.SpendCoin
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.UiView
 import uniffi.graffito_shell.ViewInput
+
+/** About half a second: how long Pay from follows its layout when it opens at Change. */
+private const val OPENING_FRAMES = 30
 
 /** `copy::CHOSEN_COINS_GONE`: the one line of the shell that says more here than "select more coins". */
 internal const val CHOSEN_COINS_GONE = "The coins you chose are gone. Choose coins in Pay from."
@@ -98,10 +100,18 @@ fun PayFromScreen(
     LaunchedEffect(Unit) {
         if (!atChange) return@LaunchedEffect
         onChangeShown()
-        // Nothing can scroll before the first layout.
-        snapshotFlow { scroll.maxValue }.first { it != Int.MAX_VALUE }
-        changeSection.bringIntoView()
-        if (effectiveChangeChoice(ui, change) == "custom") customField.bringIntoView()
+        // A request before the page is placed returns at once and moves nothing, and a measured page (maxValue) may not
+        // be placed yet; when the window is new its insets come later still and make the page longer. So the page is
+        // looked at frame by frame for the time of an opening, and moved again when its length changed. A drag cancels
+        // the request, and with it this.
+        var length = Int.MAX_VALUE
+        repeat(OPENING_FRAMES) {
+            withFrameNanos { }
+            if (scroll.maxValue == length) return@repeat
+            length = scroll.maxValue
+            changeSection.bringIntoView()
+            if (effectiveChangeChoice(ui, change) == "custom") customField.bringIntoView()
+        }
     }
     // Whatever is used outside the Change section ends the use of that section (it scrolls to its field only while in use).
     val changeInUse = remember { mutableStateOf(false) }

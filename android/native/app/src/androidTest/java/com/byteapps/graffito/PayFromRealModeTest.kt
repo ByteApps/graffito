@@ -90,7 +90,7 @@ class PayFromRealModeTest {
 
     private fun openAtChange() {
         openPayFromSheet()
-        rule.onNodeWithText("Change").settledClick(rule)
+        rule.onNodeWithText("Change where the leftover goes…").settledClick(rule)
         waitRoute(Route.PAY_FROM)
     }
 

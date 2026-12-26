@@ -1170,9 +1170,11 @@ class WaveFourScreensTest {
     @Test fun changePicksADestinationAndShowsTheShellsError() {
         val v = fixture("change")
         show(v.copy(ui = v.ui.copy(changeChoice = "custom"), change = v.change.copy(changeError = "not a valid regtest address")))
-        // The page opens at its top and then scrolls to the field.
+        // The first screen of a new window: it is measured before it is placed, and the insets come after that. The page
+        // still has to get to the field.
         val error = rule.onNodeWithText("not a valid regtest address. Check the address and paste it again.")
-        rule.waitUntil(WAIT_MS) { try { error.assertIsDisplayed(); true } catch (e: AssertionError) { false } }
+        rule.waitForIdle()
+        error.assertIsDisplayed()
         rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].performScrollTo().settledClick(rule)
         assertTrue(sent.single() is Action.Change)
         assertTrue((sent.single() as Action.Change).v1 is ChangeAction.ChangePick)
@@ -1193,13 +1195,13 @@ class WaveFourScreensTest {
         show(v)
         rule.waitUntil(WAIT_MS) { optionRows("Pay from") == 1 }
         assertEquals("no row of its own", 0, optionRows("Change"))
-        assertEquals("the row says both", 1, containing("Notebook\nChange: Back to your notebook"))
+        assertEquals("the row says both", 1, containing("Notebook\nLeftover: back to your notebook"))
         optionRow("Pay from").performScrollTo().settledClick(rule)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("payfrom"))), sent)
         // Paid by an external wallet: the sheet has no such payer to choose, so the row opens the coins.
         sent.clear(); inputs.clear()
         views = v.copy(ui = v.ui.copy(payFrom = "wallet:aa", fundExternal = true, fundingReady = true), compose = v.compose.copy(payfromSourceLabel = "Cold wallet"))
-        rule.waitUntil(WAIT_MS) { containing("Cold wallet\nChange: Back to your notebook") == 1 }
+        rule.waitUntil(WAIT_MS) { containing("Cold wallet\nLeftover: back to your notebook") == 1 }
         optionRow("Pay from").performScrollTo().settledClick(rule)
         assertEquals("the options are not open again on the way back", listOf<ViewInput>(ViewInput.CardOpen(false)), inputs)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
@@ -1208,8 +1210,8 @@ class WaveFourScreensTest {
     @Test fun theChangeRowOfTheSheetOpensPayFromAtItsLastSectionOnce() {
         val v = notebookCompose()
         show(v.copy(compose = v.compose.copy(sheetKind = "payfrom")))
-        rule.waitUntil(WAIT_MS) { onText("Change") == 1 }
-        rule.onNodeWithText("Change").settledClick(rule)
+        rule.waitUntil(WAIT_MS) { onText("Change where the leftover goes…") == 1 }
+        rule.onNodeWithText("Change where the leftover goes…").settledClick(rule)
         assertEquals(listOf<ViewInput>(ViewInput.SheetKind("")), inputs)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
         val payFrom = fixture("pay-from")
@@ -1312,8 +1314,8 @@ class WaveFourScreensTest {
         show(sheet())
         for (leave in listOf(false, true)) {
             views = sheet()
-            rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.COMPOSE)) == 1 && onText("Change") == 1 }
-            rule.onNodeWithText("Change").settledClick(rule)
+            rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.COMPOSE)) == 1 && onText("Change where the leftover goes…") == 1 }
+            rule.onNodeWithText("Change where the leftover goes…").settledClick(rule)
             assertEquals(Action.Compose(ComposeAction.OpenFundingScreen), sent.last())
             // Still on Compose. Then the way to the coins, or another screen first.
             if (leave) {
@@ -1327,5 +1329,53 @@ class WaveFourScreensTest {
             rule.waitForIdle()
             firstSource().assertIsDisplayed()
         }
+    }
+
+    @Test fun thePayFromRowSaysWhichHalfWasChangedForThisNote() {
+        val n = notebookCompose()
+        show(n)
+        val mark = " · changed for this note"
+        for (payer in listOf(false, true)) for (place in listOf(false, true)) {
+            views = n.copy(compose = n.compose.copy(cardOpen = true, pillPayfrom = "Notebook", ovPayfrom = payer, ovChange = place))
+            val text = "Notebook" + (if (payer) mark else "") + "\nLeftover: back to your notebook" + (if (place) mark else "")
+            rule.waitUntil(WAIT_MS) { onText(text) == 1 }
+        }
+        // An external wallet by its name.
+        val w = n.ui.fundingWallets.first()
+        views = n.copy(ui = n.ui.copy(changeChoice = "wallet:${w.id}"), compose = n.compose.copy(cardOpen = true, pillPayfrom = "Notebook", ovPayfrom = false, ovChange = true))
+        rule.waitUntil(WAIT_MS) { onText("Notebook\nLeftover: back to ${w.label}$mark") == 1 }
+    }
+
+    /** It saves the payer only (`on_compose_sheet_done`), so it stands with the payers, above the ways to other things. */
+    @Test fun thePayFromSheetHasTheDefaultRightUnderThePayers() {
+        show(withSheet("payfrom"))
+        rule.waitUntil(WAIT_MS) { onText("Make this my default") == 1 }
+        fun top(n: androidx.compose.ui.test.SemanticsNodeInteraction) = n.fetchSemanticsNode().boundsInRoot.top
+        val payers = rule.onAllNodesWithTag(Ids.SET_PAY_FROM)
+        val own = top(rule.onNodeWithText("Make this my default"))
+        assertTrue(top(payers.onLast()) < own)
+        assertTrue(own < top(rule.onNodeWithText("Manage coins and sources…")))
+        assertTrue(top(rule.onNodeWithText("Manage coins and sources…")) < top(rule.onNodeWithText("Change where the leftover goes…")))
+        rule.onNodeWithText("Make this my default").settledClick(rule)
+        assertEquals(listOf<ViewInput>(ViewInput.PromoteDefault(true)), inputs)
+    }
+
+    @Test fun eachPlaceForTheLeftoverHasOneShortLine() {
+        val v = fixture("pay-from")
+        val wallets = v.ui.fundingWallets.take(2)
+        assertEquals("two wallets to compare", 2, wallets.size)
+        val shown = v.copy(
+            ui = v.ui.copy(spendingCapable = true, spendingEnabled = true, fundingWallets = listOf(wallets[0].copy(changeAddr = "bcrt1p3qkhfe…uhk7"), wallets[1].copy(changeAddr = ""))),
+            change = v.change.copy(changeSpendingLine = "bcrt1q8c6fab…w9ds · change #3"),
+        )
+        show(shown)
+        fun row(title: String, line: String) = rule.onNode(hasTestTag(Ids.CHANGE_PICK) and hasText(title) and hasText(line)).assertExists()
+        row("Spending wallet", "New address bcrt1q8c6fab…w9ds, keeps your funds unlinked.")
+        row("Back to your notebook (default)", "The leftover returns to this notebook.")
+        row("Back to ${wallets[0].label}", "New address bcrt1p3qkhfe…uhk7")
+        row("Back to ${wallets[1].label}", "The leftover returns to this wallet.")
+        views = shown.copy(change = shown.change.copy(changeSpendingLine = ""))
+        rule.waitForIdle()
+        row("Spending wallet", "A new address keeps your funds unlinked.")
     }
 }

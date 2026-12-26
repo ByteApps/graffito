@@ -57,22 +57,23 @@ internal fun ChangeSection(ui: UiView, view: ChangeView, customField: BringIntoV
     Column(modifier.fillMaxWidth()) {
         Text("Change", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         Text(
-            "What is left over after the note and its fee. Choose where it goes.",
+            "The leftover after the note and its fee. Choose where it goes.",
             Modifier.padding(top = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.selectableGroup()) {
                 if (ui.spendingCapable && ui.spendingEnabled) {
                     Choice(
-                        "Spending wallet (a new address)", view.changeSpendingLine, "A new address, never used before: keeps your funds unlinked.",
+                        // The shell's line is "<address> · change #<n>".
+                        "Spending wallet", view.changeSpendingLine.substringBefore(" · ").let { if (it.isEmpty()) "A new address keeps your funds unlinked." else "New address $it, keeps your funds unlinked." },
                         "spending", ui, view, act,
                     )
                 }
-                Choice("Back to your notebook", view.changeNotebookLine, "Leftover funds return to this notebook.", "notebook", ui, view, act)
+                Choice("Back to your notebook", "The leftover returns to this notebook.", "notebook", ui, view, act)
                 for (fw in ui.fundingWallets) {
-                    Choice("Back to ${fw.label}", fw.changeAddr, "Leftover goes to a new address in ${fw.label}.", "wallet:${fw.id}", ui, view, act)
+                    Choice("Back to ${fw.label}", if (fw.changeAddr.isEmpty()) "The leftover returns to this wallet." else "New address ${fw.changeAddr}", "wallet:${fw.id}", ui, view, act)
                 }
-                Choice("Custom address…", "", "Send it to an address you type.", "custom", ui, view, act)
+                Choice("Custom address…", "Send it to an address you type.", "custom", ui, view, act)
             }
             if (custom) {
                 Column(
@@ -89,16 +90,11 @@ internal fun ChangeSection(ui: UiView, view: ChangeView, customField: BringIntoV
 }
 
 @Composable
-private fun Choice(title: String, line: String, meaning: String, key: String, ui: UiView, view: ChangeView, dispatch: (Action) -> Unit) {
+private fun Choice(title: String, meaning: String, key: String, ui: UiView, view: ChangeView, dispatch: (Action) -> Unit) {
     val selected = effectiveChangeChoice(ui, view) == key
     ListItem(
         headlineContent = { Text(title + if (view.changeDefaultChoice == key) " (default)" else "") },
-        supportingContent = {
-            Column {
-                if (line.isNotEmpty()) Text(line)
-                Text(meaning)
-            }
-        },
+        supportingContent = { Text(meaning) },
         leadingContent = { RadioButton(selected = selected, onClick = null) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .selectable(selected = selected, role = Role.RadioButton, onClick = { dispatch(Action.Change(ChangeAction.ChangePick(key))) })
