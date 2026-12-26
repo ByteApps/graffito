@@ -40,7 +40,7 @@ pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<Zeroizing<Str
             v.onboarding.set_key_lost();
             None
         }
-        Err(e) if e == "cancelled" => {
+        Err(e) if keychain::is_not_unlocked(&e) => {
             println!("cb: unlock cancelled");
             v.ui.status = crate::copy::NOT_UNLOCKED.into();
             None

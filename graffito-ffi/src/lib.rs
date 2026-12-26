@@ -419,6 +419,50 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStore<
     ok.into()
 }
 
+/// Test hooks only: `KeystoreLevelTest`'s `nativeStoreAnswer(String, String):
+/// String`, the same store, which says `"ok"` or the error's word.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStoreAnswer<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    account: jni::objects::JString<'l>,
+    value: jni::objects::JString<'l>,
+) -> jni::sys::jstring {
+    use graffito_platform::keychain as kc;
+    let account: String = env.get_string(&account).map(Into::into).unwrap_or_default();
+    let value: String = env.get_string(&value).map(Into::into).unwrap_or_default();
+    let out = match is_test_account(&account) {
+        true => kc::store_secret_protected(&account, &value, false).map_or_else(|e| kc::test_error_word(&e), |()| "ok"),
+        false => "refused",
+    };
+    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+/// Test hooks only: `KeystoreLevelTest`'s `nativeLoad(String): String`, the
+/// real load of a `bridge-test-` account: `"ok:<value>"`, `"not-found"` or
+/// the error's word.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeLoad<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    account: jni::objects::JString<'l>,
+) -> jni::sys::jstring {
+    use graffito_platform::keychain as kc;
+    let account: String = env.get_string(&account).map(Into::into).unwrap_or_default();
+    let out = if is_test_account(&account) {
+        match kc::load_secret_protected(&account, "") {
+            Ok(Some(v)) => format!("ok:{}", v.as_str()),
+            Ok(None) => "not-found".into(),
+            Err(e) => kc::test_error_word(&e).into(),
+        }
+    } else {
+        "refused".into()
+    };
+    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
 #[cfg(test)]
 mod secret_log_tests {
     use super::*;

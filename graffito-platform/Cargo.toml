@@ -16,6 +16,9 @@ ui-test-hooks = []
 [dependencies]
 app-core = { path = "../app-core" }
 zeroize = "1"
+# The mark of a proven text (`keychain::proof`): the versions app-core uses.
+sha2 = "0.10"
+getrandom = "0.2"
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 security-framework = "3"

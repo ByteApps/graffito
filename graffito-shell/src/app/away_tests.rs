@@ -8,6 +8,7 @@ use super::unlock_tests::{armor, asks, key, launched, App};
 use super::*;
 use crate::app::boot_keys::QuantumAnswer;
 use crate::*;
+use graffito_platform::keychain::{LoadOutcome, Proofs, SavedItem};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -445,7 +446,7 @@ fn a_saved_item_that_does_not_open_or_differs_keeps_the_seed() {
         let what = format!("{:?}", item.as_ref().map(|t| t.as_ref().map(|t| t.to_string())));
         let read = Mutex::new(item);
         leave(&st.keys.material, &st.poster, &alive, LONG, move |_, same| {
-            read.lock().unwrap().clone().map(|t| t.is_some_and(|t| same(&t)))
+            read.lock().unwrap().clone().map(|t| t.is_some_and(|t| same(SavedItem::Opened(&t))))
         });
         assert_eq!(st.has_material(), kept, "{what}");
     }
@@ -465,7 +466,7 @@ fn only_the_quantum_key_that_was_read_back_goes() {
             if account != PQ_IMPORTED_ACCOUNT {
                 return Ok(false);
             }
-            let r = read.lock().unwrap().clone().map(|t| t.is_some_and(|t| same(&t)));
+            let r = read.lock().unwrap().clone().map(|t| t.is_some_and(|t| same(SavedItem::Opened(&t))));
             done.send(()).unwrap();
             r
         });
@@ -477,6 +478,94 @@ fn only_the_quantum_key_that_was_read_back_goes() {
         }
         st.settle_screens();
         assert_eq!((st.keys.pq_imported.is_some(), st.keys.material.quantum_checked()), (kept, checked));
+    }
+}
+
+const BLOB: &[u8] = b"iv and ciphertext";
+
+/// A key store on a locked phone, with the decision the Android one makes: the
+/// file holds `saved`, as this process has seen before, or has not.
+fn locked_store(account: &'static str, saved: Option<Zeroizing<String>>) -> Arc<Proofs> {
+    let proofs = Arc::new(Proofs::new());
+    if let Some(saved) = saved {
+        proofs.proven(account, proofs.turn(account), BLOB, &saved);
+    }
+    proofs
+}
+
+fn refused(proofs: &Proofs, account: &str, same: &mut dyn FnMut(SavedItem) -> bool) -> Result<bool, String> {
+    let read = || Err(keychain::KEY_LOCKED.to_string());
+    proofs.check(account, same, read, || Some(true), || Some(BLOB.to_vec()), || LoadOutcome::Decrypted)
+}
+
+/// The power button locks the phone before the app hears of it, so the saved key
+/// does not open: the seed goes all the same if it is the one proven before.
+#[test]
+fn on_a_locked_phone_only_the_proven_seed_goes() {
+    for (origin, proven, kept) in [
+        (SeedOrigin::KeyStore, Some(ABANDON), false),
+        (SeedOrigin::KeyStore, Some(OTHER), true),
+        (SeedOrigin::KeyStore, None, true),
+        (SeedOrigin::SessionOnly, Some(ABANDON), true),
+    ] {
+        let st = open(origin);
+        let store = locked_store(KEYCHAIN_ACCOUNT, proven.map(|t| t.to_string().into()));
+        leave(&st.keys.material, &st.poster, &Arc::new(AtomicBool::new(true)), LONG, move |a, same| refused(&store, a, same));
+        assert_eq!(st.has_material(), kept, "{origin:?} {}", proven.is_some());
+    }
+}
+
+/// The app is back before the answer, or the seed became the only copy while the
+/// check ran (a store of another wallet began): it stays.
+#[test]
+fn a_proven_seed_stays_when_the_app_is_back_or_a_store_has_begun() {
+    for back in [false, true] {
+        let st = open(SeedOrigin::KeyStore);
+        let cell = st.keys.material.clone();
+        let store = locked_store(KEYCHAIN_ACCOUNT, Some(ABANDON.to_string().into()));
+        leave(&st.keys.material, &st.poster, &Arc::new(AtomicBool::new(true)), LONG, move |a, same| {
+            let r = refused(&store, a, same);
+            if a == KEYCHAIN_ACCOUNT {
+                assert_eq!(r, Ok(true));
+                if back { cell.come_back() } else { cell.set_origin(SeedOrigin::SessionOnly) }
+            }
+            r
+        });
+        assert!(st.has_material(), "back={back}");
+    }
+}
+
+/// The same for the quantum key in memory, in every size. It is compared as the
+/// text that is saved for it.
+#[test]
+fn on_a_locked_phone_only_the_proven_quantum_key_goes() {
+    use app_core::passphrase::MlKemLevel::*;
+    for (level, proven) in [(MlKem512, "own"), (MlKem768, "own"), (MlKem1024, "own"), (MlKem768, "other"), (MlKem768, "none")] {
+        let (kp, own) = app_core::pqkeys::generate_native_private(level, &[]).unwrap();
+        let (_, other) = app_core::pqkeys::generate_native_private(level, &[]).unwrap();
+        // An import is saved in the same form.
+        let parsed = app_core::pgp_import::parse_mlkem_key(&own).unwrap();
+        assert!(app_core::pqkeys::import_to_native_private(&parsed).unwrap().1 == own);
+        let mut st = open(SeedOrigin::KeyStore);
+        st.keys.pq_imported = Some(kp);
+        let store = locked_store(PQ_IMPORTED_ACCOUNT, match proven { "own" => Some(own), "other" => Some(other), _ => None });
+        let (done, asked) = std::sync::mpsc::channel();
+        leave(&st.keys.material, &st.poster, &Arc::new(AtomicBool::new(true)), LONG, move |a, same| {
+            let r = refused(&store, a, same);
+            if a == PQ_IMPORTED_ACCOUNT {
+                done.send(r.is_ok()).unwrap();
+            }
+            r
+        });
+        let checked = asked.recv_timeout(LONG).unwrap();
+        assert_eq!(checked, proven != "none");
+        let end = Instant::now() + LONG;
+        while checked && !st.keys.material.quantum_checked() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        st.settle_screens();
+        assert_eq!(st.keys.pq_imported.is_some(), proven != "own", "{proven}");
     }
 }
 

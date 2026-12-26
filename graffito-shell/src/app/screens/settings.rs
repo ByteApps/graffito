@@ -2168,7 +2168,7 @@ pub fn on_reveal_public(&mut self) {
                 self.view.ui.status = crate::copy::KEYSTORE_KEY_LOST_TITLE.into();
                 self.view.onboarding.set_key_lost();
             }
-            Err(e) if e == "cancelled" => {
+            Err(e) if keychain::is_not_unlocked(&e) => {
                 println!("cb: reveal-private cancelled");
                 self.view.ui.status = "authentication cancelled".into();
             }

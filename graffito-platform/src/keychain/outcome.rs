@@ -23,7 +23,8 @@
 //! | absent  | not called | none | `NotFound` (as before: `Ok(None)`, no Keystore call) |
 //! | present | null (KEY_NOT_FOUND) | none | `KeyLost(AliasMissing)` |
 //! | present | any | `KeyPermanentlyInvalidatedException` anywhere in the chain | `KeyLost(Invalidated)` |
-//! | present | throws | `UnrecoverableKeyException` with no such cause | `Failed` (generic error, door stays) |
+//! | present | any | `android.security.KeyStoreException` with the number `ERROR_USER_AUTHENTICATION_REQUIRED` in the chain | `Locked`: [`KEY_LOCKED`], try again after unlocking |
+//! | present | throws | `UnrecoverableKeyException` with neither in its chain | `Failed` (generic error, door stays) |
 //! | present | any | any other (e.g. `AEADBadTagException`) | `Failed` (generic error, as before) |
 //! | present | key | none | `Decrypted` |
 //!
@@ -32,6 +33,11 @@
 //! null only for KEY_NOT_FOUND and throws `UnrecoverableKeyException` for
 //! every other keystore error, transient ones included; and `containsAlias`
 //! returns false on ANY error, which is why loads do not consult it.
+//!
+//! "Locked" is how a key made with `setUnlockedDeviceRequired(true)`
+//! (`super::level::unlocked_only`) answers while the phone is locked: the key
+//! is there and opens the blob again after the unlock. Android does not flag
+//! the error as transient, so it is told by its number.
 //!
 //! A bad GCM tag with the alias present stays a generic failure: it can be a
 //! damaged blob as well as a wrong key, and a phone that already hit B4 holds
@@ -47,6 +53,18 @@ pub fn is_key_lost(err: &str) -> bool {
     err == KEY_LOST
 }
 
+/// The error string of a load or store that the phone's lock refused. A
+/// sentinel like [`KEY_LOST`], and the opposite of it: the key and the blob are
+/// both as they were, and the same call works after the phone is unlocked.
+pub const KEY_LOCKED: &str = "the phone is locked";
+
+/// Whether a load gave no key only because nobody has unlocked it: the prompt
+/// was refused, or the phone is locked. The saved key is still there, and
+/// trying again is all there is to do.
+pub fn is_not_unlocked(err: &str) -> bool {
+    err == crate::presence::CANCELLED || err == KEY_LOCKED
+}
+
 /// The Java exception a Keystore call ended with, identified by its CLASS
 /// (`IsInstanceOf` on the captured throwable or its causes), never by its
 /// message text.
@@ -56,8 +74,12 @@ pub enum KeystoreFault {
     None,
     /// `android.security.keystore.KeyPermanentlyInvalidatedException`.
     PermanentlyInvalidated,
-    /// `java.security.UnrecoverableKeyException` with no
-    /// `KeyPermanentlyInvalidatedException` in its cause chain. Ambiguous
+    /// `android.security.KeyStoreException` in the chain whose
+    /// `getNumericErrorCode()` is `ERROR_USER_AUTHENTICATION_REQUIRED`. Our keys
+    /// are not auth-bound, so the phone's lock is what it asks for.
+    Locked,
+    /// `java.security.UnrecoverableKeyException` with neither of the two above
+    /// in its cause chain. Ambiguous
     /// (transient keystore errors throw it too), so NOT "key lost".
     Unrecoverable,
     /// Any other exception, or a JNI failure with none pending.
@@ -90,6 +112,8 @@ pub enum LoadOutcome {
     NotFound,
     /// The blob is there and its key is gone: [`KEY_LOST`].
     KeyLost(LostReason),
+    /// The phone is locked and the key needs it unlocked: [`KEY_LOCKED`].
+    Locked,
     /// Some other failure: the generic error string, as before step 0.
     Failed,
     /// The decrypt went through; for a look without a decrypt
@@ -110,6 +134,7 @@ pub fn classify_load(blob_present: bool, alias_present: bool, fault: KeystoreFau
     match fault {
         KeystoreFault::None => LoadOutcome::Decrypted,
         KeystoreFault::PermanentlyInvalidated => LoadOutcome::KeyLost(LostReason::Invalidated),
+        KeystoreFault::Locked => LoadOutcome::Locked,
         // Ambiguous: also every transient keystore error. Never "lost".
         KeystoreFault::Unrecoverable => LoadOutcome::Failed,
         KeystoreFault::Other => LoadOutcome::Failed,
@@ -132,7 +157,7 @@ pub fn load_behind_prompt<T>(
             eprintln!("{}", key_lost_log_line(account, reason));
             return Err(KEY_LOST.to_string());
         }
-        LoadOutcome::Failed | LoadOutcome::Decrypted => {}
+        LoadOutcome::Locked | LoadOutcome::Failed | LoadOutcome::Decrypted => {}
     }
     ask()?;
     read()
@@ -155,12 +180,17 @@ pub fn key_lost_log_line(account: &str, reason: LostReason) -> String {
     format!("cb: keystore key-lost account={} reason={}", account_class(account), reason.as_str())
 }
 
+/// The `cb:` line when the phone's lock refused a load or a store.
+pub fn key_locked_log_line(account: &str) -> String {
+    format!("cb: keystore locked account={}", account_class(account))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use KeystoreFault as F;
 
-    const FAULTS: [KeystoreFault; 4] = [F::None, F::PermanentlyInvalidated, F::Unrecoverable, F::Other];
+    const FAULTS: [KeystoreFault; 5] = [F::None, F::PermanentlyInvalidated, F::Locked, F::Unrecoverable, F::Other];
 
     #[test]
     fn the_table() {
@@ -185,6 +215,20 @@ mod tests {
         // errors throw it too): a generic failure, never "lost", so Welcome
         // keeps the retry door and nothing invites overwriting the blob.
         assert_eq!(classify_load(true, true, F::Unrecoverable), LoadOutcome::Failed);
+    }
+
+    /// Locked is its own answer: never lost, never missing, never a sentinel of
+    /// another state.
+    #[test]
+    fn locked_is_neither_lost_nor_missing() {
+        assert_eq!(classify_load(true, true, F::Locked), LoadOutcome::Locked);
+        assert!(!is_key_lost(KEY_LOCKED));
+        for (err, not_unlocked) in [(KEY_LOCKED, true), ("cancelled", true), (KEY_LOST, false), ("", false), ("java exception", false)] {
+            assert_eq!(is_not_unlocked(err), not_unlocked, "{err}");
+        }
+        assert!(!is_not_unlocked(&format!("{KEY_LOCKED} :: x")));
+        assert_eq!(key_locked_log_line("identity-key"), "cb: keystore locked account=seed");
+        assert_eq!(key_locked_log_line("rpc-creds-testnet4"), "cb: keystore locked account=rpc");
     }
 
     /// Nothing to open: no prompt and no read. Anything else, also a look that

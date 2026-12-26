@@ -194,7 +194,7 @@ fn apply_unlock_outcome(&mut self, r: Result<Option<Zeroizing<String>>, String>)
             s.view.onboarding.saved_key_present = false;
             s.view.onboarding.set_key_lost();
         }
-        Err(e) if e == "cancelled" => {
+        Err(e) if keychain::is_not_unlocked(&e) => {
             // Left on onboarding with the door there, so a mis-tapped or
             // timed-out prompt is one tap from retrying.
             println!("cb: unlock cancelled");
