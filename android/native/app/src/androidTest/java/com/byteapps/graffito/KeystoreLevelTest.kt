@@ -304,6 +304,7 @@ class KeystoreLevelTest {
         val plain = "bridge-test-plain"
         val left = "bridge-test-left"
         val fresh = "bridge-test-fresh"
+        val lost = "bridge-test-lost"
         fun file(a: String) = File(blob.parentFile, "kc-${a.replace('-', '_')}.bin")
         try {
             PhoneLock.withPin {
@@ -314,6 +315,10 @@ class KeystoreLevelTest {
                 assertEquals("ok", nativeStoreAnswer(left, "left"))
                 val leftBlob = file(left).readBytes()
                 assertTrue(file(left).delete())
+                // A blob whose key is gone.
+                assertEquals("ok", nativeStoreAnswer(lost, "lost"))
+                Ks.store().deleteEntry("graffito.$lost")
+                val lostBlob = file(lost).readBytes()
                 val before = blob.readBytes()
 
                 PhoneLock.lock()
@@ -323,6 +328,10 @@ class KeystoreLevelTest {
                     assertEquals("below API 36 nothing has changed", "ok:first", nativeLoad(account))
                     assertEquals("ok", nativeStoreAnswer(account, "second"))
                 } else {
+                    // Seen in one run of five: isDeviceLocked was true already and the key still opened.
+                    val t0 = System.nanoTime()
+                    while (nativeLoad(account) != "locked" && System.nanoTime() - t0 < 10_000_000_000L) Thread.sleep(20)
+                    TestEnv.record("locked: refused ${(System.nanoTime() - t0) / 1_000_000} ms after isDeviceLocked")
                     assertEquals("locked", nativeLoad(account))
                     assertEquals("a store over it", "locked", nativeStoreAnswer(account, "second"))
                     assertEquals("a store with a key that has no blob", "locked", nativeStoreAnswer(left, "again"))
@@ -331,11 +340,15 @@ class KeystoreLevelTest {
                     TestEnv.record("locked: ${thrown.javaClass.name} <- ${thrown.cause}")
                     assertEquals("the real exception", "locked", KeystoreFaultClassifierTest.nativeClassify(thrown))
                     assertEquals("a new key", "locked", nativeStoreAnswer(fresh, "fresh"))
-                    TestEnv.record("a store of a new key while locked: alias left=${Ks.store().containsAlias("graffito.$fresh")}")
+                    assertFalse("the key it made is gone again", Ks.store().containsAlias("graffito.$fresh"))
                     assertFalse(file(fresh).exists())
+                    assertEquals("a new key next to a blob whose own is gone", "locked", nativeStoreAnswer(lost, "again"))
+                    assertFalse("the key it made is gone again", Ks.store().containsAlias("graffito.$lost"))
+                    assertArrayEquals("the blob is as it was", lostBlob, file(lost).readBytes())
+                    assertEquals("and still says why it does not open", "key-lost", nativeLoad(lost))
                     assertTrue("the key is there", Ks.store().containsAlias(alias))
                     val lines = RealEnv.cbLines().drop(from).filter { it.startsWith("keystore ") }
-                    assertTrue("no key was made or called lost: $lines", lines.none { it.startsWith("keystore create ") || it.contains("key-lost") })
+                    assertTrue("no key was kept, and only the lost one is called lost: $lines", lines.none { it.startsWith("keystore create ") } && lines.count { it.contains("key-lost") } == 1)
                 }
                 PhoneLock.unlock()
 
@@ -345,7 +358,7 @@ class KeystoreLevelTest {
                 }
                 assertArrayEquals("the same key opens the earlier blob", "first".toByteArray(), Ks.open(alias, before))
                 assertArrayEquals("and the one with no blob was not replaced", "left".toByteArray(), Ks.open("graffito.$left", leftBlob))
-                for (a in listOf(account, left, fresh)) {
+                for (a in listOf(account, left, fresh, lost)) {
                     assertEquals("$a can be saved again", "ok", nativeStoreAnswer(a, "after"))
                     assertEquals("ok:after", nativeLoad(a))
                 }
@@ -353,7 +366,7 @@ class KeystoreLevelTest {
             // The PIN is gone again: from API 36 the key outlives it, and below there is none that could go with it.
             assertEquals("ok:after", nativeLoad(account))
         } finally {
-            for (a in listOf(plain, left, fresh)) { Ks.store().deleteEntry("graffito.$a"); file(a).delete() }
+            for (a in listOf(plain, left, fresh, lost)) { Ks.store().deleteEntry("graffito.$a"); file(a).delete() }
         }
     }
 

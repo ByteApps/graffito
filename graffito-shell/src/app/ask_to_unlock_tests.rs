@@ -141,8 +141,9 @@ fn a_prompt_waits_for_the_app_to_be_on_screen() {
 }
 
 /// Started on a locked phone, without asking: the saved key does not open yet,
-/// and the return reads it again. On screen the same answer leaves the door, and
-/// any other error is no reason to read again.
+/// and the return reads it again. The same answer before the app has heard that it
+/// is behind the lock screen leaves the door, and the next return reads once. Any
+/// other error is no reason to read again.
 #[test]
 fn a_boot_read_that_the_locked_phone_refused_runs_again_at_the_return() {
     let refused = |cell: &SeedCell, e: &str| read_for_boot(cell, false, || Err(e.to_string()));
@@ -156,15 +157,28 @@ fn a_boot_read_that_the_locked_phone_refused_runs_again_at_the_return() {
             st.keys.material.leave();
         }
         let r = refused(&st.keys.material, e);
-        let again = started(|| {
-            st.apply_boot_answer(Ok(r), &alive);
-            st.keys.material.come_back();
-            st.unlock_on_return(&alive);
-        });
-        assert!(again.is_empty(), "{e}: never in a loop");
+        assert!(started(|| st.apply_boot_answer(Ok(r), &alive)).is_empty(), "{e}: never in a loop");
         assert!(st.view.onboarding.saved_key_present && !st.view.onboarding.key_lost, "{e}: the door");
         assert_eq!(st.view.ui.status.as_str(), line);
+        for again in [e == keychain::KEY_LOCKED, false] {
+            st.keys.material.leave();
+            assert!(started(|| st.unlock_on_return(&alive)).is_empty(), "{e}: not while away");
+            st.keys.material.come_back();
+            assert_eq!(started(|| st.unlock_on_return(&alive)).len(), usize::from(again), "{e}");
+            assert_eq!(st.view.ui.status.as_str(), if again || e == keychain::KEY_LOCKED { "" } else { line });
+        }
     }
+}
+
+/// The same answer for a wallet that was reset meanwhile: nothing is read again.
+#[test]
+fn a_refused_boot_read_from_before_a_reset_owes_nothing() {
+    let mut st = boot_with(None, false);
+    let alive = asked(&mut st);
+    let r = read_for_boot(&st.keys.material, false, || Err(keychain::KEY_LOCKED.into()));
+    st.wallet_gen += 1;
+    st.apply_boot_answer(Ok(r), &alive);
+    assert_eq!((st.boot_unlock_owed, st.view.ui.status.as_str()), (None, ""));
 }
 
 /// The phone's own PIN screen stops the app. Its answer is kept until the app

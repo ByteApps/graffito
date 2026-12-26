@@ -188,12 +188,15 @@ pub(in crate::app) fn read_for_boot(
 
 impl State {
     pub(in crate::app) fn apply_boot_answer(&mut self, r: Result<BootAnswer, WorkerFailed>, alive: &Arc<AtomicBool>) {
+        let mut refused_here = false;
         let answer = match r {
             Ok(BootAnswer::NotAsked) => None,
             // Started behind the lock screen: the key opens once the phone is
             // unlocked, and that is when the app comes back.
             Ok(BootAnswer::Read(held)) => held.take_unless_away().filter(|r| {
-                !(self.keys.material.is_away() && matches!(r, Err(e) if e == keychain::KEY_LOCKED))
+                let locked = matches!(r, Err(e) if e == keychain::KEY_LOCKED);
+                refused_here = locked && !self.keys.material.is_away();
+                !locked || refused_here
             }),
             Ok(BootAnswer::Prompted(held)) => Some(held.take()),
             Err(WorkerFailed) => Some(Err(KEYCHAIN_WORKER_FAILED.to_string())),
@@ -201,6 +204,12 @@ impl State {
         match answer {
             Some(answer) => self.apply_unlock_result(answer),
             None => self.boot_unlock_dropped(alive),
+        }
+        // The status: not for an answer that came too late to count.
+        if refused_here && self.view.ui.status == crate::copy::NOT_UNLOCKED {
+            // Nobody has said yet that the app is behind the lock screen. The
+            // door shows, and the next return reads once more, not this moment.
+            self.boot_unlock_owed = Some(self.welcome_answers);
         }
     }
 }

@@ -249,40 +249,89 @@ class LeavingTheAppRealModeTest {
 
     // ---- a phone that is really locked, with a throwaway PIN (PhoneLock: an emulator only) -------------------------
 
-    /** Power button, unlock, the next tap. Returns whether the key was still in memory while the phone was locked. */
-    private fun lockAndUnlock(what: String): Boolean {
+    /** Power button, unlock, the next tap. The key is out of memory while the phone is locked. */
+    private fun lockAndUnlock(what: String) {
         val from = mark()
         PhoneLock.lock()
         awaitStopped("the lock")
-        val kept = keptAfter(from, what)
+        assertFalse("$what: the key is dropped", keptAfter(from, what))
         PhoneLock.unlock()
         takeResumed()
         openNotebook()
         val lines = since(from)
         assertTrue("$what: nothing is lost: $lines", lines.none { it.contains("key-lost") || it.startsWith("keystore create") })
-        assertEquals("$what: asked for exactly when it was dropped, $lines", if (kept) 0 else 1, unlocked(from))
+        assertEquals("$what: read again, once, $lines", 1, unlocked(from))
         back()
         waitRoute(Route.NOTEBOOKS)
-        return kept
+    }
+
+    /**
+     * Two rounds or more: a key was seen to open still when isDeviceLocked was true already, so a check now and then may
+     * not be refused. From API 36 one round at least must have been refused, or this has not tested that case.
+     */
+    private fun refusedAtLeastOnce(what: String, round: (Int) -> Unit) {
+        var refused = 0
+        var n = 0
+        while (n < 2 || (refused == 0 && n < 5 && android.os.Build.VERSION.SDK_INT >= 36)) {
+            val from = mark()
+            round(n++)
+            if ("keystore locked account=$what" in since(from)) refused++
+        }
+        TestEnv.record("$what: $refused of $n rounds were refused by the lock")
+        assertEquals("refused from API 36", android.os.Build.VERSION.SDK_INT >= 36, refused > 0)
     }
 
     /** A key that an earlier build made opens while locked too, so the check at the stop can drop the seed. */
     @Test fun lockingThePhoneDropsTheSeedOfAnOlderKeyAndTheWalletGoesOn() = PhoneLock.withPin {
         Ks.makeOldStyleKey(alias)
         launchWithSavedKey()
-        repeat(2) { assertFalse("the key is dropped", lockAndUnlock("power button, older key, round $it")) }
+        repeat(2) { lockAndUnlock("power button, older key, round $it") }
     }
 
     /**
      * From API 36 the saved key needs the phone unlocked, and the power button locks it before the activity stops. The
-     * check that the saved key still opens is then refused, and what cannot be checked is kept: the seed stays in memory
-     * until the app is left unlocked. Only recorded here, not asserted: whether it should is not decided. What must hold
-     * either way is that the wallet goes on after the unlock.
+     * check that the saved key still opens is then refused. The seed goes all the same: round 0 on the proof of the
+     * store, round 1 on that of the read after it.
      */
-    @Test fun lockingThePhoneLeavesANewWalletUsable() = PhoneLock.withPin {
+    @Test fun lockingThePhoneDropsTheSeedOfANewKeyAndTheWalletGoesOn() = PhoneLock.withPin {
         launchWithSavedKey()
-        repeat(2) { lockAndUnlock("power button, new key, round $it") }
+        refusedAtLeastOnce("seed") { lockAndUnlock("power button, new key, round $it") }
         assertFalse("Home, unlocked, drops it", leave("home after the power button"))
+    }
+
+    /** The saved key's own key went away meanwhile: on a locked phone too, what is in memory is the last copy. */
+    @Test fun lockingThePhoneKeepsTheSeedWhoseSavedKeyIsLost() = PhoneLock.withPin {
+        launchWithSavedKey()
+        Ks.store().deleteEntry(alias)
+        val from = mark()
+        PhoneLock.lock()
+        awaitStopped("the lock")
+        assertTrue("the last copy is kept", keptAfter(from, "power button, saved key lost"))
+        assertFalse("the check makes no new key", Ks.store().containsAlias(alias))
+        PhoneLock.unlock()
+        takeResumed()
+        openNotebookWithoutAsking("after the unlock")
+    }
+
+    /** The quantum key goes with the seed, and the next export reads the same one again. */
+    @Test fun lockingThePhoneDropsTheQuantumKeyToo() = PhoneLock.withPin {
+        launchWithSavedKey()
+        openSettings()
+        openQuantumKeys()
+        tap(Ids.PQ_GENERATE)
+        rule.waitUntil(30_000) { model.app.ui().pqImportFp.isNotEmpty() && count(Ids.PQ_OPEN_EXPORT) == 1 }
+        val armor = exportQuantumKey()
+        refusedAtLeastOnce("quantum") { round ->
+            val from = mark()
+            PhoneLock.lock()
+            awaitStopped("the lock")
+            assertFalse("round $round: the seed is dropped", keptAfter(from, "power button with a quantum key, round $round"))
+            poll("round $round: the quantum key is dropped") { "away quantum-key dropped" in since(from) }
+            PhoneLock.unlock()
+            takeResumed()
+            waitRoute(Route.QUANTUM_KEYS)
+            assertTrue("round $round: the same quantum key", armor == exportQuantumKey())
+        }
     }
 
     /** Behind the lock screen the saved key does not open yet. The return opens the wallet by itself, with no restart. */

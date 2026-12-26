@@ -6,6 +6,7 @@
 
 use super::seed_cell::WeakCell;
 use super::*;
+use graffito_platform::keychain::SavedItem;
 use std::time::Duration;
 
 /// How long a key read for a tap waits for the app to come back.
@@ -76,7 +77,8 @@ impl driver::Driver {
 
 /// `saved_is` asks the key store without a prompt, now: an answer kept from
 /// earlier could be wrong, and a seed dropped on it could be the last copy.
-/// Where it can open the item it gives the text to its second argument and
+/// Where it can open the item, or has done so before and the phone is locked now,
+/// it gives that to its second argument and
 /// answers whether that is the one held here ([`keychain::saved_item_is`]). It
 /// runs on a worker, and this waits for it no longer than `wait`. A slower
 /// answer still empties the cell, a little later; an error, "not there",
@@ -86,28 +88,35 @@ pub(in crate::app) fn leave(
     poster: &Poster,
     alive: &Arc<AtomicBool>,
     wait: Duration,
-    saved_is: impl Fn(&str, &mut dyn FnMut(&str) -> bool) -> Result<bool, String> + Send + 'static,
+    saved_is: impl Fn(&str, &mut dyn FnMut(SavedItem) -> bool) -> Result<bool, String> + Send + 'static,
 ) {
     let epoch = cell.leave();
     post(poster, |st| st.close_shown_keys());
     let (cell, poster, alive) = (cell.clone(), poster.clone(), alive.clone());
     let (done, answered) = std::sync::mpsc::channel();
     let check = move || {
-        let has = |account, same: &mut dyn FnMut(&str) -> bool| {
+        let has = |account, same: &mut dyn FnMut(SavedItem) -> bool| {
             alive.load(Ordering::SeqCst)
                 && saved_is(account, same).unwrap_or_else(|e| {
                     println!("cb: away probe err={e}");
                     false
                 })
         };
-        if cell.origin() == Some(SeedOrigin::KeyStore) && has(KEYCHAIN_ACCOUNT, &mut |saved| cell.holds(saved)) {
+        if cell.origin() == Some(SeedOrigin::KeyStore) && has(KEYCHAIN_ACCOUNT, &mut |saved| cell.holds_saved(&saved)) {
             cell.drop_saved(epoch);
         }
         println!("cb: away seed={}", u8::from(cell.is_present()));
         let _ = done.send(());
         // The key in memory is the shell thread's: it compares the public key.
         let mut which = QuantumSaved::InMemory;
-        let quantum = has(PQ_IMPORTED_ACCOUNT, &mut |armor| {
+        let quantum = has(PQ_IMPORTED_ACCOUNT, &mut |saved| {
+            let armor = match saved {
+                SavedItem::Opened(armor) => armor,
+                SavedItem::Proven(mark) => {
+                    which = QuantumSaved::Proven(mark.clone());
+                    return true;
+                }
+            };
             let Ok((alg, seed)) = app_core::notes_core::pq::import_private(armor) else { return false };
             which = QuantumSaved::Public(app_core::notes_core::pq::MlKemKeypair::from_seed(alg, &seed).ek().to_vec());
             true
@@ -150,7 +159,7 @@ impl State {
         if self.keys.material.is_away() {
             self.close_shown_keys();
         }
-        if self.keys.pq_imported.as_ref().is_some_and(|k| self.keys.material.quantum_must_go(k.ek())) {
+        if self.keys.pq_imported.as_ref().is_some_and(|k| self.keys.material.quantum_must_go(k)) {
             self.drop_quantum_key();
         }
         // Dropped with Compose behind another screen: repainted on the way back.
@@ -190,6 +199,7 @@ impl State {
             self.on_set_can_ask_to_unlock(can);
         }
         println!("cb: boot unlock again");
+        self.clear_status_if(crate::copy::NOT_UNLOCKED);
         self.begin_boot_saved_key_check();
         boot_keys::unlock_saved_again(&self.poster, alive, self.keys.material.clone(), self.asks_to_unlock());
     }

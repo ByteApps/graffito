@@ -46,7 +46,9 @@
 //! when that fails; `super::level::unlocked_only` decides and has the tables.
 //! While the phone is locked Android then refuses to use the key, for sealing
 //! as for opening: that is `KEY_LOCKED`, "try again after unlocking", never
-//! `KEY_LOST`, and no reason to make, replace or delete a key. It covers the
+//! `KEY_LOST`, and no reason to make, replace or delete a key; only one that this
+//! very store made, and that has sealed nothing, goes again
+//! (`delete_unused_key`). It covers the
 //! key in the Keystore, not a seed already decrypted into this process. Seen on
 //! emulators only, not on real secure hardware.
 //!
@@ -80,6 +82,7 @@ use super::outcome::{
     classify_load, is_key_lost, key_locked_log_line, key_lost_log_line, load_behind_prompt, KeystoreFault, LoadOutcome,
     KEY_LOCKED, KEY_LOST,
 };
+use super::proof::{Proofs, SavedItem};
 
 // KeyProperties.PURPOSE_ENCRYPT (1) | PURPOSE_DECRYPT (2)
 const PURPOSE_ENCRYPT_DECRYPT: i32 = 3;
@@ -102,6 +105,9 @@ static SEED_LEVEL: SeedLevel = SeedLevel::new();
 /// neither calls the other. Loads, the boot probe and the presence prompt
 /// never take it.
 static STORE_LOCK: StoreLock = StoreLock::new();
+
+/// What each saved item was last seen to hold, for [`saved_item_is`].
+static PROOFS: Proofs = Proofs::new();
 
 pub fn alias(account: &str) -> String {
     format!("graffito.{account}")
@@ -216,9 +222,12 @@ fn key_for_store<'e>(
     ks: &JObject,
     account: &str,
     blob_saved: bool,
+    made: &mut bool,
 ) -> jni::errors::Result<JObject<'e>> {
     let alias_str = &alias(account);
-    let plan = match plan_key(blob_saved, get_key(env, ks, alias_str)?) {
+    let existing = get_key(env, ks, alias_str)?;
+    let absent = existing.is_none();
+    let plan = match plan_key(blob_saved, existing) {
         KeyPlan::Use(key) => return Ok(key),
         KeyPlan::ProbeFirst(key) => {
             let result = match probe_key(env, &key, alias_str) {
@@ -238,16 +247,34 @@ fn key_for_store<'e>(
     let flag = unlocked_only(account, sdk);
     #[cfg(feature = "ui-test-hooks")]
     let flag = flag || (test_fault::as_seed(alias_str) && unlocked_only("identity-key", sdk));
-    let made = create_key(env, ks, alias_str, plan, flag);
-    match &made {
+    let mut generated = false;
+    let new = create_key(env, ks, alias_str, plan, flag, &mut generated);
+    *made = absent && generated;
+    match &new {
         Ok((_, result, flagged)) => eprintln!("{}", create_log_line(account, *result, *flagged)),
         Err(_) => eprintln!("{}", create_failed_log_line(account)),
     }
-    made.map(|(key, ..)| key)
+    new.map(|(key, ..)| key)
+}
+
+/// The store failed with `failed` before anything was sealed, so the key it made
+/// goes again: next to a file whose own key is lost it would hide that, and a load
+/// would say "general failure" from then on.
+///
+/// ONLY with [`STORE_LOCK`] held, for an alias where [`get_key`] had found none
+/// and `generateKey` then succeeded in the same call: what is under it is that
+/// key, or a second one from the same call, and neither has sealed more than the
+/// probe text. A delete that fails leaves it, as before.
+fn delete_unused_key(env: &mut JNIEnv, ks: &JObject, alias_str: &str, failed: jni::errors::Error) -> jni::errors::Error {
+    let failed = GenerateFailure::capture(env, failed);
+    if delete_entry(env, ks, alias_str).is_err() {
+        let _ = env.exception_clear();
+    }
+    failed.rethrow(env)
 }
 
 /// The key a LOAD decrypts with: get-only. This one line is the step-0 fix;
-/// the instrumented test's mutant is `key_for_store(env, ks, account, true).map(Some)`.
+/// the instrumented test's mutant is `key_for_store(env, ks, account, true, &mut false).map(Some)`.
 fn load_key<'e>(
     env: &mut JNIEnv<'e>,
     ks: &JObject,
@@ -267,7 +294,8 @@ enum NewKey {
 /// Make a NEW key. With `unlocked_only` first as one that needs the phone
 /// unlocked; if that fails, for whatever reason but a locked phone, as every
 /// earlier build made it, so that a wallet can always be saved. The last value
-/// says which it was, `None` when it was not asked for.
+/// says which it was, `None` when it was not asked for. `generated` is set once a
+/// `generateKey` has succeeded, also when the whole then fails.
 ///
 /// ONLY from [`key_for_store`], for an alias that is positively absent or
 /// has no blob: whatever a `generateKey` here replaces has sealed nothing but
@@ -278,17 +306,18 @@ fn create_key<'e>(
     alias_str: &str,
     new: NewKey,
     unlocked_only: bool,
+    generated: &mut bool,
 ) -> jni::errors::Result<(JObject<'e>, StrongBoxResult, Option<bool>)> {
     // Whether a key that failed its probe is under the alias.
     let mut unproven = matches!(new, NewKey::Tee(StrongBoxResult::ProbeFailed));
     if unlocked_only {
-        match create_with(env, alias_str, new, true, &mut unproven) {
+        match create_with(env, alias_str, new, true, &mut unproven, generated) {
             Ok((key, result)) => return Ok((key, result, Some(true))),
             Err(failed) if failed.fault == GenerateFault::Locked => return Err(failed.rethrow(env)),
             Err(_) => {} // cleared; the key below replaces what it may have left
         }
     }
-    match create_with(env, alias_str, new, false, &mut unproven) {
+    match create_with(env, alias_str, new, false, &mut unproven, generated) {
         Ok((key, result)) => Ok((key, result, unlocked_only.then_some(false))),
         Err(failed) => {
             // Should this delete fail too and there is no blob, the next store
@@ -311,6 +340,7 @@ fn create_with<'e>(
     new: NewKey,
     unlocked_only: bool,
     unproven: &mut bool,
+    generated: &mut bool,
 ) -> Result<(JObject<'e>, StrongBoxResult), GenerateFailure<'e>> {
     let sdk = sdk_int(env).map_err(|e| GenerateFailure::capture(env, e))?;
     let result = match new {
@@ -318,6 +348,7 @@ fn create_with<'e>(
         NewKey::StrongBoxThenTee if sdk < API_STRONGBOX => StrongBoxResult::NotOffered,
         NewKey::StrongBoxThenTee => match strongbox_attempt(env, alias_str, unlocked_only) {
             Ok(Ok(key)) => {
+                *generated = true;
                 let result = probe_key(env, &key, alias_str)?;
                 if !result.needs_tee_key() {
                     return Ok((key, result));
@@ -333,6 +364,7 @@ fn create_with<'e>(
         },
     };
     let key = tee_key(env, alias_str, unlocked_only).map_err(|e| GenerateFailure::capture(env, e))?;
+    *generated = true;
     if unlocked_only && probe_key(env, &key, alias_str)?.needs_tee_key() {
         *unproven = true;
         return Err(GenerateFailure::probe());
@@ -981,24 +1013,34 @@ fn describe_exception(env: &mut JNIEnv) -> String {
 pub fn store_secret_protected(account: &str, secret: &str, _synced: bool) -> Result<(), String> {
     crate::trace::call();
     let _held = STORE_LOCK.hold();
+    let turn = PROOFS.forget(account);
     let path = store_path(account)?;
     let blob_saved = blob_saved(&path).map_err(|e| format!("read blob: {e}"))?;
     let (blob, level) = with_env_fault(|env| {
         let ks = load_keystore(env)?;
-        let key = key_for_store(env, &ks, account, blob_saved)?;
-        let blob = encrypt(env, &key, secret.as_bytes())?;
-        Ok((blob, key_level(env, &key)))
+        // Whether this call has made a key for an alias that had none.
+        let mut made = false;
+        let sealed = key_for_store(env, &ks, account, blob_saved, &mut made).and_then(|key| {
+            let blob = encrypt(env, &key, secret.as_bytes())?;
+            Ok((blob, key_level(env, &key)))
+        });
+        match sealed {
+            Err(e) if made => Err(delete_unused_key(env, &ks, &alias(account), e)),
+            sealed => sealed,
+        }
     })
     .map_err(|(fault, msg)| if fault == KeystoreFault::Locked { locked_error(account) } else { msg })?;
     // Never overwrite the only copy in place: a cut-off write would leave
     // a truncated blob and lose the wrapped seed.
     app_core::secret_file::write_atomic(&path, &blob).map_err(|e| format!("write blob: {e}"))?;
+    PROOFS.proven(account, turn, &blob, secret);
     log_len("store", secret.len());
     note_level(account, level);
     Ok(())
 }
 
-/// [`KEY_LOCKED`], with its log line. The key and the blob are as they were.
+/// [`KEY_LOCKED`], with its log line. The key, if there was one, and the blob are
+/// as they were.
 fn locked_error(account: &str) -> String {
     eprintln!("{}", key_locked_log_line(account));
     KEY_LOCKED.to_string()
@@ -1018,6 +1060,7 @@ pub fn icloud_available() -> bool {
 
 pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
+    let turn = PROOFS.turn(account);
     let path = blob_path(account);
     // No blob: "not found", exactly as before step 0, with no Keystore call
     // (the table's first row, `classify_load(false, ..) == NotFound`).
@@ -1046,7 +1089,11 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zero
         Ok(None) => (false, KeystoreFault::None, None, None),
         Err((fault, msg)) => (true, fault, None, Some(msg)),
     };
-    let (pt, level) = match classify_load(true, alias_present, fault) {
+    let outcome = classify_load(true, alias_present, fault);
+    if !matches!(outcome, LoadOutcome::Decrypted | LoadOutcome::Locked) {
+        PROOFS.doubted(account, turn);
+    }
+    let (pt, level) = match outcome {
         LoadOutcome::KeyLost(reason) => {
             eprintln!("{}", key_lost_log_line(account, reason));
             return Err(KEY_LOST.to_string());
@@ -1060,6 +1107,7 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zero
         },
     };
     let s = super::secret_text(pt)?;
+    PROOFS.proven(account, turn, &blob, &s);
     log_len("load", s.len());
     note_level(account, level);
     Ok(Some(s))
@@ -1075,15 +1123,20 @@ fn look_for_key(account: &str) -> LoadOutcome {
     if matches!(blob_path(account).try_exists(), Ok(false)) {
         return classify_load(false, true, KeystoreFault::None);
     }
+    let turn = PROOFS.turn(account);
     let alias_str = alias(account);
     let found = with_env_fault(|env| {
         let ks = load_keystore(env)?;
         Ok(load_key(env, &ks, &alias_str)?.is_some())
     });
-    match found {
+    let outcome = match found {
         Ok(present) => classify_load(true, present, KeystoreFault::None),
         Err((fault, _)) => classify_load(true, true, fault),
+    };
+    if matches!(outcome, LoadOutcome::KeyLost(_)) {
+        PROOFS.doubted(account, turn);
     }
+    outcome
 }
 
 // --- User-presence gate (app-level, plans/PLAN-graffito-app-android-biometric.md
@@ -1306,6 +1359,7 @@ pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<Zeroizing
 pub fn delete_secret(account: &str) -> Result<(), String> {
     crate::trace::call();
     let _held = STORE_LOCK.hold();
+    PROOFS.forget(account);
     let _ = std::fs::remove_file(store_path(account)?);
     let alias_str = alias(account);
     let _ = with_env(|env| {
@@ -1345,8 +1399,11 @@ pub fn item_present(account: &str) -> Result<bool, String> {
 ///
 /// It reads and decrypts, on a worker of the caller; the text is wiped here.
 /// That shows no prompt, because the key is not auth-bound (top of this file).
-/// While the phone is locked a key that needs it unlocked gives [`KEY_LOCKED`], an
-/// error like any other: nothing was compared, so the caller keeps its copy.
+/// While the phone is locked a key that needs it unlocked gives [`KEY_LOCKED`]. The
+/// power button locks it before the app hears that it was left, so then, and only
+/// then, a store or load of this process from before counts instead, if the file
+/// and its key are still there (`super::proof` has the table). Without that it is
+/// an error like any other: the caller keeps its copy.
 ///
 /// FOR AN AUTH-BOUND KEY: this decrypt then fails with
 /// `UserNotAuthenticatedException`, so every copy would be kept. The question becomes
@@ -1355,8 +1412,14 @@ pub fn item_present(account: &str) -> Result<bool, String> {
 /// answer must stay an error (keep). Only `UserNotAuthenticatedException` may
 /// count as "still there", and whether that is enough without comparing the text has to
 /// be decided then. Never show a prompt from here.
-pub fn saved_item_is(account: &str, same: &mut dyn FnMut(&str) -> bool) -> Result<bool, String> {
-    super::opened_is(load_secret_protected(account, ""), same)
+pub fn saved_item_is(account: &str, same: &mut dyn FnMut(SavedItem) -> bool) -> Result<bool, String> {
+    PROOFS.check(
+        account,
+        same,
+        || load_secret_protected(account, ""),
+        || std::fs::read(blob_path(account)).ok(),
+        || look_for_key(account),
+    )
 }
 
 /// Does the OS report the seed's key as kept in software, with no secure

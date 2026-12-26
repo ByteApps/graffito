@@ -2,6 +2,8 @@
 //! `KeyState::material`. Every reader takes a wiping copy
 //! (`State::seed_for`); nothing else stores the text.
 
+use app_core::notes_core::pq::{export_private, MlKemKeypair};
+use graffito_platform::keychain::{SavedItem, TextMark};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -78,6 +80,8 @@ pub(in crate::app) enum QuantumSaved {
     InMemory,
     /// The one with this public key, read back from the store.
     Public(Vec<u8>),
+    /// The one saved as this text, on a phone that is locked now.
+    Proven(TextMark),
 }
 
 impl Inner {
@@ -191,6 +195,11 @@ impl SeedCell {
         self.inner().held.as_ref().is_some_and(|h| h.text.trim() == text.trim())
     }
 
+    /// Whether the saved item is the seed held here.
+    pub(in crate::app) fn holds_saved(&self, saved: &SavedItem) -> bool {
+        self.inner().held.as_ref().is_some_and(|h| saved.is(&h.text))
+    }
+
     /// `None` when the cell is empty.
     pub(in crate::app) fn origin(&self) -> Option<SeedOrigin> {
         self.inner().held.as_ref().map(|h| h.origin)
@@ -284,13 +293,15 @@ impl SeedCell {
         }
     }
 
-    /// Whether the quantum key with the public key `ek` must leave memory.
-    pub(in crate::app) fn quantum_must_go(&self, ek: &[u8]) -> bool {
+    /// Whether the quantum key `k` must leave memory.
+    pub(in crate::app) fn quantum_must_go(&self, k: &MlKemKeypair) -> bool {
         let c = self.inner();
         c.away
             && match &c.quantum_saved {
                 Some(QuantumSaved::InMemory) => true,
-                Some(QuantumSaved::Public(saved)) => saved == ek,
+                Some(QuantumSaved::Public(saved)) => saved == k.ek(),
+                // This armor is the only form in which one is ever saved.
+                Some(QuantumSaved::Proven(mark)) => mark.is_of(&export_private(k.alg(), k.seed())),
                 None => false,
             }
     }
