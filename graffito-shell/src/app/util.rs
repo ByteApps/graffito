@@ -787,19 +787,60 @@ pub fn is_ur(t: &str) -> bool {
     t.as_bytes().get(..3).is_some_and(|p| p.eq_ignore_ascii_case(b"ur:"))
 }
 
+/// Where the descriptor whose `tr(`/`wpkh(` was found at byte `at` of `t`
+/// starts and ends. It ends at the parenthesis that closes it, with the `#`
+/// checksum that directly follows (taken whole, so that a wrong one is refused
+/// and not dropped). One that is never closed ends at the first blank, quote,
+/// comma or `}`; an apostrophe inside `[...]` is a hardened step there
+/// (`[73c5da0a/86'/1'/0']`) and ends nothing.
+/// A match that is the inside of another form starts at that form's name
+/// (`sh(wpkh(..))`, `rawtr(..)`): on its own it would be a wallet with other
+/// addresses, whole it is refused.
+fn descriptor_range(t: &str, at: usize) -> std::ops::Range<usize> {
+    let name_start = |s: &str| s.trim_end_matches(|c: char| c.is_ascii_alphanumeric()).len();
+    let before = &t[..at];
+    let mut start = before.strip_suffix("raw").map_or(at, str::len);
+    if let Some(outer) = before.trim_end().strip_suffix('(') {
+        let name = name_start(outer);
+        if name < outer.len() {
+            start = name;
+        }
+    }
+    let rest = &t[start..];
+    let (mut depth, mut in_origin, mut soft_end) = (0usize, false, None);
+    for (i, c) in rest.char_indices() {
+        let blank_or_quote = c.is_whitespace() || c == '"';
+        if soft_end.is_none() && (blank_or_quote || c == ',' || c == '}' || (c == '\'' && !in_origin)) {
+            soft_end = Some(i);
+        }
+        match c {
+            _ if blank_or_quote => break, // never inside a descriptor
+            '[' => in_origin = true,
+            ']' => in_origin = false,
+            '(' => depth += 1,
+            ')' if depth == 1 => {
+                let tail = &rest[i + 1..];
+                let checksum = tail.strip_prefix('#').map_or(0, |sum| {
+                    1 + sum.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(sum.len())
+                });
+                return start..start + i + 1 + checksum;
+            }
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    start..start + soft_end.unwrap_or(rest.len())
+}
+
 /// Pull an output descriptor out of pasted text or a wallet-export file:
 /// a bare descriptor/xpub passes through; otherwise find an embedded
-/// `tr(...)`/`wpkh(...)` token (handles Sparrow-style JSON + text exports).
+/// `tr(...)`/`wpkh(...)` token (handles JSON + text wallet exports).
 /// A slice of `text`, which may hold a private key: nothing is copied here.
 pub fn extract_descriptor(text: &str) -> &str {
     let t = text.trim();
     for pat in ["tr(", "wpkh("] {
         if let Some(i) = t.find(pat) {
-            let rest = &t[i..];
-            let end = rest
-                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == '}')
-                .unwrap_or(rest.len());
-            return &rest[..end];
+            return &t[descriptor_range(t, i)];
         }
     }
     t
@@ -815,16 +856,14 @@ pub fn extract_all_descriptors(text: &str) -> Vec<&str> {
     for pat in ["tr(", "wpkh("] {
         let mut from = 0;
         while let Some(rel) = t[from..].find(pat) {
-            let start = from + rel;
-            let rest = &t[start..];
-            let end = rest
-                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == '}')
-                .unwrap_or(rest.len());
-            let desc = &rest[..end];
+            let at = from + rel;
+            let range = descriptor_range(t, at);
+            // Past the match itself, also when its outer form ended before it.
+            from = range.end.max(at + pat.len());
+            let desc = &t[range];
             if !found.contains(&desc) {
                 found.push(desc);
             }
-            from = start + end.max(1);
         }
     }
     if found.is_empty() {

@@ -121,12 +121,14 @@ pub enum HostCall {
 }
 
 /// A [`Host`] that touches no OS state and records what was asked of it.
-/// Clipboard writes succeed and are readable back; pickers cancel.
+/// Clipboard writes succeed and are readable back; pickers cancel unless told
+/// otherwise ([`TestHost::next_pick`], [`TestHost::fail_next_pick`]).
 #[derive(Default)]
 pub struct TestHost {
     calls: Mutex<Vec<HostCall>>,
     clipboard: Mutex<Option<String>>,
     pick_error: Mutex<Option<String>>,
+    pick_text: Mutex<Option<Zeroizing<String>>>,
 }
 
 impl TestHost {
@@ -147,6 +149,11 @@ impl TestHost {
     /// The next `pick_file` fails with `error` instead of cancelling.
     pub fn fail_next_pick(&self, error: &str) {
         *self.pick_error.lock().expect("pick_error") = Some(error.to_string());
+    }
+
+    /// The next `pick_file` gives a file that holds `text`.
+    pub fn next_pick(&self, text: &str) {
+        *self.pick_text.lock().expect("pick_text") = Some(Zeroizing::new(text.to_string()));
     }
 
     fn rec(&self, c: HostCall) {
@@ -170,7 +177,11 @@ impl Host for TestHost {
     }
     fn pick_file(&self, _filters: FileFilters<'_>, _secret: bool) -> Result<Option<PickedFile>, String> {
         self.rec(HostCall::PickFile);
-        self.pick_error.lock().expect("pick_error").take().map_or(Ok(None), Err)
+        if let Some(e) = self.pick_error.lock().expect("pick_error").take() {
+            return Err(e);
+        }
+        let text = self.pick_text.lock().expect("pick_text").take();
+        Ok(text.map(|t| PickedFile { name: "picked.txt".into(), data: Zeroizing::new(t.as_bytes().to_vec()) }))
     }
     fn save_file(&self, name: &str, data: &[u8], _secret: bool) -> Result<bool, String> {
         self.rec(HostCall::SaveFile(name.to_string()));

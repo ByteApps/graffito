@@ -48,7 +48,7 @@ pub fn on_funding_changed(&mut self, text: String) {
             self.view.funding_wallet_screen.funding_valid = true;
             return;
         }
-        match FundingSource::parse(extract_descriptor(t), net) {
+        match FundingSource::parse_new_wallet(extract_descriptor(t), net) {
             Ok(src) => {
                 let a0 = src.derive(0, 0).map(|d| d.address).unwrap_or_default();
                 self.view.funding_wallet_screen.funding_feedback = format!("{} wallet · first address\n{a0}", src.kind.label()).into();

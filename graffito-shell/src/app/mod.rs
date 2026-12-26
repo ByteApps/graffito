@@ -2054,6 +2054,8 @@ mod node_url_tests;
 mod layer_payer_tests;
 #[cfg(test)]
 mod node_login_tests;
+#[cfg(test)]
+mod descriptor_text_tests;
 
 #[cfg(test)]
 mod send_probe {
