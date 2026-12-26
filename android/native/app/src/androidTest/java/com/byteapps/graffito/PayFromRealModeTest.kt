@@ -174,8 +174,13 @@ class PayFromRealModeTest {
         waitRoute(Route.FUNDING_WALLETS)
         tap(Ids.FUNDING_ADD)
         waitRoute(Route.FUNDING_WALLET)
-        rule.onNodeWithTag(Ids.FUNDING_DESCRIPTOR_FIELD).performTextReplacement(DESCRIPTOR)
-        rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.FUNDING_SAVE).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
+        rule.onNodeWithTag(Ids.FUNDING_DESCRIPTOR_FIELD).performTextInput(DESCRIPTOR)
+        try {
+            rule.waitUntil(WAIT_MS) { model.app.fundingWalletScreen().fundingValid }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val v = model.app.fundingWalletScreen()
+            throw AssertionError("not taken as a wallet: '${v.fundingFeedback}', ${v.fundingDescriptor.length} of ${DESCRIPTOR.length} characters, status '${model.app.ui().status}'", e)
+        }
         tap(Ids.FUNDING_SAVE)
         // Saved at once; the scan after it finds no node here.
         rule.waitUntil(WAIT_MS) { model.app.ui().fundingWallets.size == 1 }
@@ -208,7 +213,7 @@ class PayFromRealModeTest {
 
     private companion object {
         /** Of a public test vector, as in the shell's fixtures. */
-        const val DESCRIPTOR = "tr([73c5da0a/86'/1'/0']tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX/<0;1>/*)"
+        const val DESCRIPTOR = "tr([73c5da0a/86h/1h/0h]tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX/<0;1>/*)"
         const val DRAFT = "a draft that has to stay"
         const val BAD_ADDRESS = "bcrt1pnotanaddress"
     }
