@@ -898,16 +898,28 @@ fn after_a_failed_store_sign_uses_what_is_saved() {
         app.tap(QuantumKeysAction::PqImportSubmit);
     };
     let generate = |app: &mut App| app.tap(QuantumKeysAction::PqGenerate);
-    for (what, make) in [("import", &import as &dyn Fn(&mut App)), ("generate", &generate)] {
+    // Only the exact refusal of a locked phone says so.
+    let longer = format!("{} :: x", keychain::KEY_LOCKED);
+    let failures = [
+        ("disk full", copy::QUANTUM_KEY_NOT_SAVED),
+        (longer.as_str(), copy::QUANTUM_KEY_NOT_SAVED),
+        (keychain::KEY_LOCKED, copy::QUANTUM_KEY_NOT_SAVED_LOCKED),
+    ];
+    let ways = [("import", &import as &dyn Fn(&mut App)), ("generate", &generate)];
+    for ((what, make), (store_err, says)) in ways.into_iter().flat_map(|w| failures.map(|f| (w, f))) {
+        let what = format!("{what}: {store_err}");
         for (now, sealed) in [(armor(7), Some(7)), (armor(8), Some(8)), (Err("busy".into()), None), (Ok(None), None)] {
             let mut app = launched(true, armor(7));
             app.tap(SettingsAction::OpenPqKeys);
             assert!(!app.st.view.ui.pq_import_fp.is_empty());
+            let wallet = |app: &App| (app.st.has_material(), app.st.ident.as_ref().map(|i| i.address.to_string()));
+            let before = wallet(&app);
             make(&mut app);
             assert!(app.st.view.ui.pq_show_replace_confirm, "{what}");
-            holds(now.clone(), Some("disk full"));
+            holds(now.clone(), Some(store_err));
             app.tap(UiAction::PqReplaceConfirm);
-            assert!(app.st.view.quantum_keys.pq_import_error.contains("disk full"), "{what}");
+            assert_eq!(app.st.view.quantum_keys.pq_import_error, says, "{what}");
+            assert_eq!(wallet(&app), before, "{what}");
             assert!(app.st.keys.pq_imported.is_none() && app.st.view.ui.pq_import_fp.is_empty(), "{what}");
             // A second try may replace a key: asked again.
             make(&mut app);
@@ -922,6 +934,49 @@ fn after_a_failed_store_sign_uses_what_is_saved() {
             }
         }
     }
+}
+
+/// What Import, Paste and From file say when they fail: a sentence of ours. The
+/// parser's and the system's own words are not shown.
+#[test]
+fn a_failed_quantum_import_says_so_in_our_words() {
+    let mut app = launched(true, Ok(None));
+    let host = std::sync::Arc::new(crate::TestHost::new());
+    app.st.host = host.clone();
+    app.tap(SettingsAction::OpenPqKeys);
+    app.tap(QuantumKeysAction::PqImportPaste);
+    assert_eq!(app.st.view.quantum_keys.pq_import_error, copy::QUANTUM_KEY_CLIPBOARD_EMPTY);
+    host.fail_next_pick("EACCES (Permission denied)");
+    app.tap(QuantumKeysAction::PqImportFile);
+    assert_eq!(app.st.view.quantum_keys.pq_import_error, copy::QUANTUM_KEY_FILE_UNREADABLE);
+
+    // No key at all, a key cut short, one that is not base64, an unknown level.
+    let key = armor(8).unwrap().unwrap();
+    let (head, body) = key.trim().split_once('\n').unwrap();
+    let footer = body.lines().last().unwrap();
+    let unknown_level = format!("{head}\n{}\n{footer}", "/".repeat(88));
+    for text in ["hello", head, &format!("{head}\n!!!!\n{footer}"), &unknown_level] {
+        app.st.view.quantum_keys.pq_import_text = text.into();
+        app.tap(QuantumKeysAction::PqImportSubmit);
+        assert_eq!(app.st.view.quantum_keys.pq_import_error, copy::QUANTUM_KEY_NOT_A_KEY, "{text}");
+        assert!(app.st.keys.pq_imported.is_none());
+    }
+    // A key of another kind keeps the line that says what is wrong with it.
+    let level = app_core::passphrase::MlKemLevel::MlKem768;
+    let (kp, _) = app_core::pqkeys::generate_native_private(level, b"").unwrap();
+    app.st.view.quantum_keys.pq_import_text = app_core::pqkeys::export_public_armor(&kp).as_str().into();
+    app.tap(QuantumKeysAction::PqImportSubmit);
+    assert!(app.st.view.quantum_keys.pq_import_error.starts_with("public key only"));
+}
+
+/// Every explanation of a key that this note will use, or may, says what losing
+/// it means and that a backup helps.
+#[test]
+fn a_note_that_uses_the_quantum_key_says_what_losing_it_means() {
+    for text in [copy::QUANTUM_KEY_READY, copy::QUANTUM_KEY_SAVED, copy::QUANTUM_KEY_CHECKING_ON, copy::QUANTUM_KEY_UNREAD_RETRY] {
+        assert!(text.ends_with("If you lose your quantum key and its backup, you can't read this note, even with your recovery phrase or wallet key."), "{text}");
+    }
+    assert!(copy::QUANTUM_KEY_CHECKING_ON.starts_with(copy::QUANTUM_KEY_CHECKING));
 }
 
 /// The saved key could not be read when Quantum keys opened: it says so, and
@@ -1311,7 +1366,7 @@ fn a_key_nobody_asked_about_is_not_shown_as_none() {
     assert_eq!((app.state(), app.card(), asks().len()), (QuantumKeyState::Checking, "Quantum off", 0));
     assert_eq!(app.st.view.compose.pq_mlkem_caption, copy::QUANTUM_KEY_CHECKED_WHEN_ON);
     app.tap(ComposeAction::PqMlkemToggled(true));
-    assert_eq!((asks().len(), app.st.view.compose.pq_mlkem_caption.as_str()), (1, copy::QUANTUM_KEY_CHECKING));
+    assert_eq!((asks().len(), app.st.view.compose.pq_mlkem_caption.as_str()), (1, copy::QUANTUM_KEY_CHECKING_ON));
     app.quantum(0, QuantumAnswer::Present(Ok(true)));
     app.sign(armor(7));
     assert_eq!(app.sealed_to(), Some(7));
@@ -1381,7 +1436,7 @@ fn the_quantum_caption_is_true_with_the_layer_on_and_off() {
             assert_eq!((app.state(), c.pq_mlkem_enabled), (state, on && state != K::None));
             assert_eq!(c.pq_mlkem_caption, if on { when_on } else { when_off }, "{state:?} on={on}");
             if !on {
-                assert!(!c.pq_mlkem_caption.contains("you lose this note") && !c.pq_mlkem_caption.contains("when you sign"), "{state:?}");
+                assert!(!c.pq_mlkem_caption.contains("If you lose your quantum key") && !c.pq_mlkem_caption.contains("when you sign"), "{state:?}");
             }
         }
         app.sign(item);
@@ -1392,7 +1447,7 @@ fn the_quantum_caption_is_true_with_the_layer_on_and_off() {
     let mut app = launched(true, armor(7));
     app.st.compose_defaults.pq_mlkem_off = true;
     app.open_note_to_self();
-    for (on, text) in [(false, copy::QUANTUM_KEY_CHECKED_WHEN_ON), (true, copy::QUANTUM_KEY_CHECKING), (false, copy::QUANTUM_KEY_CHECKING)] {
+    for (on, text) in [(false, copy::QUANTUM_KEY_CHECKED_WHEN_ON), (true, copy::QUANTUM_KEY_CHECKING_ON), (false, copy::QUANTUM_KEY_CHECKING)] {
         app.tap(ComposeAction::PqMlkemToggled(on));
         assert_eq!((app.state(), app.st.view.compose.pq_mlkem_caption.as_str()), (K::Checking, text), "on={on}");
     }

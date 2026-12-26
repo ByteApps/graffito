@@ -71,6 +71,10 @@ class WaveSixScreenshotsTest {
         )
         val noKey = fixture("quantum-keys-no-key")
         val hasKey = fixture("quantum-keys-has-key")
+        fun importLine(name: String, line: String) =
+            Shot(name, Route.QUANTUM_KEYS, noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqImportError = line))) {
+                it.onNodeWithTag(Ids.PQ_ERROR).performScrollTo().assertIsDisplayed(); Unit
+            }
         return listOf(
             Shot("private-keys-hidden", Route.PRIVATE_KEYS, hidden),
             Shot("private-keys-recovery", Route.PRIVATE_KEYS, recovery),
@@ -88,8 +92,12 @@ class WaveSixScreenshotsTest {
             // A refusal is the shell's own string; it opens Advanced by itself.
             Shot(
                 "quantum-keys-import-error", Route.QUANTUM_KEYS,
-                noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqImportError = "unrecognised key format")),
+                noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqImportError = "This isn't a quantum key Graffito can read.")),
             ) { it.onNodeWithTag(Ids.PQ_ERROR).performScrollTo(); Unit },
+            importLine("quantum-keys-not-saved", "Your quantum key could not be saved. Try again."),
+            importLine("quantum-keys-not-saved-locked", "Your quantum key could not be saved because the phone is locked. Unlock your phone, then try again."),
+            importLine("quantum-keys-clipboard-empty", "Nothing to paste. Copy your quantum key first."),
+            importLine("quantum-keys-file-unreadable", "That file could not be read. Choose another file."),
             // A remove whose prompt was not passed: the user is still at Remove, and sees the line from there.
             Shot(
                 "quantum-keys-not-removed", Route.QUANTUM_KEYS,
@@ -105,6 +113,12 @@ class WaveSixScreenshotsTest {
                 it.onNodeWithTag(Ids.PQ_REMOVE_KEY).performScrollTo(); Unit
             },
             Shot("quantum-keys-replace-dialog", Route.QUANTUM_KEYS, fixture("modal-pq-replace-confirm")),
+            Shot("quantum-keys-remove-dialog", Route.QUANTUM_KEYS, hasKey) {
+                openAdvanced(Ids.PQ_REMOVE_KEY)(it)
+                it.onNodeWithTag(Ids.PQ_REMOVE_KEY).settledClick(it)
+                it.onNodeWithTag(Ids.PQ_REMOVE_DIALOG).assertIsDisplayed()
+                Unit
+            },
         )
     }
 
@@ -164,5 +178,5 @@ class WaveSixScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 16 }
+    companion object { const val SHOT_COUNT = 21 }
 }

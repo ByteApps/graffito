@@ -732,7 +732,7 @@ fn compose_self(v: &mut Views, key: QuantumKeyState, on: bool) {
     let (caption, card, muted) = match key {
         QuantumKeyState::Lost => (QUANTUM_KEY_LOST, QUANTUM_KEY_LOST_CARD, true),
         QuantumKeyState::Unread => (QUANTUM_KEY_UNREAD_RETRY, QUANTUM_KEY_UNREAD_CARD, true),
-        QuantumKeyState::Checking => (QUANTUM_KEY_CHECKING, QUANTUM_KEY_CHECKING, true),
+        QuantumKeyState::Checking => (QUANTUM_KEY_CHECKING_ON, QUANTUM_KEY_CHECKING, true),
         _ if on => (QUANTUM_KEY_READY, "Quantum protection on", false),
         _ => (QUANTUM_KEY_NOT_USED, "Quantum off", false),
     };

@@ -372,7 +372,7 @@ fun QuantumKeysScreen(
                             HorizontalDivider()
                             Text(
                                 if (lost) "Notes sealed to this key can't be read on this phone. Removing it lets you add a key again."
-                                else "Removing this key permanently loses access to any notes sealed to it, unless you exported it first.",
+                                else "If you remove this key, notes sealed to it can't be read unless you have a backup of it.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                             )
                             val removeInView = remember { BringIntoViewRequester() }
@@ -450,14 +450,14 @@ fun PqRemoveConfirmDialog(lost: Boolean, lockCheckUp: Boolean, onRemove: () -> U
         title = { Text("Remove your quantum key?") },
         text = {
             Text(
-                "Notes sealed to this key become permanently unreadable" +
-                    (if (lost) "." else " unless you exported it first (Export private key…).") + " This cannot be undone.",
+                (if (lost) "Notes sealed to this key can't be read unless you have a backup of it."
+                else "Notes sealed to this key can't be read again unless you have a backup of it.") + " This cannot be undone.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
         confirmButton = {
             TextButton(onClick = onRemove, enabled = !lockCheckUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_CONFIRM)) {
-                Text("Remove", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error)
+                Text("Remove key", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
@@ -542,9 +542,7 @@ fun PqExportPrivateDialog(view: ModalsView, onReveal: () -> Unit, onCopy: () -> 
 
 /**
  * The shell's guard before Generate or Import replaces "my quantum key" (`Modal::PqReplaceConfirm`). Its copy is
- * the Slint dialog's, plus where the export lives (the screen's "Export private key…", above), which a lost key
- * doesn't have. A secure window over
- * the secure quantum-keys screen.
+ * the Slint dialog's; for a lost key it says what is so already. A secure window over the secure quantum-keys screen.
  */
 @Composable
 fun PqReplaceConfirmDialog(lost: Boolean, lockCheckUp: Boolean, onReplace: () -> Unit, onCancel: () -> Unit) {
@@ -555,14 +553,14 @@ fun PqReplaceConfirmDialog(lost: Boolean, lockCheckUp: Boolean, onReplace: () ->
         title = { Text("Replace your quantum key?") },
         text = {
             Text(
-                "Notes sealed to your current key become permanently unreadable" +
-                    (if (lost) "." else " unless you exported it first (Export private key…).") + " This cannot be undone.",
+                (if (lost) "Notes sealed to your current key can't be read unless you have a backup of it."
+                else "Notes sealed to your current key can't be read again unless you have a backup of it.") + " This cannot be undone.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
         confirmButton = {
             TextButton(onClick = onReplace, enabled = !lockCheckUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REPLACE_CONFIRM)) {
-                Text("Replace", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error)
+                Text("Replace key", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
