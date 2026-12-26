@@ -1276,4 +1276,54 @@ class WaveFourScreensTest {
         assertEquals(listOf<ViewInput>(ViewInput.FundingReturn(Route.PAY_FROM)), inputs)
         assertEquals(listOf<Action>(Action.Ui(UiAction.OpenFunding)), sent)
     }
+
+    @Test fun anErrorOfAFieldNotInUseDoesNotMoveThePage() {
+        show(payFromCustom(error = ""))
+        rule.waitUntil(WAIT_MS) { count(Ids.CHANGE_ADDRESS_FIELD) == 1 }
+        fun top() = firstSource().fetchSemanticsNode().positionInRoot.y
+        fun staysAt(y: Float, error: String) {
+            views = payFromCustom(error)
+            rule.waitForIdle()
+            assertEquals("the page moved for \"$error\"", y, top(), 0.5f)
+        }
+        val start = top()
+        staysAt(start, "Not a valid regtest address.")
+        staysAt(start, "")
+        // In use, and then something above it is tapped: the field may keep the focus, but the user is there now.
+        rule.onNodeWithTag(Ids.CHANGE_ADDRESS_FIELD).settledClick(rule)
+        firstSource().settledClick(rule)
+        firstSource().performScrollTo()
+        rule.waitForIdle()
+        val used = top()
+        staysAt(used, "Not a valid regtest address.")
+        // In use again, but an error that goes away is nothing to scroll to.
+        rule.onNodeWithTag(Ids.CHANGE_ADDRESS_FIELD).performScrollTo().performTextReplacement("bcrt1p")
+        firstSource().performScrollTo()
+        rule.waitForIdle()
+        staysAt(top(), "")
+    }
+
+    /** The shell may not open Pay from (a cancelled unlock). The wish for its last section must not wait for the next visit. */
+    @Test fun anOpenThatCameToNothingDoesNotDecideWhereTheNextOneStarts() {
+        val v = notebookCompose()
+        fun sheet() = v.copy(compose = v.compose.copy(sheetKind = "payfrom"))
+        show(sheet())
+        for (leave in listOf(false, true)) {
+            views = sheet()
+            rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.COMPOSE)) == 1 && onText("Change") == 1 }
+            rule.onNodeWithText("Change").settledClick(rule)
+            assertEquals(Action.Compose(ComposeAction.OpenFundingScreen), sent.last())
+            // Still on Compose. Then the way to the coins, or another screen first.
+            if (leave) {
+                views = fixture("settings")
+                rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.SETTINGS)) == 1 && count(Ids.screen(Route.COMPOSE)) == 0 }
+            } else {
+                tap(Ids.OPEN_FUNDING_SCREEN)
+            }
+            views = fixture("pay-from")
+            rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.PAY_FROM)) == 1 && count(Ids.screen(Route.COMPOSE)) + count(Ids.screen(Route.SETTINGS)) == 0 }
+            rule.waitForIdle()
+            firstSource().assertIsDisplayed()
+        }
+    }
 }

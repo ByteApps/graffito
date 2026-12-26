@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -102,10 +103,13 @@ fun PayFromScreen(
         changeSection.bringIntoView()
         if (effectiveChangeChoice(ui, change) == "custom") customField.bringIntoView()
     }
+    // Whatever is used outside the Change section ends the use of that section (it scrolls to its field only while in use).
+    val changeInUse = remember { mutableStateOf(false) }
+    val act = { a: Action -> changeInUse.value = false; dispatch(a) }
     ScreenScaffold(
         route, "Pay from", onBack, compact = true,
         actions = {
-            IconButton(onClick = { dispatch(Action.PayFrom(PayFromAction.FundingRefresh)) }, modifier = Modifier.size(48.dp).testTag(Ids.FUNDING_REFRESH)) {
+            IconButton(onClick = { act(Action.PayFrom(PayFromAction.FundingRefresh)) }, modifier = Modifier.size(48.dp).testTag(Ids.FUNDING_REFRESH)) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh balances")
             }
         },
@@ -127,7 +131,7 @@ fun PayFromScreen(
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             if (!refused) TextButton(
-                                onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
+                                onClick = { act(Action.Compose(ComposeAction.AddFunds)) },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
                             ) { Text("Add funds") }
                         }
@@ -143,28 +147,28 @@ fun PayFromScreen(
                 )
             }
             // The notebook's coins include those of its change chain, so the selected line counts both.
-            Source("Notebook", view.fundingNotebookBalance.ifEmpty { "0 sats" }, selectedLine(view.nbPanelCoins), view.nbExpanded, "notebook", dispatch) {
-                CoinPanel(view.nbPanelTitle, view.nbPanelCoins, view.coinStrategy, "notebook", dispatch, offerAddFunds = ui.spendEnough || refused)
+            Source("Notebook", view.fundingNotebookBalance.ifEmpty { "0 sats" }, selectedLine(view.nbPanelCoins), view.nbExpanded, "notebook", act) {
+                CoinPanel(view.nbPanelTitle, view.nbPanelCoins, view.coinStrategy, "notebook", act, offerAddFunds = ui.spendEnough || refused)
             }
             if (ui.spendingCapable && ui.spendingEnabled) {
-                Source("Spending wallet", view.spendingSummary, selectedLine(view.spPanelCoins), view.spExpanded, "spending", dispatch) {
-                    CoinPanel(view.spPanelTitle, view.spPanelCoins, view.coinStrategy, "spending", dispatch)
+                Source("Spending wallet", view.spendingSummary, selectedLine(view.spPanelCoins), view.spExpanded, "spending", act) {
+                    CoinPanel(view.spPanelTitle, view.spPanelCoins, view.coinStrategy, "spending", act)
                 }
             }
             for (fw in ui.fundingWallets) {
-                Source(fw.label, if (fw.busy) "Scanning…" else walletSubtitle(fw.meta), selectedLine(fw.coins), fw.expanded, "wallet:${fw.id}", dispatch, enabled = !fw.busy) {
-                    CoinPanel(fw.coinTitle, fw.coins, view.coinStrategy, "wallet:${fw.id}", dispatch, walletId = fw.id, walletBusy = fw.busy)
+                Source(fw.label, if (fw.busy) "Scanning…" else walletSubtitle(fw.meta), selectedLine(fw.coins), fw.expanded, "wallet:${fw.id}", act, enabled = !fw.busy) {
+                    CoinPanel(fw.coinTitle, fw.coins, view.coinStrategy, "wallet:${fw.id}", act, walletId = fw.id, walletBusy = fw.busy)
                 }
             }
             OutlinedButton(
-                onClick = { input(ViewInput.FundingReturn(Route.PAY_FROM)); dispatch(Action.Ui(UiAction.OpenFunding)) },
+                onClick = { input(ViewInput.FundingReturn(Route.PAY_FROM)); act(Action.Ui(UiAction.OpenFunding)) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_FUNDING),
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
             StatusLine(ui.status)
-            ChangeSection(ui, change, customField, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
+            ChangeSection(ui, change, customField, changeInUse, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
         }
     }
 }

@@ -440,7 +440,9 @@ fun GraffitoContent(
 
     val tab = Tab.of(route)
     // Compose asked for the last section of Pay from; over once that is shown. Not where the app is: the route says that.
+    // Opening may come to nothing (a cancelled unlock), so any other action on Compose, or another route, ends it too.
     var payFromAtChange by remember { mutableStateOf(false) }
+    LaunchedEffect(route) { if (route != Route.PAY_FROM) payFromAtChange = false }
     // The shell exposes no list of rolls (contract request), so the screen keeps the ones tapped here.
     val rolls = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
     val latest = androidx.compose.runtime.rememberUpdatedState(views)
@@ -635,7 +637,7 @@ fun GraffitoContent(
                         onBack = back,
                     ),
                 )
-                Route.COMPOSE -> ComposeScreen(ui, views.compose, views.change, dispatch, input, onOpenChange = { payFromAtChange = true; dispatch(Action.Compose(ComposeAction.OpenFundingScreen)) }, onBack = back)
+                Route.COMPOSE -> ComposeScreen(ui, views.compose, views.change, { payFromAtChange = false; dispatch(it) }, input, onOpenChange = { payFromAtChange = true; dispatch(Action.Compose(ComposeAction.OpenFundingScreen)) }, onBack = back)
                 Route.CONFIRM -> ConfirmScreen(ui, views.confirm, onBroadcast = { dispatch(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)) }, onBack = back,
                     onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
                 Route.PAY_FROM, Route.CHANGE -> PayFromScreen(

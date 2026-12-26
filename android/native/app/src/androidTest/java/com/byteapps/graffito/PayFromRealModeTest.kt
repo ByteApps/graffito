@@ -2,6 +2,7 @@ package com.byteapps.graffito
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
@@ -115,9 +116,15 @@ class PayFromRealModeTest {
         tap(Ids.NAV_BACK)
         theNoteIsAsItWas()
 
-        // A place picked is the answer: the shell goes back to the note by itself.
+        // A place picked stays here, as a coin does; Back is the way to the note.
         openAtChange()
+        pick("Custom address…")
+        rule.waitUntil(WAIT_MS) { model.app.ui().changeChoice == "custom" }
         pick("Back to your notebook")
+        rule.waitUntil(WAIT_MS) { model.app.ui().changeChoice == "notebook" }
+        waitRoute(Route.PAY_FROM)
+        rule.onNode(hasTestTag(Ids.CHANGE_PICK) and hasText("Back to your notebook", substring = true)).assertIsSelected()
+        tap(Ids.NAV_BACK)
         theNoteIsAsItWas()
     }
 
