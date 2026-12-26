@@ -2041,8 +2041,11 @@ data class ComposeView (
      * Native-only: `ui.spend_enough` is false because the chosen coins cannot
      * pay together, so more coins or more funds do not help: coins of two
      * external wallets, or, in a watch-only wallet, coins outside the external
-     * wallet too. False for too few coins, none, or ones that are gone, for a
-     * note that is too large, and whenever `spend_enough` is true.
+     * wallet too, or a coin of the change chain, alone or with others. Unless
+     * the coins are refused too, false for too few coins, none, or ones that
+     * are gone, for an empty or too large note and for an invalid change
+     * address. Always false while `spend_enough` is true. `cost_line` can be
+     * empty while this is true.
      */
     var `coinsRefused`: kotlin.Boolean
     
