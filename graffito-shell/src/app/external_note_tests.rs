@@ -668,3 +668,239 @@ fn chosen_coins_gone_ends_with_the_broadcast() {
         assert_eq!(st.payfrom_pick_gone, None, "{kind}");
     }
 }
+
+// ---- coins_refused -------------------------------------------------------------
+
+/// (`spend_enough`, `coins_refused`)
+fn verdict(st: &State) -> (bool, bool) {
+    (st.view.ui.spend_enough, st.view.compose.coins_refused)
+}
+
+const PAYS: (bool, bool) = (true, false);
+const REFUSED: (bool, bool) = (false, true);
+/// Off for a reason that is not the choice of coins.
+const OFF: (bool, bool) = (false, false);
+
+fn toggle_notebook(st: &mut State) {
+    let u = &st.store.as_ref().unwrap().utxos[0];
+    let coin = format!("{}:{}", u.txid, u.vout);
+    st.dispatch_pay_from(PayFromAction::ToggleCoin("notebook".into(), coin));
+}
+
+fn write(st: &mut State, text: &str) {
+    st.view.compose.compose_text = text.into();
+    st.refresh_compose();
+}
+
+#[test]
+fn coins_of_two_external_wallets_are_no_shortfall() {
+    let (mut st, desk) = drafting(ABANDON);
+    let other = add_other(&mut st);
+    pay_outside(&mut st, &desk, &THREE[..1]);
+    assert_eq!(verdict(&st), PAYS);
+    st.payfrom_wallet_coins.insert(other.clone(), found(&[(7, 90_000)]).utxos);
+    // Only external coins.
+    toggle(&mut st, &other, 7);
+    assert_eq!((verdict(&st), &*st.view.compose.cost_line), (REFUSED, crate::copy::ONE_EXTERNAL_WALLET));
+    // The mixed path: a coin of the notebook too, then one external wallet less.
+    toggle_notebook(&mut st);
+    assert!(st.view.ui.mixed_linkage_hint);
+    assert_eq!((verdict(&st), &*st.view.compose.cost_line), (REFUSED, crate::copy::ONE_EXTERNAL_WALLET));
+    toggle(&mut st, &other, 7);
+    assert!(st.view.ui.mixed_linkage_hint && !st.two_external_wallets());
+    assert_eq!(verdict(&st), PAYS);
+    // The same with an external coin as the last tap.
+    toggle(&mut st, &other, 7);
+    assert_eq!(verdict(&st), REFUSED);
+    // Back to only external coins, and to one wallet.
+    toggle_notebook(&mut st);
+    assert_eq!(verdict(&st), REFUSED);
+    write(&mut st, "");
+    assert_eq!(verdict(&st), REFUSED, "it does not depend on the text");
+    write(&mut st, "hello");
+    toggle(&mut st, &other, 7);
+    assert_eq!(verdict(&st), PAYS);
+}
+
+/// A wallet with its own keys signs such a mix, so only the price counts there;
+/// a watch-only one never does, whichever coin was chosen last.
+#[test]
+fn coins_outside_the_external_wallet_are_refused_only_without_keys() {
+    let (mut st, desk) = drafting(ABANDON);
+    pay_outside(&mut st, &desk, &[(1, 1_000)]);
+    toggle_notebook(&mut st);
+    assert!(st.view.ui.mixed_linkage_hint);
+    assert_eq!(verdict(&st), PAYS);
+    assert_eq!(st.external_problem(), Some(crate::copy::EXTERNAL_COINS_ONLY), "said of the external file alone");
+    st.view.compose.rate_text = "5000".into();
+    write(&mut st, "hello");
+    assert!(st.view.ui.mixed_linkage_hint && !st.view.compose.shortfall_sats.is_empty());
+    assert_eq!(verdict(&st), OFF, "more coins would pay");
+    st.view.compose.rate_text = "2".into();
+    write(&mut st, "");
+    assert!(!verdict(&st).1);
+
+    let (mut st, desk) = pay_from("http://127.0.0.1:1");
+    st.store.as_mut().unwrap().utxos = wallet(ABANDON, &[90_000], &[], &[]).store.unwrap().utxos;
+    write(&mut st, "hello");
+    use_wallet(&mut st, &desk, found(&THREE[..2]));
+    assert_eq!(verdict(&st), PAYS);
+    toggle_notebook(&mut st);
+    assert!(st.view.ui.mixed_linkage_hint);
+    assert_eq!((verdict(&st), &*st.view.compose.cost_line), (REFUSED, ""), "the notebook's coin last: no line says why");
+    toggle(&mut st, &desk, 2);
+    assert_eq!((verdict(&st), &*st.view.compose.cost_line), (REFUSED, crate::copy::EXTERNAL_COINS_ONLY), "an external one last");
+    toggle_notebook(&mut st);
+    assert_eq!(verdict(&st), PAYS);
+}
+
+/// A watch-only wallet with a notebook coin and a change coin, nothing chosen,
+/// and two external wallets, each with a coin (1 and 7) at hand.
+fn watching() -> (State, String, String) {
+    let (mut st, a) = pay_from("http://127.0.0.1:1");
+    let own = wallet(ABANDON, &[90_000], &[], &[40_000]);
+    st.store.as_mut().unwrap().utxos = own.store.unwrap().utxos;
+    st.change_coins = own.change_coins;
+    st.funding_wallets.push(payer_wallet());
+    let b = payer_wallet().id;
+    st.payfrom_wallet_coins.insert(a.clone(), found(&THREE[..1]).utxos);
+    st.payfrom_wallet_coins.insert(b.clone(), found(&[(7, 90_000)]).utxos);
+    st.coins_overridden = true;
+    write(&mut st, "hello");
+    assert_eq!(verdict(&st), OFF, "nothing chosen");
+    (st, a, b)
+}
+
+fn toggle_change(st: &mut State) {
+    let coin = format!("{}:{}", st.change_coins[0].txid, st.change_coins[0].vout);
+    st.dispatch_pay_from(PayFromAction::ToggleCoin("notebook".into(), coin));
+}
+
+/// The refusal goes by what is chosen, not by the external wallet that is active.
+#[test]
+fn a_mix_is_refused_whichever_external_wallet_is_active() {
+    // The coin of the other external wallet goes again, and that one stays active.
+    for early in [false, true] {
+        let (mut st, a, b) = watching();
+        toggle(&mut st, &b, 7);
+        assert_eq!(verdict(&st), PAYS);
+        if early {
+            toggle_notebook(&mut st);
+            toggle(&mut st, &a, 1);
+        } else {
+            toggle(&mut st, &a, 1);
+            toggle_notebook(&mut st);
+        }
+        assert_eq!(verdict(&st), REFUSED);
+        toggle(&mut st, &a, 1);
+        assert_eq!(st.active_funding_id.as_ref(), Some(&a));
+        assert!(st.external_pick().is_err() && !st.two_external_wallets());
+        assert_eq!(verdict(&st), REFUSED, "early={early}");
+        toggle_notebook(&mut st);
+        assert_eq!(verdict(&st), PAYS, "early={early}");
+    }
+    // It is removed instead.
+    let (mut st, a, b) = watching();
+    toggle(&mut st, &a, 1);
+    toggle_notebook(&mut st);
+    toggle(&mut st, &b, 7);
+    assert_eq!((verdict(&st), st.active_funding_id.as_ref()), (REFUSED, Some(&b)));
+    st.dispatch_funding_wallets(FundingWalletsAction::RemoveFundingWallet(b));
+    assert!(sources(&st).contains(&"notebook") && sources(&st).contains(&format!("wallet:{a}").as_str()));
+    assert_eq!(verdict(&st), REFUSED, "removed");
+    st.view.ui.screen = Route::PayFrom;
+    toggle_notebook(&mut st);
+    assert_eq!(verdict(&st), PAYS);
+}
+
+/// Only the mixed builder spends a change coin, and that needs the keys.
+#[test]
+fn a_change_coin_is_refused_only_without_keys() {
+    let (mut st, a, _) = watching();
+    toggle_change(&mut st);
+    assert_eq!((sources(&st), verdict(&st)), (vec!["change"], REFUSED));
+    toggle_notebook(&mut st);
+    assert_eq!(verdict(&st), REFUSED, "with a notebook coin");
+    toggle_change(&mut st);
+    assert_eq!((sources(&st), verdict(&st)), (vec!["notebook"], PAYS));
+    toggle_change(&mut st);
+    assert_eq!(verdict(&st), REFUSED);
+    toggle_notebook(&mut st);
+    toggle(&mut st, &a, 1);
+    assert_eq!(verdict(&st), REFUSED, "with an external coin");
+    toggle(&mut st, &a, 1);
+    toggle_change(&mut st);
+    assert_eq!(verdict(&st), OFF, "nothing chosen");
+
+    let mut st = wallet(ABANDON, &[90_000], &[], &[40_000]);
+    st.view.ui.screen = Route::PayFrom;
+    st.view.compose.rate_text = "2".into();
+    st.coins_overridden = true;
+    write(&mut st, "hello");
+    toggle_change(&mut st);
+    assert_eq!((sources(&st), verdict(&st)), (vec!["change"], PAYS));
+}
+
+/// A chosen coin that no longer exists is no part of a mix.
+#[test]
+fn coins_that_are_gone_are_not_refused_without_keys() {
+    let (mut st, a, _) = watching();
+    toggle(&mut st, &a, 1);
+    toggle_notebook(&mut st);
+    assert_eq!(verdict(&st), REFUSED);
+    st.funding_coins.clear();
+    st.payfrom_wallet_coins.clear();
+    st.refresh_compose();
+    assert!(!verdict(&st).1, "the external one is gone");
+    st.store.as_mut().unwrap().utxos.clear();
+    st.refresh_compose();
+    assert_eq!(verdict(&st), OFF, "both are gone");
+
+    let (mut st, ..) = watching();
+    toggle_change(&mut st);
+    st.change_coins.clear();
+    st.refresh_compose();
+    assert_eq!(verdict(&st), OFF, "the change coin is gone");
+}
+
+/// What more coins solve, what is not known, and what has a line of its own.
+#[test]
+fn a_shortfall_or_no_choice_is_not_a_refusal_of_the_coins() {
+    let (mut st, desk) = drafting(ABANDON);
+    assert_eq!(verdict(&st), PAYS, "the notebook pays");
+    pay_outside(&mut st, &desk, &[(1, 400)]);
+    assert!(st.view.compose.cost_line.contains("sats short"), "{}", st.view.compose.cost_line);
+    assert_eq!(verdict(&st), OFF);
+    // A layer or the change place is refused at Sign and does not switch
+    // `spend_enough` off, so while it is off the reason is the shortfall.
+    st.view.compose.compose_private = true;
+    lock_with(&mut st, PASS);
+    st.dispatch_change(crate::ChangeAction::ChangePick("notebook".into()));
+    assert!(st.has_layers() && st.view.compose.cost_line.contains("sats short"));
+    assert_eq!(verdict(&st), OFF);
+    pay_outside(&mut st, &desk, &THREE[..1]);
+    assert_eq!(st.external_problem(), Some(crate::copy::LAYERS_NEED_NOTEBOOK));
+    assert_eq!(verdict(&st), PAYS);
+    st.dispatch_compose(ComposeAction::SetPassphraseEnabled(false));
+    assert_eq!(st.external_problem(), Some(crate::copy::EXTERNAL_CHANGE));
+    assert_eq!(verdict(&st), PAYS);
+
+    let (mut st, desk) = drafting(ABANDON);
+    pay_outside(&mut st, &desk, &THREE[..1]);
+    write(&mut st, "");
+    assert_eq!(verdict(&st), OFF, "no note yet");
+    write(&mut st, &"x".repeat(120_000));
+    assert_eq!(verdict(&st), OFF, "too large");
+    write(&mut st, "hello");
+    st.dispatch_change(crate::ChangeAction::ChangePick("custom".into()));
+    st.view.ui.change_address = "bcrt1nonsense".into();
+    st.refresh_compose();
+    assert_eq!(verdict(&st), OFF, "the typed address has its own line");
+    st.view.ui.change_address = String::new();
+    toggle(&mut st, &desk, 1);
+    assert_eq!((verdict(&st), &*st.view.compose.cost_line), (OFF, crate::copy::NO_COINS_SELECTED));
+    toggle(&mut st, &desk, 1);
+    assert_eq!(verdict(&st), PAYS);
+    use_wallet(&mut st, &desk, found(&[(4, 80_000)]));
+    assert_eq!((verdict(&st), &*st.view.compose.cost_line), (OFF, crate::copy::CHOSEN_COINS_GONE));
+}
