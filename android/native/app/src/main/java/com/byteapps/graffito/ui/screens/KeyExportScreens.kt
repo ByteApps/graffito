@@ -372,7 +372,7 @@ fun QuantumKeysScreen(
                             HorizontalDivider()
                             Text(
                                 if (lost) "Notes sealed to this key can't be read on this phone. Removing it lets you add a key again."
-                                else "Removing this key permanently loses access to any notes sealed to it, unless you exported it first.",
+                                else "If you remove this key, notes sealed to it can't be read unless you have a backup of it.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                             )
                             val removeInView = remember { BringIntoViewRequester() }
@@ -457,7 +457,7 @@ fun PqRemoveConfirmDialog(lost: Boolean, lockCheckUp: Boolean, onRemove: () -> U
         },
         confirmButton = {
             TextButton(onClick = onRemove, enabled = !lockCheckUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_CONFIRM)) {
-                Text("Remove", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error)
+                Text("Remove key", color = if (lockCheckUp) Color.Unspecified else MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
@@ -553,8 +553,8 @@ fun PqReplaceConfirmDialog(lost: Boolean, lockCheckUp: Boolean, onReplace: () ->
         title = { Text("Replace your quantum key?") },
         text = {
             Text(
-                (if (lost) "Notes sealed to this key can't be read unless you have a backup of it."
-                else "Notes sealed to this key can't be read again unless you have a backup of it.") + " This cannot be undone.",
+                (if (lost) "Notes sealed to your current key can't be read unless you have a backup of it."
+                else "Notes sealed to your current key can't be read again unless you have a backup of it.") + " This cannot be undone.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

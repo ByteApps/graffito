@@ -299,11 +299,13 @@ class WaveSixScreensTest {
         assertEquals(1, count(Ids.PQ_OPEN_EXPORT))
         tap(Ids.PQ_OPEN_EXPORT)
         waitDispatched(listOf(Action.Ui(UiAction.OpenPqExportPrivateConfirm)))
+        rule.onNodeWithText("If you remove this key, notes sealed to it can't be read unless you have a backup of it.").assertExists()
         // Remove asks first; Cancel sends nothing.
         tap(Ids.PQ_REMOVE_KEY)
         rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 1 }
         assertTrue("the confirm is a secure window over the secure screen", windowSecure(Ids.PQ_REMOVE_DIALOG))
         rule.onNodeWithText("Notes sealed to this key can't be read again unless you have a backup of it. This cannot be undone.").assertIsDisplayed()
+        rule.onNodeWithText("Remove key").assertIsDisplayed()
         rule.waitForIdle()
         assertEquals("opening the confirm removes nothing", emptyList<Action>(), model.app.dispatched())
         rule.onNodeWithTag(Ids.PQ_REMOVE_CANCEL).settledClick(rule)
@@ -353,7 +355,7 @@ class WaveSixScreensTest {
     @Test fun theReplaceDialogSaysWhatABackupIsFor() {
         launch("modal-pq-replace-confirm", Route.QUANTUM_KEYS)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_PQ_REPLACE) == 1 }
-        rule.onNodeWithText("Notes sealed to this key can't be read again unless you have a backup of it. This cannot be undone.").assertIsDisplayed()
+        rule.onNodeWithText("Notes sealed to your current key can't be read again unless you have a backup of it. This cannot be undone.").assertIsDisplayed()
         rule.onNodeWithText("Replace key").assertIsDisplayed()
     }
 }

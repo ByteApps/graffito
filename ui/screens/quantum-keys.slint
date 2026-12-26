@@ -130,7 +130,7 @@ export component QuantumKeysScreen inherits VerticalLayout { padding-top: Ui.saf
                         }
                     }
                     Rectangle { height: 1px; background: Pal.line; }
-                    Caption { text: "Removing this key permanently loses access to any notes sealed to it, unless you exported it first."; color: Pal.warn; wrap: word-wrap; }
+                    Caption { text: "If you remove this key, notes sealed to it can't be read unless you have a backup of it."; color: Pal.warn; wrap: word-wrap; }
                     GhostButton { text: "Remove my quantum key"; clicked => { QuantumKeys.pq-import-remove(); } }
                     Rectangle { height: 1px; background: Pal.line; }
                 }
