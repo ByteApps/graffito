@@ -344,7 +344,104 @@ pub fn on_sync_contacts_now(&mut self) {
         self.sync_contacts_now();
     }
 
+/// `SettingsAction::OpenContacts`: the list to edit it. `return_screen` is not
+/// touched: it says where Settings itself goes back to.
+pub fn on_open_contacts(&mut self) {
+        println!("cb: open-contacts");
+        self.view.ui.pick_mode = "manage".into();
+        self.picking_extra = false;
+        self.view.ui.picking_extra = false;
+        self.pull_icloud_contacts_on_open();
+        self.view.ui.contact_input = "".into();
+        self.view.ui.status = "".into();
+        self.view.ui.screen = Route::Contacts;
+    }
+
+/// Whether Contacts is on screen to edit the list (opened from Settings).
+pub(in crate::app) fn managing_contacts(&self) -> bool {
+        self.view.ui.screen == Route::Contacts && self.view.ui.pick_mode == "manage"
+    }
+
+fn saved_contact(&self, addr: &str) -> Option<&app_core::store::Contact> {
+        let net = self.network.as_str();
+        self.contacts.iter().find(|c| c.address == addr && (c.network == net || c.network.is_empty()))
+    }
+
+/// Manage mode: open the contact editor for `addr`, saved or not. Nothing is
+/// saved here: an address that is new is added by Save
+/// ([`State::add_managed_contact`]), so Cancel leaves no trace.
+fn edit_contact(&mut self, addr: &str) {
+        let mut a = normalize_addr(addr);
+        if a.is_empty() || a == "self" {
+            println!("cb: manage-contact ignored");
+            return;
+        }
+        if self.saved_contact(&a).is_none() {
+            // Lower case first: a QR code often holds the address in capitals.
+            let lower = a.to_lowercase();
+            if Recipient::parse(self.network, &lower).is_ok() {
+                a = lower;
+            } else if Recipient::parse(self.network, &a).is_err() {
+                println!("cb: manage-contact err=bad-address");
+                self.view.ui.status = crate::copy::invalid_address(self.network.as_str()).into();
+                return;
+            }
+        }
+        let (name, synced) = self.saved_contact(&a).map(|c| (c.name.clone(), c.synced)).unwrap_or_default();
+        self.view.ui.contact_input = "".into();
+        self.on_start_rename(a, name, synced);
+    }
+
+/// Only a real address can be added: `StartRename` brings any text.
+fn is_new_managed_contact(&self, addr: &str) -> bool {
+        self.managing_contacts() && self.saved_contact(addr).is_none() && Recipient::parse(self.network, addr).is_ok()
+    }
+
+/// Save in the editor, manage mode: a new address becomes a contact first, so
+/// that the name has something to go on. The picker adds contacts by itself
+/// and keeps ignoring an address it does not have.
+pub(in crate::app) fn add_managed_contact(&mut self, addr: &str) {
+        if self.is_new_managed_contact(addr) {
+            self.touch_contact(addr);
+        }
+    }
+
+/// `update_home` repaints the list only while a notebook is open; Settings
+/// opens Contacts without one too.
+pub(in crate::app) fn refresh_managed_contacts(&mut self) {
+        if self.managing_contacts() {
+            self.refresh_contacts();
+        }
+    }
+
+/// [`State::add_managed_contact`] for a quantum public key, which the editor sets before the name:
+/// a key that is refused adds nobody.
+pub(in crate::app) fn add_managed_contact_for_key(&mut self, addr: &str, key: &str) -> Result<(), app_core::Error> {
+        if self.is_new_managed_contact(addr) {
+            let mut nobody = app_core::store::Contact {
+                address: String::new(),
+                name: String::new(),
+                network: String::new(),
+                updated_at: 0,
+                synced: false,
+                mlkem_ek: None,
+            };
+            app_core::pqkeys::set_contact_pq_key(&mut nobody, key)?;
+            self.touch_contact(addr);
+        }
+        Ok(())
+    }
+
 pub fn on_pick_contact(&mut self, addr: String) {
+        // Opened from Settings: whatever the input (a row, a typed address, a
+        // scan), it picks nobody. One that arrives late, with Contacts closed
+        // already, does nothing.
+        if self.view.ui.pick_mode == "manage" {
+            if self.managing_contacts() {
+                self.edit_contact(addr.as_str());
+            }
+            return;
+        }
         // Sweep mode: the picker chooses the sweep DESTINATION, then opens
         // the compose-like sweep screen (16) instead of compose.
         if self.view.ui.pick_mode.as_str() == "sweep" {

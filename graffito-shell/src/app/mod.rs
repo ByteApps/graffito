@@ -1995,6 +1995,8 @@ mod review_plaintext_tests;
 #[cfg(test)]
 mod money_text_tests;
 #[cfg(test)]
+mod contacts_manage_tests;
+#[cfg(test)]
 mod wallet_public_tests;
 #[cfg(test)]
 mod seed_cell_tests;

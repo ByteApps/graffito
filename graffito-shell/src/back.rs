@@ -154,9 +154,21 @@ pub fn back_step(ui: &UiView) -> BackStep {
         };
     }
     if s == Route::Compose {
-        return Set(vec![P::ContactInput(String::new()), P::Status(String::new()), P::Screen(ui.compose_return)]);
+        let mut v = vec![P::ContactInput(String::new()), P::Status(String::new())];
+        if ui.compose_return == Route::Contacts && ui.pick_mode == "manage" {
+            // Contacts was open from Settings while this draft waited: it is the picker again.
+            v.push(P::PickMode("compose".into()));
+        }
+        v.push(P::Screen(ui.compose_return));
+        return Set(v);
     }
     if s == Route::Contacts {
+        if ui.pick_mode == "manage" {
+            // The mode stays, so that a tap or a scan that arrives after this
+            // still picks nobody (`on_pick_contact`). Every way to open the
+            // picker sets its own mode.
+            return Set(vec![P::ContactInput(String::new()), P::Status(String::new()), P::Screen(Route::Settings)]);
+        }
         return if ui.pick_mode == "sweep" {
             Set(vec![P::PickMode("compose".into()), P::Screen(Route::Settings)])
         } else if ui.picking_extra {
@@ -340,6 +352,29 @@ mod tests {
         assert_eq!(back_step(&u), set(vec![P::PickingExtra(false), P::Screen(Route::Compose)]));
         u.picking_extra = false;
         assert_eq!(back_step(&u), Invoke(UiAction::GoHome));
+    }
+
+    #[test]
+    fn contacts_opened_from_settings_go_back_there() {
+        let mut u = at(Route::Contacts);
+        u.pick_mode = "manage".into();
+        u.picking_extra = true; // manage wins
+        assert_eq!(
+            back_step(&u),
+            set(vec![P::ContactInput(String::new()), P::Status(String::new()), P::Screen(Route::Settings)])
+        );
+        // A draft picked in Contacts goes back to the picker, not to the list to edit.
+        u.screen = Route::Compose;
+        u.compose_return = Route::Contacts;
+        assert_eq!(
+            back_step(&u),
+            set(vec![
+                P::ContactInput(String::new()),
+                P::Status(String::new()),
+                P::PickMode("compose".into()),
+                P::Screen(Route::Contacts)
+            ])
+        );
     }
 
     #[test]

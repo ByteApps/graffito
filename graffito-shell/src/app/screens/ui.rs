@@ -338,6 +338,11 @@ pub fn on_contact_pq_set(&mut self, input: String) {
         if addr.is_empty() {
             return;
         }
+        if let Err(e) = self.add_managed_contact_for_key(&addr, input.trim()) {
+            println!("cb: contact-pq-key err={e}");
+            self.view.modals.rename_pq_error = e.to_string().into();
+            return;
+        }
         let net = self.network.as_str().to_string();
         let Some(contact) = self
             .contacts

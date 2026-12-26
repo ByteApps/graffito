@@ -204,6 +204,7 @@ pub fn on_act_bump_confirm(&mut self) {
 pub fn on_save_rename(&mut self, name: String) {
         let addr = self.view.ui.rename_address.to_string();
         let synced = self.view.modals.rename_synced;
+        self.add_managed_contact(&addr);
         self.name_contact(&addr, name.trim(), synced);
         self.save_contacts();
         println!("cb: save-contact addr={addr} name-len={}", name.trim().len());
@@ -215,6 +216,7 @@ pub fn on_save_rename(&mut self, name: String) {
         self.view.ui.rename_pq_display = "".into();
         self.view.modals.rename_pq_error = "".into();
         self.update_home();
+        self.refresh_managed_contacts();
     }
 
 pub fn on_contact_pq_file(&mut self) {
@@ -239,6 +241,7 @@ pub fn on_remove_contact(&mut self, addr: String) {
             self.view.ui.rename_address = "".into();
         }
         self.update_home();
+        self.refresh_managed_contacts();
     }
 
 pub fn on_fund_rename_save(&mut self, text: String) {
