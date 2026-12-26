@@ -6,6 +6,7 @@
 //! | after [`KEY_LOCKED`] | answer |
 //! |---|---|
 //! | no proof, or a store, a delete or a failed open since the check began | the error (keep) |
+//! | the phone does not say that it is locked: the refusal has another reason | the error (keep) |
 //! | the file is not byte for byte the proven one, or cannot be read | the error (keep) |
 //! | the key is not positively there | the error (keep) |
 //! | all of it holds | the caller compares its text with the proven one |
@@ -50,9 +51,8 @@ impl TextMark {
         self.hash == Self::hash(&self.key, text.trim())
     }
 
-    /// The key, the length, the text, and zeros up to whole blocks: the hasher
-    /// then takes them from this buffer, which is wiped, and keeps no part of the
-    /// text in its own, which is not.
+    /// The key, the length, the text, and zeros up to whole blocks, in a buffer
+    /// that is wiped. What the hasher itself leaves in memory is not known.
     fn hash(key: &[u8; 32], text: &str) -> [u8; 32] {
         let len = (key.len() + 8 + text.len()).next_multiple_of(64);
         let mut buf = Zeroizing::new(Vec::with_capacity(len));
@@ -149,14 +149,15 @@ impl Proofs {
     }
 
     /// The answer of `saved_item_is` (the table above). `read` is the load,
-    /// `blob` reads the file and `key` looks for its key without using it; the
-    /// last two run only after [`KEY_LOCKED`]. The turn is looked at after both,
-    /// so a store or a delete that began meanwhile is noticed.
+    /// `locked` asks the phone itself, `blob` reads the file and `key` looks for
+    /// its key without using it; these three run only after [`KEY_LOCKED`]. The
+    /// turn is looked at after them, so a store or a delete that began meanwhile is noticed.
     pub fn check(
         &self,
         account: &str,
         same: &mut dyn FnMut(SavedItem) -> bool,
         read: impl FnOnce() -> Result<Option<Zeroizing<String>>, String>,
+        locked: impl FnOnce() -> bool,
         blob: impl FnOnce() -> Option<Vec<u8>>,
         key: impl FnOnce() -> LoadOutcome,
     ) -> Result<bool, String> {
@@ -165,12 +166,13 @@ impl Proofs {
         if !matches!(&answer, Err(e) if e == KEY_LOCKED) {
             return super::opened_is(answer, same);
         }
+        let phone_locked = locked();
         let on_disk = blob();
         let key_there = key() == LoadOutcome::Decrypted;
         let mark = self
             .lock()
             .get(account)
-            .filter(|e| e.turn == turn && key_there)
+            .filter(|e| e.turn == turn && phone_locked && key_there)
             .and_then(|e| e.proof.as_ref())
             .filter(|p| on_disk.as_ref() == Some(&p.blob))
             .map(|p| p.mark.clone());
@@ -215,7 +217,7 @@ mod tests {
 
     /// The caller holds `text`.
     fn ask(p: &Proofs, account: &str, text: &str) -> Result<bool, String> {
-        p.check(account, &mut |s| s.is(text), locked, there, || LoadOutcome::Decrypted)
+        p.check(account, &mut |s| s.is(text), locked, || true, there, || LoadOutcome::Decrypted)
     }
 
     fn keeps(r: Result<bool, String>) {
@@ -239,7 +241,7 @@ mod tests {
     fn without_a_proof_or_with_another_file_or_no_key_it_is_kept() {
         keeps(ask(&Proofs::new(), SEED, ABANDON));
         let p = sealed(SEED);
-        let with = |blob: Option<Vec<u8>>, key| p.check(SEED, &mut |_| panic!("nothing to compare"), locked, || blob, || key);
+        let with = |blob: Option<Vec<u8>>, key| p.check(SEED, &mut |_| panic!("nothing to compare"), locked, || true, || blob, || key);
         keeps(with(Some(b"iv and ciphertexT".to_vec()), LoadOutcome::Decrypted));
         keeps(with(None, LoadOutcome::Decrypted));
         for key in [LoadOutcome::KeyLost(LostReason::AliasMissing), LoadOutcome::Failed, LoadOutcome::Locked, LoadOutcome::NotFound] {
@@ -248,12 +250,22 @@ mod tests {
         assert_eq!(ask(&p, SEED, ABANDON), Ok(true));
     }
 
+    /// The Keystore says "locked" for more than the phone's lock.
+    #[test]
+    fn a_refusal_on_a_phone_that_is_not_locked_is_kept() {
+        let p = sealed(SEED);
+        for phone_locked in [false, true] {
+            let r = p.check(SEED, &mut |s| s.is(ABANDON), locked, || phone_locked, there, || LoadOutcome::Decrypted);
+            assert_eq!(r, if phone_locked { Ok(true) } else { Err(KEY_LOCKED.into()) });
+        }
+    }
+
     /// Only the lock's own answer is looked at twice.
     #[test]
     fn every_other_answer_stays_as_it_is() {
         let p = sealed(SEED);
         let with = |r: Result<Option<Zeroizing<String>>, String>| {
-            p.check(SEED, &mut |s| s.is(ABANDON), || r, || panic!("the file"), || panic!("the key"))
+            p.check(SEED, &mut |s| s.is(ABANDON), || r, || panic!("the phone"), || panic!("the file"), || panic!("the key"))
         };
         assert_eq!(with(Ok(Some(ABANDON.to_string().into()))), Ok(true));
         assert_eq!(with(Ok(Some(OTHER.to_string().into()))), Ok(false));
@@ -268,7 +280,7 @@ mod tests {
     #[test]
     fn a_store_or_an_erase_during_the_check_keeps_it() {
         for ends in [false, true] {
-            for at in 0..3 {
+            for at in 0..4 {
                 let p = sealed(SEED);
                 let begin = |step| {
                     if step == at {
@@ -282,8 +294,9 @@ mod tests {
                     SEED,
                     &mut |_| panic!("nothing to compare"),
                     || { begin(0); locked() },
-                    || { begin(1); there() },
-                    || { begin(2); LoadOutcome::Decrypted },
+                    || { begin(1); true },
+                    || { begin(2); there() },
+                    || { begin(3); LoadOutcome::Decrypted },
                 ));
                 assert_eq!(ask(&p, SEED, ABANDON).is_ok(), ends, "the next check goes by what is proven then");
             }
@@ -356,7 +369,10 @@ mod tests {
         in_order("pub fn delete_secret(", &["STORE_LOCK.hold()", "PROOFS.forget(account)", "remove_file("]);
         in_order("pub fn load_secret_protected(", &["PROOFS.turn(account)", "std::fs::read(", "with_env_fault(", "PROOFS.doubted(account, turn)", "secret_text(pt)?", "PROOFS.proven(account, turn, &blob, &s)"]);
         in_order("fn look_for_key(", &["PROOFS.turn(account)", "load_keystore(", "LoadOutcome::KeyLost(_)", "PROOFS.doubted(account, turn)"]);
-        in_order("pub fn saved_item_is(", &["PROOFS.check(", "load_secret_protected(account, \"\")", "std::fs::read(blob_path(account)).ok()", "look_for_key(account)"]);
+        in_order("pub fn saved_item_is(", &["PROOFS.check(", "load_secret_protected(account, \"\")", "phone_is_locked,", "std::fs::read(blob_path(account)).ok()", "look_for_key(account)"]);
         assert_eq!(src.matches("PROOFS.proven(").count(), 2);
+        // No answer from the phone: keep the copy here, make no weaker key there.
+        assert!(body("fn phone_is_locked(").contains("with_env(device_locked_answer).unwrap_or(false)"));
+        in_order("fn device_locked(", &["device_locked_answer(env).unwrap_or_else(", "true"]);
     }
 }

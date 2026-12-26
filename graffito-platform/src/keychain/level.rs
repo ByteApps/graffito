@@ -40,7 +40,8 @@
 //! | the attempt | what happens | `unlocked-only=` in the log |
 //! |---|---|---|
 //! | key made, probe text sealed and opened | used | `yes` |
-//! | anything failed, the phone not locked | the first table once more, without the flag: the key every earlier build made | `refused` |
+//! | the Keystore says locked, the phone says it is not (just unlocked) | the attempt again, for about 2 s, then the next row | as it ends |
+//! | anything else failed | the first table once more, without the flag: the key every earlier build made | `refused` |
 //! | the phone is locked | the store fails with `KEY_LOCKED`; no other key is made, and one just made for an alias that had none is deleted | none |
 //! | another account, or below API 36 | not attempted, `setUnlockedDeviceRequired` is not called | none |
 //!
@@ -50,6 +51,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use super::outcome::account_class;
 
@@ -301,6 +303,36 @@ pub fn tee_fallback(fault: GenerateFault) -> Option<StrongBoxResult> {
     }
 }
 
+/// For how long a key that needs the phone unlocked is tried again when the
+/// Keystore still says "locked" on a phone that says it is unlocked: it hears of
+/// the unlock a little later. A guess, until `KeystoreLevelTest` has measured it.
+/// Not longer, because the Slint app stores on the thread that takes its touches,
+/// and Android calls it stuck after 5 s; the attempts come on top.
+pub const REFUSED_LIMIT: Duration = Duration::from_secs(2);
+/// Between two of those attempts.
+pub const REFUSED_PAUSE: Duration = Duration::from_millis(200);
+
+/// What follows a failed attempt at a key that needs the phone unlocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextKey {
+    /// None: the store fails with `KEY_LOCKED`.
+    Locked,
+    /// The same attempt, after [`REFUSED_PAUSE`].
+    Again,
+    /// One as every earlier build made it, so that a wallet can always be saved.
+    AsBefore,
+}
+
+/// `refused`: the Keystore said "locked", whatever the phone says (`fault` is
+/// `Locked` only when both do). `since`: the time since it first did.
+pub fn after_unlocked_only(fault: GenerateFault, refused: bool, since: Duration) -> NextKey {
+    match fault {
+        GenerateFault::Locked => NextKey::Locked,
+        _ if refused && since < REFUSED_LIMIT => NextKey::Again,
+        _ => NextKey::AsBefore,
+    }
+}
+
 /// The `cb:` line for a new key, one per key, once it is really made.
 /// `unlocked_only`: whether it needs the phone unlocked; `None` if that was not
 /// asked for.
@@ -391,6 +423,47 @@ mod tests {
         assert_eq!(tee_fallback(GenerateFault::Provider), Some(StrongBoxResult::ProviderError));
         assert_eq!(tee_fallback(GenerateFault::Locked), None);
         assert_eq!(tee_fallback(GenerateFault::Other), None);
+    }
+
+    /// Weaker parameters only when waiting has not helped, or cannot; a phone
+    /// that turns out to be locked never gets them.
+    #[test]
+    fn a_refusal_by_an_unlocked_phone_is_tried_again_for_a_while() {
+        use GenerateFault::*;
+        let last = REFUSED_LIMIT - Duration::from_millis(1);
+        for since in [Duration::ZERO, last, REFUSED_LIMIT, Duration::MAX] {
+            assert_eq!(after_unlocked_only(Locked, true, since), NextKey::Locked);
+            for fault in [StrongBoxUnavailable, Provider, Other] {
+                let again = if since <= last { NextKey::Again } else { NextKey::AsBefore };
+                assert_eq!(after_unlocked_only(fault, true, since), again, "{fault:?} {since:?}");
+                assert_eq!(after_unlocked_only(fault, false, since), NextKey::AsBefore, "{fault:?} {since:?}");
+            }
+        }
+    }
+
+    /// `android.rs` does not compile here, so by source: a refusal is not taken
+    /// for a bad key, on the way to that decision.
+    #[test]
+    fn android_brings_a_refusal_to_that_decision() {
+        let src = include_str!("android.rs");
+        let body = |name: &str| src.split(name).nth(1).unwrap().split("\n}\n").next().unwrap();
+        let retry = body("fn create_key<'e>(").split("match create_with(env, alias_str, new, false,").next().unwrap();
+        for part in [
+            "loop {",
+            "create_with(env, alias_str, new, true, &mut unproven, generated)",
+            "refused_since.get_or_insert_with(Instant::now).elapsed()",
+            "after_unlocked_only(failed.fault, failed.refused, since)",
+            "NextKey::Locked => return Err(failed.rethrow(env)),",
+            "NextKey::Again => std::thread::sleep(REFUSED_PAUSE),",
+            "NextKey::AsBefore => break,",
+        ] {
+            assert_eq!(retry.matches(part).count(), 1, "{part}: {retry}");
+        }
+        assert!(body("fn probe_key<'e>(").contains("failed.fault == GenerateFault::Locked || (unlocked_only && failed.refused)"));
+        let make = body("fn create_with<'e>(");
+        assert!(make.contains("Ok(Err(failed)) if unlocked_only && failed.refused => return Err(failed),"));
+        assert_eq!(make.matches("*unproven = true; // until its probe has passed").count(), 2);
+        assert_eq!(make.matches("probe_key(env, &key, alias_str, unlocked_only)?").count(), 2);
     }
 
     #[test]

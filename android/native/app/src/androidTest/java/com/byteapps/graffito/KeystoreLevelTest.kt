@@ -1,9 +1,11 @@
 package com.byteapps.graffito
 
+import android.app.KeyguardManager
 import android.os.Build
 import android.security.keystore.StrongBoxUnavailableException
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.security.InvalidKeyException
 import java.security.ProviderException
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
@@ -19,6 +21,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -336,7 +339,7 @@ class KeystoreLevelTest {
                     assertEquals("a store over it", "locked", nativeStoreAnswer(account, "second"))
                     assertEquals("a store with a key that has no blob", "locked", nativeStoreAnswer(left, "again"))
                     assertFalse("no blob was written", file(left).exists())
-                    val thrown = assertThrows(java.security.InvalidKeyException::class.java) { Ks.seal(alias, ByteArray(1)) }
+                    val thrown = assertThrows(InvalidKeyException::class.java) { Ks.seal(alias, ByteArray(1)) }
                     TestEnv.record("locked: ${thrown.javaClass.name} <- ${thrown.cause}")
                     assertEquals("the real exception", "locked", KeystoreFaultClassifierTest.nativeClassify(thrown))
                     assertEquals("a new key", "locked", nativeStoreAnswer(fresh, "fresh"))
@@ -359,7 +362,16 @@ class KeystoreLevelTest {
                 assertArrayEquals("the same key opens the earlier blob", "first".toByteArray(), Ks.open(alias, before))
                 assertArrayEquals("and the one with no blob was not replaced", "left".toByteArray(), Ks.open("graffito.$left", leftBlob))
                 for (a in listOf(account, left, fresh, lost)) {
+                    val from = RealEnv.cbLines().size
                     assertEquals("$a can be saved again", "ok", nativeStoreAnswer(a, "after"))
+                    val made = createLinesOfAStore(from)
+                    val how = when (a) {
+                        fresh -> if (Ks.hasStrongBox) "made" else "unavailable"
+                        lost -> "saved-blob"
+                        else -> null // it has its key
+                    }
+                    val flag = if (asked) " unlocked-only=yes" else ""
+                    assertEquals("$a", listOfNotNull(how).map { "keystore create account=other strongbox=$it$flag" }, made)
                     assertEquals("ok:after", nativeLoad(a))
                 }
             }
@@ -367,6 +379,70 @@ class KeystoreLevelTest {
             assertEquals("ok:after", nativeLoad(account))
         } finally {
             for (a in listOf(plain, left, fresh, lost)) { Ks.store().deleteEntry("graffito.$a"); file(a).delete() }
+        }
+    }
+
+    /**
+     * A wallet saved in the moment of the unlock gets a key that needs the phone unlocked, too. The Keystore can still
+     * refuse after isDeviceLocked has turned false. For how long is measured with a key that is there already, since the
+     * store waits it out by itself (`REFUSED_LIMIT` in `level.rs`): read the numbers when that limit is in question.
+     */
+    @Test fun aKeyMadeRightAfterTheUnlockStillNeedsThePhoneUnlocked() {
+        assumeTrue("no such key below API 36", asked)
+        PhoneLock.requireNoneToStartWith()
+        val fresh = "bridge-test-fresh"
+        val freshBlob = File(blob.parentFile, "kc-bridge_test_fresh.bin")
+        val guard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(KeyguardManager::class.java)
+        val pool = Executors.newFixedThreadPool(2)
+        fun awaitUnlocked(): Long {
+            val end = System.nanoTime() + 60_000_000_000L
+            while (guard.isDeviceLocked) check(System.nanoTime() < end) { "still locked" }
+            return System.nanoTime()
+        }
+        fun msSince(t0: Long) = (System.nanoTime() - t0) / 1_000_000
+        try {
+            PhoneLock.withPin {
+                assertTrue(nativeSetFault("as-seed"))
+                assertEquals("ok", nativeStoreAnswer(account, "first"))
+                val sealed = blob.readBytes()
+                repeat(6) { round ->
+                    Ks.store().deleteEntry("graffito.$fresh")
+                    freshBlob.delete()
+                    PhoneLock.lock()
+                    val from = RealEnv.cbLines().size
+                    val store = pool.submit(Callable {
+                        val t0 = awaitUnlocked()
+                        nativeStoreAnswer(fresh, "fresh-$round") to msSince(t0)
+                    })
+                    val refused = pool.submit(Callable {
+                        val t0 = awaitUnlocked()
+                        var times = 0
+                        while (true) {
+                            try {
+                                Ks.open(alias, sealed)
+                                break
+                            } catch (e: InvalidKeyException) {
+                                times++
+                                if (msSince(t0) > 30_000) throw e
+                                Thread.sleep(5)
+                            }
+                        }
+                        times to msSince(t0)
+                    })
+                    PhoneLock.unlock()
+                    val (times, lag) = refused.get(90, TimeUnit.SECONDS)
+                    val (answer, took) = store.get(90, TimeUnit.SECONDS)
+                    TestEnv.record("round $round: after isDeviceLocked=false the Keystore refused $times times, opened at $lag ms; the store said $answer at $took ms")
+                    assertEquals("round $round", "ok", answer)
+                    val how = if (Ks.hasStrongBox) "made" else "unavailable"
+                    assertEquals("round $round", listOf("keystore create account=other strongbox=$how unlocked-only=yes"), createLinesOfAStore(from))
+                    assertEquals("ok:fresh-$round", nativeLoad(fresh))
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+            Ks.store().deleteEntry("graffito.$fresh")
+            freshBlob.delete()
         }
     }
 
