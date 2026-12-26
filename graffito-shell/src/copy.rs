@@ -102,6 +102,29 @@ pub const UNLOCK_NO_KEY: &str = "Could not unlock: no saved key was found.";
 /// `ui.status` when the saved key is not the open wallet's.
 pub const UNLOCK_OTHER_WALLET: &str = "Could not unlock: the saved key belongs to another wallet.";
 
+/// `ui.status` when the saved key could not be read for a tap, at launch or from
+/// Welcome's door. It says nothing about whether the key is still there.
+pub const SAVED_KEY_UNREAD: &str = "Could not unlock: your saved key could not be read. Try again.";
+
+/// The same for Settings, Private keys.
+pub const SAVED_KEY_UNREAD_REVEAL: &str = "Your saved key could not be read, so it can't be shown. Try again.";
+
+/// The end of the quiz and Confirm on the import screen, when the new key could
+/// not be written to the key store. What the store holds then is not known.
+pub const KEY_NOT_SAVED: &str = "Your key could not be saved. Try again.";
+
+/// [`KEY_NOT_SAVED`], when the key store refused because the phone is locked.
+pub const KEY_NOT_SAVED_LOCKED: &str =
+    "Your key could not be saved because the phone is locked. Unlock your phone, then try again.";
+
+/// `ui.status` when the key could not be written again for the iCloud switch.
+/// The write may have stopped half way, so neither state is claimed.
+pub const ICLOUD_BACKUP_FAILED: &str = "Changing the iCloud backup did not finish, so it may be on or off now. Make sure you have your recovery phrase or key backup, then try again.";
+
+/// The same, when the key store refused because the phone is locked.
+pub const ICLOUD_BACKUP_LOCKED: &str =
+    "The iCloud backup could not be changed because the phone is locked. Unlock your phone, then try again.";
+
 /// `ui.status` when Sign needs the imported quantum key and cannot read it.
 pub const QUANTUM_KEY_UNREAD: &str = "Could not read your quantum key, so nothing was signed.";
 
@@ -128,8 +151,8 @@ pub const QUANTUM_KEY_NOT_A_KEY: &str = "This isn't a quantum key Graffito can r
 /// Quantum keys, when Paste found no text.
 pub const QUANTUM_KEY_CLIPBOARD_EMPTY: &str = "Nothing to paste. Copy your quantum key first.";
 
-/// Quantum keys, when the chosen file could not be read. The error's own text is
-/// not shown.
+/// Quantum keys, and a contact's quantum key, when the chosen file could not be
+/// read. The error's own text is not shown.
 pub const QUANTUM_KEY_FILE_UNREADABLE: &str = "That file could not be read. Choose another file.";
 
 /// Quantum keys, when a new key could not be written to the key store.

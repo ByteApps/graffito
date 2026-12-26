@@ -25,8 +25,7 @@ pub struct PickedFile {
 }
 
 impl PickedFile {
-    /// The content as UTF-8 text with the error text `read_to_string` gives,
-    /// so a handler's "file: {e}" status reads as before.
+    /// The content as UTF-8 text with the error text `read_to_string` gives.
     pub fn into_text(self) -> Result<Zeroizing<String>, String> {
         // Validate in place first: the error path makes no copy, and the
         // success path copies once into a buffer that wipes itself.

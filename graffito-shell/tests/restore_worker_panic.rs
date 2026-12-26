@@ -7,7 +7,7 @@
 #![cfg(feature = "app")]
 
 use graffito_shell::app::boot::BootOptions;
-use graffito_shell::app::driver::{Driver, DriverOptions, KEYCHAIN_WORKER_FAILED};
+use graffito_shell::app::driver::{Driver, DriverOptions};
 use graffito_shell::{Action, OnboardingAction, Route, TestHost, TermsAction, Views};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -63,8 +63,8 @@ fn a_panicking_restore_worker_answers_once_with_the_generic_failure() {
     let v = d.views();
     assert_eq!(v.onboarding.welcome_answers, before + 1, "one answer for one restore");
     assert!(d.is_alive() && !d.has_failed(), "the panic stayed on the worker");
-    // The generic keychain-error status, never the panic payload.
-    assert_eq!(v.ui.status.as_str(), format!("keychain: {KEYCHAIN_WORKER_FAILED}"));
+    // The line of a key that could not be read, never the panic payload.
+    assert_eq!(v.ui.status.as_str(), graffito_shell::copy::SAVED_KEY_UNREAD);
     assert_eq!(v.ui.screen, Route::Onboarding);
     assert!(!v.onboarding.key_lost, "a panic is not a lost key");
 

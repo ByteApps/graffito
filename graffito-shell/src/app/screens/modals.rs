@@ -226,11 +226,17 @@ pub fn on_contact_pq_file(&mut self) {
         match self.host.pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])], false) {
             Ok(Some(f)) => match f.into_text() {
                 Ok(text) => self.view.modals.rename_pq_input = text.trim().into(),
-                Err(e) => self.view.modals.rename_pq_error = format!("file: {e}").into(),
+                Err(_) => self.contact_pq_file_unread(),
             },
             Ok(None) => {}
-            Err(e) => self.view.modals.rename_pq_error = format!("file: {e}").into(),
+            Err(_) => self.contact_pq_file_unread(),
         }
+    }
+
+/// The error's own text can name the file: a fixed token in the log.
+fn contact_pq_file_unread(&mut self) {
+        println!("cb: contact-pq-file err=unread");
+        self.view.modals.rename_pq_error = crate::copy::QUANTUM_KEY_FILE_UNREADABLE.into();
     }
 
 pub fn on_remove_contact(&mut self, addr: String) {

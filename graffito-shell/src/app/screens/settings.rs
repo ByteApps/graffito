@@ -2173,8 +2173,8 @@ pub fn on_reveal_public(&mut self) {
                 self.view.ui.status = "authentication cancelled".into();
             }
             Err(e) => {
-                println!("cb: reveal-private err");
-                self.view.ui.status = format!("keychain: {e}").into();
+                println!("cb: reveal-private err={e}");
+                self.view.ui.status = crate::copy::SAVED_KEY_UNREAD_REVEAL.into();
             }
         }
         // The load may be the first to read the level, or have found the key

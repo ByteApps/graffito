@@ -202,10 +202,44 @@ pub struct KeyState {
     pub(in crate::app) reveal_formats: Option<app_core::keyexport::ExportFormats>,
 }
 
+/// Why [`State::store_seed`] did not save the key. The key store's own error is
+/// only in the log, so no screen can show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum SeedNotStored {
+    /// Refused before the key store was touched, with the line that says so.
+    Refused(&'static str),
+    /// The key store refused because the phone is locked: nothing was written.
+    Locked,
+    /// The write failed. What the key store holds now is not known.
+    Failed,
+}
+
+impl SeedNotStored {
+    /// The line for a new key (the quiz, an import).
+    pub(in crate::app) fn line(self) -> &'static str {
+        match self {
+            Self::Refused(line) => line,
+            Self::Locked => crate::copy::KEY_NOT_SAVED_LOCKED,
+            Self::Failed => crate::copy::KEY_NOT_SAVED,
+        }
+    }
+
+    /// The line for the iCloud switch, which writes the same key again.
+    pub(in crate::app) fn icloud_line(self) -> &'static str {
+        match self {
+            Self::Refused(line) => line,
+            Self::Locked => crate::copy::ICLOUD_BACKUP_LOCKED,
+            Self::Failed => crate::copy::ICLOUD_BACKUP_FAILED,
+        }
+    }
+}
+
 #[cfg(test)]
 thread_local! {
-    /// Test seam: the next [`State::store_seed`] on this thread fails.
+    /// Test seam: the next [`State::store_seed`] on this thread fails, with
+    /// [`SEED_STORE_ERROR`].
     pub(crate) static FAIL_NEXT_SEED_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static SEED_STORE_ERROR: std::cell::Cell<&'static str> = const { std::cell::Cell::new("store test seam") };
     /// Test seam: the item [`State::store_seed`] writes and an erase deletes on
     /// this thread, so that a test can look at it: every test of the process
     /// shares the key store.
@@ -273,19 +307,19 @@ impl State {
     ///
     /// Another key is written over the saved one only as
     /// [`State::may_store_seed`] allows; refused, nothing has changed.
-    pub(in crate::app) fn store_seed(&mut self, text: &str) -> Result<(), String> {
-        self.may_store_seed(text)?;
+    pub(in crate::app) fn store_seed(&mut self, text: &str) -> Result<(), SeedNotStored> {
+        self.may_store_seed(text).map_err(SeedNotStored::Refused)?;
         let synced = self.icloud_backup;
         // Not dropped while the write runs: if it fails, this may be the last copy.
         let before = self.keys.material.origin();
         self.keys.material.set_origin(SeedOrigin::SessionOnly);
         if self.ident.is_some() && !self.has_material() && !self.opens_this_wallet(text) {
             println!("cb: store-seed refused (open wallet not in memory)");
-            return Err(crate::copy::UNLOCK_NEEDED.into());
+            return Err(SeedNotStored::Refused(crate::copy::UNLOCK_NEEDED));
         }
         #[cfg(test)]
         let r = match FAIL_NEXT_SEED_STORE.with(|f| f.replace(false)) {
-            true => Err("store test seam".to_string()),
+            true => Err(SEED_STORE_ERROR.with(|e| e.get()).to_string()),
             false => keychain::store_secret_protected(seed_account(), text.trim(), synced),
         };
         #[cfg(not(test))]
@@ -299,7 +333,13 @@ impl State {
         } else if let Some(origin) = before {
             self.keys.material.set_origin(origin);
         }
-        r
+        r.map_err(|e| {
+            println!("cb: store-seed err={e}"); // from the key store alone: it names no key text
+            match e == keychain::KEY_LOCKED {
+                true => SeedNotStored::Locked,
+                false => SeedNotStored::Failed,
+            }
+        })
     }
 
     /// What a fresh key store read says about the seed in the cell: gone, lost
@@ -434,7 +474,7 @@ impl State {
             // Overwrites any existing entry — including one the user just chose to
             // ignore at the "Restore saved key" door. Safe by construction: the
             // two-phase write never leaves the device without a copy (audit H1).
-            st.store_seed(material_str)?;
+            st.store_seed(material_str).map_err(|e| e.line().to_string())?;
             // A new wallet does not start with the quantum key of the erased one:
             // tried again here, before anything can read it.
             if st.keys.pq_look.left {

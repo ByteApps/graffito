@@ -269,7 +269,10 @@ impl State {
                 return self.discard_waiting(action, crate::copy::KEYSTORE_KEY_LOST_TITLE);
             }
             Err(e) if keychain::is_not_unlocked(&e) => return self.discard_waiting(action, crate::copy::UNLOCK_CANCELLED),
-            Err(e) => return self.discard_waiting(action, &format!("keychain: {e}")),
+            Err(e) => {
+                println!("cb: unlock err={e}");
+                return self.discard_waiting(action, crate::copy::SAVED_KEY_UNREAD);
+            }
         };
         if !self.opens_this_wallet(&text) {
             println!("cb: unlock other-wallet");

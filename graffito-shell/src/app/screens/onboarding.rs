@@ -47,7 +47,7 @@ pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<Zeroizing<Str
         }
         Err(e) => {
             println!("cb: unlock err={e}");
-            v.ui.status = format!("keychain: {e}").into();
+            v.ui.status = crate::copy::SAVED_KEY_UNREAD.into();
             None
         }
     }
