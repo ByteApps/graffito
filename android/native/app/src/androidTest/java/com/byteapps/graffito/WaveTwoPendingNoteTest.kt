@@ -1,6 +1,18 @@
 package com.byteapps.graffito
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -33,6 +45,7 @@ import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ActivityAction
 import uniffi.graffito_shell.NoteAction
+import uniffi.graffito_shell.NoteStatus
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
 
@@ -140,7 +153,7 @@ class WaveTwoPendingNoteTest {
     }
 
     @Test fun orphanedAndDroppedNotesExplainThemselvesAndOfferOnlyWhatTheShellAccepts() {
-        val orphanedWhy = "The block that held this note was replaced. It may confirm again."
+        val orphanedWhy = "This note's coins were spent by another transaction, so it can't be published. To publish it, write it again."
         show("note-orphaned")
         rule.onNodeWithText(orphanedWhy).assertIsDisplayed()
         assertEquals("the shell does not accept Send again here", false, shown.note.noteCanResend)
@@ -162,10 +175,103 @@ class WaveTwoPendingNoteTest {
         assertEquals(1, count(Ids.ACT_RETRY))
     }
 
+    /** The shell never orphans a received note (it knows none of its coins); the text stays right if it ever does. */
+    @Test fun aReceivedOrphanedNoteIsNotToldToWriteItAgain() {
+        show("note-orphaned") { v -> v.copy(note = v.note.copy(noteIsOwn = false)) }
+        rule.onNodeWithText("This note's coins were spent by another transaction, so it can't be published.").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("write it again", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aDroppedNoteThatCannotBeSentAgainDoesNotSaySo() {
+        show("note-orphaned") { v -> v.copy(note = v.note.copy(noteStatus = NoteStatus.DROPPED, noteCanResend = false)) }
+        rule.onNodeWithText("The network dropped this note, so it is not on the chain.").assertIsDisplayed()
+        assertEquals("no advice without its button", 0, rule.onAllNodesWithText("Send it again", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, count(Ids.ACT_RETRY))
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
+        assertEquals(0, count(Ids.ACT_RETRY))
+    }
+
+    /** The shell allows Send again in every state here: it is under the status of a Dropped or Orphaned note, else in the menu, never both. */
+    @Test fun sendAgainIsInOnePlaceOnly() {
+        var views by mutableStateOf(fixture("note-orphaned"))
+        rule.setContent { GraffitoTheme { GraffitoContent(views, sent::add, { 0L }) } }
+        val places = listOf(NoteStatus.DROPPED to 1, NoteStatus.ORPHANED to 1, NoteStatus.PENDING to 0, NoteStatus.CONFIRMED to 0)
+        fun set(s: NoteStatus) {
+            views = views.copy(note = views.note.copy(noteStatus = s, noteCanResend = true))
+            rule.waitForIdle()
+        }
+        for ((status, onPage) in places) { set(status); assertEquals("$status: under the status", onPage, count(Ids.ACT_RETRY)) }
+        // The menu stays open while the note's state changes under it.
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
+        for ((status, _) in places) {
+            set(status)
+            rule.onNodeWithText("Copy text").assertIsDisplayed()
+            assertEquals("$status: once with the menu open", 1, count(Ids.ACT_RETRY))
+        }
+    }
+
+    /** Orphaned and Dropped: the icon has the error colour, the words do not. The icon has no semantics, so its pixels are read. */
+    @Test fun aBadStatusHasItsColourOnItsIconAndNotOnTheWords() {
+        var views by mutableStateOf(fixture("note-orphaned"))
+        var error = Color.Unspecified
+        rule.setContent {
+            GraffitoTheme {
+                error = MaterialTheme.colorScheme.error
+                GraffitoContent(views, sent::add, { 0L })
+            }
+        }
+        fun colourOf(node: SemanticsNodeInteraction): Color {
+            val out = mutableListOf<TextLayoutResult>()
+            node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(out) }
+            return out.single().layoutInput.style.color
+        }
+        for ((status, why) in listOf(
+            NoteStatus.ORPHANED to "This note's coins were spent by another transaction, so it can't be published. To publish it, write it again.",
+            NoteStatus.DROPPED to "The network dropped this note, so it is not on the chain.",
+        )) {
+            views = views.copy(note = views.note.copy(noteStatus = status))
+            rule.waitForIdle()
+            assertTrue("$status: the word is not in the error colour", colourOf(rule.onNodeWithTag(Ids.NOTE_STATUS)) != error)
+            assertTrue("$status: nor is the sentence", colourOf(rule.onNodeWithText(why)) != error)
+            // Left of the word, on its line: how wide is what has the icon's colour, and is there a mark in its middle?
+            val word = rule.onNodeWithTag(Ids.NOTE_STATUS).fetchSemanticsNode().boundsInRoot
+            val px = rule.onRoot().captureToImage().toPixelMap()
+            fun has(x: Int, y: Int, c: Color): Boolean = px[x, y].let {
+                kotlin.math.abs(it.red - c.red) < 0.02f && kotlin.math.abs(it.green - c.green) < 0.02f && kotlin.math.abs(it.blue - c.blue) < 0.02f
+            }
+            val rows = word.top.toInt() until word.bottom.toInt()
+            val columns = (0 until word.left.toInt()).filter { x -> rows.any { y -> has(x, y, error) } }
+            assertTrue("$status: something left of the word has the icon's colour", columns.isNotEmpty())
+            val dp = with(rule.density) { (columns.last() - columns.first() + 1).toDp().value }
+            assertTrue("$status: an icon, not an 8 dp dot ($dp dp)", dp > 12f)
+            val middle = (columns.first() + columns.last()) / 2
+            val inside = rows.filter { has(middle, it, error) }
+            assertTrue("$status: the icon has the exclamation mark in it", (inside.first()..inside.last()).any { !has(middle, it, error) })
+        }
+    }
+
+    @Test fun sendAgainOnADroppedNoteIsATonalButtonUnderTheExplanation() {
+        var tonal = Color.Unspecified
+        val v = fixture("note-orphaned")
+        shown = v.copy(note = v.note.copy(noteStatus = NoteStatus.DROPPED, noteCanResend = true))
+        rule.setContent {
+            GraffitoTheme {
+                tonal = MaterialTheme.colorScheme.secondaryContainer
+                GraffitoContent(shown, sent::add, { 0L })
+            }
+        }
+        val button = rule.onNodeWithTag(Ids.ACT_RETRY).assertIsDisplayed()
+        val px = button.captureToImage().toPixelMap()
+        val fill = px[px.width / 2, px.height / 6]
+        assertTrue("the fill of a tonal button: $fill", kotlin.math.abs(fill.red - tonal.red) < 0.02f && kotlin.math.abs(fill.green - tonal.green) < 0.02f && kotlin.math.abs(fill.blue - tonal.blue) < 0.02f)
+        val why = rule.onNodeWithText("The network dropped this note, so it is not on the chain. Send it again to publish it.").fetchSemanticsNode().boundsInRoot
+        assertTrue("under the explanation", button.fetchSemanticsNode().boundsInRoot.top >= why.bottom)
+    }
+
     @Test fun confirmedAndPendingNotesHaveNoExplanationLine() {
         show("note-own-pending")
-        assertEquals(0, onText("The network dropped this note, so it is not on the chain. Send it again to publish it."))
-        assertEquals(0, onText("The block that held this note was replaced. It may confirm again."))
+        assertEquals(0, rule.onAllNodesWithText("The network dropped this note", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("spent by another transaction", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test fun addressOnlySenderShowsNoContactNameAndAGenericAvatar() {

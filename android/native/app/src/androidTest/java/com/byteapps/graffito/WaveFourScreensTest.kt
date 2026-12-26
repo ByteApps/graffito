@@ -39,9 +39,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.screens.COINS_REFUSED
 import com.byteapps.graffito.ui.screens.PINNED_STATUS_MORE
 import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_shell.AccountPickerAction
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ComposeAction
@@ -370,12 +372,52 @@ class WaveFourScreensTest {
         assertEquals("the whole button is in view", button.size.height.toFloat(), button.boundsInWindow.height, 1f)
     }
 
+    @Test fun oneTapOnAnAccountRowIsTheWholeChoice() {
+        val v = fixture("account-picker-switch")
+        val combine = v.copy(accountPicker = v.accountPicker.copy(accountPickMode = "wconsol"))
+        show(v)
+        for ((title, state) in listOf("Choose account" to v, "Combine coins into" to combine)) {
+            views = state
+            rule.waitForIdle()
+            rule.onNodeWithText(title).assertIsDisplayed()
+            assertEquals("the old title is gone", 0, onText("Consolidate to"))
+            sent.clear()
+            tap(Ids.accountRow(2))
+            assertEquals(title, listOf<Action>(Action.AccountPicker(AccountPickerAction.PickAccount(2))), sent)
+            // The fixture stays on the picker: nothing on it asks for a second tap.
+            val more = listOf("OK", "Done", "Confirm", "Continue", "Choose", "Select").filter { onText(it) > 0 }
+            assertEquals("no confirm button", emptyList<String>(), more)
+            // The picker lets one pick run until the shell publishes something.
+            views = state.copy(changes = state.changes + (uniffi.graffito_ffi.ViewSection.ACCOUNT_PICKER to (state.changes[uniffi.graffito_ffi.ViewSection.ACCOUNT_PICKER] ?: 0L) + 1L))
+            rule.waitForIdle()
+        }
+    }
+
     @Test fun theChosenCoinStrategyHasACheck() {
         val v = fixture("pay-from-coins")
         show(v.copy(payFrom = v.payFrom.copy(nbExpanded = true)))
         rule.waitUntil(WAIT_MS) { count(Ids.SET_COIN_STRATEGY) >= 2 }
         val room = listOf("Fewest coins", "Smallest coins first").map { rule.chipLeadingRoom(Ids.SET_COIN_STRATEGY, it) }
         assertEquals("one of the two has the check: $room", 1, room.count { it > room.min() * 1.5f })
+    }
+
+    @Test fun theCoinStrategyChipsAreTallEnoughToTapAndKeepAGapWhenTheyWrap() {
+        val v = fixture("pay-from-coins")
+        views = v.copy(payFrom = v.payFrom.copy(nbExpanded = true))
+        rule.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, fontScale = 2f)) {
+                GraffitoTheme { GraffitoContent(views!!, sent::add, { 0L }) }
+            }
+        }
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_COIN_STRATEGY) >= 2 }
+        val labels = listOf("Fewest coins", "Smallest coins first")
+        // Material draws a chip lower than 48 dp and reserves 48 dp for the tap; nothing in the screen asks for it. The
+        // node's own size is the drawn chip, so this measures the room: one chip's 48 dp and the 8 dp gap.
+        val tops = labels.map { rule.onAllNodes(hasTestTag(Ids.SET_COIN_STRATEGY) and hasText(it))[0].fetchSemanticsNode().boundsInRoot.top }
+        val pitch = with(rule.density) { (tops[1] - tops[0]).toDp() }
+        assertTrue("wrapped chips are $pitch apart, 48 dp to tap and 8 dp between", pitch >= 55.5.dp)
+        rule.assertWrappedChipsHaveAGap(Ids.SET_COIN_STRATEGY, labels)
     }
 
     @Test fun aGiftBelowDustIsExplainedAndBlocksReview() {
@@ -763,6 +805,26 @@ class WaveFourScreensTest {
             assertEquals(line, want, colour())
             assertEquals("the line opens Advanced: $line", 1, count(Ids.PQ_GENERATE))
         }
+    }
+
+    @Test fun quantumKeysPromisesNoRecoveryPhraseToAKeyWithoutOne() {
+        // An imported xprv: a quantum key comes from it, and there is no phrase. The view does not tell the two apart.
+        val v = fixture("quantum-keys-no-key")
+        show(v)
+        fun phrases() = rule.onAllNodesWithText("recovery phrase", substring = true).fetchSemanticsNodes().size
+        assertEquals(1, onText("Derived from your key — it comes back whenever you restore that key; backup is optional."))
+        assertEquals("nothing says a phrase brings it back", 0, phrases())
+        tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_GENERATE) == 1 }
+        assertEquals("only that my quantum key does not come from one", 1, phrases())
+        assertEquals(1, rule.onAllNodesWithText("does NOT come from your recovery phrase", substring = true).fetchSemanticsNodes().size)
+        // A single private key (WIF, hex): no quantum key comes from it, and it is not view-only.
+        views = v.copy(ui = v.ui.copy(watchOnly = false), quantumKeys = v.quantumKeys.copy(pqKeyFingerprint = ""))
+        rule.waitForIdle()
+        rule.onNodeWithText("This key has no quantum key to share.").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("View-only", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithTag(Ids.PQ_COPY_PUBLIC).assertIsNotEnabled()
+        assertEquals("no backup of a key that is not there", 0, count(Ids.PQ_OPEN_BACKUP))
     }
 
     @Test fun aKeyStateLineStaysInTheBarWhenNoCardSaysIt() {

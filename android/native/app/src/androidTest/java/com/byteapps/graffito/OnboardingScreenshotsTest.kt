@@ -215,6 +215,8 @@ class OnboardingScreenshotsTest {
         snap("account-picker")
         show(distinct(fixture("account-picker-switch")))
         snap("account-picker-switch")
+        show(distinct(fixture("account-picker-switch")).let { it.copy(accountPicker = it.accountPicker.copy(accountPickMode = "wconsol")) })
+        snap("account-picker-combine")
         show(distinct(fixture("account-picker-loading")))
         rule.onNode(androidx.compose.ui.test.hasScrollAction()).performScrollToNode(androidx.compose.ui.test.hasTestTag(Ids.ACCOUNTS_SHOW_MORE))
         rule.waitForIdle(); Thread.sleep(500)
@@ -244,7 +246,7 @@ class OnboardingScreenshotsTest {
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_DICE_CLEAR_CONFIRM).fetchSemanticsNodes().size == 1 }
         rule.waitForIdle(); Thread.sleep(900)
         snap("dice-start-over-dialog")
-        assertEquals(27, n)
+        assertEquals(28, n)
         // Collected over the whole pass so one run names every offender, not only the first.
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

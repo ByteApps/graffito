@@ -26,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,7 +85,7 @@ class NoteCallbacks(
 fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallbacks) {
     // Everything comes from the structured fields; the shell's combined `note_detail` string is not read.
     val canResend = view.noteCanResend
-    // Orphaned and Dropped notes offer "Send again" beside the status (when the shell accepts it), not in the menu.
+    // Orphaned and Dropped notes offer "Send again" under the status (when the shell accepts it), not in the menu.
     val resendHere = view.noteStatus == uniffi.graffito_shell.NoteStatus.ORPHANED || view.noteStatus == uniffi.graffito_shell.NoteStatus.DROPPED
     val locked = ui.noteLocked
     val body = view.noteBody
@@ -146,7 +147,7 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
                 HorizontalDivider()
             }
             if (locked) UnlockCard(ui, view, cb)
-            StatusRow(view.noteStatus, view.noteHeight, view.noteBumpable, cb.onSpeedUp, resendHere && canResend, cb.onRebroadcast)
+            StatusRow(view.noteStatus, view.noteIsOwn, view.noteHeight, view.noteBumpable, cb.onSpeedUp, resendHere && canResend, cb.onRebroadcast)
             if (ui.status.isNotEmpty()) StatusLine(ui.status, Modifier.padding(vertical = 8.dp))
         }
     }
@@ -214,43 +215,47 @@ private fun Header(v: NoteView, notebookTitle: String) {
 
 /**
  * The status line with its mark; "Speed up" sits at its end while the shell says the note can be bumped.
- * An Orphaned or Dropped note gets a one-line explanation under the status, and "Send again"
- * only while the shell accepts it ([canResend]; today it accepts it for own pending notes only).
+ * An Orphaned or Dropped note has an error icon, which alone carries the colour; both have an explanation under the status. "Send again" is a tonal button under that, only while the shell accepts it ([canResend]; today it accepts it
+ * for own pending notes only).
  */
 @Composable
 private fun StatusRow(
-    status: uniffi.graffito_shell.NoteStatus, height: Int, speedUp: Boolean, onSpeedUp: () -> Unit,
+    status: uniffi.graffito_shell.NoteStatus, own: Boolean, height: Int, speedUp: Boolean, onSpeedUp: () -> Unit,
     canResend: Boolean = false, onResend: () -> Unit = {},
 ) {
     val word = statusWord(status)
-    val color = statusColor(status)
-    val why = statusExplanation(status)
+    val why = statusExplanation(status, own, canResend)
+    val words = if (why != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (status) {
                 uniffi.graffito_shell.NoteStatus.CONFIRMED -> {}
                 uniffi.graffito_shell.NoteStatus.PENDING -> PendingClock()
-                else -> Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                // The word beside the icon says the status, so no description.
+                uniffi.graffito_shell.NoteStatus.ORPHANED, uniffi.graffito_shell.NoteStatus.DROPPED ->
+                    Icon(com.byteapps.graffito.ui.ErrorIcon, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
             }
             Text(
                 if (status == uniffi.graffito_shell.NoteStatus.CONFIRMED && height > 0) "Confirmed · block ${groupDigits(height.toString())}" else word,
-                Modifier.weight(1f).testTag(Ids.NOTE_STATUS), style = MaterialTheme.typography.bodyMedium, color = color,
+                Modifier.weight(1f).testTag(Ids.NOTE_STATUS), style = MaterialTheme.typography.bodyMedium, color = words,
             )
             if (speedUp) {
                 TextButton(onClick = onSpeedUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_BUMP_OPEN)) { Text("Speed up") }
             }
-            if (canResend) {
-                TextButton(onClick = onResend, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_RETRY)) { Text("Send again") }
-            }
         }
-        if (why != null) Text(why, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        if (why != null) Text(why, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = words)
+        if (canResend) {
+            FilledTonalButton(onClick = onResend, modifier = Modifier.padding(bottom = 8.dp).heightIn(min = 48.dp).testTag(Ids.ACT_RETRY)) { Text("Send again") }
+        }
     }
 }
 
-/** Why a note is Orphaned or Dropped; null for the states that need no explanation. */
-fun statusExplanation(status: uniffi.graffito_shell.NoteStatus): String? = when (status) {
-    uniffi.graffito_shell.NoteStatus.DROPPED -> "The network dropped this note, so it is not on the chain. Send it again to publish it."
-    uniffi.graffito_shell.NoteStatus.ORPHANED -> "The block that held this note was replaced. It may confirm again."
+/** Why a note is Orphaned or Dropped; null for the states that need no explanation. "Send it again" is said only with its button ([canResend]), "write it again" only for an [own] note. */
+fun statusExplanation(status: uniffi.graffito_shell.NoteStatus, own: Boolean, canResend: Boolean): String? = when (status) {
+    uniffi.graffito_shell.NoteStatus.DROPPED ->
+        "The network dropped this note, so it is not on the chain." + if (canResend) " Send it again to publish it." else ""
+    uniffi.graffito_shell.NoteStatus.ORPHANED ->
+        "This note's coins were spent by another transaction, so it can't be published." + if (own) " To publish it, write it again." else ""
     else -> null
 }
 

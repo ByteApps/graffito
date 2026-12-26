@@ -1,12 +1,19 @@
 package com.byteapps.graffito
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
+import com.byteapps.graffito.ui.GraffitoContent
+import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.ScreenViews
 import com.byteapps.graffito.ui.screens.isAddressLabel
 import com.byteapps.graffito.ui.screens.shortAddress
 import com.byteapps.graffito.ui.screens.shortAddressCompact
@@ -15,6 +22,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
+import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Route
 
 /**
@@ -31,8 +39,11 @@ class LargeFontSenderSheetTest {
     private var previousFontScale: String? = null
     private var saved = false
 
+    private var direct: ActivityScenario<ComponentActivity>? = null
+
     @After fun tearDown() {
         scenario?.close()
+        direct?.close()
         if (saved) TestEnv.restoreSetting("system", "font_scale", previousFontScale)
     }
 
@@ -59,6 +70,29 @@ class LargeFontSenderSheetTest {
         check(node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(results))
         val r = results.first()
         return r.isLineEllipsized(0) || r.lineCount > 1
+    }
+
+    /** The fee and unlock cost chips of the compose sheets (windows of their own too) wrap at the largest font. */
+    @Test fun theChipsOfTheComposeSheetsKeepAGapWhenTheyWrap() {
+        previousFontScale = TestEnv.getSetting("system", "font_scale")
+        saved = true
+        TestEnv.shell("settings put system font_scale 2.0")
+        val v = GraffitoApp.newFixture("compose").let { ScreenViews.of(it).also { _ -> it.close() } }
+        fun sheet(kind: String) = v.copy(compose = v.compose.copy(sheetKind = kind, cardOpen = false, composeSending = false, pqPassphraseEnabled = true))
+        val views = mutableStateOf(sheet("fee"))
+        fun up(tag: String, n: Int) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size == n
+        direct = launchComposeAwaiting(
+            rule, "the fee sheet at the largest font",
+            configApplied = { Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f },
+            ready = { up(Ids.SET_FEE_TIER, 4) },
+            content = { a -> a.setContent { GraffitoTheme { GraffitoContent(views.value, {}) } } },
+        )
+        rule.waitForIdle()
+        rule.assertWrappedChipsHaveAGap(Ids.SET_FEE_TIER, listOf("Economy", "Normal", "Fast", "Custom"))
+        views.value = sheet("passphrase")
+        rule.waitUntil(10_000) { up(Ids.SET_PW_COST, 3) }
+        rule.waitForIdle()
+        rule.assertWrappedChipsHaveAGap(Ids.SET_PW_COST, listOf("Standard", "Strong", "Maximum"))
     }
 
     @Test fun compactFormIsSixDotsFour() {

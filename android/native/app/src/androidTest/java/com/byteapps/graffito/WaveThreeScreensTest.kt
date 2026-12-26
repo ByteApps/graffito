@@ -141,6 +141,9 @@ class WaveThreeScreensTest {
         tap(Ids.OPEN_ACCOUNT_PICKER)
         tap(Ids.REVEAL_PUBLIC)
         tap(Ids.REVEAL_PRIVATE)
+        rule.onNodeWithText("Lets others send you notes with quantum protection").assertExists()
+        rule.onNodeWithText("Protects a note to someone who has a quantum key against future quantum computers.").assertExists()
+        assertEquals(0, rule.onAllNodesWithText("post-quantum", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
         tap(Ids.OPEN_PQ_KEYS)
         tap(Ids.OPEN_RESET_CONFIRM)
         waitDispatched(listOf(

@@ -244,7 +244,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D32. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D24, D26, D27, D30, D31.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D34. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D21, D24, D26, D27, D28, D30, D31, D33.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
@@ -258,8 +258,7 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 - **D13.** Apple's status line (`apple/Graffito/Screens/FlowComponents.swift`) is red footnote text. Put red on the icon and the words in the label colour.
 - **D14.** iPad has no layout of its own. Build the size-class root.
 - **D19.** Android shows a snackbar for "Address copied", "Txid copied" and "Note copied" (`ui/GraffitoRoot.kt`, text from `graffito-shell/src/app/screens/ui.rs`). Add the toast kind to the shell and drop the snackbar for a successful copy.
-- **D21.** Android's quantum keys screen (`ui/screens/KeyExportScreens.kt`) says "post-quantum", "seed", "seed phrase" and "Extra entropy". Use "quantum", "key", "recovery phrase" and "Extra randomness".
-- **D22.** "Consolidate to" is the account-picker title on both platforms (`apple/Graffito/Screens/AccountPickerScreen.swift`, `ui/screens/KeyScreens.kt`). It reads "Combine coins into".
+- **D22.** Apple's account-picker title is "Consolidate to" (`apple/Graffito/Screens/AccountPickerScreen.swift`). It reads "Combine coins into", as on Android.
 - **D23.** The shell's success messages (`graffito-shell/src/app/pending.rs`) use old words. Replace them as in the table. (The failure messages were replaced on 2026-12-23.)
 
     | Today | Becomes |
@@ -268,8 +267,8 @@ For the design pass. Each is a place where code and guide disagree today. Each h
     | "Consolidated · …" | "Coins combined · …" |
 
 - **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
-- **D28.** On Android, a Dropped note's status shows a dot, not an error icon, and "Send again" is a text button, not a button of its own weight (`ui/screens/NoteScreen.kt`).
 - **D29.** The security label for a note to myself (`pq_security_label` in `graffito-core/src/seclabel.rs`) says "seed"; it should say "recovery phrase".
+- **D32.** On Android, an Orphaned or Dropped note in a notebook's list and in Transactions has its word in the error colour and no icon (`statusColor` in `ui/screens/HomeScreen.kt`, used by `ActivityScreen.kt`). As on the note's own screen, the word is in the label colour and an error icon has the error colour.
 
 ## Changing this guide
 
