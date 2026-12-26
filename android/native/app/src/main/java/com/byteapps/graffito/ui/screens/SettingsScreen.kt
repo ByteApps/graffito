@@ -376,14 +376,14 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
         HorizontalDivider()
     }
     if (!ui.watchOnly) {
-        SettingsRow("Quantum keys", "A post-quantum receive key for this notebook", { dispatch(Action.Settings(SettingsAction.OpenPqKeys)) }, Ids.OPEN_PQ_KEYS)
+        SettingsRow("Quantum keys", "Lets others send you notes with quantum protection", { dispatch(Action.Settings(SettingsAction.OpenPqKeys)) }, Ids.OPEN_PQ_KEYS)
         HorizontalDivider()
     }
     val (pqOn, setPq) = rememberShellFlag(view.composeDefaultPqMlkem == "on", ViewSection.SETTINGS) { v ->
         input(ViewInput.ComposeDefaultPqMlkem(if (v) "on" else "off"))
     }
     SwitchRow(
-        "Quantum protection", "Add post-quantum encryption to a directed note when the recipient has a quantum key.", pqOn,
+        "Quantum protection", "Protects a note to someone who has a quantum key against future quantum computers.", pqOn,
         { v -> setPq(v); dispatch(Action.Settings(SettingsAction.SetComposeDefaultPqMlkem(if (v) "on" else "off"))) }, Ids.SET_COMPOSE_DEFAULT_PQ_MLKEM,
     )
     HorizontalDivider()

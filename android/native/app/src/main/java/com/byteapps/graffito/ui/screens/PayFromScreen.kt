@@ -197,7 +197,7 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
                 "Tap a coin to include or exclude it. The note spends exactly what is selected.",
                 Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(strategy == 0, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(0))) }, { Text(COINS_FEWEST) }, leadingIcon = selectedCheck(strategy == 0), modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
                 FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text(COINS_SMALLEST) }, leadingIcon = selectedCheck(strategy == 1), modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
             }

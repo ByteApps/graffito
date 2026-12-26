@@ -701,7 +701,7 @@ private val FEE_TIERS = FEE_NAMES
 @Composable
 private fun FeeSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     @OptIn(ExperimentalLayoutApi::class)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FEE_TIERS.forEachIndexed { i, name ->
             FilterChip(
                 selected = view.feeTier == i, onClick = { dispatch(Action.Compose(ComposeAction.SetFeeTier(i))) },
@@ -890,7 +890,7 @@ private fun PassphraseSheet(view: ComposeView, directed: Boolean, dispatch: (Act
     }
     Text("Unlock cost", style = MaterialTheme.typography.labelLarge)
     @OptIn(ExperimentalLayoutApi::class)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((id, label) in listOf("standard" to "Standard", "strong" to "Strong", "maximum" to "Maximum")) {
             FilterChip(
                 selected = view.pqPwCost == id, onClick = { dispatch(Action.Compose(ComposeAction.PqPwCostChanged(id))) },
