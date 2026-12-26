@@ -153,7 +153,7 @@ class WaveTwoPendingNoteTest {
     }
 
     @Test fun orphanedAndDroppedNotesExplainThemselvesAndOfferOnlyWhatTheShellAccepts() {
-        val orphanedWhy = "The block that held this note was replaced. It may confirm again."
+        val orphanedWhy = "This note's coins were spent by another transaction, so it can't be published. To publish it, write it again."
         show("note-orphaned")
         rule.onNodeWithText(orphanedWhy).assertIsDisplayed()
         assertEquals("the shell does not accept Send again here", false, shown.note.noteCanResend)
@@ -173,6 +173,13 @@ class WaveTwoPendingNoteTest {
         // One entry point only: the overflow menu does not repeat it.
         rule.onNodeWithContentDescription("More options").settledClick(rule)
         assertEquals(1, count(Ids.ACT_RETRY))
+    }
+
+    /** The shell never orphans a received note (it knows none of its coins); the text stays right if it ever does. */
+    @Test fun aReceivedOrphanedNoteIsNotToldToWriteItAgain() {
+        show("note-orphaned") { v -> v.copy(note = v.note.copy(noteIsOwn = false)) }
+        rule.onNodeWithText("This note's coins were spent by another transaction, so it can't be published.").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("write it again", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test fun aDroppedNoteThatCannotBeSentAgainDoesNotSaySo() {
@@ -203,15 +210,13 @@ class WaveTwoPendingNoteTest {
         }
     }
 
-    /** Dropped has an error icon in the error colour, Orphaned a warning icon in the label colour, and the words are never in the error colour. The icons have no semantics, so their pixels are read. */
+    /** Orphaned and Dropped: the icon has the error colour, the words do not. The icon has no semantics, so its pixels are read. */
     @Test fun aBadStatusHasItsColourOnItsIconAndNotOnTheWords() {
         var views by mutableStateOf(fixture("note-orphaned"))
         var error = Color.Unspecified
-        var label = Color.Unspecified
         rule.setContent {
             GraffitoTheme {
                 error = MaterialTheme.colorScheme.error
-                label = MaterialTheme.colorScheme.onSurface
                 GraffitoContent(views, sent::add, { 0L })
             }
         }
@@ -220,9 +225,9 @@ class WaveTwoPendingNoteTest {
             node.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(out) }
             return out.single().layoutInput.style.color
         }
-        for ((status, why, tint) in listOf(
-            Triple(NoteStatus.ORPHANED, "The block that held this note was replaced. It may confirm again.", label),
-            Triple(NoteStatus.DROPPED, "The network dropped this note, so it is not on the chain.", error),
+        for ((status, why) in listOf(
+            NoteStatus.ORPHANED to "This note's coins were spent by another transaction, so it can't be published. To publish it, write it again.",
+            NoteStatus.DROPPED to "The network dropped this note, so it is not on the chain.",
         )) {
             views = views.copy(note = views.note.copy(noteStatus = status))
             rule.waitForIdle()
@@ -235,14 +240,13 @@ class WaveTwoPendingNoteTest {
                 kotlin.math.abs(it.red - c.red) < 0.02f && kotlin.math.abs(it.green - c.green) < 0.02f && kotlin.math.abs(it.blue - c.blue) < 0.02f
             }
             val rows = word.top.toInt() until word.bottom.toInt()
-            val columns = (0 until word.left.toInt()).filter { x -> rows.any { y -> has(x, y, tint) } }
+            val columns = (0 until word.left.toInt()).filter { x -> rows.any { y -> has(x, y, error) } }
             assertTrue("$status: something left of the word has the icon's colour", columns.isNotEmpty())
-            if (tint != error) assertTrue("$status: nothing has the error colour", (0 until word.left.toInt()).none { x -> rows.any { y -> has(x, y, error) } })
             val dp = with(rule.density) { (columns.last() - columns.first() + 1).toDp().value }
             assertTrue("$status: an icon, not an 8 dp dot ($dp dp)", dp > 12f)
             val middle = (columns.first() + columns.last()) / 2
-            val inside = rows.filter { has(middle, it, tint) }
-            assertTrue("$status: the icon has the exclamation mark in it", (inside.first()..inside.last()).any { !has(middle, it, tint) })
+            val inside = rows.filter { has(middle, it, error) }
+            assertTrue("$status: the icon has the exclamation mark in it", (inside.first()..inside.last()).any { !has(middle, it, error) })
         }
     }
 
@@ -267,7 +271,7 @@ class WaveTwoPendingNoteTest {
     @Test fun confirmedAndPendingNotesHaveNoExplanationLine() {
         show("note-own-pending")
         assertEquals(0, rule.onAllNodesWithText("The network dropped this note", substring = true).fetchSemanticsNodes().size)
-        assertEquals(0, onText("The block that held this note was replaced. It may confirm again."))
+        assertEquals(0, rule.onAllNodesWithText("spent by another transaction", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test fun addressOnlySenderShowsNoContactNameAndAGenericAvatar() {

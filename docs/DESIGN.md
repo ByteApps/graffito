@@ -268,7 +268,7 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 
 - **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
 - **D29.** The security label for a note to myself (`pq_security_label` in `graffito-core/src/seclabel.rs`) says "seed"; it should say "recovery phrase".
-- **D32.** On Android, an Orphaned or Dropped note in a notebook's list and in Transactions has its word in the error colour and no icon (`statusColor` in `ui/screens/HomeScreen.kt`, used by `ActivityScreen.kt`). As on the note's own screen, the word is in the label colour: Dropped has an error icon in the error colour, Orphaned a warning icon in `onSurface`.
+- **D32.** On Android, an Orphaned or Dropped note in a notebook's list and in Transactions has its word in the error colour and no icon (`statusColor` in `ui/screens/HomeScreen.kt`, used by `ActivityScreen.kt`). As on the note's own screen, the word is in the label colour and an error icon has the error colour.
 
 ## Changing this guide
 
