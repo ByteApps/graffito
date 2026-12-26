@@ -51,6 +51,7 @@ import com.byteapps.graffito.ui.screens.CHANGE_ADDRESS_EMPTY
 import com.byteapps.graffito.ui.screens.COINS_REFUSED
 import com.byteapps.graffito.ui.screens.EXTERNAL_CHANGE
 import com.byteapps.graffito.ui.screens.OWN_CHANGE
+import com.byteapps.graffito.ui.screens.OWN_QUANTUM_KEY_INTRO
 import com.byteapps.graffito.ui.screens.PINNED_STATUS_MORE
 import com.byteapps.graffito.ui.screens.WATCH_CHANGE
 import uniffi.graffito_ffi.GraffitoApp
@@ -706,7 +707,18 @@ class WaveFourScreensTest {
         val gone = "The coins you chose are gone. Choose coins in Pay from."
         views = externalLast.copy(ui = externalLast.ui.copy(payfromSelectedLine = "0 sats"), compose = v.compose.copy(costLine = gone, coinsRefused = false))
         rule.waitForIdle()
-        rule.onNodeWithText(gone).assertIsDisplayed()
+        rule.onNodeWithText("The coins you chose are gone. Choose coins here.").assertIsDisplayed()
+        assertEquals("the user is in Pay from already", 0, containing("in Pay from"))
+        // Coins outside the external wallet; and the same sentence left as the status by Sign.
+        val outside = "Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins in Pay from."
+        views = externalLast.copy(compose = v.compose.copy(costLine = outside, coinsRefused = true))
+        rule.waitForIdle()
+        rule.onNodeWithText("Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins here.").assertIsDisplayed()
+        assertEquals(0, containing("in Pay from"))
+        views = v.copy(ui = v.ui.copy(spendEnough = true, mixedLinkageHint = false, status = gone))
+        rule.waitForIdle()
+        rule.onNodeWithText("The coins you chose are gone. Choose coins here.").performScrollTo().assertIsDisplayed()
+        assertEquals(0, containing("in Pay from"))
     }
 
     @Test fun payFromSaysWhyCoinsAreRefusedWithoutALineOfTheShell() {
@@ -764,11 +776,13 @@ class WaveFourScreensTest {
             return onText(amount)
         }
         show(chosen)
-        val notebook = "${java.text.NumberFormat.getIntegerInstance().format(12_000)} sats selected"
-        val wallet = "${java.text.NumberFormat.getIntegerInstance().format(9_500)} sats selected"
+        val notebook = "${java.text.NumberFormat.getIntegerInstance().format(12_000)} sats selected".let { "2 coins · $it" }
+        val wallet = "${java.text.NumberFormat.getIntegerInstance().format(9_500)} sats selected".let { "1 coin · $it" }
         assertEquals(1, said(open = false, amount = notebook))
         assertEquals(1, onText(wallet))
         assertEquals("nothing for a source with no chosen coin", 2, containing("sats selected"))
+        // TalkBack reads the header as one node: the name, then the coins and the amount.
+        rule.onNode(hasTestTag(Ids.PAYFROM_EXPAND) and hasText("Notebook") and hasText(notebook)).assertExists()
         assertEquals("open, its coins say it", 0, said(open = true, amount = notebook))
         assertEquals("the others stay shut", 1, onText(wallet))
     }
@@ -958,6 +972,23 @@ class WaveFourScreensTest {
         views = v.copy(quantumKeys = v.quantumKeys.copy(pqImportError = "Your quantum key could not be removed.", pqImportErrorKind = QuantumMessageKind.FAILURE))
         rule.waitForIdle()
         rule.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed()
+    }
+
+    /** A WIF or hex key has nothing that a recovery phrase brings back. */
+    @Test fun aKeyWithoutAQuantumKeyToShareHasItsOwnIntro() {
+        val v = fixture("quantum-keys-no-key")
+        val long = "A quantum receive key for this notebook"
+        show(v)
+        assertEquals("the control", 1, containing(long))
+        val none = v.copy(ui = v.ui.copy(watchOnly = false), quantumKeys = v.quantumKeys.copy(pqKeyFingerprint = ""))
+        for ((state, intros) in listOf(none to 1, none.copy(ui = none.ui.copy(watchOnly = true)) to 0)) {
+            views = state
+            rule.waitForIdle()
+            rule.onNodeWithText("This key has no quantum key to share.").assertIsDisplayed()
+            assertEquals(0, containing(long))
+            assertEquals(0, containing("comes back"))
+            assertEquals(intros, onText(OWN_QUANTUM_KEY_INTRO))
+        }
     }
 
     @Test fun theQuantumLineHasTheErrorColourExceptForANotice() {

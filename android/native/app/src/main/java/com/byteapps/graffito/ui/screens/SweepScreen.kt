@@ -266,7 +266,7 @@ private fun FeeCard(view: SweepView, dispatch: (Action) -> Unit, input: (ViewInp
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Network fee", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TIER_NAMES.forEachIndexed { i, name ->
                     FilterChip(
                         view.sweepTier == i, { dispatch(Action.Sweep(SweepAction.SetSweepTier(i))) }, { Text(name) },
@@ -375,7 +375,7 @@ private fun LocktimeCard(view: SweepView, dispatch: (Action) -> Unit, input: (Vi
             if (view.sweepLocktimeExpanded) {
                 HorizontalDivider()
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for ((mode, name) in listOf("tip" to "Chain height", "zero" to "Zero", "custom" to "Custom")) {
                             FilterChip(
                                 view.sweepLocktimeMode == mode, { dispatch(Action.Sweep(SweepAction.SetSweepLocktime(mode, view.sweepLocktimeHeight))) }, { Text(name) },

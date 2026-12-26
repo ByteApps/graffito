@@ -203,6 +203,11 @@ class WaveFourScreenshotsTest {
                 payFrom = pf.payFrom.copy(nbPanelCoins = pfCoins.payFrom.nbPanelCoins, fundingNotebookBalance = pfCoins.payFrom.fundingNotebookBalance),
                 compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
             )),
+            // The shell's sentence sends the user to Pay from; here it says "here".
+            Shot("pay-from-coins-gone", Route.PAY_FROM, pf.copy(
+                ui = pf.ui.copy(fundExternal = true, fundingReady = true, mixedLinkageHint = false, spendEnough = false, payfromSelectedLine = "0 sats"),
+                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The coins you chose are gone. Choose coins in Pay from.", coinsRefused = false),
+            )),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             // The notebook pays, and the leftover was sent to an external wallet.
             Shot("pay-from-change-refused", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = true, fundExternal = false, payFrom = "notebook", mixedLinkageHint = false, changeChoice = "wallet:${pfCoins.ui.fundingWallets.first().id}"), change = pfCoins.change.copy(changeError = OWN_CHANGE))) { r ->
@@ -277,5 +282,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 65 }
+    companion object { const val SHOT_COUNT = 66 }
 }
