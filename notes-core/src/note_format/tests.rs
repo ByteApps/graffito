@@ -50,7 +50,7 @@ pub(super) fn number_of(row: &Value, field: &str) -> usize {
 }
 
 /// The word the vectors use for a result.
-fn verdict(note: &Note) -> &'static str {
+pub(super) fn verdict(note: &Note) -> &'static str {
     match note {
         Note::NotANote => "not-a-note",
         Note::CannotRead(_) => "cannot-read",

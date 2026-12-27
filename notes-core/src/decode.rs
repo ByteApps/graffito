@@ -123,7 +123,7 @@ pub fn decode_transaction(bytes: &[u8]) -> Result<Transaction, Error> {
 /// truncating `as usize` cast on an adversarial huge varint — without
 /// this, a claimed count like `0x1_0000_0005` would wrap to `5` on a
 /// 32-bit `usize` instead of erroring.
-fn checked_usize(n: u64) -> Result<usize, Error> {
+pub(crate) fn checked_usize(n: u64) -> Result<usize, Error> {
     usize::try_from(n).map_err(|_| Error::Decode("count too large"))
 }
 
@@ -132,21 +132,21 @@ fn checked_usize(n: u64) -> Result<usize, Error> {
 /// `Reader` (same pattern, kept separate per-module rather than shared —
 /// neither module is large enough to justify a third crate-internal file
 /// just for this).
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn new(buf: &'a [u8]) -> Self {
+    pub(crate) fn new(buf: &'a [u8]) -> Self {
         Reader { buf, pos: 0 }
     }
 
-    fn remaining(&self) -> usize {
+    pub(crate) fn remaining(&self) -> usize {
         self.buf.len() - self.pos
     }
 
-    fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
+    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
         if self.remaining() < n {
             return Err(Error::Decode("unexpected end of input"));
         }
@@ -155,7 +155,7 @@ impl<'a> Reader<'a> {
         Ok(s)
     }
 
-    fn u8(&mut self) -> Result<u8, Error> {
+    pub(crate) fn u8(&mut self) -> Result<u8, Error> {
         Ok(self.take(1)?[0])
     }
 
@@ -163,19 +163,19 @@ impl<'a> Reader<'a> {
         Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
     }
 
-    fn u32_le(&mut self) -> Result<u32, Error> {
+    pub(crate) fn u32_le(&mut self) -> Result<u32, Error> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
 
-    fn i32_le(&mut self) -> Result<i32, Error> {
+    pub(crate) fn i32_le(&mut self) -> Result<i32, Error> {
         Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
 
-    fn u64_le(&mut self) -> Result<u64, Error> {
+    pub(crate) fn u64_le(&mut self) -> Result<u64, Error> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
 
-    fn varint(&mut self) -> Result<u64, Error> {
+    pub(crate) fn varint(&mut self) -> Result<u64, Error> {
         Ok(match self.u8()? {
             0xff => self.u64_le()?,
             0xfe => self.u32_le()? as u64,
