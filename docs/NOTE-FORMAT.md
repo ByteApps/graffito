@@ -624,10 +624,15 @@ phrase. A contact that was not compared carries a mark.
 
 **Which records count.** A card record (kind 03) or a card-hash record (kind 06) counts only if the whole transaction can
 be read by 6.4: kind 03 alone and without recipients, kind 06 alone and without recipients or behind a public text. That
-holds for contacts (here, 7.8, 9.3, 9.4) and for the owner's own list (3.3, 4.2) alike, so nobody can show the contacts a
-card record that the owner's app does not report. One that cannot be read is no card record: it brings no card and no
+holds for contacts (here, 7.7, 7.8, 9.3, 9.4) and for the owner's own list (3.3, 4.2, 7.8, 9.7) alike, so nobody can show
+the contacts a card record that the owner's app does not report. One that cannot be read is no card record: it brings no card and no
 promise, starts no proof and takes no place in condition 4. The chain goes on over it (9.3), and it is shown as "a note
 this version cannot read".
+
+**Later versions keep to this.** A later version MUST NOT write or accept a kind 03 or 06 record of record version 01 in a
+layout that this document calls "cannot read": two versions would then hold different cards of one contact. A new layout
+takes a new kind or a new record version. A reader of this version keeps the card it has until a record comes that it
+can read.
 
 A reader that holds card `g` accepts a new card without asking only if **all** of this holds:
 
@@ -699,7 +704,7 @@ The owner keeps watching old mailboxes, and old card keys can always be derived 
 network (1) || txid (32), 65 characters after the slash. The 264 bits are cut into groups of 5, the highest bits first, and
 one zero bit is added at the end; a reader refuses a pointer in which that bit is not zero. It also refuses another
 prefix, another length or a wrong checksum. The reader fetches the transaction, hashes it itself, compares it
-with the id, and takes the card and its origin from it.
+with the id, and takes the card and its origin from it, if the record counts by 7.6. Otherwise it refuses the pointer.
 
 **Offline.** The card itself is not published. Its hash is (kind 06), so that the card cannot name a chain that is not
 its owner's.
@@ -710,8 +715,8 @@ card link = "graffito:card/f/" || base64url(card file), without padding
 ```
 
 The card file goes as a file, a link (about 1,860 characters) or an animated QR code. The reader checks 7.4, computes
-`card_hash`, and looks at the transaction: its input 0 spends `origin`, and it carries exactly this hash. Until that is
-done, a new contact's card is usable for writing (a card that replaces another one waits for 7.6), but nothing from its
+`card_hash`, and looks at the transaction: its input 0 spends `origin`, and it carries exactly this hash in a record that
+counts by 7.6. If the transaction is there and this does not hold, the reader refuses the file. Until it has looked, a new contact's card is usable for writing (a card that replaces another one waits for 7.6), but nothing from its
 chain counts as proven. The txid is only a place to look; it is not in the hash.
 
 "Free" means free apart from this record: 46 vB behind a public note, 156 vB as a transaction of its own; 92 or 312 sats

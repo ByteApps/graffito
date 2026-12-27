@@ -736,7 +736,7 @@ def replace_card(view, contact, new, net):  # 7.6
         return "stranger", contact
     for tx in path[1:-1]:
         rec = card_record(tx, net)  # one that cannot be read takes no place
-        promised = promised or adds_promise(old[0], tx)
+        promised = promised or adds_promise(old[0], tx, net)
         if rec[:3] == b"\xff\x01\x06" and rec[3:] in (card_hash(with_promise(old[0], x), tx.inputs[0][0]) for x in (0, 1)):
             continue  # the card the reader holds, recorded again, with the promise or without
         if rec[:3] == b"\xff\x01\x03" and promised and not promises(rec[3:]):
@@ -748,9 +748,9 @@ def replace_card(view, contact, new, net):  # 7.6
     return "replaced", {"card": new, "name": contact["name"]}
 
 
-def adds_promise(card, tx):
+def adds_promise(card, tx, net):
     """7.8: this step records the same card, with the promise."""
-    rec = card_record(tx, card[0])
+    rec = card_record(tx, net)
     return (rec == b"\xff\x01\x06" + card_hash(with_promise(card), tx.inputs[0][0]) or
             rec[:3] == b"\xff\x01\x03" and rec[3:3 + NAME] == card[:NAME] and promises(rec[3:]))
 
@@ -760,7 +760,7 @@ def contact_at(view, contact, target, net):
     result, path = walk_path(view, *contact["card"], target)
     for tx in path[1:]:
         rec, card = card_record(tx, net), contact["card"][0]
-        if adds_promise(card, tx):
+        if adds_promise(card, tx, net):
             card = rec[3:] if rec[2] == CARD else with_promise(card)
             contact = {"card": (card, tx.inputs[0][0], tx.txid), "name": contact["name"]}
         elif rec[:3] == b"\xff\x01\x03":
@@ -794,7 +794,8 @@ def as_input_0(view, scripts, op, written=(), checked=(), steps=200):
             return "do-not-write"
         if not own:
             return "not-as-input-0"
-        if prev.txid in checked or record_hash(prev, view.net) in written:
+        own = record_hash(prev, view.net)
+        if prev.txid in checked or own is not None and own in written:
             return "continues"
         result, op = "continues", prev.inputs[0][0]
     return "not-checked"
