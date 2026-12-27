@@ -10,6 +10,7 @@ of NOTE-FORMAT.md. Every key here is made from a fixed public seed.
   check.py --costs    print the size table of the document
 """
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -23,13 +24,17 @@ from primitives import (HARD, X25519_BASE, Refused, argon2id, bech32m, bip32, ec
                         xchacha_seal, xwing_decaps, xwing_encaps, xwing_public)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# The same signatures and keys are asked for many times. All of these are pure functions.
+bip32_at = functools.cache(lambda seed, path: bip32(seed, list(path)))
+argon2id, ecdsa_verify, x25519, xwing_public = map(functools.cache, (argon2id, ecdsa_verify, x25519, xwing_public))
 VECTORS = os.path.join(ROOT, "docs", "note-format-vectors.json")
 
 # 4.2, 6.1
-START, CONTINUE = 0xA7474E01, 0xA7474E02
+SEQUENCE = 0xFFFFFFFD
+DUST = 294  # 4.1
 MAX_OUTPUT_BYTES = 80  # 4.5
 MAX_PAYLOAD = 100_000  # 6.4
-SELF, NOTE, CARD, POINTER, CARD_HASH, END = 1, 2, 3, 4, 6, 7
+SELF, NOTE, CARD, POINTER, CARD_HASH, END, PAYMENT = 1, 2, 3, 4, 6, 7, 8
 PW = 0x80
 MAX_RECIPIENTS = 64
 REGTEST = 3
@@ -58,13 +63,13 @@ class Notebook:
         self.copy_secret = salted(b"copy-key", self.branch(2), b"copy-secret")
 
     def branch(self, *rest):
-        return bip32(self.seed, [x | HARD for x in (20561, 1, self.net, self.n, *rest)])
+        return bip32_at(self.seed, tuple(x | HARD for x in (20561, 1, self.net, self.n, *rest)))
 
     def card_seed(self, g):
         return salted(b"card-key", self.branch(0, g), b"xwing-seed")
 
     def coin_key(self, chain, i):
-        return bip32(self.seed, [84 | HARD, COIN[self.net] | HARD, self.n | HARD, chain, i])
+        return bip32_at(self.seed, (84 | HARD, COIN[self.net] | HARD, self.n | HARD, chain, i))
 
     def script(self, chain, i):
         return b"\x00\x14" + hash160(ec_public(self.coin_key(chain, i)))
@@ -90,6 +95,31 @@ def last_found(used):
 def payment_before(g, used):
     """3.1: the receive index the owner pays once before making card g, or None."""
     return 2 * (g - 1) if 2 * g > last_found(used) + 20 else None
+
+
+def next_index(used, confirmed, first=0, step=1):
+    """3.1: the lowest free index, or None when it is more than 20 past the last confirmed one. used: with any history,
+    waiting transactions included. Top-ups take the odd ones: first 1, step 2."""
+    i = first
+    while i in used:
+        i += step
+    return i if i <= last_found(confirmed) + 20 else None
+
+
+def restored(history):
+    """3.3, step 1: the notebooks a restore finds. history: for each notebook, whether it has one."""
+    found, empty = [], 0
+    for n, has in enumerate(history):
+        empty = 0 if has else empty + 1
+        found += [n] * has
+        if empty == 2:
+            break
+    return found
+
+
+def may_create(confirmed):
+    """3.3: whether one more notebook may be made. confirmed: for each notebook so far, whether it has confirmed history."""
+    return not any(not x and not y for x, y in zip(confirmed, confirmed[1:]))
 
 
 # --- 4 transactions ---
@@ -170,29 +200,37 @@ def is_p2wpkh(s):
 
 
 def shape(tx):
-    """4.4. {tag, change (index or None), recipients, payloads} or None when the transaction is not ours."""
-    seq = tx.inputs[0][1]
-    if seq not in (START, CONTINUE):
-        return None
+    """4.4. {change (index or None), recipients, payloads}, or None for a transaction that cannot be a note."""
     outs = tx.outputs
     rets = [i for i, (_, s) in enumerate(outs) if s[:1] == b"\x6a"]
-    out = {"tag": "start" if seq == START else "continue", "payloads": []}
     if not rets:
-        change = len(outs) - 1
-    else:
-        first, last = rets[0], rets[-1]
-        payloads = [op_return_payload(outs[i][1]) for i in rets]
-        after = len(outs) - 1 - last
-        if rets != list(range(first, last + 1)) or None in payloads or any(outs[i][0] for i in rets):
-            return None
-        out["payloads"], change = payloads, first - 1
-        if payloads[0][:3] == bytes([0xFF, 1, END]):
-            return None if after or not first else {**out, "change": None, "recipients": outs[:first]}
-        if after > (1 if len(tx.inputs) > 1 else 0):
-            return None
-    if change < 0 or not is_p2wpkh(outs[change][1]):
+        return {"change": None, "recipients": outs, "payloads": []}
+    first, last = rets[0], rets[-1]
+    payloads = [op_return_payload(outs[i][1]) for i in rets]
+    after = len(outs) - 1 - last
+    if rets != list(range(first, last + 1)) or None in payloads or any(outs[i][0] for i in rets):
         return None
-    return {**out, "change": change, "recipients": outs[:change]}
+    if payloads[0][:3] == bytes([0xFF, 1, END]):
+        return None if after or not first else {"change": None, "recipients": outs[:first], "payloads": payloads}
+    if after > (1 if len(tx.inputs) > 1 else 0):
+        return None
+    if not first or not is_p2wpkh(outs[first - 1][1]):
+        return None
+    return {"change": first - 1, "recipients": outs[:first - 1], "payloads": payloads}
+
+
+def record_at(payloads):
+    """5.1: the number of text payloads; the record starts there."""
+    return next((i for i, x in enumerate(payloads) if x[0] == 0xFF), len(payloads))
+
+
+def is_step(tx):
+    """4.2: only a transaction with data outputs, and not one that is "not a note", is a step of a chain."""
+    s = shape(tx)
+    if s is None or not s["payloads"]:
+        return False
+    p = s["payloads"]
+    return sum(map(len, p)) > MAX_PAYLOAD or all(text_ok(x) for x in p[:record_at(p)])
 
 
 # --- 5 public text ---
@@ -465,11 +503,11 @@ def classify(tx, net):
     if not s["payloads"]:
         return "payment"
     p = s["payloads"]
-    n = next((i for i, x in enumerate(p) if x[0] == 0xFF), len(p))
+    n = record_at(p)
     rec, to = b"".join(p[n:]), len(s["recipients"])
     if sum(map(len, p)) > MAX_PAYLOAD:
         return "cannot-read"
-    if n and not all(text_ok(x) for x in p[:n]):
+    if not is_step(tx):
         return "not-a-note"
     if not rec:
         return "public-note"
@@ -480,6 +518,8 @@ def classify(tx, net):
         return "public-note" if kind in (POINTER, CARD_HASH) and len(rec) == 35 else "cannot-read"
     if s["change"] is None:
         return "end" if len(rec) == 3 else "cannot-read"
+    if kind == PAYMENT and len(rec) == 3:
+        return "payment-that-keeps-the-chain"
     if kind == CARD_HASH and len(rec) == 35 and not to:
         return "card-hash"
     if kind == CARD and not to:
@@ -527,7 +567,7 @@ def signature_ok(view, tx, n=0):  # 9.2, for input n
 def record(tx):
     """The joined payloads from the first FF on, or nothing."""
     p = (shape(tx) or {"payloads": []})["payloads"]
-    return b"".join(p[next((i for i, x in enumerate(p) if x[0] == 0xFF), len(p)):])
+    return b"".join(p[record_at(p):])
 
 
 def is_card_record(tx):
@@ -546,14 +586,13 @@ def next_step(view, op):
     if len(confirmed) > 1:
         return "not-proven", None
     tx, n = confirmed[0]
-    s = shape(tx)
-    return ("chain-broken" if n or s is None or s["tag"] != "continue" else "next"), tx
+    return ("next" if n == 0 and is_step(tx) else "chain-broken"), tx
 
 
 def walk_path(view, card, origin, carrier, target, steps=200):  # 9.3
     """(verdict, the proven transactions from the carrier on)."""
     tx = view.txs.get(carrier)
-    if (tx is None or shape(tx) is None or tx.inputs[0][0] != origin or
+    if (tx is None or not is_step(tx) or tx.inputs[0][0] != origin or
             record(tx) not in (b"\xff\x01\x03" + card, b"\xff\x01\x06" + card_hash(card, origin)) or
             not signature_ok(view, tx)):
         return "not-proven", []
@@ -605,13 +644,62 @@ def is_own(view, scripts, tx):
     return prev is not None and vout < len(prev.outputs) and prev.outputs[vout][1] in scripts
 
 
-def tag_for(view, scripts, op):  # 4.2
+def as_input_0(view, scripts, op):
+    """4.2: what a coin of the notebook does as input 0 of a transaction with data outputs."""
     prev = view.txs.get(op[:32])
     if prev is None:
         return "do-not-write"
-    s = shape(prev)
-    own = s is not None and s["change"] is not None and is_own(view, scripts, prev)
-    return "continue" if own and op == outpoint(prev.txid, s["change"]) else "start"
+    if not is_step(prev) or shape(prev)["change"] is None or op != outpoint(prev.txid, shape(prev)["change"]):
+        return "starts-a-chain"
+    return "continues" if is_own(view, scripts, prev) else "not-as-input-0"
+
+
+def first_coin(view, scripts, coins):
+    """4.2: (what to do, coin) for a new chain. Coins are (sats, outpoint)."""
+    coins = sorted(coins, key=lambda c: (-c[0], c[1]))
+    use = {c[1]: as_input_0(view, scripts, c[1]) for c in coins}
+    if "do-not-write" in use.values():
+        return "do-not-write", None
+    for op, result in use.items():
+        if result != "not-as-input-0":
+            return "write", op
+    return ("pay-it-to-the-notebook-first", coins[0][1]) if coins else ("no-coin", None)
+
+
+def newest_coin(view, scripts, tx):
+    """9.7: where the chain of an own transaction stands: (state, the coin or None)."""
+    while (change := shape(tx)["change"]) is not None:
+        if tx.outputs[change][1] not in scripts:
+            return "passed-on", None
+        op = outpoint(tx.txid, change)
+        spends = [t for t in view.spenders(op) if any(i[0] == op and signature_ok(view, t, n) for n, i in enumerate(t.inputs))]
+        if not spends:
+            return "open", op
+        tx = next((t for t in spends if t.txid in view.confirmed), spends[0])
+        if tx.inputs[0][0] != op or not is_step(tx):
+            return "broken", None
+    return "ended", None
+
+
+def payment_plan(amount, rate, newest, others, card, keep=()):
+    """4.6: a payment without a text. Coins are (sats, outpoint). card: the notebook has a card or card-hash record.
+    keep: the coins of the payment this one replaces.
+    {inputs, record, change} or None when the notebook cannot pay and go on."""
+    keep = list(keep)
+    more_coins = sorted((c for c in others if c not in keep), key=lambda c: (-c[0], c[1]))
+
+    def fill(coins, more, data, must_have_change):
+        for extra in range(len(more) + 1):
+            used = coins + more[:extra]
+            left = sum(c[0] for c in used) - amount
+            change = left - rate * vsize(1, data, len(used))
+            if used and (change >= DUST or not must_have_change and left >= rate * vsize(1, data, len(used), change=0)):
+                return {"inputs": [c[1] for c in used], "record": bool(data), "change": change if change >= DUST else None}
+        return None
+    plan = None if newest in keep else fill(keep, more_coins, [], False)
+    if plan or newest is None:
+        return plan
+    return fill([newest] + [c for c in keep if c != newest], more_coins, [bytes([0xFF, 1, PAYMENT])] if card else [], card)
 
 
 def own_card_records(view, scripts, net):  # 3.3
@@ -633,23 +721,22 @@ def card_before(view, target, steps=50):  # 9.4
     for _ in range(steps + 1):
         if is_card_record(tx):
             return "found", tx.txid
-        if shape(tx)["tag"] == "start":
-            return "start-of-chain", None
         op = tx.inputs[0][0]
         prev = view.txs.get(op[:32])
-        s = shape(prev) if prev else None
-        if s is None or s["change"] is None or op != outpoint(prev.txid, s["change"]):
-            return "not-the-change", None
+        if prev is None:
+            return "not-checked", None
+        if not is_step(prev) or shape(prev)["change"] is None or op != outpoint(prev.txid, shape(prev)["change"]):
+            return "start-of-chain", None
         tx = prev
     return "not-checked", None
 
 
 # --- 10 sizes ---
 
-def vsize(recipients, payloads, inputs=1):
+def vsize(recipients, payloads, inputs=1, change=1):
     """A note with P2WPKH inputs (72-byte signatures) and P2WPKH outputs."""
-    tx = Tx([[bytes(36), CONTINUE, [bytes(72), bytes(33)]]] * inputs,
-            [(0, b"\x00\x14" + bytes(20))] * (recipients + 1) + [(0, op_return(p)) for p in payloads])
+    tx = Tx([[bytes(36), SEQUENCE, [bytes(72), bytes(33)]]] * inputs,
+            [(0, b"\x00\x14" + bytes(20))] * (recipients + change) + [(0, op_return(p)) for p in payloads])
     full, base = len(tx.raw()), len(tx.raw(False))
     return (3 * base + full + 3) // 4
 
@@ -673,11 +760,17 @@ def costs():
         ("Card-hash record, own transaction", 0, 35),
         ("Card-hash record or card pointer behind a public note, added", None, 35),
         ("End of notebook, all to one address", 0, 3),
+        ("Payment from the chain's newest coin, with the record of 3 bytes", 1, 3),
+        ("Payment from other coins, one input, no record", 1, 0),
+        ("Coin paid to the notebook itself before it starts a chain (4.2)", None, 0),
         ("Stage 2, note under a pair key, 100 characters", 1, 144),
     ]
     out = []
     for name, to, size in rows:
-        n = vsize(to, cuts(size)) if to is not None else vsize(0, [bytes(80), bytes(size)]) - vsize(0, [bytes(80)])
+        if to is not None:
+            n = vsize(to, cuts(size))
+        else:
+            n = vsize(0, [bytes(80), bytes(size)]) - vsize(0, [bytes(80)]) if size else vsize(0, [])
         out.append({"what": name, "bytes": size, "outputs": len(cuts(size)), "vbytes": n, "fee_sats_at_2": 2 * n,
                     "sent_to_recipients_sats": 294 * (to or 0)})
     return out
@@ -715,7 +808,8 @@ def build():
                   "Network is regtest (id 3) unless a row says otherwise.",
          "status": "DRAFT, not frozen",
          "missing": ["stage 2 (pair keys, kind 05)", "a merkle proof of confirmation",
-                     "dropping stored results when the chain source changes"]}
+                     "dropping stored results when the chain source changes",
+                     "the choice between two open chains of one notebook (9.7)"]}
 
     v["keys"] = [{
         "bip32_seed": nb.seed.hex(), "network": nb.net, "notebook": nb.n,
@@ -750,7 +844,7 @@ def build():
     def card(nb, g, following, name, mailbox=None):
         return card_bytes(nb.net, g, mailbox or nb.mailbox(g), xwing_public(nb.card_seed(g)), following, name)
 
-    funding = Tx([[bytes(32) + struct.pack("<I", 0), 0xFFFFFFFD]], [(100_000, a.script(0, 1))])
+    funding = Tx([[bytes(32) + struct.pack("<I", 0), SEQUENCE]], [(100_000, a.script(0, 1))])
     origin = outpoint(funding.txid, 0)
     card0, card1 = card(a, 0, com[1], "Ana"), card(a, 1, com[2], "Ana")
     h0 = card_hash(card0, origin)
@@ -943,7 +1037,7 @@ def build():
     # Limits; the long inputs are described, not stored
     def shaped(record, n):
         outs = [(294, b"\x00\x14" + i.to_bytes(20, "big")) for i in range(n)] + [(1000, a.script(1, 0))]
-        return classify(Tx([[op, CONTINUE]], outs + [(0, op_return(x)) for x in split_record(record, 80)]), REGTEST)
+        return classify(Tx([[op, SEQUENCE]], outs + [(0, op_return(x)) for x in split_record(record, 80)]), REGTEST)
 
     def note_of(n, count, extra=74 + 32):
         return shaped(b"\xff\x01\x02" + bytes([count]) + bytes(count * ENTRY + extra), n)
@@ -1001,7 +1095,7 @@ def build():
     # Shapes (4.4, 6)
     chg, ret = (1000, a.script(1, 0)), lambda x: (0, op_return(x))
     pay, foreign = (294, sb), (5000, b"\x51\x20" + det("taproot", 32))
-    one, two = [[op, CONTINUE]], [[op, CONTINUE], [outpoint(det("x", 32), 0), 0xFFFFFFFD]]
+    one, two = [[op, SEQUENCE]], [[op, SEQUENCE], [outpoint(det("x", 32), 0), SEQUENCE]]
     hello, ptr = b"Hello", b"\xff\x01\x04" + carrier
     self_rec, note_rec = (bytes.fromhex(v[k][0]["record"]) for k in ("self_notes", "private_notes"))
     shapes = [
@@ -1015,7 +1109,8 @@ def build():
         ("change of an outside payer", Tx(two, [pay, chg, ret(hello), foreign])),
         ("output after the data, one input", Tx(one, [pay, chg, ret(hello), foreign])),
         ("two outputs after the data", Tx(two, [chg, ret(hello), foreign, foreign])),
-        ("no tag", Tx([[op, 0xFFFFFFFD]], [chg, ret(hello)])),
+        ("another sequence number in input 0", Tx([[op, 0xFFFFFFFF]], [chg, ret(hello)])),
+        ("another sequence number in input 0, payment", Tx([[op, 0]], [foreign, chg])),
         ("no change", Tx(one, [ret(hello)])), ("change is not P2WPKH", Tx(one, [pay, foreign, ret(hello)])),
         ("empty push", Tx(one, [chg, (0, b"\x6a\x00")])),
         ("change is P2WSH", Tx(one, [(1000, b"\x00\x20" + bytes(32)), ret(hello)])),
@@ -1026,7 +1121,7 @@ def build():
         ("push not minimal", Tx(one, [chg, (0, b"\x6a\x4c\x05" + hello)])),
         ("data output with money", Tx(one, [chg, (1, op_return(hello))])),
         ("not UTF-8", Tx(one, [chg, ret(b"\xe4\xbd")])), ("payment", Tx(one, [foreign, chg])),
-        ("payment, change is not P2WPKH", Tx(one, [chg, foreign])), ("self-note", Tx(one, [chg, ret(self_rec)])),
+        ("payment, the last output is not P2WPKH", Tx(one, [chg, foreign])), ("self-note", Tx(one, [chg, ret(self_rec)])),
         ("self-note record with a recipient", Tx(one, [pay, chg, ret(self_rec)])),
         ("private note", Tx(one, [pay, chg, *map(ret, split_record(note_rec, 80))])),
         ("private note, count differs from the outputs", Tx(one, [pay, foreign, chg, ret(note_rec)])),
@@ -1036,69 +1131,104 @@ def build():
             bytes.fromhex(v["private_notes"][1]["record"]), MAX_OUTPUT_BYTES))])),
         ("end without a payout", Tx(one, [ret(b"\xff\x01\x07")])),
         ("end with an output after it", Tx(two, [foreign, ret(b"\xff\x01\x07"), foreign])),
+        ("end with a second data output", Tx(one, [foreign, ret(b"\xff\x01\x07"), ret(b"x")])),
+        ("payment that keeps the chain", Tx(one, [foreign, chg, ret(b"\xff\x01\x08")])),
+        ("the same without a payee", Tx(one, [chg, ret(b"\xff\x01\x08")])),
+        ("the same, one byte too long", Tx(one, [foreign, chg, ret(b"\xff\x01\x08\x00")])),
+        ("the same after a text", Tx(one, [foreign, chg, ret(hello), ret(b"\xff\x01\x08")])),
         ("end", Tx(one, [foreign, ret(b"\xff\x01\x07")])), ("end with an extra byte", Tx(one, [foreign, ret(b"\xff\x01\x07\x00")])),
         ("kind 05, not yet", Tx(one, [pay, chg, ret(b"\xff\x01\x05" + bytes(60))])),
         ("record version 02", Tx(one, [chg, ret(b"\xff\x02\x01" + bytes(60))])), ("marker alone", Tx(one, [chg, ret(b"\xff")]))]
     v["shapes"] = [{"what": n, **tx_json(t), "verdict": classify(t, REGTEST)} for n, t in shapes]
 
     # A signed chain (9)
-    def spend(prev, tag, key, outputs, **kw):
-        vout = kw.get("vout", shape(prev)["change"] if shape(prev) else 0)
-        return Tx([[outpoint(prev.txid, vout), tag]], outputs).sign(0, key, prev.outputs[vout][0])
+    def spend(prev, key, outputs, vout=None):
+        """Spends the change, or the output given."""
+        vout = (shape(prev)["change"] or 0) if vout is None else vout
+        return Tx([[outpoint(prev.txid, vout), SEQUENCE]], outputs).sign(0, key, prev.outputs[vout][0])
     ch = lambda i, sats: (sats, a.script(1, i))  # noqa: E731
     key = lambda i: a.coin_key(1, i)  # noqa: E731
-    t0 = spend(funding, START, a.coin_key(0, 1), [ch(0, 99_000), ret(b"\xff\x01\x06" + h0)])
-    t1 = spend(t0, CONTINUE, key(0), [pay, ch(1, 98_000), ret(b"Hello Bo")])
-    t2 = spend(t1, CONTINUE, key(1), [foreign, ch(2, 92_000)])
+    t0 = spend(funding, a.coin_key(0, 1), [ch(0, 99_000), ret(b"\xff\x01\x06" + h0)])
+    t1 = spend(t0, key(0), [pay, ch(1, 98_000), ret(b"Hello Bo")])
+    t2 = spend(t1, key(1), [foreign, ch(2, 92_000), ret(b"\xff\x01\x08")])
     op3 = outpoint(t2.txid, 1)
     rec3, _ = seal_note(a, op3, [(sb, pkb)], inner(h0, [], "Only for Bo"), det("random 3", 32))
-    t3 = spend(t2, CONTINUE, key(2), [pay, ch(3, 85_000), *map(ret, split_record(rec3, MAX_OUTPUT_BYTES))])
-    t4 = spend(t3, CONTINUE, key(3), [(84_000, foreign[1]), ret(b"\xff\x01\x07")])
-    # Another wallet with the same phrase pays a service that asks for a memo
-    other = spend(t1, 0xFFFFFFFD, key(1), [(90_000, sb), ret(b"memo"), ch(9, 7_000)])
-    after_other = spend(other, CONTINUE, b.coin_key(0, 0), [(80_000, b.script(1, 0)), ret(b"I am Ana")], vout=0)
-    invented = spend(t0, CONTINUE, b.coin_key(0, 0), [ch(1, 98_000), ret(b"never written")])
-    restart = spend(t1, START, key(1), [ch(2, 97_000), ret(b"new chain")])
-    copied = spend(Tx([[bytes(36), 0xFFFFFFFD]], [(50_000, b.script(0, 0))]), START, b.coin_key(0, 0),
+    t3 = spend(t2, key(2), [pay, ch(3, 85_000), *map(ret, split_record(rec3, MAX_OUTPUT_BYTES))])
+    t4 = spend(t3, key(3), [(84_000, foreign[1]), ret(b"\xff\x01\x07")])
+    end2 = spend(t3, key(3), [(84_000, foreign[1]), ret(b"\xff\x01\x07"), ret(b"x")])
+    unknown = spend(t1, key(1), [ch(2, 97_000), ret(b"\xff\x01\x70" + bytes(9))])
+    # Another wallet with the same phrase spends the chain's newest coin. It pays 90,000 to B: without data; with a memo
+    # between the outputs; with a memo behind them, so that B is in the change position; the same with a memo of bytes
+    plain = spend(t1, key(1), [(90_000, sb), ch(9, 7_000)])
+    other = spend(t1, key(1), [(90_000, sb), ret(b"memo"), ch(9, 7_000)])
+    swap = spend(t1, key(1), [ch(9, 7_000), (90_000, sb), ret(b"swap 1234")])
+    binary = spend(t1, key(1), [ch(9, 7_000), (90_000, sb), ret(b"\x80\x01\x02")])
+    after_plain, after_other, after_swap, after_binary = (
+        spend(t, b.coin_key(0, 0), [(80_000, b.script(1, 0)), ret(b"I am Ana")], vout=n)
+        for t, n in ((plain, 0), (other, 0), (swap, 1), (binary, 1)))
+    invented = spend(t0, b.coin_key(0, 0), [ch(1, 98_000), ret(b"never written")])
+    # A pays its newest coin to itself without data, then writes: a new chain
+    to_self = spend(t1, key(1), [ch(2, 97_500)])
+    restart = spend(to_self, key(2), [ch(3, 97_000), ret(b"new chain")])
+    copied = spend(Tx([[bytes(36), SEQUENCE]], [(50_000, b.script(0, 0))]), b.coin_key(0, 0),
                    [(49_000, b.script(1, 0)), ret(b"\xff\x01\x06" + h0)], vout=0)
-    # B writes a tagged transaction whose change is an address of A; A starts a chain with that coin
-    b_fund = Tx([[bytes(36), 0xFFFFFFFD]], [(50_000, b.script(0, 0))])
-    b_card = spend(b_fund, START, b.coin_key(0, 0), [(49_000, a.script(0, 5)), ret(b"\xff\x01\x06" + det("card of B", 32))],
-                   vout=0)
-    a_start = spend(b_card, START, a.coin_key(0, 5), [ch(20, 48_000), ret(b"by A")])
+    # B has a card and puts an address of A where the change belongs. A uses that coin directly (the writer's rule of
+    # 4.2 forbids it), or pays it to itself first, or takes it as a second input
+    b_fund = Tx([[bytes(36), SEQUENCE]], [(50_000, b.script(0, 0))])
+    b_origin = outpoint(b_fund.txid, 0)
+    card_b = card(b, 0, det("next card of B", 32), "Bo")
+    b_card = spend(b_fund, b.coin_key(0, 0), [(49_000, a.script(0, 5)), ret(b"\xff\x01\x06" + card_hash(card_b, b_origin))], vout=0)
+    a_direct = spend(b_card, a.coin_key(0, 5), [ch(20, 48_000), ret(b"by A")])
+    a_self = spend(b_card, a.coin_key(0, 5), [ch(20, 48_700)])
+    a_clean = spend(a_self, key(20), [ch(19, 48_000), ret(b"by A")], vout=0)
+    a_second = Tx([[outpoint(funding.txid, 0), SEQUENCE], [outpoint(b_card.txid, 0), SEQUENCE]], [ch(20, 140_000), ret(b"by A")])
+    a_second.sign(0, a.coin_key(0, 1), 100_000).sign(1, a.coin_key(0, 5), 49_000)
+    # The same with A's mailbox in the change position; and an ordinary note of B to A's mailbox, whose coin A then uses
+    b_box = spend(b_fund, b.coin_key(0, 0), [(49_000, a.script(0, 0)), ret(b"\xff\x01\x06" + card_hash(card_b, b_origin))], vout=0)
+    b_note = spend(b_fund, b.coin_key(0, 0), [(600, a.script(0, 0)), (48_000, b.script(1, 0)), ret(b"Hello Ana"),
+                                               ret(b"\xff\x01\x06" + card_hash(card_b, b_origin))], vout=0)
+    a_box = spend(b_note, a.coin_key(0, 0), [ch(20, 300), ret(b"by A")], vout=0)
     # B continues from the 294 sats it received, not from its own change
-    b_received = spend(t1, CONTINUE, b.coin_key(0, 0), [(290, b.script(1, 0)), ret(b"by B")], vout=0)
+    b_received = spend(t1, b.coin_key(0, 0), [(290, b.script(1, 0)), ret(b"by B")], vout=0)
     # A valid SIGHASH_NONE signature (outputs open to change), and a SIGHASH_ALL one with another last byte
-    none, relabelled = (spend(t0, CONTINUE, key(0), [ch(1, 98_000), ret(b"outputs not signed")]) for _ in range(2))
+    none, relabelled = (spend(t0, key(0), [ch(1, 98_000), ret(b"outputs not signed")]) for _ in range(2))
     pre = none.preimage(0, t0.outputs[0][1], t0.outputs[0][0])
     pre = pre[:36] + bytes(32) + pre[68:-40] + bytes(32) + none.locktime.to_bytes(4, "little") + struct.pack("<I", 2)
     none.inputs[0][2][0] = ecdsa_sign(key(0), sha256(sha256(pre))) + b"\x02"
     relabelled.inputs[0][2][0] = relabelled.inputs[0][2][0][:-1] + b"\x02"
     # Card 1 replaces card 0 on the chain, kind 03
-    t2c = spend(t1, CONTINUE, key(1), [ch(2, 95_000), *map(ret, split_record(b"\xff\x01\x03" + card1, 80))])
-    t3c = spend(t2c, CONTINUE, key(2), [ch(3, 94_000), ret(b"after card 1")])
+    t2c = spend(t1, key(1), [ch(2, 95_000), *map(ret, split_record(b"\xff\x01\x03" + card1, 80))])
+    t3c = spend(t2c, key(2), [ch(3, 94_000), ret(b"after card 1")])
     # Steps a server might make up: outputs changed after signing; another key, but signed for the right coin
-    changed = spend(t0, CONTINUE, key(0), [ch(1, 98_000), ret(b"signed")])
+    changed = spend(t0, key(0), [ch(1, 98_000), ret(b"signed")])
     changed.outputs[1] = ret(b"changed")
-    other_key = Tx([[outpoint(t0.txid, 0), CONTINUE]], [ch(1, 98_000), ret(b"other key")])
+    other_key = Tx([[outpoint(t0.txid, 0), SEQUENCE]], [ch(1, 98_000), ret(b"other key")])
     other_key.inputs[0][2] = [ecdsa_sign(b.coin_key(0, 0), other_key.digest(0, a.script(1, 0), t0.outputs[0][0])) + b"\x01",
                               ec_public(b.coin_key(0, 0))]
-    fake_break = Tx([[outpoint(t0.txid, 0), 0xFFFFFFFD]], [ch(1, 98_000)])
-    fake_t0 = Tx([[origin, START]], t0.outputs)
-    second_input = Tx([[outpoint(t4.txid, 0), CONTINUE], [outpoint(t0.txid, 0), 0xFFFFFFFD]], [ch(1, 98_000), ret(b"x")])
-    second_signed = Tx([[outpoint(t4.txid, 0), CONTINUE], [outpoint(t0.txid, 0), 0xFFFFFFFD]],
+    fake_break = Tx([[outpoint(t0.txid, 0), SEQUENCE]], [ch(1, 98_000)])
+    fake_t0 = Tx([[origin, SEQUENCE]], t0.outputs)
+    second_input = Tx([[outpoint(t4.txid, 0), SEQUENCE], [outpoint(t0.txid, 0), SEQUENCE]], [ch(1, 98_000), ret(b"x")])
+    second_signed = Tx([[outpoint(t4.txid, 0), SEQUENCE], [outpoint(t0.txid, 0), SEQUENCE]],
                        [ch(1, 98_000), ret(b"x")]).sign(1, key(0), t0.outputs[0][0])
-    after_end = Tx([[outpoint(t4.txid, 0), CONTINUE]], [ch(6, 1000), ret(b"after the end")])
+    after_end = Tx([[outpoint(t4.txid, 0), SEQUENCE]], [ch(6, 1000), ret(b"after the end")])
     chain = [funding, t0, t1, t2, t3, t4]
     v["chain"] = {
         "card": "card.card", "origin": origin.hex(),
         "transactions": {n: t.raw().hex() for n, t in (
             ("funding", funding), ("t0 card hash", t0), ("t1 public note", t1), ("t2 payment", t2), ("t3 private note", t3),
-            ("t4 end", t4), ("other wallet spends t1", other), ("payee continues", after_other),
-            ("invented step after t0", invented), ("t1 change spent with START", restart), ("card hash copied", copied), ("B gives its change to A", b_card),
-            ("A starts with that coin", a_start), ("B continues from a received output", b_received),
+            ("t4 end", t4), ("t4 end, then another data output", end2), ("t2 of an unknown kind", unknown),
+            ("another wallet pays B, no data", plain), ("B after that", after_plain),
+            ("another wallet pays B, memo between the outputs", other), ("B after this memo", after_other),
+            ("another wallet pays B, memo last", swap), ("B after the memo in last place", after_swap),
+            ("another wallet pays B, memo of bytes last", binary), ("B after the memo of bytes", after_binary),
+            ("invented step after t0", invented), ("t1 change paid to A itself, no data", to_self),
+            ("A writes after that", restart), ("card hash copied", copied), ("B gives its change to A", b_card),
+            ("A writes with that coin at once", a_direct), ("A pays that coin to itself", a_self),
+            ("A writes after paying itself", a_clean), ("A writes with that coin as second input", a_second),
+            ("B gives its change to A's mailbox", b_box), ("B writes to A", b_note), ("A writes with the coin of B's note", a_box),
+            ("B continues from a received output", b_received),
             ("t2 card 1, kind 03", t2c), ("t3 after card 1", t3c), ("outputs changed after signing", changed),
-            ("signed by another key", other_key), ("made-up spend without a tag", fake_break), ("t0 without a signature", fake_t0),
+            ("signed by another key", other_key), ("made-up spend without data", fake_break), ("t0 without a signature", fake_t0),
             ("change spent as second input", second_input), ("the same, signed", second_signed), ("spends an output of the end", after_end),
             ("signed with SIGHASH_NONE", none), ("last signature byte changed", relabelled))},
         "walks": [{"what": n, "verdict": walk(View(txs, conf), card0, origin, start.txid, end.txid, lim)}
@@ -1106,12 +1236,19 @@ def build():
                       ("t3, all confirmed", chain, chain, t0, t3, 200), ("t0 itself", chain, chain, t0, t0, 200),
                       ("t3 not confirmed", chain, chain[:4], t0, t3, 200), ("limit of 2 steps", chain, chain, t0, t3, 2),
                       ("past the end record", chain, chain, t0, funding, 200),
-                      ("payee of another wallet's spend", [funding, t0, t1, other, after_other],
-                       [funding, t0, t1, other, after_other], t0, after_other, 200),
+                      ("t4, the end record", chain, chain, t0, t4, 200),
+                      ("past an end record with another data output behind it", [*chain[:-1], end2], [*chain[:-1], end2], t0, funding, 200),
+                      ("behind a step of an unknown kind", [funding, t0, t1, unknown], [funding, t0, t1, unknown], t0, unknown, 200),
+                      *((n, [funding, t0, t1, *txs], [funding, t0, t1, *txs], t0, txs[-1], 200) for n, *txs in (
+                          ("payee of another wallet, no data", plain, after_plain),
+                          ("payee of another wallet, memo between the outputs", other, after_other),
+                          ("payee of another wallet, memo of bytes last", binary, after_binary),
+                          ("the memo of another wallet, in last place (known limit, 1.3)", swap),
+                          ("the payee behind that memo (known limit, 1.3)", swap, after_swap))),
                       ("step invented by a server", [funding, t0, invented], [funding, t0, invented], t0, invented, 200),
                       ("signed with SIGHASH_NONE", [funding, t0, none], [funding, t0, none], t0, none, 200),
                       ("last signature byte changed", [funding, t0, relabelled], [funding, t0, relabelled], t0, relabelled, 200),
-                      ("new chain on the same coin", [funding, t0, t1, restart], [funding, t0, t1, restart], t0, restart, 200),
+                      ("new chain after a payment to oneself", [funding, t0, t1, to_self, restart], [funding, t0, t1, to_self, restart], t0, restart, 200),
                       ("signed spend as second input, not confirmed", [funding, t0, second_signed], [funding, t0], t0, t1, 200),
                       ("another wallet's spend, not confirmed", [funding, t0, t1, other], [funding, t0, t1], t0, t3, 200),
                       ("another wallet's spend, not confirmed, beside the confirmed step", [funding, t0, t1, other, t2, t3],
@@ -1134,21 +1271,31 @@ def build():
                            ("the spender is missing", [funding, t0], card0, origin, t0, t3),
                            ("outputs changed after signing", [funding, t0, changed], card0, origin, t0, changed),
                            ("signed by another key", [funding, t0, other_key], card0, origin, t0, other_key),
-                           ("made-up spend without a tag", [funding, t0, fake_break], card0, origin, t0, fake_break),
+                           ("made-up spend without data", [funding, t0, fake_break], card0, origin, t0, fake_break),
                            ("t0 without a signature", [funding, fake_t0], card0, origin, fake_t0, fake_t0),
                            ("change spent as second input, not signed", [funding, t0, second_input], card0, origin, t0, second_input),
                            ("change spent as second input, signed", [funding, t0, second_signed], card0, origin, t0, second_signed),
-                           ("carrier has no tag", [t1, other], card0, outpoint(t1.txid, 1), other, other))],
+                           ("carrier is no step", [t1, other], card0, outpoint(t1.txid, 1), other, other),
+                           ("from B's card: A's note on B's change, if A breaks the writer's rule", [b_fund, b_card, a_direct],
+                            card_b, b_origin, b_card, a_direct),
+                           ("from B's card: A paid that coin to itself first", [b_fund, b_card, a_self, a_clean],
+                            card_b, b_origin, b_card, a_clean),
+                           ("from B's card: A took that coin as second input", [funding, b_fund, b_card, a_second],
+                            card_b, b_origin, b_card, a_second),
+                           ("from B's card: A's note on the coin of B's note", [b_fund, b_note, a_box],
+                            card_b, b_origin, b_note, a_box))],
         "backward": [{"what": n, "result": res, "card_txid": x.hex() if x else None} for n, (res, x) in (
             ("from t3", card_before(View(chain, chain), t3.txid)),
             ("from t3, 2 steps", card_before(View(chain, chain), t3.txid, 2)),
-            ("A's first note on a coin from B", card_before(View([b_fund, b_card, a_start], []), a_start.txid)),
+            ("A's note on B's change, if A breaks the writer's rule", card_before(View([b_fund, b_card, a_direct], []), a_direct.txid)),
+            ("A paid that coin to itself first", card_before(View([b_fund, b_card, a_self, a_clean], []), a_clean.txid)),
+            ("A's note on the coin of B's note", card_before(View([b_fund, b_note, a_box], []), a_box.txid)),
             ("spends an output of the end", card_before(View([*chain, after_end], []), after_end.txid)),
             ("previous transaction missing", card_before(View([t1], []), t1.txid)),
             ("B's note on a received output", card_before(View([funding, t0, t1, b_received], []), b_received.txid)))]}
     # Replacing a card (7.6). t1 is followed by one of these.
     def on_chain(prev, i, rec):
-        return spend(prev, CONTINUE, key(i), [ch(i + 1, prev.outputs[shape(prev)["change"]][0] - 4000),
+        return spend(prev, key(i), [ch(i + 1, prev.outputs[shape(prev)["change"]][0] - 4000),
                                               *map(ret, split_record(rec, 80))])
 
     def full(prev, i, cd):
@@ -1169,8 +1316,8 @@ def build():
     again0, _ = hashed(t1, 1, card0)
     after_again, after_again_card = full(again0, 2, card1)
     eve_first, eve_first_card = full(t1, 1, eve)
-    c_fund = Tx([[bytes(36), 0xFFFFFFFD]], [(50_000, thief.script(0, 1))])
-    elsewhere = spend(c_fund, START, thief.coin_key(0, 1), [(49_000, thief.script(1, 0)),
+    c_fund = Tx([[bytes(36), SEQUENCE]], [(50_000, thief.script(0, 1))])
+    elsewhere = spend(c_fund, thief.coin_key(0, 1), [(49_000, thief.script(1, 0)),
                                                                   *map(ret, split_record(b"\xff\x01\x03" + card1, 80))],
                       vout=0)
     base, contact = [funding, t0, t1], {"card": (card0, origin, t0.txid), "name": "Ana from work"}
@@ -1194,21 +1341,89 @@ def build():
             "contact_name": after["name"]})
 
     # What the owner's app decides from the chain (3.3, 4.2, 7.6)
-    fund2 = Tx([[bytes(32) + struct.pack("<I", 1), 0xFFFFFFFD]], [(60_000, a.script(0, 3))])
+    fund2 = Tx([[bytes(32) + struct.pack("<I", 1), SEQUENCE]], [(60_000, a.script(0, 3))])
     card2 = card(a, 2, com[3], "Ana")
-    again = spend(fund2, START, a.coin_key(0, 3), [
+    again = spend(fund2, a.coin_key(0, 3), [
         ch(5, 59_000), ret(b"\xff\x01\x06" + card_hash(card2, outpoint(fund2.txid, 0)))], vout=0)
     mine = {a.script(k, i) for k in (0, 1) for i in range(21)}
-    view = View([funding, t0, t1, real, fund2, again, copied, b_fund, b_card, a_start, t4, t3, t2], [])
+    view = View([funding, t0, t1, real, fund2, again, copied, b_fund, b_card, b_box, b_note, t4, t3, t2], [])
     names = {funding.txid: "funding", t0.txid: "t0", real.txid: "card 1", again.txid: "card 2 in a second chain"}
     v["own_card_records"] = {"transactions": [t.raw().hex() for t in (funding, t0, t1, real, fund2, again, copied)],
                              "counted": [names.get(t.txid, "not own") for t in own_card_records(view, mine, REGTEST)],
                              "not_written_by_this_app": [names.get(t.txid, "not own") for t in not_written_here(
                                  view, mine, REGTEST, {h0, card_hash(card2, outpoint(fund2.txid, 0))})]}
-    v["tag_for_the_next_note"] = [{"what": n, "spends": o.hex(), "tag": tag_for(view, mine, o)} for n, o in (
+    v["coin_as_input_0"] = [{"what": n, "spends": o.hex(), "result": as_input_0(view, mine, o)} for n, o in (
         ("a top-up", outpoint(funding.txid, 0)), ("the change of the previous own note", outpoint(t0.txid, 0)),
-        ("change of another notebook's tagged transaction, paid to me", outpoint(b_card.txid, 0)),
+        ("the change position of B's transaction, paid to me", outpoint(b_card.txid, 0)),
+        ("the same, paid to my mailbox", outpoint(b_box.txid, 0)),
+        ("my mailbox as recipient of B's note", outpoint(b_note.txid, 0)),
         ("an output of the end record", outpoint(t4.txid, 0)), ("previous transaction unknown", bytes(36)))]
+    v["coin_as_input_0"].append({"what": "that coin after I paid it to myself", "spends": outpoint(a_self.txid, 0).hex(),
+                                 "result": as_input_0(View([b_fund, b_card, a_self], []), mine, outpoint(a_self.txid, 0))})
+    v["first_coin_of_a_chain"] = []
+    for n, coins in (("B's coin is larger", [(49_000, outpoint(b_card.txid, 0)), (600, outpoint(b_note.txid, 0))]),
+                     ("the largest allowed one", [(600, outpoint(b_note.txid, 0)), (60_000, outpoint(fund2.txid, 0))]),
+                     ("only coins from B's change position", [(49_000, outpoint(b_card.txid, 0))]), ("no coin", []),
+                     ("a previous transaction is unknown", [(600, outpoint(b_note.txid, 0)), (500, bytes(36))])):
+        what, coin = first_coin(view, mine, coins)
+        v["first_coin_of_a_chain"].append({"what": n, "coins": [[x, o.hex()] for x, o in coins], "result": what,
+                                           "coin": coin.hex() if coin else None})
+    v["newest_coin"] = []
+    for n, txs in (("nothing spent t1's change", []), ("a payment with the record", [t2]), ("a payment without it", [plain]),
+                   ("the end record", [t2, t3, t4]), ("a memo in last place", [swap]), ("a memo between the outputs", [other])):
+        state, coin = newest_coin(View([funding, t0, t1, *txs], []), mine, t0)
+        v["newest_coin"].append({"what": n, "state": state, "coin": coin.hex() if coin else None})
+
+    # Payments without a text (4.6). Coins: the newest one of the chain and others, each with a made-up outpoint
+    def coin(name, sats):
+        return sats, outpoint(det(name, 32), 0)
+    n1, big, mid, small = coin("newest", 50_000), coin("big", 20_000), coin("middle", 9_000), coin("small", 294)
+    twins = [coin("twin 1", 9_000), coin("twin 2", 9_000)]
+    names = {c[1]: n for c, n in ((n1, "newest"), (big, "20000"), (mid, "9000"), (small, "294"), (twins[0], "9000, twin 1"),
+                                  (twins[1], "9000, twin 2"))}
+    v["payments_without_text"] = {"coins": {n: o.hex() for o, n in names.items()}, "rows": []}
+    for n, amount, rate, newest, others, has_card, *keep in (
+            ("another coin is enough", 10_000, 2, n1, [mid, big], True),
+            ("two other coins are enough", 25_000, 2, n1, [small, mid, big], True),
+            ("another coin leaves a change of 294", 20_000 - 294 - 282, 2, n1, [big], True),
+            ("one sat more: no change, the rest is fee", 20_000 - 293 - 282, 2, n1, [big], True),
+            ("another coin is enough to the sat, no change", 20_000 - 220, 2, n1, [big], True),
+            ("one sat more: the newest coin", 20_000 - 219, 2, n1, [big], True),
+            ("equal amounts go by outpoint", 5_000, 2, n1, twins, True),
+            ("equal amounts, listed the other way round", 5_000, 2, n1, twins[::-1], True),
+            ("a coin that costs more than it brings", 100, 5, n1, [small], True),
+            ("the newest coin and another", 55_000, 2, n1, [mid, big], True),
+            ("the newest coin leaves a change of 294", 50_000 - 294 - 310, 2, n1, [], True),
+            ("one sat more: pay less, or close the notebook", 50_000 - 293 - 310, 2, n1, [], True),
+            ("no card yet: the newest coin without a record", 40_000, 2, n1, [], False),
+            ("no card yet, no change", 50_000 - 220, 2, n1, [], False),
+            ("not enough money", 90_000, 2, n1, [mid, big], True),
+            ("fee raised, one more coin", 19_500, 6, n1, [mid, big], True, big),
+            ("fee raised, a larger coin has come in", 8_000, 6, n1, [mid, big], True, mid),
+            ("fee raised, the newest coin is needed", 8_000, 12, n1, [mid], True, mid),
+            ("fee raised, the newest coin was already in", 5_000, 6, n1, [big], True, n1)):
+        plan = payment_plan(amount, rate, newest, others, has_card, keep)
+        if plan:
+            assert n1[1] not in plan["inputs"] or not has_card or plan["inputs"][0] == n1[1] and plan["record"] and plan["change"]
+            plan = {**plan, "inputs": [names[o] for o in plan["inputs"]]}
+        v["payments_without_text"]["rows"].append({"what": n, "amount": amount, "sats_per_vbyte": rate, "newest": names[newest[1]],
+                                                   "others": [names[c[1]] for c in others], "notebook_has_a_card": has_card, "replaces_a_payment_from": [names[c[1]] for c in keep],
+                                                   "payment": plan})
+
+    # The next address (3.1) and the next notebook (3.3)
+    v["next_index"] = [{"what": n, "used": u, "confirmed": c, "top_up": bool(odd), "index": next_index(u, c, odd, 1 + odd)}
+                       for n, u, c, odd in (
+        ("nothing used", [], [], 0), ("in a row", [0, 1, 2], [0, 1, 2], 0), ("a hole is filled", [0, 1, 3], [0, 1, 3], 0),
+        ("20 past the last confirmed one", list(range(25)), list(range(5)) + [5], 0),
+        ("21 past it: wait", list(range(26)), list(range(6)) + [4], 0),
+        ("nothing confirmed, 20 waiting", list(range(20)), [], 0), ("nothing confirmed, 19 waiting", list(range(19)), [], 0),
+        ("first top-up", [0], [0], 1), ("a top-up after mailboxes", [0, 1, 2, 4], [0, 1, 2, 4], 1),
+        ("top-ups, too many waiting", list(range(1, 24, 2)), [3], 1))]
+    v["next_notebook"] = []
+    for confirmed in ([], [False], [True, False], [False, False], [True, False, False], [False, True, False], [True, False, False, True]):
+        ok, n = may_create(confirmed), len(confirmed)
+        assert ok == (n in restored([*confirmed, True])), confirmed
+        v["next_notebook"].append({"confirmed_history": confirmed, "may_be_created": ok, "a_restore_would_find_it": n in restored([*confirmed, True])})
 
     # Notes to A after a restore that found three card records (3.3)
     count = len(own_card_records(view, mine, REGTEST))
