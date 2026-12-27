@@ -173,7 +173,7 @@ class WaveFourScreenshotsTest {
             // The external wallet pays, and the leftover was sent to the notebook.
             Shot("sheet-change-refused", Route.COMPOSE, externalShort.copy(
                 ui = externalShort.ui.copy(payFrom = "wallet:${payer.id}"),
-                compose = externalShort.compose.copy(sheetKind = "change"), change = externalShort.change.copy(changeError = EXTERNAL_CHANGE),
+                compose = externalShort.compose.copy(sheetKind = "change"), change = externalShort.change.copy(changeError = EXTERNAL_CHANGE, changeDefaultChoice = "wallet:${payer.id}"),
             )) { r -> r.onNode(hasText(walletPays(payer.label)) and hasAnyAncestor(hasScrollAction())).performScrollTo(); Unit },
             viaOptions("sheet-passphrase-off", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = false) }),
             viaOptions("sheet-passphrase", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
@@ -222,7 +222,7 @@ class WaveFourScreenshotsTest {
             },
             // The external wallet pays, and the leftover was sent to the notebook.
             Shot("pay-from-change-refused-external", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = true, fundExternal = true, fundingReady = true,
-                payFrom = "wallet:${pfCoins.ui.fundingWallets.first().id}", mixedLinkageHint = false, watchOnly = false, changeChoice = "notebook"), change = pfCoins.change.copy(changeError = EXTERNAL_CHANGE))) { r ->
+                payFrom = "wallet:${pfCoins.ui.fundingWallets.first().id}", mixedLinkageHint = false, watchOnly = false, changeChoice = "notebook"), change = pfCoins.change.copy(changeError = EXTERNAL_CHANGE, changeDefaultChoice = "wallet:${pfCoins.ui.fundingWallets.first().id}"))) { r ->
                 r.onNodeWithText(walletPays(pfCoins.ui.fundingWallets.first().label)).performScrollTo(); Unit
             },
             Shot("change", Route.CHANGE, ch),
