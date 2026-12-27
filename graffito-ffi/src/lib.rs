@@ -247,6 +247,30 @@ pub fn storage_round_trip(account: String) -> bool {
     }
 }
 
+/// The body of a JNI entry point: `f` with the `Env` of the calling thread, and
+/// its value as it is. An exception `f` leaves pending is thrown in the Java
+/// caller when the entry point returns. A panic is not caught here: it cannot
+/// leave an `extern "system"` function, so it ends the process.
+#[cfg(target_os = "android")]
+fn entry<'l, T>(env: &mut jni::EnvUnowned<'l>, f: impl FnOnce(&mut jni::Env<'l>) -> T) -> T {
+    match env.with_env_no_catch(|env| Ok::<T, jni::errors::Error>(f(env))).into_outcome() {
+        jni::Outcome::Ok(v) => v,
+        jni::Outcome::Err(_) | jni::Outcome::Panic(_) => unreachable!("neither is made above"),
+    }
+}
+
+/// The text of a Java string; an error when it is null.
+#[cfg(target_os = "android")]
+fn java_text(env: &jni::Env, s: &jni::objects::JString) -> jni::errors::Result<String> {
+    Ok(String::from(s.mutf8_chars(env)?))
+}
+
+/// A new Java string to return, or null.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+fn java_string(env: &mut jni::Env, s: impl AsRef<str>) -> jni::sys::jstring {
+    env.new_string(s).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
 /// JNI entry for `com.byteapps.graffito.NativeBridge.nativeInit(Context)`:
 /// populates `ndk_context` (the keystore code's JavaVM + context source) and
 /// registers the host handles with graffito-platform. `context` must be the
@@ -256,32 +280,31 @@ pub fn storage_round_trip(account: String) -> bool {
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
-    mut env: jni::JNIEnv,
+    mut env: jni::EnvUnowned,
     _class: jni::objects::JClass,
     context: jni::objects::JObject,
 ) {
+    use jni::{jni_sig, jni_str};
     android_log::redirect_stdio_to_logcat();
-    use std::sync::Once;
-    static INIT: Once = Once::new();
-    INIT.call_once(|| {
-        let vm = env.get_java_vm().expect("java vm");
-        let global = env.new_global_ref(&context).expect("context global ref");
-        // ndk_context keeps the raw pointers for the process lifetime.
-        let ctx_ptr = global.as_obj().as_raw();
-        std::mem::forget(global);
-        unsafe {
-            ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), ctx_ptr.cast());
-        }
+    let dir = entry(&mut env, |env| {
+        use std::sync::Once;
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            let vm = env.get_java_vm().expect("java vm");
+            // ndk_context keeps the raw pointers for the process lifetime.
+            let ctx_ptr = env.new_global_ref(&context).expect("context global ref").into_raw();
+            unsafe {
+                ndk_context::initialize_android_context(vm.get_raw().cast(), ctx_ptr.cast());
+            }
+        });
+        let mut dir = || -> jni::errors::Result<String> {
+            let f = env.call_method(&context, jni_str!("getFilesDir"), jni_sig!("()Ljava/io/File;"), &[])?.l()?;
+            let p = env.call_method(&f, jni_str!("getAbsolutePath"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+            let p = env.cast_local::<jni::objects::JString>(p)?;
+            java_text(env, &p)
+        };
+        dir()
     });
-    let dir = (|| -> jni::errors::Result<String> {
-        let f = env.call_method(&context, "getFilesDir", "()Ljava/io/File;", &[])?.l()?;
-        let p = env
-            .call_method(&f, "getAbsolutePath", "()Ljava/lang/String;", &[])?
-            .l()?;
-        let js = jni::objects::JString::from(p);
-        let s: String = env.get_string(&js)?.into();
-        Ok(s)
-    })();
     if let Ok(dir) = dir {
         graffito_platform::android::set_host(graffito_platform::android::HostHandles {
             // No Activity in the native app's Application context; the
@@ -302,15 +325,14 @@ pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreFaultClassifierTest_nativeClassify<'l>(
-    mut env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     throwable: jni::objects::JObject<'l>,
 ) -> jni::sys::jstring {
-    let out = graffito_platform::keychain::test_classify_throwable(&mut env, &throwable);
-    match env.new_string(out) {
-        Ok(s) => s.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
+    entry(&mut env, |env| {
+        let out = graffito_platform::keychain::test_classify_throwable(env, &throwable);
+        java_string(env, out)
+    })
 }
 
 /// Test hooks only: JNI entry for the instrumented `KeystoreLevelTest`'s
@@ -319,15 +341,14 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreFaultClassifierTest_na
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeClassifyGenerate<'l>(
-    mut env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     throwable: jni::objects::JObject<'l>,
 ) -> jni::sys::jstring {
-    let out = graffito_platform::keychain::test_classify_generate(&mut env, &throwable);
-    match env.new_string(out) {
-        Ok(s) => s.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
+    entry(&mut env, |env| {
+        let out = graffito_platform::keychain::test_classify_generate(env, &throwable);
+        java_string(env, out)
+    })
 }
 
 /// Test hooks only: JNI entry for `KeystoreLevelTest`'s
@@ -336,19 +357,15 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeClassi
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStrongBoxAttempt<'l>(
-    mut env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     account: jni::objects::JString<'l>,
 ) -> jni::sys::jstring {
-    let account: String = match env.get_string(&account) {
-        Ok(s) => s.into(),
-        Err(_) => return std::ptr::null_mut(),
-    };
-    let out = graffito_platform::keychain::test_strongbox_attempt(&mut env, &account);
-    match env.new_string(out) {
-        Ok(s) => s.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
+    entry(&mut env, |env| {
+        let Ok(account) = java_text(env, &account) else { return std::ptr::null_mut() };
+        let out = graffito_platform::keychain::test_strongbox_attempt(env, &account);
+        java_string(env, out)
+    })
 }
 
 /// Test hooks only: `KeystoreLevelTest`'s `nativeSetFault(String): Boolean`,
@@ -356,15 +373,11 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStrong
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeSetFault<'l>(
-    mut env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     word: jni::objects::JString<'l>,
 ) -> jni::sys::jboolean {
-    let word: String = match env.get_string(&word) {
-        Ok(s) => s.into(),
-        Err(_) => return 0,
-    };
-    graffito_platform::keychain::test_fault::set(&word).into()
+    entry(&mut env, |env| java_text(env, &word).is_ok_and(|word| graffito_platform::keychain::test_fault::set(&word)))
 }
 
 /// Test hooks only: `KeystoreLevelTest`'s `nativeTakeProbeBlob(): byte[]`,
@@ -372,13 +385,13 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeSetFau
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeTakeProbeBlob<'l>(
-    env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
 ) -> jni::sys::jbyteArray {
-    match env.byte_array_from_slice(&graffito_platform::keychain::test_fault::take_probe_blob()) {
-        Ok(a) => a.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
+    entry(&mut env, |env| {
+        let blob = graffito_platform::keychain::test_fault::take_probe_blob();
+        env.byte_array_from_slice(&blob).map_or(std::ptr::null_mut(), |a| a.into_raw())
+    })
 }
 
 /// Test hooks only: `KeystoreLevelTest`'s `nativeWipeBytes(byte[],
@@ -387,12 +400,12 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeTakePr
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeWipeBytes<'l>(
-    mut env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     array: jni::objects::JByteArray<'l>,
     pending: jni::objects::JThrowable<'l>,
 ) {
-    graffito_platform::keychain::test_wipe_java_bytes(&mut env, &array, pending);
+    entry(&mut env, |env| graffito_platform::keychain::test_wipe_java_bytes(env, &array, pending));
 }
 
 /// Test hooks only: `KeystoreLevelTest`'s `nativeStore(String, String):
@@ -401,22 +414,16 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeWipeBy
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStore<'l>(
-    mut env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     account: jni::objects::JString<'l>,
     value: jni::objects::JString<'l>,
 ) -> jni::sys::jboolean {
-    let account: String = match env.get_string(&account) {
-        Ok(s) => s.into(),
-        Err(_) => return 0,
-    };
-    let value: String = match env.get_string(&value) {
-        Ok(s) => s.into(),
-        Err(_) => return 0,
-    };
-    let ok = is_test_account(&account)
-        && graffito_platform::keychain::store_secret_protected(&account, &value, false).is_ok();
-    ok.into()
+    entry(&mut env, |env| {
+        let (Ok(account), Ok(value)) = (java_text(env, &account), java_text(env, &value)) else { return false };
+        is_test_account(&account)
+            && graffito_platform::keychain::store_secret_protected(&account, &value, false).is_ok()
+    })
 }
 
 /// Test hooks only: `KeystoreLevelTest`'s `nativeStoreAnswer(String, String):
@@ -424,19 +431,21 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStore<
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStoreAnswer<'l>(
-    mut env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     account: jni::objects::JString<'l>,
     value: jni::objects::JString<'l>,
 ) -> jni::sys::jstring {
     use graffito_platform::keychain as kc;
-    let account: String = env.get_string(&account).map(Into::into).unwrap_or_default();
-    let value: String = env.get_string(&value).map(Into::into).unwrap_or_default();
-    let out = match is_test_account(&account) {
-        true => kc::store_secret_protected(&account, &value, false).map_or_else(|e| kc::test_error_word(&e), |()| "ok"),
-        false => "refused",
-    };
-    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+    entry(&mut env, |env| {
+        let account = java_text(env, &account).unwrap_or_default();
+        let value = java_text(env, &value).unwrap_or_default();
+        let out = match is_test_account(&account) {
+            true => kc::store_secret_protected(&account, &value, false).map_or_else(|e| kc::test_error_word(&e), |()| "ok"),
+            false => "refused",
+        };
+        java_string(env, out)
+    })
 }
 
 /// Test hooks only: `KeystoreLevelTest`'s `nativeLoad(String): String`, the
@@ -445,22 +454,24 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStoreA
 #[cfg(all(target_os = "android", feature = "test-hooks"))]
 #[no_mangle]
 pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeLoad<'l>(
-    mut env: jni::JNIEnv<'l>,
+    mut env: jni::EnvUnowned<'l>,
     _class: jni::objects::JClass<'l>,
     account: jni::objects::JString<'l>,
 ) -> jni::sys::jstring {
     use graffito_platform::keychain as kc;
-    let account: String = env.get_string(&account).map(Into::into).unwrap_or_default();
-    let out = if is_test_account(&account) {
-        match kc::load_secret_protected(&account, "") {
-            Ok(Some(v)) => format!("ok:{}", v.as_str()),
-            Ok(None) => "not-found".into(),
-            Err(e) => kc::test_error_word(&e).into(),
-        }
-    } else {
-        "refused".into()
-    };
-    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+    entry(&mut env, |env| {
+        let account = java_text(env, &account).unwrap_or_default();
+        let out = if is_test_account(&account) {
+            match kc::load_secret_protected(&account, "") {
+                Ok(Some(v)) => format!("ok:{}", v.as_str()),
+                Ok(None) => "not-found".into(),
+                Err(e) => kc::test_error_word(&e).into(),
+            }
+        } else {
+            "refused".into()
+        };
+        java_string(env, out)
+    })
 }
 
 #[cfg(test)]

@@ -102,7 +102,7 @@ cannot use it and is GPL-3.0-or-later instead.
 
 | Library | Version | License | Used for |
 |---|---|---|---|
-| [jni](https://crates.io/crates/jni) | 0.21 | MIT OR Apache-2.0 | Keystore, clipboard, intents via JNI |
+| [jni](https://crates.io/crates/jni) | 0.22 | MIT OR Apache-2.0 | Keystore, clipboard, intents via JNI |
 | [ndk-context](https://crates.io/crates/ndk-context) | 0.1 | MIT OR Apache-2.0 | JavaVM/Activity handles from the NativeActivity |
 
 ## Companion web pages (JavaScript, vendored in `docs/companion/`)

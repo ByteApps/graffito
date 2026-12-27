@@ -687,31 +687,44 @@ pub fn set_secure_screen(_win: &slint::Window, _on: bool) {}
 /// the Keystore backend (JavaVM + Activity context via ndk_context).
 #[cfg(target_os = "android")]
 mod android_jni {
-    use jni::objects::{JObject, JValue};
-    use jni::JNIEnv;
+    use jni::objects::{JObject, JString, JValue};
+    use jni::strings::JNIStr;
+    use jni::{jni_sig, jni_str, Env};
 
     const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
 
     fn with_env_ctx<T>(
-        f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>,
+        f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>,
     ) -> Result<T, String> {
         let ctx = ndk_context::android_context();
-        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
-            .map_err(|e| format!("JavaVM: {e}"))?;
-        let mut env = vm.attach_current_thread().map_err(|e| format!("attach: {e}"))?;
-        let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-        match f(&mut env, &context) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                if env.exception_check().unwrap_or(false) {
+        if ctx.vm().is_null() {
+            return Err("JavaVM: null pointer".into());
+        }
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+        let context = ctx.context().cast();
+        // Attached for just this call, unless the thread already was. The
+        // exception is described and cleared inside: the attachment takes
+        // away whatever is left pending.
+        vm.attach_current_thread_for_scope(|env| {
+            let context = unsafe { env.as_cast_raw::<JObject>(&context) }?;
+            Ok::<_, jni::errors::Error>(f(env, &context).map_err(|e| {
+                if env.exception_check() {
                     // Stack trace to logcat (W/System.err) — the only way to
                     // see WHICH call threw from a shipped build.
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
-                Err(format!("{e}"))
-            }
-        }
+                format!("{e}")
+            }))
+        })
+        .map_err(|e| format!("attach: {e}"))?
+    }
+
+    /// The text of a `String` result; an error when it is null.
+    fn text(env: &mut Env, s: JObject) -> jni::errors::Result<String> {
+        let s = env.cast_local::<JString>(s)?;
+        let chars = s.mutf8_chars(env)?;
+        Ok(String::from(chars))
     }
 
     /// activity.getWindow().getDecorView().getRootWindowInsets()
@@ -740,56 +753,59 @@ mod android_jni {
         let app = crate::android_app().ok_or_else(|| "no android app".to_string())?;
         let activity_ptr = app.activity_as_ptr();
         with_env_ctx(|env, _ctx| {
-            let activity = unsafe { JObject::from_raw(activity_ptr as jni::sys::jobject) };
-            let window = env.call_method(&activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
-            let decor = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
-            let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+            let activity_ptr = activity_ptr as jni::sys::jobject;
+            let activity = unsafe { env.as_cast_raw::<JObject>(&activity_ptr) }?;
+            let window = env.call_method(&activity, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
+            let decor = env.call_method(&window, jni_str!("getDecorView"), jni_sig!("()Landroid/view/View;"), &[])?.l()?;
+            let version = env.find_class(jni_str!("android/os/Build$VERSION"))?;
+            let sdk = env.get_static_field(&version, jni_str!("SDK_INT"), jni_sig!(jint))?.i()?;
             let mut insets = env
-                .call_method(&decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[])?
+                .call_method(&decor, jni_str!("getRootWindowInsets"), jni_sig!("()Landroid/view/WindowInsets;"), &[])?
                 .l()?;
             if insets.is_null() && sdk >= 30 {
                 let wm = env
-                    .call_method(&activity, "getWindowManager", "()Landroid/view/WindowManager;", &[])?
+                    .call_method(&activity, jni_str!("getWindowManager"), jni_sig!("()Landroid/view/WindowManager;"), &[])?
                     .l()?;
                 let metrics = env
-                    .call_method(&wm, "getCurrentWindowMetrics", "()Landroid/view/WindowMetrics;", &[])?
+                    .call_method(&wm, jni_str!("getCurrentWindowMetrics"), jni_sig!("()Landroid/view/WindowMetrics;"), &[])?
                     .l()?;
                 insets = env
-                    .call_method(&metrics, "getWindowInsets", "()Landroid/view/WindowInsets;", &[])?
+                    .call_method(&metrics, jni_str!("getWindowInsets"), jni_sig!("()Landroid/view/WindowInsets;"), &[])?
                     .l()?;
             }
             if insets.is_null() {
                 return Err(jni::errors::Error::NullPtr("getRootWindowInsets"));
             }
             if sdk >= 30 {
-                let ty = |env: &mut JNIEnv, name: &str| -> jni::errors::Result<i32> {
-                    env.call_static_method("android/view/WindowInsets$Type", name, "()I", &[])?.i()
+                let ty = |env: &mut Env, name: &JNIStr| -> jni::errors::Result<i32> {
+                    let class = env.find_class(jni_str!("android/view/WindowInsets$Type"))?;
+                    env.call_static_method(&class, name, jni_sig!("()I"), &[])?.i()
                 };
-                let read = |env: &mut JNIEnv, method: &str, mask: i32| -> jni::errors::Result<(i32, i32)> {
+                let read = |env: &mut Env, method: &JNIStr, mask: i32| -> jni::errors::Result<(i32, i32)> {
                     let ins = env
-                        .call_method(&insets, method, "(I)Landroid/graphics/Insets;", &[JValue::Int(mask)])?
+                        .call_method(&insets, method, jni_sig!("(I)Landroid/graphics/Insets;"), &[JValue::Int(mask)])?
                         .l()?;
-                    Ok((env.get_field(&ins, "top", "I")?.i()?, env.get_field(&ins, "bottom", "I")?.i()?))
+                    Ok((env.get_field(&ins, jni_str!("top"), jni_sig!(jint))?.i()?, env.get_field(&ins, jni_str!("bottom"), jni_sig!(jint))?.i()?))
                 };
-                let status = ty(env, "statusBars")?;
-                let nav = ty(env, "navigationBars")?;
-                let cutout = ty(env, "displayCutout")?;
-                let gest = ty(env, "systemGestures")?;
-                let mand = ty(env, "mandatorySystemGestures")?;
-                let tap = ty(env, "tappableElement")?;
-                let vis = read(env, "getInsets", status | nav | cutout)?;
-                let ign = read(env, "getInsetsIgnoringVisibility", status | nav | cutout)?;
+                let status = ty(env, jni_str!("statusBars"))?;
+                let nav = ty(env, jni_str!("navigationBars"))?;
+                let cutout = ty(env, jni_str!("displayCutout"))?;
+                let gest = ty(env, jni_str!("systemGestures"))?;
+                let mand = ty(env, jni_str!("mandatorySystemGestures"))?;
+                let tap = ty(env, jni_str!("tappableElement"))?;
+                let vis = read(env, jni_str!("getInsets"), status | nav | cutout)?;
+                let ign = read(env, jni_str!("getInsetsIgnoringVisibility"), status | nav | cutout)?;
                 // One-time survey of every inset type: which one carries the
                 // gesture bar differs by device/OS, and this is the only way
                 // to learn it from a shipped build.
                 static SURVEYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                 if !SURVEYED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    let n = read(env, "getInsets", nav)?;
-                    let s_ = read(env, "getInsets", status)?;
-                    let c = read(env, "getInsets", cutout)?;
-                    let g = read(env, "getInsets", gest)?;
-                    let m = read(env, "getInsets", mand)?;
-                    let t = read(env, "getInsets", tap)?;
+                    let n = read(env, jni_str!("getInsets"), nav)?;
+                    let s_ = read(env, jni_str!("getInsets"), status)?;
+                    let c = read(env, jni_str!("getInsets"), cutout)?;
+                    let g = read(env, jni_str!("getInsets"), gest)?;
+                    let m = read(env, jni_str!("getInsets"), mand)?;
+                    let t = read(env, jni_str!("getInsets"), tap)?;
                     println!(
                         "cb: insets-survey status={s_:?} nav={n:?} cutout={c:?} gestures={g:?} mandatory={m:?} tappable={t:?} ignoring-vis={ign:?}"
                     );
@@ -799,8 +815,8 @@ mod android_jni {
                 // reserves its strip.
                 Ok((vis.0.max(ign.0), vis.1.max(ign.1)))
             } else {
-                let top = env.call_method(&insets, "getSystemWindowInsetTop", "()I", &[])?.i()?;
-                let bottom = env.call_method(&insets, "getSystemWindowInsetBottom", "()I", &[])?.i()?;
+                let top = env.call_method(&insets, jni_str!("getSystemWindowInsetTop"), jni_sig!("()I"), &[])?.i()?;
+                let bottom = env.call_method(&insets, jni_str!("getSystemWindowInsetBottom"), jni_sig!("()I"), &[])?.i()?;
                 Ok((top, bottom))
             }
         })
@@ -810,29 +826,30 @@ mod android_jni {
     /// context.getPackageManager().getPackageInfo(context.getPackageName(), 0).
     pub fn package_version() -> Result<(String, i64), String> {
         with_env_ctx(|env, context| {
-            let pkg = env.call_method(context, "getPackageName", "()Ljava/lang/String;", &[])?.l()?;
+            let pkg = env.call_method(context, jni_str!("getPackageName"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
             let pm = env
-                .call_method(context, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?
+                .call_method(context, jni_str!("getPackageManager"), jni_sig!("()Landroid/content/pm/PackageManager;"), &[])?
                 .l()?;
             let info = env
                 .call_method(
                     &pm,
-                    "getPackageInfo",
-                    "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
+                    jni_str!("getPackageInfo"),
+                    jni_sig!("(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;"),
                     &[JValue::Object(&pkg), JValue::Int(0)],
                 )?
                 .l()?;
-            let name_obj = env.get_field(&info, "versionName", "Ljava/lang/String;")?.l()?;
+            let name_obj = env.get_field(&info, jni_str!("versionName"), jni_sig!(java.lang.String))?.l()?;
             let name = if name_obj.is_null() {
                 String::new()
             } else {
-                env.get_string(&jni::objects::JString::from(name_obj))?.to_string_lossy().into_owned()
+                text(env, name_obj)?
             };
-            let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+            let version = env.find_class(jni_str!("android/os/Build$VERSION"))?;
+            let sdk = env.get_static_field(&version, jni_str!("SDK_INT"), jni_sig!(jint))?.i()?;
             let code = if sdk >= 28 {
-                env.call_method(&info, "getLongVersionCode", "()J", &[])?.j()?
+                env.call_method(&info, jni_str!("getLongVersionCode"), jni_sig!("()J"), &[])?.j()?
             } else {
-                i64::from(env.get_field(&info, "versionCode", "I")?.i()?)
+                i64::from(env.get_field(&info, jni_str!("versionCode"), jni_sig!(jint))?.i()?)
             };
             Ok((name, code))
         })
@@ -846,12 +863,12 @@ mod android_jni {
     pub fn font_scale() -> Result<f32, String> {
         with_env_ctx(|env, context| {
             let res = env
-                .call_method(context, "getResources", "()Landroid/content/res/Resources;", &[])?
+                .call_method(context, jni_str!("getResources"), jni_sig!("()Landroid/content/res/Resources;"), &[])?
                 .l()?;
             let cfg = env
-                .call_method(&res, "getConfiguration", "()Landroid/content/res/Configuration;", &[])?
+                .call_method(&res, jni_str!("getConfiguration"), jni_sig!("()Landroid/content/res/Configuration;"), &[])?
                 .l()?;
-            Ok(env.get_field(&cfg, "fontScale", "F")?.f()?)
+            Ok(env.get_field(&cfg, jni_str!("fontScale"), jni_sig!(jfloat))?.f()?)
         })
     }
 
@@ -879,18 +896,19 @@ mod android_jni {
             let cm = env
                 .call_method(
                     context,
-                    "getSystemService",
-                    "(Ljava/lang/String;)Ljava/lang/Object;",
+                    jni_str!("getSystemService"),
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
                     &[JValue::Object(&name)],
                 )?
                 .l()?;
             let label = env.new_string("graffito")?;
             let value = env.new_string(text)?;
+            let class = env.find_class(jni_str!("android/content/ClipData"))?;
             let clip = env
                 .call_static_method(
-                    "android/content/ClipData",
-                    "newPlainText",
-                    "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                    &class,
+                    jni_str!("newPlainText"),
+                    jni_sig!("(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"),
                     &[JValue::Object(&label), JValue::Object(&value)],
                 )?
                 .l()?;
@@ -899,30 +917,31 @@ mod android_jni {
                 let desc = env
                     .call_method(
                         &clip,
-                        "getDescription",
-                        "()Landroid/content/ClipDescription;",
+                        jni_str!("getDescription"),
+                        jni_sig!("()Landroid/content/ClipDescription;"),
                         &[],
                     )?
                     .l()?;
-                let bundle = env.new_object("android/os/PersistableBundle", "()V", &[])?;
+                let class = env.find_class(jni_str!("android/os/PersistableBundle"))?;
+                let bundle = env.new_object(&class, jni_sig!("()V"), &[])?;
                 let key = env.new_string("android.content.extra.IS_SENSITIVE")?;
                 env.call_method(
                     &bundle,
-                    "putBoolean",
-                    "(Ljava/lang/String;Z)V",
-                    &[JValue::Object(&key), JValue::Bool(1)],
+                    jni_str!("putBoolean"),
+                    jni_sig!("(Ljava/lang/String;Z)V"),
+                    &[JValue::Object(&key), JValue::Bool(true)],
                 )?;
                 env.call_method(
                     &desc,
-                    "setExtras",
-                    "(Landroid/os/PersistableBundle;)V",
+                    jni_str!("setExtras"),
+                    jni_sig!("(Landroid/os/PersistableBundle;)V"),
                     &[JValue::Object(&bundle)],
                 )?;
             }
             env.call_method(
                 &cm,
-                "setPrimaryClip",
-                "(Landroid/content/ClipData;)V",
+                jni_str!("setPrimaryClip"),
+                jni_sig!("(Landroid/content/ClipData;)V"),
                 &[JValue::Object(&clip)],
             )?;
             Ok(())
@@ -946,34 +965,34 @@ mod android_jni {
             let cm = env
                 .call_method(
                     context,
-                    "getSystemService",
-                    "(Ljava/lang/String;)Ljava/lang/Object;",
+                    jni_str!("getSystemService"),
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
                     &[JValue::Object(&name)],
                 )?
                 .l()?;
             let clip = env
-                .call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?
+                .call_method(&cm, jni_str!("getPrimaryClip"), jni_sig!("()Landroid/content/ClipData;"), &[])?
                 .l()?;
             if clip.is_null() {
                 return Ok(None);
             }
-            let n = env.call_method(&clip, "getItemCount", "()I", &[])?.i()?;
+            let n = env.call_method(&clip, jni_str!("getItemCount"), jni_sig!("()I"), &[])?.i()?;
             if n == 0 {
                 return Ok(None);
             }
             let item = env
                 .call_method(
                     &clip,
-                    "getItemAt",
-                    "(I)Landroid/content/ClipData$Item;",
+                    jni_str!("getItemAt"),
+                    jni_sig!("(I)Landroid/content/ClipData$Item;"),
                     &[JValue::Int(0)],
                 )?
                 .l()?;
             let cs = env
                 .call_method(
                     &item,
-                    "coerceToText",
-                    "(Landroid/content/Context;)Ljava/lang/CharSequence;",
+                    jni_str!("coerceToText"),
+                    jni_sig!("(Landroid/content/Context;)Ljava/lang/CharSequence;"),
                     &[JValue::Object(context)],
                 )?
                 .l()?;
@@ -981,11 +1000,9 @@ mod android_jni {
                 return Ok(None);
             }
             let s = env
-                .call_method(&cs, "toString", "()Ljava/lang/String;", &[])?
+                .call_method(&cs, jni_str!("toString"), jni_sig!("()Ljava/lang/String;"), &[])?
                 .l()?;
-            let js = jni::objects::JString::from(s);
-            let out = env.get_string(&js).map(|v| v.to_string_lossy().into_owned())?;
-            Ok(Some(out))
+            Ok(Some(text(env, s)?))
         })
     }
 
@@ -994,30 +1011,32 @@ mod android_jni {
     pub fn open_url(url: &str) -> Result<(), String> {
         with_env_ctx(|env, context| {
             let url = env.new_string(url)?;
+            let class = env.find_class(jni_str!("android/net/Uri"))?;
             let uri = env
                 .call_static_method(
-                    "android/net/Uri",
-                    "parse",
-                    "(Ljava/lang/String;)Landroid/net/Uri;",
+                    &class,
+                    jni_str!("parse"),
+                    jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
                     &[JValue::Object(&url)],
                 )?
                 .l()?;
             let action = env.new_string("android.intent.action.VIEW")?;
+            let class = env.find_class(jni_str!("android/content/Intent"))?;
             let intent = env.new_object(
-                "android/content/Intent",
-                "(Ljava/lang/String;Landroid/net/Uri;)V",
+                &class,
+                jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
                 &[JValue::Object(&action), JValue::Object(&uri)],
             )?;
             env.call_method(
                 &intent,
-                "addFlags",
-                "(I)Landroid/content/Intent;",
+                jni_str!("addFlags"),
+                jni_sig!("(I)Landroid/content/Intent;"),
                 &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
             )?;
             env.call_method(
                 context,
-                "startActivity",
-                "(Landroid/content/Intent;)V",
+                jni_str!("startActivity"),
+                jni_sig!("(Landroid/content/Intent;)V"),
                 &[JValue::Object(&intent)],
             )?;
             Ok(())
