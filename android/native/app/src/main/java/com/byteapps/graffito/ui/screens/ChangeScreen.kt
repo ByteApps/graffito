@@ -70,8 +70,38 @@ internal fun ChangeSection(ui: UiView, view: ChangeView, detail: BringIntoViewRe
 /** A place for the leftover: the shell's [key] for it, its name and one line on what it means. */
 internal data class ChangePlace(val key: String, val title: String, val line: String)
 
-/** Every place Change offers, in order. The one list: Pay from and the short Change sheet both draw it. */
-internal fun changePlaces(ui: UiView, view: ChangeView): List<ChangePlace> = buildList {
+/**
+ * Who pays, as the shell names it ("notebook", "spending" or "wallet:<id>"), when that is one payer for certain; else null.
+ * [activeWallets] are the external wallets in use by the shell: only such a one is asked where the change goes.
+ */
+internal fun certainPayer(payFrom: String, external: Boolean, mixed: Boolean, spending: Boolean, activeWallets: List<String>): String? = when {
+    mixed -> null
+    external -> payFrom.takeIf { it.startsWith("wallet:") && it.removePrefix("wallet:") in activeWallets }
+    payFrom == "notebook" || (payFrom == "spending" && spending) -> payFrom
+    else -> null
+}
+
+/**
+ * Whether [payer] always refuses [place], as `State::change_paid_by` in the shell: one payer sends the leftover back to
+ * itself or to a typed address, and a watch-only notebook to itself only. Of a payer that is not certain (null) nothing is said.
+ */
+internal fun payerRefusesPlace(payer: String?, place: String, watchOnly: Boolean): Boolean = when {
+    payer == null || place == payer -> false
+    place == "custom" -> watchOnly && payer == "notebook"
+    else -> true
+}
+
+/**
+ * The places Change offers, in order: not one that the payer always refuses, unless it is picked now (its reason is
+ * under the list). The one list: Pay from and the short Change sheet both draw it.
+ */
+internal fun changePlaces(ui: UiView, view: ChangeView): List<ChangePlace> {
+    val payer = certainPayer(ui.payFrom, ui.fundExternal, ui.mixedLinkageHint, ui.spendingCapable && ui.spendingEnabled, ui.fundingWallets.filter { it.active }.map { it.id })
+    val picked = effectiveChangeChoice(ui, view)
+    return allChangePlaces(ui, view).filter { it.key == picked || !payerRefusesPlace(payer, it.key, ui.watchOnly) }
+}
+
+private fun allChangePlaces(ui: UiView, view: ChangeView): List<ChangePlace> = buildList {
     if (ui.spendingCapable && ui.spendingEnabled) {
         // The shell's line is "<address> · change #<n>".
         val address = view.changeSpendingLine.substringBefore(" · ")

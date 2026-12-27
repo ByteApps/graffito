@@ -148,7 +148,8 @@ class WaveTwoPendingNoteTest {
 
     @Test fun orphanedNoteUsesTheTypedStatus() {
         show("note-orphaned")
-        rule.onNodeWithText("Orphaned").assertIsDisplayed()
+        rule.onNodeWithText("Can't be published").assertIsDisplayed()
+        assertEquals("jargon", 0, onText("Orphaned"))
         assertEquals(0, onText("Confirmed"))
     }
 

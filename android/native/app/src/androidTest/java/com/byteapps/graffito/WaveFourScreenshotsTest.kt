@@ -8,6 +8,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
@@ -172,7 +173,7 @@ class WaveFourScreenshotsTest {
             // The external wallet pays, and the leftover was sent to the notebook.
             Shot("sheet-change-refused", Route.COMPOSE, externalShort.copy(
                 ui = externalShort.ui.copy(payFrom = "wallet:${payer.id}"),
-                compose = externalShort.compose.copy(sheetKind = "change"), change = externalShort.change.copy(changeError = EXTERNAL_CHANGE),
+                compose = externalShort.compose.copy(sheetKind = "change"), change = externalShort.change.copy(changeError = EXTERNAL_CHANGE, changeDefaultChoice = "wallet:${payer.id}"),
             )) { r -> r.onNode(hasText(walletPays(payer.label)) and hasAnyAncestor(hasScrollAction())).performScrollTo(); Unit },
             viaOptions("sheet-passphrase-off", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = false) }),
             viaOptions("sheet-passphrase", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
@@ -187,7 +188,13 @@ class WaveFourScreenshotsTest {
                 ui = pf.ui.copy(spendEnough = true, fundingWallets = pf.ui.fundingWallets.takeLast(1).map { it.copy(expanded = true, busy = false, coins = emptyList()) }),
                 payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false),
             )) { r -> r.onNodeWithText("Check this wallet again").performScrollTo(); Unit },
-            Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
+            // The external wallet pays with its two coins, and is shut: its row says so.
+            Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(
+                ui = pf.ui.copy(fundExternal = true, fundingReady = true, payFrom = "wallet:aa", mixedLinkageHint = false, spendEnough = true, payfromSelectedLine = "220,000 sats", changeChoice = "wallet:aa",
+                    fundingWallets = pf.ui.fundingWallets.map { w -> if (w.id == "aa") w.copy(expanded = false, coins = listOf("200000", "20000").mapIndexed { i, sats -> pfCoins.payFrom.nbPanelCoins.first().copy(outpoint = "aa:$i", value = sats, selected = true) }) else w }),
+                payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false),
+                change = pf.change.copy(changeDefaultChoice = "wallet:aa"),
+            )) { r -> r.onNodeWithText("2 coins · ", substring = true, useUnmergedTree = true).performScrollTo().assertIsDisplayed(); Unit },
             Shot("pay-from-two-wallets", Route.PAY_FROM, pf.copy(
                 ui = pf.ui.copy(fundExternal = false, mixedLinkageHint = true, spendEnough = false, payfromSelectedLine = "35,000 sats"),
                 compose = pf.compose.copy(costSize = "", costFee = "", costLine = "Only one external wallet can pay for a note. Choose coins from only one of them.", coinsRefused = true),
@@ -203,7 +210,7 @@ class WaveFourScreenshotsTest {
                 payFrom = pf.payFrom.copy(nbPanelCoins = pfCoins.payFrom.nbPanelCoins, fundingNotebookBalance = pfCoins.payFrom.fundingNotebookBalance),
                 compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
             )),
-            // The shell's sentence sends the user to Pay from; here it says "here".
+            // The shell's sentence sends the user to Pay from; here it says "below".
             Shot("pay-from-coins-gone", Route.PAY_FROM, pf.copy(
                 ui = pf.ui.copy(fundExternal = true, fundingReady = true, mixedLinkageHint = false, spendEnough = false, payfromSelectedLine = "0 sats"),
                 compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The coins you chose are gone. Choose coins in Pay from.", coinsRefused = false),
@@ -215,7 +222,7 @@ class WaveFourScreenshotsTest {
             },
             // The external wallet pays, and the leftover was sent to the notebook.
             Shot("pay-from-change-refused-external", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = true, fundExternal = true, fundingReady = true,
-                payFrom = "wallet:${pfCoins.ui.fundingWallets.first().id}", mixedLinkageHint = false, watchOnly = false, changeChoice = "notebook"), change = pfCoins.change.copy(changeError = EXTERNAL_CHANGE))) { r ->
+                payFrom = "wallet:${pfCoins.ui.fundingWallets.first().id}", mixedLinkageHint = false, watchOnly = false, changeChoice = "notebook"), change = pfCoins.change.copy(changeError = EXTERNAL_CHANGE, changeDefaultChoice = "wallet:${pfCoins.ui.fundingWallets.first().id}"))) { r ->
                 r.onNodeWithText(walletPays(pfCoins.ui.fundingWallets.first().label)).performScrollTo(); Unit
             },
             Shot("change", Route.CHANGE, ch),
