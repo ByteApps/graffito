@@ -644,7 +644,8 @@ def classify(tx, net):
 class View:
     """What a chain server returned. Nothing in it is trusted. confirmed: in the order of the blocks."""
 
-    def __init__(self, txs, confirmed):
+    def __init__(self, txs, confirmed, net=REGTEST):
+        self.net = net
         self.txs, self.confirmed = {t.txid: t for t in txs}, {t.txid: i for i, t in enumerate(confirmed)}
 
     def spenders(self, op):
@@ -662,20 +663,20 @@ def signature_ok(view, tx, n=0):  # 9.2, for input n
             ecdsa_verify(wit[1], tx.digest(n, spk, sats), wit[0][:-1]))
 
 
-def record(tx):
-    """The joined payloads from the first FF on, or nothing."""
-    p = (shape(tx) or {"payloads": []})["payloads"]
-    return b"".join(p[record_at(p):])
+def card_record(tx, net):
+    """7.6: the card or card-hash record of a transaction, or nothing. The one place that takes such a record from a
+    transaction, for contacts and for the owner: what classify cannot read never counts."""
+    if classify(tx, net) not in ("card", "card-hash", "public-note"):
+        return b""
+    p = shape(tx)["payloads"]
+    rec = b"".join(p[record_at(p):])
+    return rec if rec[:3] in (b"\xff\x01\x03", b"\xff\x01\x06") else b""
 
 
-def is_card_record(tx):
-    return record(tx)[:3] in (b"\xff\x01\x03", b"\xff\x01\x06")
-
-
-def record_hash(tx):
-    """The card hash of a card or card-hash record."""
-    rec = record(tx)
-    return rec[3:35] if rec[2] == CARD_HASH else card_hash(rec[3:], tx.inputs[0][0])
+def record_hash(tx, net):
+    """The card hash of a card or card-hash record, or None."""
+    rec = card_record(tx, net)
+    return None if not rec else rec[3:35] if rec[2] == CARD_HASH else card_hash(rec[3:], tx.inputs[0][0])
 
 
 def next_step(view, op):
@@ -697,7 +698,7 @@ def walk_path(view, card, origin, carrier, target, steps=200):  # 9.3
     """(verdict, the proven transactions from the carrier on)."""
     tx = view.txs.get(carrier)
     if (tx is None or not is_step(tx) or tx.inputs[0][0] != origin or
-            record(tx) not in (b"\xff\x01\x03" + card, b"\xff\x01\x06" + card_hash(card, origin)) or
+            card_record(tx, view.net) not in (b"\xff\x01\x03" + card, b"\xff\x01\x06" + card_hash(card, origin)) or
             not signature_ok(view, tx)):
         return "not-proven", []
     if tx.txid not in view.confirmed:
@@ -731,14 +732,14 @@ def replace_card(view, contact, new, net):  # 7.6
         return result, contact
     last, promised = path[-1] if path else None, promises(old[0])
     if (result != "proven" or last.inputs[0][0] != new[1] or
-            record(last) not in (b"\xff\x01\x03" + new[0], b"\xff\x01\x06" + card_hash(new[0], new[1]))):
+            card_record(last, net) not in (b"\xff\x01\x03" + new[0], b"\xff\x01\x06" + card_hash(new[0], new[1]))):
         return "stranger", contact
     for tx in path[1:-1]:
-        rec = record(tx)
-        promised = promised or adds_promise(old[0], tx)
+        rec = card_record(tx, net)  # one that cannot be read takes no place
+        promised = promised or adds_promise(old[0], tx, net)
         if rec[:3] == b"\xff\x01\x06" and rec[3:] in (card_hash(with_promise(old[0], x), tx.inputs[0][0]) for x in (0, 1)):
             continue  # the card the reader holds, recorded again, with the promise or without
-        if rec[:3] == b"\xff\x01\x03" and promised and rec[3 + NAME:] and not promises(rec[3:]):
+        if rec[:3] == b"\xff\x01\x03" and promised and not promises(rec[3:]):
             continue  # it could not be accepted (condition 5), so it takes no place
         if rec[:3] == b"\xff\x01\x06" or rec[:3] == b"\xff\x01\x03" and opens_commitment(old[0], rec[3:], net):
             return "stranger", contact  # the place of the successor is taken, or may be
@@ -747,20 +748,19 @@ def replace_card(view, contact, new, net):  # 7.6
     return "replaced", {"card": new, "name": contact["name"]}
 
 
-def adds_promise(card, tx):
+def adds_promise(card, tx, net):
     """7.8: this step records the same card, with the promise."""
-    rec = record(tx)
+    rec = card_record(tx, net)
     return (rec == b"\xff\x01\x06" + card_hash(with_promise(card), tx.inputs[0][0]) or
-            rec[:3] == b"\xff\x01\x03" and rec[3:3 + NAME] == card[:NAME] and promises(rec[3:]) and
-            classify(tx, card[0]) == "card")
+            rec[:3] == b"\xff\x01\x03" and rec[3:3 + NAME] == card[:NAME] and promises(rec[3:]))
 
 
 def contact_at(view, contact, target, net):
     """7.8: (verdict of 9.3, the contact as it is at target). The reader takes over what it meets on the way."""
     result, path = walk_path(view, *contact["card"], target)
     for tx in path[1:]:
-        rec, card = record(tx), contact["card"][0]
-        if adds_promise(card, tx):
+        rec, card = card_record(tx, net), contact["card"][0]
+        if adds_promise(card, tx, net):
             card = rec[3:] if rec[2] == CARD else with_promise(card)
             contact = {"card": (card, tx.inputs[0][0], tx.txid), "name": contact["name"]}
         elif rec[:3] == b"\xff\x01\x03":
@@ -794,7 +794,8 @@ def as_input_0(view, scripts, op, written=(), checked=(), steps=200):
             return "do-not-write"
         if not own:
             return "not-as-input-0"
-        if prev.txid in checked or is_card_record(prev) and record_hash(prev) in written:
+        own = record_hash(prev, view.net)
+        if prev.txid in checked or own is not None and own in written:
             return "continues"
         result, op = "continues", prev.inputs[0][0]
     return "not-checked"
@@ -889,7 +890,7 @@ def payment_plan(amount, rate, newest, others, card, keep=(), mailbox=()):
 
 
 def own_card_records(view, scripts, net):  # 3.3
-    return [t for t in view.txs.values() if is_card_record(t) and classify(t, net) in ("card", "card-hash", "public-note") and
+    return [t for t in view.txs.values() if card_record(t, net) and
             is_own(view, scripts, t)]
 
 
@@ -917,14 +918,14 @@ def proof_setting(found, published=()):
 
 def not_written_here(view, scripts, net, written):  # 7.6
     """Own card records the app did not write. written: the card hashes it did."""
-    return [t for t in own_card_records(view, scripts, net) if record_hash(t) not in written]
+    return [t for t in own_card_records(view, scripts, net) if record_hash(t, net) not in written]
 
 
 def card_before(view, target, steps=50):  # 9.4
     """(result, txid of the nearest earlier transaction with a card record). A hint; walk() proves it."""
     tx = view.txs[target]
     for _ in range(steps + 1):
-        if is_card_record(tx):
+        if card_record(tx, view.net):
             return "found", tx.txid
         op = tx.inputs[0][0]
         prev = view.txs.get(op[:32])
@@ -1919,6 +1920,35 @@ def build():
             "own_cards_of_kind_03": [c.hex() for c in published],
             "found": [f and {"card": f[0], "name": f[1], "promise": f[2]} for f in found], "setting": proof_setting(found, published)})
     assert find_card({0: plain0}, card_hash(plain0, o0), o1, [""]) is None  # another transaction's origin does not fit
+
+    # Card records in a layout that cannot be read (6.1, 6.4) count for nobody (7.6, 7.8, 9.3, 9.4); the last ones do.
+    # Each stands on t1; behind it the owner records card 1
+    v["card_records_that_count"] = {"notebook": "keys[0]", "chain_before": ["funding", "t0 card hash", "t1 public note"], "rows": []}
+    before, coin1, other_box = [funding, t0, t1], outpoint(t1.txid, 1), (294, sb)
+    for whose, cd in (("card 0 with the promise", with_promise(card0)), ("card 1", card1)):
+        full_rec, hash_rec = b"\xff\x01\x03" + cd, b"\xff\x01\x06" + card_hash(cd, coin1)
+        for n, to, text, rec, known in (
+                ("cut after the first 1,302 bytes", [], [], full_rec[:3 + NAME], cd[:NAME]), ("behind a text", [], [b"Hello"], full_rec, cd),
+                ("with a recipient", [other_box], [], full_rec, cd), ("its hash, with a recipient and no text", [other_box], [], hash_rec, cd),
+                ("its hash, one byte too long", [], [], hash_rec + b"\0", cd),
+                ("whole", [], [], full_rec, cd), ("its hash", [], [], hash_rec, cd),
+                ("its hash behind a text, with a recipient", [other_box], [b"Hello"], hash_rec, cd)):
+            tx = spend(t1, key(1), [*to, ch(2, 94_000), *map(ret, text + split_record(rec, 80))])
+            own1, own1_card = full(tx, 2, card1)
+            view1, held0 = View([*before, tx, own1], [*before, tx, own1]), {"card": (card0, origin, t0.txid), "name": "Ana"}
+            carried = (known, coin1, tx.txid)
+            walked, after = contact_at(view1, held0, tx.txid, REGTEST)
+            v["card_records_that_count"]["rows"].append({
+                "what": f"{whose}: {n}", "transaction": tx.raw().hex(), "card": known.hex(), "verdict": classify(tx, REGTEST),
+                "contact": {"walk_from_card_0": walked, "card_after": {card0: "card 0", with_promise(card0): "card 0 with the promise",
+                                                                       card1: "card 1"}[after["card"][0]],
+                            "handed_over": replace_card(view1, held0, carried, REGTEST)[0], "walk_from_this_card": walk(view1, *carried, tx.txid),
+                            "card_1_right_behind": replace_card(view1, held0, own1_card, REGTEST)[0]},
+                "transaction_of_card_1_behind": own1.raw().hex(),
+                "owner": {"counted": tx in own_card_records(view1, mine, REGTEST),
+                          "reported": tx in not_written_here(view1, mine, REGTEST, {h0}),
+                          "walk_back_ends_here": as_input_0(view1, mine, outpoint(tx.txid, len(to)), {card_hash(known, coin1)}, (), 1)},
+                "backward": {tx.txid: "this one", t0.txid: "card 0"}[card_before(view1, tx.txid)[1]]})
 
     # The next address (3.1) and the next notebook (3.3)
     v["next_index"] = [{"what": n, "used": u, "confirmed": c, "top_up": bool(odd), "index": next_index(u, c, odd, 1 + odd)}
