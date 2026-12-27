@@ -93,22 +93,23 @@ fn verdict(record: &[u8], result: Result<String, OpenError>) -> &'static str {
     match result {
         Ok(_) => "opened",
         Err(OpenError::CannotRead(_)) => "cannot-read",
-        Err(OpenError::CannotOpen) if record[2] == 0x81 => "wrong-password",
-        Err(OpenError::CannotOpen) => "cannot-read",
+        Err(OpenError::CannotOpen) => match cannot_open_shown_as(record[2] == 0x81) {
+            CannotOpenShown::WrongPassword => "wrong-password",
+            // The vectors have one word for both.
+            CannotOpenShown::CouldNotBeOpened => "cannot-read",
+        },
         Err(e) => panic!("{e:?}"),
     }
 }
 
-/// The hash and HKDF written out from RFC 5869 and 2.2, with no code of ours.
-fn hkdf_by_hand(tag: &str, ikm: &[u8], info: &[u8]) -> [u8; 32] {
-    use hmac::{Hmac, KeyInit, Mac};
-    let mac = |key: &[u8], data: &[u8]| -> [u8; 32] {
-        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).unwrap();
-        mac.update(data);
-        mac.finalize().into_bytes().into()
-    };
-    let extracted = mac(format!("graffito/r1/{tag}").as_bytes(), ikm);
-    mac(&extracted, &[info, &[1]].concat())
+/// HKDF of the `hkdf` crate, whose expand step our code does not use.
+fn hkdf_of_the_crate(tag: &str, ikm: &[u8], info: &[u8]) -> [u8; 32] {
+    let salt = format!("graffito/r1/{tag}");
+    let mut out = [0; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(salt.as_bytes()), ikm)
+        .expand(info, &mut out)
+        .unwrap();
+    out
 }
 
 // --- vectors ---
@@ -278,7 +279,7 @@ fn vector_of_a_text_with_a_control_character() {
     let input: [u8; 36] = array(row, "first_input");
     let record = bytes_of(row, "record");
     let got = open(&me, &input, &record, None);
-    assert_eq!(got, Err(OpenError::CannotOpen));
+    assert_eq!(got, Err(OpenError::CannotRead(CannotRead::Text)));
     assert_eq!(verdict(&record, got), text_of(row, "result"));
 
     // It is the text that is refused: the seal itself is good.
@@ -288,6 +289,44 @@ fn vector_of_a_text_with_a_control_character() {
     let aad = [&ctx[..], &record[..3]].concat();
     let plain = crate::crypt::open_aad(&body, &aad, &record[3..]).unwrap();
     assert!(plain.iter().any(|b| b.is_ascii_control()));
+}
+
+/// With the right password a bad text is not shown as a wrong password.
+#[test]
+fn a_bad_text_behind_the_right_password_cannot_be_read() {
+    let me = my_key();
+    let kind = Kind::SelfNote { password: true };
+    let block = PasswordBlock {
+        salt: [3; 16],
+        costs: cheap(),
+    };
+    let head = [&kind.header()[..], &block.to_bytes()].concat();
+    let ctx = context(kind, me.network, &INPUT, &[]).unwrap();
+    let body = body_key(&me.secret, block.key("secret").as_deref(), &ctx);
+    let aad = [&ctx[..], &head].concat();
+    let record_of = |text: &[u8]| {
+        let sealed = crate::crypt::seal_with_nonce_aad(&body, &aad, &[4; 24], text).unwrap();
+        [&head[..], &sealed].concat()
+    };
+
+    let good = record_of(b"ab");
+    assert_eq!(try_open(&good, Some("secret")).as_deref(), Ok("ab"));
+    for text in [&b"a\x07b"[..], b"a\rb", b"a\xffb"] {
+        let record = record_of(text);
+        let got = try_open(&record, Some("secret"));
+        assert_eq!(got, Err(OpenError::CannotRead(CannotRead::Text)));
+        assert_eq!(verdict(&record, got), "cannot-read");
+        let got = try_open(&record, Some("Secret"));
+        assert_eq!(got, Err(OpenError::CannotOpen));
+        assert_eq!(verdict(&record, got), "wrong-password");
+    }
+}
+
+#[test]
+fn only_a_note_with_a_password_shows_a_wrong_password() {
+    assert_eq!(cannot_open_shown_as(true), CannotOpenShown::WrongPassword);
+    let without = cannot_open_shown_as(false);
+    assert_eq!(without, CannotOpenShown::CouldNotBeOpened);
 }
 
 // --- keys ---
@@ -333,20 +372,20 @@ fn a_wiped_key_is_empty() {
     assert_eq!(key.secret, [0; 32]);
 }
 
-/// The place of every part in the two HKDF calls, against HMAC written out.
+/// The place of every part in the two HKDF calls, against the crate.
 #[test]
 fn the_keys_are_hkdf_as_the_format_writes_it() {
     let (secret, pw, ctx, fresh) = ([1; 32], [2; 32], [3; 32], [4; 32]);
     let info = [&b"key"[..], &ctx].concat();
-    let with = hkdf_by_hand("body", &[secret, pw].concat(), &info);
+    let with = hkdf_of_the_crate("body", &[secret, pw].concat(), &info);
     assert_eq!(*body_key(&secret, Some(&pw), &ctx), with);
-    let without = hkdf_by_hand("body", &secret, &info);
+    let without = hkdf_of_the_crate("body", &secret, &info);
     assert_eq!(*body_key(&secret, None, &ctx), without);
 
     use sha2::{Digest, Sha256};
     let what = Sha256::digest(b"graffito/r1/draw-for\0text");
     let info = [&b"nonce"[..], &ctx, &what].concat();
-    let draw = hkdf_by_hand("draw", &[secret, fresh].concat(), &info);
+    let draw = hkdf_of_the_crate("draw", &[secret, fresh].concat(), &info);
     assert_eq!(draw_nonce(&secret, &fresh, &ctx, b"text"), draw[..24]);
 }
 

@@ -63,6 +63,9 @@ pub enum CannotRead {
     WrongRecipients,
     /// The password block asks for costs that are not allowed (8.2).
     PasswordCosts,
+    /// The note was opened, but what is in it is not valid text (5.2).
+    /// [`read_note`] never says this: it takes the key to know.
+    Text,
 }
 
 /// Says what the payloads are, in the order of 6.4.

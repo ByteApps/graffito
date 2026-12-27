@@ -782,7 +782,7 @@ pub fn pw_key(
     wiped_pw_key(password, salt, t, m_log2, p).map(|key| *key)
 }
 
-/// [`pw_key`] that leaves no unwiped copy of the key behind.
+/// [`pw_key`] that returns the key in a wiped buffer.
 pub(crate) fn wiped_pw_key(
     password: &str,
     salt: &[u8; 16],

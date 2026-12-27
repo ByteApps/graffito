@@ -104,13 +104,15 @@ impl std::error::Error for SealError {}
 /// Why a note was not opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenError {
-    /// The bytes are not a self-note this version can read. Anyone sees that
-    /// without a key or a password.
+    /// Not a self-note this version can read. Anyone sees that without a key
+    /// or a password, except for [`CannotRead::Text`]: there the key and the
+    /// password were right.
     CannotRead(CannotRead),
     /// The note has a password and none was given.
     PasswordNeeded,
     /// It does not open. Not said why: another notebook, another first input,
-    /// a wrong password or damaged bytes.
+    /// a wrong password or damaged bytes. [`cannot_open_shown_as`] says what the
+    /// user sees.
     CannotOpen,
     /// Not enough memory for the password. The note stays locked.
     OutOfMemory,
@@ -128,6 +130,26 @@ impl core::fmt::Display for OpenError {
 }
 
 impl std::error::Error for OpenError {}
+
+/// What the user sees for [`OpenError::CannotOpen`] (6.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CannotOpenShown {
+    /// "Could not be opened".
+    CouldNotBeOpened,
+    /// Wrong password, with the password field. A damaged note shows as this
+    /// too.
+    WrongPassword,
+}
+
+/// How [`OpenError::CannotOpen`] is shown. `password` is that of the note, as in
+/// [`super::read::Note::SelfNote`]: `false` for kind `01`, `true` for `81`.
+pub const fn cannot_open_shown_as(password: bool) -> CannotOpenShown {
+    if password {
+        CannotOpenShown::WrongPassword
+    } else {
+        CannotOpenShown::CouldNotBeOpened
+    }
+}
 
 /// Seals `text` into a whole record of kind `01`, or `81` with a password.
 ///
@@ -222,7 +244,7 @@ pub fn open_self_note(
     let plain = open_aad(&body_key, &aad, sealed)
         .map(Zeroizing::new)
         .map_err(|_| OpenError::CannotOpen)?;
-    let text = read_text(&plain).ok_or(OpenError::CannotOpen)?;
+    let text = read_text(&plain).ok_or(OpenError::CannotRead(CannotRead::Text))?;
     Ok(PrivateText(text.to_owned()))
 }
 

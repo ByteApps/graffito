@@ -18,12 +18,18 @@ fn is_refused(c: char) -> bool {
 }
 
 /// What a writer makes of typed text: CR LF and a single CR become LF, and
-/// nothing else changes. Refuses what is not valid text then. The result is
-/// the only copy it makes, so a caller with private text can wipe it.
+/// nothing else changes. Refuses what is not valid text then, before it copies
+/// anything. The result is the only copy it makes, so a caller with private
+/// text can wipe it.
 pub fn clean_text(text: &str) -> Result<String, WriteError> {
     if text.is_empty() {
         return Err(WriteError::Empty);
     }
+    if text.contains(|c| c != '\r' && is_refused(c)) {
+        return Err(WriteError::ControlCharacter);
+    }
+    // The result is never longer than the text, so the buffer never grows and
+    // no part of the text stays in an older one.
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -32,7 +38,6 @@ pub fn clean_text(text: &str) -> Result<String, WriteError> {
                 chars.next_if_eq(&'\n');
                 out.push('\n');
             }
-            c if is_refused(c) => return Err(WriteError::ControlCharacter),
             c => out.push(c),
         }
     }
