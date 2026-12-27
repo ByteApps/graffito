@@ -552,6 +552,8 @@ pub struct State {
     pub(in crate::app) can_ask_to_unlock: bool,
     /// `BootOptions::asks_before_import`.
     pub(in crate::app) asks_before_import: bool,
+    /// `BootOptions::asks_import_questions`.
+    pub(in crate::app) asks_import_questions: bool,
     /// The user's saved choice (config.json "ask_to_unlock"); `None` = never
     /// chosen, which is on. What counts is [`State::asks_to_unlock`].
     pub(in crate::app) ask_to_unlock_saved: Option<bool>,
@@ -1540,6 +1542,7 @@ impl State {
                 reveal_asked: false,
                 person_ask: None,
                 person_pass: None,
+                import_asked: None,
                 material: Default::default(),
                 pending_import: None,
                 pending_mnemonic: None,
@@ -1600,6 +1603,7 @@ impl State {
             block_screenshots_saved: None,
             can_ask_to_unlock: false,
             asks_before_import: false,
+            asks_import_questions: false,
             ask_to_unlock_saved: None,
             ask_off: AskOff::Idle,
             saved_key_present: false,
@@ -2042,6 +2046,8 @@ mod key_storage_tests;
 mod create_guard_tests;
 #[cfg(test)]
 mod replace_key_tests;
+#[cfg(test)]
+mod dice_tests;
 #[cfg(test)]
 mod driver_boot_order_tests;
 #[cfg(test)]

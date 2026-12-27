@@ -15,6 +15,7 @@
 
 use super::*;
 use crate::*;
+use app_core::phrase_check::PhraseConcern;
 
 /// What the person is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +89,17 @@ pub(in crate::app) struct PersonAsk {
     /// For [`PersonFor::ReplaceQuantum`]: the screen's fields at the tap. The
     /// key is made from the fields, and only from the ones it was confirmed for.
     typed: Option<QuantumInput>,
+    /// For an import: its phrase was asked about before the prompt, and the
+    /// answer still counts after it.
+    phrase_ok: bool,
+}
+
+/// An import that stopped at `UiView::import_question`. No `Debug`: `text` is
+/// the key (wiped when it is dropped).
+pub(in crate::app) struct ImportAsked {
+    question: ImportQuestion,
+    text: Zeroizing<String>,
+    phrase_ok: bool,
 }
 
 impl PersonAsk {
@@ -132,6 +144,7 @@ impl State {
             modals: unlock::dialogs(&self.view),
             mark: self.person_mark(),
             typed: self.quantum_input(what),
+            phrase_ok: false,
         });
         boot_keys::confirm_person_here(&self.poster, self.host.clone(), self.keys.material.clone(), what.reason());
     }
@@ -198,7 +211,7 @@ impl State {
         match action {
             // The one permission that waits: for the end of the quiz.
             Action::Onboarding(a) => return self.dispatch_onboarding(a),
-            Action::ImportKey(a) => self.dispatch_import_key(a),
+            Action::ImportKey(ImportKeyAction::ImportConfirm(text)) => self.confirm_import(text.as_str(), p.phrase_ok),
             Action::Quiz(a) => self.dispatch_quiz(a),
             Action::Modals(a) => self.dispatch_modals(a),
             Action::QuantumKeys(a) => self.dispatch_quantum_keys(a),
@@ -283,7 +296,7 @@ impl State {
     pub(in crate::app) fn create_waits_for_person(&mut self, a: &OnboardingAction) -> bool {
         use OnboardingAction as O;
         let create =
-            matches!(a, O::DoorCreate(_) | O::DoorCreateDevice(_) | O::DoorCreateDice(_) | O::DoorCreateWithSalt(_));
+            matches!(a, O::DoorCreate(_) | O::DoorCreateDevice(_) | O::DoorCreateDice(_) | O::DoorCreateDiceMixed | O::DoorCreateWithSalt(_));
         if !create
             || self.view.ui.screen != Route::Onboarding
             || self.welcome_busy != WelcomeBusy::Idle
@@ -323,12 +336,12 @@ impl State {
     /// Whether this front end asks before an import. One that does not yet
     /// (`BootOptions::asks_before_import`) imports as it always did.
     fn asks_before_import(&self) -> bool {
-        self.asks_before_import || self.can_ask_to_unlock
+        self.asks_before_import || self.can_ask_to_unlock || self.asks_import_questions
     }
 
     /// Confirm on the import screen, with text that parses: `true` when the
     /// import does not go on now.
-    pub(in crate::app) fn import_waits_for_person(&mut self, text: &str) -> bool {
+    pub(in crate::app) fn import_waits_for_person(&mut self, text: &str, phrase_ok: bool) -> bool {
         if !self.replaces_saved(text) {
             return false;
         }
@@ -338,6 +351,9 @@ impl State {
         }
         let line = if self.boot_check_pending {
             crate::copy::BOOT_CHECK_PENDING_STATUS
+        } else if self.replace_unanswered() && self.asks_import_questions {
+            self.ask_import_question(ImportQuestion::ReplaceKey, text, phrase_ok);
+            return true;
         } else if self.replace_unanswered() {
             println!("cb: import refused (not asked)");
             crate::copy::SAVED_KEY_STAYS
@@ -347,16 +363,19 @@ impl State {
             crate::copy::WELCOME_BUSY_STATUS
         } else {
             self.ask_person(PersonFor::ReplaceKey, ImportKeyAction::ImportConfirm(Secret::from(text)).into());
+            if let Some(p) = self.keys.person_ask.as_mut() {
+                p.phrase_ok = phrase_ok;
+            }
             ""
         };
         self.view.import_key.import_notice = line.into();
         true
     }
 
-    /// The import did not go through: without a question of its own, a front
-    /// end leaves no answer to one behind.
+    /// The import did not go through: a front end without a question of its own,
+    /// and one whose questions are asked here, leave no answer to one behind.
     pub(in crate::app) fn import_failed(&mut self) {
-        if !self.asks_before_import() {
+        if !self.asks_before_import() || self.asks_import_questions {
             self.create_replace_ack = CreateReplaceAck::None;
         }
     }
@@ -364,6 +383,9 @@ impl State {
     /// The text on the import screen is another one than the waiting Confirm
     /// was for.
     pub(in crate::app) fn import_text_changed(&mut self, text: &str) {
+        if self.keys.import_asked.as_ref().is_some_and(|a| a.text.as_str() != text.trim()) {
+            self.close_import_question();
+        }
         let waiting = match self.keys.person_ask.as_ref().and_then(|p| p.action.as_ref()) {
             Some(Action::ImportKey(ImportKeyAction::ImportConfirm(t))) => t.as_str().trim() != text.trim(),
             _ => false,
@@ -371,6 +393,92 @@ impl State {
         if waiting {
             self.give_up_person_ask();
         }
+    }
+
+    // ---- the questions of an import ----
+
+    /// `true` when the import stops at the question about its phrase. It comes
+    /// before anything about the saved key: whoever leaves here has not been
+    /// asked to give that up.
+    pub(in crate::app) fn phrase_is_asked_about(&mut self, text: &str, concern: Option<PhraseConcern>, phrase_ok: bool) -> bool {
+        let question = match concern {
+            _ if phrase_ok || !self.asks_import_questions => return false,
+            None => return false,
+            Some(PhraseConcern::Published) => ImportQuestion::PublishedPhrase,
+            Some(PhraseConcern::Repeated) => ImportQuestion::RepeatedWords,
+        };
+        self.ask_import_question(question, text, false);
+        true
+    }
+
+    fn ask_import_question(&mut self, question: ImportQuestion, text: &str, phrase_ok: bool) {
+        if self.prompt_is_up() {
+            // One thing at a time, as for a second Confirm.
+            self.view.import_key.import_notice = crate::copy::WELCOME_BUSY_STATUS.into();
+            return;
+        }
+        // Not which question: that would say something about the words.
+        println!("cb: import question");
+        self.view.import_key.import_notice = "".into();
+        self.keys.import_asked = Some(ImportAsked { question, text: Zeroizing::new(text.to_string()), phrase_ok });
+        self.settle_import_question();
+    }
+
+    /// Close the question and wipe the text it holds. The one in the field stays.
+    pub(in crate::app) fn close_import_question(&mut self) {
+        self.keys.import_asked = None;
+        let ui = &mut self.view.ui;
+        ui.import_question = ImportQuestion::None;
+        ui.import_question_title = String::new();
+        ui.import_question_text = String::new();
+    }
+
+    /// Before every publish: the question is open on the import screen only, and
+    /// the view shows the one that is held.
+    pub(in crate::app) fn settle_import_question(&mut self) {
+        let here = self.view.ui.screen == Route::ImportKey;
+        let Some(asked) = self.keys.import_asked.as_ref().filter(|_| here) else {
+            return self.close_import_question();
+        };
+        let (title, text) = match asked.question {
+            ImportQuestion::None => return self.close_import_question(),
+            ImportQuestion::PublishedPhrase => (crate::copy::IMPORT_PUBLISHED_TITLE, crate::copy::IMPORT_PUBLISHED_TEXT),
+            ImportQuestion::RepeatedWords => (crate::copy::IMPORT_REPEATED_TITLE, crate::copy::IMPORT_REPEATED_TEXT),
+            ImportQuestion::ReplaceKey => {
+                let o = &self.view.onboarding;
+                (o.create_replace_title.as_str(), o.create_replace_warning.as_str())
+            }
+        };
+        let ui = &mut self.view.ui;
+        ui.import_question = asked.question;
+        ui.import_question_title = title.into();
+        ui.import_question_text = text.into();
+    }
+
+    /// "Use it anyway", or "Replace key". Only for the question that is open: a
+    /// second tap never answers the next one.
+    pub(in crate::app) fn on_import_question_accept(&mut self, question: ImportQuestion) {
+        self.settle_import_question();
+        let Some(asked) = self.keys.import_asked.take_if(|a| a.question == question) else { return };
+        println!("cb: import question yes");
+        if question == ImportQuestion::ReplaceKey {
+            self.on_create_acknowledge_replace();
+        }
+        self.confirm_import(&asked.text, asked.phrase_ok || question != ImportQuestion::ReplaceKey);
+    }
+
+    /// A question left behind, without the way there.
+    #[cfg(test)]
+    pub(in crate::app) fn set_import_asked_for_test(&mut self, text: &str) {
+        self.keys.import_asked =
+            Some(ImportAsked { question: ImportQuestion::PublishedPhrase, text: text.to_string().into(), phrase_ok: false });
+    }
+
+    pub(in crate::app) fn on_import_question_cancel(&mut self) {
+        if self.keys.import_asked.is_some() {
+            println!("cb: import question no");
+        }
+        self.close_import_question();
     }
 
     // ---- erase ----

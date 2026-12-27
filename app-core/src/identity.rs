@@ -408,9 +408,14 @@ pub fn generate_mnemonic_with_salt(word_count: usize, salt: &str) -> Result<bip3
     if salt.trim().is_empty() {
         return generate_mnemonic(word_count);
     }
+    mnemonic_from_csprng_and_salt(entropy_len, &*csprng_32()?, salt)
+}
+
+/// 32 bytes of OS randomness for a mix. An error, never a weaker value.
+fn csprng_32() -> Result<Zeroizing<[u8; 32]>, Error> {
     let mut csprng = Zeroizing::new([0u8; 32]);
     getrandom::getrandom(&mut csprng[..]).map_err(|_| Error::Entropy)?;
-    mnemonic_from_csprng_and_salt(entropy_len, &csprng, salt)
+    Ok(csprng)
 }
 
 /// SHA-256(csprng || salt), truncated to `entropy_len` bytes, as a mnemonic.
@@ -498,6 +503,64 @@ pub fn dice_min_rolls(word_count: usize) -> Result<usize, Error> {
     }
 }
 
+/// A mnemonic from OS randomness with dice rolls mixed in:
+/// `SHA256(32 random bytes || the ASCII digits)`, as in
+/// [`generate_mnemonic_with_salt`]. The rolls can only add, so any number of
+/// them will do, none included, and how they look does not matter. The result
+/// cannot be made again from the rolls; that is what [`mnemonic_from_dice`] is
+/// for.
+pub fn mnemonic_from_dice_mixed(rolls: &str, word_count: usize) -> Result<bip39::Mnemonic, Error> {
+    dice_mixed_with(&*csprng_32()?, rolls, word_count)
+}
+
+/// [`mnemonic_from_dice_mixed`] with the random bytes given, so that a test
+/// can fix them.
+fn dice_mixed_with(csprng: &[u8; 32], rolls: &str, word_count: usize) -> Result<bip39::Mnemonic, Error> {
+    let entropy_len = entropy_len_for(word_count)?;
+    check_rolls(rolls)?;
+    mnemonic_from_csprng_and_salt(entropy_len, csprng, rolls)
+}
+
+fn check_rolls(rolls: &str) -> Result<(), Error> {
+    match rolls.chars().find(|c| !('1'..='6').contains(c)) {
+        Some(bad) => Err(Error::Dice(format!("{bad:?} is not a roll — use 1 to 6"))),
+        None => Ok(()),
+    }
+}
+
+/// The same number this many times in a row is a pattern.
+const PATTERN_SAME: usize = 7;
+/// So are this many rolls that go up, or down, by one each (after 6 comes 1).
+const PATTERN_STEPS: usize = 8;
+/// And this many rolls in a row that repeat the ones up to
+/// [`PATTERN_LONGEST`] places before them.
+const PATTERN_REPEATED: usize = 8;
+const PATTERN_LONGEST: usize = 12;
+
+/// Whether the rolls hold a long run of one number, a run up or down, or a
+/// short sequence over and over: what tapping without rolling looks like.
+///
+/// Real dice do it too, so this is for a warning and never a refusal. Measured
+/// with 4 million random sequences of each length: 1 in 800 of 50 rolls, 1 in
+/// 510 of 75 and 1 in 375 of 99 (`honest_rolls_rarely_hold_a_pattern`).
+pub fn dice_has_pattern(rolls: &str) -> bool {
+    let d = rolls.as_bytes();
+    // `len` rolls in a row, from `from` on, for each of which `holds` is true.
+    let stretch = |from: usize, len: usize, holds: &dyn Fn(usize) -> bool| {
+        let mut run = 0;
+        (from..d.len()).any(|i| {
+            run = if holds(i) { run + 1 } else { 0 };
+            run >= len
+        })
+    };
+    let after = |roll: u8| if roll == b'6' { b'1' } else { roll.wrapping_add(1) };
+    // A run of n rolls has n - 1 steps.
+    stretch(1, PATTERN_SAME - 1, &|i| d[i] == d[i - 1])
+        || stretch(1, PATTERN_STEPS - 1, &|i| d[i] == after(d[i - 1]))
+        || stretch(1, PATTERN_STEPS - 1, &|i| d[i - 1] == after(d[i]))
+        || (2..=PATTERN_LONGEST).any(|p| stretch(p, PATTERN_REPEATED, &|i| d[i] == d[i - p]))
+}
+
 /// How many times each face 1..=6 appears. Drives the "these don't look random"
 /// warning; a heavily skewed sequence usually means a loaded die or a human
 /// making the numbers up rather than rolling.
@@ -521,9 +584,7 @@ pub fn dice_face_counts(rolls: &str) -> [usize; 6] {
 /// well-known hash of the empty string).
 pub fn dice_entropy(rolls: &str) -> Result<[u8; 32], Error> {
     use sha2::{Digest, Sha256};
-    if let Some(bad) = rolls.chars().find(|c| !('1'..='6').contains(c)) {
-        return Err(Error::Dice(format!("{bad:?} is not a roll — use 1 to 6")));
-    }
+    check_rolls(rolls)?;
     let mut out = [0u8; 32];
     out.copy_from_slice(&Sha256::digest(rolls.as_bytes()));
     Ok(out)
@@ -1009,6 +1070,131 @@ mod tests {
         let w12: Vec<_> = DICE_100_W12.split(' ').collect();
         assert_eq!(w24[..11], w12[..11]);
         assert_ne!(w24[11], w12[11]);
+    }
+
+    // ---- the device's randomness with the rolls mixed in ----
+
+    /// The rule written out: SHA-256(random bytes, then the digits).
+    fn by_hand(csprng: &[u8; 32], rolls: &str, bytes: usize) -> String {
+        use sha2::{Digest, Sha256};
+        let mut input = csprng.to_vec();
+        input.extend_from_slice(rolls.as_bytes());
+        bip39::Mnemonic::from_entropy_in(bip39::Language::English, &Sha256::digest(&input)[..bytes]).unwrap().to_string()
+    }
+
+    const RANDOM: [u8; 32] = [7u8; 32];
+    const MIXED_NO_ROLLS_W24: &str = "entry lock toe organ polar memory elite deny inherit luxury mountain human comic put quantum select clown bachelor token enlist small harsh fatal buddy";
+    const MIXED_100_W24: &str = "palm usual shrimp swim search small merry pole surprise sister human bike toilet omit frozen nasty inside casual middle school hungry orphan clump exile";
+
+    #[test]
+    fn dice_mixed_vectors() {
+        let mixed = |csprng: &[u8; 32], rolls: &str| dice_mixed_with(csprng, rolls, 24).unwrap().to_string();
+        assert_eq!(mixed(&RANDOM, ""), MIXED_NO_ROLLS_W24);
+        assert_eq!(mixed(&RANDOM, DICE_100), MIXED_100_W24);
+        for rolls in ["", "1", "666666666666", DICE_100] {
+            for (words, bytes) in [(12, 16), (18, 24), (24, 32)] {
+                assert_eq!(dice_mixed_with(&RANDOM, rolls, words).unwrap().to_string(), by_hand(&RANDOM, rolls, bytes));
+            }
+        }
+        // Each part alone changes the key: every roll, and the random bytes.
+        let mut seen = std::collections::HashSet::new();
+        for rolls in ["", "1", "2", "11", "12", "21", DICE_100, &DICE_100[..99]] {
+            for last in [7, 8] {
+                let mut csprng = RANDOM;
+                csprng[31] = last;
+                assert!(seen.insert(mixed(&csprng, rolls)), "{rolls:?} {last}");
+            }
+        }
+        assert!(matches!(dice_mixed_with(&RANDOM, "127", 24), Err(Error::Dice(_))));
+        assert!(matches!(dice_mixed_with(&RANDOM, "12", 15), Err(Error::MnemonicWordCount(15))));
+    }
+
+    /// What ships draws new bytes each time, and neither way of using the
+    /// rolls gives the key of the other.
+    #[test]
+    fn dice_mixed_and_dice_only_do_not_meet() {
+        let only = mnemonic_from_dice(DICE_100, 24).unwrap().to_string();
+        assert_eq!(only, DICE_100_W24);
+        for rolls in ["", DICE_100] {
+            let (a, b) = (mnemonic_from_dice_mixed(rolls, 24).unwrap(), mnemonic_from_dice_mixed(rolls, 24).unwrap());
+            assert_eq!(a.word_count(), 24);
+            assert_ne!(a, b, "the same key twice: no randomness in it");
+            assert_ne!(a.to_string(), only);
+        }
+        // The rolls alone, or with zeros for the random bytes, are not it.
+        assert_ne!(dice_mixed_with(&[0; 32], DICE_100, 24).unwrap().to_string(), only);
+        assert!(mnemonic_from_dice("", 24).is_err(), "dice only still needs its rolls");
+    }
+
+    #[test]
+    fn dice_patterns() {
+        let table: &[(&str, bool)] = &[
+            ("", false),
+            ("1", false),
+            // One number.
+            ("666666", false),
+            ("6666666", true),
+            ("2416666666351", true),
+            ("1111112111111", false),
+            // Up and down, over 6 and 1.
+            ("1234561", false),
+            ("12345612", true),
+            ("56123456", true),
+            ("654321", false),
+            ("65432165", true),
+            ("21654321", true),
+            ("1234543212345", false),
+            // A short sequence over and over.
+            ("121212121", false),
+            ("1212121212", true),
+            ("1231231231", false),
+            ("12312312312", true),
+            ("112233112233", false),
+            ("11223311223311", true),
+            ("3524613524613524", true),
+            // Twelve rolls once more: eight of them are enough.
+            ("35246125143635246125", true),
+            ("3524612514363524612", false),
+            // Thirteen: longer than what is looked for.
+            ("35246125143633524612514363", false),
+            (DICE_100, false),
+        ];
+        for (rolls, want) in table {
+            assert_eq!(dice_has_pattern(rolls), *want, "{rolls}");
+        }
+        // Wherever it stands in honest rolls.
+        for at in [0, 1, 50, 99, 100] {
+            for bad in ["5555555", "12345612", "421421421421"] {
+                assert!(dice_has_pattern(&format!("{}{bad}{}", &DICE_100[..at], &DICE_100[at..])), "{bad} at {at}");
+            }
+        }
+    }
+
+    /// `n` rolls of a fair die that never changes (splitmix64).
+    fn fair_rolls(state: &mut u64, n: usize) -> String {
+        (0..n)
+            .map(|_| {
+                *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mut z = *state;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                char::from(b'1' + ((z ^ (z >> 31)) % 6) as u8)
+            })
+            .collect()
+    }
+
+    /// The measured rates, on fewer sequences: at 99 rolls below 1 in 200,
+    /// and not zero, or the warning would be looking for nothing.
+    #[test]
+    fn honest_rolls_rarely_hold_a_pattern() {
+        const TRIALS: usize = 60_000;
+        let mut state = 1;
+        for (n, one_in) in [(50, 813.0), (75, 514.0), (99, 375.0)] {
+            let hits = (0..TRIALS).filter(|_| dice_has_pattern(&fair_rolls(&mut state, n))).count();
+            let expected = TRIALS as f64 / one_in;
+            assert!((hits as f64 - expected).abs() < 4.0 * expected.sqrt(), "{n} rolls: {hits} of {TRIALS}, expected {expected:.0}");
+            assert!(hits * 200 < TRIALS, "{n} rolls: more than 1 in 200");
+        }
     }
 
     #[test]

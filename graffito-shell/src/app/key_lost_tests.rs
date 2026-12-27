@@ -286,6 +286,7 @@ fn create_actions() -> Vec<(&'static str, Vec<Action>, Route)> {
         ("device-12", vec![O::DoorCreateDevice(12).into()], Route::BackupWords),
         ("device-18", vec![O::DoorCreateDevice(18).into()], Route::BackupWords),
         ("dice", vec![O::DoorCreateDice(24).into()], Route::Dice),
+        ("dice-mixed", vec![O::DoorCreateDiceMixed.into()], Route::Dice),
         ("salt", vec![O::DoorCreateWithSalt(24).into()], Route::BackupWords),
         ("slint-door", vec![O::DoorCreate(24).into()], Route::EntropySource),
         ("pick-device", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
