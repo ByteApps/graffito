@@ -380,6 +380,10 @@ The app counts these coins in the balance and says why a payment does not use th
 together bring less than its fee and 294 sats, they stay where they are and count in the balance, the app says that they
 are too small to move, and the card is made without them.
 
+**A mailbox coin spent elsewhere.** A watch-only copy (3.1) or another wallet with the same phrase can spend such a coin,
+and the app cannot prevent it. If the app sees a coin of the present card's mailbox spent by a transaction it did not
+make, it tells the owner and offers a new card: the public key of the mailbox is known from then on.
+
 Known: emptying a mailbox before its card is made shows the public key of that address and links it to the notebook before
 the first note arrives. Known: an even index above 510 belongs to no card, so its coins leave only with all the money.
 
@@ -673,7 +677,9 @@ owner's key and mailbox.
 wrote. Any other is shown to the owner as "a card you did not make here", with its name if it has one: someone else may
 have the spending key. After a restore this list is gone. A kind 03 record then counts as its own only if its first
 1,302 bytes are the ones the phrase gives for that number, and the owner is shown the name. A kind 06 record counts as
-its own if the test in 7.8 finds its card; otherwise it cannot be checked, and the owner is asked once.
+its own if the test in 7.8 finds its card, and the owner is shown that card with its name and promise, since someone
+with the spending key can record the hash of a card that is known. Otherwise it cannot be checked, and the owner is asked
+once.
 
 The owner keeps watching old mailboxes, and old card keys can always be derived again.
 
@@ -752,7 +758,8 @@ hold that promise, and a tag that nobody asked for costs 19 bytes and harms noth
 above. A kind 03 record shows the bit. **Every own kind 06 record is tested,** also when there are kind 03 records: for
 each counted card number (3.3) the app builds the card from the phrase, once with bit 7 clear and once with it set,
 computes `card_hash` with the `origin` of that record, and compares. It does so with an empty name, with each name in an
-own kind 03 record (7.6), and, if the owner types the name the card had, with that one.
+own kind 03 record (7.6), and, if the owner types the name the card had, with that one. It MAY test all 256 numbers
+instead, whose cards 7.3 makes in any case; then a record that a server hides does not change the count.
 
 - A kind 03 record has bit 7, or a kind 06 record fits a card with it: the setting is on.
 - No kind 03 record has it, and every kind 06 record fits a card without it: the setting is off.
