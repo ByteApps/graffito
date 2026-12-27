@@ -120,9 +120,9 @@ pub fn activate_restored(&mut self, material: Zeroizing<String>, onboarding: boo
             s.refresh_async();
             s.spending_refresh_async();
         }
-        Err(e) => {
-            println!("cb: unlock activate-err={e}");
-            s.view.ui.status = format!("stored key failed: {e}").into();
+        Err(_) => {
+            println!("cb: unlock activate-err");
+            s.view.ui.status = crate::copy::SAVED_KEY_UNUSABLE.into();
         }
     }
 }

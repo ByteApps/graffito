@@ -460,16 +460,17 @@ impl State {
     }
 
     /// [`State::activate`], with where the text comes from: the one place that
-    /// fills the cell, so the one place that decides its origin.
+    /// fills the cell, so the one place that decides its origin. An error is a
+    /// line for the screen: what a parser says about a key may repeat its text.
     pub(in crate::app) fn activate_from(&mut self, material_str: &str, source: SeedSource) -> Result<(), String> {
         let st = self;
         let persist = source == SeedSource::Save;
         let material =
-            parse_key_material(material_str, st.network).map_err(|e| e.to_string())?;
+            parse_key_material(material_str, st.network).map_err(|_| not_opened("parse"))?;
         let ident =
-            realize(&material, st.network, st.account, st.nb_index).map_err(|e| e.to_string())?;
+            realize(&material, st.network, st.account, st.nb_index).map_err(|_| not_opened("derive"))?;
         let public =
-            WalletPublic::new(material_str, st.network, st.account).map_err(|e| e.to_string())?;
+            WalletPublic::new(material_str, st.network, st.account).map_err(|_| not_opened("public"))?;
         if persist {
             // Overwrites any existing entry — including one the user just chose to
             // ignore at the "Restore saved key" door. Safe by construction: the
@@ -587,7 +588,7 @@ impl State {
         //     notebook — nothing to choose, nothing to create.
         // Saving the (possibly empty) index on first touch marks the identity
         // as initialized, so later boots respect an emptied list.
-        let fp8 = index_fp8(&material, st.network).map_err(|e| e.to_string())?;
+        let fp8 = index_fp8(&material, st.network).map_err(|_| not_opened("index"))?;
         let ix_path = st
             .data_dir
             .join(format!("notebooks-{}-{}.json", st.network.as_str(), fp8));
@@ -902,17 +903,25 @@ impl State {
 
     /// Read the open notebook's store again after its file was changed on
     /// disk. The same wallet and notebook stay open, so no key is needed. A
-    /// file that cannot be read leaves the store in memory as it is.
-    pub(in crate::app) fn reload_active_store(&mut self) {
+    /// file that cannot be read leaves the store in memory as it is; `false` then.
+    #[must_use]
+    pub(in crate::app) fn reload_active_store(&mut self) -> bool {
         self.reset_session_lists();
-        let Some(Ok(mut store)) = self.store_path().map(|p| Store::load(&p)) else { return };
+        let Some(Ok(mut store)) = self.store_path().map(|p| Store::load(&p)) else { return false };
         self.stamp_device_settings(&mut store);
         if let Some(ix) = &self.notebooks {
             store.spending = ix.spending_for(self.account);
         }
         self.store = Some(store);
         self.save_store();
+        true
     }
+}
+
+/// The line for a key no wallet opens from. The log gets only the `step`.
+fn not_opened(step: &str) -> String {
+    println!("cb: activate err={step}");
+    crate::copy::KEY_NOT_OPENED.to_string()
 }
 
 pub trait CloneFields {

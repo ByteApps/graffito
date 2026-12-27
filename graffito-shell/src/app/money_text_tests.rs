@@ -686,7 +686,8 @@ fn the_stored_node_login_is_kept_off_the_screen() {
     st.core_rpc_migrate_pending.insert("regtest".into());
     st.keys.core_rpc_session_creds.insert("regtest".into(), super::node_url_tests::old_login("alice", "hunter2"));
     fail_spending_scan(&mut st, "http: 401: no such login alice:hunt");
-    assert_eq!(st.view.ui.status, "spending wallet scan failed: http: 401: no such login");
+    assert_eq!(st.view.ui.status, crate::copy::spending_scan_failed(crate::copy::SPENDING_LOGIN_REFUSED));
+    assert_eq!(st.request_failed("http: 401: no such login alice:hunt"), "http: 401: no such login");
     st.apply_act_retry_result(ActRetryResult { ref_id: "n1".into(), result: Err("http: 401: no such login alice:hunt".into()) });
     assert!(st.view.ui.status.starts_with("Could not send again: Your node said “401: no such login”."), "{}", st.view.ui.status);
 }
@@ -747,7 +748,9 @@ fn a_failed_scan_or_fetch_names_the_host_and_no_login() {
         ("http: 404: not found".into(), "http: 404: not found"),
     ] {
         fail_spending_scan(&mut st, &raw);
-        assert_eq!(st.view.ui.status, format!("spending wallet scan failed: {want}"));
+        let why = if raw.starts_with("transport") { crate::copy::SPENDING_OFFLINE } else { crate::copy::SPENDING_SERVER_ERROR };
+        assert_eq!(st.view.ui.status, crate::copy::spending_scan_failed(why));
+        assert_eq!(st.request_failed(&raw), want);
         let identity_addr = st.ident.as_ref().unwrap().address.clone();
         st.apply_rebroadcast_fetch_result(RebroadcastFetchResult {
             ref_id: "n1".into(),
@@ -828,7 +831,9 @@ fn a_node_that_answered_is_not_called_unreachable() {
         ),
     ] {
         fail_spending_scan(&mut st, &raw);
-        assert_eq!(st.view.ui.status, format!("spending wallet scan failed: {scan}"));
+        let why = if scan.starts_with("your node") { format!("{scan}.") } else { crate::copy::SPENDING_SERVER_ERROR.into() };
+        assert_eq!(st.view.ui.status, crate::copy::spending_scan_failed(&why));
+        assert_eq!(st.request_failed(&raw), scan);
         assert_eq!(st.broadcast_refused("Could not publish", &raw, ""), format!("Could not publish: {sentence}{advice}"));
         assert_eq!(st.broadcast_refused("Could not publish", &raw, again.trim()), format!("Could not publish: {sentence}{again}"));
         assert_eq!(broadcast_refused_toast("Could not send again", &raw), "Could not send again.");
@@ -839,7 +844,7 @@ fn a_node_that_answered_is_not_called_unreachable() {
         fail_spending_scan(&mut st, &format!("{rescan} {user}:{pass}"));
         assert_eq!(
             st.view.ui.status,
-            "spending wallet scan failed: your node is rescanning its wallet — 42% done, try again shortly",
+            "Couldn't update your spending wallet: your node is rescanning its wallet — 42% done, try again shortly.",
             "{user}"
         );
     }
@@ -984,7 +989,7 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     end_scan(&mut st, found());
     assert_eq!(st.view.ui.status, "");
     fail_spending_scan(&mut st, "timed out");
-    assert!(st.view.ui.status.starts_with("spending wallet scan failed: "), "{}", st.view.ui.status);
+    assert!(st.view.ui.status.starts_with("Couldn't update your spending wallet: "), "{}", st.view.ui.status);
     assert!(!st.view.ui.status.contains("refresh"), "{}", st.view.ui.status);
 
     // Only a scan of the same kind clears it: a network switch runs both.
@@ -1064,7 +1069,7 @@ fn opening_settings_leaves_no_scan_progress_there() {
         assert!(st.scan_gate.spending_busy(), "the scan started");
         assert_eq!((st.view.ui.screen, st.view.ui.status.as_str()), (Route::Settings, ""));
         fail_spending_scan(&mut st, "transport: operation timed out");
-        assert_eq!(st.view.ui.status, "spending wallet scan failed: couldn't reach 127.0.0.1:1: timed out");
+        assert_eq!(st.view.ui.status, crate::copy::spending_scan_failed(crate::copy::SPENDING_OFFLINE));
     }
 }
 
@@ -1076,7 +1081,7 @@ fn turning_the_spending_wallet_off_drops_its_scan_failure() {
     st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Settings));
     let off = || crate::SettingsAction::SetSpendingEnabled(false);
     fail_spending_scan(&mut st, "timed out");
-    assert!(st.view.ui.status.starts_with("spending wallet scan failed: "), "{}", st.view.ui.status);
+    assert!(st.view.ui.status.starts_with("Couldn't update your spending wallet: "), "{}", st.view.ui.status);
     st.dispatch_settings(off());
     assert_eq!(st.view.ui.status, "");
     end_scan(&mut st, Some(Err("transport: operation timed out".into())));
@@ -1234,7 +1239,7 @@ fn a_scan_with_a_bad_node_address_never_quotes_it() {
         end_wallet_scan(&mut st, Err(&raw), Err(&raw), Err(&raw));
         assert_eq!(st.view.ui.status, format!("Couldn't refresh your notes: {why}"), "{typed}");
         fail_spending_scan(&mut st, &raw);
-        assert_eq!(st.view.ui.status, format!("spending wallet scan failed: {why}"), "{typed}");
+        assert_eq!(st.view.ui.status, crate::copy::spending_scan_failed(crate::copy::SPENDING_ADDRESS_INVALID), "{typed}");
     }
 }
 
@@ -1292,7 +1297,7 @@ fn a_failed_refresh_of_the_wallet_tab_says_so_until_one_goes_well() {
         assert_eq!(st.view.ui.status, failed);
         // Unless it fails too.
         fail_spending_scan(&mut st, "transport: operation timed out");
-        assert_eq!(st.view.ui.status, "spending wallet scan failed: couldn't reach 127.0.0.1:1: timed out");
+        assert_eq!(st.view.ui.status, crate::copy::spending_scan_failed(crate::copy::SPENDING_OFFLINE));
 
         end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
         assert_eq!(st.view.ui.status, "", "the next good scan clears it");
@@ -1401,7 +1406,7 @@ fn a_wallet_refresh_that_ends_on_a_form_leaves_its_status_alone() {
         st.spending_refresh_async();
         assert_eq!(st.view.ui.status, crate::copy::SCANNING_SPENDING);
         fail_spending_scan(&mut st, "transport: operation timed out");
-        assert_eq!(st.view.ui.status, "spending wallet scan failed: couldn't reach 127.0.0.1:1: timed out");
+        assert_eq!(st.view.ui.status, crate::copy::spending_scan_failed(crate::copy::SPENDING_OFFLINE));
     }
 
     // The controls: the screens with a refresh, and Settings in its own words.
@@ -1492,7 +1497,7 @@ fn a_spending_scan_the_user_starts_is_shown_after_a_failed_refresh() {
                 assert_eq!(status(&st), "");
             } else {
                 fail_spending_scan(&mut st, "transport: operation timed out");
-                assert_eq!(status(&st), "spending wallet scan failed: couldn't reach 127.0.0.1:1: timed out");
+                assert_eq!(status(&st), crate::copy::spending_scan_failed(crate::copy::SPENDING_OFFLINE));
             }
         }
     }
@@ -1773,6 +1778,105 @@ fn choosing_an_external_wallet_updates_the_cost_line_first() {
     toggle_external(&mut st, true);
     assert_eq!(st.view.ui.screen, Route::FundingWallets);
     assert_eq!(st.view.sweep.sweep_cost_line, "sweeps 50000 sats in full — pick an external wallet for the fee");
+}
+
+/// "Pay the fee from another wallet", with a wallet picked from the list it
+/// opens: the form knows it, whatever the wallet holds.
+#[test]
+fn a_wallet_chosen_for_the_fee_is_known_to_the_form() {
+    let _g = super::funding_activation_tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let fw = app_core::funding::FundingWallet::create(TPUB, "", Network::Regtest).unwrap();
+    let src = FundingSource::parse(TPUB, Network::Regtest).unwrap();
+    let choose = |st: &mut State, coins: &[u64]| {
+        let from = st.view.ui.screen;
+        assert_eq!(from, Route::FundingWallets);
+        st.funding_act = Some(FundingActivation { gen: 3, id: fw.id.clone(), origin: from });
+        let utxos = coins
+            .iter()
+            .map(|v| FundingUtxo { txid: "cd".repeat(32), vout: 0, value: *v, address: String::new(), chain: 0, index: 0, confirmed: true })
+            .collect();
+        let scan = app_core::funding::FundingScan { utxos, next_change_index: 0, used: vec![], next_receive_index: 0 };
+        st.apply_funding_activation(3, fw.id.clone(), false, from, src.clone(), Ok(scan));
+        st.settle_screens();
+        assert_eq!(st.view.ui.screen, Route::Sweep);
+    };
+    let form = |kind: &str| {
+        let mut st = wallet(ABANDON, &[50_000, 60_000], &[], &[]);
+        st.funding_wallets = vec![fw.clone()];
+        open_sweep(&mut st, kind);
+        toggle_external(&mut st, true);
+        assert!(!st.view.ui.funding_ready);
+        st
+    };
+    for kind in ["sweep", "consolidate"] {
+        let mut st = form(kind);
+        choose(&mut st, &[500_000]);
+        assert!(st.view.ui.funding_ready, "{kind}");
+        assert!(st.view.sweep.funding_summary.contains("1 coin · 500000 sats"), "{}", st.view.sweep.funding_summary);
+        assert!(st.view.sweep.sweep_cost_line.starts_with("destination receives 110000 sats"), "{}", st.view.sweep.sweep_cost_line);
+        st.on_sweep_send();
+        assert_eq!(st.view.ui.screen, Route::ExportPsbt, "{}", st.view.ui.status);
+
+        // Removed from the list, then back: it is to be chosen again.
+        let mut st = form(kind);
+        choose(&mut st, &[500_000]);
+        st.dispatch_ui(crate::UiAction::OpenFunding);
+        st.settle_screens(); // the driver's step before each publish
+        st.on_remove_funding_wallet(fw.id.clone());
+        back(&mut st);
+        st.settle_screens();
+        assert_eq!((st.view.ui.screen, st.view.ui.funding_ready), (Route::Sweep, false));
+        assert!(st.view.sweep.sweep_cost_line.ends_with("pick an external wallet for the fee"), "{}", st.view.sweep.sweep_cost_line);
+
+        // An empty one is chosen too, and the form says what is wrong with it.
+        let mut st = form(kind);
+        choose(&mut st, &[]);
+        assert!(st.view.ui.funding_ready, "{kind}");
+        // Android's `sweepCostIsProblem` goes by this start.
+        assert!(st.view.sweep.sweep_cost_line.starts_with("balance of the external wallet is 0 sats"), "{}", st.view.sweep.sweep_cost_line);
+        assert_eq!(st.view.ui.status, "", "said once");
+        st.on_sweep_send();
+        assert_eq!(st.view.ui.status, "Balance of the external wallet is 0 sats. Add funds to it or choose another one.");
+    }
+
+    // A wallet whose coins are not loaded (a send dropped them) is not called empty.
+    let mut st = form("sweep");
+    choose(&mut st, &[500_000]);
+    st.funding_coins.clear();
+    toggle_external(&mut st, false);
+    toggle_external(&mut st, true);
+    assert_eq!((st.view.ui.screen, st.view.ui.funding_ready), (Route::FundingWallets, false));
+    assert!(!st.view.sweep.sweep_cost_line.contains("0 sats."), "{}", st.view.sweep.sweep_cost_line);
+}
+
+/// What a failed scan of the spending wallet says, per kind of failure; all of
+/// them count as its failure, and a good scan ends them.
+#[test]
+fn a_failed_spending_scan_says_its_kind_in_a_sentence() {
+    use crate::copy::*;
+    let core = "bitcoind+http://10.0.0.5:8332";
+    let web = "http://10.0.0.5:3000";
+    for (node, raw, why) in [
+        (core, "transport: operation timed out", SPENDING_OFFLINE),
+        (core, "http: 401: non-JSON response from bitcoind", SPENDING_LOGIN_REFUSED),
+        (core, "http: 403: forbidden", SPENDING_LOGIN_REFUSED),
+        (web, "http: 401: no", SPENDING_SERVER_ERROR), // takes no login
+        (web, "http: 429: Too Many Requests", NOTES_SERVER_BUSY),
+        (web, "http: 502: <html>hunter2", SPENDING_SERVER_ERROR),
+        (web, "response: expected value", SPENDING_SERVER_ERROR),
+        (core, "http: bitcoind+ URL: invalid port", SPENDING_ADDRESS_INVALID),
+        (core, "transport: your node is rescanning its wallet", "your node is rescanning its wallet."),
+        (web, "funding: hunter2", SPENDING_NOT_FINISHED),
+    ] {
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.node_urls.insert("regtest".into(), node.into());
+        st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Settings));
+        fail_spending_scan(&mut st, raw);
+        assert_eq!(st.view.ui.status, format!("Couldn't update your spending wallet: {why}"), "{raw}");
+        assert!(is_sync_failure(&st.view.ui.status) && !is_notes_sync_failure(&st.view.ui.status), "{raw}");
+        pass_spending_scan(&mut st);
+        assert_eq!(st.view.ui.status, "", "{raw}");
+    }
 }
 
 /// The form's fixtures send to the address their label names.
