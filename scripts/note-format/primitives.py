@@ -5,6 +5,7 @@ keys. Written from the standards, not from the app, so that a mistake in one is
 not copied into the other. self_test() compares each primitive with published
 test vectors.
 """
+import functools
 import hashlib
 import hmac
 import struct
@@ -254,6 +255,7 @@ class Refused(Exception):
     """An input the format tells a program to refuse."""
 
 
+@functools.lru_cache(maxsize=None)
 def _xw_expand(sk):
     e = hashlib.shake_256(sk).digest(96)
     ek, dk = mlkem_keygen(e[:32], e[32:64])
