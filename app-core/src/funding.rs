@@ -49,7 +49,7 @@ impl FundingWallet {
     pub fn create(input: &str, label: &str, network: notes_core::Network) -> Result<Self, Error> {
         // Pasted text may be a private key: only a parsed one is copied.
         let text = input.trim();
-        let src = FundingSource::parse(text, network)?;
+        let src = FundingSource::parse_new_wallet(text, network)?;
         let mut id = String::new();
         for b in &Sha256::digest(text.as_bytes())[..8] {
             id.push_str(&format!("{b:02x}"));
@@ -197,6 +197,19 @@ impl FundingSource {
         Ok(FundingSource { receive, change, kind, network })
     }
 
+    /// [`FundingSource::parse`] for an external wallet that is being ADDED: the
+    /// one check behind the verdict while typing and behind saving. A taproot
+    /// descriptor with a script tree (`tr(<key>,{..})`) is refused: spending
+    /// from it is not supported. What is already saved, and a watch-only
+    /// notebook, are read with `parse`.
+    pub fn parse_new_wallet(input: &str, network: notes_core::Network) -> Result<Self, Error> {
+        let src = Self::parse(input, network)?;
+        if matches!(&src.receive, Descriptor::Tr(tr) if tr.tap_tree().is_some()) {
+            return Err(Error::Funding("unsupported descriptor type: taproot with a script tree".into()));
+        }
+        Ok(src)
+    }
+
     fn chain(&self, i: usize) -> &Descriptor<DescriptorPublicKey> {
         if i == 0 {
             &self.receive
@@ -301,6 +314,30 @@ mod tests {
         let f = FundingSource::parse(&desc, Network::Mainnet).unwrap();
         assert_eq!(f.kind, FundingKind::Wpkh);
         assert!(f.derive(0, 0).unwrap().address.starts_with("bc1q"));
+    }
+
+    /// Only adding an external wallet refuses a script tree: a saved one and a
+    /// watch-only notebook are read as before.
+    #[test]
+    fn a_script_tree_is_refused_for_a_new_wallet_only() {
+        const WHY: &str = "funding: unsupported descriptor type: taproot with a script tree";
+        let key = BIP86_ACCT_XPUB;
+        let plain = FundingWallet::create(&format!("tr({key}/<0;1>/*)"), "", Network::Mainnet).unwrap();
+        for d in [
+            format!("tr({key}/<0;1>/*,pk({key}/<2;3>/*))"),
+            format!("tr([73c5da0a/86'/0'/0']{key}/0/*,{{pk({key}/2/*),pk({key}/3/*)}})"),
+        ] {
+            assert_eq!(FundingSource::parse_new_wallet(&d, Network::Mainnet).err().unwrap().to_string(), WHY);
+            assert_eq!(FundingWallet::create(&d, "", Network::Mainnet).err().unwrap().to_string(), WHY);
+
+            let first = FundingSource::parse(&d, Network::Mainnet).unwrap().derive(0, 0).unwrap().address;
+            assert_ne!(first, plain.source(Network::Mainnet).unwrap().derive(0, 0).unwrap().address);
+            let saved = FundingWallet { descriptor: d.clone(), ..plain.clone() };
+            let read: FundingWallet = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+            assert_eq!(read.source(Network::Mainnet).unwrap().derive(0, 0).unwrap().address, first);
+            let notebook = crate::identity::WalletPublic::new(&d, Network::Mainnet, 0).unwrap();
+            assert_eq!(notebook.notebook(0).unwrap().address, first);
+        }
     }
 
     #[test]
