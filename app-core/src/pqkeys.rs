@@ -220,7 +220,7 @@ pub enum PqKeySource {
 /// on the contact (a contact's pq key exists to seal notes TO them, never
 /// to decrypt anything ourselves), so no secret material leaks into
 /// `Contact::mlkem_ek` even if the caller pastes a full private export by
-/// mistake. The error's text is a sentence for the screen, as it is.
+/// mistake. The error's text holds nothing of the input.
 pub fn set_contact_pq_key(
     contact: &mut crate::store::Contact,
     input: &str,

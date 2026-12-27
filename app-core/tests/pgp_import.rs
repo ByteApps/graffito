@@ -6,6 +6,8 @@
 //! on what the library is willing to write.
 
 use app_core::pgp_import::{parse_mlkem_key, ImportError, MlKemSecretMaterial};
+use app_core::pqkeys::set_contact_pq_key;
+use app_core::store::Contact;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use pgp::composed::{Deserializable as _, SignedSecretKey};
 use pgp::crypto::hash::HashAlgorithm;
@@ -345,6 +347,92 @@ fn the_secret_key_gives_its_recorded_seed() {
     let key = parse_mlkem_key(SECRET).unwrap();
     let Some(MlKemSecretMaterial::Seed(seed)) = key.secret else { panic!("a seed") };
     assert_eq!((sha(&key.ek).as_str(), sha(&seed[..]).as_str()), (EK, SEED));
+}
+
+/// Damaged copies of the public and the secret key: a symbol that is no
+/// base64, a line or a packet cut off, packet headers and bodies changed.
+fn damaged() -> Vec<String> {
+    let mut out = Vec::new();
+    for (key, kind) in [(PUBLIC, "PUBLIC"), (SECRET, "PRIVATE")] {
+        let body = key.find("\n\n").unwrap() + 2;
+        for at in (body..key.len() - 60).step_by(97) {
+            out.extend(["!", "~", "\u{e9}", "="].map(|c| format!("{}{c}{}", &key[..at], &key[at + 1..])));
+            out.push(format!("{}\n-----END PGP {kind} KEY BLOCK-----\n", &key[..at]));
+        }
+        let as_kind = |p: &[Packet]| armor(p).replace("PUBLIC", kind);
+        let good = packets(key);
+        for i in 0..good.len() {
+            for tag in 0..64 {
+                let mut p = good.clone();
+                p[i].0 = tag;
+                out.push(as_kind(&p));
+            }
+            let len = good[i].1.len();
+            for at in (0..len.min(60)).chain((60..len).step_by(61)) {
+                for x in [0x01, 0x5a, 0xff] {
+                    let mut p = good.clone();
+                    p[i].1[at] ^= x;
+                    out.push(as_kind(&p));
+                }
+                let mut p = good.clone();
+                p[i].1.truncate(at);
+                out.push(as_kind(&p));
+            }
+        }
+        for first in [0x00, 0x41, 0x7f, 0x83, 0xbf] {
+            let mut bin = binary(&good);
+            bin[0] = first;
+            out.push(armor(&[]).replace("\n\n", &format!("\n\n{}", STANDARD.encode(&bin))).replace("PUBLIC", kind));
+        }
+    }
+    for label in ["PUBLIC", "PRIVATE"] {
+        let native = |body: &str| format!("-----BEGIN GRAFFITO ML-KEM {label} KEY-----\n{body}\n-----END GRAFFITO ML-KEM {label} KEY-----\n");
+        out.extend(["AQJa~Fpa", "AQJaWlp!"].map(native));
+        out.push(native(&STANDARD.encode([0x5a; 66])));
+        out.push(native(&STANDARD.encode([&[1, 0x5a][..], &[7; 64]].concat())));
+    }
+    out
+}
+
+/// The input may be a secret key, pasted by mistake: whatever is wrong with
+/// it, the error is one of these texts of ours, with nothing taken from it.
+#[test]
+fn no_error_carries_a_library_text_or_a_piece_of_the_input() {
+    const TEXTS: &[&str] = &[
+        "malformed key data (armor)",
+        "malformed key data (empty key packet)",
+        "malformed key data (key packets)",
+        "malformed key data (packet header)",
+        "malformed key data (primary key)",
+        "malformed key data (public subkey)",
+        "malformed key data (short key packet)",
+        "malformed key data (short ML-KEM key)",
+        "malformed key data (truncated packet)",
+        "no OpenPGP key found in input",
+        "the subkey has no valid binding signature from the primary key",
+        "this MlKem768 key is malformed: it fails the FIPS 203 encapsulation-key check",
+        "invalid base64",
+        "unsupported native format version",
+        "unrecognized ML-KEM level id",
+    ];
+    let mut contact = Contact {
+        address: String::new(),
+        name: String::new(),
+        network: String::new(),
+        updated_at: 0,
+        synced: false,
+        mlkem_ek: None,
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for text in damaged() {
+        let Err(e) = parse_mlkem_key(&text) else { continue };
+        assert_eq!(set_contact_pq_key(&mut contact, &text), Err(e.clone()));
+        if let ImportError::ParseFailed(m) | ImportError::WrongAlg(m) | ImportError::Untrusted(m) = &e {
+            assert!(TEXTS.contains(&m.as_str()), "not a text of ours: {e:?}");
+            seen.insert(m.clone());
+        }
+    }
+    assert_eq!(seen.len(), TEXTS.len(), "each text is reached: {seen:?}");
 }
 
 // One test for each thing our own code refuses.

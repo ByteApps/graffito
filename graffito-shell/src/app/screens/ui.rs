@@ -340,7 +340,7 @@ pub fn on_contact_pq_set(&mut self, input: String) {
             return;
         }
         if let Err(e) = self.add_managed_contact_for_key(&addr, input.trim()) {
-            println!("cb: contact-pq-key err={e}");
+            println!("cb: contact-pq-key err=refused");
             self.view.modals.rename_pq_error = e;
             return;
         }
@@ -363,8 +363,8 @@ pub fn on_contact_pq_set(&mut self, input: String) {
                 self.refresh_contacts();
             }
             Err(e) => {
-                println!("cb: contact-pq-key err={e}");
-                self.view.modals.rename_pq_error = e.to_string().into();
+                println!("cb: contact-pq-key err=refused");
+                self.view.modals.rename_pq_error = super::contacts::refused_contact_key(e);
             }
         }
     }
