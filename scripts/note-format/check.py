@@ -10,6 +10,7 @@ of NOTE-FORMAT.md. Every key here is made from a fixed public seed.
   check.py --costs    print the size table of the document
 """
 import base64
+import collections
 import functools
 import hashlib
 import json
@@ -40,6 +41,14 @@ MAX_RECIPIENTS = 64
 REGTEST = 3
 COIN = {0: 0, 1: 1, 2: 1, 3: 1}
 ENTRY = 1120 + 48
+TAG = 16  # 8.5
+# 7.1: where the receive key, the proof key, the next commitment and the name length start in a card
+RECEIVE_KEY, PROOF_KEY, NEXT, NAME = 22, 1238, 1270, 1302
+PROMISE = 0x80  # 7.1, in the byte of the name length
+CARD_TX, CARD_FILE, STAGE_2, TAGS = 1, 2, 3, 4  # 8.5
+
+# 8.6: what the sender takes from a recipient's card
+Recipient = collections.namedtuple("Recipient", "script pk proof_key")
 
 
 class Unreadable(Exception):
@@ -68,6 +77,12 @@ class Notebook:
     def card_seed(self, g):
         return salted(b"card-key", self.branch(0, g), b"xwing-seed")
 
+    def proof_secret(self, g):
+        return salted(b"proof-key", self.branch(3, g), b"x25519")
+
+    def proof_key(self, g):
+        return x25519(self.proof_secret(g), X25519_BASE)
+
     def coin_key(self, chain, i):
         return bip32_at(self.seed, (84 | HARD, COIN[self.net] | HARD, self.n | HARD, chain, i))
 
@@ -80,7 +95,8 @@ class Notebook:
     def commitments(self):  # 7.3: c[0] .. c[256]
         c = [bytes(32)]
         for g in range(255, -1, -1):
-            c.append(commitment(card_bytes(self.net, g, self.mailbox(g), xwing_public(self.card_seed(g)), c[-1], "")))
+            c.append(commitment(card_bytes(self.net, g, self.mailbox(g), xwing_public(self.card_seed(g)), self.proof_key(g), c[-1],
+                                           "")))
         return c[::-1]
 
 
@@ -273,12 +289,21 @@ def split_record(b, limit):  # 4.5
 # --- 7 cards ---
 
 def commitment(card):  # 7.3: everything but the name
-    return tagged(b"next-card", card[:1270])
+    return tagged(b"next-card", card[:NAME])
 
 
-def card_bytes(net, g, mailbox, pk, following, name):  # 7.1
+def card_bytes(net, g, mailbox, pk, proof_key, following, name, promise=False):  # 7.1
     n = name.encode()
-    return bytes([net, g]) + mailbox + pk + following + bytes([len(n)]) + n
+    return bytes([net, g]) + mailbox + pk + proof_key + following + bytes([len(n) | PROMISE * promise]) + n
+
+
+def promises(card):
+    """7.1: the owner always adds the sender proof."""
+    return bool(card[NAME] & PROMISE)
+
+
+def with_promise(card, on=True):
+    return card[:NAME] + bytes([card[NAME] & ~PROMISE | PROMISE * on]) + card[NAME + 1:]
 
 
 def card_hash(card, origin):  # 7.2
@@ -297,11 +322,12 @@ def x25519_key_ok(u):  # 7.4
 
 def parse_card(b, net):
     """7.4. The card as a dict; raises Unreadable."""
-    if len(b) < 1271 or len(b) != 1271 + b[1270] or b[1270] > 32:
+    if len(b) < NAME + 1 or len(b) != NAME + 1 + (b[NAME] & 0x7F) or b[NAME] & 0x7F > 32:
         raise Unreadable("cannot-read")
-    c = {"g": b[1], "mailbox": b[2:22], "pk": b[22:1238], "next": b[1238:1270], "name": b[1271:]}
+    c = {"g": b[1], "mailbox": b[2:22], "pk": b[RECEIVE_KEY:PROOF_KEY], "proof_key": b[PROOF_KEY:NEXT], "next": b[NEXT:NAME],
+         "name": b[NAME + 1:]}
     if (b[0] != net or not mlkem_check_ek(c["pk"][:1184]) or not x25519_key_ok(c["pk"][1184:]) or
-            (c["g"] == 255) != (c["next"] == bytes(32)) or
+            not x25519_key_ok(c["proof_key"]) or (c["g"] == 255) != (c["next"] == bytes(32)) or
             c["name"] and not (text_ok(c["name"]) and b"\n" not in c["name"] and b"\t" not in c["name"])):
         raise Unreadable("cannot-read")
     return c
@@ -344,7 +370,8 @@ def body_keys(secret, pwk, ctx):  # 8.3
 
 
 def draws(secret, fresh, ctx, card_keys, plain):  # 8.11
-    """(nonce, the 64 bytes for each recipient). fresh: 32 random bytes."""
+    """(nonce, the 64 bytes for each recipient). fresh: 32 random bytes. plain: the inner part; with the
+    sender proof the proof keys of the recipients stand in it where the tags will be, which need the result."""
     what = tagged(b"draw-for", b"".join(card_keys) + plain)
 
     def draw(label):
@@ -376,12 +403,21 @@ def open_self(nb, first_input, rec, password=None):
     return text.decode()
 
 
+def proof_tag(secret, their_key, sender_card, recipient_keys, ctx, commit, rest):  # 8.5
+    """The same for both sides: secret is the own proof secret, their_key the proof key in the other card.
+    recipient_keys: receive key || proof key of the recipient."""
+    ss = x25519(secret, their_key)
+    if ss == bytes(32):
+        raise Refused("X25519 result is all zero")
+    return salted(b"sender-proof", ss, sender_card + recipient_keys + ctx + commit + rest)[:TAG]
+
+
 def inner(sender_card, items, text):  # 8.5
     return (sender_card + b"".join(bytes([t]) + struct.pack(">H", len(v)) + v for t, v in items) + b"\x00" +
             text.encode())
 
 
-def parse_inner(b, net):
+def parse_inner(b, net, count):
     out, i, before = {"sender_card": b[:32].hex(), "items": []}, 32, 0
     while True:
         t = b[i] if i < len(b) else 255
@@ -389,9 +425,10 @@ def parse_inner(b, net):
             break
         n = int.from_bytes(b[i + 1:i + 3], "big")
         v = b[i + 3:i + 3 + n]
-        if t <= before or t not in (1, 2) or len(v) != n or t == 1 and n != 32 or t == 2 and n < 1271 + 68:
+        if (t <= before or t not in (CARD_TX, CARD_FILE, TAGS) or len(v) != n or t == CARD_TX and n != 32 or
+                t == CARD_FILE and n < NAME + 1 + 68 or t == TAGS and (n != TAG * count or b[:32] == bytes(32))):
             raise Unreadable("cannot-read")
-        if t == 2:
+        if t == CARD_FILE:
             parse_card(v[:-68], net)
             if card_hash(v[:-68], v[-68:-32]) != b[:32]:
                 raise Unreadable("cannot-read")
@@ -403,14 +440,19 @@ def parse_inner(b, net):
     return out
 
 
-def seal_note(nb, first_input, to, plain, fresh, block=b"", password=None, forge=None, kems=None):  # 8.6
-    """to: [(recipient script, card public key)]. Dishonest senders: forge wraps this K for recipient 1
-    instead, kems replaces the encapsulations."""
+def seal_note(nb, first_input, to, plain, fresh, block=b"", password=None, forge=None, kems=None, proof=None, tags=None):  # 8.6
+    """to: Recipients. plain: the inner part. With the sender proof, proof is the number of the sender's card and plain
+    the arguments of inner(). Dishonest senders: forge wraps this K for recipient 1 instead, kems replaces the
+    encapsulations, tags the tags."""
+    drawn = plain
+    if proof is not None:
+        sender_card, items, text = plain
+        drawn = inner(sender_card, [*items, (TAGS, b"".join(x.proof_key for x in to))], text)
     kind = NOTE | (PW if block else 0)
-    ctx = context(kind, nb.net, first_input, [s for s, _ in to])
-    nonce, eseeds = draws(nb.copy_secret, fresh, ctx, [pk for _, pk in to], plain)
+    ctx = context(kind, nb.net, first_input, [x.script for x in to])
+    nonce, eseeds = draws(nb.copy_secret, fresh, ctx, [x.pk for x in to], drawn)
     honest = not (forge or kems)
-    kems = kems or [xwing_encaps(pk, es) for (_, pk), es in zip(to, eseeds)]
+    kems = kems or [xwing_encaps(x.pk, es) for x, es in zip(to, eseeds)]
     kem_hash = sha256(b"".join(ct for _, ct in kems))
     k = salted(b"note-key", nb.copy_secret, ctx + kem_hash)
     entries = b""
@@ -421,17 +463,24 @@ def seal_note(nb, first_input, to, plain, fresh, block=b"", password=None, forge
         entries += ct + xchacha_seal(wrap_keys[-1], bytes(24), bind, forge if forge and i == 1 else k)
     pwk = pw_key(block, password) if block else b""
     key, commit = body_keys(k, pwk, ctx)
+    if proof is not None:
+        rest = inner(*plain)[32:]
+        tags = tags or [proof_tag(nb.proof_secret(proof), x.proof_key, sender_card, x.pk + x.proof_key, ctx, commit, rest) for x in to]
+        plain = inner(sender_card, [*items, (TAGS, b"".join(tags))], text)
     head = bytes([0xFF, 1, kind]) + block + bytes([len(to)]) + entries + commit
     rec = head + nonce + xchacha_seal(key, nonce, ctx + head, plain)
-    if honest and writer_check(nb, first_input, [s for s, _ in to], rec, [ss for ss, _ in kems], plain, password) != "ok":
+    if honest and writer_check(nb, first_input, [x.script for x in to], rec, [ss for ss, _ in kems], plain, password) != "ok":
         raise SystemExit("FAIL the writer's own check of a new record")
-    return rec, {"nonce": nonce.hex(), "eseeds": [e.hex() for e in eseeds],
-                 "ctx": ctx.hex(), "kem_hash": kem_hash.hex(), "K": k.hex(),
-                 "shared_secrets": [ss.hex() for ss, _ in kems], "wrap_keys": [w.hex() for w in wrap_keys],
-                 "password_key": pwk.hex(), "body_key": key.hex(), "commitment": commit.hex()}
+    mid = {"nonce": nonce.hex(), "eseeds": [e.hex() for e in eseeds],
+           "ctx": ctx.hex(), "kem_hash": kem_hash.hex(), "K": k.hex(),
+           "shared_secrets": [ss.hex() for ss, _ in kems], "wrap_keys": [w.hex() for w in wrap_keys],
+           "password_key": pwk.hex(), "body_key": key.hex(), "commitment": commit.hex()}
+    if proof is not None:
+        mid.update(tags=[t.hex() for t in tags], inner=plain.hex())
+    return rec, mid
 
 
-def writer_check(nb, first_input, scripts, rec, shared, plain, password=None):  # 8.6, step 9
+def writer_check(nb, first_input, scripts, rec, shared, plain, password=None):  # 8.6, step 10
     """shared: the ss_i the writer still holds. The sender's own way of opening never looks at a wrap."""
     at = 4 + (19 if rec[2] & PW else 0)
     entries = [rec[at + i * ENTRY:at + (i + 1) * ENTRY] for i in range(len(scripts))]
@@ -441,13 +490,14 @@ def writer_check(nb, first_input, scripts, rec, shared, plain, password=None):  
         bind = ctx + kem_hash + bytes([i])
         if xchacha_open(salted(b"wrap", ss, bind), bytes(24), bind, entries[i][1120:]) != k:
             return f"wrap {i} does not give K"
-    want = verdict(parse_inner, plain, nb.net)  # a verdict only for the test records whose inner part is bad
+    want = verdict(parse_inner, plain, nb.net, len(scripts))  # a verdict only for the test records whose inner part is bad
     got = verdict(open_note, nb.net, first_input, scripts, rec, password, copy_secret=nb.copy_secret)
     return "ok" if got == want else "the body does not open"
 
 
-def open_note(net, first_input, scripts, rec, password=None, copy_secret=None, mine=None):  # 8.7
-    """mine: (own script, own card seeds) for a recipient; copy_secret for the sender."""
+def open_note(net, first_input, scripts, rec, password=None, copy_secret=None, mine=None, found=None):  # 8.7
+    """mine: (own script, own card seeds) for a recipient; copy_secret for the sender. found: a dict that takes what
+    sender_of needs."""
     pw = 19 if rec[2] & PW else 0
     if len(rec) < 4 + pw or pw and not pw_ok(rec):
         raise Unreadable("cannot-read")
@@ -471,6 +521,7 @@ def open_note(net, first_input, scripts, rec, password=None, copy_secret=None, m
                     continue
                 if k is None:
                     k = xchacha_open(salted(b"wrap", ss, bind), bytes(24), bind, entries[i][1120:])
+                    at_index = i
     if k is None:
         raise Unreadable("not-for-this-key")
     key, commit = body_keys(k, pw_key(rec[3:22], password) if pw else b"", ctx)
@@ -479,15 +530,58 @@ def open_note(net, first_input, scripts, rec, password=None, copy_secret=None, m
     plain = xchacha_open(key, rec[end:end + 24], ctx + rec[:end], rec[end + 24:])
     if plain is None:
         raise Unreadable("cannot-read")
-    return parse_inner(plain, net)
+    out = parse_inner(plain, net, n)
+    if found is not None:
+        found.update(i=at_index, ctx=ctx, commit=commit,
+                     rest=inner(b"", [(t, bytes.fromhex(x)) for t, x in out["items"] if t != TAGS], out["text"]))
+    return out
 
 
-def open_received(nb, count, first_input, scripts, rec, mine):  # 3.3
+def replaced_before(view, by_hand, note):
+    """8.7, step 7: the cards that no longer count at this note. by_hand: {old card hash: id of the transaction of the card
+    the user took instead}."""
+    def place(txid):
+        return view.confirmed.get(txid, len(view.confirmed))
+    return {h for h, txid in by_hand.items() if place(txid) < place(note)}
+
+
+def sender_of(nb, g, cards, opened, found, too_old=()):
+    """8.7, step 7: what the tag says. g: the own card number that opened the note. cards: {card hash: proof key} of the
+    contacts, replaced cards included. too_old: those of them that replaced_before names."""
+    tags = b"".join(bytes.fromhex(x) for t, x in opened["items"] if t == TAGS)
+    named = bytes.fromhex(opened["sender_card"])
+    if not tags:
+        return "no-tag"
+    if named not in cards:
+        return "card-not-known"
+    try:
+        tag = proof_tag(nb.proof_secret(g), cards[named], named, xwing_public(nb.card_seed(g)) + nb.proof_key(g),
+                        found["ctx"], found["commit"], found["rest"])
+    except Refused:
+        return "wrong-tag"
+    if tag != tags[TAG * found["i"]:][:TAG]:
+        return "wrong-tag"
+    return "card-replaced" if named in too_old else "right-tag"
+
+
+def shown(chain, tag, promised, named):
+    """9.6 for a private note. chain: the verdict of 9.3 from a contact's card. promised: whether that contact's promise
+    is in force at the note (7.8). named: sender_card is a card of a contact."""
+    if tag == "right-tag":
+        return "from the contact whose card is named"
+    if chain == "proven" and not promised and tag in ("no-tag", "card-not-known"):
+        return "from the contact of the chain"
+    if chain == "proven":
+        return "on the contact's chain, sender cannot be checked"
+    return "says it is from the contact, sender cannot be checked" if named else "unknown sender"
+
+
+def open_received(nb, count, first_input, scripts, rec, mine, found=None):  # 3.3
     """(card number, opened note). count: the card records of the notebook's own chain."""
     counted = list(range(min(count, 255), -1, -1))
     for g in counted + [g for g in range(256) if g not in counted]:
         try:
-            return g, open_note(nb.net, first_input, scripts, rec, mine=(mine, [nb.card_seed(g)]))
+            return g, open_note(nb.net, first_input, scripts, rec, mine=(mine, [nb.card_seed(g)]), found=found)
         except Unreadable as e:
             if str(e) != "not-for-this-key":
                 raise
@@ -544,10 +638,10 @@ def classify(tx, net):
 # --- 9 the chain ---
 
 class View:
-    """What a chain server returned. Nothing in it is trusted."""
+    """What a chain server returned. Nothing in it is trusted. confirmed: in the order of the blocks."""
 
     def __init__(self, txs, confirmed):
-        self.txs, self.confirmed = {t.txid: t for t in txs}, {t.txid for t in confirmed}
+        self.txs, self.confirmed = {t.txid: t for t in txs}, {t.txid: i for i, t in enumerate(confirmed)}
 
     def spenders(self, op):
         return [t for t in self.txs.values() if any(i[0] == op for i in t.inputs)]
@@ -572,6 +666,12 @@ def record(tx):
 
 def is_card_record(tx):
     return record(tx)[:3] in (b"\xff\x01\x03", b"\xff\x01\x06")
+
+
+def record_hash(tx):
+    """The card hash of a card or card-hash record."""
+    rec = record(tx)
+    return rec[3:35] if rec[2] == CARD_HASH else card_hash(rec[3:], tx.inputs[0][0])
 
 
 def next_step(view, op):
@@ -625,40 +725,88 @@ def replace_card(view, contact, new, net):  # 7.6
     result, path = walk_path(view, *old, new[2])
     if result in ("waiting-for-confirmation", "not-checked"):
         return result, contact
-    last = path[-1] if path else None
+    last, promised = path[-1] if path else None, promises(old[0])
     if (result != "proven" or last.inputs[0][0] != new[1] or
             record(last) not in (b"\xff\x01\x03" + new[0], b"\xff\x01\x06" + card_hash(new[0], new[1]))):
         return "stranger", contact
     for tx in path[1:-1]:
         rec = record(tx)
-        if rec[:35] == b"\xff\x01\x06" + card_hash(old[0], tx.inputs[0][0]):
-            continue  # the card the reader holds, recorded again
+        promised = promised or adds_promise(old[0], tx)
+        if rec[:3] == b"\xff\x01\x06" and rec[3:] in (card_hash(with_promise(old[0], x), tx.inputs[0][0]) for x in (0, 1)):
+            continue  # the card the reader holds, recorded again, with the promise or without
+        if rec[:3] == b"\xff\x01\x03" and promised and rec[3 + NAME:] and not promises(rec[3:]):
+            continue  # it could not be accepted (condition 5), so it takes no place
         if rec[:3] == b"\xff\x01\x06" or rec[:3] == b"\xff\x01\x03" and opens_commitment(old[0], rec[3:], net):
             return "stranger", contact  # the place of the successor is taken, or may be
+    if promised and not promises(new[0]):
+        return "stranger", contact  # the promise never goes away without a question (7.8)
     return "replaced", {"card": new, "name": contact["name"]}
 
 
+def adds_promise(card, tx):
+    """7.8: this step records the same card, with the promise."""
+    rec = record(tx)
+    return (rec == b"\xff\x01\x06" + card_hash(with_promise(card), tx.inputs[0][0]) or
+            rec[:3] == b"\xff\x01\x03" and rec[3:3 + NAME] == card[:NAME] and promises(rec[3:]) and
+            classify(tx, card[0]) == "card")
+
+
+def contact_at(view, contact, target, net):
+    """7.8: (verdict of 9.3, the contact as it is at target). The reader takes over what it meets on the way."""
+    result, path = walk_path(view, *contact["card"], target)
+    for tx in path[1:]:
+        rec, card = record(tx), contact["card"][0]
+        if adds_promise(card, tx):
+            card = rec[3:] if rec[2] == CARD else with_promise(card)
+            contact = {"card": (card, tx.inputs[0][0], tx.txid), "name": contact["name"]}
+        elif rec[:3] == b"\xff\x01\x03":
+            contact = replace_card(view, contact, (rec[3:], tx.inputs[0][0], tx.txid), net)[1]
+    return result, contact
+
+
 def is_own(view, scripts, tx):
-    """4.4: input 0 spends a coin of the notebook, read from the chain."""
+    """4.4: input 0 spends a coin of the notebook, read from the chain. None: that transaction is missing."""
     prev, vout = view.txs.get(tx.inputs[0][0][:32]), struct.unpack("<I", tx.inputs[0][0][32:])[0]
-    return prev is not None and vout < len(prev.outputs) and prev.outputs[vout][1] in scripts
+    return None if prev is None else vout < len(prev.outputs) and prev.outputs[vout][1] in scripts
 
 
-def as_input_0(view, scripts, op):
-    """4.2: what a coin of the notebook does as input 0 of a transaction with data outputs."""
-    prev = view.txs.get(op[:32])
-    if prev is None:
-        return "do-not-write"
-    if not is_step(prev) or shape(prev)["change"] is None or op != outpoint(prev.txid, shape(prev)["change"]):
-        return "starts-a-chain"
-    return "continues" if is_own(view, scripts, prev) else "not-as-input-0"
+def passes_on(tx, op):
+    """4.2: op is the change of tx, and tx is a step."""
+    return is_step(tx) and shape(tx)["change"] is not None and op == outpoint(tx.txid, shape(tx)["change"])
 
 
-def first_coin(view, scripts, coins):
-    """4.2: (what to do, coin) for a new chain. Coins are (sats, outpoint)."""
-    coins = sorted(coins, key=lambda c: (-c[0], c[1]))
+def as_input_0(view, scripts, op, written=(), checked=(), steps=200):
+    """4.2: what a coin of the notebook does as input 0 of a transaction with data outputs. written: the card hashes the
+    app recorded itself. checked: ids of steps whose chain was found to be the notebook's own before."""
+    result = "starts-a-chain"
+    for _ in range(steps):
+        prev = view.txs.get(op[:32])
+        if prev is None:
+            return "do-not-write"
+        if not passes_on(prev, op):
+            return result
+        own = is_own(view, scripts, prev)
+        if own is None:
+            return "do-not-write"
+        if not own:
+            return "not-as-input-0"
+        if prev.txid in checked or is_card_record(prev) and record_hash(prev) in written:
+            return "continues"
+        result, op = "continues", prev.inputs[0][0]
+    return "not-checked"
+
+
+def first_coin(view, scripts, coins, mailboxes=()):
+    """4.2: (what to do, coin) for a new chain. Coins are (sats, outpoint). mailboxes: scripts whose coins stay (4.6)."""
+    def script(op):
+        prev = view.txs.get(op[:32])
+        return prev and prev.outputs[struct.unpack("<I", op[32:])[0]][1]
+    kept = [c for c in coins if script(c[1]) not in mailboxes]
+    if coins and not kept:
+        return "empty-the-mailbox-first", None
+    coins = sorted(kept, key=lambda c: (-c[0], c[1]))
     use = {c[1]: as_input_0(view, scripts, c[1]) for c in coins}
-    if "do-not-write" in use.values():
+    if {"do-not-write", "not-checked"} & set(use.values()):
         return "do-not-write", None
     for op, result in use.items():
         if result != "not-as-input-0":
@@ -681,12 +829,33 @@ def newest_coin(view, scripts, tx):
     return "ended", None
 
 
-def payment_plan(amount, rate, newest, others, card, keep=()):
+def chain_that_goes_on(view, scripts, net):
+    """9.7: the newest coin of the open own chain whose last own card or card-hash record is the latest, or None."""
+    cards = {t.txid for t in own_card_records(view, scripts, net)}
+
+    def place(tx):  # in a block before waiting; the id decides between waiting ones
+        return view.confirmed.get(tx.txid, len(view.confirmed)), tx.txid
+    best = None
+    for last in view.txs.values():
+        if not is_step(last) or not is_own(view, scripts, last) or shape(last)["change"] is None:
+            continue
+        state, op = newest_coin(view, scripts, last)
+        if state != "open" or op[:32] != last.txid or as_input_0(view, scripts, op) != "continues":
+            continue
+        tx = last
+        while tx.txid not in cards and passes_on(view.txs[tx.inputs[0][0][:32]], tx.inputs[0][0]):
+            tx = view.txs[tx.inputs[0][0][:32]]
+        rank = (1, place(tx)) if tx.txid in cards else (0, place(last))
+        best = max(best or (rank, op), (rank, op))
+    return best and best[1]
+
+
+def payment_plan(amount, rate, newest, others, card, keep=(), mailbox=()):
     """4.6: a payment without a text. Coins are (sats, outpoint). card: the notebook has a card or card-hash record.
-    keep: the coins of the payment this one replaces.
+    keep: the coins of the payment this one replaces. mailbox: coins that a payment never takes.
     {inputs, record, change} or None when the notebook cannot pay and go on."""
     keep = list(keep)
-    more_coins = sorted((c for c in others if c not in keep), key=lambda c: (-c[0], c[1]))
+    more_coins = sorted((c for c in others if c not in keep and c not in mailbox), key=lambda c: (-c[0], c[1]))
 
     def fill(coins, more, data, must_have_change):
         for extra in range(len(more) + 1):
@@ -709,10 +878,7 @@ def own_card_records(view, scripts, net):  # 3.3
 
 def not_written_here(view, scripts, net, written):  # 7.6
     """Own card records the app did not write. written: the card hashes it did."""
-    def h(t):
-        rec = record(t)
-        return rec[3:] if rec[2] == CARD_HASH else card_hash(rec[3:], t.inputs[0][0])
-    return [t for t in own_card_records(view, scripts, net) if h(t) not in written]
+    return [t for t in own_card_records(view, scripts, net) if record_hash(t) not in written]
 
 
 def card_before(view, target, steps=50):  # 9.4
@@ -725,7 +891,7 @@ def card_before(view, target, steps=50):  # 9.4
         prev = view.txs.get(op[:32])
         if prev is None:
             return "not-checked", None
-        if not is_step(prev) or shape(prev)["change"] is None or op != outpoint(prev.txid, shape(prev)["change"]):
+        if not passes_on(prev, op):
             return "start-of-chain", None
         tx = prev
     return "not-checked", None
@@ -745,6 +911,7 @@ def costs():
     def cuts(n):
         return [bytes(min(MAX_OUTPUT_BYTES, n - i)) for i in range(0, n, MAX_OUTPUT_BYTES)]
     note = 4 + 32 + 24 + 16 + 33 + 100
+    whole_card = NAME + 1 + 10
     rows = [
         ("Public note, 100 characters, no recipient", 0, 100),
         ("The same to one person", 1, 100),
@@ -755,9 +922,12 @@ def costs():
         ("Private note to 2 contacts", 2, note + 2 * ENTRY),
         ("Private note to 5 contacts", 5, note + 5 * ENTRY),
         ("Private note to 64 contacts (the limit)", 64, note + 64 * ENTRY),
-        ("First private note with the full card inside (name of 10 bytes)", 1, note + ENTRY + 3 + 1281 + 68),
-        ("Card on chain (name of 10 bytes)", 0, 1284),
-        ("Card-hash record, own transaction", 0, 35),
+        ("Private note to 1 contact, with the sender proof", 1, note + ENTRY + 3 + TAG),
+        ("Private note to 5 contacts, with the sender proof", 5, note + 5 * (ENTRY + TAG) + 3),
+        ("Private note to 64 contacts, with the sender proof", 64, note + 64 * (ENTRY + TAG) + 3),
+        ("First private note with the full card inside (name of 10 bytes)", 1, note + ENTRY + 3 + whole_card + 68),
+        ("Card on chain (name of 10 bytes)", 0, 3 + whole_card),
+        ("Card-hash record, own transaction; also the promise of 7.8", 0, 35),
         ("Card-hash record or card pointer behind a public note, added", None, 35),
         ("End of notebook, all to one address", 0, 3),
         ("Payment from the chain's newest coin, with the record of 3 bytes", 1, 3),
@@ -808,8 +978,7 @@ def build():
                   "Network is regtest (id 3) unless a row says otherwise.",
          "status": "DRAFT, not frozen",
          "missing": ["stage 2 (pair keys, kind 05)", "a merkle proof of confirmation",
-                     "dropping stored results when the chain source changes",
-                     "the choice between two open chains of one notebook (9.7)"]}
+                     "dropping stored results when the chain source changes"]}
 
     v["keys"] = [{
         "bip32_seed": nb.seed.hex(), "network": nb.net, "notebook": nb.n,
@@ -821,6 +990,10 @@ def build():
         "script_0_0": nb.script(0, 0).hex(), "script_1_0": nb.script(1, 0).hex(),
         "mailboxes": {str(g): nb.mailbox(g).hex() for g in (0, 1, 255)},
     } for nb in (a, b, c, Notebook(seeds["A"], REGTEST, 2), Notebook(seeds["A"], 0, 0))]
+
+    v["proof_keys"] = [{"notebook": f"keys[{n}]", "child_keys": {str(g): nb.branch(3, g).hex() for g in (0, 1, 255)},
+                        "proof_secrets": {str(g): nb.proof_secret(g).hex() for g in (0, 1, 255)},
+                        "proof_keys": {str(g): nb.proof_key(g).hex() for g in (0, 1, 255)}} for n, nb in enumerate((a, b, c))]
 
     # Cards
     com = a.commitments()
@@ -841,8 +1014,12 @@ def build():
                                 "every_mailbox_reached": all(x["scan_reaches_mailbox"] for x in rows)},
         "single": [gap_row(g, u)[0] for g, u in ((9, []), (10, []), (10, [0]), (11, [1]), (11, [2]), (11, [1, 60]))]}
 
-    def card(nb, g, following, name, mailbox=None):
-        return card_bytes(nb.net, g, mailbox or nb.mailbox(g), xwing_public(nb.card_seed(g)), following, name)
+    def card(nb, g, following, name, mailbox=None, promise=False):
+        return card_bytes(nb.net, g, mailbox or nb.mailbox(g), xwing_public(nb.card_seed(g)), nb.proof_key(g), following, name,
+                          promise)
+
+    def recipient(nb, g=0):
+        return Recipient(nb.script(0, 2 * g), xwing_public(nb.card_seed(g)), nb.proof_key(g))
 
     funding = Tx([[bytes(32) + struct.pack("<I", 0), SEQUENCE]], [(100_000, a.script(0, 1))])
     origin = outpoint(funding.txid, 0)
@@ -851,7 +1028,9 @@ def build():
     code = short_code(h0)
     v["card"] = {"card": card0.hex(), "origin": origin.hex(), "card_hash": h0.hex(), "short_code_numbers": code,
                  "short_code": words(code), "on_chain_record": (b"\xff\x01\x03" + card0).hex(),
-                 "card_hash_record": (b"\xff\x01\x06" + h0).hex()}
+                 "card_hash_record": (b"\xff\x01\x06" + h0).hex(),
+                 "with_the_promise": with_promise(card0).hex(),
+                 "card_hash_with_the_promise": card_hash(with_promise(card0), origin).hex()}
 
     # Text
     good = ["Hello", "a\tb\nc", "Gr\u00fc\u00dfe, \u4f60\u597d \U0001f44b\U0001f3fd", " ", "PNTE100 is just text",
@@ -909,25 +1088,26 @@ def build():
                 "wrong password": verdict(open_self, a, op, rec, "wrong") if blk else None,
                 "17 passes": verdict(open_self, a, op, rec[:19] + b"\x11" + rec[20:], password) if blk else None}})
 
-    pkb, pkc = xwing_public(b.card_seed(0)), xwing_public(c.card_seed(0))
+    to_b, to_c = recipient(b), recipient(c)
+    pkb = to_b.pk
     sb, sc = b.script(0, 0), c.script(0, 0)
     carrier = det("carrier txid", 32)
     offline = card0 + origin + carrier
-    cases = [("one contact", [(sb, pkb)], inner(h0, [], text), b""),
-             ("two contacts, card transaction named", [(sb, pkb), (sc, pkc)],
+    cases = [("one contact", [to_b], inner(h0, [], text), b""),
+             ("two contacts, card transaction named", [to_b, to_c],
               inner(h0, [(1, carrier)], text), b""),
-             ("one contact, password", [(sb, pkb)], inner(bytes(32), [], text), block),
-             ("one contact, full card inside", [(sb, pkb)], inner(h0, [(2, offline)], text), b"")]
+             ("one contact, password", [to_b], inner(bytes(32), [], text), block),
+             ("one contact, full card inside", [to_b], inner(h0, [(2, offline)], text), b"")]
     v["private_notes"] = []
     for name, to, plain, blk in cases:
         rec, mid = seal_note(a, op, to, plain, det("note random", 32), blk, password)
-        scripts = [s for s, _ in to]
+        scripts = [x.script for x in to]
         me = (sb, [b.card_seed(1), b.card_seed(0)])
 
         def read(r=rec, o=op, s=scripts, pw=password, **kw):
             return verdict(open_note, REGTEST, o, s, r, pw, **(kw or {"mine": me}))
         opened = read()
-        assert opened == read(copy_secret=a.copy_secret) == parse_inner(plain, REGTEST), name
+        assert opened == read(copy_secret=a.copy_secret) == parse_inner(plain, REGTEST, len(to)), name
         first = 4 + len(blk)
         bads = {"other first input": read(o=flip(op, 0)), "other recipient script": read(s=[sc] + scripts[1:]),
                 "second recipient missing" if len(to) > 1 else "one recipient too many":
@@ -950,8 +1130,8 @@ def build():
             bads["2 lanes"] = read(rec[:21] + b"\x02" + rec[22:])
         v["private_notes"].append({
             "what": name, "copy_secret": a.copy_secret.hex(), "first_input": op.hex(),
-            "recipients": [{"script": s.hex(), "card_seed": x.card_seed(0).hex()}
-                           for (s, _), x in zip(to, (b, c))],
+            "recipients": [{"script": r.script.hex(), "card_seed": x.card_seed(0).hex()}
+                           for r, x in zip(to, (b, c))],
             "inner": plain.hex(), "random": det("note random", 32).hex(), "password": password if blk else None,
             "password_block": blk.hex(), **mid, "record": rec.hex(), "opened": opened, "refused": bads})
 
@@ -965,18 +1145,25 @@ def build():
         rec = seal_self(nb, op, t, fresh, blk, pw)
         key, _ = body_keys(nb.self_secret, pw_key(blk, pw) if blk else b"", context(rec[2], REGTEST, op, []))
         return parts(rec, {"nonce": rec[3 + len(blk):][:24].hex(), "eseeds": [], "body_key": key.hex()})
-    pk_wrong = xwing_public(c.card_seed(1))
-    both = parts(*seal_note(a, op, [(sb, pkb), (sc, pkc)], inner(h0, [], "Yes"), fresh))
+    wrong_card = to_b._replace(pk=xwing_public(c.card_seed(1)))
+    both = parts(*seal_note(a, op, [to_b, to_c], inner(h0, [], "Yes"), fresh))
     pairs = {"self-note, two texts": (self_parts("Yes"), self_parts("No")),
              "self-note, two notebooks": (self_parts("Yes"), self_parts("Yes", nb=b)),
              "self-note, two passwords": (self_parts("Yes", block, "one"), self_parts("Yes", block, "two")),
              "note to a contact, two texts": [
-                 parts(*seal_note(a, op, [(sb, pkb)], inner(h0, [], t), fresh)) for t in ("Yes", "No")],
+                 parts(*seal_note(a, op, [to_b], inner(h0, [], t), fresh)) for t in ("Yes", "No")],
              "note to a contact, first to a wrong card": [
-                 parts(*seal_note(a, op, [(sb, k)], inner(h0, [], "Yes"), fresh)) for k in (pk_wrong, pkb)],
+                 parts(*seal_note(a, op, [k], inner(h0, [], "Yes"), fresh)) for k in (wrong_card, to_b)],
+             "with the sender proof, two texts": [
+                 parts(*seal_note(a, op, [to_b], (h0, [], t), fresh, proof=0)) for t in ("Yes", "No")],
+             "with the sender proof, first to a card with another proof key": [
+                 parts(*seal_note(a, op, [k], (h0, [], "Yes"), fresh, proof=0)) for k in (to_b._replace(proof_key=c.proof_key(1)), to_b)],
+             "without the sender proof and with it": [
+                 parts(*seal_note(a, op, [to_b], inner(h0, [], "Yes"), fresh)),
+                 parts(*seal_note(a, op, [to_b], (h0, [], "Yes"), fresh, proof=0))],
              "two recipients of one note": [{**both, "eseeds": [e]} for e in both["eseeds"]],
              "the same note again": [
-                 parts(*seal_note(a, op, [(sb, pkb)], inner(h0, [], "Yes"), fresh)) for _ in range(2)]}
+                 parts(*seal_note(a, op, [to_b], inner(h0, [], "Yes"), fresh)) for _ in range(2)]}
     v["repeated_random"] = {"random": fresh.hex(), "first_input": op.hex(), "pairs": [
         {"what": k, "first": x, "second": y,
          "same_key_and_nonce": (x["body_key"], x["nonce"]) == (y["body_key"], y["nonce"]), "same_record": x["record"] == y["record"],
@@ -984,7 +1171,7 @@ def build():
     for row in v["repeated_random"]["pairs"]:  # one key and nonce never seal two texts
         assert not row["same_key_and_nonce"] or row["same_record"], row["what"]
 
-    # The writer's check of a finished record (8.6, step 9). A wrap that went wrong before the body was sealed
+    # The writer's check of a finished record (8.6, step 10). A wrap that went wrong before the body was sealed
     # is invisible to the sender's own opening.
     good, mid = seal_note(a, op, cases[1][1], cases[1][2], det("note random", 32))
     shared = [bytes.fromhex(x) for x in mid["shared_secrets"]]
@@ -1008,20 +1195,25 @@ def build():
     ss_m, ct_m = mlkem_encaps(pkb[:1184], det("m", 32))
     zero = bytes(32)
     ss = hashlib.sha3_256(ss_m + zero + zero + pkb[1184:] + bytes.fromhex("5c2e2f2f5e5c")).digest()
-    rec, _ = seal_note(a, op, [(sb, pkb)], cases[0][2], det("note random", 32), kems=[(ss, ct_m + zero)])
+    rec, _ = seal_note(a, op, [to_b], cases[0][2], det("note random", 32), kems=[(ss, ct_m + zero)])
     v["all_zero_x25519_key_well_wrapped"] = {
         "record": rec.hex(), "first_input": op.hex(), "recipient_script": sb.hex(), "card_seed": b.card_seed(0).hex(),
         "result": verdict(open_note, REGTEST, op, [sb], rec, mine=(sb, [b.card_seed(0)]))}
 
     # The inner layout (8.5); each of these is sealed correctly, so only this check can refuse it
     item1, item2 = (1, carrier), (2, offline)
+    bad_card = card0[:PROOF_KEY - 32] + bytes(32) + card0[PROOF_KEY:]
     inners = {"no items": inner(h0, [], "x"), "items 01 and 02": inner(h0, [item1, item2], "x"),
               "items in the wrong order": inner(h0, [item2, item1], "x"), "item twice": inner(h0, [item1, item1], "x"),
               "item 03, not yet": inner(h0, [(3, bytes(64))], "x"), "item 01 of 31 bytes": inner(h0, [(1, bytes(31))], "x"),
               "item longer than the data": h0 + b"\x01\x00\x20" + bytes(31), "no end of items": h0 + b"\x01\x00\x20" + bytes(32),
               "card with another hash than sender_card": inner(bytes(32), [item2], "x"),
-              "card with a bad key": inner(card_hash(card0[:1206] + bytes(32) + card0[1238:], origin),
-                                           [(2, card0[:1206] + bytes(32) + card0[1238:] + origin + carrier)], "x"),
+              "card with a bad key": inner(card_hash(bad_card, origin), [(2, bad_card + origin + carrier)], "x"),
+              "sender proof for one recipient": inner(h0, [(TAGS, bytes(16))], "x"),
+              "sender proof of 15 bytes": inner(h0, [(TAGS, bytes(15))], "x"),
+              "sender proof for two recipients": inner(h0, [(TAGS, bytes(32))], "x"),
+              "sender proof without a sender card": inner(bytes(32), [(TAGS, bytes(16))], "x"),
+              "items 01, 02 and 04": inner(h0, [item1, item2, (TAGS, bytes(16))], "x"),
               "no text": inner(h0, [], ""), "text with a control character": inner(h0, [], "a\r"),
               "text not UTF-8": inner(h0, [], "") + b"\xff"}
     v["inner_checks"] = []
@@ -1033,6 +1225,15 @@ def build():
     head = b"\xff\x01\x01"
     rec = head + bytes(24) + xchacha_seal(key_a, bytes(24), context(SELF, REGTEST, op, []) + head, b"a\r")
     v["self_note_with_control_character"] = {"record": rec.hex(), "first_input": op.hex(), "result": verdict(open_self, a, op, rec)}
+
+    # The tag of the AEAD is right, the text is not (6.4, 8.7): never "wrong password"
+    v["self_note_with_password_and_bad_text"] = []
+    for name, bad_text in (("control character", b"a\r"), ("not UTF-8", b"\xe4\xbd")):
+        ctx, head = context(SELF | PW, REGTEST, op, []), b"\xff\x01\x81" + block
+        rec = head + bytes(24) + xchacha_seal(body_keys(a.self_secret, pw_key(block, password), ctx)[0], bytes(24), ctx + head, bad_text)
+        v["self_note_with_password_and_bad_text"].append({
+            "what": name, "record": rec.hex(), "first_input": op.hex(), "password": password,
+            "result": verdict(open_self, a, op, rec, password), "with_another_password": verdict(open_self, a, op, rec, "wrong")})
 
     # Limits; the long inputs are described, not stored
     def shaped(record, n):
@@ -1070,22 +1271,29 @@ def build():
     over = (int.from_bytes(pkb[:3], "little") & ~0xFFF | 3329).to_bytes(3, "little") + pkb[3:]
     v["card_checks"] = {
         "card 0": isinstance(verdict(parse_card, card0, REGTEST), dict),
-        "ML-KEM coefficient 3329": verdict(parse_card, card0[:22] + over + card0[1238:], REGTEST),
-        "low-order X25519 key": verdict(parse_card, card0[:1206] + bytes(32) + card0[1238:], REGTEST),
-        "name of 33 bytes": verdict(parse_card, card0[:1270] + b"\x21" + b"a" * 33, REGTEST),
-        "name not UTF-8": verdict(parse_card, card0[:1270] + b"\x01\xff", REGTEST),
-        "name with a tab": verdict(parse_card, card0[:1270] + b"\x01\t", REGTEST),
-        "cut before the name length": verdict(parse_card, card0[:1270], REGTEST),
-        "no name": isinstance(verdict(parse_card, card0[:1270] + b"\x00", REGTEST), dict),
+        "ML-KEM coefficient 3329": verdict(parse_card, card0[:RECEIVE_KEY] + over + card0[RECEIVE_KEY + len(over):], REGTEST),
+        "low-order X25519 key": verdict(parse_card, bad_card, REGTEST),
+        "low-order proof key": verdict(parse_card, card0[:PROOF_KEY] + bytes(32) + card0[NEXT:], REGTEST),
+        "proof key p+9": verdict(parse_card, card0[:PROOF_KEY] + (2**255 - 10).to_bytes(32, "little") + card0[NEXT:], REGTEST),
+        "with the promise": isinstance(verdict(parse_card, with_promise(card0), REGTEST), dict),
+        "name length byte 40": verdict(parse_card, card0[:NAME] + b"\x40" + b"a" * 64, REGTEST),
+        "name of 33 bytes": verdict(parse_card, card0[:NAME] + b"\x21" + b"a" * 33, REGTEST),
+        "name not UTF-8": verdict(parse_card, card0[:NAME] + b"\x01\xff", REGTEST),
+        "name with a tab": verdict(parse_card, card0[:NAME] + b"\x01\t", REGTEST),
+        "cut before the name length": verdict(parse_card, card0[:NAME], REGTEST),
+        "no name": isinstance(verdict(parse_card, card0[:NAME] + b"\x00", REGTEST), dict),
         "card 255 with a next commitment": verdict(parse_card, card0[:1] + b"\xff" + card0[2:], REGTEST),
         "card 255 without": isinstance(verdict(parse_card, card(a, 255, bytes(32), "Ana"), REGTEST), dict),
         "other network": verdict(parse_card, card0, 0), "one byte too long": verdict(parse_card, card0 + b"a", REGTEST),
-        "name with a line break": verdict(parse_card, card0[:1270] + b"\x01\n", REGTEST),
-        "no next-card commitment": verdict(parse_card, card0[:1238] + bytes(32) + card0[1270:], REGTEST)}
+        "name with a line break": verdict(parse_card, card0[:NAME] + b"\x01\n", REGTEST),
+        "no next-card commitment": verdict(parse_card, card0[:NEXT] + bytes(32) + card0[NAME:], REGTEST)}
     thief = Notebook(seeds["C"], REGTEST, 0)
     tests = {"the real card 1": card1,
              "card 1 with another person's key": card(thief, 1, com[2], "Ana", a.mailbox(1)),
              "card 1 with the real key and another person's next commitment": card(a, 1, det("own hash", 32), "Ana"),
+             "card 1 with the real key and another person's proof key":
+                 card1[:PROOF_KEY] + thief.proof_key(1) + card1[NEXT:],
+             "the real card 1 with the promise": with_promise(card1),
              "card 2 instead of card 1": card(a, 2, com[3], "Ana"),
              "the real card 1 with another mailbox": card(a, 1, com[2], "Ana", thief.mailbox(0)),
              "the real card 1 with another name (the one open field, see 7.6)": card(a, 1, com[2], "Eve")}
@@ -1152,10 +1360,11 @@ def build():
     t1 = spend(t0, key(0), [pay, ch(1, 98_000), ret(b"Hello Bo")])
     t2 = spend(t1, key(1), [foreign, ch(2, 92_000), ret(b"\xff\x01\x08")])
     op3 = outpoint(t2.txid, 1)
-    rec3, _ = seal_note(a, op3, [(sb, pkb)], inner(h0, [], "Only for Bo"), det("random 3", 32))
+    rec3, _ = seal_note(a, op3, [to_b], inner(h0, [], "Only for Bo"), det("random 3", 32))
     t3 = spend(t2, key(2), [pay, ch(3, 85_000), *map(ret, split_record(rec3, MAX_OUTPUT_BYTES))])
     t4 = spend(t3, key(3), [(84_000, foreign[1]), ret(b"\xff\x01\x07")])
     end2 = spend(t3, key(3), [(84_000, foreign[1]), ret(b"\xff\x01\x07"), ret(b"x")])
+    long_step, long_note = (spend(t1, key(1), [ch(2, 97_000), ret(b"\xa0" * n)]) for n in (MAX_PAYLOAD + 1, MAX_PAYLOAD))
     unknown = spend(t1, key(1), [ch(2, 97_000), ret(b"\xff\x01\x70" + bytes(9))])
     # Another wallet with the same phrase spends the chain's newest coin. It pays 90,000 to B: without data; with a memo
     # between the outputs; with a memo behind them, so that B is in the change position; the same with a memo of bytes
@@ -1225,7 +1434,7 @@ def build():
             ("A writes after that", restart), ("card hash copied", copied), ("B gives its change to A", b_card),
             ("A writes with that coin at once", a_direct), ("A pays that coin to itself", a_self),
             ("A writes after paying itself", a_clean), ("A writes with that coin as second input", a_second),
-            ("B gives its change to A's mailbox", b_box), ("B writes to A", b_note), ("A writes with the coin of B's note", a_box),
+            ("B gives its change to A's mailbox", b_box), ("B writes to A", b_note), ("A writes with the coin of B's note, which 4.6 forbids", a_box),
             ("B continues from a received output", b_received),
             ("t2 card 1, kind 03", t2c), ("t3 after card 1", t3c), ("outputs changed after signing", changed),
             ("signed by another key", other_key), ("made-up spend without data", fake_break), ("t0 without a signature", fake_t0),
@@ -1282,17 +1491,21 @@ def build():
                             card_b, b_origin, b_card, a_clean),
                            ("from B's card: A took that coin as second input", [funding, b_fund, b_card, a_second],
                             card_b, b_origin, b_card, a_second),
-                           ("from B's card: A's note on the coin of B's note", [b_fund, b_note, a_box],
+                           ("from B's card: A's note on the coin of B's note, which 4.6 forbids", [b_fund, b_note, a_box],
                             card_b, b_origin, b_note, a_box))],
         "backward": [{"what": n, "result": res, "card_txid": x.hex() if x else None} for n, (res, x) in (
             ("from t3", card_before(View(chain, chain), t3.txid)),
             ("from t3, 2 steps", card_before(View(chain, chain), t3.txid, 2)),
             ("A's note on B's change, if A breaks the writer's rule", card_before(View([b_fund, b_card, a_direct], []), a_direct.txid)),
             ("A paid that coin to itself first", card_before(View([b_fund, b_card, a_self, a_clean], []), a_clean.txid)),
-            ("A's note on the coin of B's note", card_before(View([b_fund, b_note, a_box], []), a_box.txid)),
+            ("A's note on the coin of B's note, which 4.6 forbids", card_before(View([b_fund, b_note, a_box], []), a_box.txid)),
             ("spends an output of the end", card_before(View([*chain, after_end], []), after_end.txid)),
             ("previous transaction missing", card_before(View([t1], []), t1.txid)),
             ("B's note on a received output", card_before(View([funding, t0, t1, b_received], []), b_received.txid)))]}
+    v["oversized_step"] = [{"what": f"t1, then one data output of {n:,} bytes A0", "txid": t.txid.hex(), "verdict": classify(t, REGTEST),
+                            "walk_to_the_next_transaction": walk(View(txs, txs), card0, origin, t0.txid, txs[-1].txid)}
+                           for n, t in ((MAX_PAYLOAD + 1, long_step), (MAX_PAYLOAD, long_note))
+                           for txs in [[funding, t0, t1, t, spend(t, key(2), [ch(3, 96_000), ret(b"after it")])]]]
     # Replacing a card (7.6). t1 is followed by one of these.
     def on_chain(prev, i, rec):
         return spend(prev, key(i), [ch(i + 1, prev.outputs[shape(prev)["change"]][0] - 4000),
@@ -1316,6 +1529,10 @@ def build():
     again0, _ = hashed(t1, 1, card0)
     after_again, after_again_card = full(again0, 2, card1)
     eve_first, eve_first_card = full(t1, 1, eve)
+    promised1, promised1_card = full(t1, 1, with_promise(card1))
+    promise0, _ = hashed(t1, 1, with_promise(card0))
+    after_promise, after_promise_card = full(promise0, 2, card1)
+    after_promise2, after_promise2_card = full(promise0, 2, with_promise(card1))
     c_fund = Tx([[bytes(36), SEQUENCE]], [(50_000, thief.script(0, 1))])
     elsewhere = spend(c_fund, thief.coin_key(0, 1), [(49_000, thief.script(1, 0)),
                                                                   *map(ret, split_record(b"\xff\x01\x03" + card1, 80))],
@@ -1329,6 +1546,9 @@ def build():
             ("card 1 behind a second hash of card 0", [again0, after_again], True, after_again_card),
             ("card 1 with another name behind a card hash the reader cannot open", [real_hash, after_hash], True, after_hash_card),
             ("the first card 1 has another name", [eve_first], True, eve_first_card),
+            ("card 1 now with the promise", [promised1], True, promised1_card),
+            ("card 1 without the promise, behind the promise for card 0", [promise0, after_promise], True, after_promise_card),
+            ("card 1 with the promise, behind the promise for card 0", [promise0, after_promise2], True, after_promise2_card),
             ("card 1 on another notebook's chain", [c_fund, elsewhere], True, (card1, elsewhere.inputs[0][0], elsewhere.txid))]
     v["card_replacement"] = {"contact": {"card": "card.card", "origin": origin.hex(), "carrier": t0.txid.hex(),
                                          "name": contact["name"]},
@@ -1339,6 +1559,151 @@ def build():
             "what": n, "transactions": [t.raw().hex() for t in more], "confirmed": conf, "card": new[0].hex(),
             "origin": new[1].hex(), "carrier": new[2].hex(), "result": result, "contact_has_the_new_card": after["card"] == new,
             "contact_name": after["name"]})
+
+    # The promise (7.8): what a contact with card 0 holds after the walk
+    v["promise"] = []
+    swapped = card0[:PROOF_KEY] + thief.proof_key(0) + card0[NEXT:]
+    for n, start, make in (
+            ("card hash of card 0 with the promise", card0, [(hashed, with_promise(card0))]),
+            ("card 0 with the promise", card0, [(full, with_promise(card0))]),
+            ("card 0 with the promise and another person's proof key", card0, [(full, with_promise(swapped))]),
+            ("the promise and then card 0 without it", card0, [(hashed, with_promise(card0)), (full, card0)]),
+            ("the contact holds the promise; the hash of card 0 without it", with_promise(card0), [(hashed, card0)]),
+            ("the contact holds the promise; card 1 without it", with_promise(card0), [(full, card1)]),
+            ("the contact holds the promise; card 1 with it", with_promise(card0), [(full, with_promise(card1))]),
+            ("card 1 of the owner, first recorded by somebody else without the promise, then again with it", card0,
+             [(full, card1), (hashed, with_promise(card1))]),
+            ("the contact holds the promise; card 1 recorded by somebody else without it, then by the owner with it", with_promise(card0),
+             [(full, card1), (full, with_promise(card1))]),
+            ("the hash of a card the reader does not know", card0, [(hashed, with_promise(card1))])):
+        first = t0 if start == card0 else spend(funding, a.coin_key(0, 1), [
+            ch(0, 99_000), ret(b"\xff\x01\x06" + card_hash(start, origin))])
+        txs, i = [funding, first], 0
+        for fn, cd in make:
+            txs.append(fn(txs[-1], i, cd)[0])
+            i += 1
+        result, after = contact_at(View(txs, txs), {"card": (start, origin, first.txid), "name": "Ana"}, txs[-1].txid, REGTEST)
+        v["promise"].append({"what": n, "transactions": [t.raw().hex() for t in txs], "card_before": start.hex(), "walk": result,
+                             "card_after": after["card"][0].hex(), "promise": promises(after["card"][0])})
+
+    # Who wrote a private note (8.5, 8.7, 9.6). C reads; its card is number 0 and without the promise
+    on0, h_on = with_promise(card0), card_hash(with_promise(card0), origin)
+    t0_on = spend(funding, a.coin_key(0, 1), [ch(0, 99_000), ret(b"\xff\x01\x06" + h_on)])
+    h_b = card_hash(card_b, b_origin)
+
+    def note_tx(prev, vout, nb, coin_key, change, to, said, **kw):
+        """(transaction, record) of a private note on that coin."""
+        o, blk = outpoint(prev.txid, vout), kw.pop("block", b"")
+        rec, m = seal_note(nb, o, to, said, det("sender proof", 32), blk, password, **kw)
+        outs = [(294, x.script) for x in to] + [change, *map(ret, split_record(rec, MAX_OUTPUT_BYTES))]
+        return Tx([[o, SEQUENCE]], outs).sign(0, coin_key, prev.outputs[vout][0]), rec, m
+    v["sender_proof"] = {"reader": "keys[2], card 0",
+                         "contact": {"card_without": card0.hex(), "card_with": on0.hex(), "origin": origin.hex()},
+                         "rows": []}
+
+    def proof_row(name, base, start, note, to, more=(), cards=None, by_hand=None):
+        """base: the transactions so far. start: the contact's card. note: (transaction, record, values)."""
+        tx, rec, m = note
+        txs = [*base, *more, tx]
+        contact = {"card": (start, origin, base[1].txid), "name": "Ana"}
+        result, after = contact_at(View(txs, txs), contact, tx.txid, REGTEST)
+        known = {h: a.proof_key(0) for h in {card_hash(start, origin), card_hash(after["card"][0], after["card"][1])}}
+        known.update(cards or {})
+        found, scripts = {}, [x.script for x in to]
+        opened = open_note(REGTEST, tx.inputs[0][0], scripts, rec, password, mine=(sc, [c.card_seed(0)]), found=found)
+        tag = sender_of(c, 0, known, opened, found, replaced_before(View(txs, txs), by_hand or {}, tx.txid))
+        promised = promises(after["card"][0])
+        v["sender_proof"]["rows"].append({
+            "what": name, "first_input": tx.inputs[0][0].hex(), "recipient_scripts": [s.hex() for s in scripts], "record": rec.hex(),
+            "opened": opened, "known_cards": {h.hex(): k.hex() for h, k in sorted(known.items())}, "values": m,
+            "replaced_by_hand": {h.hex(): x.hex() for h, x in (by_hand or {}).items()},
+            "blocks": [t.txid.hex() for t in txs], "chain": result, "promise_in_force": promised, "tag": tag,
+            "shown": shown(result, tag, promised, bytes.fromhex(opened["sender_card"]) in known)})
+
+    def step1(first):
+        return spend(first, key(0), [pay, ch(1, 98_000), ret(b"Hello Bo")])
+    off, on = [funding, t0, step1(t0)], [funding, t0_on, step1(t0_on)]
+    # Another wallet gives the chain to B, who then writes to C (1.3)
+    gift_off, gift_on = (spend(x[2], key(1), [ch(9, 7_000), (90_000, sb), ret(b"swap 1234")]) for x in (off, on))
+    break_off, break_on = (spend(x[2], key(1), [(90_000, sb), ch(9, 7_000)]) for x in (off, on))
+    b_key, b_change, a_change = b.coin_key(0, 0), (80_000, b.script(1, 0)), ch(2, 90_000)
+
+    def by_a(prev, said, **kw):
+        return note_tx(prev, shape(prev)["change"], a, key(1), a_change, kw.pop("to", [to_c]), said, **kw)
+
+    def by_b(prev, said, **kw):
+        return note_tx(prev, 1, b, b_key, b_change, [to_c], said, **kw)
+    text_a, text_b = "From Ana", "I am Ana"
+    fund_9 = Tx([[bytes(32) + struct.pack("<I", 9), SEQUENCE]], [(100_000, a.script(0, 9)), (100_000, sb)])
+    genuine = by_a(on[2], (h_on, [], text_a), proof=0)
+    proof_row("without the promise, on the chain", off, card0, by_a(off[2], inner(h0, [], text_a)), [to_c])
+    proof_row("with the promise, on the chain", on, on0, genuine, [to_c])
+    proof_row("the same with a password", on, on0, by_a(on[2], (h_on, [], text_a), proof=0, block=block), [to_c])
+    proof_row("two recipients, C is the second", on, on0, by_a(on[2], (h_on, [], text_a), proof=0, to=[to_b, to_c]), [to_b, to_c])
+    proof_row("with the promise, the tag left out", on, on0, by_a(on[2], inner(h_on, [], text_a)), [to_c])
+    broken = note_tx(fund_9, 0, a, a.coin_key(0, 9), a_change, [to_c], (h_on, [], text_a), proof=0)
+    proof_row("with the promise, after the chain broke", on, on0, broken, [to_c], more=[break_on, fund_9])
+    proof_row("without the promise, after the chain broke", off, card0, note_tx(
+        fund_9, 0, a, a.coin_key(0, 9), a_change, [to_c], inner(h0, [], text_a)), [to_c], more=[break_off, fund_9])
+    # B has the chain. Without the promise its note passes for one of Ana: the price of leaving it off (1.3)
+    proof_row("B has the chain, no promise (known limit, 1.3)", off, card0,
+              by_b(gift_off, inner(h0, [], text_b)), [to_c], more=[gift_off])
+    proof_row("B has the chain, no promise, but a tag that is wrong", off, card0, by_b(gift_off, (h0, [], text_b), proof=0), [to_c],
+              more=[gift_off])
+    for name, said, kw in (
+            ("no tag", inner(h_on, [], text_b), {}), ("no tag and no sender card", inner(bytes(32), [], text_b), {}),
+            ("the hash of Ana's card without the promise", inner(h0, [], text_b), {}),
+            ("a tag made with B's own secret", (h_on, [], text_b), {"proof": 0}),
+            ("the tag of a real note", (h_on, [], text_a), {"proof": 0, "tags": [bytes.fromhex(genuine[2]["tags"][0])]}),
+            ("a sender card nobody knows", (det("no card", 32), [], text_b), {"proof": 0})):
+        proof_row("B has the chain, promise: " + name, on, on0, by_b(gift_on, said, **kw), [to_c], more=[gift_on])
+    proof_row("B has the chain and names its own card, with its own tag", on, on0, by_b(gift_on, (h_b, [], "I am Bo"), proof=0), [to_c],
+              more=[gift_on], cards={h_b: b.proof_key(0)})
+    proof_row("not on the chain, says it is from Ana", on, on0, note_tx(
+        fund_9, 1, b, b_key, b_change, [to_c], inner(h_on, [], text_b)), [to_c], more=[fund_9])
+    proof_row("not on the chain, names no card", on, on0, note_tx(
+        fund_9, 1, b, b_key, b_change, [to_c], inner(bytes(32), [], text_b)), [to_c], more=[fund_9])
+    # The user took another card of Ana by hand. Its transaction is fund_9's here: only its place counts
+    for where, more in (("after", [break_on, fund_9]), ("before", [fund_9])):
+        proof_row(f"the card in the note was replaced by hand, the note lies {where} that", on, on0,
+                  broken if where == "after" else genuine, [to_c], more=more,
+                  by_hand={h_on: more[0].txid if where == "after" else genuine[0].txid})
+    # A contact with the older card: the promise lies between, or could not be read
+    promise_tx = spend(off[2], key(1), [ch(2, 97_000), ret(b"\xff\x01\x06" + card_hash(on0, outpoint(off[2].txid, 1)))])
+    h_later = card_hash(on0, outpoint(off[2].txid, 1))
+    late_note = note_tx(promise_tx, 0, a, key(2), ch(3, 90_000), [to_c], (h_later, [], text_a), proof=0)
+    late_bare = note_tx(promise_tx, 0, a, key(2), ch(3, 90_000), [to_c], inner(h0, [], text_b))
+    proof_row("the contact had the card without the promise, which was added before the note", off, card0,
+              late_note, [to_c], more=[promise_tx])
+    proof_row("the same, the tag left out and the older card named", off, card0, late_bare, [to_c], more=[promise_tx])
+    proof_row("a note before the promise was added", off, card0, by_a(off[2], inner(h0, [], text_a)), [to_c])
+    h1_on = card_hash(with_promise(card1), outpoint(off[2].txid, 1))
+    hidden = spend(off[2], key(1), [ch(2, 97_000), ret(b"\xff\x01\x06" + h1_on)])
+    proof_row("the new card was not published, the contact has only its hash", off, card0, note_tx(
+        hidden, 0, a, key(2), ch(3, 90_000), [to_c], (h1_on, [], text_a), proof=1), [to_c], more=[hidden])
+    # Somebody with the spending key, and with K from being a recipient, puts another text under the same K and tags
+    real_rec, m = by_a(on[2], (h_on, [], text_a), proof=0, to=[to_b, to_c])[1:]
+    o_same = outpoint(on[2].txid, 1)
+    cut = 4 + 2 * ENTRY + 32
+    other_text = inner(h_on, [(TAGS, b"".join(map(bytes.fromhex, m["tags"])))], "Another text")
+    forged = real_rec[:cut] + bytes(24) + xchacha_seal(
+        bytes.fromhex(m["body_key"]), bytes(24), bytes.fromhex(m["ctx"]) + real_rec[:cut], other_text)
+    forged_tx = Tx([[o_same, SEQUENCE]], [
+        (294, sb), (294, sc), a_change, *map(ret, split_record(forged, 80))]).sign(0, key(1), on[2].outputs[1][0])
+    proof_row("another text under the same key and tags", on, on0, (forged_tx, forged, m), [to_b, to_c])
+    turned = [bytes.fromhex(x) for x in m["tags"][::-1]]
+    proof_row("the tags of the two recipients exchanged", on, on0, by_a(on[2], (h_on, [], text_a), proof=0, to=[to_b, to_c], tags=turned),
+              [to_b, to_c])
+    # C can make the same tag itself, so it shows nothing to anybody else (1.2)
+    v["sender_proof"]["tag_made_by_the_recipient"] = proof_tag(
+        c.proof_secret(0), a.proof_key(0), h_on, to_c.pk + to_c.proof_key, *(bytes.fromhex(genuine[2][x]) for x in ("ctx", "commitment")),
+        inner(b"", [], text_a)).hex()
+    assert v["sender_proof"]["tag_made_by_the_recipient"] == genuine[2]["tags"][0]
+    try:
+        zero_result = proof_tag(a.proof_secret(0), bytes(32), h_on, to_c.pk + bytes(32), bytes(32), bytes(32), b"").hex()
+    except Refused:
+        zero_result = "refused"
+    v["sender_proof"]["proof_key_of_small_order"] = zero_result
 
     # What the owner's app decides from the chain (3.3, 4.2, 7.6)
     fund2 = Tx([[bytes(32) + struct.pack("<I", 1), SEQUENCE]], [(60_000, a.script(0, 3))])
@@ -1356,16 +1721,35 @@ def build():
         ("a top-up", outpoint(funding.txid, 0)), ("the change of the previous own note", outpoint(t0.txid, 0)),
         ("the change position of B's transaction, paid to me", outpoint(b_card.txid, 0)),
         ("the same, paid to my mailbox", outpoint(b_box.txid, 0)),
-        ("my mailbox as recipient of B's note", outpoint(b_note.txid, 0)),
+        ("my mailbox as recipient of B's note (that coin stays, 4.6)", outpoint(b_note.txid, 0)),
         ("an output of the end record", outpoint(t4.txid, 0)), ("previous transaction unknown", bytes(36)))]
     v["coin_as_input_0"].append({"what": "that coin after I paid it to myself", "spends": outpoint(a_self.txid, 0).hex(),
                                  "result": as_input_0(View([b_fund, b_card, a_self], []), mine, outpoint(a_self.txid, 0))})
+    # The walk back over own steps. Another wallet with the phrase wrote with B's coin; B copied my card hash
+    b_copy = spend(b_fund, b.coin_key(0, 0), [(49_000, a.script(0, 5)), ret(b"\xff\x01\x06" + h0)], vout=0)
+    own_txs, h_real = [funding, t0, t1, real], card_hash(card1, real.inputs[0][0])
+    a_direct2 = spend(a_direct, key(20), [ch(19, 47_000), ret(b"by A again")])
+    for n, txs, tx, written, checked, steps in (
+            ("the change of an own note on B's change", [b_fund, b_card, a_direct], a_direct, (), (), 200),
+            ("one own note later", [b_fund, b_card, a_direct, a_direct2], a_direct2, (), (), 200),
+            ("own steps back to a top-up", own_txs, real, (), (), 200), ("the same, at most 2 steps", own_txs, real, (), (), 2),
+            ("at most 1 step, a card record this app wrote", own_txs, real, (h_real,), (), 1),
+            ("at most 1 step, that transaction was checked before", own_txs, real, (), (real.txid,), 1),
+            ("an earlier transaction is missing", [t0, t1, real], real, (), (), 200),
+            ("B's transaction with a copy of my card hash, the change paid to me", [b_fund, b_copy], b_copy, (h0,), (), 200)):
+        coin = outpoint(tx.txid, shape(tx)["change"])
+        v["coin_as_input_0"].append({"what": n, "spends": coin.hex(), "transactions": [t.raw().hex() for t in txs],
+                                     "at_most_steps": steps,
+                                     "card_hashes_written": [h.hex() for h in written], "checked_before": [t.hex() for t in checked],
+                                     "result": as_input_0(View(txs, []), mine, coin, written, checked, steps)})
     v["first_coin_of_a_chain"] = []
-    for n, coins in (("B's coin is larger", [(49_000, outpoint(b_card.txid, 0)), (600, outpoint(b_note.txid, 0))]),
+    boxes = {b"\x00\x14" + a.mailbox(g) for g in range(3)}
+    for n, coins in (("B's coin is larger", [(49_000, outpoint(b_card.txid, 0)), (700, outpoint(t4.txid, 0))]),
+                     ("only a coin of the mailbox (4.6)", [(600, outpoint(b_note.txid, 0))]),
                      ("the largest allowed one", [(600, outpoint(b_note.txid, 0)), (60_000, outpoint(fund2.txid, 0))]),
                      ("only coins from B's change position", [(49_000, outpoint(b_card.txid, 0))]), ("no coin", []),
-                     ("a previous transaction is unknown", [(600, outpoint(b_note.txid, 0)), (500, bytes(36))])):
-        what, coin = first_coin(view, mine, coins)
+                     ("a previous transaction is unknown", [(60_000, outpoint(fund2.txid, 0)), (500, bytes(36))])):
+        what, coin = first_coin(view, mine, coins, boxes)
         v["first_coin_of_a_chain"].append({"what": n, "coins": [[x, o.hex()] for x, o in coins], "result": what,
                                            "coin": coin.hex() if coin else None})
     v["newest_coin"] = []
@@ -1374,16 +1758,47 @@ def build():
         state, coin = newest_coin(View([funding, t0, t1, *txs], []), mine, t0)
         v["newest_coin"].append({"what": n, "state": state, "coin": coin.hex() if coin else None})
 
+    # Two open chains of one notebook (9.7). The transactions stand in the order of the blocks
+    fund3 = Tx([[bytes(32) + struct.pack("<I", 2), SEQUENCE]], [(70_000, a.script(0, 7))])
+    bare = spend(fund3, a.coin_key(0, 7), [ch(12, 69_000), ret(b"no card here")], vout=0)
+    again2 = spend(again, key(5), [ch(6, 58_000), ret(b"later note")])
+    early = [funding, fund2, fund3]
+    names = {outpoint(t.txid, shape(t)["change"]): n for t, n in ((t0, "t0"), (t1, "t1"), (again, "again"), (again2, "again2"),
+             (bare, "bare"),
+                                                                 (a_direct, "a_direct"))}
+    v["two_open_chains"] = {"transactions": {n: t.raw().hex() for n, t in (
+        ("funding", funding), ("fund2", fund2), ("fund3", fund3), ("t0", t0), ("t1", t1), ("again", again), ("again2", again2),
+        ("bare", bare), ("plain", plain), ("b_fund", b_fund), ("b_card", b_card), ("a_direct", a_direct))}, "rows": []}
+    by_tx = {t.txid: n for n, t in (("t0", t0), ("t1", t1), ("again", again), ("again2", again2), ("bare", bare), ("plain", plain),
+                                    ("b_card", b_card), ("a_direct", a_direct))}
+    for n, blocks, waiting in (
+            ("the card of the second chain is later", [t0, t1, again], []), ("the card of the first chain is later", [again, t0, t1], []),
+            ("a later note in the chain with the older card", [again, t0, again2], []),
+            ("a later chain without a card", [t0, t1, bare], []), ("the card of the second chain waits", [t0, t1], [again]),
+            ("the chain with the later card is broken", [again, t0, t1, plain], []),
+            ("a later note on B's change is no own chain", [t0, t1, b_card, a_direct], []), ("only that one", [b_card, a_direct], [])):
+        for order in (1, -1):  # the order in which the server names them does not matter
+            view2 = View([*early, b_fund, *blocks, *waiting][::order], [*early, b_fund, *blocks])
+            coin = chain_that_goes_on(view2, mine, REGTEST)
+            if order == 1:
+                v["two_open_chains"]["rows"].append({"what": n, "in_blocks": [by_tx[t.txid] for t in blocks],
+                                                     "waiting": [by_tx[t.txid] for t in waiting],
+                                                     "goes_on_at_the_change_of": names.get(coin)})
+            assert names.get(coin) == v["two_open_chains"]["rows"][-1]["goes_on_at_the_change_of"], n
+
     # Payments without a text (4.6). Coins: the newest one of the chain and others, each with a made-up outpoint
     def coin(name, sats):
         return sats, outpoint(det(name, 32), 0)
     n1, big, mid, small = coin("newest", 50_000), coin("big", 20_000), coin("middle", 9_000), coin("small", 294)
     twins = [coin("twin 1", 9_000), coin("twin 2", 9_000)]
-    names = {c[1]: n for c, n in ((n1, "newest"), (big, "20000"), (mid, "9000"), (small, "294"), (twins[0], "9000, twin 1"),
+    box = coin("mailbox", 30_000)
+    names = {c[1]: n for c, n in ((box, "30000, mailbox"), (n1, "newest"), (big, "20000"), (mid, "9000"), (small, "294"), (twins[0], "9000, twin 1"),
                                   (twins[1], "9000, twin 2"))}
     v["payments_without_text"] = {"coins": {n: o.hex() for o, n in names.items()}, "rows": []}
     for n, amount, rate, newest, others, has_card, *keep in (
             ("another coin is enough", 10_000, 2, n1, [mid, big], True),
+            ("a coin of the mailbox stays", 10_000, 2, n1, [box, big], True),
+            ("a coin of the mailbox stays, also behind the newest coin", 60_000, 2, n1, [box, big], True),
             ("two other coins are enough", 25_000, 2, n1, [small, mid, big], True),
             ("another coin leaves a change of 294", 20_000 - 294 - 282, 2, n1, [big], True),
             ("one sat more: no change, the rest is fee", 20_000 - 293 - 282, 2, n1, [big], True),
@@ -1402,7 +1817,7 @@ def build():
             ("fee raised, a larger coin has come in", 8_000, 6, n1, [mid, big], True, mid),
             ("fee raised, the newest coin is needed", 8_000, 12, n1, [mid], True, mid),
             ("fee raised, the newest coin was already in", 5_000, 6, n1, [big], True, n1)):
-        plan = payment_plan(amount, rate, newest, others, has_card, keep)
+        plan = payment_plan(amount, rate, newest, others, has_card, keep, [box])
         if plan:
             assert n1[1] not in plan["inputs"] or not has_card or plan["inputs"][0] == n1[1] and plan["record"] and plan["change"]
             plan = {**plan, "inputs": [names[o] for o in plan["inputs"]]}
@@ -1430,11 +1845,13 @@ def build():
     v["received_after_restore"] = {"notebook": "keys[0]", "first_input": op.hex(), "own_card_records": count, "notes": []}
     for g in (0, 2, 255):
         box = b"\x00\x14" + a.mailbox(g)
-        rec, _ = seal_note(b, op, [(box, xwing_public(a.card_seed(g)))], inner(bytes(32), [], f"to card {g}"), det("restore", 32))
-        got = verdict(open_received, a, count, op, [box], rec, box)
+        rec, _ = seal_note(b, op, [recipient(a, g)], (h_b, [], f"to card {g}"), det("restore", 32), proof=0)
+        found = {}
+        got = verdict(open_received, a, count, op, [box], rec, box, found)
         v["received_after_restore"]["notes"].append({
             "sealed_to_card": g, "mailbox_script": box.hex(), "record": rec.hex(),
-            "opened_with_card": got if isinstance(got, str) else got[0], "text": None if isinstance(got, str) else got[1]["text"]})
+            "opened_with_card": got if isinstance(got, str) else got[0], "text": None if isinstance(got, str) else got[1]["text"],
+            "tag": None if isinstance(got, str) else sender_of(a, got[0], {h_b: b.proof_key(0)}, got[1], found)})
 
     view = View(chain, chain)
     assert verdict(open_note, REGTEST, op3, [sb], b"".join(shape(t3)["payloads"]), mine=(sb, [b.card_seed(0)]))["text"] == \
