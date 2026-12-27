@@ -48,7 +48,7 @@ impl CountingProxy {
             // for minutes (`CoreRpcTransport::RESCAN_TIMEOUT`); the proxy
             // must never time out before the thing it's forwarding to
             // would.
-            let client = app_core::chain::http_client(Duration::from_secs(650)).unwrap();
+            let client = app_core::chain::http_client(&format!("http://{upstream_host}"), Duration::from_secs(650)).unwrap();
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 let counts = counts_thread.clone();

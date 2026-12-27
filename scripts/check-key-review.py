@@ -483,6 +483,8 @@ SWEEP_TERMS = re.compile("|".join([
     r"\bSecret\b|zeroize|Zeroiz|[Cc]lipboard",
     # a native front end unwrapping a shell secret (`RedactedSecret.reveal()` and its kin)
     r"\.reveal\(",
+    # which certificates a TLS client trusts (a node login goes over it)
+    r"RootCertStore|webpki_roots",
     # access and storage
     r"[Bb]iometric|LAContext|[Pp]resence|NSFileProtection|[Dd]ata.?[Pp]rotection",
     r"allowBackup|dataExtractionRules|fullBackupContent|keychain-access-groups|isExcludedFromBackup",

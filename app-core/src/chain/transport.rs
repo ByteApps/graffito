@@ -8,7 +8,7 @@ use crate::Error;
 
 use super::core_rpc::{userinfo_end, CoreRpcTransport};
 use super::electrum::ElectrumTransport;
-use super::http_client::http_client;
+use super::http_client::{http_client, is_loopback_base};
 
 pub trait Transport {
     fn get_text(&self, path: &str) -> Result<String, Error>;
@@ -51,31 +51,11 @@ pub struct HttpTransport {
     /// infrastructure (mempool.space's per-IP 429 limits) — a loopback
     /// server (regtest server.py, a local node) needs no such courtesy,
     /// and pacing it would only slow the e2e suites and shift their
-    /// timing calibrations.
+    /// timing calibrations. A LAN node (`umbrel.local`, `192.168.…`) stays
+    /// paced, which is harmless at 5 req/s.
     paced: bool,
     /// U7 request counter — see [`Transport::request_count`].
     request_count: AtomicU32,
-}
-
-/// True for bases whose host is loopback — the pacer/politeness exemption.
-/// Deliberately narrow: a LAN node (`umbrel.local`, `192.168.…`) stays
-/// paced, which is harmless at 5 req/s.
-fn is_loopback_base(base: &str) -> bool {
-    let host = base
-        .split("://")
-        .nth(1)
-        .unwrap_or(base)
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .rsplit('@')
-        .next()
-        .unwrap_or("");
-    let host = host.strip_prefix('[').map(|h| h.split(']').next().unwrap_or(h)).unwrap_or_else(|| {
-        // Not bracketed IPv6 — strip an optional :port.
-        host.split(':').next().unwrap_or(host)
-    });
-    host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
 
 impl HttpTransport {
@@ -88,8 +68,8 @@ impl HttpTransport {
         let base = base.into();
         let paced = !is_loopback_base(&base);
         HttpTransport {
+            client: http_client(&base, timeout),
             base,
-            client: http_client(timeout),
             paced,
             request_count: AtomicU32::new(0),
         }
@@ -578,14 +558,10 @@ mod tests {
 
     #[test]
     fn loopback_bases_are_exempt_from_pacing() {
-        assert!(is_loopback_base("http://127.0.0.1:18797/regtest/api"));
-        assert!(is_loopback_base("http://localhost:3000/api"));
-        assert!(is_loopback_base("http://[::1]:3000/api"));
+        assert!(!HttpTransport::new("http://127.0.0.1:18797/regtest/api").paced);
         // Public and LAN hosts stay paced.
-        assert!(!is_loopback_base("https://mempool.space/api"));
-        assert!(!is_loopback_base("https://mempool.space/testnet4/api"));
-        assert!(!is_loopback_base("http://umbrel.local:3006/api"));
-        assert!(!is_loopback_base("http://192.168.1.10:3000/api"));
+        assert!(HttpTransport::new("https://mempool.space/api").paced);
+        assert!(HttpTransport::new("http://umbrel.local:3006/api").paced);
     }
 
     #[test]

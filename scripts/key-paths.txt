@@ -153,6 +153,8 @@ graffito-shell/src/app/screens/notebooks.rs
 app-core/src/chain/client.rs
 # Core RPC: derives the watch-only descriptors sent to the node from the key material (a private descriptor must never leave).
 app-core/src/chain/core_rpc.rs
+# The HTTP client: which certificates, redirects and proxies a connection that carries a node login accepts.
+app-core/src/chain/http_client.rs
 
 # Apple native: recovery phrase, import key, redaction, secure-screen cover.
 apple/Graffito/RedactedSecret.swift

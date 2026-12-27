@@ -131,38 +131,57 @@ fn a_request_carries_these_headers_and_no_others() {
 
 // ---- Redirects ------------------------------------------------------------
 
-/// A redirect is followed, but the login stays with the host and port it is
-/// for: not in a header, and not in the Referer either.
+/// The JSON-RPC of a node follows no redirect: neither the request nor the
+/// login leaves for another address, and the error names the node only. An
+/// explorer's redirect is followed, without the login; that request also shows
+/// that the target can be reached.
 #[test]
-fn a_login_is_not_sent_to_a_redirect_target() {
-    let ok = r#"{"result":7,"error":null}"#;
-    let target = Server::http(move |_, _| response("200 OK", "", ok));
+fn a_node_request_is_not_redirected_and_no_login_is_sent_to_a_target() {
+    let target = Server::http(|_, _| response("200 OK", "", r#"{"result":7,"error":null}"#));
+    let there = format!("Location: http://eve:pw@127.0.0.1:{}/there\r\n", target.port);
+    for status in ["301 Moved Permanently", "302 Found", "303 See Other", "307 Temporary Redirect", "308 Permanent Redirect"] {
+        let there = there.clone();
+        let node = Server::http(move |_, _| response(status, &there, ""));
+        let host = format!("127.0.0.1:{}", node.port);
+        assert_eq!(
+            core(&format!("http://{host}")).get_text("/blocks/tip/height"),
+            Err(Error::Transport(format!("your node answered with a redirect: {host}"))),
+            "{status}"
+        );
+        assert_eq!(node.seen().len(), 1, "{status}");
+        assert!(node.seen()[0].contains(LOGIN), "{status}");
+    }
+    assert!(target.seen().is_empty());
+
     let there = format!("Location: http://127.0.0.1:{}/there\r\n", target.port);
     let first = Server::http(move |_, _| response("307 Temporary Redirect", &there, ""));
-
-    assert_eq!(core(&format!("http://127.0.0.1:{}", first.port)).get_text("/blocks/tip/height").unwrap(), "7");
-    assert_eq!(HttpTransport::new(format!("http://alice:s3cret@127.0.0.1:{}", first.port)).get_text("/x").unwrap(), ok);
-
-    let first = first.seen();
-    assert_eq!(first.len(), 2);
-    assert!(first.iter().all(|r| r.contains(LOGIN)), "{first:?}");
+    HttpTransport::new(format!("http://alice:s3cret@127.0.0.1:{}", first.port)).get_text("/x").unwrap();
+    assert!(first.seen().len() == 1 && first.seen()[0].contains(LOGIN), "{:?}", first.seen());
     let seen = target.seen();
-    assert_eq!(seen.len(), 2);
-    seen.iter().for_each(|r| no_login(r));
-    assert!(seen[0].starts_with("POST /there ") && seen[0].contains("getblockcount"), "{}", seen[0]);
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].starts_with("GET /there "), "{}", seen[0]);
+    no_login(&seen[0]);
 }
 
-/// The control of the test above: on the same host and port it is sent.
+/// The control of the test above: on the same host and port an explorer's
+/// login is sent again. A node's request is not, there either.
 #[test]
-fn a_login_follows_a_redirect_on_the_same_server() {
-    let server = Server::http(|n, _| match n {
-        0 => response("307 Temporary Redirect", "Location: /there\r\n", ""),
-        _ => response("200 OK", "", r#"{"result":7,"error":null}"#),
-    });
-    assert_eq!(core(&format!("http://127.0.0.1:{}", server.port)).get_text("/blocks/tip/height").unwrap(), "7");
-    let seen = server.seen();
+fn a_login_follows_an_explorers_redirect_on_the_same_server() {
+    let start = || {
+        Server::http(|n, _| match n {
+            0 => response("307 Temporary Redirect", "Location: /there\r\n", ""),
+            _ => response("200 OK", "", r#"{"result":7,"error":null}"#),
+        })
+    };
+    let explorer = start();
+    HttpTransport::new(format!("http://alice:s3cret@127.0.0.1:{}", explorer.port)).get_text("/x").unwrap();
+    let seen = explorer.seen();
     assert_eq!(seen.len(), 2);
-    assert!(seen[1].starts_with("POST /there ") && seen[1].contains(LOGIN), "{}", seen[1]);
+    assert!(seen[1].starts_with("GET /there ") && seen[1].contains(LOGIN), "{}", seen[1]);
+
+    let node = start();
+    core(&format!("http://127.0.0.1:{}", node.port)).get_text("/blocks/tip/height").unwrap_err();
+    assert_eq!(node.seen().len(), 1);
 }
 
 #[test]

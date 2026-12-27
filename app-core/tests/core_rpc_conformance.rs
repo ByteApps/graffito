@@ -453,7 +453,7 @@ impl Node {
 /// started by this suite anymore.
 fn connect_node() -> Node {
     let env = node_env();
-    let node = Node { client: app_core::chain::http_client(Duration::from_secs(30)).unwrap(), env };
+    let node = Node { client: app_core::chain::http_client(&format!("http://{}", env.host), Duration::from_secs(30)).unwrap(), env };
     node.wait_ready();
     node
 }

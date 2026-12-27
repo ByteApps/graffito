@@ -7,20 +7,43 @@
 //! http too, so nothing else in the workspace builds one:
 //! `every_client_is_made_in_one_place` in `tests/http_client.rs`.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use reqwest::redirect::Policy;
 use rustls::{ClientConfig, RootCertStore};
 
 use super::transport::describe_net_error;
 use crate::Error;
 
-/// A client whose requests end after `timeout`.
-pub fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, Error> {
-    client_that_trusts(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect(), timeout)
+/// A client for the server at `base` whose requests end after `timeout`. It
+/// follows up to ten redirects.
+pub fn http_client(base: &str, timeout: Duration) -> Result<reqwest::blocking::Client, Error> {
+    client(base, bundled_roots(), Policy::limited(10), timeout)
 }
 
-fn client_that_trusts(roots: RootCertStore, timeout: Duration) -> Result<reqwest::blocking::Client, Error> {
+/// The same for the JSON-RPC of a Bitcoin node, which needs no redirect: none
+/// is followed, and the 3xx answer is what the request returns.
+pub(super) fn node_client(base: &str, timeout: Duration) -> Result<reqwest::blocking::Client, Error> {
+    client(base, bundled_roots(), Policy::none(), timeout)
+}
+
+/// Whether the host of `base` is this device: 127.0.0.0/8, ::1 or localhost.
+/// The URL is read by the parser of the request itself, so this is the host
+/// that is dialled.
+pub(super) fn is_loopback_base(base: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base) else { return false };
+    let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn bundled_roots() -> RootCertStore {
+    webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect()
+}
+
+/// A proxy that the environment names is used for every host but this device.
+fn client(base: &str, roots: RootCertStore, redirects: Policy, timeout: Duration) -> Result<reqwest::blocking::Client, Error> {
     let failed = |e: &(dyn std::error::Error + 'static)| Error::Transport(format!("http client: {}", describe_net_error(e)));
     // Deprecated for its lack of post-quantum key exchange, not for a fault.
     // The other provider, aws-lc-rs, is a second crypto library in every build.
@@ -32,11 +55,11 @@ fn client_that_trusts(roots: RootCertStore, timeout: Duration) -> Result<reqwest
         .with_root_certificates(roots)
         .with_no_client_auth();
     tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-    reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .tls_backend_preconfigured(tls)
-        .build()
-        .map_err(|e| failed(&e))
+    let mut builder = reqwest::blocking::Client::builder().timeout(timeout).redirect(redirects).tls_backend_preconfigured(tls);
+    if is_loopback_base(base) {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|e| failed(&e))
 }
 
 #[cfg(test)]
@@ -48,7 +71,6 @@ mod tests {
     use super::*;
     use super::tls_server::{response, test_ca, Server};
     use crate::chain::transport::send_error;
-
 
     const SHORT: Duration = Duration::from_millis(500);
 
@@ -67,7 +89,7 @@ mod tests {
     fn a_wrong_host_name_is_refused() {
         let mut roots = RootCertStore::empty();
         roots.add(test_ca()).unwrap();
-        let client = client_that_trusts(roots, SHORT * 10).unwrap();
+        let client = client("https://localhost", roots, Policy::none(), SHORT * 10).unwrap();
 
         let good = Server::https("localhost", |_, _| response("200 OK", "", "1"));
         let answer = client.get(format!("https://localhost:{}/", good.port)).send().unwrap();
@@ -86,11 +108,39 @@ mod tests {
     }
 
     #[test]
+    fn a_loopback_base_is_told_by_its_host() {
+        for base in [
+            "http://127.0.0.1:18797/regtest/api",
+            "http://127.9.8.7:8332",
+            "http://localhost:3000/api",
+            "https://LocalHost",
+            "http://[::1]:3000/api",
+            "http://alice:s3cret@127.0.0.1:1",
+        ] {
+            assert!(is_loopback_base(base), "{base}");
+        }
+        for base in [
+            "https://mempool.space/testnet4/api",
+            "http://umbrel.local:3006/api",
+            "http://192.168.1.10:3000/api",
+            "http://[2001:db8::1]:3000",
+            "http://localhost.example",
+            "http://127.0.0.1.example",
+            "http://localhost:1@h.example",
+            "http://h.example#@localhost/",
+            "http://h.example/x@127.0.0.1",
+            "",
+        ] {
+            assert!(!is_loopback_base(base), "{base}");
+        }
+    }
+
+    #[test]
     fn a_silent_server_times_out() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         assert_eq!(
-            error_of(&http_client(SHORT).unwrap(), &url),
+            error_of(&http_client(&url, SHORT).unwrap(), &url),
             Error::Transport(format!("error sending request for url ({url}): operation timed out"))
         );
     }

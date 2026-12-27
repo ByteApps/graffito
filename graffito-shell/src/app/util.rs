@@ -404,10 +404,10 @@ fn plain_reason<'a>(e: &str, base_url: &str, saved: impl IntoIterator<Item = &'a
 
 /// How app-core starts the transport errors of a server that did answer. It
 /// files them there because the request is safe to send again: a Bitcoin node
-/// that rescans its wallet, and an Electrum server whose answer is no JSON.
-/// `a_node_that_answered_is_not_called_unreachable` ties both to app-core.
+/// that rescans its wallet or sends a redirect, and an Electrum server whose answer is no JSON.
+/// `a_node_that_answered_is_not_called_unreachable` ties them to app-core.
 const RESCANNING: &str = "your node is rescanning its wallet";
-const ANSWERED: [&str; 2] = [RESCANNING, "electrum response: "];
+const ANSWERED: [&str; 3] = [RESCANNING, app_core::chain::NODE_REDIRECTED, "electrum response: "];
 
 /// `e` without its "transport: ", when that server did answer ([`ANSWERED`]).
 fn answered(e: &str) -> Option<&str> {
@@ -416,9 +416,13 @@ fn answered(e: &str) -> Option<&str> {
 
 /// Splits what a server that [`answered`] said into app-core's own rescan
 /// sentence ("… — 42% done, try again shortly"; "" for other answers) and the
-/// rest. That sentence can hold no login, so [`plain_reason`], which would take
-/// a user name like "wallet" out of it, reads only the rest.
+/// rest. An error of a redirect is app-core's own up to its end, the node's
+/// host. Neither can hold a login, so [`plain_reason`], which would take a user
+/// name like "wallet" or "node" out of them, reads only the rest.
 fn split_rescan_message(said: &str) -> (&str, &str) {
+    if said.starts_with(app_core::chain::NODE_REDIRECTED) {
+        return (said, "");
+    }
     let end = said.strip_prefix(RESCANNING).and_then(|r| r.strip_prefix(" — ")).and_then(|r| {
         let r = r.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix("% done, try again shortly")?;
         Some(said.len() - r.len())

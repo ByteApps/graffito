@@ -803,6 +803,14 @@ fn a_node_that_answered_is_not_called_unreachable() {
     let rescan = core.get_text(&format!("/address/{address}/utxo")).unwrap_err().to_string();
     let electrum = AnyTransport::new(&format!("electrum+tcp://{}", answering_server("<html>\n".into())), None).unwrap();
     let no_json = electrum.get_text("/blocks/tip/height").unwrap_err().to_string();
+    let moved = "HTTP/1.1 302 Found\r\nlocation: http://b.example/\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+    let moved = format!("bitcoind+http://{}", answering_server(moved.into()));
+    let redirect = AnyTransport::new(&moved, None).unwrap().get_text("/blocks/tip/height").unwrap_err().to_string();
+    let host = moved.strip_prefix("bitcoind+http://").unwrap();
+    let redirect_said = format!("your node answered with a redirect: {host}");
+    assert_eq!(super::util::friendly_net_err(&redirect), format!("transport: {redirect_said}"));
+    let health = super::check_core_node(super::open_client(&moved, Network::Regtest, None));
+    assert_eq!(health, (crate::copy::SERVER_ANSWERED_ERROR.to_string(), String::new(), true));
     assert!(rescan.starts_with("transport: ") && no_json.starts_with("transport: "), "{rescan} / {no_json}");
 
     st.node_urls.insert("regtest".into(), "bitcoind+http://10.0.0.5:8332".into());
@@ -822,6 +830,12 @@ fn a_node_that_answered_is_not_called_unreachable() {
             "Electrum response: expected value at line 1 column 1.",
             " Check your node in Settings, then try again.",
         ),
+        (
+            redirect.clone(),
+            &redirect_said,
+            &format!("Your node answered with a redirect: {host}."),
+            " Check your node in Settings, then try again.",
+        ),
         // Neither a login nor a URL gets through on this way either.
         (
             format!("{rescan} http://alice:hunter2@10.0.0.5:8332/ alice:hunt"),
@@ -831,7 +845,7 @@ fn a_node_that_answered_is_not_called_unreachable() {
         ),
     ] {
         fail_spending_scan(&mut st, &raw);
-        let why = if scan.starts_with("your node") { format!("{scan}.") } else { crate::copy::SPENDING_SERVER_ERROR.into() };
+        let why = if scan.starts_with("your node is rescanning") { format!("{scan}.") } else { crate::copy::SPENDING_SERVER_ERROR.into() };
         assert_eq!(st.view.ui.status, crate::copy::spending_scan_failed(&why));
         assert_eq!(st.request_failed(&raw), scan);
         assert_eq!(st.broadcast_refused("Could not publish", &raw, ""), format!("Could not publish: {sentence}{advice}"));
@@ -847,6 +861,7 @@ fn a_node_that_answered_is_not_called_unreachable() {
             "Couldn't update your spending wallet: your node is rescanning its wallet — 42% done, try again shortly.",
             "{user}"
         );
+        assert_eq!(st.request_failed(&redirect), redirect_said, "{user}");
     }
 }
 
