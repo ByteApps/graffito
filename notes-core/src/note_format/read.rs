@@ -19,6 +19,9 @@ const MIN_INNER_LEN: usize = 32 + 1 + 1;
 pub const MAX_RECIPIENTS: usize = 64;
 
 /// What the payloads of one transaction are.
+///
+/// Every answer but [`Note::NotANote`] makes a transaction with a valid shape
+/// a step of its chain (4.2), [`Note::CannotRead`] too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Note {
     /// An ordinary payment. It is never shown as text.
@@ -44,13 +47,16 @@ pub enum Note {
     ContactNote { password: bool, record: Vec<u8> },
     /// The end of the notebook (kind `07`).
     End,
+    /// A payment that keeps the chain (kind `08`). It is shown as an ordinary
+    /// payment.
+    Payment,
 }
 
 /// Why a note cannot be read. For the log and for tests; the user sees one
 /// sentence for all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CannotRead {
-    /// More than [`MAX_PAYLOAD_BYTES`].
+    /// More than [`MAX_PAYLOAD_BYTES`], whatever the bytes are.
     TooLong,
     /// Not a whole header, or not the length that the kind asks for.
     Damaged,
@@ -72,8 +78,10 @@ pub enum CannotRead {
 /// [`super::output::read_output`]. `recipients` are the scripts of the
 /// recipient outputs, in order. The caller has checked the shape of the
 /// transaction (4.4) before; this function sees nothing of it. That matters
-/// for [`Note::End`]: that payouts come before it and nothing comes after is
-/// the caller's check, and `recipients` is not looked at for it.
+/// for [`Note::End`]: that payouts come before it and no other output comes
+/// after is the caller's check, and `recipients` is not looked at for it. The
+/// chain ends whenever the first payload starts with [`super::record::END_RECORD`],
+/// also when the answer here is [`Note::CannotRead`] because more bytes follow.
 ///
 /// An empty list, or one with an empty payload, is not a note: a data output
 /// has at least one byte (4.3).
@@ -135,7 +143,7 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
         Kind::SelfNote { .. } | Kind::Card | Kind::CardHash => recipients.is_empty(),
         Kind::ContactNote { .. } => (1..=MAX_RECIPIENTS).contains(&recipients.len()),
         Kind::CardPointer => return Err(CannotRead::WrongPlace),
-        Kind::End => true,
+        Kind::End | Kind::Payment => true,
     };
     if !recipients_fit {
         return Err(CannotRead::WrongRecipients);
@@ -163,7 +171,9 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
         Kind::CardHash => hash_of(&record).map(Note::CardHash),
         // The three bytes stand in the first payload, or 4.4 did not see them.
         Kind::End if record.len() == HEADER_LEN && first == record => Ok(Note::End),
-        Kind::End | Kind::CardPointer => Err(CannotRead::Damaged),
+        // Not tied to the first payload: only kind 07 is (6.4, step 5).
+        Kind::Payment if record.len() == HEADER_LEN => Ok(Note::Payment),
+        Kind::End | Kind::Payment | Kind::CardPointer => Err(CannotRead::Damaged),
     }
 }
 

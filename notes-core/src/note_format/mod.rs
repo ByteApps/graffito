@@ -7,9 +7,9 @@
 //!   their own section (6.1 to 6.3).
 //! - [`read`]: what a list of payloads is (5.1, 6.4).
 //!
-//! Not here: the tag (4.2) and the shape of the transaction (4.4). A caller
-//! checks those first and passes what it found: the payloads and the scripts
-//! of the recipient outputs.
+//! Not here: the shape of the transaction (4.4). A caller checks it first and
+//! passes what it found: the payloads and the scripts of the recipient outputs.
+//! The sequence numbers of the inputs mean nothing (4.2).
 //!
 //! Every function takes any bytes and never panics. The only copies made while
 //! reading are of input that passed the limit of [`MAX_PAYLOAD_BYTES`].

@@ -11,6 +11,8 @@ pub const RECORD_VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 3;
 /// The end of a notebook (6.3): a header and nothing else.
 pub const END_RECORD: [u8; HEADER_LEN] = Kind::End.header();
+/// A payment that keeps the chain (4.6): a header and nothing else.
+pub const PAYMENT_RECORD: [u8; HEADER_LEN] = Kind::Payment.header();
 
 /// Bit 7 of the kind byte: a password block follows.
 const PASSWORD: u8 = 0x80;
@@ -27,6 +29,7 @@ pub enum Kind {
     CardPointer,
     CardHash,
     End,
+    Payment,
 }
 
 impl Kind {
@@ -40,6 +43,7 @@ impl Kind {
             Kind::CardPointer => 0x04,
             Kind::CardHash => 0x06,
             Kind::End => 0x07,
+            Kind::Payment => 0x08,
         }
     }
 
@@ -53,6 +57,7 @@ impl Kind {
             0x04 => Kind::CardPointer,
             0x06 => Kind::CardHash,
             0x07 => Kind::End,
+            0x08 => Kind::Payment,
             _ => return None,
         })
     }
