@@ -416,12 +416,14 @@ fn answered(e: &str) -> Option<&str> {
 
 /// Splits what a server that [`answered`] said into app-core's own rescan
 /// sentence ("… — 42% done, try again shortly"; "" for other answers) and the
-/// rest. An error of a redirect is app-core's own up to its end, the node's
-/// host. Neither can hold a login, so [`plain_reason`], which would take a user
-/// name like "wallet" or "node" out of them, reads only the rest.
+/// rest. An error of a redirect is app-core's own up to its end when that is a
+/// host, and else up to the host's place. Neither can hold a login, so
+/// [`plain_reason`], which would take a user name like "wallet" or "node" out
+/// of them, reads only the rest.
 fn split_rescan_message(said: &str) -> (&str, &str) {
-    if said.starts_with(app_core::chain::NODE_REDIRECTED) {
-        return (said, "");
+    if let Some(tail) = said.strip_prefix(app_core::chain::NODE_REDIRECTED) {
+        let host = tail.strip_prefix(": ").is_some_and(app_core::chain::is_host_port);
+        return said.split_at(if host { said.len() } else { said.len() - tail.len() });
     }
     let end = said.strip_prefix(RESCANNING).and_then(|r| r.strip_prefix(" — ")).and_then(|r| {
         let r = r.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix("% done, try again shortly")?;
@@ -433,7 +435,9 @@ fn split_rescan_message(said: &str) -> (&str, &str) {
 /// [`plain_reason`] for a server that [`answered`].
 fn answered_reason<'a>(said: &str, base_url: &str, saved: impl IntoIterator<Item = &'a NodeCreds>) -> String {
     let (own, rest) = split_rescan_message(said);
-    format!("{own} {}", plain_reason(rest, base_url, saved)).trim().to_string()
+    let rest = plain_reason(rest, base_url, saved);
+    let gap = if rest.starts_with(':') { "" } else { " " };
+    format!("{own}{gap}{rest}").trim().trim_end_matches(':').to_string()
 }
 
 /// Whether the node refused a broadcast because its fee is too low.

@@ -9,11 +9,15 @@
 //! one-per-process).
 #![cfg(feature = "app")]
 
+#[path = "common/test_dir.rs"]
+mod test_dir;
+
 use graffito_shell::app::boot::BootOptions;
 use graffito_shell::app::driver::{Driver, DriverOptions};
 use graffito_shell::{Route, TestHost, Views};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use test_dir::test_dir;
 
 fn wait(what: &str, cond: impl Fn() -> bool) {
     let end = std::time::Instant::now() + Duration::from_secs(30);
@@ -30,9 +34,7 @@ fn welcome_is_busy_until_the_boot_check_answers() {
     assert!(graffito_shell::app::test_keychain::memory_keychain_forced(), "the memory keychain must be active");
     std::env::remove_var("APP_KEY");
     std::env::remove_var("APP_DATA_DIR");
-    let dir = std::env::temp_dir().join(format!("graffito-pre-boot-busy-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("pre-boot-busy");
 
     // The `old` of the first publish: what a client read before it.
     let first_old: Arc<Mutex<Option<Views>>> = Arc::new(Mutex::new(None));

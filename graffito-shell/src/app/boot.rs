@@ -508,7 +508,7 @@ mod memory_keychain_tests {
     fn a_booted_state_forces_the_memory_keychain_by_itself() {
         if std::env::var_os(CHILD).is_some() {
             assert!(!graffito_platform::memory_keychain_forced(), "something forced it before the boot");
-            let dir = std::env::temp_dir().join(format!("graffito-boot-memory-keychain-{}", std::process::id()));
+            let dir = crate::app::test_dir::test_dir("boot-memory-keychain");
             let opts =
                 BootOptions { data_dir: Some(dir.clone()), network: Some("regtest".into()), ..Default::default() };
             let _st = boot_state(Arc::new(crate::TestHost::new()), opts);

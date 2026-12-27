@@ -7,12 +7,16 @@
 //! acks via `Driver::ack_section(section, &views_read)`.
 #![cfg(feature = "app")]
 
+#[path = "common/test_dir.rs"]
+mod test_dir;
+
 use graffito_shell::app::boot::BootOptions;
 use graffito_shell::app::driver::{Driver, DriverOptions};
 use graffito_shell::{Action, BackupWordsAction, OnboardingAction, Route, Secret, TestHost, ViewInput, Views};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use test_dir::test_dir;
 
 struct Client {
     views: Mutex<Arc<Views>>,
@@ -38,8 +42,7 @@ fn a_synchronous_read_inside_changed_acknowledges_every_shell_write() {
     assert!(graffito_shell::app::test_keychain::memory_keychain_forced(), "the memory keychain must be active");
     std::env::remove_var("APP_KEY");
     std::env::remove_var("APP_DATA_DIR");
-    let dir = std::env::temp_dir().join(format!("graffito-ack-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir("ack");
     let c = Arc::new(Client {
         views: Mutex::new(Arc::new(Views::default())),
         driver: OnceLock::new(),

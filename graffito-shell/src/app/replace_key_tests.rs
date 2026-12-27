@@ -40,9 +40,7 @@ impl Phone {
     fn empty(can_ask: bool) -> Phone {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("graffito-replace-key-tests-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir("replace-key-tests");
         let mut st = boot_state(
             Arc::new(TestHost::new()),
             BootOptions {

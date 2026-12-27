@@ -484,7 +484,7 @@ SWEEP_TERMS = re.compile("|".join([
     # a native front end unwrapping a shell secret (`RedactedSecret.reveal()` and its kin)
     r"\.reveal\(",
     # which certificates a TLS client trusts (a node login goes over it)
-    r"RootCertStore|webpki_roots",
+    r"RootCertStore|webpki_roots|ClientConfig|ServerCertVerifier|danger_accept|\.dangerous\(|platform_verifier",
     # access and storage
     r"[Bb]iometric|LAContext|[Pp]resence|NSFileProtection|[Dd]ata.?[Pp]rotection",
     r"allowBackup|dataExtractionRules|fullBackupContent|keychain-access-groups|isExcludedFromBackup",
@@ -1661,6 +1661,12 @@ def self_test():
             code, out = sw(r)
             expect("sweep: the widened terms (bare keychain, ECDH, argon2, RECOVERY PHRASE, Keystore, SIGHASH, bip32, HMAC) hit",
                    [f for f in ("src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.kt", "src/f.rs", "src/g.rs", "src/h.rs") if f not in out], [])
+            tls = ("let c = ClientConfig::builder();", "impl ServerCertVerifier for V {}", "b.danger_accept_invalid_certs(true)",
+                   "c.dangerous()", "use rustls_platform_verifier;")
+            r = sweep_repo(dict(hit, **{"src/t%d.rs" % i: line + "\n" for i, line in enumerate(tls)}))
+            code, out = sw(r)
+            expect("sweep: each way to change which certificates are trusted hits",
+                   [line for i, line in enumerate(tls) if "src/t%d.rs" % i not in out], [])
             r = sweep_repo(dict(hit, **{"src/j.rs": "// no status-code jargon here\n"}))
             expect("sweep: \"jargon\" is not an argon hit", sw(r)[0], 0)
             r = sweep_repo(dict(hit, **{"Foo.swift": "let k = Cipher\n", "a/b/AndroidManifest.xml": "<application android:allowBackup=\"true\"/>\n", "x.entitlements": "<key>keychain-access-groups</key>\n"}))
