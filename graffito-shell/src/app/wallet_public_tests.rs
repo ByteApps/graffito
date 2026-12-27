@@ -77,6 +77,21 @@ fn a_finished_consolidation_is_recorded_without_the_key() {
     }
 }
 
+/// The open notebook's file cannot be read after the send: the store in memory
+/// stays, and the status does not say that the list is up to date.
+#[test]
+fn a_consolidation_whose_list_cannot_be_read_again_says_so() {
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
+    // A directory in its place: neither the write nor the read works.
+    let path = st.store_path_for(&st.nb_addrs[0].2);
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir(&path).unwrap();
+    consolidate_then_forget_the_key(&mut st, 1);
+    assert_eq!(st.view.ui.status, crate::copy::COMBINED_NOT_REFRESHED);
+    assert_eq!(st.view.ui.screen, Route::Notebooks);
+    assert_eq!(st.store.as_ref().unwrap().utxos.len(), 2, "kept");
+}
+
 /// Review of a stored transaction, opened by Rebroadcast (nothing is signed),
 /// names the notebooks that pay and the one that receives.
 #[test]

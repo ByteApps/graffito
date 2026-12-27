@@ -2,7 +2,7 @@
 //! or `86h`, with or without its checksum. The entry in the list keeps its text
 //! and its id, and is the one that is used.
 
-use super::descriptor_text_tests::{add_screen, picked, quoted, run, segwit, NET};
+use super::descriptor_text_tests::{add_screen, picked, quoted, run, segwit, NET, TPUB};
 use super::funding_activation_tests::{slow_node, LOCK};
 use super::*;
 use crate::{FundingWalletScreenAction as Screen, FundingWalletsAction};
@@ -104,7 +104,11 @@ fn a_file_with_one_wallet_in_two_spellings_adds_it_once() {
     let saved = file(&st);
     assert_eq!(pick(&mut st, text), ONE);
     assert_eq!(pick(&mut st, with_h(&format!("{}\n{}", quoted(), segwit()))), "Those wallets are already in your list.");
-    assert_eq!(pick(&mut st, format!("sh({})\nraw{}", segwit(), quoted())), "No taproot or segwit wallet was found.");
+    assert_eq!(pick(&mut st, format!("sh({})\nraw{}", segwit(), quoted())), "No wallet that can be used here was found.");
+    // Wallets are there, and each is refused: they have a script tree.
+    let trees = [5, 6].map(|n| quoted().replace("/*)", &format!("/*,pk({TPUB}/{n}/*))")));
+    assert!(trees.iter().all(|d| FundingWallet::create(d, "", NET).unwrap_err().to_string().contains("script tree")));
+    assert_eq!(pick(&mut st, trees.join("\n")), "No wallet that can be used here was found.");
     assert_eq!(texts(&st), [&*quoted(), &*segwit()]);
     assert_eq!(file(&st), saved);
 }

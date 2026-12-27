@@ -2884,6 +2884,17 @@ pub fn refresh_compose_inner(&mut self) {
     st.sync_and_finalize_payfrom();
 }
 
+/// Summary card = which wallet + how much (its first receive address is a
+/// recognisable handle for a multi-address wallet). `src`: the active one, or
+/// `None` to ask for one.
+pub(crate) fn funding_summary(&self, src: Option<&FundingSource>) -> String {
+    let Some(src) = src else { return "Set an external wallet".into() };
+    let addr0 = src.derive(0, 0).map(|d| d.address).unwrap_or_default();
+    let n = self.funding_coins.len();
+    let total: u64 = self.funding_coins.iter().map(|c| c.value).sum();
+    format!("{} · {} · {n} coin{} · {total} sats", src.kind.label(), short_addr(&addr0), if n == 1 { "" } else { "s" })
+}
+
 /// External-funding variant of the compose coin panel: show the funding
 /// wallet's scanned coins and a source summary, instead of the self-funded
 /// store coins. Coin selection (funding-unification UI rework): every coin
@@ -2894,20 +2905,11 @@ pub fn refresh_compose_inner(&mut self) {
 pub fn funding_compose_ui(&mut self, text: &str) {
     let st = self;
     let net = st.network;
-    let total: u64 = st.funding_coins.iter().map(|c| c.value).sum();
     let n = st.funding_coins.len();
     let ready = st.funding.is_some() && n > 0;
     st.view.ui.funding_ready = ready;
 
-    // Summary card = which wallet + how much (its first receive address is a
-    // recognisable handle for a multi-address wallet).
-    match &st.funding {
-        Some(src) => {
-            let addr0 = src.derive(0, 0).map(|d| d.address).unwrap_or_default();
-            st.view.sweep.funding_summary = format!("{} · {} · {n} coin{} · {total} sats", src.kind.label(), short_addr(&addr0), if n == 1 { "" } else { "s" }).into();
-        }
-        None => st.view.sweep.funding_summary = "Set an external wallet".into(),
-    }
+    st.view.sweep.funding_summary = st.funding_summary(st.funding.as_ref());
 
     // Only what is chosen, never "all" for an empty choice: using a wallet
     // chooses its coins (`choose_used_wallet_coins`), rendering it does not.

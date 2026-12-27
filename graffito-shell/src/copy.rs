@@ -109,9 +109,29 @@ pub const SAVED_KEY_UNREAD: &str = "Could not unlock: your saved key could not b
 /// The same for Settings, Private keys.
 pub const SAVED_KEY_UNREAD_REVEAL: &str = "Your saved key could not be read, so it can't be shown. Try again.";
 
+/// Settings, Private keys, when there is no saved key (a session from `APP_KEY`).
+pub const NO_KEY_TO_REVEAL: &str = "No saved key was found on this device, so there is nothing to show.";
+
+/// Settings, Private keys, when the saved key was read and its forms could not
+/// be made from it. The error may hold key text, so nobody gets it.
+pub const KEY_NOT_SHOWN: &str = "Your saved key was read, but it can't be shown.";
+
+/// `ui.status` when the saved key was read, at launch or from Welcome's door,
+/// and no wallet opens from it.
+pub const SAVED_KEY_UNUSABLE: &str =
+    "Could not unlock: your saved key was read, but it can't be used. You can import your recovery phrase or key instead.";
+
+/// Any other place that opens a wallet, notebook or account from a key, when
+/// that fails. The error may hold key text, so nobody gets it.
+pub const KEY_NOT_OPENED: &str = "Your key could not be opened. Try again.";
+
+/// Settings, when the open key does not fit the network that was chosen.
+pub const NETWORK_NOT_CHANGED: &str = "Your key can't be used on that network, so the network was not changed.";
+
 /// The end of the quiz and Confirm on the import screen, when the new key could
-/// not be written to the key store. What the store holds then is not known.
-pub const KEY_NOT_SAVED: &str = "Your key could not be saved. Try again.";
+/// not be written to the key store. What the store holds then is not known: a
+/// late step may have failed, and the next launch then recovers the key.
+pub const KEY_NOT_SAVED: &str = "Saving your key did not finish, so it may or may not be saved. Try again.";
 
 /// [`KEY_NOT_SAVED`], when the key store refused because the phone is locked.
 pub const KEY_NOT_SAVED_LOCKED: &str =
@@ -224,6 +244,15 @@ pub const COMBINE_NEEDS_TWO_NOTEBOOK: &str = "Combining needs at least 2 coins i
 /// The same for the spending wallet.
 pub const COMBINE_NEEDS_TWO_SPENDING: &str = "Combining needs at least 2 coins in your spending wallet. Refresh, or add funds first.";
 
+/// The cost line of a send whose fee an external wallet without coins would
+/// pay. Android knows by the start, "balance ", that the send cannot work.
+pub const EXTERNAL_WALLET_EMPTY: &str = "balance of the external wallet is 0 sats. Add funds to it or choose another one.";
+
+/// `ui.status` after the notebooks' coins were combined, when the open
+/// notebook's file could not be read again: the list shows it as it was.
+pub const COMBINED_NOT_REFRESHED: &str =
+    "The transaction that combines your coins was sent, but the list could not be refreshed.";
+
 /// `ui.status` while a notebook or wallet scan runs.
 pub const SYNCING: &str = "syncing…";
 
@@ -242,7 +271,7 @@ pub const SYNC_FAILED_SETTINGS: &str = "Couldn't reach the network. Check your c
 /// The same after a scan of the spending wallet that went well: nothing.
 pub const SPENDING_SCANNED: &str = "";
 
-const SPENDING_SCAN_FAILED: &str = "spending wallet scan failed: ";
+const SPENDING_SCAN_FAILED: &str = "Couldn't update your spending wallet: ";
 
 /// A new contact while the list holds [`crate::app::CONTACTS_CAP`]. The list on screen is one network's, the limit counts them all.
 pub const CONTACTS_FULL: &str = "Your contacts are full: 100 across all networks. Remove one first.";
@@ -286,10 +315,26 @@ pub fn external_coins_short(sats: &str) -> String {
     format!("The chosen coins are {sats} sats short for this note. Choose more coins in Pay from.")
 }
 
-/// `ui.status` after a failed scan of the spending wallet.
+/// `ui.status` after a failed scan of the spending wallet; `why` is one of the
+/// lines below, or the node's rescan message. No server text is shown.
 pub fn spending_scan_failed(why: &str) -> String {
     format!("{SPENDING_SCAN_FAILED}{why}")
 }
+
+/// [`spending_scan_failed`] for a server that was not reached.
+pub const SPENDING_OFFLINE: &str = "the server can't be reached. Check your connection or your node in Settings.";
+
+/// The same for a Bitcoin node that refused the user name and password.
+pub const SPENDING_LOGIN_REFUSED: &str = "the node didn't accept the user name and password. Check them in Settings.";
+
+/// The same for a node address that does not parse.
+pub const SPENDING_ADDRESS_INVALID: &str = "the node address isn't valid. Check it in Settings.";
+
+/// The same for a server that answered with any other error.
+pub const SPENDING_SERVER_ERROR: &str = "the server answered with an error. Try again later.";
+
+/// The same for an error of another kind.
+pub const SPENDING_NOT_FINISHED: &str = "the scan did not finish. Try again later.";
 
 const NOTES_SCAN_FAILED: &str = "Couldn't refresh your notes: ";
 

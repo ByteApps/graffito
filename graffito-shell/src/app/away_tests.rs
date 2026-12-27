@@ -350,6 +350,29 @@ fn the_question_before_an_export_closes_in_the_background() {
     }
 }
 
+/// The one before the derived key is copied closes the same way.
+#[test]
+fn the_question_before_a_backup_closes_in_the_background() {
+    for saved in [false, true] {
+        let mut app = launched(true, armor(7));
+        app.tap(SettingsAction::OpenPqKeys);
+        app.tap(UiAction::OpenPqBackupConfirm);
+        assert!(crate::open_modals(&app.st.view).contains(&crate::Modal::PqBackupConfirm));
+        if saved {
+            app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+            go(&mut app.st);
+        } else {
+            app.st.keys.material.leave();
+            app.st.settle_screens();
+        }
+        assert!(!crate::open_modals(&app.st.view).contains(&crate::Modal::PqBackupConfirm), "saved={saved}");
+        assert_eq!(app.st.view.ui.screen, Route::QuantumKeys);
+        app.st.keys.material.come_back();
+        app.tap(UiAction::NavBack);
+        assert_eq!(app.st.view.ui.screen, Route::Settings, "saved={saved}");
+    }
+}
+
 /// Quantum keys opened from a draft: after the background, one Back leads to
 /// the draft, with its text and choices, also when the export was open, and also
 /// when the key stays in memory.
@@ -775,7 +798,7 @@ fn a_refused_key_leaves_the_account_and_the_notebook() {
     let wif = app_core::notes_core::export::leaf_wif(&[1; 32], 0, Network::Regtest, 0, 0).unwrap();
     st.activate(&wif, false).unwrap();
     st.dispatch_settings(SettingsAction::SetNetwork("mainnet".into()));
-    assert!(st.view.ui.status.starts_with("network switch: "), "{}", st.view.ui.status);
+    assert_eq!(st.view.ui.status, copy::NETWORK_NOT_CHANGED);
     assert_eq!((st.network, st.view.settings.settings_network.as_str()), (Network::Regtest, "regtest"));
     assert!(st.wallet_public().is_some());
 }

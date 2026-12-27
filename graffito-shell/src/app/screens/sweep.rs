@@ -67,6 +67,16 @@ fn sweep_coin_set(&self) -> (Vec<app_core::store::LedgerUtxo>, Vec<FundingUtxo>)
     (taproot, spending)
 }
 
+/// The external wallet that would pay the fee of a send, when what it holds is
+/// known: its coins are loaded, or its last scan found none. After a broadcast,
+/// or once Compose stopped using it, the wallet is still set and its coins are
+/// not loaded; it has to be chosen again, which scans it.
+fn sweep_payer(&self) -> Option<&FundingSource> {
+    let saved = self.funding_wallets.iter().find(|w| Some(&w.id) == self.active_funding_id.as_ref());
+    let empty = saved.is_some_and(|w| w.scanned && w.coins == 0);
+    self.funding.as_ref().filter(|_| empty || !self.funding_coins.is_empty())
+}
+
 /// Refresh the sweep screen (16): read-only inputs list (a sweep spends
 /// every spendable coin), inputs title, and the live cost line for the
 /// current fee tier / funding mode.
@@ -74,6 +84,9 @@ pub fn update_sweep_screen(&mut self) {
     let st = self;
     // Same freshness rule as `refresh_compose`'s locktime-panel repaint.
     st.refresh_sweep_locktime_panel();
+    // Before every way out below: the button and the wallet's row read them.
+    st.view.ui.funding_ready = st.sweep_payer().is_some();
+    st.view.sweep.funding_summary = st.funding_summary(st.sweep_payer());
     let net = st.network;
     if st.store.is_none() {
         return;
@@ -140,7 +153,11 @@ pub fn update_sweep_screen(&mut self) {
         .parse_dest_len(net)
         .unwrap_or(34);
     if st.view.sweep.sweep_fund_external {
-        if st.funding.is_none() || st.funding_coins.is_empty() {
+        if st.sweep_payer().is_some() && st.funding_coins.is_empty() {
+            st.view.sweep.sweep_cost_line = crate::copy::EXTERNAL_WALLET_EMPTY.into();
+            return;
+        }
+        if st.sweep_payer().is_none() {
             st.view.sweep.sweep_cost_line = format!("sweeps {total} sats in full — pick an external wallet for the fee").into();
             return;
         }
@@ -606,8 +623,8 @@ pub fn on_toggle_sweep_fund_external(&mut self, on: bool) {
         self.view.ui.status = "".into();
         // Before the way out below: the form stays under the list of wallets.
         self.update_sweep_screen();
-        if on && self.funding.is_none() {
-            // No funding wallet active yet — pick one; Back returns here.
+        if on && !self.view.ui.funding_ready {
+            // No funding wallet to use yet — pick one; Back returns here.
             self.view.ui.funding_return = Route::Sweep;
             self.refresh_funding_list();
             self.view.ui.screen = Route::FundingWallets;
@@ -640,12 +657,12 @@ pub fn on_sweep_send(&mut self) {
         if self.view.sweep.sweep_fund_external {
             // Fee from the funding wallet: the FULL balance rides to the
             // destination, funding change returns to the funding wallet.
-            let Some(fund_src) = self.funding.clone() else {
+            let Some(fund_src) = self.sweep_payer().cloned() else {
                 self.view.ui.status = "set an external wallet first".into();
                 return;
             };
             if self.funding_coins.is_empty() {
-                self.view.ui.status = "external wallet has no spendable coins".into();
+                self.view.ui.status = util::sentence(crate::copy::EXTERNAL_WALLET_EMPTY);
                 return;
             }
             // Watch identities sweep the whole WALLET (every active
