@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import uniffi.graffito_ffi.ViewSection
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -90,12 +91,15 @@ class WelcomeCallbacks(
     val onAcknowledgeReplace: () -> Unit = {},
     /**
      * "Create with dice": `OnboardingAction.DoorCreateDiceMixed`, a 24-word key from the rolls mixed with the
-     * device's randomness. A host that does not pass it gets the dice-only screen, which keeps its own minimum.
+     * device's randomness.
      */
-    val onCreateDiceMixed: () -> Unit = { onCreateDice(24) },
+    val onCreateDiceMixed: () -> Unit,
 )
 
 private const val PROGRESS_DELAY_MS = 400L
+
+/** A caption in the menu wraps here: a Material menu is at most 280 dp wide, with 12 dp at each side. */
+private val MENU_TEXT_DP = 256.dp
 
 /** A window lower than this is short: Welcome and the dice screen take less room around what matters. */
 internal const val SHORT_SCREEN_DP = 700
@@ -244,7 +248,7 @@ fun OnboardingScreen(
                             )
                             Text(
                                 "12 and 18 words are safe today. 24 leaves more margin.",
-                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).widthIn(max = MENU_TEXT_DP),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             HorizontalDivider()
@@ -253,7 +257,7 @@ fun OnboardingScreen(
                                     Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text("Add your own randomness…")
                                         Text(
-                                            "It can only add to this phone’s randomness.",
+                                            "It can only add to this phone’s randomness.", Modifier.widthIn(max = MENU_TEXT_DP),
                                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }

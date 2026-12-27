@@ -133,6 +133,10 @@ class WaveOneScreensTest {
             "Create with 12 words", "Create with 18 words", "12 and 18 words are safe today. 24 leaves more margin.",
             "Add your own randomness…", "It can only add to this phone’s randomness.",
         )) rule.onNodeWithText(t, useUnmergedTree = true).assertIsDisplayed()
+        // A caption wider than a menu can be was cut at its right edge.
+        val dp = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        val widest = rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).fetchSemanticsNode().boundsInWindow.width / dp
+        assertTrue("the menu is as wide as Material allows at most: $widest", widest <= 280.5f)
         assertEquals("without a saved key the dice are a door, not a menu item", 1, count(Ids.DOOR_CREATE_DICE_MIXED))
         scenario!!.close()
         // A create runs once and then waits for the screen to change (a fixture never changes it), so each

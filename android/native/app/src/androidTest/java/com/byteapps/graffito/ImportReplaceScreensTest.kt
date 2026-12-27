@@ -9,7 +9,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -62,6 +65,11 @@ class ImportReplaceScreensTest {
     private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
     private fun tap(tag: String) { rule.onNodeWithTag(tag).settledClick(rule) }
     private fun fieldText(): String = rule.onNodeWithTag(Ids.IMPORT_FIELD).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text ?: ""
+    /** The question's yes, once it can be tapped: it waits a moment after the question opens. */
+    private fun yes() {
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasTestTag(Ids.IMPORT_QUESTION_ACCEPT) and isEnabled()).fetchSemanticsNodes().size == 1 }
+        tap(Ids.IMPORT_QUESTION_ACCEPT)
+    }
     /** Not the ones about the window flag, which every screen sends. */
     private fun keyActions() = sent.filter { it is Action.ImportKey || it is Action.Onboarding || it is Action.Ui && (it.v1 is UiAction.ImportQuestionAccept || it.v1 is UiAction.ImportQuestionCancel) }
     private fun import(text: String) = Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(text)))
@@ -93,11 +101,40 @@ class ImportReplaceScreensTest {
             assertEquals("the question sends nothing by itself", emptyList<Action>(), keyActions())
             tap(Ids.IMPORT_QUESTION_CANCEL)
             rule.waitUntil(WAIT_MS) { keyActions().size == 1 }
-            tap(Ids.IMPORT_QUESTION_ACCEPT)
+            yes()
             rule.waitUntil(WAIT_MS) { keyActions().size == 2 }
             assertEquals(listOf(Action.Ui(UiAction.ImportQuestionCancel), Action.Ui(UiAction.ImportQuestionAccept(kind))), keyActions())
             scenario!!.close()
         }
+    }
+
+    /**
+     * "Replace key" opens where "Use it anyway" was (the same spot at the largest font). The second half of a double tap
+     * lands on it, and must not give up the saved key.
+     */
+    @Test fun aDoubleTapOnOneQuestionDoesNotAnswerTheNext() {
+        launch(views("import-question-repeated"), Ids.MODAL_IMPORT_QUESTION)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasTestTag(Ids.IMPORT_QUESTION_ACCEPT) and isEnabled()).fetchSemanticsNodes().size == 1 }
+        val button = rule.onNodeWithTag(Ids.IMPORT_QUESTION_ACCEPT)
+        // Twice on one question is one answer.
+        button.performTouchInput { click(); advanceEventTime(80); click() }
+        val first = Action.Ui(UiAction.ImportQuestionAccept(ImportQuestion.REPEATED_WORDS))
+        rule.waitForIdle()
+        assertEquals(listOf(first), keyActions())
+        // The next question, on a clock that moves only when told to.
+        rule.mainClock.autoAdvance = false
+        state.value = views("import-question-replace")
+        repeat(10) { rule.waitForIdle(); rule.mainClock.advanceTimeByFrame() }
+        rule.waitForIdle()
+        inDialog("Replace key").assertExists()
+        button.assertIsNotEnabled().performTouchInput { click() }
+        repeat(5) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        assertEquals("a tap that comes at once is no answer", listOf(first), keyActions())
+        rule.onNodeWithTag(Ids.IMPORT_QUESTION_CANCEL).assertIsEnabled()
+        rule.mainClock.autoAdvance = true
+        yes()
+        rule.waitUntil(WAIT_MS) { keyActions().size == 2 }
+        assertEquals(listOf(first, Action.Ui(UiAction.ImportQuestionAccept(ImportQuestion.REPLACE_KEY))), keyActions())
     }
 
     /** The screen asks nothing of its own, also with a saved key: Import sends the text, and the shell asks. */
@@ -151,7 +188,7 @@ class ImportReplaceScreensTest {
     /** Longer than [com.byteapps.graffito.ui.screens.ActionGuard]'s own limit, as a prompt can be. */
     @Test fun importIsDisabledForAsLongAsTheCheckIsUp() {
         launch(views("import-question-replace"), Ids.MODAL_IMPORT_QUESTION)
-        tap(Ids.IMPORT_QUESTION_ACCEPT)
+        yes()
         lockCheckUp.value = true
         state.value = views("import-question-replace", asked = false)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_IMPORT_QUESTION) == 0 }

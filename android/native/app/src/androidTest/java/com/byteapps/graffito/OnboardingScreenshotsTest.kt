@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -151,6 +152,12 @@ class OnboardingScreenshotsTest {
         snap("more-options-saved-key")
         TestEnv.systemBack(); rule.waitForIdle(); Thread.sleep(400)
 
+        show(fixture("onboarding-key-lost"))
+        snap("welcome-key-lost")
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.waitForIdle(); Thread.sleep(700)
+        snap("more-options-key-lost")
+        TestEnv.systemBack(); rule.waitForIdle(); Thread.sleep(400)
+
         // Recovery phrase: 12 and 24 words.
         show(fixture("backup-words").let { it.copy(ui = it.ui.copy(backupWordList = RedactedSecretList(words24.take(12)))) })
         snap("recovery-12")
@@ -257,37 +264,98 @@ class OnboardingScreenshotsTest {
         rule.waitForIdle(); Thread.sleep(900)
         snap("dice-start-over-dialog")
         // Mixed with the phone's randomness, and dice only short of the minimum and with a pattern.
-        for (name in listOf("dice-mixed-empty", "dice-mixed", "dice-only", "dice-only-pattern")) {
-            showRolled(name)
+        for ((name, views) in listOf(
+            "dice-mixed-empty" to fixture("dice-mixed-empty"), "dice-mixed" to fixture("dice-mixed"),
+            "dice-mixed-enough" to rolled(100, only = false),
+            "dice-only" to fixture("dice-only"), "dice-only-pattern" to fixture("dice-only-pattern"),
+            "dice-only-mid-warning" to rolled(46, only = true, warning = patternWarning),
+        )) {
+            showRolled(views)
             snap("$name-state")
+            if (name in listOf("dice-mixed-enough", "dice-only-mid-warning")) { startAgain(); continue }
             rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).performScrollTo(); rule.waitForIdle(); Thread.sleep(400)
             if (scale >= 2.0f) snap("$name-switch")
             if (name == "dice-only-pattern") {
-                rule.onNode(androidx.compose.ui.test.hasText("Check it yourself:", substring = true)).performScrollTo()
+                rule.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
                 rule.waitForIdle(); Thread.sleep(400)
                 snap("$name-end")
+                assertHashRows()
             }
-            // Back to the top for the next one.
-            state.value = fixture("onboarding"); settle(Route.ONBOARDING)
+            startAgain()
         }
-        assertEquals(if (scale >= 2.0f) 39 else 35, n)
+        diceKeysStayPut(acrossModes = scale < 1.3f, bothRowsInView = true)
+        assertEquals(if (scale >= 2.0f) 43 else 39, n)
         // Collected over the whole pass so one run names every offender, not only the first.
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }
 
-    /** 360 x 640 dp at the largest font: Welcome, and the dice with a warning (the count, then the faces). */
+    private val patternWarning by lazy { fixture("dice-only-pattern").dice.diceWarning }
+
+    /** The dice screen for 24 words at [count] rolls. */
+    private fun rolled(count: Int, only: Boolean, warning: String = "") = fixture(if (only) "dice-only" else "dice-mixed").let {
+        it.copy(
+            ui = it.ui.copy(diceCount = count),
+            dice = it.dice.copy(diceReady = !only || count >= 99, diceMissing = if (only) (99 - count).coerceAtLeast(0) else 0, diceWarning = warning),
+        )
+    }
+
+    /** Off the dice screen, so the next state starts at the top of it. */
+    private fun startAgain() { state.value = fixture("onboarding"); settle(Route.ONBOARDING) }
+
     /**
-     * A dice fixture with its rolls tapped first: the screen lists only the rolls it saw itself, so a fixture
+     * No roll and no warning moves the number keys: their places at 0, 1, 98, 99 and 100 rolls, in both modes. The room
+     * over them was once reserved with the live count's own words, which wrapped to one more line on the 99th roll.
+     * [acrossModes]: nor does the switch. [bothRowsInView]: all six are in full view, over the bar, whatever it says.
+     */
+    private fun diceKeysStayPut(acrossModes: Boolean, bothRowsInView: Boolean, scrollTo: String? = null) {
+        val oneNumber = "One number is coming up more than 30% of the time — if that's a real die, keep rolling."
+        val places = LinkedHashMap<String, List<androidx.compose.ui.geometry.Offset>>()
+        for ((only, warnings) in listOf(false to listOf(""), true to listOf("", patternWarning, oneNumber))) {
+            if (!acrossModes) places.clear()
+            startAgain()
+            show(rolled(0, only))
+            if (scrollTo != null) { rule.onNodeWithTag(scrollTo).performScrollTo(); rule.waitForIdle() }
+            for (count in listOf(0, 1, 46, 98, 99, 100)) for (warning in warnings) {
+                // One real tap, so the row of last rolls has its dash at first and then a number.
+                if (count == 1 && warning.isEmpty()) rule.onNodeWithTag(Ids.diceFace(1)).performSemanticsAction(SemanticsActions.OnClick)
+                state.value = rolled(count, only, warning)
+                rule.waitForIdle()
+                val what = "$count rolls, ${if (only) "dice only" else "mixed"}, warning \"${warning.take(12)}\""
+                assertEquals(what, if (warning.isEmpty()) 0 else 1, rule.onAllNodesWithTag(Ids.DICE_WARNING).fetchSemanticsNodes().size)
+                val keys = (1..6).map { rule.onNodeWithTag(Ids.diceFace(it)).fetchSemanticsNode() }
+                places[what] = keys.map { it.positionInRoot }
+                // The bounds are clipped to what is in view, the size is not.
+                if (bothRowsInView) for ((i, k) in keys.withIndex()) assertEquals("$what: key ${i + 1} is in full view", k.size.height.toFloat(), k.boundsInRoot.height, 0.6f)
+            }
+            assertEquals("the keys moved: $places", 1, places.values.distinct().size)
+        }
+        startAgain()
+    }
+
+    /** The fingerprint in rows of eight groups, or of four: never six and two. */
+    private fun assertHashRows() {
+        val group = androidx.compose.ui.test.SemanticsMatcher("a group of the hash") { n ->
+            n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.singleOrNull()?.text?.matches(Regex("[0-9a-f]{4}")) == true
+        }
+        val rows = rule.onAllNodes(group, useUnmergedTree = true).fetchSemanticsNodes().groupBy { it.positionInRoot.y }.values.map { it.size }
+        assertEquals("$rows", 16, rows.sum())
+        assertEquals("$rows", 1, rows.distinct().size)
+        assertEquals("$rows", true, rows[0] == 8 || rows[0] == 4)
+    }
+
+    /**
+     * A dice state with its rolls tapped first: the screen lists only the rolls it saw itself, so a fixture
      * shown on its own reads "–" there. 1, 2, 3 over and over, the drafts' rolls.
      */
-    private fun showRolled(name: String) {
-        val target = fixture(name)
+    private fun showRolled(name: String) = showRolled(fixture(name))
+    private fun showRolled(target: ScreenViews) {
         show(target.copy(ui = target.ui.copy(diceCount = 0)))
         repeat(target.ui.diceCount) { rule.onNodeWithTag(Ids.diceFace(it % 3 + 1)).performSemanticsAction(SemanticsActions.OnClick) }
         rule.waitForIdle()
         show(target)
     }
 
+    /** 360 x 640 dp at the largest font: Welcome, and the dice with a warning (the count, then the faces). */
     @Test fun smallWindowLargestFont() {
         resized = true
         TestEnv.shell("wm size 1080x1920")
@@ -325,9 +393,18 @@ class OnboardingScreenshotsTest {
         rule.onNodeWithTag(Ids.diceFace(4)).assertIsDisplayed()
         shot("dice-only-pattern-keys", "small-large")
         state.value = fixture("onboarding"); settle(Route.ONBOARDING)
-        show(fixture("dice-mixed"))
+        showRolled("dice-mixed")
         shot("dice-mixed-state", "small-large")
-        state.value = fixture("onboarding"); settle(Route.ONBOARDING)
+        // The switch, as it is flipped: the scroll position is the user's.
+        rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).performScrollTo(); rule.waitForIdle(); Thread.sleep(400)
+        shot("dice-switch-off", "small-large")
+        rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).settledClick(rule)
+        state.value = rolled(12, only = true)
+        rule.waitForIdle(); Thread.sleep(700)
+        rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).assertIsDisplayed()
+        shot("dice-switch-on", "small-large")
+        diceKeysStayPut(acrossModes = false, bothRowsInView = false)
+        diceKeysStayPut(acrossModes = false, bothRowsInView = false, scrollTo = Ids.DICE_UNDO)
         val q = fixture("modal-import-question")
         show(fixture("import-key-valid").copy(ui = q.ui, modals = q.modals))
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_IMPORT_QUESTION).fetchSemanticsNodes().size == 1 }

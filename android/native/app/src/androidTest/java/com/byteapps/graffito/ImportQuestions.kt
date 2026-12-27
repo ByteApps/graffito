@@ -2,6 +2,7 @@ package com.byteapps.graffito
 
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.ComposeTestRule
 
 /**
@@ -10,7 +11,8 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
  */
 fun ComposeTestRule.useItAnyway(timeoutMillis: Long = 30_000) {
     val button = hasTestTag(Ids.IMPORT_QUESTION_ACCEPT) and hasText("Use it anyway")
-    waitUntil(timeoutMillis) { onAllNodes(button).fetchSemanticsNodes().size == 1 }
+    // The yes of a question waits a moment before it can be tapped.
+    waitUntil(timeoutMillis) { onAllNodes(button and isEnabled()).fetchSemanticsNodes().size == 1 }
     onNode(button).settledClick(this)
     waitUntil(timeoutMillis) { onAllNodes(button).fetchSemanticsNodes().isEmpty() }
 }
