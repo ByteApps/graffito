@@ -273,3 +273,85 @@ fn one_warning_at_a_time_and_only_for_dice_only() {
     tap(&mut st, DiceAction::DiceContinue);
     assert_eq!(st.view.ui.screen, Route::BackupWords);
 }
+
+/// Roll, Create, Create in quick succession: the second one comes when the
+/// words are already on screen. The phrase stays the one made with the rolls,
+/// and no error about missing rolls shows next to it.
+#[test]
+fn a_second_create_leaves_the_first_phrase() {
+    for (switch, rolls) in [
+        (DiceAction::DiceUseMixed, "4"),
+        (DiceAction::DiceUseMixed, &ROLLS[..99]),
+        (DiceAction::DiceUseOnly, &ROLLS[..99]),
+    ] {
+        let mut st = welcome();
+        tap(&mut st, OnboardingAction::DoorCreateDiceMixed);
+        roll(&mut st, rolls);
+        tap(&mut st, switch);
+        tap(&mut st, DiceAction::DiceContinue);
+        let first = words(&st).expect("a phrase");
+        let shown = st.view.ui.backup_words.clone();
+        for at in [Route::BackupWords, Route::Quiz] {
+            if at == Route::Quiz {
+                tap(&mut st, BackupWordsAction::BackupContinue);
+            }
+            tap(&mut st, DiceAction::DiceContinue);
+            // `assert!`: a failure must not print the phrase.
+            assert!(words(&st).as_ref() == Some(&first) && st.view.ui.backup_words == shown, "the first phrase stays");
+            assert_eq!((st.view.ui.screen, st.view.ui.status.as_str()), (at, ""));
+        }
+    }
+}
+
+/// The rolls and the switch are kept on the way back to Welcome: a late
+/// Create there makes nothing, and the screen opened again still does.
+#[test]
+fn a_create_after_back_waits_for_the_dice_screen() {
+    for (switch, rolls) in [
+        (DiceAction::DiceUseMixed, ""),
+        (DiceAction::DiceUseMixed, "123"),
+        (DiceAction::DiceUseOnly, &ROLLS[..99]),
+    ] {
+        let mut st = welcome();
+        tap(&mut st, OnboardingAction::DoorCreateDiceMixed);
+        roll(&mut st, rolls);
+        tap(&mut st, switch);
+        back(&mut st);
+        tap(&mut st, DiceAction::DiceContinue);
+        assert!(words(&st).is_none() && *st.keys.dice_rolls == *rolls);
+        assert_eq!((st.view.ui.screen, st.view.ui.status.as_str()), (Route::Onboarding, ""));
+        // Twice: with the kept rolls, and again after Back from the words.
+        tap(&mut st, OnboardingAction::DoorCreateDiceMixed);
+        tap(&mut st, DiceAction::DiceContinue);
+        let first = words(&st).expect("a phrase");
+        assert_eq!(st.view.ui.screen, Route::BackupWords);
+        back(&mut st);
+        assert_eq!(st.view.ui.screen, Route::Onboarding);
+        tap(&mut st, OnboardingAction::DoorCreateDiceMixed);
+        assert_eq!((mode(&st), numbers(&st)), (DiceMode::Mixed, (0, 99, 0, 0, true)));
+        tap(&mut st, DiceAction::DiceContinue);
+        assert!(words(&st).is_some_and(|w| w != first));
+        assert_eq!(st.view.ui.screen, Route::BackupWords);
+    }
+}
+
+/// "Regenerate" that comes after Continue: the quiz is about the words the
+/// user wrote down, so they stay.
+#[test]
+fn a_late_regenerate_leaves_the_phrase_of_the_quiz() {
+    let mut st = welcome();
+    tap(&mut st, OnboardingAction::DoorCreateDiceMixed);
+    roll(&mut st, "12");
+    tap(&mut st, DiceAction::DiceContinue);
+    let first = words(&st);
+    tap(&mut st, BackupWordsAction::BackupContinue);
+    tap(&mut st, BackupWordsAction::RegenerateWords);
+    assert!(words(&st) == first, "the phrase of the quiz stays");
+    assert_eq!(st.view.ui.screen, Route::Quiz);
+    // Back to the words and to Welcome: there is no phrase, and none is made.
+    back(&mut st);
+    back(&mut st);
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    tap(&mut st, BackupWordsAction::RegenerateWords);
+    assert!(words(&st).is_none());
+}
