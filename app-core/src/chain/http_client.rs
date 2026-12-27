@@ -29,13 +29,18 @@ pub(super) fn node_client(base: &str, timeout: Duration) -> Result<reqwest::bloc
     client(base, bundled_roots(), Policy::none(), timeout)
 }
 
-/// Whether the host of `base` is this device: 127.0.0.0/8, ::1 or localhost.
-/// The URL is read by the parser of the request itself, so this is the host
-/// that is dialled.
+/// Whether the host of `base` is this device: 127.0.0.0/8, ::1, one of them
+/// written as an IPv6 address (`::ffff:127.0.0.1`), or `localhost`. A name under
+/// `localhost` does not count: what it resolves to depends on the system. The
+/// unspecified address (0.0.0.0, ::) counts: dialled, it is this device, so what
+/// is sent to it goes to no proxy. The URL is read by the parser of the request
+/// itself, so this is the host that is dialled.
 pub(super) fn is_loopback_base(base: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base) else { return false };
     let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
-    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    let name = host.strip_suffix('.').unwrap_or(host);
+    let this_device = |ip: IpAddr| ip.is_loopback() || ip.is_unspecified();
+    name == "localhost" || host.parse().is_ok_and(|ip: IpAddr| this_device(ip.to_canonical()))
 }
 
 fn bundled_roots() -> RootCertStore {
@@ -116,6 +121,12 @@ mod tests {
             "https://LocalHost",
             "http://[::1]:3000/api",
             "http://alice:s3cret@127.0.0.1:1",
+            "http://localhost.:3000",
+            "http://[::ffff:127.0.0.1]:3000",
+            "http://[::ffff:7f09:807]",
+            "http://0.0.0.0:3000",
+            "http://[::]:3000",
+            "http://[::ffff:0.0.0.0]",
         ] {
             assert!(is_loopback_base(base), "{base}");
         }
@@ -124,7 +135,15 @@ mod tests {
             "http://umbrel.local:3006/api",
             "http://192.168.1.10:3000/api",
             "http://[2001:db8::1]:3000",
+            "http://node.localhost:3000/api",
+            "http://a.Node.localhost.",
             "http://localhost.example",
+            "http://xlocalhost",
+            "http://localhost..",
+            "http://localhost.local",
+            "http://[::ffff:192.168.1.10]:3000",
+            "http://[::2]",
+            "http://0.0.0.1",
             "http://127.0.0.1.example",
             "http://localhost:1@h.example",
             "http://h.example#@localhost/",
@@ -132,6 +151,22 @@ mod tests {
             "",
         ] {
             assert!(!is_loopback_base(base), "{base}");
+        }
+    }
+
+    /// The bundled Mozilla list, whole and with nothing added. That both
+    /// clients use it is `an_unknown_issuer_is_refused` for a root too many.
+    #[test]
+    fn the_trusted_roots_are_the_bundled_list() {
+        let list = webpki_roots::TLS_SERVER_ROOTS;
+        assert!(list.len() > 100, "{} roots", list.len());
+        assert_eq!(bundled_roots().roots, list);
+        let source = include_str!("http_client.rs").split("#[cfg(test)]").next().unwrap();
+        assert_eq!(source.matches("client(base, bundled_roots(), ").count(), 2, "both clients");
+        assert_eq!(source.matches("bundled_roots()").count(), 3, "and the function itself");
+        assert_eq!(source.matches(".with_root_certificates(roots)").count(), 1);
+        for other in ["roots.add", "mut roots", ".extend(", "dangerous", "platform_verifier", "tls_certs"] {
+            assert!(!source.contains(other), "{other}");
         }
     }
 

@@ -132,7 +132,9 @@ fn a_multi_part_account_ur_routes_to_the_funding_import() {
         last = push(&s, p.as_bytes(), 0);
     }
     assert_eq!(last, ScanStep::Done);
-    assert_eq!(app.dispatched(), vec![Action::Ui(UiAction::FundingImportUr(parts.join(" ")))]);
+    let sent = app.dispatched();
+    let [Action::Ui(UiAction::FundingImportUr(ur))] = sent.as_slice() else { panic!("{sent:?}") };
+    assert_eq!(app_core::ur::decode_ur_string(ur).unwrap(), ("crypto-account".to_string(), payload));
 }
 
 #[test]

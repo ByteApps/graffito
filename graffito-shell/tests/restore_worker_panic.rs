@@ -6,12 +6,16 @@
 //! this binary (the driver is one-per-process).
 #![cfg(feature = "app")]
 
+#[path = "common/test_dir.rs"]
+mod test_dir;
+
 use graffito_shell::app::boot::BootOptions;
 use graffito_shell::app::driver::{Driver, DriverOptions};
 use graffito_shell::{Action, OnboardingAction, Route, TestHost, TermsAction, Views};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use test_dir::test_dir;
 
 fn wait(what: &str, cond: impl Fn() -> bool) {
     let end = std::time::Instant::now() + Duration::from_secs(30);
@@ -30,8 +34,7 @@ fn a_panicking_restore_worker_answers_once_with_the_generic_failure() {
     assert!(graffito_shell::app::test_keychain::memory_keychain_forced(), "the memory keychain must be active");
     std::env::remove_var("APP_KEY");
     std::env::remove_var("APP_DATA_DIR");
-    let dir = std::env::temp_dir().join(format!("graffito-restore-panic-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir("restore-panic");
     let latest: Arc<Mutex<Arc<Views>>> = Arc::new(Mutex::new(Arc::new(Views::default())));
     let l2 = latest.clone();
     let on_change: graffito_shell::app::driver::OnChange =

@@ -125,6 +125,10 @@ pub const SAVED_KEY_UNUSABLE: &str =
 /// that fails. The error may hold key text, so nobody gets it.
 pub const KEY_NOT_OPENED: &str = "Your key could not be opened. Try again.";
 
+/// Speed up of a transaction that several notebooks signed, when the key is an
+/// account public key.
+pub const WATCH_ONLY_NO_SPEED_UP: &str = "Your key is watch-only, so it can't speed up this transaction.";
+
 /// Settings, when the open key does not fit the network that was chosen.
 pub const NETWORK_NOT_CHANGED: &str = "Your key can't be used on that network, so the network was not changed.";
 

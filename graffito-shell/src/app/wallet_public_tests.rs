@@ -92,6 +92,33 @@ fn a_consolidation_whose_list_cannot_be_read_again_says_so() {
     assert_eq!(st.store.as_ref().unwrap().utxos.len(), 2, "kept");
 }
 
+/// Speed-up of a payment signed by several notebooks when the text in the cell
+/// opens no wallet: one sentence, and nothing of the text or of its parser.
+#[test]
+fn a_speed_up_with_a_key_that_does_not_open_says_so_in_a_sentence() {
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
+    let txid = consolidate_then_forget_the_key(&mut st, 0);
+    for text in ["zebrawords abandon", "xprvQqq", "wpkh(Qqq)"] {
+        st.keys.material.set(Zeroizing::new(text.to_string()), seed_cell::SeedOrigin::SessionOnly);
+        st.view.ui.show_bump_dialog = false;
+        st.on_act_bump_open(txid.clone(), false);
+        assert!(st.view.ui.show_bump_dialog, "{}", st.view.ui.status);
+        st.view.modals.bump_rate = "9".into();
+        st.dispatch_modals(crate::ModalsAction::ActBumpConfirm);
+        assert_eq!(st.view.modals.bump_error, crate::copy::KEY_NOT_OPENED, "{text}");
+        assert!(st.view.ui.show_bump_dialog && st.pending_broadcast.is_none());
+    }
+    // An account public key opens, and cannot sign.
+    let tpub = super::descriptor_text_tests::TPUB.to_string();
+    st.keys.material.set(Zeroizing::new(tpub), seed_cell::SeedOrigin::SessionOnly);
+    st.dispatch_modals(crate::ModalsAction::ActBumpConfirm);
+    assert_eq!(st.view.modals.bump_error, crate::copy::WATCH_ONLY_NO_SPEED_UP);
+    assert!(st.view.ui.show_bump_dialog && st.pending_broadcast.is_none());
+    st.keys.material.set(Zeroizing::new(ABANDON.to_string()), seed_cell::SeedOrigin::SessionOnly);
+    st.dispatch_modals(crate::ModalsAction::ActBumpConfirm);
+    assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.modals.bump_error);
+}
+
 /// Review of a stored transaction, opened by Rebroadcast (nothing is signed),
 /// names the notebooks that pay and the one that receives.
 #[test]

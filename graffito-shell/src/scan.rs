@@ -102,13 +102,12 @@ mod routing {
     pub struct ScanRouter {
         purpose: ScanPurpose,
         account: app_core::ur::UrDecoder,
-        parts: Vec<String>,
         psbt: app_core::ur::PsbtUrDecoder,
     }
 
     impl ScanRouter {
         pub fn new(purpose: ScanPurpose) -> Self {
-            Self { purpose, account: Default::default(), parts: Vec::new(), psbt: Default::default() }
+            Self { purpose, account: app_core::ur::UrDecoder::for_accounts(), psbt: Default::default() }
         }
 
         pub fn purpose(&self) -> ScanPurpose {
@@ -136,29 +135,24 @@ mod routing {
                     // An account export can span several QR frames; a plain
                     // descriptor/xpub completes on the first.
                     if is_ur(t) {
-                        let complete = self.account.receive(t).unwrap_or(false);
-                        self.parts.push(t.to_string());
-                        if complete {
-                            Ok(Fed::Done(Outcome::FundingUr(self.parts.join(" "))))
-                        } else {
-                            Ok(Fed::Continue(self.account.progress()))
-                        }
+                        // A frame that is refused changes nothing.
+                        let _ = self.account.receive(t);
+                        Ok(match self.account.whole() {
+                            Some(ur) => Fed::Done(Outcome::FundingUr(ur)),
+                            None => Fed::Continue(self.account.progress()),
+                        })
                     } else {
                         Ok(Fed::Done(Outcome::FundingDescriptor(extract_descriptor(t).to_string())))
                     }
                 }
                 ScanPurpose::SignedPsbt => {
                     if is_ur(t) {
+                        // A frame that is refused changes nothing.
                         let _ = self.psbt.receive(t);
-                        if self.psbt.is_complete() {
-                            match self.psbt.psbt_bytes() {
-                                Ok(b) => Ok(Fed::Done(Outcome::Psbt(hex::encode(b)))),
-                                // A complete sequence of the wrong UR type.
-                                Err(_) => Ok(Fed::Continue(0.0)),
-                            }
-                        } else {
-                            Ok(Fed::Continue(self.psbt.progress()))
-                        }
+                        Ok(match self.psbt.psbt_bytes() {
+                            Ok(b) => Fed::Done(Outcome::Psbt(hex::encode(b))),
+                            Err(_) => Fed::Continue(self.psbt.progress()),
+                        })
                     } else {
                         Ok(Fed::Done(Outcome::Psbt(t.to_string())))
                     }
@@ -494,20 +488,65 @@ mod tests {
         }
     }
 
+    /// The wrong code first, whole or in parts, then the right one.
     #[test]
-    fn funding_account_ur_joins_every_part() {
+    fn a_scan_goes_on_after_a_code_of_another_type() {
+        use app_core::ur::{encode_psbt, encode_ur};
+        let (psbt, account) = ([7u8; 300], [9u8; 300]);
+        for (whole, purpose) in [
+            (true, ScanPurpose::SignedPsbt),
+            (false, ScanPurpose::SignedPsbt),
+            (true, ScanPurpose::Funding),
+            (false, ScanPurpose::Funding),
+        ] {
+            let mut codes = [encode_psbt(&psbt, 100), encode_ur("crypto-account", &account, 100)];
+            if purpose == ScanPurpose::SignedPsbt {
+                codes.reverse();
+            }
+            let [mut wrong, right] = codes;
+            if whole {
+                let (ty, message) = app_core::ur::decode_ur_string(&wrong.join(" ")).unwrap();
+                wrong = encode_ur(&ty, &message, message.len());
+                assert_eq!(wrong.len(), 1);
+            }
+            let mut r = ScanRouter::new(purpose);
+            for p in &wrong {
+                assert!(matches!(r.feed(p.as_bytes()), Ok(Fed::Continue(p)) if p == 0.0), "{purpose:?}");
+            }
+            let last = right.iter().map(|p| r.feed(p.as_bytes()).ok().unwrap()).last();
+            match last {
+                Some(Fed::Done(Outcome::Psbt(h))) => assert_eq!(h, hex::encode(psbt)),
+                Some(Fed::Done(Outcome::FundingUr(s))) => {
+                    assert_eq!(app_core::ur::decode_ur_string(&s).unwrap().1, account);
+                }
+                _ => panic!("{purpose:?} did not end"),
+            }
+        }
+    }
+
+    #[test]
+    fn funding_account_ur_is_reassembled_without_the_refused_frames() {
         let payload: Vec<u8> = (0..500u32).map(|i| (i * 13 % 255) as u8).collect();
         let parts = app_core::ur::encode_ur("crypto-account", &payload, 100);
         assert!(parts.len() >= 3);
         let mut r = ScanRouter::new(ScanPurpose::Funding);
         let mut out = None;
+        let other = app_core::ur::encode_ur("crypto-hdkey", &payload[1..], 100);
         for p in &parts {
-            if let Fed::Done(o) = r.feed(p.as_bytes()).ok().unwrap() {
-                out = Some(o);
+            // Not a part, a cut one, and one of another code; then ours, twice.
+            for refused in ["ur:crypto-account/1-x/aa", &p[..p.len() - 2]] {
+                assert!(matches!(r.feed(refused.as_bytes()), Ok(Fed::Continue(_))), "{refused}");
+            }
+            for p in [p, &other[0], p] {
+                if let Fed::Done(o) = r.feed(p.as_bytes()).ok().unwrap() {
+                    out = Some(o);
+                }
             }
         }
         match out.expect("completed") {
-            Outcome::FundingUr(s) => assert_eq!(s, parts.join(" ")),
+            Outcome::FundingUr(s) => {
+                assert_eq!(app_core::ur::decode_ur_string(&s).unwrap(), ("crypto-account".to_string(), payload));
+            }
             _ => panic!(),
         }
     }
