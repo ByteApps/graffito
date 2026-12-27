@@ -11,7 +11,7 @@ Direct dependencies of this app and its `app-core` library. The complete transit
 | [bitcoin](https://crates.io/crates/bitcoin) (rust-bitcoin) | 0.32 | CC0-1.0 | BIP-32/86 derivation, WIF/xprv parsing, PSBT |
 | [miniscript](https://crates.io/crates/miniscript) | 12 | CC0-1.0 | Output-descriptor parsing for watch-only identities |
 | [bip39](https://crates.io/crates/bip39) | 2 | CC0-1.0 | BIP-39 mnemonic handling |
-| [pgp](https://crates.io/crates/pgp) (rpgp) | 0.20 | MIT OR Apache-2.0 | Importing ML-KEM keys from RFC 9980 OpenPGP certificates (quantum-key import) |
+| [pgp](https://crates.io/crates/pgp) (rpgp) | 0.23.1 (pinned) | MIT OR Apache-2.0 | Importing ML-KEM keys from RFC 9980 OpenPGP certificates (quantum-key import). It pins three pre-releases exactly, all MIT OR Apache-2.0: `ed448-goldilocks` 0.14.0-pre.15, `x448` 0.14.0-pre.12 and `sha1-checked` 0.11.0-rc.0 |
 | [zxcvbn](https://crates.io/crates/zxcvbn) | 3 | MIT | Passphrase-strength estimation for the post-quantum note passphrase (display only — certification requires a generated phrase) |
 | [base64](https://crates.io/crates/base64) | 0.21 | MIT OR Apache-2.0 | Armored ML-KEM key parsing |
 | [foundation-ur](https://crates.io/crates/foundation-ur) | 0.4 | MIT | Animated UR (BC-UR) QR framing — the exact codec the KeyOS scanner runs |
@@ -35,12 +35,12 @@ Both crates moved here from the Passport Prime app repo on 2026-09-02; the Prime
 | [pbkdf2](https://crates.io/crates/pbkdf2) | 0.13 | MIT OR Apache-2.0 | BIP-39 mnemonic → seed (recovery seeds) |
 | [ripemd](https://crates.io/crates/ripemd) | 0.2 | MIT OR Apache-2.0 | BIP-32 key fingerprints (recovery seeds) |
 | [chacha20poly1305](https://crates.io/crates/chacha20poly1305) | 0.11 | Apache-2.0 OR MIT | XChaCha20-Poly1305 sealing of private notes |
-| [ml-kem](https://crates.io/crates/ml-kem) | 0.2 | Apache-2.0 OR MIT | FIPS 203 ML-KEM (512/768/1024) — the optional post-quantum hybrid layer on private notes (`pq.rs`; deterministic APIs only, entropy via `getrandom`) |
+| [ml-kem](https://crates.io/crates/ml-kem) | 0.3 | Apache-2.0 OR MIT | FIPS 203 ML-KEM (512/768/1024) — the optional post-quantum hybrid layer on private notes (`pq.rs`; deterministic APIs only, entropy via `getrandom`) |
 | [argon2](https://crates.io/crates/argon2) | 0.6 | MIT OR Apache-2.0 | Argon2id passphrase stretching for the optional password layer on private notes |
 | [base64](https://crates.io/crates/base64) | 0.22 | MIT OR Apache-2.0 | Armored ML-KEM key import/export |
 | [bech32](https://crates.io/crates/bech32) | 0.11 | MIT | Taproot addresses (BIP350) |
 | [bs58](https://crates.io/crates/bs58) | 0.5 | MIT/Apache-2.0 | Base58check for WIF / xprv / xpub key export |
-| [getrandom](https://crates.io/crates/getrandom) | 0.2 | MIT OR Apache-2.0 | Entropy source — on a Prime, the version line its TRNG override patches (`notes-core/tests/rng_backend.rs` guards it) |
+| [getrandom](https://crates.io/crates/getrandom) | 0.2 | MIT OR Apache-2.0 | The one source of our keys, nonces and encapsulation randomness: the operating system. Newer versions are in the graph through other libraries, with the same source. `notes-core/tests/rng_backend.rs` holds both, and says what has to be done before the shelved Passport Prime version is revived |
 | [miniz_oxide](https://crates.io/crates/miniz_oxide) | 0.8 | MIT OR Zlib OR Apache-2.0 | Deflate decompression of scanned bundle payloads |
 | [serde](https://crates.io/crates/serde) / [serde_json](https://crates.io/crates/serde_json) | 1 | MIT OR Apache-2.0 | Sync-bundle JSON |
 | [zeroize](https://crates.io/crates/zeroize) | 1 | Apache-2.0 OR MIT | Wiping secrets from memory |
@@ -117,6 +117,7 @@ The companion (`docs/companion/`, served by GitHub Pages at [byteapps.com/graffi
 | Library | Version | License | Used for |
 |---|---|---|---|
 | [bip85-core](https://github.com/ByteApps/prime-bip85) | pinned git rev | MIT OR Apache-2.0 | Parity-test fixture generator (real BIP-85 outputs feed the importer tests) |
+| [rand](https://crates.io/crates/rand) (app-core) | 0.10 | MIT OR Apache-2.0 | Makes throwaway OpenPGP keys in tests |
 | [NIST ACVP-Server](https://github.com/usnistgov/ACVP-Server) (`notes-core/tests/vectors/mlkem_acvp.json`) | commit 3adf0837 | NIST notice, kept in `NIST-NOTICE.txt` beside it | Known-answer vectors for ML-KEM (tests only, never in the app) |
 | [BIP-340 test vectors](https://github.com/bitcoin/bips/blob/master/bip-0340/test-vectors.csv) (`notes-core/tests/vectors/bip340.csv`) | commit 200f9b26 | BSD-2-Clause OR MIT OR CC0-1.0 (used under CC0-1.0) | Known-answer vectors for Schnorr signatures (tests only, never in the app) |
 

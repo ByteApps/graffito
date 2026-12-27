@@ -61,6 +61,12 @@ Contract changes are additive only while screen work is running, and each is its
 
 The app reads and broadcasts through one `Transport` seam in `app-core/src/chain/`, and the URL picks the backend. **Esplora** is the default HTTP API. **Bitcoin Core RPC** talks to the user's own node: it takes Esplora-shaped paths and answers from JSON-RPC, using a ranged watch-only descriptor wallet for address history, so the scan and compose code does not change. **Electrum** speaks the Electrum protocol over TCP to a personal server, with no credentials. All HTTP goes through one transport with a request pacer and 429 backoff, and operations queue through `app-core/src/netq.rs`.
 
+## Randomness
+
+Our keys, nonces, salts and encapsulation randomness come from the operating system, drawn in one way: `getrandom::getrandom` (0.2), called by our own code. Libraries get the bytes, never a generator. Newer getrandom versions may be in the dependency graph, because other libraries bring them; no build setting may give any version another source. `notes-core/tests/rng_backend.rs` checks this in the dependency graph, in the files of the repo and by name in the source of notes-core, app-core, graffito-platform and graffito-shell. It does not see what a library does inside, nor a flag given by hand on a command line.
+
+The shelved Passport Prime version took its randomness from the device's hardware generator, through a patched getrandom that replaces the 0.2 line only. Newer versions go around that patch. Before that version is revived, its randomness has to be secured again.
+
 ## Where to look next
 
 - Running and verifying a UI change: `docs/native-verify.md`.

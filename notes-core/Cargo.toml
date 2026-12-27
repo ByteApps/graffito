@@ -14,8 +14,8 @@ license = "MIT OR Apache-2.0"
 # normalization (pure Rust, no C) — the spending wallet's P2WPKH signer
 # (wpkh.rs) leans on it rather than hand-rolling RFC6979.
 #
-# "alloc", never "std": since 0.14 "std" also turns on "getrandom", which
-# reaches getrandom 0.4 (see tests/rng_backend.rs).
+# "alloc", never "std": since 0.14 "std" also turns on "getrandom", a source
+# of randomness we do not use (see tests/rng_backend.rs).
 k256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "alloc"] }
 # "zeroize" on sha2, hmac and ripemd: the hash state is wiped on drop.
 sha2 = { version = "0.11", features = ["zeroize"] }
@@ -25,8 +25,9 @@ hmac = { version = "0.13", features = ["zeroize"] }
 # pure-Rust crates bip85-core hardware-builds with.
 pbkdf2 = "0.13"
 ripemd = { version = "0.2", features = ["zeroize"] }
-# default-features off: the default "getrandom" reaches getrandom 0.4. The wipe
-# of the key on drop is the "zeroize" feature since 0.11.
+# default-features off: the default "getrandom" is a source of randomness we do
+# not use (see tests/rng_backend.rs). The wipe of the key on drop is the
+# "zeroize" feature since 0.11.
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 bech32 = "0.11"
 # Key-export rendering (WIF, xprv/xpub) for the reveal surfaces — base58check,
@@ -40,19 +41,17 @@ serde_json = "1"
 zeroize = { version = "1", features = ["derive"] }
 hex = "0.4"
 # Post-quantum sealing layer (pq.rs): FIPS-203 ML-KEM, pure Rust (RustCrypto).
-# Deterministic-only API usage — see pq.rs's module doc for the RNG rule
-# (no rand/rand_core::OsRng anywhere; all entropy routes through the
-# getrandom 0.2 TRNG-patched dep already above). "deterministic" unlocks
-# generate_deterministic()/encapsulate_deterministic() (caller-supplied
-# seed/randomness, never an internal RNG draw); "zeroize" wipes key
-# material on drop; default-features off so the plain (non-deterministic,
-# rand_core-consuming) generate()/encapsulate() paths are never reachable
-# from this crate even by accident.
-ml-kem = { version = "0.2", default-features = false, features = ["deterministic", "zeroize"] }
+# Deterministic-only API usage — see pq.rs's module doc for the RNG rule (all
+# entropy is drawn by our own code through the getrandom 0.2 dep already
+# above). "hazmat" documents encapsulate_deterministic() (caller-supplied
+# randomness) as public API; "zeroize" wipes key material on drop; "alloc" is
+# what the app gets through pgp, so the tests here run the same code. The
+# library's "getrandom" feature stays off: with it, it would draw by itself.
+ml-kem = { version = "0.3", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
 # Argon2id password-based key layer (pq.rs). default-features off: the
-# default "getrandom" feature reaches getrandom 0.4, which this crate must
-# never touch (see the RNG rule above). "zeroize" wipes the first hash of
-# the password.
+# default "getrandom" feature is a source of randomness we do not use (see the
+# RNG rule above). "zeroize" wipes the first hash of the password;
+# tests/rng_backend.rs holds that it stays on.
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 # Armor encoding for pq.rs's ML-KEM key export/import (base64, no RNG).
 base64 = "0.22"

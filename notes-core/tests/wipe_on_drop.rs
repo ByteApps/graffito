@@ -33,5 +33,18 @@ fn cipher_signing_key_and_hash_state_wipe_on_drop() {
     wipes::<k256::ecdsa::SigningKey>();
     wipes::<sha2::Sha256>();
     wipes::<sha2::Sha512>();
+    wipes::<ml_kem::DecapsulationKey<ml_kem::MlKem512>>();
+    wipes::<ml_kem::DecapsulationKey<ml_kem::MlKem768>>();
+    wipes::<ml_kem::DecapsulationKey<ml_kem::MlKem1024>>();
     wipes::<ripemd::Ripemd160>();
+}
+
+/// HMAC-SHA512 (seed and key derivation) does not name the trait itself. It
+/// holds two hash states and a buffer, nothing else, and each of them wipes.
+#[test]
+fn the_parts_of_an_hmac_wipe_on_drop() {
+    use hmac::digest::block_api::{Buffer, EagerHash};
+    fn wipes<T: ZeroizeOnDrop>() {}
+    wipes::<<sha2::Sha512 as EagerHash>::Core>();
+    wipes::<Buffer<hmac::block_api::HmacCore<sha2::Sha512>>>();
 }

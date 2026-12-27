@@ -281,6 +281,55 @@ fn a_refused_quantum_key_is_said_without_a_prefix() {
     }
 }
 
+/// The text may be a private key, pasted by mistake: what is wrong with it is
+/// said in one plain sentence, for a new contact and for a saved one, and
+/// printed as a fixed token.
+#[test]
+fn a_damaged_quantum_key_shows_and_prints_nothing_of_itself() {
+    const CHILD: &str = "GRAFFITO_DAMAGED_KEY_CHILD";
+    const PUBLIC: &str = include_str!("../../../app-core/tests/fixtures/pgp/throwaway-public.asc");
+    const SECRET: &str = include_str!("../../../app-core/tests/fixtures/pgp/throwaway-secret.asc");
+    if std::env::var(CHILD).is_err() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app::contacts_manage_tests::a_damaged_quantum_key_shows_and_prints_nothing_of_itself"])
+            .args(["--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "child failed: {text}");
+        let said: Vec<&str> = text.lines().filter(|l| l.contains("contact-pq-key")).collect();
+        assert_eq!(said, ["cb: contact-pq-key err=refused"; 2 * 2 * 5]);
+        for piece in ["~", "0x", "126, ", "Wlpa", "base64", "malformed", "Could not parse"] {
+            assert!(!text.contains(piece), "{piece:?} is in the log: {text}");
+        }
+        return;
+    }
+    let mut app = App::list();
+    app.manage();
+    for saved in [false, true] {
+        app.pick(&address(1));
+        assert_eq!(app.st.contacts.len(), saved as usize);
+        for (kind, key) in [("PUBLIC", PUBLIC), ("PRIVATE", SECRET)] {
+            let start = key.find("\n\n").unwrap() + 2;
+            let middle = start + 700;
+            let native = |body: &str| format!("-----BEGIN GRAFFITO ML-KEM {kind} KEY-----\n{body}\n-----END GRAFFITO ML-KEM {kind} KEY-----\n");
+            for text in [
+                format!("{}~{}", &key[..middle], &key[middle + 1..]),
+                format!("{}\n-----END PGP {kind} KEY BLOCK-----\n", &key[..middle]),
+                format!("{}A{}", &key[..start], &key[start + 1..]), // no packet header
+                native("WlpaWlpa~lpa"),
+                native("AVpaWlpaWlpa"), // no such level
+            ] {
+                app.send(UiAction::ContactPqSet(text.clone()));
+                assert_eq!(app.st.view.modals.rename_pq_error, crate::copy::QUANTUM_KEY_NOT_A_KEY, "{text}");
+            }
+        }
+        app.send(ModalsAction::SaveRename("Alice".into()));
+        assert!(app.st.contacts[0].mlkem_ek.is_none());
+    }
+}
+
 /// The editor can be opened with any text; only an address is added.
 #[test]
 fn text_that_is_no_address_is_not_added() {

@@ -127,7 +127,7 @@ pub fn fingerprint(kp: &MlKemKeypair) -> String {
 /// - `imported.secret` is [`crate::pgp_import::MlKemSecretMaterial::Expanded`]:
 ///   this crate's native private armor only has a slot for the 64-byte
 ///   seed form (see `pgp_import`'s module doc for why every real source —
-///   rpgp 0.20 and graffito-native alike — is Seed-only in practice; this
+///   rpgp and graffito-native alike — is Seed-only in practice; this
 ///   branch exists only so the match stays exhaustive against the wider
 ///   wire format `MlKemSecretMaterial` documents).
 pub fn import_to_native_private(
@@ -220,7 +220,7 @@ pub enum PqKeySource {
 /// on the contact (a contact's pq key exists to seal notes TO them, never
 /// to decrypt anything ourselves), so no secret material leaks into
 /// `Contact::mlkem_ek` even if the caller pastes a full private export by
-/// mistake. The error's text is a sentence for the screen, as it is.
+/// mistake. The error's text holds nothing of the input.
 pub fn set_contact_pq_key(
     contact: &mut crate::store::Contact,
     input: &str,

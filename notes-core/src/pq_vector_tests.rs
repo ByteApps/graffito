@@ -14,9 +14,9 @@ const ALGS: [MlKemAlg; 3] = [MlKemAlg::MlKem512, MlKemAlg::MlKem768, MlKemAlg::M
 /// The one place that calls the crate's API: adapt it on an update.
 fn encapsulate_with(alg: MlKemAlg, ek: &[u8], m: [u8; 32]) -> (Vec<u8>, [u8; 32]) {
     with_alg!(alg, K => {
-        let enc = ek_encoded::<K>(ek).unwrap();
-        let ek: EncapsulationKey<_> = <K as KemCore>::EncapsulationKey::from_bytes(&enc);
-        let (ct, ss): (Ciphertext<K>, _) = ek.encapsulate_deterministic(&b32_from(m)).unwrap();
+        let enc: Key<EncapsulationKey<K>> = Array::try_from(ek).unwrap();
+        let ek = EncapsulationKey::<K>::new(&enc).unwrap();
+        let (ct, ss) = ek.encapsulate_deterministic(&b32_from(m));
         (ct.as_slice().to_vec(), ss.as_slice().try_into().unwrap())
     })
 }
@@ -177,5 +177,25 @@ fn wrong_lengths_are_refused() {
         for d in [dk[1..].to_vec(), longer(&dk)] {
             assert!(refused(decapsulate(alg, &MlKemSecret::Expanded(d), &ct).err()), "{alg:?} dk");
         }
+    }
+}
+
+/// FIPS 203 §7.3: an expanded secret carries a hash of its public half. A
+/// damaged one gives the answer of a note that does not open, no panic.
+#[test]
+fn a_damaged_expanded_secret_does_not_open() {
+    for alg in ALGS {
+        let kp = MlKemKeypair::from_seed(alg, &[7; 64]);
+        let (ct, ss) = encapsulate_with(alg, kp.ek(), [9; 32]);
+        let dk = expanded(&kp);
+        // dk = secret vector || ek || hash of ek (32) || z (32)
+        let hash = dk.len() - 64;
+        for at in [hash, hash - alg.ek_len()] {
+            let mut bad = dk.clone();
+            bad[at] ^= 1;
+            let got = decapsulate(alg, &MlKemSecret::Expanded(bad), &ct);
+            assert!(matches!(got, Err(Error::DecryptFailed)), "{alg:?} byte {at}");
+        }
+        assert_eq!(decapsulate(alg, &MlKemSecret::Expanded(dk), &ct).unwrap(), ss, "{alg:?}");
     }
 }
