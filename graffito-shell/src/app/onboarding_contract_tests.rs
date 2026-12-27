@@ -531,7 +531,7 @@ fn import_suggestion_words_are_bare_bip39_words() {
         assert!(w.starts_with("le"), "does not complete the prefix: {w:?}");
         assert!(english.find_word(w).is_some(), "not a BIP-39 word: {w:?}");
     }
-    assert_eq!(words, english.words_by_prefix("le").iter().take(6).map(|w| w.to_string()).collect::<Vec<_>>());
+    assert_eq!(words, ["leader", "leaf", "learn", "leave", "lecture", "left"]);
     // The Slint display line is unchanged and built from the same words.
     assert_eq!(st.view.import_key.import_suggestions.as_str(), format!("… {}", words.join(" · ")));
 

@@ -558,3 +558,90 @@ fn more_signatures_than_are_checked_are_refused() {
     certified.splice(3..3, vec![t.packets[2].clone(); 5000]);
     accepted(&armor(&certified));
 }
+
+/// The base64 inside native armor: any white space is passed over, and
+/// nothing else but the one canonical text is taken. Both readers, ours in
+/// notes-core and the import's.
+#[test]
+fn native_armor_takes_one_spelling_of_base64() {
+    use app_core::notes_core::pq::{export_private, export_public, import_private, import_public, MlKemAlg};
+    let mut read = 0;
+    for (alg, ek_len) in [(MlKemAlg::MlKem512, 800), (MlKemAlg::MlKem768, 1184), (MlKemAlg::MlKem1024, 1568)] {
+        // Every byte value; small enough coefficients to be a valid key.
+        let seed: [u8; 64] = std::array::from_fn(|i| (i * 37 + 11) as u8);
+        let secret = export_private(alg, &seed);
+        let imported = parse_mlkem_key(&secret).unwrap();
+        assert_eq!(imported.ek.len(), ek_len);
+        let public = export_public(alg, &imported.ek);
+        for armored in [secret.as_str(), public.as_str()] {
+            let lines: Vec<&str> = armored.lines().collect();
+            let (first, last) = (lines[0], lines[lines.len() - 1]);
+            let body = lines[1..lines.len() - 1].concat();
+            let is_secret = armored == secret.as_str();
+            // 66 bytes need no padding; every public key ends in "==".
+            assert_eq!((body.len() % 4, body.ends_with("==")), (0, !is_secret));
+            let answer = |body: &str| {
+                let text = format!("{first}\n{body}\n{last}\n");
+                let theirs = parse_mlkem_key(&text).ok().map(|k| k.ek);
+                let ours = if is_secret {
+                    import_private(&text).ok().map(|(a, s)| {
+                        assert_eq!((a, *s), (alg, seed));
+                        imported.ek.clone()
+                    })
+                } else {
+                    import_public(&text).ok().map(|(_, ek)| ek)
+                };
+                assert_eq!(ours, theirs, "{body:?}");
+                ours
+            };
+            let spread = |by: &str| body.chars().map(|c| format!("{c}{by}")).collect::<String>();
+            for good in [body.clone(), spread(" "), spread("\r\n"), format!("\t\u{a0}{body}\u{3000}\n\n"), spread("\u{2028}")] {
+                assert_eq!(answer(&good).as_ref(), Some(&imported.ek), "{good:?}");
+                read += 1;
+            }
+            let end = body.trim_end_matches('=');
+            let mut bad = vec![
+                format!("{body}="),
+                format!("{body}=="),
+                format!("{body}===="),
+                format!("={body}"),
+                format!("{body}A"),
+                format!("{body}AA=="),
+                format!("{body}{body}"),
+                body[1..].to_string(),
+                end[..end.len() - 1].to_string(),
+                format!("{}={}", &body[..8], &body[8..]),
+                format!("{}=={}", &body[..10], &body[12..]),
+                String::new(),
+            ];
+            if !is_secret {
+                bad.extend([end.to_string(), format!("{end}=")]);
+                // The last letter has 4 bits that stand for nothing: 0 only.
+                let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                let v = letters.find(&end[end.len() - 1..]).unwrap();
+                assert_eq!(v % 16, 0);
+                bad.extend((v + 1..v + 16).map(|w| format!("{}{}==", &end[..end.len() - 1], &letters[w..=w])));
+            }
+            for odd in ["-", "_", ".", "\0", "\u{200b}", "\u{e9}", "\u{ff21}", "\u{7f}"] {
+                bad.extend([4, 5, body.len() - 5].map(|i| format!("{}{odd}{}", &body[..i], &body[i + 1..])));
+                bad.push(format!("{body}{odd}"));
+            }
+            for bad in &bad {
+                assert_eq!(answer(bad), None, "{bad:?}");
+            }
+        }
+    }
+    assert_eq!(read, 30);
+}
+
+/// What a damaged private key says is a fixed text: the library's own error
+/// names a letter of the key and where it stands.
+#[test]
+fn bad_base64_is_one_fixed_text() {
+    let secret = app_core::notes_core::pq::export_private(app_core::notes_core::pq::MlKemAlg::MlKem768, &[7; 64]);
+    for damaged in [secret.replacen("Bwc", "B!c", 1), secret.replacen("Bwc", "Bw", 1), secret.replacen("Bwc", "B=c", 1)] {
+        assert_ne!(damaged, *secret);
+        let e = parse_mlkem_key(&damaged).unwrap_err();
+        assert_eq!(e, ImportError::ParseFailed("invalid base64".into()));
+    }
+}

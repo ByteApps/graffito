@@ -9,11 +9,11 @@ Direct dependencies of this app and its `app-core` library. The complete transit
 | [notes-core](notes-core/) | workspace member | MIT OR Apache-2.0 | The PNTE protocol: envelope, sealing, ECDH, taproot tx build/sign — shared with the Passport Prime app |
 | [graffito-core](graffito-core/) | workspace member | MIT OR Apache-2.0 | Shared UI-free policy (compose Security copy, `seclabel`) rendered identically by both apps |
 | [bitcoin](https://crates.io/crates/bitcoin) (rust-bitcoin) | 0.32 | CC0-1.0 | BIP-32/86 derivation, WIF/xprv parsing, PSBT |
-| [miniscript](https://crates.io/crates/miniscript) | 12 | CC0-1.0 | Output-descriptor parsing for watch-only identities |
-| [bip39](https://crates.io/crates/bip39) | 2 | CC0-1.0 | BIP-39 mnemonic handling |
+| [miniscript](https://crates.io/crates/miniscript) | 13.2 | CC0-1.0 | Output-descriptor parsing for watch-only identities |
+| [bip39](https://crates.io/crates/bip39) | 3 | CC0-1.0 | BIP-39 mnemonic handling |
 | [pgp](https://crates.io/crates/pgp) (rpgp) | 0.23.1 (pinned) | MIT OR Apache-2.0 | Importing ML-KEM keys from RFC 9980 OpenPGP certificates (quantum-key import). It pins three pre-releases exactly, all MIT OR Apache-2.0: `ed448-goldilocks` 0.14.0-pre.15, `x448` 0.14.0-pre.12 and `sha1-checked` 0.11.0-rc.0 |
 | [zxcvbn](https://crates.io/crates/zxcvbn) | 3 | MIT | Passphrase-strength estimation for the post-quantum note passphrase (display only — certification requires a generated phrase) |
-| [base64](https://crates.io/crates/base64) | 0.21 | MIT OR Apache-2.0 | Armored ML-KEM key parsing |
+| [base64](https://crates.io/crates/base64) | 0.23 | MIT OR Apache-2.0 | Armored ML-KEM key parsing |
 | [foundation-ur](https://crates.io/crates/foundation-ur) | 0.4 | MIT | Animated UR (BC-UR) QR framing — the exact codec the KeyOS scanner runs |
 | [ciborium](https://crates.io/crates/ciborium) | 0.2 | Apache-2.0 | CBOR decode for hardware-wallet account-export QRs (crypto-account / crypto-hdkey) |
 | [hkdf](https://crates.io/crates/hkdf) / [sha2](https://crates.io/crates/sha2) | 0.13 / 0.11 | MIT OR Apache-2.0 | Key derivation |
@@ -37,8 +37,8 @@ Both crates moved here from the Passport Prime app repo on 2026-09-02; the Prime
 | [chacha20poly1305](https://crates.io/crates/chacha20poly1305) | 0.11 | Apache-2.0 OR MIT | XChaCha20-Poly1305 sealing of private notes |
 | [ml-kem](https://crates.io/crates/ml-kem) | 0.3 | Apache-2.0 OR MIT | FIPS 203 ML-KEM (512/768/1024) — the optional post-quantum hybrid layer on private notes (`pq.rs`; deterministic APIs only, entropy via `getrandom`) |
 | [argon2](https://crates.io/crates/argon2) | 0.6 | MIT OR Apache-2.0 | Argon2id passphrase stretching for the optional password layer on private notes |
-| [base64](https://crates.io/crates/base64) | 0.22 | MIT OR Apache-2.0 | Armored ML-KEM key import/export |
-| [bech32](https://crates.io/crates/bech32) | 0.11 | MIT | Taproot addresses (BIP350) |
+| [base64](https://crates.io/crates/base64) | 0.23 | MIT OR Apache-2.0 | Armored ML-KEM key import/export |
+| [bech32](https://crates.io/crates/bech32) | 0.12 | MIT | Taproot addresses (BIP350) |
 | [bs58](https://crates.io/crates/bs58) | 0.5 | MIT/Apache-2.0 | Base58check for WIF / xprv / xpub key export |
 | [getrandom](https://crates.io/crates/getrandom) | 0.2 | MIT OR Apache-2.0 | The one source of our keys, nonces and encapsulation randomness: the operating system. Newer versions are in the graph through other libraries, with the same source. `notes-core/tests/rng_backend.rs` holds both, and says what has to be done before the shelved Passport Prime version is revived |
 | [miniz_oxide](https://crates.io/crates/miniz_oxide) | 0.8 | MIT OR Zlib OR Apache-2.0 | Deflate decompression of scanned bundle payloads |
@@ -47,7 +47,7 @@ Both crates moved here from the Passport Prime app repo on 2026-09-02; the Prime
 | [hex](https://crates.io/crates/hex) | 0.4 | MIT OR Apache-2.0 | Hex encoding (txids, exports) |
 | [bitcoin](https://crates.io/crates/bitcoin) (dev) | 0.32 | CC0-1.0 | Host-test cross-check of tx serialization/sighashes/signatures against libsecp256k1 — never a device dependency |
 | [foundation-ur](https://crates.io/crates/foundation-ur) (dev) | 0.4 | MIT | Verifies the companion's UR encoder against the exact decoder the KeyOS scanner runs |
-| [bip39](https://crates.io/crates/bip39) (dev) | 2 | CC0-1.0 | Host-test cross-check of the ported BIP-39 against an independent implementation |
+| [bip39](https://crates.io/crates/bip39) (dev) | 3 | CC0-1.0 | Host-test cross-check of the ported BIP-39 against an independent implementation |
 
 ## UI & QR
 
@@ -120,6 +120,8 @@ The companion (`docs/companion/`, served by GitHub Pages at [byteapps.com/graffi
 | [rand](https://crates.io/crates/rand) (app-core) | 0.10 | MIT OR Apache-2.0 | Makes throwaway OpenPGP keys in tests |
 | [NIST ACVP-Server](https://github.com/usnistgov/ACVP-Server) (`notes-core/tests/vectors/mlkem_acvp.json`) | commit 3adf0837 | NIST notice, kept in `NIST-NOTICE.txt` beside it | Known-answer vectors for ML-KEM (tests only, never in the app) |
 | [BIP-340 test vectors](https://github.com/bitcoin/bips/blob/master/bip-0340/test-vectors.csv) (`notes-core/tests/vectors/bip340.csv`) | commit 200f9b26 | BSD-2-Clause OR MIT OR CC0-1.0 (used under CC0-1.0) | Known-answer vectors for Schnorr signatures (tests only, never in the app) |
+| [python-mnemonic](https://github.com/trezor/python-mnemonic) (`notes-core/tests/vectors/bip39_english.json`) | commit b57a5ad7 | MIT, text in `BIP39-LICENSE.txt` beside it | The BIP-39 vectors, English ones (tests only, never in the app) |
+| [BIP-173, 350, 380, 382, 386 and 389](https://github.com/bitcoin/bips) (`notes-core/tests/address_vectors.rs`, `app-core/tests/import.rs`) | commit 79c931ea | BSD-2-Clause | Known answers for addresses and descriptors (tests only, never in the app) |
 
 ## Patched dependencies
 

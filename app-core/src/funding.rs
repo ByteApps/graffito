@@ -209,6 +209,14 @@ impl FundingSource {
         let receive = chains.first().cloned().ok_or(Error::Funding("empty descriptor".into()))?;
         let change = chains.get(1).cloned().unwrap_or_else(|| receive.clone());
 
+        // A hardened step after the key needs the private key, so such a
+        // descriptor has no address at all.
+        for chain in [&receive, &change] {
+            chain
+                .at_derivation_index(0)
+                .map_err(|_| Error::Funding("unsupported descriptor: hardened steps after the key".into()))?;
+        }
+
         Ok(FundingSource { receive, change, kind, network })
     }
 

@@ -327,7 +327,8 @@ fn decode_native_body(body: &str) -> Result<Zeroizing<Vec<u8>>, ImportError> {
     let mut raw = Zeroizing::new(Vec::with_capacity(base64::decoded_len_estimate(cleaned.len())));
     BASE64
         .decode_vec(cleaned.as_bytes(), &mut raw)
-        .map_err(|e| ImportError::ParseFailed(format!("invalid base64: {e}")))?;
+        // The library's error names a letter of the key and its place.
+        .map_err(|_| ImportError::ParseFailed("invalid base64".into()))?;
     Ok(raw)
 }
 

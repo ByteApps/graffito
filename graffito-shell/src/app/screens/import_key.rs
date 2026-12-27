@@ -70,7 +70,7 @@ pub(in crate::app) fn phrase_progress(text: &str) -> Option<String> {
         words.push(lowercased(t));
     }
     let (last, head) = words.split_last()?;
-    let finished_word = |w: &str| lang.words_by_prefix(w).contains(&w);
+    let finished_word = |w: &str| lang.find_word(w).is_some();
     if head.is_empty() {
         let l = last.as_str();
         if l.len() >= 3 && l.chars().all(|c| c.is_ascii_alphabetic()) && finished_word(last) {
@@ -80,13 +80,13 @@ pub(in crate::app) fn phrase_progress(text: &str) -> Option<String> {
             || ((l.starts_with("tr(") || l.starts_with('[')) && !l.ends_with(')'))
             || (l.chars().all(|c| c.is_ascii_hexdigit()) && l.len() < 64)
             || (l.len() < 51 && l.starts_with(['5', 'k', 'l', 'c', '9']) && l.chars().all(|c| c.is_ascii_alphanumeric()));
-        let word_start = l.chars().all(|c| c.is_ascii_alphabetic()) && !lang.words_by_prefix(l).is_empty();
+        let word_start = l.chars().all(|c| c.is_ascii_alphabetic()) && lang.words_by_prefix_iter(l).next().is_some();
         return (key_start || word_start).then(|| KEEP_TYPING.to_string());
     }
     if !head.iter().all(|w| finished_word(w)) {
         return None;
     }
-    let matches = lang.words_by_prefix(last);
+    let matches: Vec<&str> = lang.words_by_prefix_iter(last).collect();
     if matches.is_empty() || !last.chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
     }
@@ -118,7 +118,7 @@ pub(crate) fn import_suggestion_words(text: &str) -> Vec<&'static str> {
         return Vec::new();
     }
     let prefix = Zeroizing::new(last.to_ascii_lowercase());
-    let matches = bip39::Language::English.words_by_prefix(&prefix);
+    let matches: Vec<&str> = bip39::Language::English.words_by_prefix_iter(&prefix).collect();
     if matches.len() > 1 || (matches.len() == 1 && matches[0] != last) {
         matches.iter().take(IMPORT_SUGGESTION_MAX).copied().collect()
     } else {

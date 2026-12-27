@@ -3,9 +3,9 @@
 //! built, and finalize it into broadcastable raw hex.
 
 use bitcoin::secp256k1::Secp256k1;
-use bitcoin::{Address, Psbt};
+use bitcoin::{Address, Psbt, XOnlyPublicKey};
 use miniscript::psbt::PsbtExt;
-use notes_core::address::p2tr_script_pubkey;
+use notes_core::address::{p2tr_script_pubkey, p2tr_x_of_spk};
 use notes_core::envelope;
 use notes_core::tx::op_return_payload;
 use notes_core::Network;
@@ -177,6 +177,19 @@ pub fn validate_signed(psbt: &Psbt, expected_txid: &str) -> Result<(), Error> {
 /// vsize.
 pub fn finalize_extract(mut psbt: Psbt) -> Result<(String, String, usize), Error> {
     let secp = Secp256k1::verification_only();
+    // A signer may send back only its signature, without the taproot internal
+    // key. miniscript looks at a key-path signature only when that field is
+    // there, so any key will do: the signature itself is checked against the
+    // output key, and the field is not part of the transaction.
+    for i in 0..psbt.inputs.len() {
+        if psbt.inputs[i].tap_key_sig.is_some() && psbt.inputs[i].tap_internal_key.is_none() {
+            psbt.inputs[i].tap_internal_key = psbt
+                .spend_utxo(i)
+                .ok()
+                .and_then(|o| p2tr_x_of_spk(o.script_pubkey.as_bytes()))
+                .and_then(|x| XOnlyPublicKey::from_slice(&x).ok());
+        }
+    }
     psbt.finalize_mut(&secp)
         .map_err(|errs| Error::Funding(format!("finalize failed: {errs:?}")))?;
     let tx = psbt.extract_tx().map_err(|e| Error::Funding(format!("extract tx: {e}")))?;
@@ -318,4 +331,147 @@ mod tests {
         assert_eq!(tx.compute_txid().to_string(), expected_txid);
         assert!(tx.input.iter().all(|i| !i.witness.is_empty()), "all inputs finalized");
     }
+
+    /// A coin of each kind on each chain, from one master key.
+    fn two_kinds() -> (bitcoin::bip32::Xpriv, Vec<(FundingSource, FundingUtxo)>) {
+        use bitcoin::bip32::{DerivationPath, Xpriv, Xpub};
+        let secp = Secp256k1::new();
+        let master = Xpriv::new_master(bitcoin::Network::Bitcoin, &[0x33u8; 32]).unwrap();
+        let fp = master.fingerprint(&secp);
+        let mut out = vec![];
+        for (n, (form, purpose)) in [("tr", 86), ("wpkh", 84)].into_iter().enumerate() {
+            let path: DerivationPath = format!("m/{purpose}'/0'/0'").parse().unwrap();
+            let xpub = Xpub::from_priv(&secp, &master.derive_priv(&secp, &path).unwrap());
+            let src = FundingSource::parse(&format!("{form}([{fp}/{purpose}'/0'/0']{xpub}/<0;1>/*)"), NET).unwrap();
+            for chain in 0..2usize {
+                let index = 5 + chain as u32;
+                let address = src.derive(chain, index).unwrap().address;
+                let txid = format!("{:02x}", 1 + n * 2 + chain).repeat(32);
+                out.push((src.clone(), FundingUtxo { txid, vout: chain as u32, value: 50_000, address, chain, index, confirmed: true }));
+            }
+        }
+        (master, out)
+    }
+
+    fn payment(source: &FundingSource, coin: &FundingUtxo) -> crate::psbt_build::BuiltPsbt {
+        let identity = Identity::from_app_seed(&[7u8; 32]).unwrap();
+        let plan = FundingPlan { source, coins: std::slice::from_ref(coin), change_index: 1, fee_rate: 2.0, change_override: None };
+        let note = NoteParams { identity: &identity, text: "bytes", private: false, recipient: None, max_op_return_bytes: 80, network: NET };
+        build_funding_psbt(&plan, &note, 0).unwrap()
+    }
+
+    /// The whole PSBT a signer gets, byte for byte: the key, its origin and
+    /// the coin, and nothing else.
+    #[test]
+    fn the_psbt_for_a_signer_is_the_same_bytes() {
+        use sha2::{Digest, Sha256};
+        let hashes: Vec<String> = two_kinds()
+            .1
+            .iter()
+            .map(|(src, coin)| hex::encode(Sha256::digest(payment(src, coin).psbt.serialize())))
+            .collect();
+        assert_eq!(hashes, PSBT_HASHES);
+    }
+
+    /// What a signer may send back: with all fields, with only the signature
+    /// and the coin (its output, or the whole transaction before), or already
+    /// final. Each gives the transaction we built and
+    /// the one witness its coin needs; a signature that is wrong gives none.
+    #[test]
+    fn every_shape_of_a_signed_psbt_gives_the_same_transaction() {
+        use bitcoin::Witness;
+        let secp = Secp256k1::new();
+        let (master, mut coins) = two_kinds();
+        // Coins of real transactions, so that a signer can send those back.
+        let mut from = vec![];
+        for (src, coin) in &mut coins {
+            let spk = bitcoin::ScriptBuf::from_bytes(src.derive(coin.chain, coin.index).unwrap().spk);
+            let out = bitcoin::TxOut { value: bitcoin::Amount::from_sat(coin.value), script_pubkey: spk };
+            let tx = bitcoin::Transaction {
+                version: bitcoin::transaction::Version::TWO,
+                lock_time: bitcoin::absolute::LockTime::ZERO,
+                input: vec![bitcoin::TxIn::default()],
+                output: vec![out; 2],
+            };
+            coin.txid = tx.compute_txid().to_string();
+            from.push(tx);
+        }
+        for ((src, coin), from) in coins.iter().zip(from) {
+            let built = payment(src, coin);
+            let mut full = built.psbt.clone();
+            let _ = full.sign(&master, &secp);
+            let input = &full.inputs[0];
+            let witness = match (&input.tap_key_sig, input.partial_sigs.iter().next()) {
+                (Some(sig), None) => Witness::p2tr_key_spend(sig),
+                (None, Some((key, sig))) => Witness::p2wpkh(sig, &key.inner),
+                _ => panic!("one signature"),
+            };
+            let mut want = built.psbt.unsigned_tx.clone();
+            want.input[0].witness = witness.clone();
+            let want = bitcoin::consensus::encode::serialize_hex(&want);
+
+            let mut bare = full.clone();
+            bare.inputs[0] = bitcoin::psbt::Input {
+                witness_utxo: input.witness_utxo.clone(),
+                tap_key_sig: input.tap_key_sig,
+                partial_sigs: input.partial_sigs.clone(),
+                ..Default::default()
+            };
+            let mut whole = bare.clone();
+            whole.inputs[0].witness_utxo = None;
+            whole.inputs[0].non_witness_utxo = Some(from);
+            let mut done = full.clone();
+            done.inputs[0] = bitcoin::psbt::Input {
+                witness_utxo: input.witness_utxo.clone(),
+                final_script_witness: Some(witness),
+                ..Default::default()
+            };
+            for (shape, psbt) in [("full", &full), ("bare", &bare), ("whole coin", &whole), ("final", &done)] {
+                let read = parse_psbt(&psbt.to_string()).unwrap();
+                validate_signed(&read, &built.txid).unwrap();
+                let (raw, txid, _) = finalize_extract(read).unwrap_or_else(|e| panic!("{shape} {src:?}: {e}"));
+                assert_eq!((raw, txid), (want.clone(), built.txid.clone()), "{shape}");
+            }
+            // The same signature over another amount.
+            for mut psbt in [full, bare] {
+                psbt.inputs[0].witness_utxo.as_mut().unwrap().value += bitcoin::Amount::from_sat(1);
+                assert!(finalize_extract(psbt).is_err());
+            }
+        }
+    }
+
+    /// The base64 of a pasted PSBT: only its one spelling.
+    #[test]
+    fn a_pasted_psbt_has_one_spelling() {
+        let mut psbt = built().0.psbt;
+        let mut seen = std::collections::BTreeSet::new();
+        for n in 0..3u8 {
+            // An unknown field of n bytes gives each kind of padding once.
+            let key = bitcoin::psbt::raw::Key { type_value: 0xf0, key: vec![] };
+            psbt.unknown.insert(key, vec![n; n as usize]);
+            let text = psbt.to_string();
+            let end = text.trim_end_matches('=');
+            seen.insert(text.len() - end.len());
+            for good in [text.clone(), format!("\n {text}\r\n"), hex::encode(psbt.serialize()), hex::encode_upper(psbt.serialize())] {
+                assert_eq!(parse_psbt(&good).unwrap(), psbt);
+            }
+            let mut bad = vec![format!("{text}="), format!("{text}A"), format!("{} {}", &text[..8], &text[8..]), format!("{}\n{}", &text[..64], &text[64..]), text[4..].to_string(), format!("={text}"), format!("{}-{}", &text[..8], &text[9..]), end[..end.len() - 1].to_string(), String::new()];
+            if end.len() < text.len() {
+                bad.push(end.to_string());
+                let last = end.as_bytes()[end.len() - 1];
+                bad.push(format!("{}{}{}", &end[..end.len() - 1], char::from(last + 1), &text[end.len()..]));
+            }
+            for bad in &bad {
+                assert!(parse_psbt(bad).is_err(), "{bad:?}");
+            }
+        }
+        assert_eq!(seen.len(), 3, "each kind of padding: {seen:?}");
+    }
+
+    const PSBT_HASHES: [&str; 4] = [
+        "f53375dc5d1156d285205a1ddeb1a697fd56378f4b5bf54a7490b080e1983aea",
+        "754f53f6e72f51d1de346789f49e486c6616f083fb7484156517ceed0e4f07bc",
+        "68c135799aaddb8ca9969c50fae7bce47e0ab03bb65ebea1b2c5f945c50904df",
+        "cb18353ef747e0dd88c3262150d440b19c17abe3789f84d51cacefa4b7cd1912",
+    ];
 }

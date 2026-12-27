@@ -46,7 +46,7 @@ hex = "0.4"
 zeroize = "1"
 # Quiz word picks + misc entropy.
 getrandom = "0.2"
-bip39 = "2"
+bip39 = "3"
 
 # Apple platforms (macOS + iOS) — Keychain + LAContext biometric reveal.
 [dev-dependencies]
