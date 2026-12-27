@@ -77,11 +77,11 @@ pub fn on_funding_use(&mut self) {
                 return;
             }
         };
-        if !self.funding_wallets.iter().any(|x| x.id == wallet.id) {
-            self.funding_wallets.push(wallet.clone());
+        let (id, new) = self.add_to_funding_wallets(wallet);
+        if new {
             self.save_funding_wallets();
         }
-        self.activate_funding_wallet(&wallet.id);
+        self.activate_funding_wallet(&id);
     }
 
 pub fn on_funding_file(&mut self) {
@@ -98,8 +98,7 @@ pub fn on_funding_file(&mut self) {
                     // A wallet-export file can list several script-type descriptors.
                     let descs = extract_all_descriptors(&content);
                     if descs.len() > 1 {
-                        let added = self.save_funding_descriptors(&descs);
-                        self.view.ui.status = format!("imported {added} wallet(self) from file — pick one").into();
+                        self.save_funding_descriptors(&descs);
                     } else {
                         let d = descs.into_iter().next().unwrap_or_default();
                         self.view.funding_wallet_screen.funding_descriptor = d.into();

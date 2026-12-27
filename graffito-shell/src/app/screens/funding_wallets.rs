@@ -269,8 +269,7 @@ pub fn try_import_ur_account(&mut self, text: &str) -> bool {
     match app_core::ur_account::descriptors_from_ur(&ty, &bytes, net) {
         Ok(descs) if !descs.is_empty() => {
             let ds: Vec<String> = descs.iter().map(|d| d.descriptor.clone()).collect();
-            let added = st.save_funding_descriptors(&ds);
-            st.view.ui.status = import_summary(added, ds.len()).into();
+            st.save_funding_descriptors(&ds);
             true
         }
         Ok(_) => {
@@ -284,20 +283,33 @@ pub fn try_import_ur_account(&mut self, text: &str) -> bool {
     }
 }
 
-/// Create + persist a funding wallet for each descriptor (dedup by id), refresh
-/// the manager list, and show it. Returns how many NEW wallets were added.
-/// Shared by UR account import and multi-descriptor wallet files — the user
-/// then picks which one to use from the list.
-pub fn save_funding_descriptors(&mut self, descriptors: &[impl AsRef<str>]) -> usize {
+/// Put `fw` in the list unless it is there already, under any spelling
+/// ([`FundingWallet::find_saved`]). Returns the id to go on with (the saved
+/// entry's own) and whether it is new. The one place that adds an external
+/// wallet; the caller saves the list.
+pub(crate) fn add_to_funding_wallets(&mut self, fw: FundingWallet) -> (String, bool) {
+    if let Some(saved) = fw.find_saved(&self.funding_wallets, self.network) {
+        return (saved.id.clone(), false);
+    }
+    let id = fw.id.clone();
+    self.funding_wallets.push(fw);
+    (id, true)
+}
+
+/// Create + persist a funding wallet for each descriptor that is not in the
+/// list yet, refresh the manager list, show it, and say what was added. Shared
+/// by UR account import and multi-descriptor wallet files — the user then picks
+/// which one to use from the list. A wallet written in two ways counts once.
+pub fn save_funding_descriptors(&mut self, descriptors: &[impl AsRef<str>]) {
     let st = self;
     let net = st.network;
     let mut added = 0;
+    let mut found = std::collections::BTreeSet::new();
     for d in descriptors {
         if let Ok(fw) = FundingWallet::create(d.as_ref(), "", net) {
-            if !st.funding_wallets.iter().any(|x| x.id == fw.id) {
-                st.funding_wallets.push(fw);
-                added += 1;
-            }
+            let (id, new) = st.add_to_funding_wallets(fw);
+            found.insert(id);
+            added += usize::from(new);
         }
     }
     if added > 0 {
@@ -305,7 +317,7 @@ pub fn save_funding_descriptors(&mut self, descriptors: &[impl AsRef<str>]) -> u
     }
     st.refresh_funding_list();
     st.view.ui.screen = Route::FundingWallets;
-    added
+    st.view.ui.status = import_summary(added, found.len()).into();
 }
 }
 
@@ -410,8 +422,10 @@ pub fn on_fund_rename_start(&mut self, id: String, label: String) {
 
 /// What a wallet-export import says: how many wallets it added, and plainly
 /// when every one was already in the list (a repeat scan added nothing).
+/// `found` counts the wallets in it, not their spellings.
 pub(crate) fn import_summary(added: usize, found: usize) -> String {
     match (added, found) {
+        (0, 0) => "No taproot or segwit wallet was found.".into(),
         (0, 1) => "That wallet is already in your list.".into(),
         (0, _) => "Those wallets are already in your list.".into(),
         (1, _) => "Added 1 wallet.".into(),
@@ -425,6 +439,7 @@ mod import_summary_tests {
 
     #[test]
     fn a_repeat_import_says_the_wallet_is_already_listed() {
+        assert_eq!(import_summary(0, 0), "No taproot or segwit wallet was found.");
         assert_eq!(import_summary(0, 1), "That wallet is already in your list.");
         assert_eq!(import_summary(0, 3), "Those wallets are already in your list.");
         assert_eq!(import_summary(1, 1), "Added 1 wallet.");
