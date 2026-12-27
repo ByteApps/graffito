@@ -2,6 +2,16 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use app_core::pgp_import::ImportError;
+
+/// What the contact editor says about a quantum key it refused. As on Quantum
+/// keys, the parser's detail is not shown: the text may be a private key.
+pub(in crate::app) fn refused_contact_key(e: ImportError) -> String {
+    match e {
+        ImportError::ParseFailed(_) | ImportError::WrongAlg(_) => crate::copy::QUANTUM_KEY_NOT_A_KEY.into(),
+        e => e.to_string(),
+    }
+}
 
 /// Every contact in the iCloud KV blob is there BECAUSE it's synced —
 /// stamp `synced = true` on each incoming contact before merging, so a
@@ -489,7 +499,7 @@ pub(in crate::app) fn add_managed_contact_for_key(&mut self, addr: &str, key: &s
                 synced: false,
                 mlkem_ek: None,
             };
-            app_core::pqkeys::set_contact_pq_key(&mut nobody, key).map_err(|e| e.to_string())?;
+            app_core::pqkeys::set_contact_pq_key(&mut nobody, key).map_err(refused_contact_key)?;
             self.add_managed_contact(addr)?;
         }
         Ok(())

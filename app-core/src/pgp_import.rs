@@ -200,6 +200,8 @@ pub enum ImportError {
     NotPgp,
     /// The input looked like OpenPGP or graffito-native armor but could
     /// not be parsed (malformed packets, bad base64, wrong length, …).
+    /// The text is our own and holds nothing of the input, which may be a
+    /// secret key: a library's error text can quote it, so it stops here.
     ParseFailed(String),
     /// A valid OpenPGP key was parsed, but it has no algorithm-35
     /// (RFC 9980 ML-KEM-768+X25519) component — only classical algorithms
@@ -342,16 +344,12 @@ fn parse_native_body(body: &str, is_secret: bool) -> Result<ImportedMlKem, Impor
         )));
     }
 
-    let version = raw[0];
-    if version != NATIVE_FORMAT_VERSION {
-        return Err(ImportError::ParseFailed(format!(
-            "unsupported native format version {version:#04x} (expected {NATIVE_FORMAT_VERSION:#04x})"
-        )));
+    if raw[0] != NATIVE_FORMAT_VERSION {
+        return Err(ImportError::ParseFailed("unsupported native format version".into()));
     }
 
-    let alg_id = raw[1];
-    let level = MlKemLevel::from_native_id(alg_id)
-        .ok_or_else(|| ImportError::WrongAlg(format!("unrecognized ML-KEM level id {alg_id:#04x}")))?;
+    let level = MlKemLevel::from_native_id(raw[1])
+        .ok_or_else(|| ImportError::WrongAlg("unrecognized ML-KEM level id".into()))?;
     let payload = &raw[2..];
 
     if is_secret {
@@ -444,11 +442,11 @@ fn parse_openpgp(data: &[u8]) -> Result<ImportedMlKem, ImportError> {
     }
     let all_sigs = certificate_signatures(&packets)?;
     let (mut iter, _headers) = PublicOrSecret::from_armor_many(Cursor::new(data))
-        .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
+        .map_err(|_| malformed("armor"))?;
     let first = iter
         .next()
         .ok_or_else(|| ImportError::ParseFailed("no OpenPGP key found in input".into()))?
-        .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
+        .map_err(|_| malformed("key packets"))?;
 
     match first {
         PublicOrSecret::Public(pk) => import_from_public(&pk, &all_sigs),
@@ -462,7 +460,7 @@ const TAG_PUBLIC_KEY: u8 = 6;
 const TAG_SECRET_SUBKEY: u8 = 7;
 const TAG_PUBLIC_SUBKEY: u8 = 14;
 
-fn malformed(what: &str) -> ImportError {
+fn malformed(what: &'static str) -> ImportError {
     ImportError::ParseFailed(format!("malformed key data ({what})"))
 }
 
@@ -474,7 +472,7 @@ fn dearmored(armored: &[u8]) -> Result<Zeroizing<Vec<u8>>, ImportError> {
     let mut bin = Zeroizing::new(Vec::with_capacity(armored.len()));
     pgp::armor::Dearmor::new(Cursor::new(armored))
         .read_to_end(&mut bin)
-        .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
+        .map_err(|_| malformed("armor"))?;
     Ok(bin)
 }
 
@@ -639,7 +637,7 @@ fn certificate_signatures(packets: &[(u8, &[u8])]) -> Result<Vec<pgp::packet::Si
                     _ => false,
                 };
                 if !harmless {
-                    return Err(ImportError::ParseFailed(e.to_string()));
+                    return Err(malformed("public subkey"));
                 }
             }
             _ => {}
@@ -658,7 +656,7 @@ fn extract_ek(params: &PublicParams) -> Result<Vec<u8>, ImportError> {
         PublicParams::MlKem768X25519(p) => {
             let wire = p
                 .to_bytes()
-                .map_err(|e| ImportError::ParseFailed(format!("failed to encode ek: {e}")))?;
+                .map_err(|_| malformed("encapsulation key"))?;
             let ek = wire[32..].to_vec();
             check_imported_ek(MlKemLevel::MlKem768, &ek)?;
             Ok(ek)
