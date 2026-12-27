@@ -677,7 +677,10 @@ fun ImportKeyScreen(
         }
     }
     if (question != ImportQuestion.NONE) {
-        ImportQuestionDialog(question, questionTitle, questionText, onAccept = { guard.run { onAccept(question) } }, onCancel = onCancel)
+        // A window of its own for each question: TalkBack announces a window's title when it opens, not when it changes.
+        androidx.compose.runtime.key(question) {
+            ImportQuestionDialog(question, questionTitle, questionText, onAccept = { guard.run { onAccept(question) } }, onCancel = onCancel)
+        }
     }
 }
 

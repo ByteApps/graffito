@@ -25,6 +25,7 @@ import com.byteapps.graffito.ui.SecureWindow
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -121,12 +122,15 @@ class ImportReplaceScreensTest {
         val first = Action.Ui(UiAction.ImportQuestionAccept(ImportQuestion.REPEATED_WORDS))
         rule.waitForIdle()
         assertEquals(listOf(first), keyActions())
+        val firstWindow = button.fetchSemanticsNode().root
         // The next question, on a clock that moves only when told to.
         rule.mainClock.autoAdvance = false
         state.value = views("import-question-replace")
         repeat(10) { rule.waitForIdle(); rule.mainClock.advanceTimeByFrame() }
         rule.waitForIdle()
         inDialog("Replace key").assertExists()
+        // TalkBack announces a window when it opens: the same window with other words would go unsaid.
+        assertNotSame("the next question is a new window", firstWindow, button.fetchSemanticsNode().root)
         button.assertIsNotEnabled().performTouchInput { click() }
         repeat(5) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
         assertEquals("a tap that comes at once is no answer", listOf(first), keyActions())

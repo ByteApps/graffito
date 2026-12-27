@@ -225,7 +225,8 @@ fun OnboardingScreen(
                     if (!view.keyLost) {
                         OutlinedButton(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
                     }
-                    Box {
+                    // As wide as the buttons: the menu opens at their leading edge, not at the button's, where it met the window's edge.
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(onClick = { menu = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.MORE_OPTIONS)) {
                             Text("More options")
                             Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.padding(start = 4.dp))

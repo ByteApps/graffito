@@ -137,6 +137,15 @@ class WaveOneScreensTest {
         val dp = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
         val widest = rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).fetchSemanticsNode().boundsInWindow.width / dp
         assertTrue("the menu is as wide as Material allows at most: $widest", widest <= 280.5f)
+        // On the screen: the menu is a window of its own, so its place in that window says nothing.
+        val menu = rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).fetchSemanticsNode()
+        val left = menu.positionOnScreen.x
+        val right = left + menu.size.width
+        val at = IntArray(2)
+        var windowWidth = 0
+        scenario!!.onActivity { it.window.decorView.run { getLocationOnScreen(at); windowWidth = width } }
+        val gaps = (left - at[0]) / dp to (at[0] + windowWidth - right) / dp
+        assertTrue("the menu keeps 8 dp to both edges of the window: $gaps", gaps.first >= 8f && gaps.second >= 8f)
         assertEquals("without a saved key the dice are a door, not a menu item", 1, count(Ids.DOOR_CREATE_DICE_MIXED))
         scenario!!.close()
         // A create runs once and then waits for the screen to change (a fixture never changes it), so each

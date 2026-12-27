@@ -355,7 +355,7 @@ class OnboardingScreenshotsTest {
         show(target)
     }
 
-    /** 360 x 640 dp at the largest font: Welcome, and the dice with a warning (the count, then the faces). */
+    /** 360 x 640 dp at the largest font: Welcome, and the dice with a warning (the count, then the faces; then mid-roll). */
     @Test fun smallWindowLargestFont() {
         resized = true
         TestEnv.shell("wm size 1080x1920")
@@ -392,7 +392,13 @@ class OnboardingScreenshotsTest {
         assertEquals(warning, rule.onNodeWithTag(Ids.DICE_WARNING).fetchSemanticsNode().boundsInWindow)
         rule.onNodeWithTag(Ids.diceFace(4)).assertIsDisplayed()
         shot("dice-only-pattern-keys", "small-large")
-        state.value = fixture("onboarding"); settle(Route.ONBOARDING)
+        startAgain()
+        // The tallest bar: the warning and the rolls still needed.
+        showRolled(rolled(46, only = true, warning = patternWarning))
+        rule.onNodeWithTag(Ids.DICE_WARNING).assertIsDisplayed()
+        rule.onNodeWithText("53 more rolls needed").assertIsDisplayed()
+        shot("dice-only-mid-warning", "small-large")
+        startAgain()
         showRolled("dice-mixed")
         shot("dice-mixed-state", "small-large")
         // The switch, as it is flipped: the scroll position is the user's.
