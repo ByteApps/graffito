@@ -10,8 +10,8 @@
 //! xprv), but the serialization lives here so both apps render identical
 //! strings from one pure-Rust path.
 
-use hmac::{Hmac, Mac};
-use k256::elliptic_curve::sec1::ToEncodedPoint;
+use hmac::{Hmac, KeyInit, Mac};
+use k256::elliptic_curve::sec1::ToSec1Point;
 use k256::elliptic_curve::PrimeField;
 use k256::{ProjectivePoint, Scalar};
 use ripemd::Ripemd160;
@@ -59,7 +59,7 @@ impl Xprv {
     pub fn pubkey(&self) -> Result<[u8; 33], Error> {
         let k = nonzero_scalar(&self.key)?;
         let point = (ProjectivePoint::GENERATOR * k).to_affine();
-        Ok(point.to_encoded_point(true).as_bytes().try_into().unwrap())
+        Ok(point.to_sec1_point(true).as_bytes().try_into().unwrap())
     }
 
     /// BIP-32 key fingerprint: first 4 bytes of HASH160 of the compressed

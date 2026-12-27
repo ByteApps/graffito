@@ -42,7 +42,7 @@ pub(crate) fn seal_with_nonce_aad(
 ) -> Result<Vec<u8>, Error> {
     let cipher = XChaCha20Poly1305::new(key.into());
     let ct = cipher
-        .encrypt(XNonce::from_slice(nonce), Payload { msg: plaintext, aad })
+        .encrypt(&XNonce::from(*nonce), Payload { msg: plaintext, aad })
         .map_err(|_| Error::DecryptFailed)?;
     let mut blob = Vec::with_capacity(NONCE_LEN + ct.len());
     blob.extend_from_slice(nonce);
@@ -63,9 +63,10 @@ pub(crate) fn open_aad(key: &[u8; 32], aad: &[u8], blob: &[u8]) -> Result<Vec<u8
         return Err(Error::DecryptFailed);
     }
     let (nonce, ct) = blob.split_at(NONCE_LEN);
+    let nonce = XNonce::try_from(nonce).map_err(|_| Error::DecryptFailed)?;
     let cipher = XChaCha20Poly1305::new(key.into());
     cipher
-        .decrypt(XNonce::from_slice(nonce), Payload { msg: ct, aad })
+        .decrypt(&nonce, Payload { msg: ct, aad })
         .map_err(|_| Error::DecryptFailed)
 }
 

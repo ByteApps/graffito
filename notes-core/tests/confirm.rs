@@ -328,7 +328,7 @@ fn anchored_mixed_tx_round_trip_has_no_self_row() {
 
     fn wpkh_spk_of(seckey: &[u8; 32]) -> Vec<u8> {
         let sk = SigningKey::from_bytes(seckey.into()).unwrap();
-        let pk: [u8; 33] = sk.verifying_key().to_encoded_point(true).as_bytes().try_into().unwrap();
+        let pk: [u8; 33] = sk.verifying_key().to_sec1_point(true).as_bytes().try_into().unwrap();
         p2wpkh_script_pubkey(&hash160(&pk))
     }
 

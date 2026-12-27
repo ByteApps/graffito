@@ -30,7 +30,7 @@ fn wpkh_seckey(byte: u8) -> [u8; 32] {
 
 fn wpkh_spk(seckey: &[u8; 32]) -> Vec<u8> {
     let sk = SigningKey::from_bytes(seckey.into()).unwrap();
-    let pk: [u8; 33] = sk.verifying_key().to_encoded_point(true).as_bytes().try_into().unwrap();
+    let pk: [u8; 33] = sk.verifying_key().to_sec1_point(true).as_bytes().try_into().unwrap();
     p2wpkh_script_pubkey(&hash160(&pk))
 }
 

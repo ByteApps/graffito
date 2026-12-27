@@ -58,7 +58,7 @@
 //! unwrap, open the body.
 
 use hkdf::Hkdf;
-use k256::elliptic_curve::group::prime::PrimeCurveAffine;
+use k256::elliptic_curve::group::CurveAffine;
 use k256::elliptic_curve::point::AffineCoordinates;
 use k256::ProjectivePoint;
 use sha2::Sha256;

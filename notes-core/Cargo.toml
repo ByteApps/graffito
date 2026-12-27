@@ -13,15 +13,21 @@ license = "MIT OR Apache-2.0"
 # "ecdsa" adds RFC6979 deterministic ECDSA + DER encoding + low-S
 # normalization (pure Rust, no C) — the spending wallet's P2WPKH signer
 # (wpkh.rs) leans on it rather than hand-rolling RFC6979.
-k256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdsa", "std"] }
-sha2 = "0.10"
-hkdf = "0.12"
-hmac = { version = "0.12", default-features = false }
+#
+# "alloc", never "std": since 0.14 "std" also turns on "getrandom", which
+# reaches getrandom 0.4 (see tests/rng_backend.rs).
+k256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "alloc"] }
+# "zeroize" on sha2, hmac and ripemd: the hash state is wiped on drop.
+sha2 = { version = "0.11", features = ["zeroize"] }
+hkdf = "0.13"
+hmac = { version = "0.13", features = ["zeroize"] }
 # Recovery seeds (BIP-39 words + BIP-86 leaves from GetAppSeed) — same
 # pure-Rust crates bip85-core hardware-builds with.
-pbkdf2 = "0.12"
-ripemd = "0.1"
-chacha20poly1305 = "0.10"
+pbkdf2 = "0.13"
+ripemd = { version = "0.2", features = ["zeroize"] }
+# default-features off: the default "getrandom" reaches getrandom 0.4. The wipe
+# of the key on drop is the "zeroize" feature since 0.11.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 bech32 = "0.11"
 # Key-export rendering (WIF, xprv/xpub) for the reveal surfaces — base58check,
 # pure Rust (no C), so the device builds it too.
@@ -44,10 +50,10 @@ hex = "0.4"
 # from this crate even by accident.
 ml-kem = { version = "0.2", default-features = false, features = ["deterministic", "zeroize"] }
 # Argon2id password-based key layer (pq.rs). default-features off: the
-# default "rand" feature pulls password-hash's rand_core integration,
-# which this crate must never touch (see the RNG rule above) — only
-# "alloc" is needed for Argon2::hash_password_into.
-argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+# default "getrandom" feature reaches getrandom 0.4, which this crate must
+# never touch (see the RNG rule above). "zeroize" wipes the first hash of
+# the password.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 # Armor encoding for pq.rs's ML-KEM key export/import (base64, no RNG).
 base64 = "0.22"
 
