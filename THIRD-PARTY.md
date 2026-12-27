@@ -117,6 +117,7 @@ The companion (`docs/companion/`, served by GitHub Pages at [byteapps.com/graffi
 | Library | Version | License | Used for |
 |---|---|---|---|
 | [bip85-core](https://github.com/ByteApps/prime-bip85) | pinned git rev | MIT OR Apache-2.0 | Parity-test fixture generator (real BIP-85 outputs feed the importer tests) |
+| [NIST ACVP-Server](https://github.com/usnistgov/ACVP-Server) (`notes-core/tests/vectors/mlkem_acvp.json`) | commit 3adf0837 | NIST notice, kept in `NIST-NOTICE.txt` beside it | Known-answer vectors for ML-KEM (tests only, never in the app) |
 
 ## Patched dependencies
 
