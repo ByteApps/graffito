@@ -71,9 +71,17 @@ internal const val CHOSEN_COINS_GONE = "The coins you chose are gone. Choose coi
 private fun groupedSats(value: String): String =
     value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance().format(it) } ?: value
 
-/** "12,000 sats selected" for the chosen ones of [coins], or null when none is. */
-private fun selectedLine(coins: List<SpendCoin>): String? =
-    coins.filter { it.selected }.takeIf { it.isNotEmpty() }?.let { c -> "${groupedSats(c.sumOf { it.value.toLongOrNull() ?: 0L }.toString())} sats selected" }
+/** "2 coins · 12,000 sats selected" for the chosen ones of [coins], or null when none is. */
+internal fun selectedLine(coins: List<SpendCoin>): String? =
+    coins.filter { it.selected }.takeIf { it.isNotEmpty() }?.let { c ->
+        "${c.size} ${if (c.size == 1) "coin" else "coins"} · ${groupedSats(c.sumOf { it.value.toLongOrNull() ?: 0L }.toString())} sats selected"
+    }
+
+/** A sentence of the shell that ends by sending the user to Pay from, as said on Pay from itself. Any other is unchanged. */
+internal fun wordsOnPayFrom(said: String): String =
+    if (said.endsWith(TO_PAY_FROM)) said.removeSuffix(TO_PAY_FROM) + " here." else said
+
+private const val TO_PAY_FROM = " in Pay from."
 
 /**
  * Choose the coins a note spends: a summary of what is required against what is selected, then each source
@@ -96,7 +104,7 @@ fun PayFromScreen(
 ) {
     val scroll = rememberScrollState()
     val changeSection = remember { BringIntoViewRequester() }
-    val customField = remember { BringIntoViewRequester() }
+    val changeDetail = remember { BringIntoViewRequester() }
     LaunchedEffect(Unit) {
         if (!atChange) return@LaunchedEffect
         onChangeShown()
@@ -110,10 +118,10 @@ fun PayFromScreen(
             if (scroll.maxValue == length) return@repeat
             length = scroll.maxValue
             changeSection.bringIntoView()
-            if (effectiveChangeChoice(ui, change) == "custom") customField.bringIntoView()
+            if (effectiveChangeChoice(ui, change) == "custom" || change.changeError.isNotEmpty()) changeDetail.bringIntoView()
         }
     }
-    // Whatever is used outside the Change section ends the use of that section (it scrolls to its field only while in use).
+    // Whatever is used outside the Change section ends the use of that section (it scrolls to its field or its refusal only while in use).
     val changeInUse = remember { mutableStateOf(false) }
     val act = { a: Action -> changeInUse.value = false; dispatch(a) }
     ScreenScaffold(
@@ -137,7 +145,7 @@ fun PayFromScreen(
                         val shown = reason.takeIf { refused || it == CHOSEN_COINS_GONE }
                         if (!ui.spendEnough) {
                             Text(
-                                shown ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
+                                shown?.let(::wordsOnPayFrom) ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             if (!refused) TextButton(
@@ -177,8 +185,8 @@ fun PayFromScreen(
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
-            StatusLine(ui.status)
-            ChangeSection(ui, change, customField, changeInUse, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
+            StatusLine(wordsOnPayFrom(statusBesideChange(ui, change)))
+            ChangeSection(ui, change, changeDetail, changeInUse, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
         }
     }
 }
@@ -205,7 +213,7 @@ private fun LineRow(label: String, value: String) {
 private fun walletSubtitle(meta: String): String =
     meta.split(" · ").firstOrNull { it.contains("sats") } ?: "Signs on another device"
 
-/** One source: a header that shows or hides its coins, never selects. Shut, it says how much is [selected] in it. */
+/** One source: a header that shows or hides its coins, never selects. Shut, it says how many coins and how much is [selected] in it. */
 @Composable
 private fun Source(title: String, summary: String, selected: String?, expanded: Boolean, key: String, dispatch: (Action) -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {

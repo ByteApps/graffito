@@ -142,7 +142,7 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                 }
                 StatusLine(ui.status)
                 if (spendingSegment) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(!onSpending, { cb.onSegment("notebook") }, { Text("Notebooks") }, leadingIcon = selectedCheck(!onSpending), modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SET_COINS_SEGMENT))
                         FilterChip(onSpending, { cb.onSegment("spending") }, { Text("Spending wallet") }, leadingIcon = selectedCheck(onSpending), modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SET_COINS_SEGMENT))
                     }

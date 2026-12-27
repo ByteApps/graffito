@@ -8,6 +8,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
@@ -28,6 +30,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import com.byteapps.graffito.ui.screens.EXTERNAL_CHANGE
+import com.byteapps.graffito.ui.screens.OWN_CHANGE
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.Route
@@ -73,6 +77,7 @@ class WaveFourScreenshotsTest {
             compose = typed.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
             change = typed.change.copy(changeError = ""),
         )
+        val payer = typed.ui.fundingWallets.first()
         fun sheet(kind: String, f: (uniffi.graffito_shell.ComposeView) -> uniffi.graffito_shell.ComposeView = { it }) =
             base.copy(compose = f(base.compose.copy(sheetKind = kind)))
         // A per-setting sheet is reached the way a user reaches it: the Options sheet, then the setting's row. The
@@ -137,6 +142,10 @@ class WaveFourScreenshotsTest {
             Shot("compose-watch-only", Route.COMPOSE, base.copy(ui = base.ui.copy(watchOnly = true, directed = false))),
             Shot("compose-signing", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "signing"))),
             Shot("compose-broadcasting", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "broadcasting"))),
+            // The notebook pays and can; the leftover was sent to an external wallet.
+            Shot("compose-change-refused", Route.COMPOSE, typed.copy(
+                ui = typed.ui.copy(changeChoice = "wallet:${typed.ui.fundingWallets.first().id}"), change = typed.change.copy(changeError = OWN_CHANGE),
+            )),
             Shot("compose-insufficient-funds", Route.COMPOSE, typed.copy(ui = typed.ui.copy(spendEnough = false))),
             Shot("compose-mix-two-wallets", Route.COMPOSE, typed.copy(
                 ui = typed.ui.copy(mixedLinkageHint = true, spendEnough = false),
@@ -160,6 +169,11 @@ class WaveFourScreenshotsTest {
             viaOptions("sheet-pay-from", "Pay from", "payfrom"),
             // Not from the options: "Fix the change" in the bar opens it.
             Shot("sheet-change", Route.COMPOSE, sheet("change")),
+            // The external wallet pays, and the leftover was sent to the notebook.
+            Shot("sheet-change-refused", Route.COMPOSE, externalShort.copy(
+                ui = externalShort.ui.copy(payFrom = "wallet:${payer.id}"),
+                compose = externalShort.compose.copy(sheetKind = "change"), change = externalShort.change.copy(changeError = EXTERNAL_CHANGE),
+            )) { r -> r.onNode(hasText(walletPays(payer.label)) and hasAnyAncestor(hasScrollAction())).performScrollTo(); Unit },
             viaOptions("sheet-passphrase-off", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = false) }),
             viaOptions("sheet-passphrase", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
             viaOptions("sheet-quantum", "Quantum protection", "quantum"),
@@ -189,7 +203,21 @@ class WaveFourScreenshotsTest {
                 payFrom = pf.payFrom.copy(nbPanelCoins = pfCoins.payFrom.nbPanelCoins, fundingNotebookBalance = pfCoins.payFrom.fundingNotebookBalance),
                 compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The chosen coins are 1,200 sats short for this note. Choose more coins in Pay from."),
             )),
+            // The shell's sentence sends the user to Pay from; here it says "here".
+            Shot("pay-from-coins-gone", Route.PAY_FROM, pf.copy(
+                ui = pf.ui.copy(fundExternal = true, fundingReady = true, mixedLinkageHint = false, spendEnough = false, payfromSelectedLine = "0 sats"),
+                compose = pf.compose.copy(costSize = "", costFee = "", costLine = "The coins you chose are gone. Choose coins in Pay from.", coinsRefused = false),
+            )),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
+            // The notebook pays, and the leftover was sent to an external wallet.
+            Shot("pay-from-change-refused", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = true, fundExternal = false, payFrom = "notebook", mixedLinkageHint = false, changeChoice = "wallet:${pfCoins.ui.fundingWallets.first().id}"), change = pfCoins.change.copy(changeError = OWN_CHANGE))) { r ->
+                r.onNodeWithText(NOTEBOOK_PAYS).performScrollTo(); Unit
+            },
+            // The external wallet pays, and the leftover was sent to the notebook.
+            Shot("pay-from-change-refused-external", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = true, fundExternal = true, fundingReady = true,
+                payFrom = "wallet:${pfCoins.ui.fundingWallets.first().id}", mixedLinkageHint = false, watchOnly = false, changeChoice = "notebook"), change = pfCoins.change.copy(changeError = EXTERNAL_CHANGE))) { r ->
+                r.onNodeWithText(walletPays(pfCoins.ui.fundingWallets.first().label)).performScrollTo(); Unit
+            },
             Shot("change", Route.CHANGE, ch),
             Shot("change-custom-invalid", Route.CHANGE, ch.copy(ui = ch.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress"), change = ch.change.copy(changeError = "not a valid regtest address"))),
         )
@@ -254,5 +282,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 61 }
+    companion object { const val SHOT_COUNT = 66 }
 }
