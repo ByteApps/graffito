@@ -59,7 +59,7 @@ bip39 = "3"
 # part of it. Versions match app-core/Cargo.toml exactly; test-only, never
 # reachable from the shipped app or cdylib.
 sha2 = "0.11"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider", "json"] }
 # In-process, headless Slint UI testing (ElementHandle: find_by_accessible_label
 # / single_click) — drives the real AppWindow with NO window, focus, or
 # coordinates. See tests/ui_harness_spike.rs and the graffito-mac-ui memory.

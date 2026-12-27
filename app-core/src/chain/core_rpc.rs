@@ -11,6 +11,7 @@ use crate::funding::FundingSource;
 use crate::Error;
 
 use super::esplora_shape;
+use super::http_client::node_client;
 use super::transport::{send_error, Transport};
 
 /// An RPC user name and password taken out of a node URL.
@@ -258,6 +259,10 @@ pub fn core_rpc_tx_json_cache_max_entries() -> usize {
 pub fn core_rpc_tx_json_cache_len() -> usize {
     esplora_shape::tx_json_cache_len()
 }
+
+/// How the transport error of a node that answered with a redirect starts; its
+/// host follows. No redirect of a node is followed.
+pub const NODE_REDIRECTED: &str = "your node answered with a redirect";
 
 /// Bitcoin Core JSON-RPC backend (`../../plans/PLAN-graffito-app-core-rpc.md`
 /// §1.3/U3, §2.2/§2.3/U4). A plain JSON-RPC 1.0 client over HTTP basic auth
@@ -642,7 +647,7 @@ impl CoreRpcTransport {
     ///    the plain `rsplit_once(':')` path, which finds the LAST colon —
     ///    one of the address's OWN colons, not a port separator — yielding
     ///    host `"[:"` and a silently-dropped port. Brackets are now peeled
-    ///    off FIRST (same shape [`is_loopback_base`] already uses), so a
+    ///    off FIRST, before any colon is read, so a
     ///    port is only ever looked for in the text AFTER the closing `]`.
     /// 2. A malformed port (`host:abc`, `host:999999`) used to fall through
     ///    `.parse::<u16>().ok()` straight to `None` — the same shape as
@@ -704,6 +709,8 @@ impl CoreRpcTransport {
         if !is_host_name(&host) && !(host.contains(':') && colons_only_in_ipv6(&host)) {
             return Err(Error::Http("bitcoind+ URL: invalid host".into()));
         }
+        // The validated parts again, as `rpc_url` puts them together.
+        let base = if host.contains(':') { format!("{scheme}://[{host}]") } else { format!("{scheme}://{host}") };
         Ok(CoreRpcTransport {
             scheme: scheme.to_string(),
             host,
@@ -712,10 +719,7 @@ impl CoreRpcTransport {
             // The password arrives in a wipe-on-drop buffer and stays in it
             // (plan §2.4).
             creds: creds.or(inline_creds),
-            client: reqwest::blocking::Client::builder()
-                .timeout(Self::RPC_TIMEOUT)
-                .build()
-                .expect("client config is static"),
+            client: node_client(&base, Self::RPC_TIMEOUT)?,
             watched: Mutex::new(HashSet::new()),
             invalid: Mutex::new(HashSet::new()),
             wallet_ready: Mutex::new(false),
@@ -811,9 +815,15 @@ impl CoreRpcTransport {
             Err(e) => return RpcOutcome::Transport(format!("bitcoind rpc: {e}")),
         };
         let status = resp.status();
+        // Not followed (`node_client`). The text has nothing of the answer.
+        if status.is_redirection() {
+            let base = self.rpc_url(None);
+            let host = base.split_once("://").map_or("", |(_, host)| host);
+            return RpcOutcome::Transport(format!("{NODE_REDIRECTED}: {host}"));
+        }
         let text = match resp.text() {
             Ok(t) => t,
-            Err(e) => return RpcOutcome::Transport(format!("bitcoind rpc: {e}")),
+            Err(e) => return RpcOutcome::Transport(format!("bitcoind rpc: {}", e.without_url())),
         };
         // A well-formed RPC error comes back as HTTP 500 with a JSON body
         // carrying {"result":null,"error":{code,message}}; a bad-auth

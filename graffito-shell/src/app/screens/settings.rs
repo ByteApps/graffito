@@ -772,6 +772,10 @@ pub(in crate::app) fn check_core_node(client: Result<ChainClient<AnyTransport>, 
                 Err(e) if e.is_auth_rejected() => {
                     (crate::copy::NODE_CREDENTIALS_REJECTED.to_string(), String::new(), true)
                 }
+                Err(app_core::Error::Transport(said)) if said.starts_with(app_core::chain::NODE_REDIRECTED) => {
+                    eprintln!("node-health: {said}");
+                    (crate::copy::SERVER_ANSWERED_ERROR.to_string(), String::new(), true)
+                }
                 Err(e) => {
                     eprintln!("node-health: unreachable: {e}");
                     (crate::copy::NODE_UNREACHABLE.to_string(), String::new(), true)

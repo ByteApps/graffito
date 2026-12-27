@@ -8,6 +8,7 @@ use crate::Error;
 
 use super::core_rpc::{userinfo_end, CoreRpcTransport};
 use super::electrum::ElectrumTransport;
+use super::http_client::{http_client, is_loopback_base};
 
 pub trait Transport {
     fn get_text(&self, path: &str) -> Result<String, Error>;
@@ -43,49 +44,32 @@ pub enum TxLookupStatus {
 
 pub struct HttpTransport {
     base: String,
-    client: reqwest::blocking::Client,
+    /// Or why there is none, which every request then answers with.
+    client: Result<reqwest::blocking::Client, Error>,
     /// Whether requests through this transport go through the global
     /// inter-request pacer. The pacer exists to be polite to SHARED public
     /// infrastructure (mempool.space's per-IP 429 limits) — a loopback
     /// server (regtest server.py, a local node) needs no such courtesy,
     /// and pacing it would only slow the e2e suites and shift their
-    /// timing calibrations.
+    /// timing calibrations. A LAN node (`umbrel.local`, `192.168.…`) stays
+    /// paced, which is harmless at 5 req/s.
     paced: bool,
     /// U7 request counter — see [`Transport::request_count`].
     request_count: AtomicU32,
 }
 
-/// True for bases whose host is loopback — the pacer/politeness exemption.
-/// Deliberately narrow: a LAN node (`umbrel.local`, `192.168.…`) stays
-/// paced, which is harmless at 5 req/s.
-fn is_loopback_base(base: &str) -> bool {
-    let host = base
-        .split("://")
-        .nth(1)
-        .unwrap_or(base)
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .rsplit('@')
-        .next()
-        .unwrap_or("");
-    let host = host.strip_prefix('[').map(|h| h.split(']').next().unwrap_or(h)).unwrap_or_else(|| {
-        // Not bracketed IPv6 — strip an optional :port.
-        host.split(':').next().unwrap_or(host)
-    });
-    host == "127.0.0.1" || host == "localhost" || host == "::1"
-}
-
 impl HttpTransport {
     pub fn new(base: impl Into<String>) -> Self {
+        Self::with_timeout(base, Duration::from_secs(30))
+    }
+
+    /// [`Self::new`] with another time limit for each request.
+    pub fn with_timeout(base: impl Into<String>, timeout: Duration) -> Self {
         let base = base.into();
         let paced = !is_loopback_base(&base);
         HttpTransport {
+            client: http_client(&base, timeout),
             base,
-            client: reqwest::blocking::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .expect("client config is static"),
             paced,
             request_count: AtomicU32::new(0),
         }
@@ -201,6 +185,7 @@ impl Transport for HttpTransport {
     // place. Retries exhausted ⇒ falls through to the normal non-2xx
     // handling below, same as any other error status.
     fn get_text(&self, path: &str) -> Result<String, Error> {
+        let client = self.client.as_ref().map_err(Error::clone)?;
         let url = format!("{}{}", self.base, path);
         // Per-request instrumentation for the networking-efficiency work
         // (2026-07-22) — debug builds only, so release/App Store builds never
@@ -228,10 +213,10 @@ impl Transport for HttpTransport {
             if self.paced {
                 pace();
             }
-            let resp = self.client.get(&url).send().map_err(send_error)?;
+            let resp = client.get(&url).send().map_err(send_error)?;
             let status = resp.status();
             let retry_after = parse_retry_after(resp.headers().get(reqwest::header::RETRY_AFTER));
-            let text = resp.text().map_err(|e| Error::Transport(describe_net_error(&e)))?;
+            let text = resp.text().map_err(body_error)?;
             if status.is_success() {
                 return Ok(text);
             }
@@ -245,6 +230,7 @@ impl Transport for HttpTransport {
     }
 
     fn post_text(&self, path: &str, body: String) -> Result<String, Error> {
+        let client = self.client.as_ref().map_err(Error::clone)?;
         let url = format!("{}{}", self.base, path);
         // stderr, not stdout — see the `get_text` note above.
         #[cfg(debug_assertions)]
@@ -256,15 +242,14 @@ impl Transport for HttpTransport {
             if self.paced {
                 pace();
             }
-            let resp = self
-                .client
+            let resp = client
                 .post(&url)
                 .body(body.clone())
                 .send()
                 .map_err(send_error)?;
             let status = resp.status();
             let retry_after = parse_retry_after(resp.headers().get(reqwest::header::RETRY_AFTER));
-            let text = resp.text().map_err(|e| Error::Transport(describe_net_error(&e)))?;
+            let text = resp.text().map_err(body_error)?;
             if status.is_success() {
                 return Ok(text);
             }
@@ -386,6 +371,12 @@ pub(super) fn send_error(e: reqwest::Error) -> Error {
     }
 }
 
+/// The error of a response whose body did not arrive. The URL is left out: after
+/// a redirect it is one that the server chose.
+fn body_error(e: reqwest::Error) -> Error {
+    Error::Transport(describe_net_error(&e.without_url()))
+}
+
 /// Whether `e`, the text of an [`Error`], says that the node address itself is
 /// bad, whatever the kind of node: [`send_error`]'s builder errors and those of
 /// `CoreRpcTransport::new` and `ElectrumTransport::new`. Nothing was sent then.
@@ -461,6 +452,15 @@ mod tests {
                 assert!(!text.to_lowercase().contains("qzq") && !text.to_lowercase().contains("wxw"), "{base}: {text}");
             }
         }
+    }
+
+    /// A client that could not be made is an error of each request, no panic.
+    #[test]
+    fn a_missing_client_is_an_error_of_the_request() {
+        let e = Error::Transport("http client: x".into());
+        let t = HttpTransport { client: Err(e.clone()), ..HttpTransport::new("http://127.0.0.1:1") };
+        assert_eq!(t.get_text("/x"), Err(e.clone()));
+        assert_eq!(t.post_text("/x", String::new()), Err(e));
     }
 
     /// What a node said, or a node that was not reached, is no address error.
@@ -558,14 +558,10 @@ mod tests {
 
     #[test]
     fn loopback_bases_are_exempt_from_pacing() {
-        assert!(is_loopback_base("http://127.0.0.1:18797/regtest/api"));
-        assert!(is_loopback_base("http://localhost:3000/api"));
-        assert!(is_loopback_base("http://[::1]:3000/api"));
+        assert!(!HttpTransport::new("http://127.0.0.1:18797/regtest/api").paced);
         // Public and LAN hosts stay paced.
-        assert!(!is_loopback_base("https://mempool.space/api"));
-        assert!(!is_loopback_base("https://mempool.space/testnet4/api"));
-        assert!(!is_loopback_base("http://umbrel.local:3006/api"));
-        assert!(!is_loopback_base("http://192.168.1.10:3000/api"));
+        assert!(HttpTransport::new("https://mempool.space/api").paced);
+        assert!(HttpTransport::new("http://umbrel.local:3006/api").paced);
     }
 
     #[test]

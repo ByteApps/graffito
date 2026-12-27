@@ -404,10 +404,10 @@ fn plain_reason<'a>(e: &str, base_url: &str, saved: impl IntoIterator<Item = &'a
 
 /// How app-core starts the transport errors of a server that did answer. It
 /// files them there because the request is safe to send again: a Bitcoin node
-/// that rescans its wallet, and an Electrum server whose answer is no JSON.
-/// `a_node_that_answered_is_not_called_unreachable` ties both to app-core.
+/// that rescans its wallet or sends a redirect, and an Electrum server whose answer is no JSON.
+/// `a_node_that_answered_is_not_called_unreachable` ties them to app-core.
 const RESCANNING: &str = "your node is rescanning its wallet";
-const ANSWERED: [&str; 2] = [RESCANNING, "electrum response: "];
+const ANSWERED: [&str; 3] = [RESCANNING, app_core::chain::NODE_REDIRECTED, "electrum response: "];
 
 /// `e` without its "transport: ", when that server did answer ([`ANSWERED`]).
 fn answered(e: &str) -> Option<&str> {
@@ -416,9 +416,13 @@ fn answered(e: &str) -> Option<&str> {
 
 /// Splits what a server that [`answered`] said into app-core's own rescan
 /// sentence ("… — 42% done, try again shortly"; "" for other answers) and the
-/// rest. That sentence can hold no login, so [`plain_reason`], which would take
-/// a user name like "wallet" out of it, reads only the rest.
+/// rest. An error of a redirect is app-core's own up to its end, the node's
+/// host. Neither can hold a login, so [`plain_reason`], which would take a user
+/// name like "wallet" or "node" out of them, reads only the rest.
 fn split_rescan_message(said: &str) -> (&str, &str) {
+    if said.starts_with(app_core::chain::NODE_REDIRECTED) {
+        return (said, "");
+    }
     let end = said.strip_prefix(RESCANNING).and_then(|r| r.strip_prefix(" — ")).and_then(|r| {
         let r = r.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix("% done, try again shortly")?;
         Some(said.len() - r.len())
@@ -936,8 +940,35 @@ pub mod counters {
 }
 
 #[cfg(test)]
+#[path = "../../../app-core/tests/common/tls_server.rs"]
+mod tls_server;
+
+#[cfg(test)]
 mod friendly_transport_tests {
     use super::friendly_net_err;
+    use super::tls_server::{response, Server};
+    use app_core::chain::{HttpTransport, Transport};
+    use std::time::Duration;
+
+    /// The causes are read from the texts of three libraries, so here they
+    /// come from requests that fail, not from strings.
+    #[test]
+    fn the_causes_of_real_errors_are_plain() {
+        let said = |base: &str, limit_ms: u64| {
+            let e = HttpTransport::with_timeout(base, Duration::from_millis(limit_ms)).get_text("/x").unwrap_err();
+            friendly_net_err(&e.to_string())
+        };
+        assert_eq!(said("http://alice:s3cret@127.0.0.1:1", 5000), "couldn't reach 127.0.0.1:1: connection refused");
+        // A label over 63 bytes is refused by the resolver itself: no query.
+        let host = "x".repeat(64) + ".invalid";
+        assert_eq!(said(&format!("http://{host}"), 5000), format!("couldn't reach {host}: name lookup failed"));
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = silent.local_addr().unwrap();
+        assert_eq!(said(&format!("http://{at}"), 300), format!("couldn't reach {at}: timed out"));
+        let unknown = Server::https("localhost", |_, _| response("200 OK", "", "1"));
+        let at = format!("localhost:{}", unknown.port);
+        assert_eq!(said(&format!("https://{at}"), 5000), format!("couldn't reach {at}: secure connection failed"));
+    }
 
     #[test]
     fn transport_causes_are_plain_and_name_only_the_host() {
