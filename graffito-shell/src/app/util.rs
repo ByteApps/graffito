@@ -192,7 +192,7 @@ pub fn host_of(base_url: &str) -> String {
 /// Turn a raw HTTP-error-class message into a short, calm, user-safe status
 /// line. A rate-limited esplora/mempool.space answers `429 Too Many
 /// Requests` with an HTML body — before this helper, that landed verbatim
-/// on screen ("spending wallet scan failed: http: 429 Too Many Requests:
+/// on screen ("http: 429 Too Many Requests:
 /// <html>..."). Two rules: a 429 anywhere in the raw text becomes a calm
 /// retry message (no status-code jargon); anything else has everything
 /// from the first `<` onward stripped (so no future HTML error page can
@@ -551,6 +551,30 @@ impl State {
         }
     }
 
+    /// `ui.status` for a scan of the spending wallet that failed with `e`: what
+    /// kind of failure it was, without the server's own words.
+    pub(crate) fn spending_scan_failed(&self, e: &str) -> String {
+        use crate::copy;
+        let login = self.base_url().is_some_and(|b| takes_login(&b));
+        let why = if is_unreachable(e) {
+            copy::SPENDING_OFFLINE
+        } else if is_rate_limited(e) {
+            copy::NOTES_SERVER_BUSY
+        } else if app_core::chain::is_node_address_error(e) {
+            copy::SPENDING_ADDRESS_INVALID
+        } else if login && ["http: 401", "http: 403"].iter().any(|s| e.starts_with(s)) {
+            copy::SPENDING_LOGIN_REFUSED
+        } else if let Some(said) = answered(e).filter(|said| said.starts_with(RESCANNING)) {
+            let (own, _) = split_rescan_message(said);
+            return copy::spending_scan_failed(&format!("{}.", if own.is_empty() { RESCANNING } else { own }));
+        } else if answered(e).is_some() || e.starts_with("http: ") || e.starts_with("response: ") {
+            copy::SPENDING_SERVER_ERROR
+        } else {
+            copy::SPENDING_NOT_FINISHED
+        };
+        copy::spending_scan_failed(why)
+    }
+
     /// [`broadcast_refused`] for a broadcast to the active network's node.
     pub(crate) fn broadcast_refused(&self, what: &str, e: &str, next: &str) -> String {
         let base = self.base_url().unwrap_or_default();
@@ -559,7 +583,7 @@ impl State {
 }
 
 /// `s` with a capital first letter and a full stop.
-fn sentence(s: &str) -> String {
+pub(crate) fn sentence(s: &str) -> String {
     let mut c = s.chars();
     let mut out: String = c.next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
     out.push_str(c.as_str());

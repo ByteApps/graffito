@@ -1630,11 +1630,11 @@ pub fn on_set_network(&mut self, net: String) {
                     self.refresh_async();
                     self.spending_refresh_async(); // CHANGE 5
                 }
-                Err(e) => {
+                Err(_) => {
                     // The open wallet stays, and so does its network.
                     (self.network, self.nb_index) = before;
                     self.save_config();
-                    self.view.ui.status = format!("network switch: {e}").into();
+                    self.view.ui.status = crate::copy::NETWORK_NOT_CHANGED.into();
                 }
             }
         }
@@ -2151,15 +2151,15 @@ pub fn on_reveal_public(&mut self) {
                         self.view.ui.status = "".into();
                         self.view.ui.screen = Route::PrivateKeys;
                     }
-                    Err(e) => {
+                    Err(_) => {
                         println!("cb: reveal-private err");
-                        self.view.ui.status = format!("export: {e}").into();
+                        self.view.ui.status = crate::copy::KEY_NOT_SHOWN.into();
                     }
                 }
             }
             Ok(None) => {
                 println!("cb: reveal-private no-key");
-                self.view.ui.status = "(no key in keychain — APP_KEY env session?)".into();
+                self.view.ui.status = crate::copy::NO_KEY_TO_REVEAL.into();
             }
             Err(e) if keychain::is_key_lost(&e) => {
                 println!("cb: reveal-private key-lost");

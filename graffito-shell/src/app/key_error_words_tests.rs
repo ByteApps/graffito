@@ -87,7 +87,7 @@ fn a_key_that_cannot_be_read_is_said_in_a_sentence() {
         (Err("cancelled".into()), [copy::UNLOCK_CANCELLED, copy::NOT_UNLOCKED, copy::NOT_UNLOCKED, shown]),
         (Err(keychain::KEY_LOCKED.into()), [copy::UNLOCK_CANCELLED, copy::NOT_UNLOCKED, copy::NOT_UNLOCKED, shown]),
         (Err(keychain::KEY_LOST.into()), [lost, "", "", lost]),
-        (Ok(None), [copy::UNLOCK_NO_KEY, "", "", "(no key in keychain — APP_KEY env session?)"]),
+        (Ok(None), [copy::UNLOCK_NO_KEY, "", "", copy::NO_KEY_TO_REVEAL]),
     ];
     let unread = copy::SAVED_KEY_UNREAD;
     kinds.extend(OTHER_ERRORS.map(|e| (Err(e.into()), [unread, unread, unread, copy::SAVED_KEY_UNREAD_REVEAL])));
@@ -103,6 +103,31 @@ fn a_key_that_cannot_be_read_is_said_in_a_sentence() {
         let st = read(key("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"));
         assert!(!st.view.ui.status.contains("could not"), "{place}: {}", st.view.ui.status);
     }
+}
+
+/// The key store gave a text that is no key. What the parser says of it may
+/// repeat it, so the screen gets a sentence.
+#[test]
+fn a_saved_text_that_is_no_key_is_said_in_a_sentence() {
+    graffito_platform::force_memory_keychain();
+    let says = [None, Some(copy::SAVED_KEY_UNUSABLE), Some(copy::SAVED_KEY_UNUSABLE), Some(copy::KEY_NOT_SHOWN)];
+    for text in ["zebra zebra hunter2", "xprv9hunter2", "Khunter2"] {
+        for ((place, read), line) in READS.iter().zip(says) {
+            let Some(line) = line else { continue }; // a tap compares it with the open wallet first
+            assert_eq!(read(key(text)).view.ui.status, line, "{place}: {text}");
+        }
+        // The quiz, an import, and another notebook or account show this one.
+        for persist in [false, true] {
+            assert_eq!(welcome().activate(text, persist), Err(copy::KEY_NOT_OPENED.to_string()), "{text}");
+        }
+    }
+}
+
+/// A write that failed late may still have saved the key.
+#[test]
+fn a_failed_save_does_not_say_that_the_key_is_not_saved() {
+    let line = SeedNotStored::Failed.line();
+    assert!(!line.contains("could not be saved") && line.contains("may or may not be saved"), "{line}");
 }
 
 fn fail_next_store(e: &'static str) {
@@ -160,7 +185,7 @@ fn a_contacts_key_file_that_cannot_be_read_is_said_in_a_sentence() {
 
 /// The raw forms in `text`: a short name, a colon, and the error's own text.
 fn raw_forms(text: &str) -> Vec<&str> {
-    const NAMES: [&str; 5] = ["keychain", "icloud", "keystore", "key store", "file"];
+    const NAMES: [&str; 8] = ["keychain", "icloud", "keystore", "key store", "file", "stored key failed", "export", "network switch"];
     text.lines()
         .filter(|l| {
             let l = l.to_lowercase();
