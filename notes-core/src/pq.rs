@@ -1710,6 +1710,10 @@ pub fn unlock_sent_multi(
 }
 
 #[cfg(test)]
+#[path = "pq_vector_tests.rs"]
+mod vector_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
