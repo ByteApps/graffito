@@ -52,8 +52,7 @@ pub(super) fn state_with_wallet(node: &str) -> (State, String) {
     let fw = FundingWallet::create(TPUB, "", Network::Regtest).expect("wallet");
     let id = fw.id.clone();
     st.funding_wallets.push(fw);
-    st.data_dir = std::env::temp_dir().join(format!("graffito-fundact-{}-{}", std::process::id(), st.poster.epoch));
-    std::fs::create_dir_all(&st.data_dir).unwrap();
+    st.data_dir = test_dir("fundact");
     st.view.ui.screen = Route::FundingWallet;
     (st, id)
 }

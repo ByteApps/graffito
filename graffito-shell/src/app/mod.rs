@@ -343,6 +343,9 @@ pub struct State {
     pub tx_lock_time_override: Option<app_core::notes_core::tx::LockTimePolicy>,
     pub(in crate::app) ident: Option<AppIdentity>,
     pub store: Option<Store>,
+    /// The open notebook's file, when it was changed on disk and could not be
+    /// read again: `store` is then the older copy, and is not saved over it.
+    pub(in crate::app) store_unread: Option<PathBuf>,
     /// Home's notes-list window (history-scaling): how many rows of the
     /// active notebook's full sorted/filtered note list the user has
     /// expanded to via `notes-load-more` — starts at `NOTES_WINDOW`,
@@ -1234,8 +1237,23 @@ impl State {
 
     pub fn save_store(&self) {
         if let (Some(s), Some(p)) = (&self.store, self.store_path()) {
-            save_store_file(&*self.host, s, &p);
+            self.save_store_at(s, &p);
         }
+    }
+
+    /// Save the store of the notebook with this fingerprint, open or not.
+    pub(in crate::app) fn save_notebook(&self, store: &Store, fp8: &str) {
+        self.save_store_at(store, &self.store_path_for(fp8));
+    }
+
+    /// Nothing is written over a file that [`State::reload_active_store`]
+    /// could not read: the store in memory is older than what it holds.
+    fn save_store_at(&self, store: &Store, path: &std::path::Path) {
+        if self.store_unread.as_deref() == Some(path) {
+            println!("cb: store-save skipped file=unread");
+            return;
+        }
+        save_store_file(&*self.host, store, path);
     }
 
     /// Device-level contacts file (NOT per-identity — see `State.contacts`).
@@ -1558,6 +1576,7 @@ impl State {
             tx_lock_time_override: None,
             ident: None,
             store: None,
+            store_unread: None,
             home_notes_shown: NOTES_WINDOW,
             only_senders: HashMap::new(),
             unaccepted: Default::default(),
@@ -1996,6 +2015,11 @@ pub const SPENDING_WINDOW_MIN: u32 = 100;
 pub const SPENDING_WINDOW_BUFFER: u32 = 50;
 
 
+#[cfg(test)]
+#[path = "../../tests/common/test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
+use test_dir::test_dir;
 #[cfg(test)]
 mod onboarding_contract_tests;
 #[cfg(test)]

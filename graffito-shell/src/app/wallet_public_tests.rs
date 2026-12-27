@@ -12,6 +12,14 @@ const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon a
 /// handlers, forget the key, then let the broadcast result land. Returns the
 /// transaction id.
 fn consolidate_then_forget_the_key(st: &mut State, dest: u32) -> String {
+    let (snap, txid) = consolidation(st, dest);
+    st.keys.material.clear();
+    st.apply_wconsol_broadcast_result(WConsolBroadcastResult { snap, result: Ok(txid.clone()) });
+    txid
+}
+
+/// The first half: signed, not sent, with its transaction id.
+fn consolidation(st: &mut State, dest: u32) -> (WConsolSnapshot, String) {
     st.fees = Some(FeeRates { fastest: 2.0, half_hour: 2.0, hour: 2.0, economy: 2.0, minimum: 1.0 });
     st.fees_fetched_at = Some(std::time::Instant::now());
     st.on_consolidate_wallet_open();
@@ -23,9 +31,7 @@ fn consolidate_then_forget_the_key(st: &mut State, dest: u32) -> String {
     let pending = st.pending_broadcast.take().unwrap_or_else(|| panic!("{}", st.view.ui.status));
     let PendingPayload::WConsol { snap } = pending.payload else { panic!("kind {}", pending.kind) };
     let (txid, _) = decode_txid_vsize(&pending.raw_hex).unwrap();
-    st.keys.material.clear();
-    st.apply_wconsol_broadcast_result(WConsolBroadcastResult { snap, result: Ok(txid.clone()) });
-    txid
+    (snap, txid)
 }
 
 fn saved(st: &State, index: usize) -> Store {
@@ -90,6 +96,96 @@ fn a_consolidation_whose_list_cannot_be_read_again_says_so() {
     assert_eq!(st.view.ui.status, crate::copy::COMBINED_NOT_REFRESHED);
     assert_eq!(st.view.ui.screen, Route::Notebooks);
     assert_eq!(st.store.as_ref().unwrap().utxos.len(), 2, "kept");
+}
+
+/// The file is unreadable when the consolidation ends and readable later: no
+/// save of the older copy in memory reaches it, until the notebook is opened
+/// again from it.
+#[test]
+fn a_file_that_could_not_be_read_again_is_not_overwritten() {
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
+    let path = st.store_path_for(&st.nb_addrs[0].2);
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir(&path).unwrap();
+    consolidate_then_forget_the_key(&mut st, 1);
+    std::fs::remove_dir(&path).unwrap();
+    let mut newer = st.store.clone().unwrap();
+    newer.utxos.push(app_core::store::LedgerUtxo { txid: "e".repeat(64), vout: 7, value: 1, height: None, pending_spend: false });
+    newer.save(&path).unwrap();
+    let on_disk = std::fs::read(&path).unwrap();
+
+    // The open notebook's own save, and a result that is recorded in it as in
+    // any notebook of the wallet.
+    st.save_store();
+    assert_eq!(std::fs::read(&path).unwrap(), on_disk, "save_store");
+    let fp8 = st.nb_addrs[0].2.clone();
+    let open = st.notebook_store(0).unwrap();
+    st.save_notebook(&open, &fp8);
+    assert_eq!(std::fs::read(&path).unwrap(), on_disk, "save_notebook");
+    // Another notebook is saved as before.
+    let other = st.store_path_for(&st.nb_addrs[1].2);
+    let store = st.notebook_store(1).unwrap();
+    std::fs::remove_file(&other).unwrap();
+    st.save_notebook(&store, &st.nb_addrs[1].2);
+    assert!(other.exists());
+
+    st.activate(ABANDON, false).unwrap();
+    assert_eq!(st.store.as_ref().unwrap().utxos.len(), newer.utxos.len(), "opened from the file");
+    st.store.as_mut().unwrap().utxos.clear();
+    st.save_store();
+    assert!(saved(&st, 0).utxos.is_empty(), "and saved again");
+}
+
+/// With no file there is nothing to keep: the store in memory is saved.
+#[test]
+fn a_missing_file_is_written_again() {
+    let mut st = wallet(ABANDON, &[50_000], &[30_000], &[]);
+    let path = st.store_path_for(&st.nb_addrs[0].2);
+    let _ = std::fs::remove_file(&path);
+    assert!(!st.reload_active_store());
+    st.save_store();
+    st.store.as_mut().unwrap().utxos.clear();
+    st.save_store();
+    assert!(saved(&st, 0).utxos.is_empty());
+}
+
+/// A broadcast result lands on the open notebook through the real path.
+#[test]
+fn a_second_consolidation_does_not_overwrite_an_unread_file() {
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
+    let path = st.store_path_for(&st.nb_addrs[0].2);
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir(&path).unwrap();
+    let (snap, _) = consolidation(&mut st, 0);
+    let result = |txid: &str| WConsolBroadcastResult { snap: snap.clone(), result: Ok(txid.repeat(64)) };
+    st.apply_wconsol_broadcast_result(result("a"));
+    assert_eq!(st.view.ui.status, crate::copy::COMBINED_NOT_REFRESHED);
+    std::fs::remove_dir(&path).unwrap();
+    // What another writer left there, and no store of ours any more.
+    std::fs::write(&path, "not read").unwrap();
+    st.apply_wconsol_broadcast_result(result("b"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not read");
+}
+
+/// Speed-up of a payment signed by several notebooks when the text in the cell
+/// opens no wallet: one sentence, and nothing of the text or of its parser.
+#[test]
+fn a_speed_up_with_a_key_that_does_not_open_says_so_in_a_sentence() {
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
+    let txid = consolidate_then_forget_the_key(&mut st, 0);
+    for text in ["zebrawords abandon", "xprvQqq", "wpkh(Qqq)"] {
+        st.keys.material.set(Zeroizing::new(text.to_string()), seed_cell::SeedOrigin::SessionOnly);
+        st.view.ui.show_bump_dialog = false;
+        st.on_act_bump_open(txid.clone(), false);
+        assert!(st.view.ui.show_bump_dialog, "{}", st.view.ui.status);
+        st.view.modals.bump_rate = "9".into();
+        st.dispatch_modals(crate::ModalsAction::ActBumpConfirm);
+        assert_eq!(st.view.modals.bump_error, crate::copy::KEY_NOT_OPENED, "{text}");
+        assert!(st.view.ui.show_bump_dialog && st.pending_broadcast.is_none());
+    }
+    st.keys.material.set(Zeroizing::new(ABANDON.to_string()), seed_cell::SeedOrigin::SessionOnly);
+    st.dispatch_modals(crate::ModalsAction::ActBumpConfirm);
+    assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.modals.bump_error);
 }
 
 /// Review of a stored transaction, opened by Rebroadcast (nothing is signed),

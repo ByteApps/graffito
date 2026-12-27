@@ -652,6 +652,7 @@ impl State {
         }
         st.ident = Some(ident);
         st.store = Some(store);
+        st.store_unread = None; // the older copy is gone
         // The config first: a legacy node URL moved above is still in the store
         // on disk until `save_store`, so a stop in between keeps the URL. A
         // login taken out of it is only in memory until Settings is opened
@@ -714,7 +715,7 @@ impl State {
             // Reset below through their own functions.
             view: _, home_notes_shown: _,
             // Cleared.
-            ident, store, bump_after_fees, to_address, pq_recipient_cache, pq_pending_replace,
+            ident, store, store_unread, bump_after_fees, to_address, pq_recipient_cache, pq_pending_replace,
             mixed_est_shown, funding, built_psbt, signed_psbt, active_funding_id, watch_spend,
             watch_bump, watch_note, wallet_public, notebooks, notebooks_fp8, wconsol,
             spending_source, change_coins_ctx, last_scan_paths, pending_spending_sweep_index,
@@ -760,6 +761,7 @@ impl State {
         *reveal_formats = None;
         *ident = None;
         *store = None;
+        *store_unread = None;
         *bump_after_fees = None;
         *to_address = None;
         *pq_recipient_cache = None;
@@ -903,11 +905,18 @@ impl State {
 
     /// Read the open notebook's store again after its file was changed on
     /// disk. The same wallet and notebook stay open, so no key is needed. A
-    /// file that cannot be read leaves the store in memory as it is; `false` then.
+    /// file that cannot be read leaves the store in memory as it is, which is
+    /// not saved over it from then on; `false` then.
     #[must_use]
     pub(in crate::app) fn reload_active_store(&mut self) -> bool {
         self.reset_session_lists();
-        let Some(Ok(mut store)) = self.store_path().map(|p| Store::load(&p)) else { return false };
+        let Some(path) = self.store_path() else { return false };
+        let Ok(mut store) = Store::load(&path) else {
+            // Where there is no file, there is nothing to keep.
+            self.store_unread = Some(path).filter(|p| !matches!(p.try_exists(), Ok(false)));
+            return false;
+        };
+        self.store_unread = None;
         self.stamp_device_settings(&mut store);
         if let Some(ix) = &self.notebooks {
             store.spending = ix.spending_for(self.account);

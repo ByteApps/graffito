@@ -34,16 +34,9 @@ struct App {
 impl App {
     /// The notebook list, no notebook opened yet.
     fn list() -> App {
-        static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let mut st =
             State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-        st.data_dir = std::env::temp_dir().join(format!(
-            "graffito-contacts-manage-{}-{}",
-            std::process::id(),
-            DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        ));
-        let _ = std::fs::remove_dir_all(&st.data_dir);
-        std::fs::create_dir_all(&st.data_dir).unwrap();
+        st.data_dir = test_dir("contacts-manage");
         let mut app = App { st };
         app.send(UiAction::OpenNotebooks);
         app

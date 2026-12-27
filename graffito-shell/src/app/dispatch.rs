@@ -573,8 +573,7 @@ mod select_tab_tests {
             "run this test with the env switch unset: the stub alone must be hermetic"
         );
         let mut st = stub();
-        let dir = std::env::temp_dir().join(format!("graffito-hermetic-keychain-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::app::test_dir::test_dir("hermetic-keychain");
         st.data_dir = dir.clone(); // reset-identity saves config; keep it out of the cwd
         assert!(graffito_platform::memory_keychain_forced());
         // Handlers that reach keychain:: (settings entry, node handlers, reset).

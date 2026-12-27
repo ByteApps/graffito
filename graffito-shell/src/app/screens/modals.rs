@@ -3,6 +3,25 @@
 
 use crate::app::*;
 
+/// The keys of `owners`, each at the account and index that `place` gives;
+/// `None` when the saved text does not open. The parser's error stays here: it
+/// can hold a piece of that text.
+fn owner_keys(
+    material: &str,
+    net: Network,
+    owners: &[u32],
+    place: impl Fn(u32) -> (u32, u32),
+) -> Option<Vec<(u32, app_core::notes_core::bundle::Identity)>> {
+    let material = parse_key_material(material, net).ok()?;
+    // Sized up front: a Vec that grows frees its old buffer with the keys in it.
+    let mut keys: Vec<(u32, app_core::notes_core::bundle::Identity)> = Vec::with_capacity(owners.len());
+    for owner in owners {
+        let (account, index) = place(*owner);
+        keys.push((*owner, realize(&material, net, account, index).ok()?.full()?.clone_fields()));
+    }
+    Some(keys)
+}
+
 impl State {
 pub fn on_act_bump_rate_changed(&mut self, rate_s: String) {
         let ref_id = self.view.ui.bump_ref.to_string();
@@ -108,29 +127,18 @@ pub fn on_act_bump_confirm(&mut self) {
             distinct.sort_unstable();
             distinct.dedup();
             let seed = self.seed_for("bump-sweep");
-            let idents = seed
-                .as_deref()
-                .ok_or_else(|| app_core::Error::Store("no key material".into()))
-                .and_then(|m| {
-                    parse_key_material(m, net)
-                        .map_err(|e| app_core::Error::Store(format!("{e}")))
-                })
-                .and_then(|material| {
-                    // Sized up front: a Vec that grows frees its old buffer
-                    // with the keys in it.
-                    let mut idents: Vec<(u32, app_core::notes_core::bundle::Identity)> =
-                        Vec::with_capacity(distinct.len());
-                    for a in &distinct {
-                        let (acct, idx) = if owners_are_indexes { (active_account, *a) } else { (*a, 0) };
-                        let i = realize(&material, net, acct, idx)
-                            .map_err(|e| app_core::Error::Store(format!("{e}")))?;
-                        let full = i
-                            .full()
-                            .ok_or_else(|| app_core::Error::Store("watch key can't bump".into()))?;
-                        idents.push((*a, full.clone_fields()));
-                    }
+            let idents = match seed.as_deref() {
+                None => Err(app_core::Error::Store("no key material".into())),
+                Some(m) => {
+                    let place = |a: u32| if owners_are_indexes { (active_account, a) } else { (a, 0) };
+                    let Some(idents) = owner_keys(m, net, &distinct, place) else {
+                        println!("cb: act-bump ref={ref_id} err=key");
+                        self.view.modals.bump_error = crate::copy::KEY_NOT_OPENED.into();
+                        return;
+                    };
                     Ok(idents)
-                });
+                }
+            };
             idents.and_then(|idents| {
                 app_core::compose::bump_raw_tx_multi_build(
                     self.store.as_ref().unwrap(),
