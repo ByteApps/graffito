@@ -31,7 +31,7 @@ graffito-core = { path = "../graffito-core" }
 bitcoin = { version = "0.32", features = ["base64"] }
 # Output-descriptor parsing + address derivation for external funding wallets
 # (watch-only). Pairs with bitcoin 0.32.
-miniscript = "12"
+miniscript = "13.2"
 # Animated crypto-psbt UR (BCR-2020-006) framing for QR export/import — the
 # EXACT codec the KeyOS scanner runs, so the Prime app reassembles our frames.
 foundation-ur = "0.4"
@@ -39,7 +39,7 @@ foundation-ur = "0.4"
 # (BCR-2020-007/010/015) — hardware-wallet account-export QR import.
 ciborium = "0.2"
 # `zeroize`: a `bip39::Mnemonic` (the word indices) wipes itself on drop.
-bip39 = { version = "2", features = ["zeroize"] }
+bip39 = { version = "3", features = ["zeroize"] }
 # Passphrase-strength estimation for the optional PQ passphrase layer on
 # directed private notes (see passphrase.rs) — dictionary/pattern-aware
 # guess estimation, not a naive charset-entropy formula.
@@ -62,7 +62,8 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 # to expand a bare native-armor ML-KEM seed into its encapsulation key.
 pgp = { version = "=0.23.1", default-features = false, features = ["pqc"] }
 # Graffito-native armor's payload encoding ("standard base64" per spec).
-base64 = "0.22"
+# default-features off: "simd-unsafe" is unsafe code that we do not use.
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # Fixture generator for the flagship import path: the parity tests feed

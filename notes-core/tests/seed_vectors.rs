@@ -43,6 +43,64 @@ fn bip39_spec_vector() {
     );
 }
 
+/// The English vectors of python-mnemonic, which BIP-39 names as its test
+/// vectors (source and licence: `vectors/BIP39-LICENSE.txt`): entropy, phrase,
+/// seed under the passphrase "TREZOR", and the BIP-32 master key.
+fn published() -> Vec<[String; 4]> {
+    serde_json::from_str(include_str!("vectors/bip39_english.json")).unwrap()
+}
+
+/// Both implementations: ours, and the library that the apps take phrases with.
+#[test]
+fn bip39_published_vectors() {
+    let all = published();
+    assert_eq!(all.len(), 24);
+    for [entropy, phrase, seed, xprv] in &all {
+        let bytes = hex::decode(entropy).unwrap();
+        assert_eq!(&bip39::entropy_to_mnemonic(&bytes).unwrap(), phrase);
+        assert_eq!(&hex::encode(bip39::mnemonic_to_seed(phrase, "TREZOR")), seed);
+
+        let m = bip39_crate::Mnemonic::from_entropy(&bytes).unwrap();
+        assert_eq!(&m.to_string(), phrase);
+        let read = bip39_crate::Mnemonic::parse_in_normalized(bip39_crate::Language::English, phrase).unwrap();
+        assert_eq!(read.to_entropy(), bytes);
+        assert_eq!(&hex::encode(read.to_seed("TREZOR")), seed);
+        let master = Xpriv::new_master(bitcoin::Network::Bitcoin, &read.to_seed("TREZOR")).unwrap();
+        assert_eq!(&master.to_string(), xprv);
+    }
+}
+
+/// A passphrase is brought into Unicode NFKD before it is used. The seeds were
+/// computed with Python's `unicodedata` and `hashlib`.
+#[test]
+fn bip39_passphrase_is_normalized() {
+    let m = bip39_crate::Mnemonic::parse(
+        "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    )
+    .unwrap();
+    for (typed, nfkd, seed) in [
+        ("\u{212b}\u{fb01}\u{334d}", "A\u{30a}fi\u{30e1}\u{30fc}\u{30c8}\u{30eb}", "5cfda2388190e977537baed0972063299d254f4450f801a8e012ac193717baa59df9adbed8dc3bec66ccec39e7e1f7d56020aae9f45292fafda84f4172bbdbad"),
+        ("e\u{301}\u{e9}", "e\u{301}e\u{301}", "1e51a5233e3466cb246412f881ffa7454c27383fe2948008e0cc5905becd7e81cd5c727220cc62ac3dec3ba5eb1009c5394eddf7d31c2b9dccb98b3b556ef9cd"),
+    ] {
+        assert_eq!(hex::encode(m.to_seed(typed)), seed);
+        assert_eq!(hex::encode(m.to_seed_normalized(nfkd)), seed);
+    }
+}
+
+/// Only 12, 15, 18, 21 and 24 words, and only 16 to 32 bytes in steps of 4.
+#[test]
+fn bip39_lengths() {
+    for n in 0..=40 {
+        let good = (16..=32).contains(&n) && n % 4 == 0;
+        assert_eq!(bip39_crate::Mnemonic::from_entropy(&vec![7; n]).is_ok(), good, "{n} bytes");
+        // "abandon" n-1 times and a last word that makes the checksum right.
+        let phrase = |last: &str| format!("{}{last}", "abandon ".repeat(n.saturating_sub(1)));
+        let words = bip39_crate::Language::English.word_list();
+        let some = words.iter().any(|w| bip39_crate::Mnemonic::parse(phrase(w)).is_ok());
+        assert_eq!(some, matches!(n, 12 | 15 | 18 | 21 | 24), "{n} words");
+    }
+}
+
 #[test]
 fn bip39_cross_check_independent_crate() {
     // Our port vs the rust-bitcoin ecosystem's implementation, all three

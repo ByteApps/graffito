@@ -29,7 +29,7 @@ ripemd = { version = "0.2", features = ["zeroize"] }
 # not use (see tests/rng_backend.rs). The wipe of the key on drop is the
 # "zeroize" feature since 0.11.
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
-bech32 = "0.11"
+bech32 = "0.12"
 # Key-export rendering (WIF, xprv/xpub) for the reveal surfaces — base58check,
 # pure Rust (no C), so the device builds it too.
 bs58 = { version = "0.5", default-features = false, features = ["check", "alloc"] }
@@ -54,7 +54,8 @@ ml-kem = { version = "0.3", default-features = false, features = ["alloc", "hazm
 # tests/rng_backend.rs holds that it stays on.
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 # Armor encoding for pq.rs's ML-KEM key export/import (base64, no RNG).
-base64 = "0.22"
+# default-features off: "simd-unsafe" is unsafe code that we do not use.
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # Cross-check ONLY: our hand-rolled tx serialization / sighashes / signatures
@@ -63,7 +64,7 @@ base64 = "0.22"
 bitcoin = { version = "0.32", features = ["rand-std"] }
 # Cross-check ONLY: our ported BIP-39 is verified against the rust-bitcoin
 # ecosystem's independent implementation (spec-vector-tested upstream).
-bip39 = "2"
+bip39 = "3"
 # The EXACT UR decoder the KeyOS system QR scanner runs (see
 # apps/gui-app-qr-scanner) — used to verify the companion's JS UR encoder
 # emits parts the device will actually reassemble.
