@@ -33,3 +33,8 @@ app = ["dep:app-core", "dep:graffito-platform", "dep:bip39", "dep:getrandom", "d
 # store build). Also exports `app::test_keychain` there; debug builds always
 # have both.
 ui-test-hooks = ["graffito-platform?/ui-test-hooks"]
+
+[dev-dependencies]
+# app-core/tests/common/tls_server.rs, a local https server with its own CA.
+ring = { version = "0.17", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

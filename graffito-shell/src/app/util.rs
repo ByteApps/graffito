@@ -936,8 +936,35 @@ pub mod counters {
 }
 
 #[cfg(test)]
+#[path = "../../../app-core/tests/common/tls_server.rs"]
+mod tls_server;
+
+#[cfg(test)]
 mod friendly_transport_tests {
     use super::friendly_net_err;
+    use super::tls_server::{response, Server};
+    use app_core::chain::{HttpTransport, Transport};
+    use std::time::Duration;
+
+    /// The causes are read from the texts of three libraries, so here they
+    /// come from requests that fail, not from strings.
+    #[test]
+    fn the_causes_of_real_errors_are_plain() {
+        let said = |base: &str, limit_ms: u64| {
+            let e = HttpTransport::with_timeout(base, Duration::from_millis(limit_ms)).get_text("/x").unwrap_err();
+            friendly_net_err(&e.to_string())
+        };
+        assert_eq!(said("http://alice:s3cret@127.0.0.1:1", 5000), "couldn't reach 127.0.0.1:1: connection refused");
+        // A label over 63 bytes is refused by the resolver itself: no query.
+        let host = "x".repeat(64) + ".invalid";
+        assert_eq!(said(&format!("http://{host}"), 5000), format!("couldn't reach {host}: name lookup failed"));
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = silent.local_addr().unwrap();
+        assert_eq!(said(&format!("http://{at}"), 300), format!("couldn't reach {at}: timed out"));
+        let unknown = Server::https("localhost", |_, _| response("200 OK", "", "1"));
+        let at = format!("localhost:{}", unknown.port);
+        assert_eq!(said(&format!("https://{at}"), 5000), format!("couldn't reach {at}: secure connection failed"));
+    }
 
     #[test]
     fn transport_causes_are_plain_and_name_only_the_host() {

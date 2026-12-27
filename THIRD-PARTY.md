@@ -21,7 +21,10 @@ Direct dependencies of this app and its `app-core` library. The complete transit
 | [hex](https://crates.io/crates/hex) | 0.4 | MIT OR Apache-2.0 | Hex encoding |
 | [getrandom](https://crates.io/crates/getrandom) | 0.2 | MIT OR Apache-2.0 | OS entropy |
 | [serde](https://crates.io/crates/serde) / [serde_json](https://crates.io/crates/serde_json) | 1 | MIT OR Apache-2.0 | Store/config persistence, esplora JSON |
-| [reqwest](https://crates.io/crates/reqwest) | 0.12 | MIT OR Apache-2.0 | HTTPS chain sync + broadcast (rustls) |
+| [reqwest](https://crates.io/crates/reqwest) | 0.13.5 | MIT OR Apache-2.0 | HTTPS chain sync + broadcast. It links [rustls-platform-verifier](https://crates.io/crates/rustls-platform-verifier) 0.7.1 (MIT OR Apache-2.0; on Android with rustls-platform-verifier-android 0.2.0, MIT OR Apache-2.0), which our client does not use |
+| [rustls](https://crates.io/crates/rustls) | 0.23 | Apache-2.0 OR ISC OR MIT | The TLS settings of that client; [ring](https://crates.io/crates/ring) 0.17 (Apache-2.0 AND ISC) is its only crypto provider |
+| [webpki-roots](https://crates.io/crates/webpki-roots) | 1 | CDLA-Permissive-2.0 | Mozilla's root certificates, the only trust anchors for https |
+| [ring](https://crates.io/crates/ring) (dev) | 0.17 | Apache-2.0 AND ISC | Signs the certificates of the local https server in the tests |
 
 ## notes-core & graffito-core (workspace members, MIT OR Apache-2.0)
 

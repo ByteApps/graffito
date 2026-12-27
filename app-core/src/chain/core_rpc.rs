@@ -11,6 +11,7 @@ use crate::funding::FundingSource;
 use crate::Error;
 
 use super::esplora_shape;
+use super::http_client::http_client;
 use super::transport::{send_error, Transport};
 
 /// An RPC user name and password taken out of a node URL.
@@ -712,10 +713,7 @@ impl CoreRpcTransport {
             // The password arrives in a wipe-on-drop buffer and stays in it
             // (plan §2.4).
             creds: creds.or(inline_creds),
-            client: reqwest::blocking::Client::builder()
-                .timeout(Self::RPC_TIMEOUT)
-                .build()
-                .expect("client config is static"),
+            client: http_client(Self::RPC_TIMEOUT)?,
             watched: Mutex::new(HashSet::new()),
             invalid: Mutex::new(HashSet::new()),
             wallet_ready: Mutex::new(false),
@@ -813,7 +811,8 @@ impl CoreRpcTransport {
         let status = resp.status();
         let text = match resp.text() {
             Ok(t) => t,
-            Err(e) => return RpcOutcome::Transport(format!("bitcoind rpc: {e}")),
+            // After a redirect the URL is one that the server chose.
+            Err(e) => return RpcOutcome::Transport(format!("bitcoind rpc: {}", e.without_url())),
         };
         // A well-formed RPC error comes back as HTTP 500 with a JSON body
         // carrying {"result":null,"error":{code,message}}; a bad-auth

@@ -11,6 +11,8 @@ app-core/examples/* developer CLI and funding tools, not shipped in any app.
 app-core/tests/chain_contract.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 app-core/tests/common/mod.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 app-core/tests/core_rpc_conformance.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
+app-core/tests/common/tls_server.rs local https server for tests; it signs its own test certificates with two fixed seeds that protect nothing.
+app-core/tests/http_client.rs tests of the HTTP client against local servers, with a made-up node login; the code that sends the login is listed.
 app-core/tests/smoke.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 app-core/tests/store.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 graffito-core/tests/seclabel_table.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.

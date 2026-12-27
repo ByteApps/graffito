@@ -25,13 +25,15 @@
 //! `AnyTransport`/`TxLookupStatus`); [`core_rpc`] owns the Bitcoin Core
 //! JSON-RPC backend (`CoreRpcTransport`/`WatchDescriptor`/`NodeStatus`);
 //! [`esplora`] owns the esplora wire shapes; [`client`] owns `ChainClient`
-//! plus the scan/discover/classify free functions.
+//! plus the scan/discover/classify free functions. [`http_client`] makes the
+//! HTTP client of both HTTP backends.
 
 mod client;
 mod core_rpc;
 mod electrum;
 mod esplora;
 mod esplora_shape;
+mod http_client;
 mod transport;
 
 pub use client::{
@@ -49,4 +51,5 @@ pub use core_rpc::{
 // genesis-hash comparison the app supplies its own expected hash to.
 pub use electrum::{network_matches_genesis, ElectrumStatus, ElectrumTransport};
 pub use esplora::{AddrStats, EsploraOut, EsploraStatus, EsploraTx, EsploraUtxo, EsploraVin};
+pub use http_client::http_client;
 pub use transport::{is_node_address_error, node_backend_label, AnyTransport, HttpTransport, Transport, TxLookupStatus};
