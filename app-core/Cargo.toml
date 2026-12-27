@@ -56,11 +56,11 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 # pgp_import.rs: parses RFC 9980 OpenPGP keys (algorithm 35, ML-KEM-768+
 # X25519 composite) to extract the ML-KEM component for note encryption.
 # No default features (drops bzip2 message decompression — irrelevant
-# here, mirrors pgp-core's own choice). `draft-pqc` is what exposes the
+# here, mirrors pgp-core's own choice). `pqc` is what exposes the
 # algorithm-35 (de)serialization plus the `crypto::ml_kem768_x25519` /
 # `crypto::ml_kem1024_x448` composite modules pgp_import.rs also reuses
 # to expand a bare native-armor ML-KEM seed into its encapsulation key.
-pgp = { version = "=0.20.0", default-features = false, features = ["draft-pqc"] }
+pgp = { version = "=0.23.1", default-features = false, features = ["pqc"] }
 # Graffito-native armor's payload encoding ("standard base64" per spec).
 base64 = "0.22"
 
@@ -80,8 +80,8 @@ getrandom = "0.2"
 # standalone ml-kem crate rpgp uses internally. Never a REGULAR
 # dependency of app-core — production code only expands a seed through
 # rpgp's own composite modules (see pgp_import.rs module docs).
-ml-kem = "0.2"
-# Same major rpgp's own code uses; needed for `generate_pqc_hybrid`'s
-# `rand::thread_rng()` (matches the `Rng` bound rpgp's `.generate()`
-# takes) and for driving ml-kem's encapsulate/decapsulate in tests.
-rand = "0.8"
+ml-kem = "0.3"
+# Same line rpgp's own code uses, for the generator that rpgp's `.generate()`
+# and ml-kem's `encapsulate_with_rng` take in tests. Tests only: shipped code
+# never has a generator (notes-core/tests/rng_backend.rs).
+rand = "0.10"

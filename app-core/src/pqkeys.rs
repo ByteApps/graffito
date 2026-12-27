@@ -127,7 +127,7 @@ pub fn fingerprint(kp: &MlKemKeypair) -> String {
 /// - `imported.secret` is [`crate::pgp_import::MlKemSecretMaterial::Expanded`]:
 ///   this crate's native private armor only has a slot for the 64-byte
 ///   seed form (see `pgp_import`'s module doc for why every real source —
-///   rpgp 0.20 and graffito-native alike — is Seed-only in practice; this
+///   rpgp and graffito-native alike — is Seed-only in practice; this
 ///   branch exists only so the match stays exhaustive against the wider
 ///   wire format `MlKemSecretMaterial` documents).
 pub fn import_to_native_private(

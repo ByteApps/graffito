@@ -4,25 +4,25 @@
 //! key format for material that never goes through OpenPGP at all.
 //!
 //! Sources this is expected to import from: the "OpenPGP Keys" Passport
-//! Prime app (`prime-openpgp-keys`, `pgp-core` crate — rpgp 0.20 with the
-//! `draft-pqc` feature, exactly the composite this module targets),
+//! Prime app (`prime-openpgp-keys`, `pgp-core` crate — rpgp with its
+//! post-quantum feature, exactly the composite this module targets),
 //! Sequoia, and any other RFC 9980-conformant implementation.
 //!
-//! # rpgp 0.20 API facts (read from `~/.cargo/registry/.../pgp-0.20.0/src`)
+//! # rpgp 0.23.1 API facts (read from `~/.cargo/registry/.../pgp-0.23.1/src`)
 //!
 //! - Public-key algorithm 35 ("ML-KEM-768+X25519") deserializes to
 //!   `PublicParams::MlKem768X25519(MlKem768X25519PublicParams)`
 //!   (`types/params/public/ml_kem768_x25519.rs`), which carries a plain
 //!   X25519 public key (32 bytes) AND a boxed ML-KEM-768 `EncapsulationKey`
-//!   (`ml_kem_key.as_bytes()`, 1184 bytes) — the `ek` this module extracts.
+//!   (`ml_kem_key.to_bytes()`, 1184 bytes) — the `ek` this module extracts.
 //! - The matching secret packet deserializes to
 //!   `PlainSecretParams::MlKem768X25519(pgp::crypto::ml_kem768_x25519::SecretKey)`.
 //!   That `SecretKey` (`crypto/ml_kem768_x25519.rs`) stores an X25519
 //!   scalar plus **only** the ML-KEM `(d, z)` seed pair — 32 + 32 = 64
-//!   bytes, `SecretKey::as_bytes() -> (&[u8;32], &[u8;32], &[u8;32])` —
+//!   bytes, `SecretKey::as_bytes() -> (&[u8;32], &[u8;64])` —
 //!   never an expanded decapsulation key. `SecretKey::generate` and
 //!   `SecretKey::try_from_bytes` both go through
-//!   `MlKem768::generate_deterministic(&d, &z)`. **rpgp 0.20 therefore
+//!   `MlKem768::from_seed(&seed)`. **rpgp therefore
 //!   always hands back `MlKemSecretMaterial::Seed`, never `Expanded`** —
 //!   the `Expanded` variant exists so the type stays honest about the
 //!   wider RFC 9980 wire format (and about the graffito-native private
@@ -30,14 +30,14 @@
 //!   ever produces it.
 //! - GnuPG/LibrePGP's rival Kyber encoding uses public-key algorithm ID 8.
 //!   That ID is unassigned in classic OpenPGP and gated out of rpgp's
-//!   `#[cfg(feature = "draft-pqc")]` arm, so it parses as
+//!   `#[cfg(feature = "pqc")]` arm, so it parses as
 //!   `PublicKeyAlgorithm::Unknown(8)` / `PublicParams::Unknown{ data }` —
 //!   the packet parses fine (rpgp reads exactly the declared packet
 //!   length into an opaque blob), it just isn't algorithm 35. That is
 //!   what lets this module tell "no PQC component" apart from "PQC
 //!   component present, but it's the incompatible LibrePGP encoding".
 //! - `pgp::crypto::ml_kem768_x25519` and `pgp::crypto::ml_kem1024_x448`
-//!   are `pub` modules (gated on `draft-pqc`, which this crate always
+//!   are `pub` modules (gated on `pqc`, which this crate always
 //!   enables) exposing `SecretKey::try_from_bytes(classical_bytes, seed)`
 //!   and a `From<&SecretKey> for {MlKem768X25519,MlKem1024X448}PublicParams`
 //!   impl — the ORIGINAL way `derive_ek_from_seed` expanded a graffito-
@@ -67,6 +67,9 @@
 //! grafted under someone else's certificate is refused), must not carry a
 //! valid subkey revocation, must not be expired per its newest valid
 //! binding, and the primary key itself must not carry a valid revocation.
+//! What rpgp passes over while it parses is not in the key it returns, so
+//! [`certificate_signatures`] goes through the packets for it: how strict
+//! the import is does not depend on how strict the library is.
 //! This does not decide whether the primary key belongs to the person the
 //! user thinks it does: that stays with the fingerprint shown in the UI.
 //! A certificate whose PRIMARY key is the ML-KEM key (no signing key, so
@@ -139,11 +142,11 @@ impl MlKemLevel {
 pub enum MlKemSecretMaterial {
     /// RFC 9980's storage form: the 64-byte `(d, z)` seed pair the ML-KEM
     /// keygen algorithm deterministically re-expands into a full
-    /// decapsulation key. This is what rpgp 0.20 always exposes for an
+    /// decapsulation key. This is what rpgp always exposes for an
     /// OpenPGP algorithm-35 key, and what graffito-native private armor
     /// stores too — see the module docs.
     Seed(Zeroizing<[u8; 64]>),
-    /// A pre-expanded decapsulation key. rpgp 0.20 never produces this
+    /// A pre-expanded decapsulation key. rpgp never produces this
     /// (see module docs); kept so the type stays honest about the wider
     /// wire format rather than assuming every future source is seed-only.
     /// A source that fills it must size the buffer first: a `Vec` that grows
@@ -410,7 +413,7 @@ fn check_imported_ek(level: MlKemLevel, ek: &[u8]) -> Result<(), ImportError> {
 ///
 /// Delegates to `notes_core::pq::MlKemKeypair::from_seed` for ALL THREE
 /// levels — notes-core's `pq` module (added for the graffito post-quantum
-/// notes feature) does the same FIPS-203 `generate_deterministic` keygen
+/// notes feature) does the same deterministic FIPS-203 keygen
 /// this module used to reach only indirectly, via rpgp's OpenPGP composite
 /// modules (`pgp::crypto::ml_kem768_x25519`/`ml_kem1024_x448`), which have
 /// no ML-KEM-512 composite at all (RFC 9980 doesn't define one). Going
@@ -430,12 +433,15 @@ fn derive_ek_from_seed(level: MlKemLevel, seed: &[u8; 64]) -> Result<Vec<u8>, Im
 // ---------------------------------------------------------------------------
 
 fn parse_openpgp(data: &[u8]) -> Result<ImportedMlKem, ImportError> {
-    // The FIPS 203 check has to see the key bytes as they were sent: rpgp
-    // decodes the ML-KEM key into a type that reduces every coefficient
-    // mod q, so checking after rpgp parses would always pass.
-    for ek in raw_mlkem768_eks(data)? {
+    // The FIPS 203 check has to see the key bytes as they were sent. What
+    // rpgp hands back is decoded and encoded again, which may reduce the
+    // coefficients mod q, so a check after it could always pass.
+    let bin = dearmored(data)?;
+    let packets = raw_packets(&bin)?;
+    for ek in raw_mlkem768_eks(&packets)? {
         check_imported_ek(MlKemLevel::MlKem768, &ek)?;
     }
+    let all_sigs = certificate_signatures(&packets)?;
     let (mut iter, _headers) = PublicOrSecret::from_armor_many(Cursor::new(data))
         .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
     let first = iter
@@ -444,36 +450,39 @@ fn parse_openpgp(data: &[u8]) -> Result<ImportedMlKem, ImportError> {
         .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
 
     match first {
-        PublicOrSecret::Public(pk) => import_from_public(&pk),
-        PublicOrSecret::Secret(sk) => import_from_secret(&sk),
+        PublicOrSecret::Public(pk) => import_from_public(&pk, &all_sigs),
+        PublicOrSecret::Secret(sk) => import_from_secret(&sk, &all_sigs),
     }
 }
 
-/// The ML-KEM-768 encapsulation key of every algorithm-35 key packet in
-/// the first armored block, exactly as it appears on the wire (RFC 9580
-/// packet framing, RFC 9980 key layout: 32-byte X25519 key, then the
-/// 1184-byte ML-KEM key). Only the framing is read here; rpgp still parses
-/// and checks everything else afterwards.
-fn raw_mlkem768_eks(armored: &[u8]) -> Result<Vec<Vec<u8>>, ImportError> {
+const TAG_SIGNATURE: u8 = 2;
+const TAG_SECRET_KEY: u8 = 5;
+const TAG_PUBLIC_KEY: u8 = 6;
+const TAG_SECRET_SUBKEY: u8 = 7;
+const TAG_PUBLIC_SUBKEY: u8 = 14;
+
+fn malformed(what: &str) -> ImportError {
+    ImportError::ParseFailed(format!("malformed key data ({what})"))
+}
+
+/// The first armored block, decoded. It may be a secret key: wiped, and
+/// sized so that reading never grows it (the armor is always longer than
+/// what it encodes).
+fn dearmored(armored: &[u8]) -> Result<Zeroizing<Vec<u8>>, ImportError> {
     use std::io::Read;
-
-    const TAG_SECRET_KEY: u8 = 5;
-    const TAG_PUBLIC_KEY: u8 = 6;
-    const TAG_SECRET_SUBKEY: u8 = 7;
-    const TAG_PUBLIC_SUBKEY: u8 = 14;
-    const X25519_LEN: usize = 32;
-    const MLKEM768_EK_LEN: usize = 1184;
-    let bad = |what: &str| ImportError::ParseFailed(format!("malformed key data ({what})"));
-
-    // A secret key's bytes: wiped, and sized so that reading never grows it
-    // (the armor is always longer than what it encodes).
     let mut bin = Zeroizing::new(Vec::with_capacity(armored.len()));
     pgp::armor::Dearmor::new(Cursor::new(armored))
         .read_to_end(&mut bin)
         .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
+    Ok(bin)
+}
 
-    let mut eks = Vec::new();
-    let mut rest = &bin[..];
+/// Tag and body of every packet (RFC 9580 framing). Only the framing is read
+/// here; rpgp still parses everything afterwards.
+fn raw_packets(bin: &[u8]) -> Result<Vec<(u8, &[u8])>, ImportError> {
+    let bad = malformed;
+    let mut packets = Vec::new();
+    let mut rest = bin;
     while let Some(&b0) = rest.first() {
         if b0 & 0x80 == 0 {
             return Err(bad("packet header"));
@@ -509,7 +518,21 @@ fn raw_mlkem768_eks(armored: &[u8]) -> Result<Vec<Vec<u8>>, ImportError> {
         };
         let body = rest.get(hdr..hdr + len).ok_or_else(|| bad("truncated packet"))?;
         rest = &rest[hdr + len..];
+        packets.push((tag, body));
+    }
+    Ok(packets)
+}
 
+/// The ML-KEM-768 encapsulation key of every algorithm-35 key packet, exactly
+/// as it appears on the wire (RFC 9980 key layout: 32-byte X25519 key, then
+/// the 1184-byte ML-KEM key).
+fn raw_mlkem768_eks(packets: &[(u8, &[u8])]) -> Result<Vec<Vec<u8>>, ImportError> {
+    const X25519_LEN: usize = 32;
+    const MLKEM768_EK_LEN: usize = 1184;
+    let bad = malformed;
+
+    let mut eks = Vec::new();
+    for &(tag, body) in packets {
         if !matches!(tag, TAG_SECRET_KEY | TAG_PUBLIC_KEY | TAG_SECRET_SUBKEY | TAG_PUBLIC_SUBKEY) {
             continue;
         }
@@ -528,6 +551,69 @@ fn raw_mlkem768_eks(armored: &[u8]) -> Result<Vec<Vec<u8>>, ImportError> {
         eks.push(ek.to_vec());
     }
     Ok(eks)
+}
+
+/// Every signature of the first certificate, wherever it stands.
+///
+/// rpgp passes over some packets it cannot use, and what it passed over is
+/// not in the key it returns. That must not hide anything from
+/// [`check_subkey_trust`], so the packets are gone through here too:
+///
+/// - a signature with bytes left over is refused, whatever it says;
+/// - a subkey that does not parse is refused, unless it is only cut off or of
+///   a kind rpgp does not support. The signatures behind it are kept.
+fn certificate_signatures(packets: &[(u8, &[u8])]) -> Result<Vec<pgp::packet::Signature>, ImportError> {
+    use pgp::errors::Error;
+    use pgp::packet::{Packet, PacketHeader, SignatureVersion};
+    use pgp::types::Tag;
+
+    let is_primary = |p: &&(u8, &[u8])| matches!(p.0, TAG_SECRET_KEY | TAG_PUBLIC_KEY);
+    let Some(start) = packets.iter().position(|p| is_primary(&p)) else {
+        return Ok(Vec::new()); // rpgp finds no key either
+    };
+    let parse = |tag: Tag, body: &[u8]| {
+        let len = body.len().try_into().map_err(|_| malformed("packet length"))?;
+        Ok(Packet::from_reader(PacketHeader::new_fixed(tag, len), body))
+    };
+
+    let mut sigs = Vec::new();
+    for &(tag, body) in packets[start + 1..].iter().take_while(|p| !is_primary(p)) {
+        match tag {
+            TAG_SIGNATURE => {
+                // An error here is one rpgp meets as well, and answers itself.
+                let Ok(Packet::Signature(sig)) = parse(Tag::Signature, body)? else { continue };
+                // rpgp marks a signature with bytes left over as one of an
+                // unknown kind. Of these versions it knows every kind.
+                let known = matches!(
+                    sig.version(),
+                    SignatureVersion::V2 | SignatureVersion::V3 | SignatureVersion::V4 | SignatureVersion::V6
+                );
+                if known && sig.config().is_none() {
+                    return Err(malformed("bytes after a signature"));
+                }
+                sigs.push(sig);
+            }
+            TAG_PUBLIC_SUBKEY => {
+                let Err(e) = parse(Tag::PublicSubkey, body)? else { continue };
+                let cause = match &e {
+                    Error::InvalidPublicSubkey { source } => source,
+                    other => other,
+                };
+                let harmless = match cause {
+                    Error::PacketIncomplete { .. } => true,
+                    Error::InvalidPacketContent { source } => {
+                        matches!(**source, Error::Unsupported { .. } | Error::EllipticCurve { .. })
+                    }
+                    _ => false,
+                };
+                if !harmless {
+                    return Err(ImportError::ParseFailed(e.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(sigs)
 }
 
 fn extract_ek(params: &PublicParams) -> Result<Vec<u8>, ImportError> {
@@ -553,11 +639,8 @@ fn extract_secret(params: &SecretParams) -> Result<MlKemSecretMaterial, ImportEr
     match params {
         SecretParams::Encrypted(_) => Err(ImportError::Protected),
         SecretParams::Plain(PlainSecretParams::MlKem768X25519(key)) => {
-            let (_x25519, d, z) = key.as_bytes();
-            let mut seed = Zeroizing::new([0u8; 64]);
-            seed[..32].copy_from_slice(d);
-            seed[32..].copy_from_slice(z);
-            Ok(MlKemSecretMaterial::Seed(seed))
+            let (_x25519, d_and_z) = key.as_bytes();
+            Ok(MlKemSecretMaterial::Seed(Zeroizing::new(*d_and_z)))
         }
         SecretParams::Plain(_) => Err(ImportError::WrongAlg(
             "algorithm 35 declared but the secret key material is not \
@@ -578,11 +661,17 @@ fn primary_uid_of(details: &pgp::composed::SignedKeyDetails) -> Option<String> {
 /// See the module docs ("Before an OpenPGP ML-KEM subkey is used"). The
 /// primary key's own revocations are checked here too, since revoking the
 /// primary revokes every subkey under it.
+///
+/// `sigs` are the subkey's own signatures: only one of them can bind it.
+/// `all_sigs` are those of the whole certificate ([`certificate_signatures`]):
+/// a revocation or a newer, expired binding counts wherever it stands, for
+/// what a signature covers is in the signature, not in its place.
 fn check_subkey_trust<P, K>(
     primary: &P,
     details: &pgp::composed::SignedKeyDetails,
     subkey: &K,
     sigs: &[pgp::packet::Signature],
+    all_sigs: &[pgp::packet::Signature],
 ) -> Result<(), ImportError>
 where
     P: pgp::types::VerifyingKey + pgp::ser::Serialize + pgp::types::KeyDetails,
@@ -593,48 +682,54 @@ where
     if details
         .revocation_signatures
         .iter()
+        .chain(all_sigs)
         .any(|sig| sig.typ() == Some(SignatureType::KeyRevocation) && sig.verify_key(primary).is_ok())
     {
         return Err(ImportError::Untrusted("the whole key has been revoked by its owner".into()));
     }
 
-    let mut newest_binding: Option<&pgp::packet::Signature> = None;
-    for sig in sigs {
-        if sig.verify_subkey_binding(primary, subkey).is_err() {
-            continue; // forged, corrupted, or made by some other primary key
-        }
-        match sig.typ() {
-            Some(SignatureType::SubkeyRevocation) => {
-                return Err(ImportError::Untrusted("the subkey has been revoked by its owner".into()));
-            }
-            Some(SignatureType::SubkeyBinding) => {
-                let newer = match newest_binding {
-                    None => true,
-                    Some(cur) => sig.created().map(|t| t.as_secs()) > cur.created().map(|t| t.as_secs()),
-                };
-                if newer {
-                    newest_binding = Some(sig);
-                }
-            }
-            _ => {}
-        }
+    // Signatures that are forged, corrupted, or made by some other primary
+    // key do not verify, and say nothing.
+    let verifies = |sig: &&pgp::packet::Signature| sig.verify_subkey_binding(primary, subkey).is_ok();
+    let own: Vec<_> = sigs.iter().filter(verifies).collect();
+    let anywhere: Vec<_> = all_sigs.iter().filter(verifies).collect();
+    if own.iter().chain(&anywhere).any(|sig| sig.typ() == Some(SignatureType::SubkeyRevocation)) {
+        return Err(ImportError::Untrusted("the subkey has been revoked by its owner".into()));
     }
 
-    let binding = newest_binding.ok_or_else(|| {
+    let binding = newest_binding(&own).ok_or_else(|| {
         ImportError::Untrusted("the subkey has no valid binding signature from the primary key".into())
     })?;
 
-    if let Some(valid_for) = binding.key_expiration_time() {
-        let secs = valid_for.as_secs();
-        if secs != 0 {
-            let expires_at = u64::from(subkey.created_at().as_secs()) + u64::from(secs);
-            let now = u64::from(pgp::types::Timestamp::now().as_secs());
-            if now >= expires_at {
-                return Err(ImportError::Untrusted("the subkey has expired".into()));
-            }
-        }
+    let created = u64::from(subkey.created_at().as_secs());
+    if std::iter::once(binding).chain(newest_binding(&anywhere)).any(|sig| has_expired(sig, created)) {
+        return Err(ImportError::Untrusted("the subkey has expired".into()));
     }
     Ok(())
+}
+
+/// The first one of the newest, should several have the same time.
+fn newest_binding<'a>(sigs: &[&'a pgp::packet::Signature]) -> Option<&'a pgp::packet::Signature> {
+    use pgp::packet::SignatureType;
+    sigs.iter()
+        .rev()
+        .copied()
+        .filter(|sig| sig.typ() == Some(SignatureType::SubkeyBinding))
+        .max_by_key(|sig| sig.created().map(|t| t.as_secs()))
+}
+
+/// Whether any key expiry in `binding` has passed. A signature should hold one
+/// at most, and implementations differ in which of several they take: so one
+/// that has passed is enough.
+fn has_expired(binding: &pgp::packet::Signature, key_created: u64) -> bool {
+    use pgp::packet::SubpacketData;
+    let now = u64::from(pgp::types::Timestamp::now().as_secs());
+    binding.config().into_iter().flat_map(|c| c.hashed_subpackets()).any(|p| match &p.data {
+        SubpacketData::KeyExpirationTime(valid_for) => {
+            valid_for.as_secs().is_some_and(|secs| now >= key_created + u64::from(secs))
+        }
+        _ => false,
+    })
 }
 
 /// An ML-KEM PRIMARY key can't sign, so nothing on the certificate can
@@ -646,7 +741,10 @@ fn primary_mlkem_untrusted() -> ImportError {
     )
 }
 
-fn import_from_public(pk: &SignedPublicKey) -> Result<ImportedMlKem, ImportError> {
+fn import_from_public(
+    pk: &SignedPublicKey,
+    all_sigs: &[pgp::packet::Signature],
+) -> Result<ImportedMlKem, ImportError> {
     let mut saw_librepgp_kyber = false;
     let mut first_untrusted: Option<ImportError> = None;
 
@@ -655,7 +753,7 @@ fn import_from_public(pk: &SignedPublicKey) -> Result<ImportedMlKem, ImportError
         if alg == RFC9980_MLKEM768_X25519_ALGORITHM_ID {
             // A revoked, expired or unbound ML-KEM subkey is skipped, not
             // fatal: the certificate may carry a valid one after it.
-            if let Err(e) = check_subkey_trust(&pk.primary_key, &pk.details, &sub.key, &sub.signatures) {
+            if let Err(e) = check_subkey_trust(&pk.primary_key, &pk.details, &sub.key, &sub.signatures, all_sigs) {
                 first_untrusted.get_or_insert(e);
                 continue;
             }
@@ -693,7 +791,10 @@ fn import_from_public(pk: &SignedPublicKey) -> Result<ImportedMlKem, ImportError
     }
 }
 
-fn import_from_secret(sk: &SignedSecretKey) -> Result<ImportedMlKem, ImportError> {
+fn import_from_secret(
+    sk: &SignedSecretKey,
+    all_sigs: &[pgp::packet::Signature],
+) -> Result<ImportedMlKem, ImportError> {
     let mut saw_librepgp_kyber = false;
     let mut first_untrusted: Option<ImportError> = None;
 
@@ -706,6 +807,7 @@ fn import_from_secret(sk: &SignedSecretKey) -> Result<ImportedMlKem, ImportError
                 &sk.details,
                 sub.key.public_key(),
                 &sub.signatures,
+                all_sigs,
             ) {
                 first_untrusted.get_or_insert(e);
                 continue;
@@ -969,7 +1071,8 @@ mod tests {
     fn openpgp_raw_ek_matches_what_rpgp_extracts() {
         let key = generate_pqc_hybrid("Ivy", "ivy@example.com", None);
         for armored in [armor_public(&key.to_public_key()), armor_secret(&key)] {
-            let raw = raw_mlkem768_eks(armored.as_bytes()).unwrap();
+            let bin = dearmored(armored.as_bytes()).unwrap();
+            let raw = raw_mlkem768_eks(&raw_packets(&bin).unwrap()).unwrap();
             assert_eq!(raw.len(), 1);
             assert_eq!(raw[0], parse_mlkem_key(&armored).unwrap().ek);
         }
@@ -1075,7 +1178,7 @@ mod tests {
         }
         let params = params.build().unwrap();
 
-        let key = params.generate(rand::thread_rng()).unwrap();
+        let key = params.generate(&mut rand::rng()).unwrap();
         key.verify_bindings().unwrap();
         key
     }
@@ -1099,7 +1202,7 @@ mod tests {
             .subkeys(vec![subkey]);
         let params = params.build().unwrap();
 
-        let key = params.generate(rand::thread_rng()).unwrap();
+        let key = params.generate(&mut rand::rng()).unwrap();
         key.verify_bindings().unwrap();
         key
     }
@@ -1121,8 +1224,7 @@ mod tests {
 
     #[test]
     fn openpgp_secret_key_extraction_round_trips_through_ml_kem() {
-        use ml_kem::kem::{Decapsulate, Encapsulate};
-        use ml_kem::{EncodedSizeUser, KemCore, MlKem768};
+        use ml_kem::{Decapsulate, Encapsulate, EncapsulationKey, FromSeed, KeyExport, MlKem768};
 
         let key = generate_pqc_hybrid("Alice", "alice@example.com", None);
         let expected_fingerprint = key.fingerprint().to_string();
@@ -1148,17 +1250,13 @@ mod tests {
         // Re-expand the secret side independently via the standalone
         // ml-kem crate (dev-dep only) to prove the extracted ek/seed are a
         // genuine matching keypair, not just correctly-shaped bytes.
-        let d: [u8; 32] = seed[..32].try_into().unwrap();
-        let z: [u8; 32] = seed[32..].try_into().unwrap();
-        let (dk, ek_from_seed) = MlKem768::generate_deterministic(&d.into(), &z.into());
-        assert_eq!(ek_from_seed.as_bytes().as_slice(), imported.ek.as_slice());
+        let (dk, ek_from_seed) = MlKem768::from_seed(&(*seed).into());
+        assert_eq!(ek_from_seed.to_bytes().as_slice(), imported.ek.as_slice());
 
         let ek_arr: [u8; 1184] = imported.ek.as_slice().try_into().unwrap();
-        let ek_typed =
-            ml_kem::kem::EncapsulationKey::<ml_kem::MlKem768Params>::from_bytes(&ek_arr.into());
-        let (ciphertext, shared_secret_enc) =
-            ek_typed.encapsulate(&mut rand::thread_rng()).unwrap();
-        let shared_secret_dec = dk.decapsulate(&ciphertext).unwrap();
+        let ek_typed = EncapsulationKey::<MlKem768>::new(&ek_arr.into()).unwrap();
+        let (ciphertext, shared_secret_enc) = ek_typed.encapsulate_with_rng(&mut rand::rng());
+        let shared_secret_dec = dk.decapsulate(&ciphertext);
         assert_eq!(shared_secret_enc, shared_secret_dec);
     }
 
@@ -1340,7 +1438,9 @@ mod tests {
             pgp::packet::SignatureType::SubkeyBinding,
             vec![
                 Subpacket::regular(SubpacketData::KeyFlags(flags)).unwrap(),
-                Subpacket::regular(SubpacketData::KeyExpirationTime(pgp::types::Duration::from_secs(1)))
+                Subpacket::regular(SubpacketData::KeyExpirationTime(pgp::types::ExpirationDuration::from_secs(
+                    std::num::NonZero::<u32>::MIN,
+                )))
                     .unwrap(),
             ],
         );

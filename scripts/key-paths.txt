@@ -24,6 +24,7 @@ app-core/src/compose.rs
 app-core/src/confirm.rs
 # Key import, and the PSBT built for signing and validated after it.
 app-core/src/pgp_import.rs
+app-core/tests/pgp_import.rs
 app-core/src/psbt_build.rs
 app-core/src/psbt_finalize.rs
 app-core/tests/security_label_contract.rs

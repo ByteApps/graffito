@@ -61,27 +61,26 @@
 //!
 //! ## RNG rule (CRITICAL — read before touching this file)
 //!
-//! This crate runs on a device where ALL entropy must route through
-//! `getrandom` 0.2 (the workspace's vendored TRNG `[patch]` override —
-//! `reports/RANDOMNESS-AUDIT-2026-08-01.md`). This module MUST NOT use `rand`,
-//! `rand_core::OsRng`, or any API that could reach getrandom 0.3/0.4. Every
-//! random byte here is drawn by calling `getrandom::getrandom` directly and
-//! handed to a DETERMINISTIC ml-kem API (`generate_deterministic`,
-//! `encapsulate_deterministic`, both gated behind ml-kem's `deterministic`
-//! Cargo feature) — the plain `generate`/`encapsulate` methods (which
-//! demand a `CryptoRngCore`) are never called anywhere in this file.
-//! `cargo tree -p notes-core -i getrandom@0.3` must stay empty.
+//! Every random byte here is drawn by calling `getrandom::getrandom` (0.2)
+//! directly and handed to a DETERMINISTIC ml-kem API (`from_seed`,
+//! `encapsulate_deterministic`). This module MUST NOT use `rand`, an RNG type
+//! of a library, or ml-kem's `generate`/`encapsulate`, which draw their own
+//! randomness. `tests/rng_backend.rs` holds the rule for this crate and
+//! app-core, and says what a revived Passport Prime build has to redo first.
 
 use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
 use ml_kem::array::Array;
-use ml_kem::kem::{Decapsulate, EncapsulationKey};
 use ml_kem::{
-    B32, Ciphertext, EncapsulateDeterministic, Encoded, EncodedSizeUser, KemCore,
-    MlKem1024, MlKem512, MlKem768,
+    B32, Ciphertext, Decapsulate, DecapsulationKey, EncapsulationKey, FromSeed, Key, KeyExport,
+    MlKem1024, MlKem512, MlKem768, Seed,
 };
+// The expanded secret is deprecated in the library, but it is a form of ours:
+// see `MlKemSecret::Expanded`.
+#[allow(deprecated)]
+use ml_kem::ExpandedKeyEncoding;
 
 use crate::envelope::{FLAG_MLKEM, FLAG_PW};
 use crate::{crypt, dm, Error, Network};
@@ -147,7 +146,7 @@ impl MlKemAlg {
     }
 }
 
-/// Dispatch a block of code generic over ml-kem's concrete `Kem<P>` type for
+/// Dispatch a block of code generic over ml-kem's concrete `Kem` type for
 /// the given [`MlKemAlg`] — the three parameter sets are distinct Rust
 /// types (no runtime polymorphism in the crate), so this macro is the
 /// dispatch point every alg-generic operation below goes through.
@@ -172,6 +171,10 @@ macro_rules! with_alg {
 
 fn b32_from(bytes: [u8; 32]) -> B32 {
     Array::from(bytes)
+}
+
+fn seed_from(bytes: &[u8; 64]) -> Zeroizing<Seed> {
+    Zeroizing::new(Array::from(*bytes))
 }
 
 /// A (decapsulation key, encapsulation key) pair generated from a 64-byte
@@ -246,13 +249,9 @@ impl MlKemKeypair {
     /// Deterministic (re-)derivation from an existing 64-byte seed — no
     /// entropy draw, infallible. `seed = d(32) || z(32)` (FIPS 203).
     pub fn from_seed(alg: MlKemAlg, seed: &[u8; 64]) -> Self {
-        let mut d = [0u8; 32];
-        let mut z = [0u8; 32];
-        d.copy_from_slice(&seed[..32]);
-        z.copy_from_slice(&seed[32..]);
         let ek = with_alg!(alg, K => {
-            let (_dk, ek) = <K as KemCore>::generate_deterministic(&b32_from(d), &b32_from(z));
-            ek.as_bytes().as_slice().to_vec()
+            let (_dk, ek) = K::from_seed(&seed_from(seed));
+            ek.to_bytes().as_slice().to_vec()
         });
         MlKemKeypair { alg, ek, seed: *seed }
     }
@@ -283,13 +282,10 @@ impl MlKemKeypair {
     /// arrive in when only the expanded key, not the original seed, is
     /// available.
     pub fn expanded_secret(&self) -> MlKemSecret {
-        let mut d = [0u8; 32];
-        let mut z = [0u8; 32];
-        d.copy_from_slice(&self.seed[..32]);
-        z.copy_from_slice(&self.seed[32..]);
+        #[allow(deprecated)]
         let bytes = with_alg!(self.alg, K => {
-            let (dk, _ek) = <K as KemCore>::generate_deterministic(&b32_from(d), &b32_from(z));
-            dk.as_bytes().as_slice().to_vec()
+            let (dk, _ek) = K::from_seed(&seed_from(&self.seed));
+            dk.to_expanded_bytes().as_slice().to_vec()
         });
         MlKemSecret::Expanded(bytes)
     }
@@ -339,20 +335,12 @@ pub fn fingerprint(alg: MlKemAlg, ek: &[u8]) -> String {
     format!("{} {} {} {}", &hex_str[0..4], &hex_str[4..8], &hex_str[8..12], &hex_str[12..16])
 }
 
-fn ek_encoded<K: KemCore>(bytes: &[u8]) -> Result<Encoded<K::EncapsulationKey>, Error> {
-    Array::try_from(bytes).map_err(|_| Error::MlKemAlgMismatch)
-}
-
-fn dk_encoded<K: KemCore>(bytes: &[u8]) -> Result<Encoded<K::DecapsulationKey>, Error> {
-    Array::try_from(bytes).map_err(|_| Error::MlKemAlgMismatch)
-}
-
 /// FIPS 203 §7.2 encapsulation-key input check: `ek` must be exactly
 /// `alg.ek_len()` bytes AND every 12-bit coefficient of its encoded
 /// polynomial vector must already be reduced mod q (so that
-/// `ByteEncode12(ByteDecode12(ek)) == ek`). ml-kem 0.2.x does not run the
-/// modulus half of this check itself, so a malformed contact key would
-/// otherwise be accepted and silently encapsulated to.
+/// `ByteEncode12(ByteDecode12(ek)) == ek`). ml-kem runs the modulus half of
+/// this check since 0.3; the comparison here stays, so that the check does
+/// not depend on the library's.
 ///
 /// Checked here by round-tripping through the library's own decode/encode
 /// (decode reduces mod q, so a non-canonical input comes back different).
@@ -362,12 +350,12 @@ pub fn check_ek(alg: MlKemAlg, ek_bytes: &[u8]) -> Result<(), Error> {
         return Err(Error::MlKemAlgMismatch);
     }
     with_alg!(alg, K => {
-        let enc = ek_encoded::<K>(ek_bytes)?;
-        let ek: EncapsulationKey<_> = <K as KemCore>::EncapsulationKey::from_bytes(&enc);
-        if ek.as_bytes().as_slice() != ek_bytes {
-            return Err(Error::Decode("ml-kem: encapsulation key fails the FIPS 203 modulus check"));
+        let enc: Key<EncapsulationKey<K>> =
+            Array::try_from(ek_bytes).map_err(|_| Error::MlKemAlgMismatch)?;
+        match EncapsulationKey::<K>::new(&enc) {
+            Ok(ek) if ek.to_bytes().as_slice() == ek_bytes => Ok(()),
+            _ => Err(Error::Decode("ml-kem: encapsulation key fails the FIPS 203 modulus check")),
         }
-        Ok(())
     })
 }
 
@@ -380,10 +368,11 @@ fn encapsulate(alg: MlKemAlg, ek_bytes: &[u8]) -> Result<(Vec<u8>, [u8; 32]), Er
     getrandom::getrandom(&mut m).map_err(|_| Error::Entropy)?;
     let m = b32_from(m);
     with_alg!(alg, K => {
-        let enc = ek_encoded::<K>(ek_bytes)?;
-        let ek: EncapsulationKey<_> = <K as KemCore>::EncapsulationKey::from_bytes(&enc);
-        let (ct, ss): (Ciphertext<K>, _) =
-            ek.encapsulate_deterministic(&m).map_err(|_| Error::DecryptFailed)?;
+        let enc: Key<EncapsulationKey<K>> =
+            Array::try_from(ek_bytes).map_err(|_| Error::MlKemAlgMismatch)?;
+        let ek = EncapsulationKey::<K>::new(&enc)
+            .map_err(|_| Error::Decode("ml-kem: encapsulation key is malformed"))?;
+        let (ct, ss) = ek.encapsulate_deterministic(&m);
         let mut ss_out = [0u8; 32];
         ss_out.copy_from_slice(ss.as_slice());
         Ok((ct.as_slice().to_vec(), ss_out))
@@ -394,8 +383,10 @@ fn encapsulate(alg: MlKemAlg, ek_bytes: &[u8]) -> Result<(Vec<u8>, [u8; 32]), Er
 /// construction (implicit rejection: a wrong key/tampered ct silently
 /// yields a pseudorandom-but-wrong shared secret rather than an error) —
 /// the only errors this returns are STRUCTURAL (wrong ct length for `alg`,
-/// or an `Expanded` secret whose length doesn't match `alg`'s decapsulation
-/// key size), never "wrong key" — that surfaces later as an AEAD failure.
+/// an `Expanded` secret whose length doesn't match `alg`'s decapsulation
+/// key size, or one that is damaged: its public half or the hash of it is
+/// wrong, FIPS 203 §7.3), never "wrong key" — that surfaces later as an AEAD
+/// failure. A damaged secret gives the same `DecryptFailed` as that failure.
 fn decapsulate(alg: MlKemAlg, secret: &MlKemSecret, ct: &[u8]) -> Result<[u8; 32], Error> {
     if ct.len() != alg.ct_len() {
         return Err(Error::MlKemAlgMismatch);
@@ -406,22 +397,19 @@ fn decapsulate(alg: MlKemAlg, secret: &MlKemSecret, ct: &[u8]) -> Result<[u8; 32
         }
     }
     with_alg!(alg, K => {
-        let dk: <K as KemCore>::DecapsulationKey = match secret {
-            MlKemSecret::Seed(seed) => {
-                let mut d = [0u8; 32];
-                let mut z = [0u8; 32];
-                d.copy_from_slice(&seed[..32]);
-                z.copy_from_slice(&seed[32..]);
-                let (dk, _ek) = <K as KemCore>::generate_deterministic(&b32_from(d), &b32_from(z));
-                dk
-            }
+        let dk: DecapsulationKey<K> = match secret {
+            MlKemSecret::Seed(seed) => K::from_seed(&seed_from(seed)).0,
+            #[allow(deprecated)]
             MlKemSecret::Expanded(bytes) => {
-                let enc = dk_encoded::<K>(bytes)?;
-                <K as KemCore>::DecapsulationKey::from_bytes(&enc)
+                let enc = Zeroizing::new(
+                    Array::try_from(bytes.as_slice()).map_err(|_| Error::MlKemAlgMismatch)?,
+                );
+                DecapsulationKey::<K>::from_expanded_bytes(&enc)
+                    .map_err(|_| Error::DecryptFailed)?
             }
         };
         let ct_arr: Ciphertext<K> = Array::try_from(ct).map_err(|_| Error::MlKemAlgMismatch)?;
-        let ss = dk.decapsulate(&ct_arr).map_err(|_| Error::DecryptFailed)?;
+        let ss = dk.decapsulate(&ct_arr);
         let mut out = [0u8; 32];
         out.copy_from_slice(ss.as_slice());
         Ok(out)
