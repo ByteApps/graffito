@@ -759,7 +759,7 @@ impl State {
         material.clear(); // in place: every handle to the cell is emptied
         *pending_import = None;
         *pending_mnemonic = None;
-        *dice_rolls = Zeroizing::new(String::new()); // their mode goes with the views
+        *dice_rolls = Zeroizing::new(String::new()); // their mode and fingerprint go in `forget_wallet_views`
         *reveal_formats = None;
         *ident = None;
         *store = None;

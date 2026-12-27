@@ -350,6 +350,7 @@ impl State {
             return false;
         }
         let line = if self.boot_check_pending {
+            self.forget_unused_replace_answer();
             crate::copy::BOOT_CHECK_PENDING_STATUS
         } else if self.replace_unanswered() && self.asks_import_questions {
             self.ask_import_question(ImportQuestion::ReplaceKey, text, phrase_ok);
@@ -360,6 +361,7 @@ impl State {
         } else if !self.replace_needs_person() || self.person_passed(PersonFor::ReplaceKey) {
             return false;
         } else if self.prompt_is_up() {
+            self.forget_unused_replace_answer();
             crate::copy::WELCOME_BUSY_STATUS
         } else {
             self.ask_person(PersonFor::ReplaceKey, ImportKeyAction::ImportConfirm(Secret::from(text)).into());
@@ -370,6 +372,16 @@ impl State {
         };
         self.view.import_key.import_notice = line.into();
         true
+    }
+
+    /// This Confirm stops at a line: where the questions are asked here, its
+    /// "Replace key" goes with it. Not while an import waits for its own prompt
+    /// (this is a second Confirm then): the answer belongs to that one.
+    fn forget_unused_replace_answer(&mut self) {
+        let waiting = self.keys.person_ask.as_ref().is_some_and(|p| p.what == PersonFor::ReplaceKey && p.action.is_some());
+        if self.asks_import_questions && !waiting {
+            self.forget_replace_consent();
+        }
     }
 
     /// The import did not go through: a front end without a question of its own,
