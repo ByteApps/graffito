@@ -496,6 +496,66 @@ fn contract_no_repo_file_gives_getrandom_another_source() {
     }
 }
 
+/// What swaps the code of a crate while `cargo metadata` still names crates.io
+/// as its source. Cargo takes these from a config file, or after `--config`.
+const CRATE_SWAPS: [&str; 2] = ["replace-with", "--config"];
+
+/// Lines of a Cargo config that set one of the keys that do the same, or that
+/// read another config file. As a table, a dotted key or a plain one.
+fn config_swaps(files: &[(String, String)]) -> Vec<String> {
+    let config = |path: &str| path.ends_with(".cargo/config.toml") || path.ends_with(".cargo/config");
+    files
+        .iter()
+        .filter(|(path, _)| config(path))
+        .flat_map(|(path, text)| text.lines().map(move |line| (path, line)))
+        .filter(|(_, line)| {
+            let key = line.trim_start_matches(|c: char| c.is_whitespace() || "[\"'".contains(c));
+            let key = key.split(|c: char| !is_word(c) && c != '-').next();
+            ["source", "patch", "paths", "include"].map(Some).contains(&key)
+        })
+        .map(|(path, line)| format!("{path}: {line}"))
+        .collect()
+}
+
+#[test]
+fn contract_no_repo_file_swaps_a_crate() {
+    let skip = [".git", "target", "build", ".gradle", "node_modules", "DerivedData"];
+    let files = collect_files(repo_root(), &skip, &|path| !has_extension(path, "md"));
+    assert!(files.iter().any(|(path, _)| path.ends_with(".cargo/config.toml")), "the walker saw no Cargo config");
+    for needle in CRATE_SWAPS {
+        let hits = files_matching(&files, needle, "notes-core/tests/rng_backend.rs");
+        assert!(hits.is_empty(), "{needle} can swap a crate unseen, found in: {hits:?}");
+    }
+    let swaps = config_swaps(&files);
+    assert!(swaps.is_empty(), "a Cargo config can swap a crate unseen: {swaps:?}");
+}
+
+#[test]
+fn mutation_a_crate_swap_is_caught() {
+    let file = |path: &str, text: &str| vec![(path.to_string(), text.to_string())];
+    for bad in [
+        "[source.crates-io]",
+        "[ source . \"crates-io\" ]",
+        "source.crates-io.directory = \"x\"",
+        "paths = [\"../getrandom\"]",
+        "[patch.crates-io]",
+        "[patch.'https://example.com/index']",
+        "patch.crates-io.getrandom = { path = \"x\" }",
+        "include = \"other.toml\"",
+    ] {
+        for path in ["/r/.cargo/config.toml", "/r/app-core/.cargo/config"] {
+            assert_eq!(config_swaps(&file(path, &format!("[net]\noffline = true\n{bad}\n"))).len(), 1, "{bad}");
+        }
+    }
+    let good = "# [source] and paths\n[net]\ngit-fetch-with-cli = true\n[target.x]\nlinker = \"a/source\"\n";
+    assert!(config_swaps(&file("/r/.cargo/config.toml", good)).is_empty());
+    // A manifest's `[patch]` shows in the metadata.
+    assert!(config_swaps(&file("/r/Cargo.toml", "[patch.crates-io]")).is_empty());
+    let hits = |needle, text| files_matching(&file("/r/x.sh", text), needle, "rng_backend.rs").len();
+    assert_eq!(hits(CRATE_SWAPS[0], "echo 'replace-with = \"mine\"' >> $CARGO_HOME/config.toml"), 1);
+    assert_eq!(hits(CRATE_SWAPS[1], "cargo build --config 'patch.crates-io.getrandom.path=\"x\"'"), 1);
+}
+
 #[test]
 fn mutation_a_source_override_is_caught() {
     let files = vec![
@@ -628,6 +688,8 @@ fn foreign_draws(source: &str) -> Vec<String> {
         let method = code[..start].trim_end().ends_with('.');
         let called = code[end..].trim_start().starts_with(['(', ':']);
         let foreign = match word {
+            // Imported, by `*` or by name: we have no function of this name.
+            "random" if owner.is_none() && (called || code[end..].trim_start().starts_with("as ")) => true,
             // Only the whole path `getrandom::getrandom(`: not another
             // function, and no import that would hide which one is meant.
             "getrandom" if owner == Some("getrandom") => !code[end..].starts_with('('),
@@ -716,6 +778,10 @@ fn mutation_a_foreign_draw_is_caught() {
         "struct S {\n    #[cfg(test)]\n    probe: u8,\n    source: OsRng,\n}",
     ] {
         assert!(!foreign_draws(bad).is_empty(), "missed: {bad}");
+    }
+    // The call itself, whatever brought the name in.
+    for bad in ["use rand::*;\nlet k = random();", "use rand::{\n    random\n};\nlet k: u8 = random::<u8>();", "use rand::{random as r};"] {
+        assert!(foreign_draws(bad).contains(&"random".to_string()), "missed: {bad}");
     }
     for good in [
         "getrandom::getrandom(&mut nonce).map_err(|_| Error::Entropy)?;",
