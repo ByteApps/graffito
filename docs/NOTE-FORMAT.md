@@ -122,8 +122,8 @@ the first receive address of that wallet, so the history of both is linked, and 
 others.
 
 **Within the gap.** An ordinary wallet looks 20 addresses past the last used one it has found. Let `u` be the highest
-used receive index that such a scan finds (−1 if none). Before a writer makes card `g`, it checks whether 2 × `g` > `u`
-+ 20. If so, the scan would stop before the new mailbox, and the writer MUST first pay the mailbox of the card before,
+used receive index that such a scan finds (−1 if none). Before a writer makes card `g`, it checks whether 2 × `g` is
+more than `u` + 20. If so, the scan would stop before the new mailbox, and the writer MUST first pay the mailbox of the card before,
 index 2 × (`g` − 1), once itself, with a payment (4.4, step 2) of at least 294 sats. The card MUST NOT be handed over
 before that payment is confirmed. That address is still within reach, because the same check was made for that card.
 Paying the new mailbox itself would not help: the scan never gets there. The payment has 141 vB and is needed once for
