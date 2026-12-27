@@ -46,9 +46,12 @@ Open points are marked **OPEN** and collected in section 11.
   card.
 - **An owner can sign away the notebook.** A transaction that spends the newest coin of the chain as input 0 with the tag
   CONTINUE is the owner's next step, whoever built it: its text counts as the owner's, and the chain goes on at its change
-  output, also when that is somebody else's address. A signature on such a PSBT from a foreign program does the same. A
-  program MUST NOT sign a transaction with a coin of the notebook in input 0 that it did not build itself; an external
-  signer cannot be made to check that.
+  output, also when that is somebody else's address. A signature on such a PSBT from a foreign program does the same. So
+  the app checks the transaction: before the notebook's key signs input 0, the unsigned transaction MUST be byte for byte
+  the one the app built, with the tag of 4.2 and the change at the next address of the note chain. That holds also for a
+  PSBT that comes back from an outside payer. If an external signer holds the notebook's key, the app makes the same check
+  before it hands the PSBT over, and again before it broadcasts. An outside payer who signs only its own inputs is not
+  meant. An external signer cannot be made to check this itself.
 - **A chain that is broken stays broken.** Every contact has to take the owner's new card by hand and compare a new short
   code. The same holds after card 255, which has no successor.
 - **A chain server can hide things.** It can leave out a note, a new card or an end record, claim that a signed
@@ -58,9 +61,9 @@ Open points are marked **OPEN** and collected in section 11.
 - **A recipient can pass the text on.** Nothing proves to a third person what a sealed note said.
 - **A person can copy the receive key of someone's card into a card of their own.** Notes to the copy are readable by the
   owner of the key and not by the copier. The copy has another short code.
-- **Random numbers.** If the generator repeats itself or can be predicted while a note is sealed, the note stays private,
-  because the phrase goes into every value drawn (8.11). This does not help a phrase that was itself made with a bad
-  generator.
+- **Random numbers.** If the generator repeats itself or can be predicted while a note is sealed, the note stays private
+  while the phrase is secret, because the phrase goes into every value drawn (8.11). This does not help a phrase that
+  was itself made with a bad generator.
 
 ## 2. Notation
 
@@ -114,15 +117,18 @@ an extended public key or a PSBT gives no information about these keys.
 
 The place of a mailbox is fixed, because the card before it commits to it (7.3). It does not move when the address has a
 history already, for example from an ordinary wallet with the same phrase; the note is found all the same. Such a wallet
-may also offer a mailbox address as its next receive address. That does no harm.
+may also offer a mailbox address as its next receive address. No note is lost by that. It does cost privacy: `…/0/0` is
+the first receive address of that wallet, so the history of both is linked, and the wallet spends mailbox coins like any
+others.
 
-**Within the gap.** An ordinary wallet looks 20 addresses past the last used one it has found. Let `u` be the highest used
-receive index that such a scan finds (−1 if none). Before a writer makes card `g`, it checks whether 2 × `g` > `u` + 20. If
-so, the scan would stop before the new mailbox, and the writer MUST first pay the mailbox of the card before, index 2 ×
-(`g` − 1), once itself, with a payment (4.4, step 2) of at least 294 sats. That address is still within reach, because
-the same check was made for that card. Paying the new mailbox itself would not help: the scan never gets there. The
-payment has 141 vB and is needed once for about ten new cards in a row without a single note or top-up. So the scan of
-an ordinary BIP-84 wallet reaches every mailbox.
+**Within the gap.** An ordinary wallet looks 20 addresses past the last used one it has found. Let `u` be the highest
+used receive index that such a scan finds (−1 if none). Before a writer makes card `g`, it checks whether 2 × `g` > `u`
++ 20. If so, the scan would stop before the new mailbox, and the writer MUST first pay the mailbox of the card before,
+index 2 × (`g` − 1), once itself, with a payment (4.4, step 2) of at least 294 sats. The card MUST NOT be handed over
+before that payment is confirmed. That address is still within reach, because the same check was made for that card.
+Paying the new mailbox itself would not help: the scan never gets there. The payment has 141 vB and is needed once for
+about ten new cards in a row without a single note or top-up. So the scan of an ordinary BIP-84 wallet reaches every
+mailbox. The app's own restore does not depend on it (3.3, step 1).
 
 A notebook without a BIP-32 master (an account key, a single key, or watch-only) has no card, self-note or copy key. It
 can write and read public notes only.
@@ -142,7 +148,8 @@ copy_secret  = KDF("copy-key", child(…/2'),    "copy-secret")
 ### 3.3 Reading everything again from the phrase
 
 1. For `n` = 0, 1, 2, …: find the used addresses of both chains, with a gap of 20. Stop after two notebooks without any
-   history.
+   history. In every notebook that has one, also ask for the mailbox of each card number (index 2 × `g`, `g` = 0..255)
+   directly, whatever the gap scan found.
 2. Classify each transaction (4.4, 6.4).
 3. Private self-notes open with `self_secret`, sent notes with `copy_secret`, received notes with `card_seed(g)`.
    For received notes, first try the *counted* card numbers: from `c` down to 0, where `c` is the number of readable card
