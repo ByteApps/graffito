@@ -461,3 +461,100 @@ fn of_several_expiry_times_one_that_has_passed_is_enough() {
         untrusted(&bound(&times), "expired");
     }
 }
+
+/// Primary keys that rpgp passes over: one of version 5, and one cut off.
+fn unusable_primaries(t: &Throwaway) -> [Packet; 2] {
+    let mut v5 = t.key_body(1, &[0; 8]);
+    v5[0] = 5;
+    [(PRIMARY, v5), (PRIMARY, t.key_body(22, &[9]))]
+}
+
+/// `packets` with one more before the certificate, in it, before the packets
+/// that were added to it, and after everything.
+fn with_one_more(packets: &[Packet], one: &Packet) -> Vec<String> {
+    [0, 3, 5, packets.len()]
+        .map(|at| armor(&[&packets[..at], std::slice::from_ref(one), &packets[at..]].concat()))
+        .into()
+}
+
+#[test]
+fn a_primary_key_that_does_not_parse_hides_nothing() {
+    let t = Throwaway::new();
+    let behind = |sig| t.with(&[cut_off(&t), sig]);
+    let good = behind(t.over_subkey(BINDING, 5, &[]));
+    let revoked = behind(t.over_subkey(SUBKEY_REVOKED, 50, &[]));
+    let expired = behind(t.over_subkey(BINDING, 60, &expires_after(1)));
+    accepted(&armor(&good));
+    untrusted(&armor(&revoked), "subkey has been revoked");
+    untrusted(&armor(&expired), "expired");
+    for one in unusable_primaries(&t) {
+        for certificate in [&revoked, &expired, &good] {
+            with_one_more(certificate, &one).iter().for_each(|text| unreadable(text));
+        }
+    }
+}
+
+#[test]
+fn a_secret_primary_key_that_does_not_parse_is_refused() {
+    let own = packets(SECRET);
+    let mut v5 = own[0].clone();
+    v5.1[0] = 5;
+    for at in [0, 3, own.len()] {
+        let text = armor(&[&own[..at], std::slice::from_ref(&v5), &own[at..]].concat());
+        unreadable(&text.replace("PUBLIC KEY BLOCK", "PRIVATE KEY BLOCK"));
+    }
+}
+
+#[test]
+fn other_packets_that_are_passed_over_hide_nothing() {
+    let t = Throwaway::new();
+    // A marker, padding, an unknown tag and a private one.
+    for one in [(10, b"PGP".to_vec()), (21, vec![7; 9]), (40, vec![7; 9]), (60, vec![7; 9])] {
+        let behind = |sig| with_one_more(&t.with(&[cut_off(&t), sig]), &one);
+        behind(t.over_subkey(BINDING, 5, &[])).iter().for_each(|text| accepted(text));
+        for text in behind(t.over_subkey(SUBKEY_REVOKED, 50, &[])) {
+            untrusted(&text, "subkey has been revoked");
+        }
+        for text in behind(t.over_subkey(BINDING, 60, &expires_after(1))) {
+            untrusted(&text, "expired");
+        }
+    }
+    // rpgp's certificate ends at a trust packet. What follows still counts.
+    let trust = |sig| armor(&t.with(&[(12, vec![1]), sig]));
+    accepted(&trust(t.over_subkey(BINDING, 5, &[])));
+    untrusted(&trust(t.over_subkey(SUBKEY_REVOKED, 50, &[])), "subkey has been revoked");
+}
+
+#[test]
+fn of_two_certificates_the_first_one_is_read_to_its_end() {
+    let t = Throwaway::new();
+    // Another good primary key: made one second later.
+    let mut other = t.packets.clone();
+    other[0].1[4] ^= 1;
+    let two = |more: &[Packet]| armor(&[t.with(more), other.clone()].concat());
+    accepted(&two(&[]));
+    accepted(&two(&[cut_off(&t), t.over_subkey(BINDING, 5, &[])]));
+    untrusted(&two(&[cut_off(&t), t.over_subkey(SUBKEY_REVOKED, 50, &[])]), "subkey has been revoked");
+    untrusted(&two(&[cut_off(&t), t.over_subkey(BINDING, 60, &expires_after(1))]), "expired");
+    // Nothing on the second one's subkey is signed by its own primary key.
+    untrusted(&armor(&[other.clone(), t.packets.clone()].concat()), "no valid binding");
+}
+
+#[test]
+fn more_signatures_than_are_checked_are_refused() {
+    let t = Throwaway::new();
+    // Somebody else's, so that each one is looked at and says nothing.
+    let mut forged = t.over_subkey(SUBKEY_REVOKED, 50, &[]);
+    *forged.1.last_mut().unwrap() ^= 1;
+    let key = |subkeys: usize, sigs: usize| {
+        let more = [vec![t.packets[3].clone(); subkeys - 1], vec![forged.clone(); sigs - 1]].concat();
+        armor(&t.with(&more))
+    };
+    accepted(&key(16, 256));
+    unreadable(&key(16, 257));
+    unreadable(&key(1, 4097));
+    // Signatures on the user ID, of which a key can have many, do not count.
+    let mut certified = t.packets.clone();
+    certified.splice(3..3, vec![t.packets[2].clone(); 5000]);
+    accepted(&armor(&certified));
+}

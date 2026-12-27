@@ -553,7 +553,11 @@ fn raw_mlkem768_eks(packets: &[(u8, &[u8])]) -> Result<Vec<Vec<u8>>, ImportError
     Ok(eks)
 }
 
-/// Every signature of the first certificate, wherever it stands.
+/// More than any real key needs, and still quick to go through.
+const MAX_CHECKS: usize = 4096;
+
+/// The signatures of the first certificate that can revoke or bind, wherever
+/// they stand.
 ///
 /// rpgp passes over some packets it cannot use, and what it passed over is
 /// not in the key it returns. That must not hide anything from
@@ -561,10 +565,20 @@ fn raw_mlkem768_eks(packets: &[(u8, &[u8])]) -> Result<Vec<Vec<u8>>, ImportError
 ///
 /// - a signature with bytes left over is refused, whatever it says;
 /// - a subkey that does not parse is refused, unless it is only cut off or of
-///   a kind rpgp does not support. The signatures behind it are kept.
+///   a kind rpgp does not support. The signatures behind it are kept;
+/// - a primary key that does not parse is refused, anywhere in the block.
+///
+/// The last rule makes both sides start at the same packet: rpgp takes nothing
+/// but a primary key as the first packet it does not pass over. rpgp's
+/// certificate then ends at the next primary key or before it, and this walk
+/// goes on to that key.
+///
+/// Only the kinds of signature that [`check_subkey_trust`] looks at are
+/// returned. It tries each of them on each ML-KEM subkey, so more than
+/// [`MAX_CHECKS`] of these pairs are refused.
 fn certificate_signatures(packets: &[(u8, &[u8])]) -> Result<Vec<pgp::packet::Signature>, ImportError> {
     use pgp::errors::Error;
-    use pgp::packet::{Packet, PacketHeader, SignatureVersion};
+    use pgp::packet::{Packet, PacketHeader, SignatureType, SignatureVersion};
     use pgp::types::Tag;
 
     let is_primary = |p: &&(u8, &[u8])| matches!(p.0, TAG_SECRET_KEY | TAG_PUBLIC_KEY);
@@ -576,8 +590,20 @@ fn certificate_signatures(packets: &[(u8, &[u8])]) -> Result<Vec<pgp::packet::Si
         Ok(Packet::from_reader(PacketHeader::new_fixed(tag, len), body))
     };
 
+    for &(tag, body) in packets.iter().filter(is_primary) {
+        if parse(Tag::from(tag), body)?.is_err() {
+            return Err(malformed("primary key"));
+        }
+    }
+
     let mut sigs = Vec::new();
+    let mut mlkem_subkeys = 0;
     for &(tag, body) in packets[start + 1..].iter().take_while(|p| !is_primary(p)) {
+        if matches!(tag, TAG_SECRET_SUBKEY | TAG_PUBLIC_SUBKEY)
+            && body.get(5) == Some(&RFC9980_MLKEM768_X25519_ALGORITHM_ID)
+        {
+            mlkem_subkeys += 1;
+        }
         match tag {
             TAG_SIGNATURE => {
                 // An error here is one rpgp meets as well, and answers itself.
@@ -591,7 +617,12 @@ fn certificate_signatures(packets: &[(u8, &[u8])]) -> Result<Vec<pgp::packet::Si
                 if known && sig.config().is_none() {
                     return Err(malformed("bytes after a signature"));
                 }
-                sigs.push(sig);
+                if matches!(
+                    sig.typ(),
+                    Some(SignatureType::KeyRevocation | SignatureType::SubkeyRevocation | SignatureType::SubkeyBinding)
+                ) {
+                    sigs.push(sig);
+                }
             }
             TAG_PUBLIC_SUBKEY => {
                 let Err(e) = parse(Tag::PublicSubkey, body)? else { continue };
@@ -612,6 +643,9 @@ fn certificate_signatures(packets: &[(u8, &[u8])]) -> Result<Vec<pgp::packet::Si
             }
             _ => {}
         }
+    }
+    if sigs.len() * mlkem_subkeys > MAX_CHECKS {
+        return Err(malformed("too many signatures"));
     }
     Ok(sigs)
 }
@@ -663,7 +697,7 @@ fn primary_uid_of(details: &pgp::composed::SignedKeyDetails) -> Option<String> {
 /// primary revokes every subkey under it.
 ///
 /// `sigs` are the subkey's own signatures: only one of them can bind it.
-/// `all_sigs` are those of the whole certificate ([`certificate_signatures`]):
+/// `all_sigs` are the ones of the whole certificate that matter here ([`certificate_signatures`]):
 /// a revocation or a newer, expired binding counts wherever it stands, for
 /// what a signature covers is in the signature, not in its place.
 fn check_subkey_trust<P, K>(

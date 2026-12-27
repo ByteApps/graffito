@@ -63,7 +63,7 @@ The app reads and broadcasts through one `Transport` seam in `app-core/src/chain
 
 ## Randomness
 
-Our keys, nonces, salts and encapsulation randomness come from the operating system, drawn in one way: `getrandom::getrandom` (0.2), called by our own code. Libraries get the bytes, never a generator. Newer getrandom versions may be in the dependency graph, because other libraries bring them; no build setting may give any version another source. `notes-core/tests/rng_backend.rs` holds all of this.
+Our keys, nonces, salts and encapsulation randomness come from the operating system, drawn in one way: `getrandom::getrandom` (0.2), called by our own code. Libraries get the bytes, never a generator. Newer getrandom versions may be in the dependency graph, because other libraries bring them; no build setting may give any version another source. `notes-core/tests/rng_backend.rs` checks this in the dependency graph, in the files of the repo and by name in the source of notes-core, app-core, graffito-platform and graffito-shell. It does not see what a library does inside, nor a flag given by hand on a command line.
 
 The shelved Passport Prime version took its randomness from the device's hardware generator, through a patched getrandom that replaces the 0.2 line only. Newer versions go around that patch. Before that version is revived, its randomness has to be secured again.
 

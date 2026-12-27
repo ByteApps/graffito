@@ -5,8 +5,11 @@
 //! RNG rule in `pq.rs`). Newer getrandom versions may be in the dependency
 //! graph, because other libraries bring them. For every version the operating
 //! system is the only source: getrandom 0.2 can be given another one through
-//! its `custom` feature, and since 0.3 only a compiler flag can do it. The
-//! tests here hold all of that.
+//! its `custom` feature, and since 0.3 only a compiler flag can do it.
+//!
+//! The tests here check the dependency graph, the files of this repo and the
+//! names used in our source. They do not see what a library does inside, nor a
+//! flag given by hand on a command line.
 //!
 //! BEFORE THE PASSPORT PRIME VERSION OF GRAFFITO IS REVIVED: it took its
 //! randomness from the device's hardware generator, through a patched
@@ -118,6 +121,8 @@ struct Graph<'a> {
     version: BTreeMap<&'a str, &'a str>,
     edges: HashMap<&'a str, Vec<DepEdge<'a>>>,
     features: HashMap<&'a str, Vec<&'a str>>,
+    /// Where the package comes from. None for a folder on disk.
+    source: HashMap<&'a str, Option<&'a str>>,
     members: Vec<&'a str>,
 }
 
@@ -130,11 +135,13 @@ impl<'a> Graph<'a> {
             version: BTreeMap::new(),
             edges: HashMap::new(),
             features: HashMap::new(),
+            source: HashMap::new(),
             members: list(&meta["workspace_members"]).map(text).collect(),
         };
         for p in list(&meta["packages"]) {
             g.name.insert(text(&p["id"]), text(&p["name"]));
             g.version.insert(text(&p["id"]), text(&p["version"]));
+            g.source.insert(text(&p["id"]), p["source"].as_str());
         }
         for n in list(&meta["resolve"]["nodes"]) {
             let edges = list(&n["deps"])
@@ -191,6 +198,112 @@ fn contract_our_own_draws_have_one_source() {
             .collect();
         assert!(generators.is_empty(), "{member} depends on {generators:?}");
     }
+}
+
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+/// The version says which code was read only if the code is the published one:
+/// a `[patch]`, a git address or a folder can carry any version.
+fn getrandom_not_from_crates_io(g: &Graph) -> Vec<String> {
+    g.name
+        .iter()
+        .filter(|(id, name)| **name == "getrandom" && g.source[*id] != Some(CRATES_IO))
+        .map(|(id, _)| format!("{id} from {:?}", g.source[id]))
+        .collect()
+}
+
+#[test]
+fn contract_every_getrandom_is_the_published_one() {
+    let meta = run_cargo_metadata();
+    let g = Graph::read(&meta);
+    assert!(g.name.values().any(|name| *name == "getrandom"));
+    let foreign = getrandom_not_from_crates_io(&g);
+    assert!(foreign.is_empty(), "{foreign:?}");
+}
+
+#[test]
+fn mutation_a_getrandom_from_elsewhere_is_caught() {
+    let foreign = |source: serde_json::Value| {
+        let meta = serde_json::json!({
+            "workspace_members": [],
+            "packages": [
+                { "id": "good", "name": "getrandom", "version": "0.2.17", "source": CRATES_IO },
+                { "id": "other", "name": "getrandom", "version": "0.4.3", "source": source },
+                { "id": "ours", "name": "notes-core", "version": "0.1.0", "source": null },
+            ],
+            "resolve": { "nodes": [] },
+        });
+        getrandom_not_from_crates_io(&Graph::read(&meta)).len()
+    };
+    assert_eq!(foreign(CRATES_IO.into()), 0);
+    assert_eq!(foreign(serde_json::Value::Null), 1, "a folder, as with [patch]");
+    assert_eq!(foreign("git+https://github.com/rust-random/getrandom#0123456".into()), 1);
+    assert_eq!(foreign("registry+https://example.com/index".into()), 1);
+}
+
+/// The crypto libraries that can draw by themselves, through a feature of the
+/// name `getrandom`.
+const CAN_DRAW: [&str; 4] = ["argon2", "chacha20poly1305", "k256", "ml-kem"];
+
+/// Which of our own manifests ask one of [`CAN_DRAW`] for that feature, by
+/// name or through another one (`default`, `std`). In the graph it can be on
+/// all the same, because another library asks for it.
+fn asks_for_getrandom(meta: &serde_json::Value) -> (BTreeSet<&str>, Vec<String>) {
+    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    let packages = meta["packages"].as_array().expect("a list");
+    let (mut seen, mut problems) = (BTreeSet::new(), Vec::new());
+    for ours in packages.iter().filter(|p| p["source"].is_null()) {
+        for dep in ours["dependencies"].as_array().into_iter().flatten() {
+            let Some(name) = CAN_DRAW.into_iter().find(|name| dep["name"] == *name) else { continue };
+            if dep["kind"] == "dev" {
+                continue;
+            }
+            seen.insert(name);
+            let mut asked = list(&dep["features"]);
+            if dep["uses_default_features"] != false {
+                asked.push("default".into());
+            }
+            let mut done = BTreeSet::new();
+            while let Some(feature) = asked.pop() {
+                let feature = feature.as_str().expect("a string").to_string();
+                if feature.rsplit(['/', ':']).next() == Some("getrandom") {
+                    problems.push(format!("{} asks {name} for {feature}", ours["name"]));
+                }
+                if done.insert(feature.clone()) {
+                    asked.extend(packages.iter().filter(|p| p["name"] == name).flat_map(|p| list(&p["features"][&feature])));
+                }
+            }
+        }
+    }
+    (seen, problems)
+}
+
+#[test]
+fn contract_we_ask_no_library_to_draw_by_itself() {
+    let meta = run_cargo_metadata();
+    let (seen, problems) = asks_for_getrandom(&meta);
+    assert_eq!(seen, BTreeSet::from(CAN_DRAW));
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[test]
+fn mutation_a_library_asked_to_draw_is_caught() {
+    let problems = |default: bool, features: &[&str], kind: Option<&str>| {
+        let meta = serde_json::json!({ "packages": [
+            { "name": "notes-core", "source": null, "dependencies": [
+                { "name": "k256", "kind": kind, "uses_default_features": default, "features": features },
+            ] },
+            { "name": "k256", "source": CRATES_IO, "dependencies": [], "features": {
+                "alloc": [], "default": ["std"], "std": ["alloc", "getrandom"], "getrandom": ["elliptic-curve/getrandom"],
+            } },
+        ] });
+        asks_for_getrandom(&meta).1.len()
+    };
+    assert_eq!(problems(false, &["alloc"], None), 0);
+    assert_eq!(problems(true, &[], Some("dev")), 0);
+    assert!(problems(false, &["getrandom"], None) > 0);
+    assert!(problems(false, &["std"], None) > 0);
+    assert!(problems(true, &["alloc"], None) > 0);
 }
 
 /// Features that are off or on for a reason no compiler error would show.
@@ -402,8 +515,8 @@ fn mutation_own_test_file_is_excluded_by_name_not_by_luck() {
 }
 
 // =======================================================================
-// 3. The shipped code of notes-core and app-core draws with
-//    `getrandom::getrandom` and nothing else. A library's generator, or a
+// 3. The shipped code of notes-core, app-core, graffito-platform and
+//    graffito-shell draws with `getrandom::getrandom` and nothing else. A library's generator, or a
 //    library function that draws by itself, would be a second source that
 //    our failure handling and our entropy tests never see.
 // =======================================================================
@@ -416,15 +529,36 @@ const GENERATORS: &[&str] = &[
     "TryCryptoRng", "SeedableRng", "SecureRandom", "SystemRandom", "Encapsulate", "AeadCore",
     "generate_from_rng", "try_generate_from_rng", "try_generate", "generate_keypair", "generate_keypair_from_rng",
     "generate_key", "generate_nonce", "encapsulate_with_rng", "sign_schnorr_with_rng", "new_global",
+    "try_encapsulate", "try_generate_biased_from_rng", "new_from_rng", "try_random", "random_key", "generate_salt",
+    "try_generate_salt", "generate_in", "generate_in_with", "hash_password", "hash_password_with_rng", "sign_with_rng",
+    "try_sign_with_rng",
 ];
 
 /// Whose `generate` is ours: each draws through `getrandom::getrandom`.
 const OUR_GENERATE: &[&str] = &["Self", "MlKemKeypair", "passphrase"];
 
+/// Names of ours that only look like a foreign draw: the file, and what
+/// [`foreign_draws`] says there.
+const NOT_A_DRAW: &[(&str, &str)] = &[
+    // Asks the Android Keystore to make its own key.
+    ("graffito-platform/src/keychain/android.rs", "generate_key"),
+    // The name of a button, in a sentence.
+    ("graffito-shell/src/ids.rs", "Generate"),
+    // A variant of `PqReplaceKind`.
+    ("graffito-shell/src/app/mod.rs", "Generate"),
+    ("graffito-shell/src/app/screens/quantum_keys.rs", "PqReplaceKind::Generate"),
+];
+
 /// `source` without comments and without `#[cfg(test)]` items. An item ends
-/// with the line that closes it at its own indentation (rustfmt's layout), or
-/// with the first line that ends in `;` before any brace opens.
+/// with the line that closes it at its own indentation (rustfmt's layout), or,
+/// before any brace opens, with the first line that ends in `;`, or in `}` or
+/// `,` at the item's own indentation.
 fn shipped(source: &str) -> String {
+    // `://` is an address in a string, not a comment.
+    let code = |line: &'_ str| {
+        let comment = line.match_indices("//").find(|(at, _)| *at == 0 || !line[..*at].ends_with(':'));
+        comment.map_or(line.len(), |(at, _)| at)
+    };
     let mut out = String::new();
     let mut lines = source.lines();
     while let Some(line) = lines.next() {
@@ -433,41 +567,73 @@ fn shipped(source: &str) -> String {
             let end = format!("{indent}}}");
             let mut opened = false;
             for item in lines.by_ref() {
-                opened |= item.trim_end().ends_with('{');
-                if item.starts_with(&end) || (!opened && item.trim_end().ends_with(';')) {
+                let item = item[..code(item)].trim_end();
+                opened |= item.ends_with('{');
+                let own_line = item.strip_prefix(indent).is_some_and(|rest| !rest.starts_with(char::is_whitespace));
+                if item.starts_with(&end)
+                    || (!opened && (item.ends_with(';') || (own_line && item.ends_with(['}', ',']))))
+                {
                     break;
                 }
             }
             continue;
         }
-        // `://` is an address in a string, not a comment.
-        let comment = line.match_indices("//").find(|(at, _)| *at == 0 || !line[..*at].ends_with(':'));
-        out.push_str(comment.map_or(line, |(at, _)| &line[..at]));
+        out.push_str(&line[..code(line)]);
         out.push('\n');
     }
     out
 }
 
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The name that the word after `before` belongs to: `A` in `A::`, `A::<T>::`
+/// and `A<T>::`. A type in brackets, as in `<A as B>::`, is given whole.
+fn owner_in(before: &str) -> Option<&str> {
+    let mut path = before.trim_end().strip_suffix("::")?.trim_end();
+    if path.ends_with('>') {
+        let mut depth = 0;
+        let mut open = 0;
+        for (at, c) in path.char_indices().rev() {
+            match c {
+                '>' if !path[..at].ends_with('-') => depth += 1,
+                '<' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                open = at;
+                break;
+            }
+        }
+        let name = path[..open].trim_end();
+        let name = name.strip_suffix("::").unwrap_or(name).trim_end();
+        if !name.ends_with(is_word) {
+            return Some(&path[open..]);
+        }
+        path = name;
+    }
+    Some(&path[path.rfind(|c| !is_word(c)).map_or(0, |at| at + path[at..].chars().next().map_or(1, char::len_utf8))..])
+}
+
 /// Every use of a random source in `source` that is not ours.
 fn foreign_draws(source: &str) -> Vec<String> {
     let code = shipped(source);
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut found = Vec::new();
-    let mut before: Option<(&str, usize)> = None; // the last name, and where it ended
     let mut at = 0;
     while let Some(start) = code[at..].find(is_word).map(|n| at + n) {
         let end = code[start..].find(|c| !is_word(c)).map_or(code.len(), |n| start + n);
         let word = &code[start..end];
-        // The name before `::`, if there is one.
-        let owner = before.filter(|(_, ended)| code[*ended..start].trim() == "::").map(|(name, _)| name);
-        let method = code[..start].ends_with('.');
-        let called = code[end..].starts_with(['(', ':']);
+        let owner = owner_in(&code[..start]);
+        let method = code[..start].trim_end().ends_with('.');
+        let called = code[end..].trim_start().starts_with(['(', ':']);
         let foreign = match word {
             // Only the whole path `getrandom::getrandom(`: not another
             // function, and no import that would hide which one is meant.
             "getrandom" if owner == Some("getrandom") => !code[end..].starts_with('('),
             "getrandom" => !code[end..].starts_with("::getrandom("),
-            "generate" => called && (method || owner.is_some_and(|name| !OUR_GENERATE.contains(&name))),
+            // With an owner also when it is only named, as in `map(Key::generate)`.
+            "generate" | "random" => (method && called) || owner.is_some_and(|name| !OUR_GENERATE.contains(&name)),
             "encapsulate" => method || owner.is_some_and(|name| name != "Self"),
             // The trait, not the first word of a sentence shown to the user.
             "Generate" => {
@@ -479,7 +645,6 @@ fn foreign_draws(source: &str) -> Vec<String> {
         if foreign {
             found.push(format!("{}{word}", owner.map(|o| format!("{o}::")).unwrap_or_default()));
         }
-        before = Some((word, end));
         at = end;
     }
     found
@@ -488,13 +653,16 @@ fn foreign_draws(source: &str) -> Vec<String> {
 #[test]
 fn contract_shipped_code_draws_only_through_our_one_place() {
     let mut draws = 0;
-    for source in ["notes-core/src", "app-core/src"] {
+    for (source, at_least) in
+        [("notes-core/src", 15), ("app-core/src", 15), ("graffito-platform/src", 8), ("graffito-shell/src", 40)]
+    {
         let files = collect_files(&repo_root().join(source), &[], &|path| {
             has_extension(path, "rs") && !path.to_string_lossy().ends_with("_tests.rs")
         });
-        assert!(files.len() > 15, "the walker saw {} files in {source}", files.len());
+        assert!(files.len() > at_least, "the walker saw {} files in {source}", files.len());
         for (path, text) in &files {
-            let foreign = foreign_draws(text);
+            let mut foreign = foreign_draws(text);
+            foreign.retain(|draw| !NOT_A_DRAW.iter().any(|(file, name)| path.ends_with(file) && draw == name));
             assert!(foreign.is_empty(), "{path} draws by {foreign:?}; use getrandom::getrandom and a deterministic API");
             draws += shipped(text).matches("getrandom::getrandom(").count();
         }
@@ -517,12 +685,35 @@ fn mutation_a_foreign_draw_is_caught() {
         "let (dk, ek) = MlKem768::generate_keypair();",
         "let dk = DecapsulationKey::<K>::from(SigningKey::generate());",
         "let kp = builder.generate();",
+        "let kp = builder\n    .generate();",
+        "let kp = builder.generate::<K>();",
+        "use ml_kem::*;\nlet dk = DecapsulationKey::<K>::generate();",
+        "let dk = DecapsulationKey::<Outer<K>>::generate();",
+        "let dk = DecapsulationKey::<fn(u8) -> K>::generate();",
+        "let dk = DecapsulationKey::<K>\n    ::generate();",
+        "let dk = ml_kem::DecapsulationKey::<K>::generate::<R>();",
+        "let dk = <DecapsulationKey<K>>::generate();",
+        "let dk = <DecapsulationKey<K> as Make>::generate();",
+        "let dk = <Self as Make>::generate();",
+        "let dk = seed.map_or_else(DecapsulationKey::<K>::generate, from_seed);",
+        "let dk = DecapsulationKey::<K>::try_generate()?;",
+        "let dk = DecapsulationKey::<K>::generate_from_rng(&mut r);",
+        "let dk = DecapsulationKey::<K>::try_generate_from_rng(&mut r)?;",
+        "let s = Scalar::random(&mut r);",
+        "let words = Mnemonic::generate_in(English, 12);",
+        "let hash = argon.hash_password(b\"x\");",
+        "let (ct, ss) = ek.encapsulate::<R>();",
+        "let (ct, ss) = EncapsulationKey::<K>::encapsulate(&ek);",
+        "let (ct, ss) = <EncapsulationKey<K> as Wrap>::encapsulate::<R>(&ek);",
         "use ml_kem::{Encapsulate, Kem};",
         "use ml_kem::Generate;",
         "use ml_kem::Generate as _;",
         "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\nfn shipped() { thread_rng(); }",
         "#[cfg(test)]\nmod vectors;\nfn shipped() { thread_rng(); }",
         "let url = \"https://x\"; thread_rng();",
+        "#[cfg(test)]\nfn t() { probe(); }\nfn shipped() {\n    thread_rng();\n}",
+        "#[cfg(test)]\nfn t() {} // a probe\nfn shipped() {\n    thread_rng();\n}",
+        "struct S {\n    #[cfg(test)]\n    probe: u8,\n    source: OsRng,\n}",
     ] {
         assert!(!foreign_draws(bad).is_empty(), "missed: {bad}");
     }
@@ -532,6 +723,10 @@ fn mutation_a_foreign_draw_is_caught() {
         "\"Generate a key and try again.\"",
         "let kp = MlKemKeypair::generate(alg)?;",
         "pub fn generate(alg: MlKemAlg) -> Self {",
+        "let kp = Self::generate(alg)?;",
+        "let phrase = app_core::passphrase::generate();",
+        "\"a random string\"",
+        "#[cfg(test)]\nfn t(\n    a: u8,\n    b: u8,\n) {\n    probe();\n}\nfn shipped() {}",
         "let (ct, ss) = encapsulate(alg, ek)?;",
         "let (ct, ss) = ek.encapsulate_deterministic(&m);",
         "#[cfg(test)]\nmod tests {\n    fn t() { thread_rng(); }\n}\nfn shipped() {}",
