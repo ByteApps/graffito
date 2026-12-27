@@ -390,7 +390,7 @@ pub fn record_watch_spend(&mut self, ws: &WatchSpend, txid: &str, raw: &str, vsi
                 } else if let Some(mut store) = st.notebook_store(*index) {
                     lock(&mut store, *index);
                     if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == *index) {
-                        st.save_notebook(&store, fp8);
+                        save_store_file(&*st.host, &store, &st.store_path_for(fp8));
                     }
                 }
             }
@@ -433,7 +433,7 @@ pub fn record_watch_spend(&mut self, ws: &WatchSpend, txid: &str, raw: &str, vsi
                             pending_spend: false,
                         });
                         if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == dest) {
-                            st.save_notebook(&dstore, fp8);
+                            save_store_file(&*st.host, &dstore, &st.store_path_for(fp8));
                         }
                     }
                 }

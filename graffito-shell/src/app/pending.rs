@@ -180,9 +180,7 @@ pub fn drain_pending(
     }
     for job in take_all() {
         before(self);
-        self.retry_unread_store();
         job(self);
-        self.say_if_not_saved();
         after(self);
     }
 }
@@ -204,14 +202,9 @@ pub fn drain_pending_isolated(
     }
     for job in take_all() {
         before(self);
-        let run = || {
-            self.retry_unread_store();
-            job(self);
-        };
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(self))).is_err() {
             println!("cb: pending-job-panic (batch continues)");
         }
-        self.say_if_not_saved();
         after(self);
     }
 }
@@ -1033,7 +1026,7 @@ pub(in crate::app) fn apply_bundle_to_notebook_file(&self, material: Option<&app
     };
     let sealed = applied.ok()?.sealed;
     if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == index) {
-        st.save_notebook(&store, fp8);
+        save_store_file(&*st.host, &store, &st.store_path_for(fp8));
     }
     Some(sealed)
 }
@@ -1334,7 +1327,7 @@ pub fn apply_sweep_broadcast_result(&mut self, r: SweepBroadcastResult) {
                 } else if let Some(mut store) = st.notebook_store(*index) {
                     mark(&mut store);
                     if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == *index) {
-                        st.save_notebook(&store, fp8);
+                        save_store_file(&*st.host, &store, &st.store_path_for(fp8));
                     }
                 }
             }
@@ -1504,7 +1497,7 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
                     pending_spend: false,
                 });
                 if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == snap.dest_index) {
-                    st.save_notebook(&dstore, fp8);
+                    save_store_file(&*st.host, &dstore, &st.store_path_for(fp8));
                 }
             }
             for (index, coins) in &snap.source_locks {
@@ -1518,7 +1511,7 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
                     }
                 }
                 if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == *index) {
-                    st.save_notebook(&store, fp8);
+                    save_store_file(&*st.host, &store, &st.store_path_for(fp8));
                 }
             }
             // Reload the active store from disk (it may be source and/or

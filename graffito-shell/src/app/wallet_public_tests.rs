@@ -12,14 +12,6 @@ const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon a
 /// handlers, forget the key, then let the broadcast result land. Returns the
 /// transaction id.
 fn consolidate_then_forget_the_key(st: &mut State, dest: u32) -> String {
-    let (snap, txid) = consolidation(st, dest);
-    st.keys.material.clear();
-    st.apply_wconsol_broadcast_result(WConsolBroadcastResult { snap, result: Ok(txid.clone()) });
-    txid
-}
-
-/// The first half: signed, not sent, with its transaction id.
-fn consolidation(st: &mut State, dest: u32) -> (WConsolSnapshot, String) {
     st.fees = Some(FeeRates { fastest: 2.0, half_hour: 2.0, hour: 2.0, economy: 2.0, minimum: 1.0 });
     st.fees_fetched_at = Some(std::time::Instant::now());
     st.on_consolidate_wallet_open();
@@ -31,7 +23,9 @@ fn consolidation(st: &mut State, dest: u32) -> (WConsolSnapshot, String) {
     let pending = st.pending_broadcast.take().unwrap_or_else(|| panic!("{}", st.view.ui.status));
     let PendingPayload::WConsol { snap } = pending.payload else { panic!("kind {}", pending.kind) };
     let (txid, _) = decode_txid_vsize(&pending.raw_hex).unwrap();
-    (snap, txid)
+    st.keys.material.clear();
+    st.apply_wconsol_broadcast_result(WConsolBroadcastResult { snap, result: Ok(txid.clone()) });
+    txid
 }
 
 fn saved(st: &State, index: usize) -> Store {
@@ -96,151 +90,6 @@ fn a_consolidation_whose_list_cannot_be_read_again_says_so() {
     assert_eq!(st.view.ui.status, crate::copy::COMBINED_NOT_REFRESHED);
     assert_eq!(st.view.ui.screen, Route::Notebooks);
     assert_eq!(st.store.as_ref().unwrap().utxos.len(), 2, "kept");
-}
-
-/// The file is unreadable when the consolidation ends and readable later: no
-/// save of the older copy in memory reaches it, until the notebook is opened
-/// again from it.
-#[test]
-fn a_file_that_could_not_be_read_again_is_not_overwritten() {
-    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
-    let path = st.store_path_for(&st.nb_addrs[0].2);
-    let _ = std::fs::remove_file(&path);
-    std::fs::create_dir(&path).unwrap();
-    consolidate_then_forget_the_key(&mut st, 1);
-    std::fs::remove_dir(&path).unwrap();
-    let mut newer = st.store.clone().unwrap();
-    newer.utxos.push(app_core::store::LedgerUtxo { txid: "e".repeat(64), vout: 7, value: 1, height: None, pending_spend: false });
-    newer.save(&path).unwrap();
-    let on_disk = std::fs::read(&path).unwrap();
-
-    // The open notebook's own save, and a result that is recorded in it as in
-    // any notebook of the wallet.
-    st.save_store();
-    assert_eq!(std::fs::read(&path).unwrap(), on_disk, "save_store");
-    let fp8 = st.nb_addrs[0].2.clone();
-    let open = st.notebook_store(0).unwrap();
-    st.save_notebook(&open, &fp8);
-    assert_eq!(std::fs::read(&path).unwrap(), on_disk, "save_notebook");
-    // Another notebook is saved as before.
-    let other = st.store_path_for(&st.nb_addrs[1].2);
-    let store = st.notebook_store(1).unwrap();
-    std::fs::remove_file(&other).unwrap();
-    st.save_notebook(&store, &st.nb_addrs[1].2);
-    assert!(other.exists());
-
-    st.activate(ABANDON, false).unwrap();
-    assert_eq!(st.store.as_ref().unwrap().utxos.len(), newer.utxos.len(), "opened from the file");
-    st.store.as_mut().unwrap().utxos.clear();
-    st.save_store();
-    assert!(saved(&st, 0).utxos.is_empty(), "and saved again");
-}
-
-/// With no file there is nothing to keep: the store in memory is saved.
-#[test]
-fn a_missing_file_is_written_again() {
-    let mut st = wallet(ABANDON, &[50_000], &[30_000], &[]);
-    let path = st.store_path_for(&st.nb_addrs[0].2);
-    let _ = std::fs::remove_file(&path);
-    assert!(!st.reload_active_store());
-    st.save_store();
-    st.store.as_mut().unwrap().utxos.clear();
-    st.save_store();
-    assert!(saved(&st, 0).utxos.is_empty());
-}
-
-/// A broadcast result lands on the open notebook through the real path.
-#[test]
-fn a_second_consolidation_does_not_overwrite_an_unread_file() {
-    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
-    let path = st.store_path_for(&st.nb_addrs[0].2);
-    let _ = std::fs::remove_file(&path);
-    std::fs::create_dir(&path).unwrap();
-    let (snap, _) = consolidation(&mut st, 0);
-    let result = |txid: &str| WConsolBroadcastResult { snap: snap.clone(), result: Ok(txid.repeat(64)) };
-    st.apply_wconsol_broadcast_result(result("a"));
-    assert_eq!(st.view.ui.status, crate::copy::COMBINED_NOT_REFRESHED);
-    std::fs::remove_dir(&path).unwrap();
-    // What another writer left there, and no store of ours any more.
-    std::fs::write(&path, "not read").unwrap();
-    st.apply_wconsol_broadcast_result(result("b"));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not read");
-}
-
-/// Let `result` land as the broadcast worker sends it.
-fn land(st: &mut State, isolated: bool, result: WConsolBroadcastResult) {
-    st.wallet_poster().post(move |st| st.apply_wconsol_broadcast_result(result));
-    if isolated {
-        st.drain_pending_isolated(&mut |_| {}, &mut |_| {});
-    } else {
-        st.drain_pending(&mut |_| {}, &mut |_| {});
-    }
-}
-
-/// The file can be read again when the next result comes: that result is
-/// recorded in what the file holds, with its coin locks, and saved. While it
-/// cannot, the file stays as it is and the status says that nothing was saved.
-#[test]
-fn a_result_after_an_unread_file_is_recorded_in_the_fresh_copy() {
-    let _g = super::funding_activation_tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = take_all();
-    for isolated in [true, false] {
-        let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
-        st.save_store();
-        let path = st.store_path_for(&st.nb_addrs[0].2);
-        let (snap, _) = consolidation(&mut st, 0);
-        let result = |txid: &str| WConsolBroadcastResult { snap: snap.clone(), result: Ok(txid.repeat(64)) };
-        // What another writer left: a coin more than the open copy has.
-        let mut newer = st.store.clone().unwrap();
-        newer.utxos.push(app_core::store::LedgerUtxo { txid: "e".repeat(64), vout: 7, value: 1, height: None, pending_spend: false });
-        std::fs::write(&path, "not read").unwrap();
-        assert!(!st.reload_active_store());
-
-        land(&mut st, isolated, result("a"));
-        let want = format!("{} {}", crate::copy::COMBINED_NOT_REFRESHED, crate::copy::NOTEBOOK_NOT_SAVED);
-        assert_eq!(st.view.ui.status, want);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not read");
-
-        newer.save(&path).unwrap();
-        land(&mut st, isolated, result("b"));
-        assert!(st.view.ui.status.starts_with("consolidated"), "{}", st.view.ui.status);
-        assert!(!st.view.ui.status.contains(crate::copy::NOTEBOOK_NOT_SAVED));
-        let saved = saved(&st, 0);
-        assert!(saved.utxos.iter().any(|u| u.vout == 7), "the other writer's coin");
-        assert!(saved.txs.iter().any(|t| t.txids.contains(&"b".repeat(64))), "the transaction");
-        let own = &snap.source_locks.iter().find(|(i, _)| *i == 0).unwrap().1;
-        assert_eq!(own.len(), 2);
-        for (txid, vout) in own {
-            assert!(saved.utxos.iter().any(|u| (&u.txid, u.vout) == (txid, *vout) && u.pending_spend), "locked");
-        }
-    }
-}
-
-/// The same for a tap that changes the notebook.
-#[test]
-fn a_tap_after_an_unread_file_is_saved_or_says_it_is_not() {
-    let mut st = wallet(ABANDON, &[50_000], &[30_000], &[]);
-    let ctx = crate::driver::Ctx::stub(true, st.poster.clone());
-    let path = st.store_path_for(&st.nb_addrs[0].2);
-    let good = st.store.clone().unwrap();
-    std::fs::write(&path, "not read").unwrap();
-    assert!(!st.reload_active_store());
-    let hide = |st: &mut State, who: &str| {
-        st.dispatch_action(crate::HomeAction::ToggleSender(who.into(), true).into(), &ctx);
-    };
-
-    st.view.ui.status = "Done".into();
-    for who in ["one", "two"] {
-        hide(&mut st, who);
-        assert_eq!(st.view.ui.status, format!("Done. {}", crate::copy::NOTEBOOK_NOT_SAVED), "said once");
-    }
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not read");
-
-    good.save(&path).unwrap();
-    st.view.ui.status.clear();
-    hide(&mut st, "three");
-    assert_eq!(saved(&st, 0).excluded_senders, ["three"]);
-    assert_eq!(st.view.ui.status, "");
 }
 
 /// Speed-up of a payment signed by several notebooks when the text in the cell

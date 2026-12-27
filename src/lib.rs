@@ -435,11 +435,9 @@ pub fn run() {
                 let $w = weak.unwrap();
                 let mut $s = st.borrow_mut();
                 $s.sync_in(&$w);
-                // The native driver's steps around every tap.
-                $s.retry_unread_store();
                 $body
+                // The native driver's step after every tap.
                 $s.look_for_quantum_key_after_tap();
-                $s.say_if_not_saved();
                 $s.sync_out(&$w);
             });
         }};

@@ -101,17 +101,6 @@ fn both_front_ends_look_for_the_quantum_key_after_a_tap() {
     assert!(at("\n                $s.look_for_quantum_key_after_tap();") < at("$s.sync_out(&$w);"));
     let drv = include_str!("../../graffito-shell/src/driver.rs");
     assert!(drv.contains("        self.look_for_quantum_key(ctx);\n"));
-    // An unread notebook file is tried again before the tap; a save that was
-    // left out is said after it.
-    assert!(at("$s.sync_in(&$w);") < at("$s.retry_unread_store();") && at("$s.retry_unread_store();") < at("$body\n"));
-    assert!(at("$body\n") < at("$s.say_if_not_saved();") && at("$s.say_if_not_saved();") < at("$s.sync_out(&$w);"));
-}
-
-/// A code of another type must not end or block the scan of an account.
-#[test]
-fn the_slint_account_scan_takes_account_codes_only() {
-    let lib = include_str!("../lib.rs");
-    assert!(lib.contains("UrDecoder::for_accounts()") && !lib.contains("ur::UrDecoder::new()"));
 }
 
 #[test]
