@@ -63,10 +63,12 @@ pub(in crate::app) fn update_dice_ui(&mut self) {
 
 impl State {
 /// Drop the rolls, and with them how they were to be used: the next key starts
-/// with neither.
+/// with neither. Clears what is derived from the rolls too (the fingerprint).
 pub(in crate::app) fn wipe_dice(&mut self) {
         self.keys.dice_rolls = Zeroizing::new(String::new());
         self.view.dice.dice_mode = crate::DiceMode::DiceOnly;
+        self.view.ui.dice_hash = "".into();
+        self.view.dice.dice_hash2 = "".into();
     }
 
 /// The "Dice only" switch. The rolls stay.

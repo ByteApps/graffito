@@ -114,6 +114,25 @@ fn the_doors_of_today_use_the_dice_only() {
         tap(&mut st, DiceAction::DiceContinue);
         assert_eq!(*words(&st).unwrap(), mnemonic_from_dice(&ROLLS[..need], count).unwrap().to_string(), "{name}");
         assert!(st.view.backup_words.seed_from_dice, "{name}");
+        assert_eq!((fingerprint(&st).as_str(), st.keys.dice_rolls.len()), ("", 0), "{name}: gone with the rolls");
+    }
+}
+
+/// The user goes on rolling where they were.
+#[test]
+fn a_key_that_is_not_made_changes_nothing() {
+    let mut st = welcome();
+    tap(&mut st, OnboardingAction::DoorCreateDice(24));
+    roll(&mut st, &ROLLS[..98]);
+    let staged = app_core::identity::generate_mnemonic(12).unwrap().to_string();
+    for pending in [None, Some(Zeroizing::new(staged))] {
+        st.keys.pending_mnemonic = pending.clone();
+        let hash = fingerprint(&st);
+        tap(&mut st, DiceAction::DiceContinue);
+        assert!(!st.view.ui.status.is_empty(), "it says why");
+        assert!(*st.keys.dice_rolls == ROLLS[..98] && words(&st) == pending);
+        assert_eq!((st.view.ui.screen, mode(&st)), (Route::Dice, DiceMode::DiceOnly));
+        assert!(hash.len() == 64 && fingerprint(&st) == hash);
     }
 }
 
@@ -168,10 +187,16 @@ fn the_mode_ends_with_the_rolls() {
             tap(&mut st, OnboardingAction::DoorCreateDiceMixed);
             roll(&mut st, "1234");
             tap(&mut st, switch);
+            let only = mode(&st) == DiceMode::DiceOnly;
+            assert_eq!(fingerprint(&st).len(), if only { 64 } else { 0 });
             back(&mut st);
             assert_eq!(st.view.ui.screen, Route::Onboarding);
             go(&mut st);
             assert!(st.keys.dice_rolls.is_empty() && mode(&st) == DiceMode::DiceOnly, "{way}");
+            // The dice screen, opened again, shows the fingerprint of no rolls.
+            let none = hex::encode(app_core::identity::dice_entropy("").unwrap());
+            let want = if st.view.ui.screen == Route::Dice { none.as_str() } else { "" };
+            assert_eq!(fingerprint(&st), want, "{way}");
         }
     }
     // Kept rolls keep it; without any, the door starts mixed again.
@@ -190,6 +215,21 @@ fn the_mode_ends_with_the_rolls() {
     tap(&mut st, OnboardingAction::DoorCreateDevice(24));
     tap(&mut st, DiceAction::DiceUseMixed);
     assert_eq!(mode(&st), DiceMode::DiceOnly);
+}
+
+/// So does the wallet that is forgotten (an erase).
+#[test]
+fn a_forgotten_wallet_takes_the_rolls_along() {
+    let mut st = welcome();
+    tap(&mut st, OnboardingAction::DoorCreateDiceMixed);
+    roll(&mut st, "1234");
+    st.forget_wallet();
+    assert!(st.keys.dice_rolls.is_empty() && mode(&st) == DiceMode::DiceOnly);
+    tap(&mut st, OnboardingAction::DoorCreateDice(24));
+    roll(&mut st, "1234");
+    assert_eq!(fingerprint(&st).len(), 64);
+    st.forget_wallet();
+    assert_eq!((fingerprint(&st).as_str(), st.keys.dice_rolls.len()), ("", 0));
 }
 
 /// "Regenerate" after a mixed key is an ordinary new key.

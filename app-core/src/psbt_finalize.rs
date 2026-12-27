@@ -177,6 +177,14 @@ pub fn validate_signed(psbt: &Psbt, expected_txid: &str) -> Result<(), Error> {
 /// vsize.
 pub fn finalize_extract(mut psbt: Psbt) -> Result<(String, String, usize), Error> {
     let secp = Secp256k1::verification_only();
+    // The previous transactions come from outside: each must have the output
+    // that its input spends.
+    for (i, (inp, txin)) in psbt.inputs.iter().zip(&psbt.unsigned_tx.input).enumerate() {
+        let vout = txin.previous_output.vout as usize;
+        if inp.non_witness_utxo.as_ref().is_some_and(|tx| tx.output.get(vout).is_none()) {
+            return Err(Error::Funding(format!("input {i}: its previous transaction does not have the output it spends")));
+        }
+    }
     // A signer may send back only its signature, without the taproot internal
     // key. miniscript looks at a key-path signature only when that field is
     // there, so any key will do: the signature itself is checked against the
@@ -437,6 +445,34 @@ mod tests {
                 psbt.inputs[0].witness_utxo.as_mut().unwrap().value += bitcoin::Amount::from_sat(1);
                 assert!(finalize_extract(psbt).is_err());
             }
+        }
+    }
+
+    #[test]
+    fn a_previous_transaction_without_the_spent_output_is_refused() {
+        let signed = |previous_outputs: usize, with_coin: bool, with_key: bool| {
+            let mut psbt = built().0.psbt;
+            let coin = psbt.inputs[0].witness_utxo.clone().unwrap();
+            psbt.unsigned_tx.input[0].previous_output.vout = 1;
+            let previous = bitcoin::Transaction { output: vec![coin; previous_outputs], ..psbt.unsigned_tx.clone() };
+            let input = &mut psbt.inputs[0];
+            input.non_witness_utxo = Some(previous);
+            input.tap_key_sig = Some(bitcoin::taproot::Signature::from_slice(&[1; 64]).unwrap());
+            if !with_coin {
+                input.witness_utxo = None;
+            }
+            if !with_key {
+                input.tap_internal_key = None;
+            }
+            finalize_extract(psbt).unwrap_err()
+        };
+        let refused = Error::Funding("input 0: its previous transaction does not have the output it spends".into());
+        for (with_coin, with_key) in [(false, false), (false, true), (true, false), (true, true)] {
+            for outputs in [0, 1] {
+                assert_eq!(signed(outputs, with_coin, with_key), refused, "{outputs} {with_coin} {with_key}");
+            }
+            // With the output there, the signature is what is refused.
+            assert_ne!(signed(2, with_coin, with_key), refused);
         }
     }
 

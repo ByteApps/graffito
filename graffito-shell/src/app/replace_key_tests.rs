@@ -40,9 +40,7 @@ impl Phone {
     fn empty(can_ask: bool) -> Phone {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("graffito-replace-key-tests-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir("replace-key-tests");
         let mut st = boot_state(
             Arc::new(TestHost::new()),
             BootOptions {
@@ -810,6 +808,49 @@ fn only_the_replace_question_for_another_key() {
     p.yes(ImportQuestion::ReplaceKey);
     p.confirm_field();
     assert_eq!(p.question(), ImportQuestion::ReplaceKey);
+}
+
+/// A yes is for the import it was given to. When that one stops at a line, the
+/// next key is asked about again.
+#[test]
+fn a_yes_does_not_outlive_its_import() {
+    type Set = fn(&mut State, bool);
+    let stops: [(&str, Set, &str); 2] = [
+        ("a prompt of something else", |st, on| st.keys.reveal_asked = on, copy::WELCOME_BUSY_STATUS),
+        ("the boot check", |st, on| st.boot_check_pending = on, copy::BOOT_CHECK_PENDING_STATUS),
+    ];
+    for (why, set, line) in stops {
+        let mut p = Phone::new(true).that_asks();
+        p.type_in(&fresh());
+        p.confirm_field();
+        assert_eq!(p.question(), ImportQuestion::ReplaceKey, "{why}");
+        set(&mut p.st, true);
+        p.yes(ImportQuestion::ReplaceKey);
+        assert_eq!((p.question(), p.st.view.import_key.import_notice.as_str()), (ImportQuestion::None, line), "{why}");
+        set(&mut p.st, false);
+        // In the field itself: the door would start over by itself.
+        let other = fresh();
+        crate::ViewInput::ImportText(Secret::from(other.as_str())).apply(&mut p.st.view);
+        p.tap(ImportKeyAction::ImportChanged(Secret::from(other.as_str())));
+        p.confirm_field();
+        assert_eq!((p.question(), p.prompts().len()), (ImportQuestion::ReplaceKey, 0), "{why}");
+        p.kept(why);
+    }
+}
+
+/// A second Confirm while this import's own prompt is up takes nothing from it.
+#[test]
+fn a_second_confirm_leaves_the_yes_to_the_waiting_import() {
+    let words = fresh();
+    let mut p = Phone::new(true).that_asks();
+    p.type_in(&words);
+    p.confirm_field();
+    p.yes(ImportQuestion::ReplaceKey);
+    p.confirm_field();
+    assert_eq!((p.question(), p.prompts().len()), (ImportQuestion::None, 1));
+    p.answer(true);
+    assert_eq!((p.at(), p.question(), p.prompts().len()), (Route::Notebooks, ImportQuestion::None, 1));
+    assert!(p.saved().as_deref() == Some(words.as_str()));
 }
 
 /// Every way out wipes the question with its text, and takes no answer along.

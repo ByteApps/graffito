@@ -22,12 +22,9 @@ const OTHER_ERRORS: [&str; 5] = [
 ];
 
 fn welcome() -> State {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let none = HashMap::new;
     let mut st = State::stub(Arc::new(TestHost::new()), Network::Regtest, none(), none(), HashMap::new(), HashMap::new());
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    st.data_dir = std::env::temp_dir().join(format!("graffito-key-words-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&st.data_dir).unwrap();
+    st.data_dir = test_dir("key-words");
     st.view.ui.screen = Route::Onboarding;
     st
 }

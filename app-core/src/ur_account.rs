@@ -29,6 +29,17 @@ pub struct AccountDescriptor {
     pub descriptor: String,
 }
 
+/// The UR types [`descriptors_from_ur`] reads.
+pub const ACCOUNT_UR_TYPES: &[&str] = &[
+    "crypto-account",
+    "account",
+    "crypto-output-descriptor",
+    "output-descriptor",
+    "output",
+    "crypto-hdkey",
+    "hdkey",
+];
+
 /// Decode account/descriptor UR CBOR into one or more funding descriptors.
 pub fn descriptors_from_ur(
     ur_type: &str,
