@@ -5104,6 +5104,16 @@ data class AppConfig (
      * runs is told with `UiAction::SetCanAskToUnlock`.
      */
     var `canAskToUnlock`: kotlin.Boolean = false 
+    , 
+    /**
+     * Whether the import screen shows `UiView::import_question` and answers it.
+     * Then an import of a published example phrase, or of one with many
+     * repeated words, stops at that question, and so does one over a saved key
+     * (`ImportQuestion::ReplaceKey`, after the first). `false` (the default)
+     * for a screen that does not know the question: it could not answer, so
+     * none is raised and an import goes on as before.
+     */
+    var `asksImportQuestions`: kotlin.Boolean = false 
     
 ){
     
@@ -5124,6 +5134,7 @@ public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5131,7 +5142,8 @@ public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
             FfiConverterString.allocationSize(value.`dataDir`) +
             FfiConverterOptionalString.allocationSize(value.`network`) +
             FfiConverterBoolean.allocationSize(value.`blockScreenshotsDefault`) +
-            FfiConverterBoolean.allocationSize(value.`canAskToUnlock`)
+            FfiConverterBoolean.allocationSize(value.`canAskToUnlock`) +
+            FfiConverterBoolean.allocationSize(value.`asksImportQuestions`)
     )
 
     override fun write(value: AppConfig, buf: ByteBuffer) {
@@ -5139,6 +5151,7 @@ public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
             FfiConverterOptionalString.write(value.`network`, buf)
             FfiConverterBoolean.write(value.`blockScreenshotsDefault`, buf)
             FfiConverterBoolean.write(value.`canAskToUnlock`, buf)
+            FfiConverterBoolean.write(value.`asksImportQuestions`, buf)
     }
 }
 

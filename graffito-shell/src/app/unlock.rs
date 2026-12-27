@@ -111,7 +111,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | UiAction::BackLogged(..) | UiAction::SecureScreenChanged(_) | UiAction::SelectTab(_) | UiAction::OpenResetConfirm
             | UiAction::OpenPqExportPrivateConfirm | UiAction::OpenDiceClearConfirm | UiAction::OpenPqBackupConfirm
             | UiAction::OpenQrZoom(_) | UiAction::SetPublicKeyRowExpanded(..)
-            | UiAction::SetCanAskToUnlock(_))
+            | UiAction::SetCanAskToUnlock(_) | UiAction::ImportQuestionAccept(_) | UiAction::ImportQuestionCancel)
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)
@@ -134,9 +134,9 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | ImportKeyAction::ImportFile | ImportKeyAction::PasteImport)
         | Action::Quiz(QuizAction::QuizSubmit(_))
         | Action::Onboarding(OnboardingAction::DoorImport | OnboardingAction::DoorCreate(_) | OnboardingAction::DoorCreateDevice(_)
-            | OnboardingAction::DoorCreateDice(_) | OnboardingAction::DoorCreateWithSalt(_) | OnboardingAction::KeyLostAcknowledgeReplace
+            | OnboardingAction::DoorCreateDice(_) | OnboardingAction::DoorCreateDiceMixed | OnboardingAction::DoorCreateWithSalt(_) | OnboardingAction::KeyLostAcknowledgeReplace
             | OnboardingAction::CreateAcknowledgeReplace | OnboardingAction::RestoreSavedKey)
-        | Action::Dice(DiceAction::DiceUndo | DiceAction::DiceContinue)
+        | Action::Dice(DiceAction::DiceUndo | DiceAction::DiceContinue | DiceAction::DiceUseOnly | DiceAction::DiceUseMixed)
         | Action::EntropySource(EntropySourceAction::PickEntropySource(_))
         | Action::Home(HomeAction::OpenNote(_) | HomeAction::OpenNoteWebUrl(_) | HomeAction::ComposeOpen
             | HomeAction::ToggleSender(..) | HomeAction::ShowOnlySenders(_))

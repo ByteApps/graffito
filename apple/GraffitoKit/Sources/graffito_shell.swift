@@ -2473,41 +2473,79 @@ public func FfiConverterTypeContactsView_lift(_ buf: RustBuffer) throws -> Conta
  */
 public struct DiceView: Equatable, Hashable {
     /**
-     * `in`.
+     * `in`. The fewest rolls a key needs: 0 while the mode is `Mixed`.
      */
     public var diceNeeded: Int32
     /**
-     * `in`.
+     * `in`. Second half of the fingerprint of the rolls (the first is
+     * `UiView::dice_hash`). Both are empty while the mode is `Mixed`.
      */
     public var diceHash2: Secret
     /**
-     * `in`.
+     * `in`. A key can be made now. Always true while the mode is `Mixed`.
      */
     public var diceReady: Bool
     /**
-     * `in`.
+     * `in`. The one warning to show, or empty.
      */
     public var diceWarning: String
+    /**
+     * `in`. What the key is made of. Native-only, like the three below.
+     */
+    public var diceMode: DiceMode
+    /**
+     * `in`. The rolls at which the dice alone would be enough for this many
+     * words (99 for 24), in both modes: the "of 99" of the count.
+     */
+    public var diceGoal: Int32
+    /**
+     * `in`. How many rolls are still missing before a key can be made: 0
+     * while `dice_ready`.
+     */
+    public var diceMissing: Int32
+    /**
+     * `in`. What `dice_warning` is about.
+     */
+    public var diceWarningKind: DiceWarningKind
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * `in`.
+         * `in`. The fewest rolls a key needs: 0 while the mode is `Mixed`.
          */diceNeeded: Int32, 
         /**
-         * `in`.
+         * `in`. Second half of the fingerprint of the rolls (the first is
+         * `UiView::dice_hash`). Both are empty while the mode is `Mixed`.
          */diceHash2: Secret, 
         /**
-         * `in`.
+         * `in`. A key can be made now. Always true while the mode is `Mixed`.
          */diceReady: Bool, 
         /**
-         * `in`.
-         */diceWarning: String) {
+         * `in`. The one warning to show, or empty.
+         */diceWarning: String, 
+        /**
+         * `in`. What the key is made of. Native-only, like the three below.
+         */diceMode: DiceMode, 
+        /**
+         * `in`. The rolls at which the dice alone would be enough for this many
+         * words (99 for 24), in both modes: the "of 99" of the count.
+         */diceGoal: Int32, 
+        /**
+         * `in`. How many rolls are still missing before a key can be made: 0
+         * while `dice_ready`.
+         */diceMissing: Int32, 
+        /**
+         * `in`. What `dice_warning` is about.
+         */diceWarningKind: DiceWarningKind) {
         self.diceNeeded = diceNeeded
         self.diceHash2 = diceHash2
         self.diceReady = diceReady
         self.diceWarning = diceWarning
+        self.diceMode = diceMode
+        self.diceGoal = diceGoal
+        self.diceMissing = diceMissing
+        self.diceWarningKind = diceWarningKind
     }
 
     
@@ -2529,7 +2567,11 @@ public struct FfiConverterTypeDiceView: FfiConverterRustBuffer {
                 diceNeeded: FfiConverterInt32.read(from: &buf), 
                 diceHash2: FfiConverterTypeSecret.read(from: &buf), 
                 diceReady: FfiConverterBool.read(from: &buf), 
-                diceWarning: FfiConverterString.read(from: &buf)
+                diceWarning: FfiConverterString.read(from: &buf), 
+                diceMode: FfiConverterTypeDiceMode.read(from: &buf), 
+                diceGoal: FfiConverterInt32.read(from: &buf), 
+                diceMissing: FfiConverterInt32.read(from: &buf), 
+                diceWarningKind: FfiConverterTypeDiceWarningKind.read(from: &buf)
         )
     }
 
@@ -2538,6 +2580,10 @@ public struct FfiConverterTypeDiceView: FfiConverterRustBuffer {
         FfiConverterTypeSecret.write(value.diceHash2, into: &buf)
         FfiConverterBool.write(value.diceReady, into: &buf)
         FfiConverterString.write(value.diceWarning, into: &buf)
+        FfiConverterTypeDiceMode.write(value.diceMode, into: &buf)
+        FfiConverterInt32.write(value.diceGoal, into: &buf)
+        FfiConverterInt32.write(value.diceMissing, into: &buf)
+        FfiConverterTypeDiceWarningKind.write(value.diceWarningKind, into: &buf)
     }
 }
 
@@ -7033,6 +7079,21 @@ public struct UiView: Equatable, Hashable {
      * the status is cleared or replaced. Native screens show "Change fee".
      */
     public var statusFeeTooLow: Bool
+    /**
+     * `in`. Native-only: the question an import has stopped at, over the
+     * import screen (`Modal::ImportQuestion`). Raised only for a front end
+     * that said it asks (`AppConfig::asks_import_questions`). Answered with
+     * `UiAction::ImportQuestionAccept` or `ImportQuestionCancel`.
+     */
+    public var importQuestion: ImportQuestion
+    /**
+     * `in`. Its title.
+     */
+    public var importQuestionTitle: String
+    /**
+     * `in`. Its text.
+     */
+    public var importQuestionText: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7370,7 +7431,19 @@ public struct UiView: Equatable, Hashable {
          * `in`. True while `status` is the node's fee-too-low refusal
          * (`copy::NODE_FEE_TOO_LOW`); derived from `status`, so it clears when
          * the status is cleared or replaced. Native screens show "Change fee".
-         */statusFeeTooLow: Bool) {
+         */statusFeeTooLow: Bool, 
+        /**
+         * `in`. Native-only: the question an import has stopped at, over the
+         * import screen (`Modal::ImportQuestion`). Raised only for a front end
+         * that said it asks (`AppConfig::asks_import_questions`). Answered with
+         * `UiAction::ImportQuestionAccept` or `ImportQuestionCancel`.
+         */importQuestion: ImportQuestion, 
+        /**
+         * `in`. Its title.
+         */importQuestionTitle: String, 
+        /**
+         * `in`. Its text.
+         */importQuestionText: String) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
@@ -7480,6 +7553,9 @@ public struct UiView: Equatable, Hashable {
         self.qrZoomValue = qrZoomValue
         self.qrZoomQr = qrZoomQr
         self.statusFeeTooLow = statusFeeTooLow
+        self.importQuestion = importQuestion
+        self.importQuestionTitle = importQuestionTitle
+        self.importQuestionText = importQuestionText
     }
 
     
@@ -7606,7 +7682,10 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 qrZoomTitle: FfiConverterString.read(from: &buf), 
                 qrZoomValue: FfiConverterString.read(from: &buf), 
                 qrZoomQr: FfiConverterTypeQrMatrix.read(from: &buf), 
-                statusFeeTooLow: FfiConverterBool.read(from: &buf)
+                statusFeeTooLow: FfiConverterBool.read(from: &buf), 
+                importQuestion: FfiConverterTypeImportQuestion.read(from: &buf), 
+                importQuestionTitle: FfiConverterString.read(from: &buf), 
+                importQuestionText: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -7720,6 +7799,9 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterString.write(value.qrZoomValue, into: &buf)
         FfiConverterTypeQrMatrix.write(value.qrZoomQr, into: &buf)
         FfiConverterBool.write(value.statusFeeTooLow, into: &buf)
+        FfiConverterTypeImportQuestion.write(value.importQuestion, into: &buf)
+        FfiConverterString.write(value.importQuestionTitle, into: &buf)
+        FfiConverterString.write(value.importQuestionText, into: &buf)
     }
 }
 
@@ -9145,6 +9227,15 @@ public enum DiceAction: Equatable, Hashable {
      * Slint callback `dice-continue`.
      */
     case diceContinue
+    /**
+     * The "Dice only" switch on: leave the device's randomness out. The rolls
+     * stay. Native-only.
+     */
+    case diceUseOnly
+    /**
+     * The same switch off: mix it in. The rolls stay. Native-only.
+     */
+    case diceUseMixed
 
 
 
@@ -9170,6 +9261,10 @@ public struct FfiConverterTypeDiceAction: FfiConverterRustBuffer {
         
         case 2: return .diceContinue
         
+        case 3: return .diceUseOnly
+        
+        case 4: return .diceUseMixed
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -9184,6 +9279,14 @@ public struct FfiConverterTypeDiceAction: FfiConverterRustBuffer {
         
         case .diceContinue:
             writeInt(&buf, Int32(2))
+        
+        
+        case .diceUseOnly:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .diceUseMixed:
+            writeInt(&buf, Int32(4))
         
         }
     }
@@ -9202,6 +9305,169 @@ public func FfiConverterTypeDiceAction_lift(_ buf: RustBuffer) throws -> DiceAct
 #endif
 @Sendable public func FfiConverterTypeDiceAction_lower(_ value: DiceAction) -> RustBuffer {
     return FfiConverterTypeDiceAction.lower(value)
+}
+
+
+
+/**
+ * What a key from the dice screen is made of (`DiceView::dice_mode`).
+ */
+
+public enum DiceMode: Equatable, Hashable {
+    
+    /**
+     * The rolls alone: at least `dice_needed` of them, and the result can be
+     * checked by hand. The default, so a client that never asks for the other
+     * mode shows texts that are true.
+     */
+    case diceOnly
+    /**
+     * The device's randomness with the rolls mixed in: any number of rolls,
+     * none included.
+     */
+    case mixed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DiceMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDiceMode: FfiConverterRustBuffer {
+    typealias SwiftType = DiceMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DiceMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .diceOnly
+        
+        case 2: return .mixed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DiceMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .diceOnly:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .mixed:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDiceMode_lift(_ buf: RustBuffer) throws -> DiceMode {
+    return try FfiConverterTypeDiceMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDiceMode_lower(_ value: DiceMode) -> RustBuffer {
+    return FfiConverterTypeDiceMode.lower(value)
+}
+
+
+
+/**
+ * What `DiceView::dice_warning` is about, its typed twin.
+ */
+
+public enum DiceWarningKind: Equatable, Hashable {
+    
+    /**
+     * Nothing to say, and always so while the mode is `Mixed`.
+     */
+    case none
+    /**
+     * One number makes up more than 30% of the rolls.
+     */
+    case oneNumber
+    /**
+     * The rolls hold a repeat or a run.
+     */
+    case pattern
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DiceWarningKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDiceWarningKind: FfiConverterRustBuffer {
+    typealias SwiftType = DiceWarningKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DiceWarningKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .none
+        
+        case 2: return .oneNumber
+        
+        case 3: return .pattern
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DiceWarningKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .none:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .oneNumber:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .pattern:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDiceWarningKind_lift(_ buf: RustBuffer) throws -> DiceWarningKind {
+    return try FfiConverterTypeDiceWarningKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDiceWarningKind_lower(_ value: DiceWarningKind) -> RustBuffer {
+    return FfiConverterTypeDiceWarningKind.lower(value)
 }
 
 
@@ -9911,6 +10177,101 @@ public func FfiConverterTypeImportKeyAction_lift(_ buf: RustBuffer) throws -> Im
 
 
 /**
+ * The question an import waits for (`UiView::import_question`).
+ */
+
+public enum ImportQuestion: Equatable, Hashable {
+    
+    /**
+     * None is open.
+     */
+    case none
+    /**
+     * The phrase is a published example.
+     */
+    case publishedPhrase
+    /**
+     * Many words of the phrase are repeats.
+     */
+    case repeatedWords
+    /**
+     * "Replace the saved key?". Always after the other two.
+     */
+    case replaceKey
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ImportQuestion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeImportQuestion: FfiConverterRustBuffer {
+    typealias SwiftType = ImportQuestion
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ImportQuestion {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .none
+        
+        case 2: return .publishedPhrase
+        
+        case 3: return .repeatedWords
+        
+        case 4: return .replaceKey
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ImportQuestion, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .none:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .publishedPhrase:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .repeatedWords:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .replaceKey:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeImportQuestion_lift(_ buf: RustBuffer) throws -> ImportQuestion {
+    return try FfiConverterTypeImportQuestion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeImportQuestion_lower(_ value: ImportQuestion) -> RustBuffer {
+    return FfiConverterTypeImportQuestion.lower(value)
+}
+
+
+
+/**
  * Callbacks of the Slint `ImportSignedPsbt` global.
  */
 
@@ -10013,6 +10374,10 @@ public enum Modal: Equatable, Hashable {
      * The "Replace wallet?" confirmation a create door opens while a create would replace a saved wallet.
      */
     case onboardingReplaceConfirm
+    /**
+     * The question an import has stopped at (`UiView::import_question`).
+     */
+    case importQuestion
 
 
 
@@ -10067,6 +10432,8 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         case 16: return .splash
         
         case 17: return .onboardingReplaceConfirm
+        
+        case 18: return .importQuestion
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -10142,6 +10509,10 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         
         case .onboardingReplaceConfirm:
             writeInt(&buf, Int32(17))
+        
+        
+        case .importQuestion:
+            writeInt(&buf, Int32(18))
         
         }
     }
@@ -10741,6 +11112,14 @@ public enum OnboardingAction: Equatable, Hashable {
      * key was reported lost does not cover the key-lost state.
      */
     case createAcknowledgeReplace
+    /**
+     * Native Welcome "Create with dice": the dice screen for a 24-word key,
+     * with the device's randomness mixed in (`DiceMode::Mixed`). System back
+     * returns to Welcome. The same guards as the other creates.
+     * `DoorCreateDice` and `PickEntropySource("dice")` open the same screen
+     * with the dice only. Native-only.
+     */
+    case doorCreateDiceMixed
 
 
 
@@ -10781,6 +11160,8 @@ public struct FfiConverterTypeOnboardingAction: FfiConverterRustBuffer {
         case 7: return .keyLostAcknowledgeReplace
         
         case 8: return .createAcknowledgeReplace
+        
+        case 9: return .doorCreateDiceMixed
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -10824,6 +11205,10 @@ public struct FfiConverterTypeOnboardingAction: FfiConverterRustBuffer {
         
         case .createAcknowledgeReplace:
             writeInt(&buf, Int32(8))
+        
+        
+        case .doorCreateDiceMixed:
+            writeInt(&buf, Int32(9))
         
         }
     }
@@ -12989,6 +13374,19 @@ public enum UiAction: Equatable, Hashable {
      */
     case setCanAskToUnlock(Bool
     )
+    /**
+     * Yes to the question an import has stopped at ("Use it anyway", "Replace
+     * key"). It carries the question it answers and does nothing when another
+     * one, or none, is open, so a second tap never answers the next question.
+     * For `ReplaceKey` it includes `CreateAcknowledgeReplace`. Native-only.
+     */
+    case importQuestionAccept(ImportQuestion
+    )
+    /**
+     * No to it: nothing is imported, the typed text stays. System back does the
+     * same. Native-only.
+     */
+    case importQuestionCancel
 
 
 
@@ -13132,6 +13530,11 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case 52: return .setCanAskToUnlock(try FfiConverterBool.read(from: &buf)
         )
+        
+        case 53: return .importQuestionAccept(try FfiConverterTypeImportQuestion.read(from: &buf)
+        )
+        
+        case 54: return .importQuestionCancel
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -13373,6 +13776,15 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(52))
             FfiConverterBool.write(v1, into: &buf)
             
+        
+        case let .importQuestionAccept(v1):
+            writeInt(&buf, Int32(53))
+            FfiConverterTypeImportQuestion.write(v1, into: &buf)
+            
+        
+        case .importQuestionCancel:
+            writeInt(&buf, Int32(54))
+        
         }
     }
 }

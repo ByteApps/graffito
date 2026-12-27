@@ -1,5 +1,5 @@
 use super::*;
-use graffito_shell::{Action, ComposeAction, HomeAction, ImportFeedbackKind, Modal, Route, UiAction};
+use graffito_shell::{Action, ComposeAction, DiceMode, DiceWarningKind, HomeAction, ImportFeedbackKind, ImportQuestion, Modal, Route, UiAction};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -65,6 +65,41 @@ fn onboarding_mockup_fixtures_carry_the_new_fields_over_the_bridge() {
     assert!(p.accounts_can_load_more && !p.accounts_loading);
     let p = GraffitoApp::new_fixture("account-picker-loading".into()).unwrap().account_picker();
     assert!(p.accounts_loading);
+}
+
+#[test]
+fn dice_and_import_question_fixtures_cross_the_bridge() {
+    use graffito_shell::copy;
+    let dice = |name: &str| {
+        let a = GraffitoApp::new_fixture(name.into()).unwrap();
+        assert_eq!(a.route(), Route::Dice, "{name}");
+        (a.dice(), a.ui())
+    };
+    for (name, count) in [("dice-mixed-empty", 0), ("dice-mixed", 12)] {
+        let (d, u) = dice(name);
+        assert_eq!((d.dice_mode, u.dice_count, d.dice_goal, d.dice_missing), (DiceMode::Mixed, count, 99, 0), "{name}");
+        assert!(d.dice_ready && d.dice_warning.is_empty(), "{name}");
+        assert!(u.dice_hash.is_empty() && d.dice_hash2.is_empty(), "{name}: no fingerprint");
+    }
+    let (d, u) = dice("dice-only");
+    assert_eq!((d.dice_mode, u.dice_count, d.dice_goal, d.dice_missing), (DiceMode::DiceOnly, 46, 99, 53));
+    assert!(!d.dice_ready && d.dice_warning_kind == DiceWarningKind::None && !u.dice_hash.is_empty());
+    let (d, _) = dice("dice-only-pattern");
+    assert!(d.dice_ready && d.dice_warning_kind == DiceWarningKind::Pattern && d.dice_warning == copy::DICE_PATTERN);
+    // A client that never asks for the other mode has the dice only.
+    assert_eq!(dice("dice").0.dice_mode, DiceMode::DiceOnly);
+
+    for (name, question, title) in [
+        ("modal-import-question", ImportQuestion::PublishedPhrase, copy::IMPORT_PUBLISHED_TITLE),
+        ("import-question-repeated", ImportQuestion::RepeatedWords, copy::IMPORT_REPEATED_TITLE),
+        ("import-question-replace", ImportQuestion::ReplaceKey, copy::SAVED_WALLET_REPLACE_TITLE),
+    ] {
+        let a = GraffitoApp::new_fixture(name.into()).unwrap();
+        let u = a.ui();
+        assert_eq!((a.route(), u.import_question, u.import_question_title.as_str()), (Route::ImportKey, question, title));
+        assert!(!u.import_question_text.is_empty() && !a.import_key().import_text.is_empty(), "{name}");
+        assert_eq!(a.open_modals(), vec![Modal::ImportQuestion], "{name}");
+    }
 }
 
 #[test]
