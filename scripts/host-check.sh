@@ -46,12 +46,17 @@ export TMPDIR="$RUN_TMP"
 # able to run; this reclaims merged worktrees' target/ and fails early instead.
 if ! scripts/ensure-disk-space.sh; then echo "host check: FAIL (disk)"; exit 1; fi
 
-steps=(
+# Two lanes at once, each in order: the cargo steps, which share one build lock,
+# and the scripts, which use one core. In one row a warm check took 354 s on a
+# busy Mac, over the limit of the pre-push hook (2026-12-27).
+cargo_steps=(
   "cargo test -p graffito-platform -p graffito-shell -p graffito-ffi"
   "cargo test -p graffito-shell --features app --lib"
   "cargo test -p graffito --lib"
   "cargo test -p graffito-flows"
   "scripts/build-bridge.sh --android --apple --contract --check"
+)
+script_steps=(
   "python3 scripts/check-android-ids.py"
   "python3 scripts/check-key-review.py --self-test && python3 scripts/check-key-review.py --lint"
   "scripts/check-bare-clicks.sh"
@@ -70,15 +75,28 @@ steps=(
   "scripts/ci-watch.sh --self-test"
 )
 
+# lane <log> <step>...: runs every step, also after a failure; 1 if one failed.
+lane() {
+  local log="$1" rc=0 step start s
+  shift
+  for step in "$@"; do
+    echo "### $step" >> "$log"
+    start=$SECONDS
+    bash -c "$step" >> "$log" 2>&1
+    s=$?
+    printf '%-4s %4ss  %s\n' "$([ $s -eq 0 ] && echo ok || echo FAIL)" "$((SECONDS - start))" "$step"
+    [ $s -eq 0 ] || rc=1
+  done
+  return $rc
+}
+
 rc=0
-for step in "${steps[@]}"; do
-  echo "### $step" >> "$LOG"
-  start=$SECONDS
-  bash -c "$step" >> "$LOG" 2>&1
-  s=$?
-  printf '%-4s %4ss  %s\n' "$([ $s -eq 0 ] && echo ok || echo FAIL)" "$((SECONDS - start))" "$step"
-  [ $s -eq 0 ] || rc=1
-done
+: > "$LOG.scripts"
+lane "$LOG.scripts" "${script_steps[@]}" &
+scripts_lane=$!
+lane "$LOG" "${cargo_steps[@]}" || rc=1
+wait "$scripts_lane" || rc=1
+cat "$LOG.scripts" >> "$LOG" && rm -f "$LOG.scripts"
 
 read -r passed failed < <(grep -E '^test result:' "$LOG" | awk '{p += $4; f += $6} END {print p + 0, f + 0}')
 echo "rust tests: $passed passed, $failed failed (floor $PASS_FLOOR)"
