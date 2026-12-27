@@ -1,0 +1,1 @@
+- A new fixture that is a state of a route joins `stateVariantFixtures` in both native test files: six new ones were in neither, which only an emulator or simulator run would have shown. Gate: `both_native_lists_name_every_state_of_a_route` in `graffito-shell/tests/state_variant_lists.rs`, part of the host check.
