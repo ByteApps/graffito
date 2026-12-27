@@ -18,6 +18,7 @@ pub mod identity;
 pub mod keyexport;
 pub mod mixed;
 pub mod netq;
+pub mod notebook_account;
 pub mod notebooks;
 pub mod passphrase;
 pub mod pgp_import;
