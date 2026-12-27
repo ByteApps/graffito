@@ -60,6 +60,7 @@ import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.SettingsView
+import uniffi.graffito_shell.ShellTab
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
 
@@ -465,6 +466,33 @@ class WaveThreeScreensTest {
         tap(Ids.OPEN_CONTACTS)
         shell.assertLeftFor(Action.Settings(SettingsAction.SetExplorerCustom("https://other.example")), OPEN_CONTACTS)
     }
+
+    /** Settings with an unfinished gift, left by [leave]: the gift is sent, then [action], and nothing when the screen has gone. */
+    private fun leftWithAnUnfinishedGift(action: Action, composeOnly: Boolean = false, leave: () -> Unit) {
+        TestEnv.touchMode() // out of it a cleared focus goes to the first field
+        val v = fixtureViews("settings")
+        val shown = mutableStateOf(v.copy(settings = v.settings.copy(settingsComposeOnly = composeOnly)))
+        launchViews("Settings", shown, Ids.SET_COMPOSE_DEFAULT_GIFT)
+        rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_GIFT).performScrollTo().settledClick(rule)
+        rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_GIFT).performTextReplacement("500")
+        rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_GIFT).assertIsFocused()
+        assertEquals("not sent while typing", emptyList<Action>(), sent.toList())
+        leave()
+        waitSent(listOf(Action.Settings(SettingsAction.SetComposeDefaultGift("500")), action))
+        rule.runOnIdle { shown.value = fixtureViews("coins") }
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_COMPOSE_DEFAULT_GIFT) == 0 }
+        rule.waitForIdle()
+        assertEquals("sent once", emptyList<Action>(), sent.toList())
+    }
+
+    @Test fun aTabCommitsAnUnfinishedEditBeforeItLeaves() =
+        leftWithAnUnfinishedGift(Action.Ui(UiAction.SelectTab(ShellTab.WALLET))) { rule.onNodeWithTag(Ids.TAB_WALLET).settledClick(rule) }
+
+    @Test fun systemBackCommitsAnUnfinishedEditBeforeItLeaves() =
+        leftWithAnUnfinishedGift(Action.Ui(UiAction.NavBack)) { direct!!.onActivity { it.onBackPressedDispatcher.onBackPressed() } }
+
+    @Test fun theBackArrowOfTheWritingDefaultsCommitsAnUnfinishedEditFirst() =
+        leftWithAnUnfinishedGift(Action.Ui(UiAction.NavBack), composeOnly = true) { rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule) }
 
     @Test fun aRefusedAddressEnteredAgainIsSentAgain() {
         val shell = ExplorerShell().also { it.show() }

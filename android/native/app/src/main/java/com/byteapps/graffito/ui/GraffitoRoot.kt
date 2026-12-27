@@ -380,7 +380,11 @@ fun GraffitoContent(
         route == Route.NOTEBOOKS || route == Route.ONBOARDING ||
             (route == Route.TERMS && ui.termsAcceptMode)
         )
-    BackHandler(enabled = shellHandlesBack) { dispatch(Action.Ui(UiAction.NavBack)) }
+    // A field of Settings commits when it loses the focus, so a way out takes the focus first, as a row there does
+    // (SettingsRow): left to the screen going away, the edit was sent after the tap that left.
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val leave = { a: Action -> if (route == Route.SETTINGS) focus.clearFocus(); dispatch(a) }
+    BackHandler(enabled = shellHandlesBack) { leave(Action.Ui(UiAction.NavBack)) }
 
     // Screens that show key material are capture-proof (the Slint app's list) while "Block screenshots" is on.
     // A private note's detail is capture-proof too (plan decision 10): the Slint list plus the note text.
@@ -472,7 +476,7 @@ fun GraffitoContent(
     Scaffold(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         contentWindowInsets = WindowInsets(0),
-        bottomBar = { if (tab != null) GraffitoNavigationBar(tab) { dispatch(it) } },
+        bottomBar = { if (tab != null) GraffitoNavigationBar(tab, leave) },
         snackbarHost = {
             Column {
                 if (message != null) {
@@ -487,7 +491,7 @@ fun GraffitoContent(
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "route",
         ) { r ->
-            val back = { dispatch(Action.Ui(UiAction.NavBack)) }
+            val back = { leave(Action.Ui(UiAction.NavBack)) }
             // The outgoing screen stays composed through the exit transition, so it keeps the flag.
             if (isSecureRoute(r, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty())) HoldSecure(sw)
             when (r) {

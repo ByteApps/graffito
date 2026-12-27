@@ -29,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.GraffitoContent
 import androidx.core.view.WindowInsetsCompat
@@ -287,6 +288,28 @@ class WaveFiveAScreensTest {
         rule.onAllNodesWithTag(Ids.SET_COINS_SEGMENT)[0].settledClick(rule)
         rule.onAllNodesWithTag(Ids.SET_COINS_SEGMENT)[1].settledClick(rule)
         assertEquals(listOf<Action>(Action.Ui(UiAction.SetCoinsSegment("notebook")), Action.Ui(UiAction.SetCoinsSegment("spending"))), sent)
+    }
+
+    private fun showAtTheLargestFont(v: ScreenViews) {
+        views = v
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }) }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    @Test fun theWalletSegmentsKeepAGapWhenTheyWrap() {
+        showAtTheLargestFont(fixture("coins-spending"))
+        rule.assertWrappedChipsHaveAGap(Ids.SET_COINS_SEGMENT, listOf("Notebooks", "Spending wallet"))
+    }
+
+    @Test fun theChipsOfTheSweepFormKeepAGapWhenTheyWrap() {
+        val v = fixture("sweep-ready")
+        showAtTheLargestFont(v.copy(sweep = v.sweep.copy(sweepLocktimeExpanded = true)))
+        rule.assertWrappedChipsHaveAGap(Ids.SET_SWEEP_TIER, listOf("Economy", "Normal", "Fast", "Custom"))
+        rule.assertWrappedChipsHaveAGap(Ids.SET_SWEEP_LOCKTIME, listOf("Chain height", "Zero", "Custom"))
     }
 
     @Test fun combiningSpendingCoinsNeedsTwoOfThem() {

@@ -114,6 +114,8 @@ class WaveSixScreenshotsTest {
                 pqImportError = "Could not read your saved quantum key. A new one would replace it.",
                 pqImportErrorKind = QuantumMessageKind.KEY_STATE, pqKeyState = QuantumKeyState.UNREAD,
             ))) { it.onNodeWithTag(Ids.PQ_ERROR).assertIsDisplayed(); Unit },
+            // A WIF or hex key has none either, and can have a separate one.
+            Shot("quantum-keys-none-to-share", Route.QUANTUM_KEYS, noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqKeyFingerprint = ""), ui = noKey.ui.copy(watchOnly = false))),
             // A view-only identity has no seed-derived key: no card, Copy off with its reason.
             Shot("quantum-keys-view-only", Route.QUANTUM_KEYS, noKey.copy(quantumKeys = noKey.quantumKeys.copy(pqKeyFingerprint = ""), ui = noKey.ui.copy(watchOnly = true))),
             Shot("quantum-keys-lost", Route.QUANTUM_KEYS, fixture("quantum-keys-lost")) {
@@ -187,5 +189,5 @@ class WaveSixScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 22 }
+    companion object { const val SHOT_COUNT = 23 }
 }

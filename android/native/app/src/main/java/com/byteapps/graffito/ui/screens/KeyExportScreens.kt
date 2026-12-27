@@ -225,11 +225,14 @@ fun PrivateKeysScreen(
 
 // ----------------------------------------------------------------- quantum keys
 
+/** The intro for a key that has no quantum key of its own to share. */
+internal const val OWN_QUANTUM_KEY_INTRO = "A separate quantum key, under Advanced, can protect your notes to yourself against future quantum computers."
+
 private val PQ_LEVELS = listOf("512", "768", "1024")
 
 /**
  * Whether the shell's line is pinned: always, except that a key that can't be opened has a card that says so and has
- * Remove, and the line keeps Advanced, where the card is, open. A key that could not be read has no such card.
+ * Remove. A line that is not pinned does not hold Advanced open either. A key that could not be read has no such card.
  */
 private fun quantumLinePinned(ui: UiView, view: QuantumKeysView): Boolean = !(
     view.pqImportErrorKind == QuantumMessageKind.KEY_STATE && view.pqKeyState == QuantumKeyState.LOST && ui.pqImportFp.isNotEmpty()
@@ -282,8 +285,9 @@ fun QuantumKeysScreen(
     }
     // The remove confirm (local: `PqImportRemove` asks no question of its own; the shell goes on to the prompt, or removes). Not secret.
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    // A message is about something inside Advanced: keep it open while there is one.
-    val open = advanced || view.pqImportError.isNotEmpty()
+    // A message in the bar is about something inside Advanced: keep it open while there is one. The hidden line of a
+    // lost key does not count, or the row could not close it.
+    val open = advanced || (view.pqImportError.isNotEmpty() && quantumLinePinned(ui, view))
     val extra = rememberShellField(view.pqGenExtra.reveal(), ViewSection.QUANTUM_KEYS) { input(ViewInput.PqGenExtra(RedactedSecret(it))) }
     val importField = rememberShellField(view.pqImportText.reveal(), ViewSection.QUANTUM_KEYS) { input(ViewInput.PqImportText(RedactedSecret(it))) }
     // Generate and Import write the keychain: a second tap before the shell answers must not run it again.
@@ -309,10 +313,12 @@ fun QuantumKeysScreen(
         },
     ) { pad ->
         ScreenColumn(pad, ime = false) {
-            Text(
+            // A key without a recovery phrase or extended key (WIF, hex) has no such key, only one made or imported under Advanced.
+            if (hasDerived) Text(
                 "A quantum receive key for this notebook, layered on top of your normal note encryption. Share the public half so others can seal directed notes to you with quantum protection — it comes back whenever you restore your key.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+            else if (!ui.watchOnly) Text(OWN_QUANTUM_KEY_INTRO, style = MaterialTheme.typography.bodyMedium)
             if (hasDerived) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
