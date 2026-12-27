@@ -358,21 +358,29 @@ fn damaged_qr_drawings_do_not_panic() {
         seed ^= seed << 17;
         (seed % m as u64) as usize
     };
-    for (name, data, rows) in stored_codes() {
+    let mut read_damaged = |rows: &[Vec<bool>], flips: usize| {
         let n = rows.len();
-        let mut repaired = 0;
-        for round in 0..60 {
-            let mut r = rows.clone();
-            // From one flipped module up to about one in six.
-            for _ in 0..1 + round * n * n / 360 {
-                let (x, y) = (next(n), next(n));
-                r[y][x] = !r[y][x];
-            }
-            let (luma, side) = picture(&r);
-            let got = decode_frame(&luma, side, side, side).unwrap();
-            repaired += got.iter().any(|p| p == data.as_bytes()) as usize;
+        let mut r = rows.to_vec();
+        for _ in 0..flips {
+            let (x, y) = (next(n), next(n));
+            r[y][x] = !r[y][x];
         }
-        assert!(repaired > 0, "{name}");
+        let (luma, side) = picture(&r);
+        decode_frame(&luma, side, side, side).unwrap()
+    };
+    // Four flipped modules: how many of 40 drawings must still be read. With
+    // rqrr 0.11 it is 24, 31, 35 and 37.
+    let least = [("digits", 20), ("address", 26), ("ur-part", 30), ("descriptor", 32)];
+    for ((name, data, rows), (least_name, least)) in stored_codes().into_iter().zip(least) {
+        assert_eq!(name, least_name);
+        let repaired = (0..40)
+            .filter(|_| read_damaged(&rows, 4).iter().any(|p| p == data.as_bytes()))
+            .count();
+        assert!(repaired >= least, "{name}: {repaired} of 40");
+        // From one flipped module up to about one in six.
+        for round in 0..60 {
+            read_damaged(&rows, 1 + round * rows.len() * rows.len() / 360);
+        }
     }
 }
 

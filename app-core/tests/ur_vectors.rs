@@ -80,11 +80,17 @@ fn the_old_mixed_parts_alone_or_with_gaps_are_read() {
 fn the_progress_never_falls() {
     let mut dec = UrDecoder::new();
     let mut last = dec.progress();
+    let mut before_the_end = last;
     assert_eq!(last, 0.0);
     for p in lines("multi") {
         dec.receive(&p).unwrap();
         assert!(dec.progress() >= last && dec.progress() > 0.0);
         last = dec.progress();
+        if !dec.is_complete() {
+            before_the_end = last;
+        }
     }
     assert!(dec.is_complete() && last <= 1.0);
+    // A fraction of the whole, not a hundredth of it.
+    assert!(before_the_end > 0.5, "{before_the_end}");
 }
