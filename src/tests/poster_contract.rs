@@ -30,3 +30,10 @@ fn a_poster_built_from_a_window_is_attached_and_a_detached_one_is_not() {
     assert!(slint_poster(app.as_weak()).is_attached());
     assert!(!Poster::detached().is_attached());
 }
+
+/// A code of another type must not end or block the scan of an account.
+#[test]
+fn the_slint_account_scan_takes_account_codes_only() {
+    let lib = include_str!("../lib.rs");
+    assert!(lib.contains("UrDecoder::for_accounts()") && !lib.contains("ur::UrDecoder::new()"));
+}

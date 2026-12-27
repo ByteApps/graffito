@@ -42,19 +42,12 @@ impl State {
     }
 }
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// A stub `State` whose config, index and store files go to a private temp
 /// directory (never the working directory).
 fn stub() -> State {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    let dir = std::env::temp_dir().join(format!(
-        "graffito-onboarding-tests-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("onboarding-tests");
     st.data_dir = dir;
     st
 }

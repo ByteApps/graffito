@@ -9,18 +9,9 @@ use super::*;
 use crate::{SettingsAction, TestHost};
 use std::sync::Arc;
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// A private, empty data directory for one test.
 fn fresh_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "graffito-block-screenshots-tests-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    test_dir("block-screenshots-tests")
 }
 
 /// The real boot path on [dir] (no keychain, no network).

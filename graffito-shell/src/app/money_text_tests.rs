@@ -15,8 +15,6 @@ const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon a
 const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
 const RATE: &str = "7";
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 fn coin(n: u8, value: u64) -> LedgerUtxo {
     LedgerUtxo { txid: hex::encode([n; 32]), vout: 0, value, height: Some(1), pending_spend: false }
 }
@@ -26,13 +24,7 @@ fn coin(n: u8, value: u64) -> LedgerUtxo {
 pub(super) fn wallet(material: &str, first: &[u64], second: &[u64], change: &[u64]) -> State {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    st.data_dir = std::env::temp_dir().join(format!(
-        "graffito-money-text-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    let _ = std::fs::remove_dir_all(&st.data_dir);
-    std::fs::create_dir_all(&st.data_dir).unwrap();
+    st.data_dir = test_dir("money-text");
     st.node_urls.insert("regtest".into(), "http://127.0.0.1:1".into());
     st.activate(material, false).expect("activate");
     st.ensure_notebook(0);
@@ -851,6 +843,17 @@ fn a_node_that_answered_is_not_called_unreachable() {
         assert_eq!(st.broadcast_refused("Could not publish", &raw, ""), format!("Could not publish: {sentence}{advice}"));
         assert_eq!(st.broadcast_refused("Could not publish", &raw, again.trim()), format!("Could not publish: {sentence}{again}"));
         assert_eq!(broadcast_refused_toast("Could not send again", &raw), "Could not send again.");
+    }
+    // What stands in the host's place and is none goes the way of a server's words.
+    let own = "transport: your node answered with a redirect";
+    for (tail, shown) in [
+        (": 10.0.0.5:8332", ": 10.0.0.5:8332"),
+        (": [::1]:8332", ": [::1]:8332"),
+        (": alice:hunter2", ""),
+        (": the login hunter2", ": the login"),
+        ("", ""),
+    ] {
+        assert_eq!(st.request_failed(&format!("{own}{tail}")), format!("your node answered with a redirect{shown}"), "{tail}");
     }
     // A login made of words of that message takes none of them out.
     for (user, pass) in [("wallet", "node"), ("done", "try again shortly"), ("42", "your node is rescanning")] {

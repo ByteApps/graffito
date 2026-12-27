@@ -643,7 +643,8 @@ fn pasted_wallet_text_is_never_copied_plain() {
 
 /// What is wrong with how `encrypt` and `decrypt` in the Android keychain wipe
 /// the Java array that held the secret: each must call `wipe_java_bytes` on it
-/// right after its last use, before any early return.
+/// right after its last use, before any early return: a `?` anywhere in that
+/// statement is one.
 fn unwiped_java_arrays(src: &str) -> Vec<&'static str> {
     let code: String = code_lines(src).map(|l| l.trim().to_string() + "\n").collect();
     // From the statement that last uses the array to the end of the function.
@@ -654,7 +655,7 @@ fn unwiped_java_arrays(src: &str) -> Vec<&'static str> {
         let at = body.find(last_use).expect("the use of the array");
         let mut rest = body[at..].splitn(2, ";\n");
         let used = rest.next().unwrap();
-        !used.trim_end().ends_with('?') && rest.next().unwrap_or("").starts_with("wipe_java_bytes(env, &pt);\n")
+        !used.contains('?') && rest.next().unwrap_or("").starts_with("wipe_java_bytes(env, &pt);\n")
     };
     let mut bad = Vec::new();
     if !ok("encrypt", "let ct = env.call_method(&cipher, jni_str!(\"doFinal\")") {
@@ -678,4 +679,14 @@ fn android_keychain_wipes_the_java_arrays_of_a_secret() {
     let last = src.rfind(call).unwrap();
     let no_second = format!("{}{}", &src[..last], &src[last + call.len()..]);
     assert_eq!(unwiped_java_arrays(&no_second), vec!["decrypt"]);
+    // an early return at the end of the statement, and inside it
+    for (used, early, name) in [
+        ("&[JValue::Object(&pt)]).and_then(|v| v.l());", "&[JValue::Object(&pt)]).and_then(|v| v.l())?;", "encrypt"),
+        ("&[JValue::Object(&pt)]).and_then(|v| v.l());", "&[JValue::Object(&pt)])?.l();", "encrypt"),
+        ("env.convert_byte_array(&pt).map(Zeroizing::new);", "env.convert_byte_array(&pt).map(Zeroizing::new)?;", "decrypt"),
+        ("env.convert_byte_array(&pt).map(Zeroizing::new);", "env.convert_byte_array(&pt).and_then(|v| Ok(Zeroizing::new(check(v)?)));", "decrypt"),
+    ] {
+        assert_eq!(src.matches(used).count(), 1, "{used}");
+        assert_eq!(unwiped_java_arrays(&src.replacen(used, early, 1)), vec![name], "{early}");
+    }
 }
