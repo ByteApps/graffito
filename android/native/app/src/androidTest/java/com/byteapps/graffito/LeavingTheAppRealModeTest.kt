@@ -183,6 +183,7 @@ class LeavingTheAppRealModeTest {
     private fun confirmImport() {
         rule.waitUntil(WAIT_MS) { !rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled) }
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         assertTrue("the import saved the key", RealEnv.blob.exists())
     }

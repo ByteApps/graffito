@@ -87,7 +87,7 @@ Settings groups, on every platform: Key and account, Notes, Connection, Advanced
 
 Three areas on every platform: **Notes** (notebooks, a notebook's notes, a note, Write, Review), **Wallet** (balance, receive, coins, Transactions, Combine coins, Send all funds out, External wallets) and **Settings**.
 
-First run has no tabs or sidebar: terms on its own page with its own "I understand and accept", then Welcome. "Create a new key" goes straight to the recovery phrase (24 words, this device's randomness), then Check your backup. 12 or 18 words, dice and extra randomness sit under "More options" on Welcome; there is no separate page asking where randomness comes from. "I already have a key" goes to import. One decision per page, the main action pinned at the bottom.
+First run has no tabs or sidebar: terms on its own page with its own "I understand and accept", then Welcome. "Create a new key" goes straight to the recovery phrase (24 words, this device's randomness), then Check your backup. "Create with dice" is a door of Welcome on a phone with no key; with a saved or lost key it is the first item under "More options", where 12 or 18 words (with the line "12 and 18 words are safe today. 24 leaves more margin.") and "Add your own randomness…" always sit ("It can only add to this phone’s randomness."). There is no separate page asking where randomness comes from. "I already have a key" goes to import. One decision per page, the main action pinned at the bottom.
 
 The shell owns navigation. A front end derives its stack from the shell's route and sends back as an action; it keeps no navigation state of its own (`apple/Graffito/Navigation.swift`, `ui/Navigation.kt`).
 
@@ -149,6 +149,8 @@ Rules that go with the table:
 - An error is never an alert. Alerts are for decisions.
 - A dialog has one commit button, and it commits every field in the dialog.
 - Anything that can open from inside a sheet or dialog (the scanner) opens above it.
+- **Decided 2026-12-27: dice.** The dice mix with the phone's randomness unless the "Dice only" switch is on. It is off at first, keeps the rolls when flipped, and its whole row is the target. The screen always says whether the rolls alone recover the key: mixed shows no minimum and no fingerprint, and its button is "Create key"; dice only shows the minimum ("N more rolls needed" by the button), the fingerprint and how to check it, and "Create key from these rolls". A pattern in the rolls is a warning by the button; it never blocks. The number keys do not move as rolls come in or as the warning appears. On a window under 700 dp high only the current mode's count text reserves its room, and the text of the pinned bar stops growing at 1.3 times.
+- **Decided 2026-12-27: questions before an import.** A published example phrase, or one with many repeated words, is asked about with the shell's words; "Use it anyway" goes on and Cancel keeps the text. For a published phrase Cancel is the button that stands out and "Use it anyway" is in the error colour. The replace question follows as a second one. The front end asks nothing of its own before an import. No screen claims to measure how strong a phrase is.
 - Creating or importing a key while a saved key or wallet file exists asks first ("Replace the saved key?"), then asks for device authentication (fingerprint, face, PIN or passcode), on every platform. There is no device authentication when the device has no screen lock or the saved key can no longer be opened; the question is still asked. Replacing or removing the quantum key, and "Use a different key…", follow the same order.
 - The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: the view's picked format says whether Copy is offered (`recovery`, as words or SeedQR: no button), and the shell refuses a copy of the phrase whatever a front end sends (`on_copy_secret`).
 - When the chosen coins can never pay together, the message says why and what to choose instead, and offers "Choose coins" but never "Add funds": more money cannot fix it. A selection that is only too small keeps "Add funds".
@@ -236,7 +238,7 @@ Which screens are secret. "Android" and "Apple" say what code protects today.
 | Recovery phrase (backup words) | yes | yes | yes |
 | Check your backup (quiz) | yes | yes | no |
 | Import a key | yes | yes | no |
-| Dice (the rolls are the key) | yes | yes | no |
+| Dice (the rolls are the key, or part of it) | yes | yes | no |
 | Scanner, when scanning a key | yes | yes | no |
 | Private keys export | yes | yes | yes (route listed; screen not built) |
 | Quantum keys, and its private-key dialog | yes | yes | not built |
@@ -248,7 +250,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D34. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D21, D24, D26, D27, D28, D30, D31, D33.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D35. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D21, D24, D26, D27, D28, D30, D31, D33.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
@@ -273,6 +275,7 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 - **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
 - **D29.** The security label for a note to myself (`pq_security_label` in `graffito-core/src/seclabel.rs`) says "seed"; it should say "recovery phrase".
 - **D32.** On Android, an Orphaned or Dropped note in a notebook's list and in Transactions has its word in the error colour and no icon (`statusColor` in `ui/screens/HomeScreen.kt`, used by `ActivityScreen.kt`). As on the note's own screen, the word is in the label colour and an error icon has the error colour.
+- **D34.** Apple has none of the 2026-12-27 weak-key screens: no "Create with dice" door, no "Dice only" switch or mixed mode on the dice screen, no line about 12 and 18 words, and no question before an import (it does not set `asksImportQuestions`).
 
 ## Changing this guide
 

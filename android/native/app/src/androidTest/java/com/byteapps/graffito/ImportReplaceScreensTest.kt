@@ -28,11 +28,11 @@ import org.junit.Test
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ImportKeyAction
-import uniffi.graffito_shell.OnboardingAction
-import uniffi.graffito_shell.OnboardingView
+import uniffi.graffito_shell.ImportQuestion
+import uniffi.graffito_shell.UiAction
 
 /**
- * What the import screen asks and sends while a saved key would be replaced, on views made by hand: the states a real
+ * The questions the shell raises before an import, and what the import screen sends for them, on fixtures: the states a real
  * run passes through too fast to look at; and Quantum keys while the prompt before a replace or a remove is up. [ReplaceKeyRealModeTest] has the same on the real shell and key store.
  */
 class ImportReplaceScreensTest {
@@ -46,13 +46,6 @@ class ImportReplaceScreensTest {
     @After fun stop() { scenario?.close() }
 
     private fun fixture(name: String): ScreenViews = GraffitoApp.newFixture(name).let { ScreenViews.of(it).also { _ -> it.close() } }
-
-    /** The import screen with a phrase that can be imported, and what Welcome's view says about the saved key. */
-    private fun show(onboarding: OnboardingView): String {
-        val views = fixture("import-key-valid").copy(onboarding = onboarding)
-        launch(views, Ids.IMPORT_CONFIRM)
-        return views.importKey.importText.reveal()
-    }
 
     private fun launch(views: ScreenViews, ready: String) {
         state.value = views
@@ -70,44 +63,61 @@ class ImportReplaceScreensTest {
     private fun tap(tag: String) { rule.onNodeWithTag(tag).settledClick(rule) }
     private fun fieldText(): String = rule.onNodeWithTag(Ids.IMPORT_FIELD).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text ?: ""
     /** Not the ones about the window flag, which every screen sends. */
-    private fun keyActions() = sent.filter { it is Action.ImportKey || it is Action.Onboarding }
+    private fun keyActions() = sent.filter { it is Action.ImportKey || it is Action.Onboarding || it is Action.Ui && (it.v1 is UiAction.ImportQuestionAccept || it.v1 is UiAction.ImportQuestionCancel) }
     private fun import(text: String) = Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(text)))
 
-    private fun question() {
-        tap(Ids.IMPORT_CONFIRM)
-        rule.waitUntil(WAIT_MS) { count(Ids.KEY_LOST_CONFIRM) == 1 }
-        rule.waitForIdle()
+    /** A fixture's question over a phrase that can be imported; [asked] false: the screen before the shell raises it. */
+    private fun views(name: String, asked: Boolean = true): ScreenViews {
+        val q = fixture(name)
+        val base = fixture("import-key-valid")
+        return if (!asked) base else base.copy(ui = q.ui, modals = q.modals)
     }
 
-    @Test fun theQuestionComesFirstAndItsAnswerGoesBeforeTheImport() {
-        val saved = fixture("onboarding-saved-key").onboarding
-        val text = show(saved)
-        question()
-        for (t in listOf(saved.createReplaceTitle, saved.createReplaceWarning)) {
-            assertTrue("the shell gives the words", t.isNotEmpty())
-            rule.onNode(hasText(t) and hasAnyAncestor(hasTestTag(Ids.KEY_LOST_CONFIRM)), useUnmergedTree = true).assertExists()
+    private fun inDialog(text: String) =
+        rule.onNode(hasText(text) and hasAnyAncestor(hasTestTag(Ids.MODAL_IMPORT_QUESTION)), useUnmergedTree = true)
+
+    @Test fun eachQuestionShowsTheShellsWordsAndSendsItsAnswer() {
+        for ((name, kind, label) in listOf(
+            Triple("modal-import-question", ImportQuestion.PUBLISHED_PHRASE, "Use it anyway"),
+            Triple("import-question-repeated", ImportQuestion.REPEATED_WORDS, "Use it anyway"),
+            Triple("import-question-replace", ImportQuestion.REPLACE_KEY, "Replace key"),
+        )) {
+            val v = views(name)
+            assertEquals(kind, v.ui.importQuestion)
+            sent.clear()
+            launch(v, Ids.MODAL_IMPORT_QUESTION)
+            assertTrue("the shell gives the words", v.ui.importQuestionTitle.isNotEmpty() && v.ui.importQuestionText.isNotEmpty())
+            inDialog(v.ui.importQuestionTitle).assertExists()
+            inDialog(v.ui.importQuestionText).assertExists()
+            inDialog(label).assertExists()
+            assertEquals("the question sends nothing by itself", emptyList<Action>(), keyActions())
+            tap(Ids.IMPORT_QUESTION_CANCEL)
+            rule.waitUntil(WAIT_MS) { keyActions().size == 1 }
+            tap(Ids.IMPORT_QUESTION_ACCEPT)
+            rule.waitUntil(WAIT_MS) { keyActions().size == 2 }
+            assertEquals(listOf(Action.Ui(UiAction.ImportQuestionCancel), Action.Ui(UiAction.ImportQuestionAccept(kind))), keyActions())
+            scenario!!.close()
         }
-        assertEquals("the question sends nothing", emptyList<Action>(), keyActions())
-        rule.onNode(hasTestTag(Ids.NAV_BACK) and hasAnyAncestor(hasTestTag(Ids.KEY_LOST_CONFIRM))).settledClick(rule)
-        rule.waitUntil(WAIT_MS) { count(Ids.KEY_LOST_CONFIRM) == 0 }
-        assertEquals("nor does Cancel", emptyList<Action>(), keyActions())
-        assertTrue("which keeps the text", fieldText() == text)
-
-        question()
-        tap(Ids.KEY_LOST_CONFIRM_CREATE)
-        rule.waitUntil(WAIT_MS) { keyActions().size >= 2 }
-        rule.waitForIdle()
-        assertEquals(listOf(Action.Onboarding(OnboardingAction.CreateAcknowledgeReplace), import(text)), keyActions())
-        assertEquals("the question is closed", 0, count(Ids.KEY_LOST_CONFIRM))
     }
 
-    /** Not known yet whether a key is saved: the shell takes no answer then, and says itself why it does not import. */
-    @Test fun beforeTheBootCheckHasAnsweredNothingIsAsked() {
-        val text = show(fixture("onboarding-saved-key").onboarding.copy(createGuardPending = true))
+    /** The screen asks nothing of its own, also with a saved key: Import sends the text, and the shell asks. */
+    @Test fun importSendsAtOnceAndTheQuestionComesFromTheShell() {
+        val v = views("import-question-replace", asked = false).copy(onboarding = fixture("onboarding-saved-key").onboarding)
+        launch(v, Ids.IMPORT_CONFIRM)
+        val text = v.importKey.importText.reveal()
         tap(Ids.IMPORT_CONFIRM)
         rule.waitUntil(WAIT_MS) { keyActions().isNotEmpty() }
+        rule.waitForIdle()
         assertEquals(listOf(import(text)), keyActions())
+        assertEquals(0, count(Ids.MODAL_IMPORT_QUESTION))
         assertEquals(0, count(Ids.KEY_LOST_CONFIRM))
+        // The shell's question, then its Cancel: the text stays, and Import is free again at once.
+        state.value = views("modal-import-question")
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_IMPORT_QUESTION) == 1 }
+        state.value = v
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_IMPORT_QUESTION) == 0 }
+        assertTrue("the text is kept", fieldText() == text)
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsEnabled()
     }
 
     @Test fun theQuantumKeyIsNotChangedByASecondTapWhileTheCheckIsUp() {
@@ -140,11 +150,11 @@ class ImportReplaceScreensTest {
 
     /** Longer than [com.byteapps.graffito.ui.screens.ActionGuard]'s own limit, as a prompt can be. */
     @Test fun importIsDisabledForAsLongAsTheCheckIsUp() {
-        show(fixture("onboarding-saved-key").onboarding)
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsEnabled()
-        question()
-        tap(Ids.KEY_LOST_CONFIRM_CREATE)
+        launch(views("import-question-replace"), Ids.MODAL_IMPORT_QUESTION)
+        tap(Ids.IMPORT_QUESTION_ACCEPT)
         lockCheckUp.value = true
+        state.value = views("import-question-replace", asked = false)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_IMPORT_QUESTION) == 0 }
         rule.waitForIdle()
         // The guard's limit runs on the test clock, which does not move by itself.
         rule.mainClock.advanceTimeBy(3_500)

@@ -1,5 +1,7 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,6 +21,7 @@ import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.ScreenViews
 import com.byteapps.graffito.ui.SecureWindow
+import androidx.compose.ui.test.assertIsDisplayed
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,7 +35,8 @@ import uniffi.graffito_shell.Route
 /**
  * Screenshots of every onboarding state (`ob-<state>-<variant>.png`) in light, dark, the largest font
  * scale, and dark with the largest font scale, taken from the display with the system's own night mode
- * and font scale (restored afterwards).
+ * and font scale (restored afterwards). The key screens are also taken in a 360 x 640 dp window at the
+ * largest font (`-small-large`), with the display's size and density set for that pass and reset after.
  *
  * With "Block screenshots" on, the recovery phrase, import and quiz screens set FLAG_SECURE in the real activity, which turns a
  * screenshot black. Here the production composables are rendered by [GraffitoContent] in a plain
@@ -48,9 +52,11 @@ class OnboardingScreenshotsTest {
     private var previousNight: String? = null
     private var previousFontScale: String? = null
     private var saved = false
+    private var resized = false
 
     @After fun restore() {
         scenario?.close()
+        if (resized) { TestEnv.shell("wm size reset"); TestEnv.shell("wm density reset") }
         if (!saved) return
         previousNight?.let { TestEnv.shell("cmd uimode night $it") }
         TestEnv.restoreSetting("system", "font_scale", previousFontScale)
@@ -141,6 +147,9 @@ class OnboardingScreenshotsTest {
         rule.onNodeWithText("Cancel").settledClick(rule); rule.waitForIdle(); Thread.sleep(400)
         show(fixture("onboarding-saved-key"))
         snap("welcome-saved-key")
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.waitForIdle(); Thread.sleep(700)
+        snap("more-options-saved-key")
+        TestEnv.systemBack(); rule.waitForIdle(); Thread.sleep(400)
 
         // Recovery phrase: 12 and 24 words.
         show(fixture("backup-words").let { it.copy(ui = it.ui.copy(backupWordList = RedactedSecretList(words24.take(12)))) })
@@ -170,14 +179,22 @@ class OnboardingScreenshotsTest {
         show(fixture("import-key").let { it.copy(importKey = it.importKey.copy(importText = secret(""), importReady = false, importFeedbackKind = ImportFeedbackKind.Empty, importNotice = "Nothing to paste. Copy your recovery phrase or key first.", importSuggestions = secret(""))) })
         snap("import-notice")
 
-        // Import over a saved key: the question, opened with Import, and the line after a prompt that was not passed.
-        val over = fixture("import-key-valid").copy(onboarding = fixture("onboarding-saved-key").onboarding)
-        show(over)
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).settledClick(rule)
-        rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.KEY_LOST_CONFIRM).fetchSemanticsNodes().size == 1 }
-        rule.waitForIdle(); Thread.sleep(700)
-        snap("import-replace-dialog")
-        rule.onNodeWithText("Cancel").settledClick(rule); rule.waitForIdle(); Thread.sleep(400)
+        // The shell's questions before an import.
+        val valid = fixture("import-key-valid")
+        fun question(name: String) = fixture(name).let { q -> valid.copy(ui = q.ui, modals = q.modals) }
+        for ((fixtureName, shotName) in listOf(
+            "modal-import-question" to "import-question-published",
+            "import-question-repeated" to "import-question-repeated",
+            "import-question-replace" to "import-question-replace",
+        )) {
+            show(question(fixtureName))
+            rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_IMPORT_QUESTION).fetchSemanticsNodes().size == 1 }
+            rule.waitForIdle(); Thread.sleep(700)
+            snap(shotName)
+            show(valid)
+        }
+        // The lines after a question and a prompt that did not end in an import.
+        val over = valid.copy(onboarding = fixture("onboarding-saved-key").onboarding)
         show(over.copy(importKey = over.importKey.copy(importNotice = "Not confirmed, so your saved key was not replaced.")))
         snap("import-not-confirmed")
         show(over.copy(importKey = over.importKey.copy(importNotice = "Not saved: this phone still has its old key. Try again to replace it.")))
@@ -185,13 +202,6 @@ class OnboardingScreenshotsTest {
         // A message longer than its share of the screen: it scrolls, the arrow says so, and Import stays.
         show(over.copy(importKey = over.importKey.copy(importNotice = List(8) { "Not saved: this phone still has its old key. Try again to replace it." }.joinToString(" "))))
         snap("import-notice-more")
-        // The same question while the saved key can no longer be opened.
-        show(over.copy(onboarding = fixture("onboarding-key-lost").onboarding))
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).settledClick(rule)
-        rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.KEY_LOST_CONFIRM).fetchSemanticsNodes().size == 1 }
-        rule.waitForIdle(); Thread.sleep(700)
-        snap("import-replace-dialog-key-lost")
-        rule.onNodeWithText("Cancel").settledClick(rule); rule.waitForIdle(); Thread.sleep(400)
 
         // Import: a phrase still being typed is neutral, not an error: the core says "N of 12 words".
         show(fixture("import-key-incomplete"))
@@ -229,7 +239,7 @@ class OnboardingScreenshotsTest {
                     newWordCount = 24, diceCount = count,
                     diceHash = secret(if (count == 0) "" else "9f2c41d7a0b83e5c61f4d2a7b9083ce1"),
                 ),
-                dice = it.dice.copy(diceNeeded = 50, diceReady = ready, diceHash2 = secret(if (count == 0) "" else "4a7e10c5d83b92f6a1e0c47d5b2983fa")),
+                dice = it.dice.copy(diceNeeded = 99, diceGoal = 99, diceMissing = 99 - count, diceReady = ready, diceHash2 = secret(if (count == 0) "" else "4a7e10c5d83b92f6a1e0c47d5b2983fa")),
             )
         }
         show(dice(0, false))
@@ -238,17 +248,92 @@ class OnboardingScreenshotsTest {
         for (k in 1..12) { rule.onNodeWithTag(Ids.diceFace(faces[k % 6])).settledClick(rule); state.value = dice(k, false); rule.waitForIdle() }
         Thread.sleep(500)
         snap("dice-mid")
-        for (k in 13..50) { rule.onNodeWithTag(Ids.diceFace(faces[k % 6])).settledClick(rule); state.value = dice(k, k >= 50); rule.waitForIdle() }
+        for (k in 13..99) { rule.onNodeWithTag(Ids.diceFace(faces[k % 6])).settledClick(rule); state.value = dice(k, k >= 99); rule.waitForIdle() }
         Thread.sleep(500)
         snap("dice-ready")
-        val ready = dice(50, true)
+        val ready = dice(99, true)
         state.value = ready.copy(ui = ready.ui.copy(showDiceClearConfirm = true), modals = listOf(Modal.DICE_CLEAR_CONFIRM))
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_DICE_CLEAR_CONFIRM).fetchSemanticsNodes().size == 1 }
         rule.waitForIdle(); Thread.sleep(900)
         snap("dice-start-over-dialog")
-        assertEquals(28, n)
+        // Mixed with the phone's randomness, and dice only short of the minimum and with a pattern.
+        for (name in listOf("dice-mixed-empty", "dice-mixed", "dice-only", "dice-only-pattern")) {
+            showRolled(name)
+            snap("$name-state")
+            rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).performScrollTo(); rule.waitForIdle(); Thread.sleep(400)
+            if (scale >= 2.0f) snap("$name-switch")
+            if (name == "dice-only-pattern") {
+                rule.onNode(androidx.compose.ui.test.hasText("Check it yourself:", substring = true)).performScrollTo()
+                rule.waitForIdle(); Thread.sleep(400)
+                snap("$name-end")
+            }
+            // Back to the top for the next one.
+            state.value = fixture("onboarding"); settle(Route.ONBOARDING)
+        }
+        assertEquals(if (scale >= 2.0f) 39 else 35, n)
         // Collected over the whole pass so one run names every offender, not only the first.
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
+    }
+
+    /** 360 x 640 dp at the largest font: Welcome, and the dice with a warning (the count, then the faces). */
+    /**
+     * A dice fixture with its rolls tapped first: the screen lists only the rolls it saw itself, so a fixture
+     * shown on its own reads "–" there. 1, 2, 3 over and over, the drafts' rolls.
+     */
+    private fun showRolled(name: String) {
+        val target = fixture(name)
+        show(target.copy(ui = target.ui.copy(diceCount = 0)))
+        repeat(target.ui.diceCount) { rule.onNodeWithTag(Ids.diceFace(it % 3 + 1)).performSemanticsAction(SemanticsActions.OnClick) }
+        rule.waitForIdle()
+        show(target)
+    }
+
+    @Test fun smallWindowLargestFont() {
+        resized = true
+        TestEnv.shell("wm size 1080x1920")
+        TestEnv.shell("wm density 480")
+        checkOverflow = true
+        overflows.clear()
+        previousNight = TestEnv.nightMode()
+        previousFontScale = TestEnv.getSetting("system", "font_scale")
+        saved = true
+        TestEnv.shell("cmd uimode night no")
+        TestEnv.shell("settings put system font_scale 2.0")
+        state.value = fixture("onboarding")
+        scenario = launchComposeAwaiting(
+            rule, "the small window pass",
+            configApplied = { Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f && it.resources.configuration.screenWidthDp == 360 },
+            ready = { rule.onAllNodesWithTag(Ids.screen(Route.ONBOARDING)).fetchSemanticsNodes().size == 1 },
+            configTimeoutMs = 10_000, readyTimeoutMs = 10_000,
+            content = { a ->
+                a.enableEdgeToEdge()
+                val noWindow = SecureWindow()
+                a.setContent { GraffitoTheme { state.value?.let { GraffitoContent(it, {}, secureWindow = noWindow) } } }
+            },
+        )
+        settle(Route.ONBOARDING)
+        Thread.sleep(1500)
+        shot("welcome", "small-large")
+        showRolled("dice-only-pattern")
+        rule.onNodeWithTag(Ids.DICE_WARNING).assertIsDisplayed()
+        shot("dice-only-pattern-state", "small-large")
+        val warning = rule.onNodeWithTag(Ids.DICE_WARNING).fetchSemanticsNode().boundsInWindow
+        rule.onNodeWithTag(Ids.DICE_UNDO).performScrollTo(); rule.waitForIdle(); Thread.sleep(500)
+        // The faces are reached with the warning still in view, and it has not moved.
+        rule.onNodeWithTag(Ids.DICE_WARNING).assertIsDisplayed()
+        assertEquals(warning, rule.onNodeWithTag(Ids.DICE_WARNING).fetchSemanticsNode().boundsInWindow)
+        rule.onNodeWithTag(Ids.diceFace(4)).assertIsDisplayed()
+        shot("dice-only-pattern-keys", "small-large")
+        state.value = fixture("onboarding"); settle(Route.ONBOARDING)
+        show(fixture("dice-mixed"))
+        shot("dice-mixed-state", "small-large")
+        state.value = fixture("onboarding"); settle(Route.ONBOARDING)
+        val q = fixture("modal-import-question")
+        show(fixture("import-key-valid").copy(ui = q.ui, modals = q.modals))
+        rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_IMPORT_QUESTION).fetchSemanticsNodes().size == 1 }
+        rule.waitForIdle(); Thread.sleep(700)
+        shot("import-question-published", "small-large")
+        if (overflows.isNotEmpty()) throw AssertionError("Text overflows (small window):\n  " + overflows.joinToString("\n  "))
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)

@@ -94,6 +94,7 @@ class WaveThreeRealModeTest {
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveThreeRealModeTest", RealEnv.ABANDON))
         rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         tap(Ids.notebookRow(0))
         waitRoute(Route.HOME)
@@ -119,6 +120,7 @@ class WaveThreeRealModeTest {
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveThreeRealModeTest", RealEnv.ABANDON))
         rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         tap(Ids.TAB_SETTINGS)
         waitRoute(Route.SETTINGS)
@@ -170,6 +172,7 @@ class WaveThreeRealModeTest {
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveThreeRealModeTest", RealEnv.ABANDON))
         rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         tap(Ids.TAB_SETTINGS)
         waitRoute(Route.SETTINGS)
