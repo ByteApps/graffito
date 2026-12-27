@@ -1,0 +1,1 @@
+- Every question about a private key closes in the background: the one before the derived quantum key is copied stayed open, unlike the one before an export. Rule: a new dialog that guards or shows key material is closed in `State::close_shown_keys`. Gate: `the_question_before_a_backup_closes_in_the_background` in `graffito-shell/src/app/away_tests.rs`.

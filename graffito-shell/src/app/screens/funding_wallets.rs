@@ -174,7 +174,9 @@ pub fn apply_funding_activation(
             if stay_on_payfrom || st.view.ui.funding_return != Route::Sweep {
                 st.choose_used_wallet_coins();
             }
-            st.view.ui.status = if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
+            // The send form says it in its cost line.
+            let says = empty && (stay_on_payfrom || st.view.ui.funding_return != Route::Sweep);
+            st.view.ui.status = if says { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
             if stay_on_payfrom {
                 st.view.ui.fund_external = true;
                 st.view.ui.spend_from_wallet = false;
@@ -422,10 +424,11 @@ pub fn on_fund_rename_start(&mut self, id: String, label: String) {
 
 /// What a wallet-export import says: how many wallets it added, and plainly
 /// when every one was already in the list (a repeat scan added nothing).
-/// `found` counts the wallets in it, not their spellings.
+/// `found` counts the wallets in it, not their spellings, and only those that
+/// can be used: a file of refused ones (with a script tree) has none.
 pub(crate) fn import_summary(added: usize, found: usize) -> String {
     match (added, found) {
-        (0, 0) => "No taproot or segwit wallet was found.".into(),
+        (0, 0) => "No wallet that can be used here was found.".into(),
         (0, 1) => "That wallet is already in your list.".into(),
         (0, _) => "Those wallets are already in your list.".into(),
         (1, _) => "Added 1 wallet.".into(),
@@ -439,7 +442,7 @@ mod import_summary_tests {
 
     #[test]
     fn a_repeat_import_says_the_wallet_is_already_listed() {
-        assert_eq!(import_summary(0, 0), "No taproot or segwit wallet was found.");
+        assert_eq!(import_summary(0, 0), "No wallet that can be used here was found.");
         assert_eq!(import_summary(0, 1), "That wallet is already in your list.");
         assert_eq!(import_summary(0, 3), "Those wallets are already in your list.");
         assert_eq!(import_summary(1, 1), "Added 1 wallet.");

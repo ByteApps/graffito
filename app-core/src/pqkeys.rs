@@ -220,11 +220,11 @@ pub enum PqKeySource {
 /// on the contact (a contact's pq key exists to seal notes TO them, never
 /// to decrypt anything ourselves), so no secret material leaks into
 /// `Contact::mlkem_ek` even if the caller pastes a full private export by
-/// mistake.
+/// mistake. The error's text is a sentence for the screen, as it is.
 pub fn set_contact_pq_key(
     contact: &mut crate::store::Contact,
     input: &str,
-) -> Result<String, crate::Error> {
+) -> Result<String, crate::pgp_import::ImportError> {
     use notes_core::pq::{export_public, fingerprint as pq_fingerprint, import_public};
 
     // Native public armor first (the common case: a contact shared their
@@ -233,8 +233,7 @@ pub fn set_contact_pq_key(
     let (alg, ek) = match import_public(input) {
         Ok(v) => v,
         Err(_) => {
-            let imported = crate::pgp_import::parse_mlkem_key(input)
-                .map_err(|e| crate::Error::Store(e.to_string()))?;
+            let imported = crate::pgp_import::parse_mlkem_key(input)?;
             let alg = MlKemAlg::from_id(match imported.alg {
                 crate::pgp_import::MlKemLevel::MlKem512 => 0x01,
                 crate::pgp_import::MlKemLevel::MlKem768 => 0x02,
@@ -437,7 +436,7 @@ mod tests {
     fn set_contact_pq_key_rejects_garbage() {
         let mut c = blank_contact();
         let err = set_contact_pq_key(&mut c, "not a key at all");
-        assert!(err.is_err());
+        assert!(err.unwrap_err().to_string().starts_with("This doesn't look like an OpenPGP key"));
         assert!(c.mlkem_ek.is_none());
     }
 

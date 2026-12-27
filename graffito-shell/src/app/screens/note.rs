@@ -330,6 +330,10 @@ pub fn settle_screens(&mut self) {
             self.on_open_note(id);
         }
     }
+    if was != now && now == Route::Sweep {
+        // Back from the list of external wallets, which may have changed.
+        self.update_sweep_screen();
+    }
     if was != now && self.view.ui.qr_zoom_open {
         self.view.ui.qr_zoom_open = false;
     }

@@ -1517,7 +1517,7 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
             // Reload the active store from disk (it may be source and/or
             // dest), then land on the list — the wallet-level money flow's
             // home.
-            st.reload_active_store();
+            let reloaded = st.reload_active_store();
             st.update_notebook_list();
             println!(
                 "cb: wallet-consolidate txid={txid} coins={} notebooks={} value={} fee={}",
@@ -1526,12 +1526,12 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
                 snap.value,
                 snap.fee
             );
-            st.view.ui.status = format!(
-                    "consolidated — {} sats now at {}",
-                    commas(snap.value),
-                    st.notebook_display_name(snap.dest_index)
-                )
-                .into();
+            st.view.ui.status = if reloaded {
+                format!("consolidated — {} sats now at {}", commas(snap.value), st.notebook_display_name(snap.dest_index))
+            } else {
+                println!("cb: wallet-consolidate reload err=unread");
+                crate::copy::COMBINED_NOT_REFRESHED.into()
+            };
             st.view.ui.screen = Route::Notebooks;
         }
         Err(e) => {
@@ -3166,7 +3166,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
             if quiet {
                 st.end_quiet_spending_scan(false);
             } else {
-                st.set_sync_status(&crate::copy::spending_scan_failed(&st.request_failed(&e)));
+                st.set_sync_status(&st.spending_scan_failed(&e));
             }
         }
     }

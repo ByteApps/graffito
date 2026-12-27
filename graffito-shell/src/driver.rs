@@ -892,7 +892,7 @@ fn startup(st: &mut State, ctx: &Ctx) {
                     s.spending_refresh_async();
                 });
             }
-            Err(e) => st.view.ui.status = format!("stored key failed: {e}").into(),
+            Err(_) => st.view.ui.status = crate::copy::SAVED_KEY_UNUSABLE.into(),
         }
     } else if st.auto_unlock {
         println!("cb: boot auto-unlock=1");

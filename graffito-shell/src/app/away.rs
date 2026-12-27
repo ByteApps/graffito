@@ -215,8 +215,8 @@ impl State {
     }
 
     /// Close and wipe an open private key. Private keys goes back to Settings.
-    /// A quantum key export closes with its dialog, and so does the question
-    /// before it, with nothing shown yet. Quantum keys stays: it may be open from Compose, and only its own Back leads to that draft.
+    /// A quantum key export closes with its dialog, and so do the question
+    /// before it and the one before the derived key is copied, with nothing shown yet. Quantum keys stays: it may be open from Compose, and only its own Back leads to that draft.
     fn close_shown_keys(&mut self) {
         let ui = &mut self.view.ui;
         if ui.screen == Route::PrivateKeys || self.keys.reveal_formats.is_some() {
@@ -229,6 +229,7 @@ impl State {
             self.on_pq_imported_hide_private();
         }
         self.view.ui.pq_show_export_private_confirm = false;
+        self.view.ui.pq_show_backup_confirm = false;
     }
 
     /// The imported quantum key leaves memory; it is known to be saved, so Sign

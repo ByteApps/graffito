@@ -265,6 +265,22 @@ fn a_new_contact_can_be_saved_with_a_quantum_key() {
     assert_eq!(app.rows(), [(a, "Alice".to_string())]);
 }
 
+/// A refused key is said in the importer's own sentence, for a new contact and
+/// for a saved one.
+#[test]
+fn a_refused_quantum_key_is_said_without_a_prefix() {
+    let mut app = App::list();
+    app.manage();
+    for saved in [false, true] {
+        app.pick(&address(1));
+        app.send(UiAction::ContactPqSet("not a key".into()));
+        let said = app.st.view.modals.rename_pq_error.clone();
+        assert!(said.starts_with("This doesn't look like"), "saved={saved}: {said}");
+        app.send(ModalsAction::SaveRename("Alice".into()));
+        assert_eq!(app.st.contacts.len(), 1);
+    }
+}
+
 /// The editor can be opened with any text; only an address is added.
 #[test]
 fn text_that_is_no_address_is_not_added() {
@@ -549,7 +565,7 @@ fn a_scan_that_fails_meanwhile_is_shown_on_settings_after_back() {
     assert!(refused.starts_with("Couldn't update your notes: "), "{refused}");
     for follows in [false, true] {
         let said = after(&|a| spending(a, follows));
-        assert!(said.starts_with("spending wallet scan failed: "), "follows={follows}: {said}");
+        assert!(said.starts_with("Couldn't update your spending wallet: "), "follows={follows}: {said}");
     }
     // Only a good scan of the same kind ends it.
     for running in [crate::copy::SYNCING, crate::copy::SCANNING_SPENDING] {
@@ -559,7 +575,7 @@ fn a_scan_that_fails_meanwhile_is_shown_on_settings_after_back() {
     assert_eq!(after(&|a| (notes(a), whole(a, Ok(()), Ok(()), Ok(()))).1), "");
     assert_eq!(after(&|a| (notes(a), pass_spending_scan(&mut a.st)).1), failed);
     assert_eq!(after(&|a| (spending(a, true), pass_spending_scan(&mut a.st)).1), "");
-    assert!(after(&|a| (spending(a, true), end_scan(&mut a.st, found())).1).starts_with("spending wallet scan failed: "));
+    assert!(after(&|a| (spending(a, true), end_scan(&mut a.st, found())).1).starts_with("Couldn't update your spending wallet: "));
 }
 
 /// Contacts read from contacts.json, latest use first; `change` gets each one's place.
