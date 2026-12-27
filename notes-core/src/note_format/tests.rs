@@ -3,12 +3,14 @@
 //! limits smaller than the 80 bytes that the public function is fixed to.
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::output::{data_script, public_note, read_output, record_note, DataOutput};
 use super::read::{read_note, CannotRead, Note, MAX_RECIPIENTS};
-use super::record::{Kind, Trailer, END_RECORD};
+use super::record::{Kind, Trailer, END_RECORD, PAYMENT_RECORD};
 use super::text::{clean_text, read_text, split_at_most, split_text};
 use super::{WriteError, MAX_OUTPUT_BYTES, MAX_PAYLOAD_BYTES, MAX_SCRIPT_BYTES};
+use crate::decode::decode_transaction;
 
 // --- helpers ---
 
@@ -58,6 +60,7 @@ fn verdict(note: &Note) -> &'static str {
         Note::SelfNote { .. } => "private-self-note",
         Note::ContactNote { .. } => "private-note",
         Note::End => "end",
+        Note::Payment => "payment-that-keeps-the-chain",
     }
 }
 
@@ -173,12 +176,30 @@ fn vectors_of_data_output_scripts() {
     }
 }
 
-/// Rows of `shapes` that only the checks of 4.2 and 4.4 refuse. They are not
-/// built here; the payloads alone look like a note.
-const REFUSED_BY_THE_SHAPE: [&str; 12] = [
+/// What the outputs of a transaction are, as far as the payloads decide. `None`:
+/// there is no data output. The shape (4.4) is not checked.
+fn read_outputs(scripts: &[Vec<u8>]) -> Option<Note> {
+    let outputs: Vec<DataOutput> = scripts.iter().map(|s| read_output(s)).collect();
+    let first = outputs.iter().position(|o| *o != DataOutput::Other)?;
+    let mut payloads = Vec::new();
+    for output in &outputs {
+        match output {
+            DataOutput::Payload(p) => payloads.push(*p),
+            DataOutput::Malformed => return Some(Note::NotANote),
+            DataOutput::Other => {}
+        }
+    }
+    // The change is the last output before the data; an end has none (4.4).
+    let ends = payloads[0].starts_with(&END_RECORD);
+    let recipients = slices(&scripts[..if ends { first } else { first.saturating_sub(1) }]);
+    Some(read_note(&payloads, &recipients))
+}
+
+/// Rows of `shapes` that only the checks of 4.4 refuse. They are not made
+/// here; the payloads alone look like a note.
+const REFUSED_BY_THE_SHAPE: [&str; 11] = [
     "output after the data, one input",
     "two outputs after the data",
-    "no tag",
     "no change",
     "change is not P2WPKH",
     "change is P2WSH",
@@ -200,29 +221,10 @@ fn vectors_of_shapes_as_far_as_the_payloads_decide() {
             .iter()
             .map(|o| bytes_of(o, "script"))
             .collect();
-        let outputs: Vec<DataOutput> = scripts.iter().map(|s| read_output(s)).collect();
-        let Some(first) = outputs.iter().position(|o| *o != DataOutput::Other) else {
-            assert!(what.starts_with("payment"), "{what}: no data output");
+        let Some(note) = read_outputs(&scripts) else {
+            assert_eq!(want, "payment", "{what}");
             continue;
         };
-        if outputs.contains(&DataOutput::Malformed) {
-            assert_eq!(want, "not-a-note", "{what}");
-            continue;
-        }
-        let payloads: Vec<&[u8]> = outputs
-            .iter()
-            .filter_map(|o| {
-                if let DataOutput::Payload(p) = o {
-                    Some(*p)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        // The change is the last output before the data; an end has none (4.4).
-        let ends = payloads[0].starts_with(&END_RECORD);
-        let recipients = slices(&scripts[..if ends { first } else { first.saturating_sub(1) }]);
-        let note = read_note(&payloads, &recipients);
         if REFUSED_BY_THE_SHAPE.contains(&what) {
             assert_eq!(want, "not-a-note", "{what}");
             by_shape.push(what);
@@ -230,25 +232,111 @@ fn vectors_of_shapes_as_far_as_the_payloads_decide() {
             assert_eq!(verdict(&note), want, "{what}");
         }
         // What we would write for the same content is the same bytes.
-        if let Note::Public { text, trailer } = &note {
-            if text.len() <= MAX_OUTPUT_BYTES
-                && payloads.len() == 1 + usize::from(trailer.is_some())
+        let data: Vec<Vec<u8>> = scripts
+            .into_iter()
+            .filter(|s| read_output(s) != DataOutput::Other)
+            .collect();
+        match &note {
+            Note::Public { text, trailer }
+                if text.len() <= MAX_OUTPUT_BYTES
+                    && data.len() == 1 + usize::from(trailer.is_some()) =>
             {
-                let data: Vec<&Vec<u8>> = scripts
-                    .iter()
-                    .filter(|s| read_output(s) != DataOutput::Other)
-                    .collect();
-                assert!(
-                    public_note(text, *trailer).unwrap().iter().eq(data),
-                    "{what}"
-                );
+                assert_eq!(public_note(text, *trailer), Ok(data), "{what}");
             }
+            Note::Payment => assert_eq!(record_note(&PAYMENT_RECORD), Ok(data), "{what}"),
+            Note::End => assert_eq!(record_note(&END_RECORD), Ok(data), "{what}"),
+            _ => {}
         }
     }
     by_shape.sort_unstable();
     let mut listed = REFUSED_BY_THE_SHAPE;
     listed.sort_unstable();
     assert_eq!(by_shape, listed, "a row of the list is gone");
+}
+
+/// The size is looked at before the bytes (4.2, 6.4 step 1). Of the walk to the
+/// next transaction only this is decided here: whether this one is a step.
+#[test]
+fn vectors_of_the_oversized_step() {
+    let all = vectors();
+    let mut sizes = Vec::new();
+    for row in rows(&all, "oversized_step") {
+        let count = number_of(row, "fill_count");
+        let raw = [
+            bytes_of(row, "raw_start"),
+            bytes_of(row, "fill").repeat(count),
+            bytes_of(row, "raw_end"),
+        ]
+        .concat();
+        assert_eq!(Sha256::digest(&raw)[..], bytes_of(row, "raw_sha256"));
+        let tx = decode_transaction(&raw).unwrap();
+        assert_eq!(tx.txid()[..], bytes_of(row, "txid"));
+
+        let scripts: Vec<Vec<u8>> = tx.outputs.into_iter().map(|o| o.script_pubkey).collect();
+        let note = read_outputs(&scripts).unwrap();
+        assert_eq!(verdict(&note), text_of(row, "verdict"), "{count}");
+        let step = match text_of(row, "walk_to_the_next_transaction") {
+            "proven" => true,
+            "chain-broken" => false,
+            other => panic!("{other}"),
+        };
+        assert_eq!(note != Note::NotANote, step, "{count}");
+
+        // The transaction that spends it is a step in both rows.
+        let next = decode_transaction(&bytes_of(row, "next_transaction")).unwrap();
+        let scripts: Vec<Vec<u8>> = next.outputs.into_iter().map(|o| o.script_pubkey).collect();
+        let note = read_outputs(&scripts).expect("a data output");
+        assert_ne!(note, Note::NotANote, "{count}");
+        sizes.push(count);
+    }
+    sizes.sort_unstable();
+    assert_eq!(sizes, [MAX_PAYLOAD_BYTES, MAX_PAYLOAD_BYTES + 1]);
+}
+
+/// The signed transactions of the chain that have a record. The names say what
+/// they are; the walks over them are not made here.
+#[test]
+fn vectors_of_the_records_in_the_chain() {
+    let all = vectors();
+    for (name, want) in [
+        ("t0 card hash", "card-hash"),
+        ("t1 public note", "public-note"),
+        ("t2 payment", "payment-that-keeps-the-chain"),
+        ("t2 card 1, kind 03", "card"),
+        ("t2 of an unknown kind", "cannot-read"),
+        ("t3 private note", "private-note"),
+        ("t4 end", "end"),
+        ("t4 end, then another data output", "cannot-read"),
+    ] {
+        let raw = bytes_of(&all["chain"]["transactions"], name);
+        let tx = decode_transaction(&raw).unwrap();
+        let scripts: Vec<Vec<u8>> = tx.outputs.into_iter().map(|o| o.script_pubkey).collect();
+        assert_eq!(
+            read_outputs(&scripts).as_ref().map(verdict),
+            Some(want),
+            "{name}"
+        );
+    }
+}
+
+/// How many data outputs the payload bytes take (4.5). The virtual bytes and
+/// the fees of the group belong to the whole transaction.
+#[test]
+fn vectors_of_sizes_as_far_as_the_data_outputs() {
+    let all = vectors();
+    for row in rows(&all, "sizes") {
+        let (bytes, outputs) = (number_of(row, "bytes"), number_of(row, "outputs"));
+        if bytes == 0 {
+            assert_eq!(outputs, 0, "{row}");
+            continue;
+        }
+        let mut record = vec![0; bytes];
+        record[..PAYMENT_RECORD.len()].copy_from_slice(&PAYMENT_RECORD);
+        assert_eq!(record_note(&record).unwrap().len(), outputs, "{row}");
+        // Letters without a space are cut at the same places.
+        let text = "x".repeat(bytes);
+        assert_eq!(public_note(&text, None).unwrap().len(), outputs, "{row}");
+    }
 }
 
 /// The group stores what each input is, not its bytes. A name that is not
@@ -351,10 +439,110 @@ fn vectors_of_whole_records_are_cut_and_joined_again() {
         &[],
         Note::UncheckedCard(bytes_of(card, "card")),
     );
+    // With the promise (7.8) too: nothing here looks inside a card.
+    let promise = bytes_of(card, "with_the_promise");
+    let record = [&Kind::Card.header()[..], &promise].concat();
+    check(&record, &[], Note::UncheckedCard(promise));
     let hash: [u8; 32] = bytes_of(card, "card_hash").try_into().unwrap();
     let record = bytes_of(card, "card_hash_record");
     assert_eq!(Trailer::CardHash(hash).to_bytes().as_slice(), record);
     check(&record, &[], Note::CardHash(hash));
+}
+
+/// Sealed records of the other groups: each passes the checks that need no key,
+/// also where opening it fails later.
+#[test]
+fn vectors_of_sealed_records_pass_the_checks_before_opening() {
+    let all = vectors();
+    let ask = |row: &Value, to: &[Vec<u8>], want: &str| {
+        let note = read_scripts(&record_note(&bytes_of(row, "record")).unwrap(), &slices(to));
+        assert_eq!(verdict(&note), want, "{row}");
+    };
+    let script = |row: &Value, field: &str| vec![bytes_of(row, field)];
+    ask(
+        &all["self_note_with_control_character"],
+        &[],
+        "private-self-note",
+    );
+    for row in rows(&all, "self_note_with_password_and_bad_text") {
+        ask(row, &[], "private-self-note");
+    }
+    let row = &all["all_zero_x25519_key_well_wrapped"];
+    ask(row, &script(row, "recipient_script"), "private-note");
+    // These groups do not store the scripts.
+    ask(
+        &all["different_key_for_one_recipient"],
+        &people(2),
+        "private-note",
+    );
+    for pair in rows(&all["repeated_random"], "pairs") {
+        for row in [&pair["first"], &pair["second"]] {
+            let record = bytes_of(row, "record");
+            if record[2] & 0x7f == 1 {
+                ask(row, &[], "private-self-note");
+            } else {
+                // Kind 02: the count of recipients stands behind the header.
+                // It is taken from there, so only the length is checked.
+                assert_eq!(record[2], 2, "{}", pair["what"]);
+                ask(row, &people(record[3].into()), "private-note");
+            }
+        }
+    }
+    for row in rows(&all["received_after_restore"], "notes") {
+        ask(row, &script(row, "mailbox_script"), "private-note");
+    }
+    for row in rows(&all["sender_proof"], "rows") {
+        let to: Vec<Vec<u8>> = rows(row, "recipient_scripts")
+            .iter()
+            .map(|s| hex::decode(s.as_str().unwrap()).unwrap())
+            .collect();
+        ask(row, &to, "private-note");
+    }
+}
+
+/// The rows of `refused` that need no key: a length, a count or a cost.
+#[test]
+fn vectors_of_sealed_records_refused_before_opening() {
+    let all = vectors();
+    let mut asked = 0;
+    let mut ask = |row: &Value, what: &str, record: &[u8], to: &[&[u8]]| {
+        // Null where a row does not apply, as the costs without a password.
+        let Some(want) = row["refused"][what].as_str() else {
+            return;
+        };
+        assert_eq!(verdict(&read_note(&[record], to)), want, "{what}");
+        asked += 1;
+    };
+    // The three cost bytes stand behind the header and 16 bytes of salt.
+    let with_cost = |record: &[u8], at: usize, cost: u8| {
+        let mut changed = record.to_vec();
+        changed[3 + 16 + at] = cost;
+        changed
+    };
+    for row in rows(&all, "self_notes") {
+        let record = bytes_of(row, "record");
+        ask(row, "cut to 43 bytes", &record[..43], &[]);
+        ask(row, "17 passes", &with_cost(&record, 0, 17), &[]);
+    }
+    for row in rows(&all, "private_notes") {
+        let record = bytes_of(row, "record");
+        let mut to: Vec<Vec<u8>> = rows(row, "recipients")
+            .iter()
+            .map(|r| bytes_of(r, "script"))
+            .collect();
+        ask(row, "17 passes", &with_cost(&record, 0, 17), &slices(&to));
+        ask(row, "2^19 KiB", &with_cost(&record, 1, 19), &slices(&to));
+        ask(row, "2 lanes", &with_cost(&record, 2, 2), &slices(&to));
+        ask(
+            row,
+            "second recipient missing",
+            &record,
+            &slices(&to[..to.len() - 1]),
+        );
+        to.push(vec![7; 22]);
+        ask(row, "one recipient too many", &record, &slices(&to));
+    }
+    assert_eq!(asked, 10, "a row is gone or new");
 }
 
 // --- data outputs, by hand ---
@@ -666,7 +854,7 @@ fn a_record_inside_an_output_with_text_is_not_found() {
 
 #[test]
 fn a_text_with_a_part_that_cannot_be_read_is_not_shown() {
-    let bad: [(&[u8], CannotRead); 9] = [
+    let bad: [(&[u8], CannotRead); 10] = [
         (&[0xff], CannotRead::Damaged),
         (&[0xff, 1], CannotRead::Damaged),
         (&[0xff, 1, 6], CannotRead::Damaged),
@@ -676,6 +864,7 @@ fn a_text_with_a_part_that_cannot_be_read_is_not_shown() {
         (&[0xff, 1, 0x86], CannotRead::UnknownKind(0x86)),
         (&[0xff, 1, 3], CannotRead::WrongPlace),
         (&[0xff, 1, 7], CannotRead::WrongPlace),
+        (&[0xff, 1, 8], CannotRead::WrongPlace),
     ];
     for (record, why) in bad {
         assert_eq!(
@@ -685,7 +874,7 @@ fn a_text_with_a_part_that_cannot_be_read_is_not_shown() {
         );
     }
     // With whole records of a later version or kind too.
-    for head in [[0xff, 2, 6], [0xff, 1, 8]] {
+    for head in [[0xff, 2, 6], [0xff, 1, 9]] {
         let record = [&head[..], &[7; 32]].concat();
         assert_eq!(
             verdict(&read_note(&[b"Hello", &record], &[])),
@@ -734,9 +923,29 @@ fn a_record_may_be_cut_anywhere_but_an_end_may_not() {
     );
 }
 
+/// Kind 08 has exactly three bytes and any number of recipients. Unlike an end
+/// it is not tied to the first payload.
+#[test]
+fn a_payment_that_keeps_the_chain_is_three_bytes() {
+    let to = people(3);
+    let to = slices(&to);
+    for n in 0..=to.len() {
+        assert_eq!(read_note(&[&PAYMENT_RECORD], &to[..n]), Note::Payment);
+    }
+    assert_eq!(read_note(&[&[0xff], &[1, 8]], &[]), Note::Payment);
+    for more in [&b"\0"[..], b"Hello", &PAYMENT_RECORD] {
+        let want = cannot(CannotRead::Damaged);
+        assert_eq!(read_note(&[&PAYMENT_RECORD, more], &[]), want);
+        assert_eq!(
+            read_note(&[&[&PAYMENT_RECORD[..], more].concat()], &[]),
+            want
+        );
+    }
+}
+
 #[test]
 fn every_kind_byte_is_known_or_refused() {
-    let known = [0x01, 0x81, 0x02, 0x82, 0x03, 0x04, 0x06, 0x07];
+    let known = [0x01, 0x81, 0x02, 0x82, 0x03, 0x04, 0x06, 0x07, 0x08];
     for byte in 0..=0xff {
         let kind = Kind::from_byte(byte);
         assert_eq!(kind.is_some(), known.contains(&byte), "{byte:02X}");
