@@ -23,8 +23,10 @@ pub const PSBT_UR_TYPE: &str = "crypto-psbt";
 
 /// Longest message a scan may claim to carry, in bytes.
 const MAX_MESSAGE_LEN: usize = 16 * 1024 * 1024;
-/// Most parts a message may claim to have.
-const MAX_PARTS: usize = 16 * 1024;
+/// Most parts a message may claim to have. The work per mixed part and the
+/// memory of the kept ones grow with it; at 400 bytes a part, this still
+/// carries a message of 800 kB.
+const MAX_PARTS: usize = 2 * 1024;
 /// Mixed parts kept while waiting for more. A camera that comes in after the
 /// first round sees mixed parts only, and needs about as many as the message
 /// has parts: with the library's own 128, a code of 200 parts can stay unread.
@@ -141,7 +143,7 @@ impl PsbtUrDecoder {
 
     /// Fraction reassembled so far, for a progress indicator (0.0..=1.0).
     pub fn progress(&self) -> f32 {
-        self.inner.estimated_percent_complete() as f32 / 100.0
+        self.inner.estimated_percent_complete() as f32
     }
 
     /// The reassembled PSBT bytes, once complete. Errors if the sequence is
@@ -201,7 +203,7 @@ impl UrDecoder {
 
     /// Fraction reassembled so far, for a progress indicator (0.0..=1.0).
     pub fn progress(&self) -> f32 {
-        self.inner.estimated_percent_complete() as f32 / 100.0
+        self.inner.estimated_percent_complete() as f32
     }
 }
 
@@ -266,7 +268,7 @@ mod tests {
         assert!(dec.psbt_bytes().is_err()); // nothing received yet
     }
 
-    /// One part as text, with whatever a hostile QR code may claim.
+    /// One part as text, with any numbers in its header.
     fn forged(sequence: u32, sequence_count: u32, message_length: usize, data: &[u8]) -> String {
         let fragment = Part { sequence, sequence_count, message_length, checksum: 0, data };
         UR::MultiPartDeserialized { ur_type: PSBT_UR_TYPE, fragment }.to_string()
