@@ -21,6 +21,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ContactsAction
 import uniffi.graffito_shell.HomeAction
 import uniffi.graffito_shell.Route
@@ -194,10 +195,16 @@ class PayFromRealModeTest {
             waitRoute(model.app.route())
         }
 
-        pick("Back to ${wallet.label}")
+        // The notebook pays, so the wallet is no place to pick. A pick can be older than the payer (chosen while the
+        // wallet paid); there are no coins here to change the payer with, so the shell is given that pick.
+        fun toTheWallet() = rule.onAllNodes(hasTestTag(Ids.CHANGE_PICK) and hasText("Back to ${wallet.label}", substring = true)).fetchSemanticsNodes().size
+        changeHeading().performScrollTo().assertIsDisplayed()
+        assertEquals("not offered", 0, toTheWallet())
+        model.dispatch(Action.Change(ChangeAction.ChangePick("wallet:${wallet.id}")))
         rule.waitUntil(WAIT_MS) { model.app.ui().changeChoice == "wallet:${wallet.id}" && model.app.change().changeError.isNotEmpty() }
         val why = model.app.change().changeError
         rule.waitUntil(WAIT_MS) { shown(NOTEBOOK_PAYS) == 1 }
+        assertEquals("picked, so it is there with its reason", 1, toTheWallet())
         rule.onNodeWithText(NOTEBOOK_PAYS, substring = true).performScrollTo().assertIsDisplayed()
         assertEquals("said once", 0, shown(why))
         assertEquals("no address was typed", 0, shown(PASTE_AGAIN))
@@ -210,6 +217,7 @@ class PayFromRealModeTest {
         pick("Back to your notebook")
         rule.waitUntil(WAIT_MS) { model.app.ui().changeChoice == "notebook" && model.app.change().changeError.isEmpty() }
         rule.waitUntil(WAIT_MS) { shown(why) + shown(NOTEBOOK_PAYS) == 0 }
+        rule.waitUntil(WAIT_MS) { toTheWallet() == 0 }
     }
 
     /** Waits for [done] while a wallet is added; on a timeout says [what] and where the app is. */

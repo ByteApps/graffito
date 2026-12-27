@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -350,13 +351,29 @@ class WaveSixScreensTest {
 
     @Test fun advancedOfALostKeyClosesAndOpens() {
         launch("quantum-keys-lost", Route.QUANTUM_KEYS)
+        val warning = "Notes sealed to this key can't be read on this phone. Removing it lets you add a key again."
+        // On the row itself, so a screen reader says it with "Advanced".
+        fun signs() = rule.onAllNodes(hasTestTag(Ids.PQ_ADVANCED_TOGGLE) and hasText("Your saved quantum key can't be opened")).fetchSemanticsNodes().size
         rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_KEY) == 1 } // open on arrival
+        rule.onNodeWithText(warning).performScrollTo().assertIsDisplayed()
+        assertEquals("the card says it", 0, signs())
         tap(Ids.PQ_ADVANCED_TOGGLE)
         rule.waitForIdle()
         assertEquals("closed", 0, count(Ids.PQ_REMOVE_KEY))
+        assertEquals(0, textCount(warning))
+        assertEquals("the closed row says it", 1, signs())
         tap(Ids.PQ_ADVANCED_TOGGLE)
         rule.waitForIdle()
         assertEquals("open again", 1, count(Ids.PQ_REMOVE_KEY))
+        rule.onNodeWithText(warning).performScrollTo().assertIsDisplayed()
+        assertEquals(0, signs())
+    }
+
+    @Test fun aKeyThatOpensHasNoSignOnAdvanced() {
+        launch("quantum-keys-has-key", Route.QUANTUM_KEYS)
+        assertEquals("closed", 0, count(Ids.PQ_REMOVE_KEY))
+        assertEquals(1, count(Ids.PQ_ADVANCED_TOGGLE))
+        assertEquals(0, textCount("can't be opened"))
     }
 
     @Test fun noSeparateKeyMeansNoExportOrRemove() {

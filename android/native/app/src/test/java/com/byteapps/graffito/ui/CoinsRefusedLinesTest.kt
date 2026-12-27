@@ -26,14 +26,15 @@ class CoinsRefusedLinesTest {
         // Every sentence of the shell that sends the user to Pay from can be shown there, where it must not.
         val sent = Regex(""""([^"]* in Pay from\.)"""").findAll(copy).map { it.groupValues[1] }.toList()
         assertTrue("$sent", sent.containsAll(listOf(CHOSEN_COINS_GONE, EXTERNAL_COINS_ONLY)))
-        for (said in sent) assertEquals(said.replace(" in Pay from.", " here."), wordsOnPayFrom(said))
+        for (said in sent) for (coins in listOf("below", "above")) assertEquals(said.replace(" in Pay from.", " $coins."), wordsOnPayFrom(said, coins))
     }
 
     @Test
-    fun onPayFromTheLinesSayHere() {
-        assertEquals("The coins you chose are gone. Choose coins here.", wordsOnPayFrom(CHOSEN_COINS_GONE))
-        assertEquals("Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins here.", wordsOnPayFrom(EXTERNAL_COINS_ONLY))
-        for (said in listOf(ONE_EXTERNAL_WALLET, "Coins in Pay from. More.", "")) assertEquals(said, wordsOnPayFrom(said))
+    fun onPayFromTheLinesSayWhereTheCoinsAre() {
+        assertEquals("The coins you chose are gone. Choose coins below.", wordsOnPayFrom(CHOSEN_COINS_GONE, "below"))
+        assertEquals("The coins you chose are gone. Choose coins above.", wordsOnPayFrom(CHOSEN_COINS_GONE, "above"))
+        assertEquals("Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins below.", wordsOnPayFrom(EXTERNAL_COINS_ONLY, "below"))
+        for (said in listOf(ONE_EXTERNAL_WALLET, "Coins in Pay from. More.", "")) assertEquals(said, wordsOnPayFrom(said, "below"))
     }
 
     @Test

@@ -77,9 +77,12 @@ internal fun selectedLine(coins: List<SpendCoin>): String? =
         "${c.size} ${if (c.size == 1) "coin" else "coins"} · ${groupedSats(c.sumOf { it.value.toLongOrNull() ?: 0L }.toString())} sats selected"
     }
 
-/** A sentence of the shell that ends by sending the user to Pay from, as said on Pay from itself. Any other is unchanged. */
-internal fun wordsOnPayFrom(said: String): String =
-    if (said.endsWith(TO_PAY_FROM)) said.removeSuffix(TO_PAY_FROM) + " here." else said
+/**
+ * A sentence of the shell that ends by sending the user to Pay from, as said on Pay from itself: [coins] is where the
+ * coins are from the line, "below" or "above". Any other is unchanged.
+ */
+internal fun wordsOnPayFrom(said: String, coins: String): String =
+    if (said.endsWith(TO_PAY_FROM)) said.removeSuffix(TO_PAY_FROM) + " $coins." else said
 
 private const val TO_PAY_FROM = " in Pay from."
 
@@ -145,7 +148,7 @@ fun PayFromScreen(
                         val shown = reason.takeIf { refused || it == CHOSEN_COINS_GONE }
                         if (!ui.spendEnough) {
                             Text(
-                                shown?.let(::wordsOnPayFrom) ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
+                                shown?.let { wordsOnPayFrom(it, "below") } ?: "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             if (!refused) TextButton(
@@ -185,7 +188,7 @@ fun PayFromScreen(
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                 Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
-            StatusLine(wordsOnPayFrom(statusBesideChange(ui, change)))
+            StatusLine(wordsOnPayFrom(statusBesideChange(ui, change), "above")) // under the sources
             ChangeSection(ui, change, changeDetail, changeInUse, dispatch, input, Modifier.padding(top = 12.dp).bringIntoViewRequester(changeSection))
         }
     }
