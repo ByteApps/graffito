@@ -1,0 +1,59 @@
+//! The note format of `docs/NOTE-FORMAT.md`: data outputs, public text and
+//! record headers. The format is a DRAFT and nothing calls this module yet.
+//!
+//! - [`output`]: payloads to data output scripts and back (4.3, 4.5).
+//! - [`text`]: which text is valid and how it is cut (5.2, 5.3).
+//! - [`record`]: the header of a record, and the records without a body of
+//!   their own section (6.1 to 6.3).
+//! - [`read`]: what a list of payloads is (5.1, 6.4).
+//!
+//! Not here: the tag (4.2) and the shape of the transaction (4.4). A caller
+//! checks those first and passes what it found: the payloads and the scripts
+//! of the recipient outputs.
+//!
+//! Every function takes any bytes and never panics. The only copies made while
+//! reading are of input that passed the limit of [`MAX_PAYLOAD_BYTES`].
+
+pub mod output;
+pub mod read;
+pub mod record;
+pub mod text;
+
+/// The most payload bytes a writer puts into one data output (4.5).
+pub const MAX_OUTPUT_BYTES: usize = 80;
+/// The most payload bytes, of all data outputs together, that are read (6.4).
+pub const MAX_PAYLOAD_BYTES: usize = 100_000;
+/// The most bytes that all data output scripts of one transaction have (6.5).
+pub const MAX_SCRIPT_BYTES: usize = 100_000;
+
+/// Why nothing was written. Holds no part of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteError {
+    /// There is no text, or a payload has no bytes.
+    Empty,
+    /// The text has a control character that 5.2 does not allow.
+    ControlCharacter,
+    /// A payload has more than [`MAX_OUTPUT_BYTES`].
+    PayloadTooLarge,
+    /// The scripts have more than [`MAX_SCRIPT_BYTES`] together.
+    TooLong,
+    /// The bytes are not a record that can stand alone.
+    NotARecord,
+}
+
+impl core::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            WriteError::Empty => "the note is empty",
+            WriteError::ControlCharacter => "the text has a control character",
+            WriteError::PayloadTooLarge => "a data output is too large",
+            WriteError::TooLong => "the note is too long for one transaction",
+            WriteError::NotARecord => "not a record",
+        })
+    }
+}
+
+impl std::error::Error for WriteError {}
+
+#[cfg(test)]
+mod tests;

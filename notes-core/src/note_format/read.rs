@@ -1,0 +1,205 @@
+//! What a list of payloads is (5.1, 6.4), as far as it takes no key and no
+//! look at the chain.
+
+use super::record::{Kind, Trailer, HEADER_LEN, MARKER};
+use super::text::read_text;
+use super::MAX_PAYLOAD_BYTES;
+
+/// `salt 16 || t 1 || m 1 || p 1` (8.2).
+const PASSWORD_BLOCK_LEN: usize = 19;
+const NONCE_LEN: usize = 24;
+const AEAD_TAG_LEN: usize = 16;
+/// `kem_ct (1,120) || wrap (48)` (8.6).
+const ENTRY_LEN: usize = 1_120 + 48;
+const COMMITMENT_LEN: usize = 32;
+/// The shortest sealed part of a note to contacts: a card hash, the end of the
+/// items and one byte of text (8.5).
+const MIN_INNER_LEN: usize = 32 + 1 + 1;
+/// The most recipients of a private note (6.1).
+pub const MAX_RECIPIENTS: usize = 64;
+
+/// What the payloads of one transaction are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Note {
+    /// An ordinary payment. It is never shown as text.
+    NotANote,
+    /// A note that this version cannot read. It is shown as that: never as
+    /// text, also when a text came before the part that cannot be read, and
+    /// never left out.
+    CannotRead(CannotRead),
+    /// Public text, with the record behind it.
+    Public {
+        text: String,
+        trailer: Option<Trailer>,
+    },
+    /// A card hash alone (kind `06`).
+    CardHash([u8; 32]),
+    /// The bytes of a contact card (kind `03`) after the header. They are NOT
+    /// CHECKED: the checks of 7.4 come before any use.
+    UncheckedCard(Vec<u8>),
+    /// A whole sealed record of kind `01` or `81`, long enough to be opened.
+    SelfNote { password: bool, record: Vec<u8> },
+    /// A whole sealed record of kind `02` or `82`, long enough to be opened,
+    /// with one entry for each recipient.
+    ContactNote { password: bool, record: Vec<u8> },
+    /// The end of the notebook (kind `07`).
+    End,
+}
+
+/// Why a note cannot be read. For the log and for tests; the user sees one
+/// sentence for all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CannotRead {
+    /// More than [`MAX_PAYLOAD_BYTES`].
+    TooLong,
+    /// Not a whole header, or not the length that the kind asks for.
+    Damaged,
+    /// The record version is not the one this program knows.
+    OtherVersion(u8),
+    /// A kind that this program does not know.
+    UnknownKind(u8),
+    /// A known kind that may not stand here: after a text, or without one.
+    WrongPlace,
+    /// The recipient outputs do not fit the record.
+    WrongRecipients,
+    /// The password block asks for costs that are not allowed (8.2).
+    PasswordCosts,
+}
+
+/// Says what the payloads are, in the order of 6.4.
+///
+/// `payloads` are all of the transaction, in output order, each from
+/// [`super::output::read_output`]. `recipients` are the scripts of the
+/// recipient outputs, in order. The caller has checked the shape of the
+/// transaction (4.4) before; this function sees nothing of it. That matters
+/// for [`Note::End`]: that payouts come before it and nothing comes after is
+/// the caller's check, and `recipients` is not looked at for it.
+///
+/// An empty list, or one with an empty payload, is not a note: a data output
+/// has at least one byte (4.3).
+pub fn read_note(payloads: &[&[u8]], recipients: &[&[u8]]) -> Note {
+    if payloads.is_empty() || payloads.iter().any(|p| p.is_empty()) {
+        return Note::NotANote;
+    }
+    let total = payloads
+        .iter()
+        .try_fold(0usize, |sum, p| sum.checked_add(p.len()));
+    if total.is_none_or(|n| n > MAX_PAYLOAD_BYTES) {
+        return Note::CannotRead(CannotRead::TooLong);
+    }
+
+    // Only the first byte of a payload can start a record.
+    let texts = payloads.iter().take_while(|p| p[0] != MARKER).count();
+    let (before, from_marker) = payloads.split_at(texts);
+    // Each payload is valid on its own, so a character cut in two is refused.
+    let Some(text) = before
+        .iter()
+        .map(|p| read_text(p))
+        .collect::<Option<String>>()
+    else {
+        return Note::NotANote;
+    };
+    if from_marker.is_empty() {
+        return Note::Public {
+            text,
+            trailer: None,
+        };
+    }
+
+    let record = from_marker.concat();
+    let note = if before.is_empty() {
+        read_record(record, payloads[0], recipients)
+    } else {
+        read_trailer(&record).map(|t| Note::Public {
+            text,
+            trailer: Some(t),
+        })
+    };
+    note.unwrap_or_else(Note::CannotRead)
+}
+
+/// A record behind a text.
+fn read_trailer(record: &[u8]) -> Result<Trailer, CannotRead> {
+    let make = match Kind::of_record(record)? {
+        Kind::CardPointer => Trailer::CardPointer,
+        Kind::CardHash => Trailer::CardHash,
+        _ => return Err(CannotRead::WrongPlace),
+    };
+    hash_of(record).map(make)
+}
+
+/// A record without a text before it.
+fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<Note, CannotRead> {
+    let kind = Kind::of_record(&record)?;
+    let recipients_fit = match kind {
+        Kind::SelfNote { .. } | Kind::Card | Kind::CardHash => recipients.is_empty(),
+        Kind::ContactNote { .. } => (1..=MAX_RECIPIENTS).contains(&recipients.len()),
+        Kind::CardPointer => return Err(CannotRead::WrongPlace),
+        Kind::End => true,
+    };
+    if !recipients_fit {
+        return Err(CannotRead::WrongRecipients);
+    }
+    match kind {
+        Kind::SelfNote { password } => {
+            let head = head_len(&record, password)?;
+            at_least(&record, head + NONCE_LEN + 1 + AEAD_TAG_LEN)?;
+            Ok(Note::SelfNote { password, record })
+        }
+        Kind::ContactNote { password } => {
+            let head = head_len(&record, password)?;
+            let count = usize::from(*record.get(head).ok_or(CannotRead::Damaged)?);
+            if count != recipients.len() || !all_different(recipients) {
+                return Err(CannotRead::WrongRecipients);
+            }
+            let sealed = NONCE_LEN + MIN_INNER_LEN + AEAD_TAG_LEN;
+            at_least(
+                &record,
+                head + 1 + count * ENTRY_LEN + COMMITMENT_LEN + sealed,
+            )?;
+            Ok(Note::ContactNote { password, record })
+        }
+        Kind::Card => Ok(Note::UncheckedCard(record[HEADER_LEN..].to_vec())),
+        Kind::CardHash => hash_of(&record).map(Note::CardHash),
+        // The three bytes stand in the first payload, or 4.4 did not see them.
+        Kind::End if record.len() == HEADER_LEN && first == record => Ok(Note::End),
+        Kind::End | Kind::CardPointer => Err(CannotRead::Damaged),
+    }
+}
+
+/// The bytes of the header and the password block. Checks the costs, so no
+/// caller can reach Argon2 with others.
+fn head_len(record: &[u8], password: bool) -> Result<usize, CannotRead> {
+    if !password {
+        return Ok(HEADER_LEN);
+    }
+    let end = HEADER_LEN + PASSWORD_BLOCK_LEN;
+    match record.get(end - 3..end) {
+        Some([1..=16, 10..=18, 1]) => Ok(end),
+        Some(_) => Err(CannotRead::PasswordCosts),
+        None => Err(CannotRead::Damaged),
+    }
+}
+
+fn at_least(record: &[u8], len: usize) -> Result<(), CannotRead> {
+    if record.len() < len {
+        return Err(CannotRead::Damaged);
+    }
+    Ok(())
+}
+
+/// The 32 bytes after the header, if there are exactly so many.
+fn hash_of(record: &[u8]) -> Result<[u8; 32], CannotRead> {
+    record
+        .get(HEADER_LEN..)
+        .and_then(|b| b.try_into().ok())
+        .ok_or(CannotRead::Damaged)
+}
+
+/// At most [`MAX_RECIPIENTS`] scripts come here.
+fn all_different(scripts: &[&[u8]]) -> bool {
+    scripts
+        .iter()
+        .enumerate()
+        .all(|(i, s)| !scripts[..i].contains(s))
+}
