@@ -2848,13 +2848,25 @@
    "what": "t1, then one data output of 100,001 bytes A0",
    "txid": "8f934b76fac2f021e6f66fd51ce3f2172272ab6b4ff71915b27ef81b8159b8ed",
    "verdict": "cannot-read",
-   "walk_to_the_next_transaction": "proven"
+   "walk_to_the_next_transaction": "proven",
+   "raw_start": "02000000000101d6de5c972d688890fa3e6a21b2b1064248f3e26b8483b4400f7f71d9154398990100000000fdffffff02e87a01000000000016001448dd17e7e5b1ac8214bd4b26b1db5733a43d7aa00000000000000000fea78601006a4ea1860100",
+   "fill": "a0",
+   "fill_count": 100001,
+   "raw_end": "024730440220492dac46092e0fdd5980aea413e02d4d623f634e207c3597d430f345cd24477a02204a43e1e9f11a581e7ee57bb5c49bb4e9ac8086f4f8245b2d102734120a93a13a0121030997539aadf276c7d1b8066b2d05f4be92341a67725bb16dcfca3f71c1d24c6100000000",
+   "raw_sha256": "71b9f5e185664bcb8364471848bca92adae71c5a98e129bd988e3e135111f47e",
+   "next_transaction": "020000000001018f934b76fac2f021e6f66fd51ce3f2172272ab6b4ff71915b27ef81b8159b8ed0000000000fdffffff020077010000000000160014bdee3fe95be2979faaafcc924f46c7fe8d84c66300000000000000000a6a08616674657220697402483045022100fdb0b0aa0625be3bb2b70b86c81f535fcc3b267d7d3821977cad25526bf9e0e40220663a9e79fbb3eed6a313ffc1fcce467aecc4435504e2733282754ab9520e048a01210207559e2ee8ba12778ba6d0446ddb20a320e0823f1bfd43d6ae7a6535887eea7400000000"
   },
   {
    "what": "t1, then one data output of 100,000 bytes A0",
    "txid": "d88d130adeb8a1d717e551ff9d2f1ade307ea4c6e72d38fde8a5dcff7ef460f9",
    "verdict": "not-a-note",
-   "walk_to_the_next_transaction": "chain-broken"
+   "walk_to_the_next_transaction": "chain-broken",
+   "raw_start": "02000000000101d6de5c972d688890fa3e6a21b2b1064248f3e26b8483b4400f7f71d9154398990100000000fdffffff02e87a01000000000016001448dd17e7e5b1ac8214bd4b26b1db5733a43d7aa00000000000000000fea68601006a4ea0860100",
+   "fill": "a0",
+   "fill_count": 100000,
+   "raw_end": "02483045022100f93bd66522fb97f12e9ee20ddad3ad57191436f9c90ff7a655c0128f47d7bccb022019d7a5bfd4f2a6af8dd49a8dc9b64a1c8f9500dbfc49d3c8df494e4996af73e70121030997539aadf276c7d1b8066b2d05f4be92341a67725bb16dcfca3f71c1d24c6100000000",
+   "raw_sha256": "a9b38ccad2b9aff36b60793600c58776093203c446811312e8ab52c9bf8ddd75",
+   "next_transaction": "02000000000101d88d130adeb8a1d717e551ff9d2f1ade307ea4c6e72d38fde8a5dcff7ef460f90000000000fdffffff020077010000000000160014bdee3fe95be2979faaafcc924f46c7fe8d84c66300000000000000000a6a08616674657220697402483045022100f8e6f1e5cb12c7b4267c1a8124c15e4652f649d12bfe9a5c1787232b777d820d022047cef4f43af7962398594eed431f3b8047f8c1daa5f31df1b59bbbd1140a588201210207559e2ee8ba12778ba6d0446ddb20a320e0823f1bfd43d6ae7a6535887eea7400000000"
   }
  ],
  "card_replacement": {
@@ -4195,14 +4207,14 @@
      "inner": "48517f43443f9511b0572bc67bdda29d9335a4d2a7e6a713052a4e1def825c25040010d65dd17dab23e36cb258ef8f8f6c5d070046726f6d20416e61"
     },
     "replaced_by_hand": {
-     "48517f43443f9511b0572bc67bdda29d9335a4d2a7e6a713052a4e1def825c25": "25b2df0e56eaf543ef67296d6569ac1721ce4ae76135410f7f6e710b076b313f"
+     "48517f43443f9511b0572bc67bdda29d9335a4d2a7e6a713052a4e1def825c25": "0fb327305e342c42676d69222d1cbbe08d8150ac7ee4ea79c45199be644a8e43"
     },
     "blocks": [
      "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d55",
      "d3da1bb3b006ccb1d09971e7f3ce6d2fcc7640e4271ded55aa9a62bb88dc5a61",
      "821a52359367cede6ab0e13b9c5c5203139cee688ea2452f75a856bbda2b120b",
-     "0fb327305e342c42676d69222d1cbbe08d8150ac7ee4ea79c45199be644a8e43",
-     "25b2df0e56eaf543ef67296d6569ac1721ce4ae76135410f7f6e710b076b313f"
+     "25b2df0e56eaf543ef67296d6569ac1721ce4ae76135410f7f6e710b076b313f",
+     "0fb327305e342c42676d69222d1cbbe08d8150ac7ee4ea79c45199be644a8e43"
     ],
     "chain": "proven",
     "promise_in_force": true,
@@ -5308,6 +5320,397 @@
      "record": true,
      "change": 44070
     }
+   }
+  ]
+ },
+ "mailbox_coins": {
+  "notebook": "keys[0]",
+  "transaction": "0200000000010100000000000000000000000000000000000000000000000000000000000000000300000000fdffffff052823000000000000160014f25e193af88c84263dd5e707ba1cb47e91f629a8401f0000000000001600142df30b6039cc53732367576887013070078489c8e02e000000000000160014c4ccdd0c52a4ce6c87ec24de179103e401c0f3c5409c000000000000160014ff330bf96e319c59f4d70ac2f86338c6389c6f5bf82a000000000000160014c44a3a9dca596fc9dd777009585d09ac9f340a820000000000",
+  "coins": [
+   "0/0",
+   "0/2",
+   "0/3",
+   "0/4",
+   "1/6"
+  ],
+  "last_card": 0,
+  "balance": 80000,
+  "payments": [
+   {
+    "amount": 10000,
+    "sats_per_vbyte": 2,
+    "notebook_can_have_cards": true,
+    "payment": {
+     "inputs": [
+      "0/3"
+     ],
+     "record": false,
+     "change": 1718
+    }
+   },
+   {
+    "amount": 20000,
+    "sats_per_vbyte": 2,
+    "notebook_can_have_cards": true,
+    "payment": {
+     "inputs": [
+      "0/3",
+      "1/6"
+     ],
+     "record": false,
+     "change": 2582
+    }
+   },
+   {
+    "amount": 30000,
+    "sats_per_vbyte": 2,
+    "notebook_can_have_cards": true,
+    "payment": null
+   },
+   {
+    "amount": 30000,
+    "sats_per_vbyte": 2,
+    "notebook_can_have_cards": false,
+    "payment": {
+     "inputs": [
+      "0/4"
+     ],
+     "record": false,
+     "change": 9718
+    }
+   }
+  ],
+  "emptied_before_card": {
+   "1": [
+    "0/0",
+    "0/2"
+   ],
+   "2": [
+    "0/0",
+    "0/2",
+    "0/4"
+   ]
+  },
+  "emptied_before_card_1_at_100_sats_per_vbyte": [],
+  "first_coin_of_a_chain": [
+   {
+    "coins": [
+     "0/0",
+     "0/2",
+     "0/3",
+     "0/4",
+     "1/6"
+    ],
+    "result": "write",
+    "coin": "0/3"
+   },
+   {
+    "coins": [
+     "0/0",
+     "0/4"
+    ],
+    "result": "empty-the-mailbox-first",
+    "coin": null
+   },
+   {
+    "coins": [
+     "0/2"
+    ],
+    "result": "empty-the-mailbox-first",
+    "coin": null
+   },
+   {
+    "coins": [
+     "0/4"
+    ],
+    "result": "add-money-first",
+    "coin": null
+   }
+  ]
+ },
+ "card_replaced_by_hand": [
+  {
+   "what": "the note is in a lower block, at a higher place",
+   "note": [
+    100,
+    7
+   ],
+   "new_card": [
+    101,
+    2
+   ],
+   "tag": "right-tag"
+  },
+  {
+   "what": "the note is in a higher block, at a lower place",
+   "note": [
+    101,
+    2
+   ],
+   "new_card": [
+    100,
+    7
+   ],
+   "tag": "card-replaced"
+  },
+  {
+   "what": "one block, the note first",
+   "note": [
+    100,
+    2
+   ],
+   "new_card": [
+    100,
+    7
+   ],
+   "tag": "right-tag"
+  },
+  {
+   "what": "one block, the card first",
+   "note": [
+    100,
+    7
+   ],
+   "new_card": [
+    100,
+    2
+   ],
+   "tag": "card-replaced"
+  },
+  {
+   "what": "the card waits",
+   "note": [
+    100,
+    7
+   ],
+   "new_card": null,
+   "tag": "right-tag"
+  },
+  {
+   "what": "the note waits",
+   "note": null,
+   "new_card": [
+    100,
+    7
+   ],
+   "tag": "card-replaced"
+  },
+  {
+   "what": "both wait",
+   "note": null,
+   "new_card": null,
+   "tag": "card-replaced"
+  }
+ ],
+ "card_hash_after_restore": {
+  "notebook": "keys[0]",
+  "rows": [
+   {
+    "what": "card 0 as kind 03 without the promise, then its hash with it",
+    "records": [
+     {
+      "card_hash": "4a25919066b7e483dc13e182ab5c2d50868fe46b2704ed5ee8680bb8cf91cf5a",
+      "origin": "7cbd88cfe0ec7026aa37b3ca3808cfe53f7d3a2714ff955152cc0fe74bf60a0900000000"
+     }
+    ],
+    "typed_name": null,
+    "own_cards_of_kind_03": [
+     "0300f25e193af88c84263dd5e707ba1cb47e91f629a8cd7900a7645db89600a2d5796e114d89b99ba1d2c7b72b17fa659d1811449a61bc85e3a39fd6c70058cd7efbb32840c3dae80354066fe62cb4e771cb0e504d7c3915a600b6041b1729d10135ba195fe55a107c6902081b2f84952ddcb943fca4a07bb88eba1463e2cc411c9be021a6eb5b22b9246abe9558578bb787a482e1774a9ae71620cccad9886c89da3a35a6289f759af84ba2c8d639eb169527da712ad7729e005a3262b0e2d4bd3fe2732e95bac22657e25bb0dbd9a545e6afcc72992f333f7d4a4ec2e7ac525c4f836c910ee3b041663b6430cf7bdbcf7f34728e7c1ec5c08078f51b9a177e71342adc270a17ecb06cfab7255239914acff979b856142f769919e22a5709ea2160c4373d93a2f5aa8704eb6e111b4ccf6b181545ce4665b5c08a3afdc45873327f357ac8add0884237b7950049659ab5d31372c831c3a0c1afb96104485999de174ad2d0886c41a69de8ca1c5356d1c61310b56ade4a82ca3a6f4aab78cff35fc4434d40fb68cdc16a0fe0cbaebca31d8616b16258a32254b00c262e9552897393b771766027ccb64648cf185a108849287c7312bbbb1113bd26a70b909c413fcb727868a61c007fd02b1a2a91cd82617ba03719529838f58904b8900ffcb41f743bafbd90c677455cfd82414ca6a1f439368874234cec86f4d86d029c2002552735626d1d371fefe2c90bbcc12cec7ba664b043875052e1174193af57665ff99b9024f9b9c277c84f689a0a887dd75b73091b98bea13581e905c6b33b5392805a86715503170af995eea6a867708b9eb88e9f838ed9dc11acd00699a75cc1923e7820a833db3364cb7e3db179dcb84084da210a327f15658d0734b0557213b646000d160e96f534be08c5ed502676d487df7632d937b3c2252b75cb4c6758bcf4e41ec1153684e2a13c72b87225033af8a20171807f6878bc5ab4687863af8a8ca85028ae3cc106f1236295562b9732b33b1567107aba2823bcb906ba51aae44c9db24257813865640cc964a934b8e93e094567fa32558d0c80339756d4b164fb74070743765b5586e6a6094bc6a14cd380c989a0f3b5bc4987c020161ab85692048764dcf8223c2b164faca364185e7268889e6987c3b4227ff567baab2a9bcab5e4f64e2879435a7b13a04c88cde5ba93e77abdc5ad2062c71ad450b449aa52869b25184f4e2950bccc37a35abecf93ad3d86b418121d66cb28d3ea138a53070cdb7d0849b9e2474aa7465735289a95c5432de677a61c3860db634c568c3d03675c311285884ec99244537b1508997fe982227216a594571c4f291dfb6510d3991239dca909507d09aa149c75c5fb18528c591a37b0437a02bd10020bb5b1b6dcc224eb8361ac47218bcb16b3401252a49ce5d8ba992c28cb2781e3da7d4ebaafde084ca3224379296f960b3e4863b586c9afc2aa4f43789452a6906ca8b1af561dd5399e0a275f86047b4ac8372fe4b135576af8092a50156bca904c6b751430197bafe55101b398b42315edb2b0ddb0621189997ef53f7682479d7c0ee3886decfa57e8e3c21199b0fd4565204a9a3537b639b1c9f3136f9cb798bf3830779b3140a3112df81f6d5c8d016649c1b2477019424af7e20a62ac3c956a4cefd4d67f30247dee95349bea81271e3076692032d25d05f432a4e5b8c34f0474ab3d9cc949981f36b083459e3911e4ea82473880335b9ba2734d3a23459efee152d196fc90e7e83915462d1b78bacc67091c2925491e47eda0d6962467a2f9382b71aa1af8c673e9934180138a4d0c8fff6e10186f3103416e61"
+    ],
+    "found": [
+     {
+      "card": 0,
+      "name": "Ana",
+      "promise": true
+     }
+    ],
+    "setting": "on"
+   },
+   {
+    "what": "no name",
+    "records": [
+     {
+      "card_hash": "2a4529be9966f6a59c22be95f3eb0134130285b12ff3be1264777d35d3bb5b01",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     }
+    ],
+    "typed_name": null,
+    "own_cards_of_kind_03": [],
+    "found": [
+     {
+      "card": 0,
+      "name": "",
+      "promise": false
+     }
+    ],
+    "setting": "off"
+   },
+   {
+    "what": "no name, the promise",
+    "records": [
+     {
+      "card_hash": "63a3204b7af0143fd821cef59dcdb28e1bc3acfdf70ec55bfe05e3bc815f022d",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     }
+    ],
+    "typed_name": null,
+    "own_cards_of_kind_03": [],
+    "found": [
+     {
+      "card": 0,
+      "name": "",
+      "promise": true
+     }
+    ],
+    "setting": "on"
+   },
+   {
+    "what": "no name, first without the promise, then with it",
+    "records": [
+     {
+      "card_hash": "2a4529be9966f6a59c22be95f3eb0134130285b12ff3be1264777d35d3bb5b01",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     },
+     {
+      "card_hash": "d3466750761107b695daff43eddbf5729f91e0a9f2db1b6bbdd1ce4b2130a083",
+      "origin": "7cbd88cfe0ec7026aa37b3ca3808cfe53f7d3a2714ff955152cc0fe74bf60a0900000000"
+     }
+    ],
+    "typed_name": null,
+    "own_cards_of_kind_03": [],
+    "found": [
+     {
+      "card": 0,
+      "name": "",
+      "promise": false
+     },
+     {
+      "card": 0,
+      "name": "",
+      "promise": true
+     }
+    ],
+    "setting": "on"
+   },
+   {
+    "what": "card 1, no name",
+    "records": [
+     {
+      "card_hash": "2a4529be9966f6a59c22be95f3eb0134130285b12ff3be1264777d35d3bb5b01",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     },
+     {
+      "card_hash": "2e78a0234d778f4c460ca52cbc1c932745d757738d4e912d3c8d3a4e9517f00d",
+      "origin": "7cbd88cfe0ec7026aa37b3ca3808cfe53f7d3a2714ff955152cc0fe74bf60a0900000000"
+     }
+    ],
+    "typed_name": null,
+    "own_cards_of_kind_03": [],
+    "found": [
+     {
+      "card": 0,
+      "name": "",
+      "promise": false
+     },
+     {
+      "card": 1,
+      "name": "",
+      "promise": false
+     }
+    ],
+    "setting": "off"
+   },
+   {
+    "what": "a name nobody typed",
+    "records": [
+     {
+      "card_hash": "94a28b998cf868e70eabfed22712fe67173e8a4666062fc27799e4f7b6788a89",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     }
+    ],
+    "typed_name": null,
+    "own_cards_of_kind_03": [],
+    "found": [
+     null
+    ],
+    "setting": "ask, on is preset"
+   },
+   {
+    "what": "the name typed",
+    "records": [
+     {
+      "card_hash": "94a28b998cf868e70eabfed22712fe67173e8a4666062fc27799e4f7b6788a89",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     }
+    ],
+    "typed_name": "Ana",
+    "own_cards_of_kind_03": [],
+    "found": [
+     {
+      "card": 0,
+      "name": "Ana",
+      "promise": false
+     }
+    ],
+    "setting": "off"
+   },
+   {
+    "what": "the name typed, the promise",
+    "records": [
+     {
+      "card_hash": "48517f43443f9511b0572bc67bdda29d9335a4d2a7e6a713052a4e1def825c25",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     }
+    ],
+    "typed_name": "Ana",
+    "own_cards_of_kind_03": [],
+    "found": [
+     {
+      "card": 0,
+      "name": "Ana",
+      "promise": true
+     }
+    ],
+    "setting": "on"
+   },
+   {
+    "what": "another name typed",
+    "records": [
+     {
+      "card_hash": "48517f43443f9511b0572bc67bdda29d9335a4d2a7e6a713052a4e1def825c25",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     }
+    ],
+    "typed_name": "Anna",
+    "own_cards_of_kind_03": [],
+    "found": [
+     null
+    ],
+    "setting": "ask, on is preset"
+   },
+   {
+    "what": "only the first fits",
+    "records": [
+     {
+      "card_hash": "2a4529be9966f6a59c22be95f3eb0134130285b12ff3be1264777d35d3bb5b01",
+      "origin": "dc36bda9ac11e4394ef2c7dbd058cd2ceaff7de69ae1cfe70459f7a1f5765d5500000000"
+     },
+     {
+      "card_hash": "4a25919066b7e483dc13e182ab5c2d50868fe46b2704ed5ee8680bb8cf91cf5a",
+      "origin": "7cbd88cfe0ec7026aa37b3ca3808cfe53f7d3a2714ff955152cc0fe74bf60a0900000000"
+     }
+    ],
+    "typed_name": null,
+    "own_cards_of_kind_03": [],
+    "found": [
+     {
+      "card": 0,
+      "name": "",
+      "promise": false
+     },
+     null
+    ],
+    "setting": "ask, on is preset"
    }
   ]
  },

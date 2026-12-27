@@ -537,12 +537,16 @@ def open_note(net, first_input, scripts, rec, password=None, copy_secret=None, m
     return out
 
 
+def still_counts(note, card):
+    """8.7, step 7: whether a right tag still counts after the user took another card by hand. The places of the note and of
+    that card in the order of 9.7, None while waiting."""
+    return note is not None and (card is None or note < card)
+
+
 def replaced_before(view, by_hand, note):
     """8.7, step 7: the cards that no longer count at this note. by_hand: {old card hash: id of the transaction of the card
     the user took instead}."""
-    def place(txid):
-        return view.confirmed.get(txid, len(view.confirmed))
-    return {h for h, txid in by_hand.items() if place(txid) < place(note)}
+    return {h for h, txid in by_hand.items() if not still_counts(view.confirmed.get(note), view.confirmed.get(txid))}
 
 
 def sender_of(nb, g, cards, opened, found, too_old=()):
@@ -796,14 +800,27 @@ def as_input_0(view, scripts, op, written=(), checked=(), steps=200):
     return "not-checked"
 
 
-def first_coin(view, scripts, coins, mailboxes=()):
-    """4.2: (what to do, coin) for a new chain. Coins are (sats, outpoint). mailboxes: scripts whose coins stay (4.6)."""
+def is_mailbox(chain, i, can_have_cards=True):
+    """4.6: the even receive indexes, also those of cards not made yet. None in a notebook without a BIP-32 master (3.1)."""
+    return can_have_cards and chain == 0 and i % 2 == 0
+
+
+def emptied(coins, g, rate):
+    """4.6: the coins the emptying step before card g spends, none if they are too small to move. coins: {(chain, index):
+    (sats, outpoint)}."""
+    used = [c for (chain, i), c in coins.items() if is_mailbox(chain, i) and i <= 2 * g]
+    return used if used and sum(c[0] for c in used) - rate * vsize(0, [], len(used)) >= DUST else []
+
+
+def first_coin(view, scripts, coins, mailboxes=(), later=()):
+    """4.2: (what to do, coin) for a new chain. Coins are (sats, outpoint). mailboxes: scripts whose coins stay (4.6).
+    later: those of cards after the next one."""
     def script(op):
         prev = view.txs.get(op[:32])
         return prev and prev.outputs[struct.unpack("<I", op[32:])[0]][1]
     kept = [c for c in coins if script(c[1]) not in mailboxes]
     if coins and not kept:
-        return "empty-the-mailbox-first", None
+        return "add-money-first" if all(script(c[1]) in later for c in coins) else "empty-the-mailbox-first", None
     coins = sorted(kept, key=lambda c: (-c[0], c[1]))
     use = {c[1]: as_input_0(view, scripts, c[1]) for c in coins}
     if {"do-not-write", "not-checked"} & set(use.values()):
@@ -874,6 +891,28 @@ def payment_plan(amount, rate, newest, others, card, keep=(), mailbox=()):
 def own_card_records(view, scripts, net):  # 3.3
     return [t for t in view.txs.values() if is_card_record(t) and classify(t, net) in ("card", "card-hash", "public-note") and
             is_own(view, scripts, t)]
+
+
+def find_card(cards, h, origin, names):
+    """7.8, after a restore: (number, name, promise) of the own card behind a card-hash record, or None. cards: the cards of
+    the phrase for the counted numbers, without a name. names: the empty one, those of published_names, and a typed one."""
+    for g, card in cards.items():
+        for name in names:
+            for promise in (False, True):
+                n = name.encode()
+                if card_hash(card[:NAME] + bytes([len(n) | PROMISE * promise]) + n, origin) == h:
+                    return g, name, promise
+    return None
+
+
+def published_names(cards, published):
+    """7.8: the names in the own kind 03 records. A card counts only if the phrase gives its first 1,302 bytes (7.6)."""
+    return [c[NAME + 1:].decode() for c in published if any(c[:NAME] == x[:NAME] for x in cards.values())]
+
+
+def proof_setting(found, published=()):
+    """7.8: the setting after a restore, by what find_card gave for each kind 06 record, and the cards of kind 03."""
+    return "on" if any(f and f[2] for f in found) or any(map(promises, published)) else "ask, on is preset" if None in found else "off"
 
 
 def not_written_here(view, scripts, net, written):  # 7.6
@@ -1503,9 +1542,17 @@ def build():
             ("previous transaction missing", card_before(View([t1], []), t1.txid)),
             ("B's note on a received output", card_before(View([funding, t0, t1, b_received], []), b_received.txid)))]}
     v["oversized_step"] = [{"what": f"t1, then one data output of {n:,} bytes A0", "txid": t.txid.hex(), "verdict": classify(t, REGTEST),
-                            "walk_to_the_next_transaction": walk(View(txs, txs), card0, origin, t0.txid, txs[-1].txid)}
+                            "walk_to_the_next_transaction": walk(View(txs, txs), card0, origin, t0.txid, txs[-1].txid),
+                            "raw_start": start.hex(), "fill": "a0", "fill_count": n, "raw_end": end.hex(),
+                            "raw_sha256": sha256(t.raw()).hex(), "next_transaction": txs[-1].raw().hex()}
                            for n, t in ((MAX_PAYLOAD + 1, long_step), (MAX_PAYLOAD, long_note))
+                           for start, _, end in [t.raw().partition(b"\xa0" * n)]
                            for txs in [[funding, t0, t1, t, spend(t, key(2), [ch(3, 96_000), ret(b"after it")])]]]
+    for row in v["oversized_step"]:  # what is stored is enough to build it
+        whole = b"".join((bytes.fromhex(row["raw_start"]), bytes.fromhex(row["fill"]) * row["fill_count"], bytes.fromhex(row["raw_end"])))
+        assert sha256(whole).hex() == row["raw_sha256"]
+        no_witness = whole[:4] + whole[6:-len(row["raw_end"]) // 2] + whole[-4:]
+        assert sha256(sha256(no_witness)).hex() == row["txid"]
     # Replacing a card (7.6). t1 is followed by one of these.
     def on_chain(prev, i, rec):
         return spend(prev, key(i), [ch(i + 1, prev.outputs[shape(prev)["change"]][0] - 4000),
@@ -1601,10 +1648,10 @@ def build():
                          "contact": {"card_without": card0.hex(), "card_with": on0.hex(), "origin": origin.hex()},
                          "rows": []}
 
-    def proof_row(name, base, start, note, to, more=(), cards=None, by_hand=None):
-        """base: the transactions so far. start: the contact's card. note: (transaction, record, values)."""
+    def proof_row(name, base, start, note, to, more=(), cards=None, by_hand=None, later=()):
+        """base: the transactions so far. start: the contact's card. note: (transaction, record, values). later: behind it."""
         tx, rec, m = note
-        txs = [*base, *more, tx]
+        txs = [*base, *more, tx, *later]
         contact = {"card": (start, origin, base[1].txid), "name": "Ana"}
         result, after = contact_at(View(txs, txs), contact, tx.txid, REGTEST)
         known = {h: a.proof_key(0) for h in {card_hash(start, origin), card_hash(after["card"][0], after["card"][1])}}
@@ -1664,10 +1711,10 @@ def build():
     proof_row("not on the chain, names no card", on, on0, note_tx(
         fund_9, 1, b, b_key, b_change, [to_c], inner(bytes(32), [], text_b)), [to_c], more=[fund_9])
     # The user took another card of Ana by hand. Its transaction is fund_9's here: only its place counts
-    for where, more in (("after", [break_on, fund_9]), ("before", [fund_9])):
+    for where, more, later in (("after", [break_on, fund_9], []), ("before", [], [fund_9])):
         proof_row(f"the card in the note was replaced by hand, the note lies {where} that", on, on0,
-                  broken if where == "after" else genuine, [to_c], more=more,
-                  by_hand={h_on: more[0].txid if where == "after" else genuine[0].txid})
+                  broken if where == "after" else genuine, [to_c], more=more, later=later,
+                  by_hand={h_on: (more or later)[0].txid})
     # A contact with the older card: the promise lies between, or could not be read
     promise_tx = spend(off[2], key(1), [ch(2, 97_000), ret(b"\xff\x01\x06" + card_hash(on0, outpoint(off[2].txid, 1)))])
     h_later = card_hash(on0, outpoint(off[2].txid, 1))
@@ -1824,6 +1871,54 @@ def build():
         v["payments_without_text"]["rows"].append({"what": n, "amount": amount, "sats_per_vbyte": rate, "newest": names[newest[1]],
                                                    "others": [names[c[1]] for c in others], "notebook_has_a_card": has_card, "replaces_a_payment_from": [names[c[1]] for c in keep],
                                                    "payment": plan})
+
+    # Coins on mailboxes (4.6), as another wallet with the same phrase may leave them. Cards 1 and 2 are not made yet
+    held = {(0, 0): 9_000, (0, 2): 8_000, (0, 3): 12_000, (0, 4): 40_000, (1, 6): 11_000}
+    paid_in = Tx([[bytes(32) + struct.pack("<I", 3), SEQUENCE]], [(x, a.script(*at)) for at, x in held.items()])
+    held = {at: (x, outpoint(paid_in.txid, n)) for n, (at, x) in enumerate(held.items())}
+    names = {c[1]: f"{chain}/{i}" for (chain, i), c in held.items()}
+    boxes = {a.script(*at) for at in held if is_mailbox(*at)}
+    v["mailbox_coins"] = {"notebook": "keys[0]", "transaction": paid_in.raw().hex(), "coins": list(names.values()),
+                          "last_card": 0, "balance": sum(c[0] for c in held.values()),
+                          "payments": [], "emptied_before_card": {
+                              str(g): [names[c[1]] for c in emptied(held, g, 2)] for g in (1, 2)},
+                          "emptied_before_card_1_at_100_sats_per_vbyte": [names[c[1]] for c in emptied(held, 1, 100)], "first_coin_of_a_chain": []}
+    for amount, cards in ((10_000, True), (20_000, True), (30_000, True), (30_000, False)):
+        plan = payment_plan(amount, 2, None, list(held.values()), cards, mailbox=[c for at, c in held.items() if is_mailbox(*at, cards)])
+        v["mailbox_coins"]["payments"].append({"amount": amount, "sats_per_vbyte": 2, "notebook_can_have_cards": cards,
+                                               "payment": plan and {**plan, "inputs": [names[o] for o in plan["inputs"]]}})
+    for only in (list(held), [(0, 0), (0, 4)], [(0, 2)], [(0, 4)]):  # the next card is 1
+        what, op1 = first_coin(View([paid_in], []), mine, [held[at] for at in only], boxes, {a.script(0, 4)})
+        v["mailbox_coins"]["first_coin_of_a_chain"].append({"coins": [names[held[at][1]] for at in only], "result": what,
+                                                            "coin": names.get(op1)})
+
+    # A card replaced by hand, and a note with a right tag for it (8.7, step 7)
+    v["card_replaced_by_hand"] = [{"what": n, "note": note, "new_card": new, "tag": "right-tag" if still_counts(note, new) else "card-replaced"}
+                                  for n, note, new in (
+        ("the note is in a lower block, at a higher place", [100, 7], [101, 2]), ("the note is in a higher block, at a lower place", [101, 2], [100, 7]),
+        ("one block, the note first", [100, 2], [100, 7]), ("one block, the card first", [100, 7], [100, 2]),
+        ("the card waits", [100, 7], None), ("the note waits", None, [100, 7]), ("both wait", None, None))]
+
+    # Own card-hash records after a restore: which card is it, and with the promise (7.8)
+    o0, o1 = origin, outpoint(t0.txid, 0)
+    plain0, plain1, plain2 = (card(a, g, com[g + 1], "") for g in range(3))
+    v["card_hash_after_restore"] = {"notebook": "keys[0]", "rows": []}
+    for n, recs, typed, *published in (
+            ("card 0 as kind 03 without the promise, then its hash with it", [(with_promise(card0), o1)], None, card0),
+            ("no name", [(plain0, o0)], None), ("no name, the promise", [(with_promise(plain0), o0)], None),
+            ("no name, first without the promise, then with it", [(plain0, o0), (with_promise(plain0), o1)], None),
+            ("card 1, no name", [(plain0, o0), (plain1, o1)], None),
+            ("a name nobody typed", [(card0, o0)], None), ("the name typed", [(card0, o0)], "Ana"),
+            ("the name typed, the promise", [(with_promise(card0), o0)], "Ana"), ("another name typed", [(with_promise(card0), o0)], "Anna"),
+            ("only the first fits", [(plain0, o0), (with_promise(card0), o1)], None)):
+        counted = {g: (plain0, plain1, plain2)[g] for g in range(len(recs) + len(published), -1, -1)}
+        found = [find_card(counted, card_hash(cd, o), o, ["", *published_names(counted, published)] + [typed] * (typed is not None))
+                 for cd, o in recs]
+        v["card_hash_after_restore"]["rows"].append({
+            "what": n, "records": [{"card_hash": card_hash(cd, o).hex(), "origin": o.hex()} for cd, o in recs], "typed_name": typed,
+            "own_cards_of_kind_03": [c.hex() for c in published],
+            "found": [f and {"card": f[0], "name": f[1], "promise": f[2]} for f in found], "setting": proof_setting(found, published)})
+    assert find_card({0: plain0}, card_hash(plain0, o0), o1, [""]) is None  # another transaction's origin does not fit
 
     # The next address (3.1) and the next notebook (3.3)
     v["next_index"] = [{"what": n, "used": u, "confirmed": c, "top_up": bool(odd), "index": next_index(u, c, odd, 1 + odd)}

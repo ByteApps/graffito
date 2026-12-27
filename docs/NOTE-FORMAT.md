@@ -174,7 +174,8 @@ newest coin of the chain) and is needed once for about ten new cards in a row wi
 scan of an ordinary BIP-84 wallet reaches every mailbox. The app's own restore does not depend on it (3.3, step 1).
 
 A notebook without a BIP-32 master (an account key, a single key, or watch-only) has no card, self-note or copy key. It
-can write and read public notes only.
+can write and read public notes only. It has no mailboxes either: every index of `…/0/i` is an ordinary receive address,
+for top-ups too.
 
 ### 3.2 From the child key to the secret
 
@@ -213,9 +214,9 @@ over all of them and never start again. The count is only a shortcut: a server m
 with the spending key may have added some.
 
 Not on the chain, so not restored: names of notebooks and contacts, drafts, cards of other people that were never put on
-the chain, whether a card that is only recorded by its hash has the promise of 7.8, and the own offline cards (their keys
-come back, so the notes open, and the tags in them can be checked). A sent note then shows an address instead
-of a name.
+the chain, the name and the promise (7.8) of an own card that is only recorded by its hash, unless the test in 7.8 finds
+them, and the own offline cards (their keys come back, so the notes open, and the tags in them can be checked). A sent
+note then shows an address instead of a name.
 
 ## 4. The transaction
 
@@ -280,8 +281,9 @@ is no step, the giver's chain breaks there, and its output starts a new chain. I
 used at once in a payment (4.6), or as a further input behind an allowed input 0; both break the giver's chain too. For
 a new chain the writer takes the largest allowed coin that is not a coin of a mailbox (4.6), of equal ones the one with
 the smaller outpoint, compared as bytes; only if it has no allowed one does it pay the largest other one to itself. With
-coins of a mailbox only, it empties the mailbox first (4.6). An owner who wants a new chain although the old one is open
-does the same with the newest coin.
+coins of a mailbox only, it empties the mailbox first and makes the next card (4.6). If even that step has no coin,
+because all lie on mailboxes of cards after the next one or are too small to move (4.6), nothing is written: the owner
+adds money, or sends all of it away. An owner who wants a new chain although the old one is open pays the newest coin to the notebook itself.
 
 What this covers: the first transaction of a notebook (its coin is a top-up, so the first card starts the chain); a coin
 from the change position of a stranger's note, also when it was paid to a mailbox (second row); and an
@@ -364,9 +366,22 @@ always give the same payment:
    record `FF 01 08` (6.1). The change is at least 294 sats. This is a step: the chain goes on at the change.
 3. If that is not enough either, the app does not pay. It offers a smaller amount, or to close the notebook (6.3).
 
-**Coins of a mailbox** (`…/0/i` with even `i`, 3.1) are not other coins: a payment never takes them, in step 1 or 2. They
-leave only by the emptying step, one transaction without data outputs that spends all coins of the mailbox to the
-notebook's next note address and is followed by a new card, or when the notebook is closed (6.3).
+**Coins of a mailbox** (`…/0/i` with even `i`, 3.1) are not other coins: a payment never takes them, in step 1 or 2.
+**Every even `i` counts,** also when that card is not made yet: another wallet with the same phrase may have received
+money there. A notebook that cannot have cards (3.1) has no mailboxes, and all its coins are ordinary ones. Coins of a
+mailbox leave in two ways only:
+
+- by the **emptying step**, one transaction without data outputs to the notebook's next note address, which is followed
+  by a new card. Before card `g` it spends all coins of the mailboxes of the cards 0 to `g`. Those of later cards stay
+  until their card is made;
+- when all money of the notebook is sent away (6.3). Then every coin goes along.
+
+The app counts these coins in the balance and says why a payment does not use them. If the coins of an emptying step
+together bring less than its fee and 294 sats, they stay where they are and count in the balance, the app says that they
+are too small to move, and the card is made without them.
+
+Known: emptying a mailbox before its card is made shows the public key of that address and links it to the notebook before
+the first note arrives. Known: an even index above 510 belongs to no card, so its coins leave only with all the money.
 
 The record is not needed as long as the notebook has no own card or card-hash record (3.3), since nobody can follow the
 chain then. Step 2 is then an ordinary payment without data, and less than 294 sats of change go to the fee.
@@ -486,6 +501,9 @@ For the record:
 
 After opening: if the tag of the AEAD is right and the text breaks 5.2, or the inner part breaks 8.5, the result is **cannot
 read**, never "wrong password". The password was right.
+
+For kind `01`, so without a password, a wrong tag of the AEAD is `cannot-read` in the vectors; the owner's app may word
+it "could not be opened", which is the same outcome for the vectors.
 
 A cannot-read result after a public text covers the whole note: the text alone is not shown as if it were complete.
 
@@ -654,8 +672,8 @@ owner's key and mailbox.
 **The owner's app watches its own chain** (3.3) for card and card-hash records. It keeps the card hash of each one it
 wrote. Any other is shown to the owner as "a card you did not make here", with its name if it has one: someone else may
 have the spending key. After a restore this list is gone. A kind 03 record then counts as its own only if its first
-1,302 bytes are the ones the phrase gives for that number, and the owner is shown the name. A kind 06 record cannot be
-checked; the owner is asked once.
+1,302 bytes are the ones the phrase gives for that number, and the owner is shown the name. A kind 06 record counts as
+its own if the test in 7.8 finds its card; otherwise it cannot be checked, and the owner is asked once.
 
 The owner keeps watching old mailboxes, and old card keys can always be derived again.
 
@@ -729,9 +747,20 @@ asked and compares a new short code. Until then that contact sees "sender cannot
 
 So the proof protects a contact from the moment its card has the promise. It is a precaution, not a repair.
 
-After a restore from the phrase the setting is on if any own kind 03 record has bit 7, whichever is the newest: contacts may
-hold that promise, and a tag that nobody asked for costs 19 bytes and harms nothing. With own kind 06 records only, the app
-cannot know and asks the owner. The owner can turn it off again as above.
+After a restore from the phrase the setting is on if any own card record has bit 7, whichever is the newest: contacts may
+hold that promise, and a tag that nobody asked for costs 19 bytes and harms nothing. The owner can turn it off again as
+above. A kind 03 record shows the bit. **Every own kind 06 record is tested,** also when there are kind 03 records: for
+each counted card number (3.3) the app builds the card from the phrase, once with bit 7 clear and once with it set,
+computes `card_hash` with the `origin` of that record, and compares. It does so with an empty name, with each name in an
+own kind 03 record (7.6), and, if the owner types the name the card had, with that one.
+
+- A kind 03 record has bit 7, or a kind 06 record fits a card with it: the setting is on.
+- No kind 03 record has it, and every kind 06 record fits a card without it: the setting is off.
+- Otherwise the app asks the owner. The answer set beforehand is **on**, the safe one.
+
+If nothing fits, the app does not know which card the old record stands for, and cannot name it as `sender_card`. It then
+records the card again, with bit 7 by the setting, and the owner hands it over. Until a contact who holds the promise has
+that card, it sees "sender cannot be checked".
 
 What the setting tells others: the card says it to everyone who has the card. A private note is 3 + 16 × recipients
 bytes longer.
@@ -896,9 +925,11 @@ A recipient knows `i` from the outputs: the recipient outputs that pay one of it
    `proof_secret(g)` of the card number that opened the note in step 3, and compare: *right tag* or *wrong tag*. 9.6
    says what is shown. A right tag for a card that the user replaced **by hand** (a stranger's card, 7.6) counts only
    for a note that stands before the transaction of the card taken instead; for a later note, and for a waiting one, the
-   result is *card replaced*. The old phrase may be the reason for the new card. A card replaced without asking has no
-   such limit. The result is not final: it is made again when the contact gets a new card or a card is taken as a
-   contact.
+   result is *card replaced*. The two can lie on different chains, so *before* is the order of 9.7: the lower block, in
+   one block the earlier place, and a waiting transaction comes after all blocks. The transaction of the card is the one
+   with the card or its hash. The old phrase may be the reason for the new card. A card replaced without asking has no
+   such limit. The result is not final: it is made again when the contact gets a new card, when a card is taken as a
+   contact, and when one of the two transactions gets into a block or changes its place.
 
 A reader keeps the hash and the proof key of every card it ever accepted for a contact, so that notes from before a
 replacement can be checked. If the sender's present card has not reached the reader yet, the result is *card not known*,
@@ -1235,13 +1266,14 @@ published vectors of each standard (named in `primitives.py`), then recomputes
 | `own_card_records`, `received_after_restore` | 3.3, 7.6 |
 | `next_index`, `next_notebook` | 3.1, 3.3 |
 | `coin_as_input_0`, `first_coin_of_a_chain`, `newest_coin`, `two_open_chains` | 4.2, 9.7 |
-| `oversized_step`: described, not stored | 4.2, 6.4 |
-| `payments_without_text` | 4.6 |
-| `card`, `card_shared`, `card_checks`, `x25519_keys_refused`, `card_commitment_checks`, `card_replacement`, `promise` | 7 |
+| `oversized_step`: stored without the long run of equal bytes. The transaction is `raw_start`, then `fill` repeated `fill_count` times, then `raw_end`, witness included; before it stand `funding`, `t0 card hash` and `t1 public note` of `chain` | 4.2, 6.4 |
+| `payments_without_text`, `mailbox_coins` | 4.6 |
+| `card`, `card_shared`, `card_checks`, `x25519_keys_refused`, `card_commitment_checks`, `card_replacement`, `promise`, `card_hash_after_restore` | 7 |
 | `text_accepted`, `text_refused`, `split_text` (small limits test the rule), `op_return_scripts` | 4.3, 5 |
 | `shapes`, `limits` | 4.4, 6.4 |
 | `contexts`, `self_notes`, `private_notes`, `different_key_for_one_recipient`, `all_zero_x25519_key_well_wrapped`, `inner_checks`, `self_note_with_control_character`, `self_note_with_password_and_bad_text`, `repeated_random`, `writer_check` | 8 |
 | `sender_proof`: for each note the chain, the tag, the promise and what is shown, with the setting on and off, with several recipients, and the attempts to get around it | 7.8, 8.5, 8.7, 9.6 |
+| `card_replaced_by_hand`: places are [block, place in the block], or null while waiting | 8.7 |
 | `chain`: signed transactions, forward and backward walks. Two rows show the known limit of 1.3, and two what happens when a writer breaks the rule of 4.2 | 9 |
 | `sizes` | 10 |
 
