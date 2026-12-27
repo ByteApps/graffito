@@ -759,6 +759,8 @@ fn validate_pw_params(t: u32, m_log2: u8, p: u32) -> Result<(), Error> {
 /// always are; callers parsing `(t, m_log2, p)` off
 /// the chain MUST run [`validate_pw_params`] first —
 /// `unlock_received`/`unlock_sent` do this before ever calling `pw_key`).
+/// The arena is wiped on every way out.
+///
 /// Invalid params return `Error::Decode` (never reachable from this
 /// module's own decode paths).
 ///
@@ -777,17 +779,28 @@ pub fn pw_key(
     m_log2: u8,
     p: u32,
 ) -> Result<[u8; 32], Error> {
+    wiped_pw_key(password, salt, t, m_log2, p).map(|key| *key)
+}
+
+/// [`pw_key`] that leaves no unwiped copy of the key behind.
+pub(crate) fn wiped_pw_key(
+    password: &str,
+    salt: &[u8; 16],
+    t: u32,
+    m_log2: u8,
+    p: u32,
+) -> Result<Zeroizing<[u8; 32]>, Error> {
     let m_cost = 1u32 << m_log2;
     let params = argon2::Params::new(m_cost, t, p, Some(32))
         .map_err(|_| Error::Decode("pq: invalid argon2 params"))?;
     let block_count = params.block_count();
     let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-    let mut blocks: Vec<argon2::Block> = Vec::new();
+    let mut blocks: Zeroizing<Vec<argon2::Block>> = Zeroizing::new(Vec::new());
     blocks.try_reserve_exact(block_count).map_err(|_| Error::OutOfMemory)?;
     blocks.resize(block_count, argon2::Block::default());
-    let mut out = [0u8; 32];
+    let mut out = Zeroizing::new([0u8; 32]);
     argon2
-        .hash_password_into_with_memory(password.as_bytes(), salt, &mut out, &mut blocks)
+        .hash_password_into_with_memory(password.as_bytes(), salt, &mut *out, &mut *blocks)
         .map_err(|_| Error::Decode("pq: invalid argon2 params"))?;
     Ok(out)
 }

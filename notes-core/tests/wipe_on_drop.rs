@@ -1,7 +1,9 @@
 //! The types that hold a private key wipe it on drop. Compile-time checks:
 //! without the wipe this file does not build.
 
+use notes_core::bip32::Xprv;
 use notes_core::bundle::Identity;
+use notes_core::note_format::self_note::{PrivateText, SelfNoteKey};
 use notes_core::seeds::SpendingKey;
 use notes_core::tx::MixedInput;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -12,6 +14,9 @@ fn key_types_wipe_on_drop() {
     wipes::<Identity>();
     wipes::<MixedInput>();
     wipes::<SpendingKey>();
+    wipes::<Xprv>();
+    wipes::<SelfNoteKey>();
+    wipes::<PrivateText>();
 }
 
 /// The wipe covers the signing key and the note key.
@@ -39,12 +44,15 @@ fn cipher_signing_key_and_hash_state_wipe_on_drop() {
     wipes::<ripemd::Ripemd160>();
 }
 
-/// HMAC-SHA512 (seed and key derivation) does not name the trait itself. It
+/// HMAC (seed and key derivation) does not name the trait itself. It
 /// holds two hash states and a buffer, nothing else, and each of them wipes.
 #[test]
 fn the_parts_of_an_hmac_wipe_on_drop() {
+    // HMAC-SHA256 is the one inside HKDF.
     use hmac::digest::block_api::{Buffer, EagerHash};
     fn wipes<T: ZeroizeOnDrop>() {}
     wipes::<<sha2::Sha512 as EagerHash>::Core>();
     wipes::<Buffer<hmac::block_api::HmacCore<sha2::Sha512>>>();
+    wipes::<<sha2::Sha256 as EagerHash>::Core>();
+    wipes::<Buffer<hmac::block_api::HmacCore<sha2::Sha256>>>();
 }

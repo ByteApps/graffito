@@ -6,6 +6,7 @@
 //! - [`record`]: the header of a record, and the records without a body of
 //!   their own section (6.1 to 6.3).
 //! - [`read`]: what a list of payloads is (5.1, 6.4).
+//! - [`self_note`]: the private self-note: its key, sealing and opening (3, 8).
 //!
 //! Not here: the tag (4.2) and the shape of the transaction (4.4). A caller
 //! checks those first and passes what it found: the payloads and the scripts
@@ -14,9 +15,12 @@
 //! Every function takes any bytes and never panics. The only copies made while
 //! reading are of input that passed the limit of [`MAX_PAYLOAD_BYTES`].
 
+mod kdf;
 pub mod output;
+mod password;
 pub mod read;
 pub mod record;
+pub mod self_note;
 pub mod text;
 
 /// The most payload bytes a writer puts into one data output (4.5).
@@ -55,5 +59,7 @@ impl core::fmt::Display for WriteError {
 
 impl std::error::Error for WriteError {}
 
+#[cfg(test)]
+mod self_note_tests;
 #[cfg(test)]
 mod tests;

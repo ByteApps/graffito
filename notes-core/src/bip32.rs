@@ -16,7 +16,7 @@ use k256::elliptic_curve::PrimeField;
 use k256::{ProjectivePoint, Scalar};
 use ripemd::Ripemd160;
 use sha2::{Digest, Sha256, Sha512};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::{Error, Network};
 
@@ -33,10 +33,14 @@ pub struct Xprv {
     pub key: [u8; 32],
 }
 
-fn hmac_sha512(key: &[u8], msg: &[u8]) -> [u8; 64] {
+fn hmac_sha512(key: &[u8], msg: &[u8]) -> Zeroizing<[u8; 64]> {
     let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("hmac accepts any key length");
     mac.update(msg);
-    mac.finalize().into_bytes().into()
+    let mut bytes = mac.finalize().into_bytes();
+    let mut out = Zeroizing::new([0; 64]);
+    out.copy_from_slice(&bytes);
+    bytes.as_mut_slice().zeroize();
+    out
 }
 
 impl Xprv {
@@ -44,21 +48,21 @@ impl Xprv {
     pub fn from_seed(seed: &[u8]) -> Result<Self, Error> {
         let i = hmac_sha512(b"Bitcoin seed", seed);
         let (il, ir) = i.split_at(32);
-        let key: [u8; 32] = il.try_into().unwrap();
+        let key: Zeroizing<[u8; 32]> = Zeroizing::new(il.try_into().unwrap());
         nonzero_scalar(&key)?;
         Ok(Xprv {
             depth: 0,
             parent_fingerprint: [0; 4],
             child_number: 0,
             chain_code: ir.try_into().unwrap(),
-            key,
+            key: *key,
         })
     }
 
     /// Compressed SEC1 public key of this node (33 bytes).
     pub fn pubkey(&self) -> Result<[u8; 33], Error> {
         let k = nonzero_scalar(&self.key)?;
-        let point = (ProjectivePoint::GENERATOR * k).to_affine();
+        let point = (ProjectivePoint::GENERATOR * *k).to_affine();
         Ok(point.to_sec1_point(true).as_bytes().try_into().unwrap())
     }
 
@@ -77,7 +81,7 @@ impl Xprv {
     /// CKDpriv. `index` carries the hardened bit already (use
     /// [`Self::derive_hardened`]/[`Self::derive_normal`] for clarity).
     pub fn derive(&self, index: u32) -> Result<Self, Error> {
-        let mut data = Vec::with_capacity(37);
+        let mut data = Zeroizing::new(Vec::with_capacity(37));
         if index & HARDENED != 0 {
             data.push(0);
             data.extend_from_slice(&self.key);
@@ -86,12 +90,11 @@ impl Xprv {
         }
         data.extend_from_slice(&index.to_be_bytes());
         let i = hmac_sha512(&self.chain_code, &data);
-        data.zeroize();
         let (il, ir) = i.split_at(32);
 
         let il_scalar = nonzero_scalar_or_valid(il.try_into().unwrap())?;
         let parent = nonzero_scalar(&self.key)?;
-        let child = il_scalar + parent;
+        let child = Zeroizing::new(*il_scalar + *parent);
         if bool::from(child.is_zero()) {
             return Err(Error::Derivation("derived zero key"));
         }
@@ -169,7 +172,7 @@ impl Xprv {
     }
 }
 
-fn nonzero_scalar(bytes: &[u8; 32]) -> Result<Scalar, Error> {
+fn nonzero_scalar(bytes: &[u8; 32]) -> Result<Zeroizing<Scalar>, Error> {
     let s = nonzero_scalar_or_valid(bytes)?;
     if bool::from(s.is_zero()) {
         return Err(Error::Derivation("zero key"));
@@ -179,7 +182,8 @@ fn nonzero_scalar(bytes: &[u8; 32]) -> Result<Scalar, Error> {
 
 /// Parse as scalar, rejecting only >= order (zero allowed — IL may be
 /// anything below the order per BIP-32; the child sum is checked instead).
-fn nonzero_scalar_or_valid(bytes: &[u8; 32]) -> Result<Scalar, Error> {
+fn nonzero_scalar_or_valid(bytes: &[u8; 32]) -> Result<Zeroizing<Scalar>, Error> {
     Option::<Scalar>::from(Scalar::from_repr((*bytes).into()))
+        .map(Zeroizing::new)
         .ok_or(Error::Derivation("scalar out of range"))
 }
