@@ -622,6 +622,13 @@ phrase. A contact that was not compared carries a mark.
 
 ### 7.6 Replacing a card
 
+**Which records count.** A card record (kind 03) or a card-hash record (kind 06) counts only if the whole transaction can
+be read by 6.4: kind 03 alone and without recipients, kind 06 alone and without recipients or behind a public text. That
+holds for contacts (here, 7.8, 9.3, 9.4) and for the owner's own list (3.3, 4.2) alike, so nobody can show the contacts a
+card record that the owner's app does not report. One that cannot be read is no card record: it brings no card and no
+promise, starts no proof and takes no place in condition 4. The chain goes on over it (9.3), and it is shown as "a note
+this version cannot read".
+
 A reader that holds card `g` accepts a new card without asking only if **all** of this holds:
 
 1. The new card passes 7.4 and its number is exactly `g` + 1.
@@ -636,7 +643,9 @@ A reader that holds card `g` accepts a new card without asking only if **all** o
    - kind 06 with the hash of the old card itself, with the promise or without, computed with the `origin` of that
      transaction: the old card recorded again, skipped here (7.8 looks at it);
    - any other kind 06: the reader cannot see which card is behind it, so the place may be taken, and the new card is
-     refused here.
+     refused here;
+   - a record that cannot be read: skipped. No reader of this version can accept it, so no place is taken, and skipping
+     it cannot bring in another key or mailbox, because condition 2 fixes them.
 5. If the promise of 7.8 is in force for the contact, the new card has it too.
 
 Then new notes go to the new mailbox and the new key, and "compared" carries over from the old card. If several cards
@@ -722,7 +731,8 @@ writes in the owner's name would just leave the tag out.
 public note, 156 vB alone), or the card itself. No new number, mailbox or key. Each private note after that record MUST
 carry the tags, and `sender_card` is the hash of the new record.
 
-**A reader takes the promise over without asking** when a step on the chain after the card it holds, proven by 9.3, is
+**A reader takes the promise over without asking** when a step on the chain after the card it holds, proven by 9.3, has
+a record that counts by 7.6 and is
 
 - kind 06 with `card_hash` of the held card with bit 7 set, computed with the `origin` of that step. The reader knows
   every byte of it, so this works too for a card that was only handed over; or
@@ -1095,8 +1105,8 @@ spent elsewhere than in input 0.
 
 Given a card with its origin, the transaction `T` that carries it, and a note transaction `N`:
 
-1. `T` is a step (4.2), its input 0 spends `origin`, and its record is this card (kind 03) or this card's hash
-   (kind 06). Otherwise: not proven.
+1. `T` is a step (4.2), its input 0 spends `origin`, and its record counts by 7.6 and is this card (kind 03) or this
+   card's hash (kind 06). Otherwise: not proven.
 2. Check the transaction by 9.2. If it fails: **not proven**.
 3. It is in a block. If not: **waiting for confirmation**.
 4. If it is `N`: **proven**.
@@ -1140,8 +1150,8 @@ work of a block.
 ### 9.4 Backward walk: only a hint
 
 For a note from an unknown sender: from `N`, go to the transaction that input 0 spends, but **only if that is a step
-(4.2) and input 0 spends exactly its change output**. Stop at the first transaction whose record starts with `FF 01 03`
-or `FF 01 06`, where the condition does not hold (the start of the chain, or an end record before it), when a
+(4.2) and input 0 spends exactly its change output**. Stop at the first transaction with a card or card-hash record that
+counts by 7.6, where the condition does not hold (the start of the chain, or an end record before it), when a
 transaction is missing, or after **50** steps. A card found that way is a candidate. The reader then runs 9.3 from it,
 and its owner is still a stranger until the short code is compared. With kind 06 the reader learns only that a card
 exists. The walk can run into the chain of somebody who gave the writer the first coin, if the writer's program broke
@@ -1276,6 +1286,7 @@ published vectors of each standard (named in `primitives.py`), then recomputes
 | `oversized_step`: stored without the long run of equal bytes. The transaction is `raw_start`, then `fill` repeated `fill_count` times, then `raw_end`, witness included; before it stand `funding`, `t0 card hash` and `t1 public note` of `chain` | 4.2, 6.4 |
 | `payments_without_text`, `mailbox_coins` | 4.6 |
 | `card`, `card_shared`, `card_checks`, `x25519_keys_refused`, `card_commitment_checks`, `card_replacement`, `promise`, `card_hash_after_restore` | 7 |
+| `card_records_that_count`: every layout, for the contact and for the owner. `handed_over` is the result when the card of the row is given to the contact, `walk_back_ends_here` when the app wrote that hash and goes back one step | 7.6, 7.8, 9.3, 9.4, 4.2 |
 | `text_accepted`, `text_refused`, `split_text` (small limits test the rule), `op_return_scripts` | 4.3, 5 |
 | `shapes`, `limits` | 4.4, 6.4 |
 | `contexts`, `self_notes`, `private_notes`, `different_key_for_one_recipient`, `all_zero_x25519_key_well_wrapped`, `inner_checks`, `self_note_with_control_character`, `self_note_with_password_and_bad_text`, `repeated_random`, `writer_check` | 8 |
