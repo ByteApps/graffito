@@ -123,6 +123,13 @@ class WaveSixScreenshotsTest {
                 it.onNodeWithTag(Ids.PQ_ERROR).assertDoesNotExist() // the card says it
                 Unit
             },
+            // Advanced closed by the user: its row still says that the key is lost.
+            Shot("quantum-keys-lost-closed", Route.QUANTUM_KEYS, fixture("quantum-keys-lost")) {
+                it.onNodeWithTag(Ids.PQ_ADVANCED_TOGGLE).performScrollTo().settledClick(it)
+                it.onNodeWithTag(Ids.PQ_REMOVE_KEY).assertDoesNotExist()
+                it.onNodeWithTag(Ids.PQ_ADVANCED_TOGGLE).performScrollTo().assertIsDisplayed()
+                Unit
+            },
             Shot("quantum-keys-replace-dialog", Route.QUANTUM_KEYS, fixture("modal-pq-replace-confirm")),
             Shot("quantum-keys-remove-dialog", Route.QUANTUM_KEYS, hasKey) {
                 openAdvanced(Ids.PQ_REMOVE_KEY)(it)
@@ -189,5 +196,5 @@ class WaveSixScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 23 }
+    companion object { const val SHOT_COUNT = 24 }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -230,6 +231,9 @@ internal const val OWN_QUANTUM_KEY_INTRO = "A separate quantum key, under Advanc
 
 private val PQ_LEVELS = listOf("512", "768", "1024")
 
+/** On the closed Advanced row, when the card inside that says it (`copy::QUANTUM_KEY_LOST_CARD`) is hidden. */
+internal const val QUANTUM_KEY_LOST_SIGN = "Your saved quantum key can't be opened"
+
 /**
  * Whether the shell's line is pinned: always, except that a key that can't be opened has a card that says so and has
  * Remove. A line that is not pinned does not hold Advanced open either. A key that could not be read has no such card.
@@ -343,7 +347,16 @@ fun QuantumKeysScreen(
             }
             ListItem(
                 headlineContent = { Text("Advanced", style = MaterialTheme.typography.titleMedium) },
-                supportingContent = { Text("Parameter level, a separate key, import", style = MaterialTheme.typography.bodyMedium) },
+                supportingContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Parameter level, a separate key, import", style = MaterialTheme.typography.bodyMedium)
+                        if (lost && !open) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // The words beside the icon say it, so no description.
+                            Icon(com.byteapps.graffito.ui.ErrorIcon, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+                            Text(QUANTUM_KEY_LOST_SIGN, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                },
                 trailingContent = {
                     Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = if (open) "Collapse" else "Expand")
                 },

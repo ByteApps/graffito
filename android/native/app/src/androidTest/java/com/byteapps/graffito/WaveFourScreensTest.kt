@@ -707,17 +707,18 @@ class WaveFourScreensTest {
         val gone = "The coins you chose are gone. Choose coins in Pay from."
         views = externalLast.copy(ui = externalLast.ui.copy(payfromSelectedLine = "0 sats"), compose = v.compose.copy(costLine = gone, coinsRefused = false))
         rule.waitForIdle()
-        rule.onNodeWithText("The coins you chose are gone. Choose coins here.").assertIsDisplayed()
+        rule.onNodeWithText("The coins you chose are gone. Choose coins below.").assertIsDisplayed()
         assertEquals("the user is in Pay from already", 0, containing("in Pay from"))
         // Coins outside the external wallet; and the same sentence left as the status by Sign.
         val outside = "Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins in Pay from."
         views = externalLast.copy(compose = v.compose.copy(costLine = outside, coinsRefused = true))
         rule.waitForIdle()
-        rule.onNodeWithText("Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins here.").assertIsDisplayed()
+        rule.onNodeWithText("Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins below.").assertIsDisplayed()
         assertEquals(0, containing("in Pay from"))
         views = v.copy(ui = v.ui.copy(spendEnough = true, mixedLinkageHint = false, status = gone))
         rule.waitForIdle()
-        rule.onNodeWithText("The coins you chose are gone. Choose coins here.").performScrollTo().assertIsDisplayed()
+        // The status is under the sources.
+        rule.onNodeWithText("The coins you chose are gone. Choose coins above.").performScrollTo().assertIsDisplayed()
         assertEquals(0, containing("in Pay from"))
     }
 
@@ -1490,7 +1491,8 @@ class WaveFourScreensTest {
         val wallets = payFrom.ui.fundingWallets
         assertTrue("an external wallet to offer", wallets.isNotEmpty())
         for (spending in listOf(false, true)) {
-            fun same(v: ScreenViews) = v.copy(ui = v.ui.copy(spendingCapable = spending, spendingEnabled = spending, fundingWallets = wallets,
+            // Several pay, so no place is left out.
+            fun same(v: ScreenViews) = v.copy(ui = v.ui.copy(spendingCapable = spending, spendingEnabled = spending, fundingWallets = wallets, mixedLinkageHint = true,
                 payFrom = "wallet:${wallets[0].id}", fundExternal = true, fundingReady = true, changeChoice = "notebook"), change = payFrom.change)
             val here = same(payFrom)
             if (views == null) show(here) else views = here
@@ -1501,7 +1503,7 @@ class WaveFourScreensTest {
             assertEquals(listed, rows())
             val names = (if (spending) listOf("Spending wallet") else emptyList()) + "Back to your notebook (default)" + wallets.map { "Back to ${it.label}" } + "Custom address…"
             assertEquals(names, listed.map { row -> row.firstOrNull { it in names } })
-            // Every row picks its own place, in both; the wallet that pays is one of them.
+            // Every row picks its own place, in both.
             val keys = (if (spending) listOf("spending") else emptyList()) + "notebook" + wallets.map { "wallet:${it.id}" } + "custom"
             fun tapEachRow() {
                 sent.clear()
@@ -1512,6 +1514,43 @@ class WaveFourScreensTest {
             views = here
             rule.waitUntil(WAIT_MS) { count(Ids.screen(Route.PAY_FROM)) == 1 && count(Ids.screen(Route.COMPOSE)) == 0 }
             tapEachRow()
+        }
+    }
+
+    @Test fun changeLeavesOutThePlacesThePayerAlwaysRefuses() {
+        val from = fixture("pay-from")
+        val (aa, bb) = from.ui.fundingWallets
+        assertTrue("the first wallet is the one in use", aa.active && !bb.active)
+        val notebook = "Back to your notebook"
+        val toAa = "Back to ${aa.label}"
+        val toBb = "Back to ${bb.label}"
+        val names = listOf("Spending wallet", notebook, toAa, toBb, "Custom address…")
+        class Case(val payFrom: String, val pick: String, val listed: List<String>, val mixed: Boolean = false, val watchOnly: Boolean = false)
+        val cases = listOf(
+            Case("notebook", "notebook", listOf(notebook, "Custom address…")),
+            Case("spending", "spending", listOf("Spending wallet", "Custom address…")),
+            Case("wallet:${aa.id}", "wallet:${aa.id}", listOf(toAa, "Custom address…")),
+            Case("notebook", "notebook", listOf(notebook), watchOnly = true),
+            // Picked now, so it stays, and the reason under the list has its row.
+            Case("notebook", "wallet:${bb.id}", listOf(notebook, toBb, "Custom address…")),
+            Case("notebook", "custom", listOf(notebook, "Custom address…"), watchOnly = true),
+            // Several pay, or a wallet that the shell does not have in use: nothing is certain.
+            Case("notebook", "notebook", names, mixed = true),
+            Case("wallet:${bb.id}", "wallet:${bb.id}", names),
+        )
+        fun rows() = rule.onAllNodesWithTag(Ids.CHANGE_PICK).fetchSemanticsNodes().map { n -> n.config[SemanticsProperties.Text].first().text.removeSuffix(" (default)") }
+        for (sheet in listOf(false, true)) for (c in cases) {
+            val v = if (sheet) withSheet("change") else from
+            val shown = v.copy(
+                ui = v.ui.copy(spendingCapable = true, spendingEnabled = true, fundingWallets = listOf(aa, bb), payFrom = c.payFrom, fundExternal = c.payFrom.startsWith("wallet:"), fundingReady = true,
+                    mixedLinkageHint = c.mixed, watchOnly = c.watchOnly, changeChoice = c.pick, spendEnough = true, status = ""),
+                change = v.change.copy(changeError = ""),
+            )
+            if (views == null) show(shown) else views = shown
+            val route = if (sheet) Route.COMPOSE else Route.PAY_FROM
+            rule.waitUntil(WAIT_MS) { count(Ids.screen(route)) == 1 && count(Ids.screen(if (sheet) Route.PAY_FROM else Route.COMPOSE)) == 0 && count(Ids.CHANGE_PICK) > 0 }
+            rule.waitForIdle()
+            assertEquals("${c.payFrom} pays, ${c.pick} picked, mixed ${c.mixed}, watch-only ${c.watchOnly}, sheet $sheet", c.listed, rows())
         }
     }
 

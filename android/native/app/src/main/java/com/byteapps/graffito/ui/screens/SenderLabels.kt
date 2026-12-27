@@ -56,7 +56,7 @@ fun senderItemName(s: SenderItem): String =
 fun statusWord(s: uniffi.graffito_shell.NoteStatus): String = when (s) {
     uniffi.graffito_shell.NoteStatus.PENDING -> "Pending"
     uniffi.graffito_shell.NoteStatus.CONFIRMED -> "Confirmed"
-    uniffi.graffito_shell.NoteStatus.ORPHANED -> "Orphaned"
+    uniffi.graffito_shell.NoteStatus.ORPHANED -> "Can't be published"
     uniffi.graffito_shell.NoteStatus.DROPPED -> "Dropped"
 }
 
