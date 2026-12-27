@@ -435,9 +435,11 @@ pub fn run() {
                 let $w = weak.unwrap();
                 let mut $s = st.borrow_mut();
                 $s.sync_in(&$w);
+                // The native driver's steps around every tap.
+                $s.retry_unread_store();
                 $body
-                // The native driver's step after every tap.
                 $s.look_for_quantum_key_after_tap();
+                $s.say_if_not_saved();
                 $s.sync_out(&$w);
             });
         }};
@@ -814,7 +816,7 @@ pub fn run() {
                 // Reassemble an animated account UR across frames (a hardware
                 // wallet's crypto-account export can span several QR frames); a
                 // single non-UR descriptor/xpub QR completes on the first frame.
-                let mut dec = app_core::ur::UrDecoder::new();
+                let mut dec = app_core::ur::UrDecoder::for_accounts();
                 let mut single: Option<zeroize::Zeroizing<String>> = None;
                 let done = camera::capture_frames(45, &cancel, preview, |payload| {
                     let s = String::from_utf8_lossy(payload);

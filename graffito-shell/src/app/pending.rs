@@ -180,7 +180,9 @@ pub fn drain_pending(
     }
     for job in take_all() {
         before(self);
+        self.retry_unread_store();
         job(self);
+        self.say_if_not_saved();
         after(self);
     }
 }
@@ -202,9 +204,14 @@ pub fn drain_pending_isolated(
     }
     for job in take_all() {
         before(self);
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(self))).is_err() {
+        let run = || {
+            self.retry_unread_store();
+            job(self);
+        };
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
             println!("cb: pending-job-panic (batch continues)");
         }
+        self.say_if_not_saved();
         after(self);
     }
 }

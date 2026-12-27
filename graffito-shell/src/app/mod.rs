@@ -346,6 +346,9 @@ pub struct State {
     /// The open notebook's file, when it was changed on disk and could not be
     /// read again: `store` is then the older copy, and is not saved over it.
     pub(in crate::app) store_unread: Option<PathBuf>,
+    /// A save was left out because of `store_unread`; [`State::say_if_not_saved`]
+    /// tells the user.
+    pub(in crate::app) save_skipped: std::cell::Cell<bool>,
     /// Home's notes-list window (history-scaling): how many rows of the
     /// active notebook's full sorted/filtered note list the user has
     /// expanded to via `notes-load-more` — starts at `NOTES_WINDOW`,
@@ -1251,6 +1254,7 @@ impl State {
     fn save_store_at(&self, store: &Store, path: &std::path::Path) {
         if self.store_unread.as_deref() == Some(path) {
             println!("cb: store-save skipped file=unread");
+            self.save_skipped.set(true);
             return;
         }
         save_store_file(&*self.host, store, path);
@@ -1577,6 +1581,7 @@ impl State {
             ident: None,
             store: None,
             store_unread: None,
+            save_skipped: Default::default(),
             home_notes_shown: NOTES_WINDOW,
             only_senders: HashMap::new(),
             unaccepted: Default::default(),

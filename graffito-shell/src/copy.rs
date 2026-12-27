@@ -125,6 +125,10 @@ pub const SAVED_KEY_UNUSABLE: &str =
 /// that fails. The error may hold key text, so nobody gets it.
 pub const KEY_NOT_OPENED: &str = "Your key could not be opened. Try again.";
 
+/// Speed up of a transaction that several notebooks signed, when the key is an
+/// account public key.
+pub const WATCH_ONLY_NO_SPEED_UP: &str = "Your key is watch-only, so it can't speed up this transaction.";
+
 /// Settings, when the open key does not fit the network that was chosen.
 pub const NETWORK_NOT_CHANGED: &str = "Your key can't be used on that network, so the network was not changed.";
 
@@ -252,6 +256,11 @@ pub const EXTERNAL_WALLET_EMPTY: &str = "balance of the external wallet is 0 sat
 /// notebook's file could not be read again: the list shows it as it was.
 pub const COMBINED_NOT_REFRESHED: &str =
     "The transaction that combines your coins was sent, but the list could not be refreshed.";
+
+/// `ui.status`, alone or behind what it says, when the open notebook was not
+/// saved because its file could not be read: nothing is written over that file.
+pub const NOTEBOOK_NOT_SAVED: &str =
+    "The latest change to this notebook was not saved, because its file on this device could not be read.";
 
 /// `ui.status` while a notebook or wallet scan runs.
 pub const SYNCING: &str = "syncing…";

@@ -954,7 +954,9 @@ impl State {
             self.on_set_can_ask_to_unlock(can); // no tap: nothing below is for it
             return;
         }
+        self.retry_unread_store();
         self.run_action(a, ctx);
+        self.say_if_not_saved();
         // Whatever the tap was, it may have opened a private note to self.
         self.look_for_quantum_key(ctx);
     }

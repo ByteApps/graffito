@@ -4,22 +4,27 @@
 use crate::app::*;
 
 /// The keys of `owners`, each at the account and index that `place` gives;
-/// `None` when the saved text does not open. The parser's error stays here: it
-/// can hold a piece of that text.
+/// or the line that says why there are none. The parser's error stays here: it
+/// can hold a piece of the saved text.
 fn owner_keys(
     material: &str,
     net: Network,
     owners: &[u32],
     place: impl Fn(u32) -> (u32, u32),
-) -> Option<Vec<(u32, app_core::notes_core::bundle::Identity)>> {
-    let material = parse_key_material(material, net).ok()?;
+) -> Result<Vec<(u32, app_core::notes_core::bundle::Identity)>, &'static str> {
+    let not_opened = crate::copy::KEY_NOT_OPENED;
+    let material = parse_key_material(material, net).map_err(|_| not_opened)?;
+    if material.is_watch() {
+        return Err(crate::copy::WATCH_ONLY_NO_SPEED_UP);
+    }
     // Sized up front: a Vec that grows frees its old buffer with the keys in it.
     let mut keys: Vec<(u32, app_core::notes_core::bundle::Identity)> = Vec::with_capacity(owners.len());
     for owner in owners {
         let (account, index) = place(*owner);
-        keys.push((*owner, realize(&material, net, account, index).ok()?.full()?.clone_fields()));
+        let key = realize(&material, net, account, index).map_err(|_| not_opened)?;
+        keys.push((*owner, key.full().ok_or(not_opened)?.clone_fields()));
     }
-    Some(keys)
+    Ok(keys)
 }
 
 impl State {
@@ -131,12 +136,14 @@ pub fn on_act_bump_confirm(&mut self) {
                 None => Err(app_core::Error::Store("no key material".into())),
                 Some(m) => {
                     let place = |a: u32| if owners_are_indexes { (active_account, a) } else { (a, 0) };
-                    let Some(idents) = owner_keys(m, net, &distinct, place) else {
-                        println!("cb: act-bump ref={ref_id} err=key");
-                        self.view.modals.bump_error = crate::copy::KEY_NOT_OPENED.into();
-                        return;
-                    };
-                    Ok(idents)
+                    match owner_keys(m, net, &distinct, place) {
+                        Ok(idents) => Ok(idents),
+                        Err(line) => {
+                            println!("cb: act-bump ref={ref_id} err=key");
+                            self.view.modals.bump_error = line.into();
+                            return;
+                        }
+                    }
                 }
             };
             idents.and_then(|idents| {

@@ -653,6 +653,7 @@ impl State {
         st.ident = Some(ident);
         st.store = Some(store);
         st.store_unread = None; // the older copy is gone
+        st.save_skipped.set(false);
         // The config first: a legacy node URL moved above is still in the store
         // on disk until `save_store`, so a stop in between keeps the URL. A
         // login taken out of it is only in memory until Settings is opened
@@ -715,7 +716,7 @@ impl State {
             // Reset below through their own functions.
             view: _, home_notes_shown: _,
             // Cleared.
-            ident, store, store_unread, bump_after_fees, to_address, pq_recipient_cache, pq_pending_replace,
+            ident, store, store_unread, save_skipped, bump_after_fees, to_address, pq_recipient_cache, pq_pending_replace,
             mixed_est_shown, funding, built_psbt, signed_psbt, active_funding_id, watch_spend,
             watch_bump, watch_note, wallet_public, notebooks, notebooks_fp8, wconsol,
             spending_source, change_coins_ctx, last_scan_paths, pending_spending_sweep_index,
@@ -762,6 +763,7 @@ impl State {
         *ident = None;
         *store = None;
         *store_unread = None;
+        save_skipped.set(false);
         *bump_after_fees = None;
         *to_address = None;
         *pq_recipient_cache = None;
@@ -910,6 +912,38 @@ impl State {
     #[must_use]
     pub(in crate::app) fn reload_active_store(&mut self) -> bool {
         self.reset_session_lists();
+        self.read_store_again()
+    }
+
+    /// Before a tap or a worker's result: try a file that could not be read
+    /// once more, so that what comes next is recorded in what the file holds,
+    /// and saved.
+    pub fn retry_unread_store(&mut self) {
+        if self.store_unread.is_some() && self.store_unread == self.store_path() && self.read_store_again() {
+            println!("cb: store-reload ok");
+            self.update_home();
+            self.update_notebook_list();
+            self.update_activity();
+        }
+    }
+
+    /// After it: if a save was left out all the same, the status says so, behind
+    /// what it already says.
+    pub fn say_if_not_saved(&mut self) {
+        let line = crate::copy::NOTEBOOK_NOT_SAVED;
+        let status = &mut self.view.ui.status;
+        if !self.save_skipped.take() || status.contains(line) {
+            return;
+        }
+        let gap = match status.chars().last() {
+            None => "",
+            Some('.' | '…' | '!' | '?') => " ",
+            Some(_) => ". ",
+        };
+        *status = format!("{status}{gap}{line}");
+    }
+
+    fn read_store_again(&mut self) -> bool {
         let Some(path) = self.store_path() else { return false };
         let Ok(mut store) = Store::load(&path) else {
             // Where there is no file, there is nothing to keep.

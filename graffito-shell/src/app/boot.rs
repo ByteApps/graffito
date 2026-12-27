@@ -233,6 +233,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         ident: None,
         store: None,
         store_unread: None,
+        save_skipped: Default::default(),
         home_notes_shown: NOTES_WINDOW,
         only_senders: Default::default(),
         unaccepted: Default::default(),

@@ -107,7 +107,7 @@ mod routing {
 
     impl ScanRouter {
         pub fn new(purpose: ScanPurpose) -> Self {
-            Self { purpose, account: Default::default(), psbt: Default::default() }
+            Self { purpose, account: app_core::ur::UrDecoder::for_accounts(), psbt: Default::default() }
         }
 
         pub fn purpose(&self) -> ScanPurpose {
@@ -147,16 +147,12 @@ mod routing {
                 }
                 ScanPurpose::SignedPsbt => {
                     if is_ur(t) {
+                        // A frame that is refused changes nothing.
                         let _ = self.psbt.receive(t);
-                        if self.psbt.is_complete() {
-                            match self.psbt.psbt_bytes() {
-                                Ok(b) => Ok(Fed::Done(Outcome::Psbt(hex::encode(b)))),
-                                // A complete sequence of the wrong UR type.
-                                Err(_) => Ok(Fed::Continue(0.0)),
-                            }
-                        } else {
-                            Ok(Fed::Continue(self.psbt.progress()))
-                        }
+                        Ok(match self.psbt.psbt_bytes() {
+                            Ok(b) => Fed::Done(Outcome::Psbt(hex::encode(b))),
+                            Err(_) => Fed::Continue(self.psbt.progress()),
+                        })
                     } else {
                         Ok(Fed::Done(Outcome::Psbt(t.to_string())))
                     }
@@ -489,6 +485,42 @@ mod tests {
         match out.expect("completed") {
             Outcome::Psbt(h) => assert_eq!(h, hex::encode(&psbt)),
             _ => panic!(),
+        }
+    }
+
+    /// The wrong code first, whole or in parts, then the right one.
+    #[test]
+    fn a_scan_goes_on_after_a_code_of_another_type() {
+        use app_core::ur::{encode_psbt, encode_ur};
+        let (psbt, account) = ([7u8; 300], [9u8; 300]);
+        for (whole, purpose) in [
+            (true, ScanPurpose::SignedPsbt),
+            (false, ScanPurpose::SignedPsbt),
+            (true, ScanPurpose::Funding),
+            (false, ScanPurpose::Funding),
+        ] {
+            let mut codes = [encode_psbt(&psbt, 100), encode_ur("crypto-account", &account, 100)];
+            if purpose == ScanPurpose::SignedPsbt {
+                codes.reverse();
+            }
+            let [mut wrong, right] = codes;
+            if whole {
+                let (ty, message) = app_core::ur::decode_ur_string(&wrong.join(" ")).unwrap();
+                wrong = encode_ur(&ty, &message, message.len());
+                assert_eq!(wrong.len(), 1);
+            }
+            let mut r = ScanRouter::new(purpose);
+            for p in &wrong {
+                assert!(matches!(r.feed(p.as_bytes()), Ok(Fed::Continue(p)) if p == 0.0), "{purpose:?}");
+            }
+            let last = right.iter().map(|p| r.feed(p.as_bytes()).ok().unwrap()).last();
+            match last {
+                Some(Fed::Done(Outcome::Psbt(h))) => assert_eq!(h, hex::encode(psbt)),
+                Some(Fed::Done(Outcome::FundingUr(s))) => {
+                    assert_eq!(app_core::ur::decode_ur_string(&s).unwrap().1, account);
+                }
+                _ => panic!("{purpose:?} did not end"),
+            }
         }
     }
 

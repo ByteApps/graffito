@@ -30,17 +30,17 @@ pub(super) fn node_client(base: &str, timeout: Duration) -> Result<reqwest::bloc
 }
 
 /// Whether the host of `base` is this device: 127.0.0.0/8, ::1, one of them
-/// written as an IPv6 address (`::ffff:127.0.0.1`), `localhost` or a name under
-/// it. The unspecified address (0.0.0.0, ::) counts too: dialled, it is this
-/// device, so what is sent to it, a node's login too, goes to no proxy. The URL
-/// is read by the parser of the request itself, so this is the host that is
-/// dialled.
+/// written as an IPv6 address (`::ffff:127.0.0.1`), or `localhost`. A name under
+/// `localhost` does not count: what it resolves to depends on the system. The
+/// unspecified address (0.0.0.0, ::) counts: dialled, it is this device, so what
+/// is sent to it goes to no proxy. The URL is read by the parser of the request
+/// itself, so this is the host that is dialled.
 pub(super) fn is_loopback_base(base: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base) else { return false };
     let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
     let name = host.strip_suffix('.').unwrap_or(host);
     let this_device = |ip: IpAddr| ip.is_loopback() || ip.is_unspecified();
-    name == "localhost" || name.ends_with(".localhost") || host.parse().is_ok_and(|ip: IpAddr| this_device(ip.to_canonical()))
+    name == "localhost" || host.parse().is_ok_and(|ip: IpAddr| this_device(ip.to_canonical()))
 }
 
 fn bundled_roots() -> RootCertStore {
@@ -122,8 +122,6 @@ mod tests {
             "http://[::1]:3000/api",
             "http://alice:s3cret@127.0.0.1:1",
             "http://localhost.:3000",
-            "http://node.localhost:3000/api",
-            "http://a.Node.localhost.",
             "http://[::ffff:127.0.0.1]:3000",
             "http://[::ffff:7f09:807]",
             "http://0.0.0.0:3000",
@@ -137,6 +135,8 @@ mod tests {
             "http://umbrel.local:3006/api",
             "http://192.168.1.10:3000/api",
             "http://[2001:db8::1]:3000",
+            "http://node.localhost:3000/api",
+            "http://a.Node.localhost.",
             "http://localhost.example",
             "http://xlocalhost",
             "http://localhost..",

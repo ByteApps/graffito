@@ -167,6 +167,82 @@ fn a_second_consolidation_does_not_overwrite_an_unread_file() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "not read");
 }
 
+/// Let `result` land as the broadcast worker sends it.
+fn land(st: &mut State, isolated: bool, result: WConsolBroadcastResult) {
+    st.wallet_poster().post(move |st| st.apply_wconsol_broadcast_result(result));
+    if isolated {
+        st.drain_pending_isolated(&mut |_| {}, &mut |_| {});
+    } else {
+        st.drain_pending(&mut |_| {}, &mut |_| {});
+    }
+}
+
+/// The file can be read again when the next result comes: that result is
+/// recorded in what the file holds, with its coin locks, and saved. While it
+/// cannot, the file stays as it is and the status says that nothing was saved.
+#[test]
+fn a_result_after_an_unread_file_is_recorded_in_the_fresh_copy() {
+    let _g = super::funding_activation_tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = take_all();
+    for isolated in [true, false] {
+        let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
+        st.save_store();
+        let path = st.store_path_for(&st.nb_addrs[0].2);
+        let (snap, _) = consolidation(&mut st, 0);
+        let result = |txid: &str| WConsolBroadcastResult { snap: snap.clone(), result: Ok(txid.repeat(64)) };
+        // What another writer left: a coin more than the open copy has.
+        let mut newer = st.store.clone().unwrap();
+        newer.utxos.push(app_core::store::LedgerUtxo { txid: "e".repeat(64), vout: 7, value: 1, height: None, pending_spend: false });
+        std::fs::write(&path, "not read").unwrap();
+        assert!(!st.reload_active_store());
+
+        land(&mut st, isolated, result("a"));
+        let want = format!("{} {}", crate::copy::COMBINED_NOT_REFRESHED, crate::copy::NOTEBOOK_NOT_SAVED);
+        assert_eq!(st.view.ui.status, want);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not read");
+
+        newer.save(&path).unwrap();
+        land(&mut st, isolated, result("b"));
+        assert!(st.view.ui.status.starts_with("consolidated"), "{}", st.view.ui.status);
+        assert!(!st.view.ui.status.contains(crate::copy::NOTEBOOK_NOT_SAVED));
+        let saved = saved(&st, 0);
+        assert!(saved.utxos.iter().any(|u| u.vout == 7), "the other writer's coin");
+        assert!(saved.txs.iter().any(|t| t.txids.contains(&"b".repeat(64))), "the transaction");
+        let own = &snap.source_locks.iter().find(|(i, _)| *i == 0).unwrap().1;
+        assert_eq!(own.len(), 2);
+        for (txid, vout) in own {
+            assert!(saved.utxos.iter().any(|u| (&u.txid, u.vout) == (txid, *vout) && u.pending_spend), "locked");
+        }
+    }
+}
+
+/// The same for a tap that changes the notebook.
+#[test]
+fn a_tap_after_an_unread_file_is_saved_or_says_it_is_not() {
+    let mut st = wallet(ABANDON, &[50_000], &[30_000], &[]);
+    let ctx = crate::driver::Ctx::stub(true, st.poster.clone());
+    let path = st.store_path_for(&st.nb_addrs[0].2);
+    let good = st.store.clone().unwrap();
+    std::fs::write(&path, "not read").unwrap();
+    assert!(!st.reload_active_store());
+    let hide = |st: &mut State, who: &str| {
+        st.dispatch_action(crate::HomeAction::ToggleSender(who.into(), true).into(), &ctx);
+    };
+
+    st.view.ui.status = "Done".into();
+    for who in ["one", "two"] {
+        hide(&mut st, who);
+        assert_eq!(st.view.ui.status, format!("Done. {}", crate::copy::NOTEBOOK_NOT_SAVED), "said once");
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not read");
+
+    good.save(&path).unwrap();
+    st.view.ui.status.clear();
+    hide(&mut st, "three");
+    assert_eq!(saved(&st, 0).excluded_senders, ["three"]);
+    assert_eq!(st.view.ui.status, "");
+}
+
 /// Speed-up of a payment signed by several notebooks when the text in the cell
 /// opens no wallet: one sentence, and nothing of the text or of its parser.
 #[test]
@@ -183,6 +259,12 @@ fn a_speed_up_with_a_key_that_does_not_open_says_so_in_a_sentence() {
         assert_eq!(st.view.modals.bump_error, crate::copy::KEY_NOT_OPENED, "{text}");
         assert!(st.view.ui.show_bump_dialog && st.pending_broadcast.is_none());
     }
+    // An account public key opens, and cannot sign.
+    let tpub = super::descriptor_text_tests::TPUB.to_string();
+    st.keys.material.set(Zeroizing::new(tpub), seed_cell::SeedOrigin::SessionOnly);
+    st.dispatch_modals(crate::ModalsAction::ActBumpConfirm);
+    assert_eq!(st.view.modals.bump_error, crate::copy::WATCH_ONLY_NO_SPEED_UP);
+    assert!(st.view.ui.show_bump_dialog && st.pending_broadcast.is_none());
     st.keys.material.set(Zeroizing::new(ABANDON.to_string()), seed_cell::SeedOrigin::SessionOnly);
     st.dispatch_modals(crate::ModalsAction::ActBumpConfirm);
     assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.modals.bump_error);
