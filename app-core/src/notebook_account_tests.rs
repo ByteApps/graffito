@@ -270,18 +270,18 @@ fn leftover_reservations_are_settled_at_the_start() {
     assert_eq!(b.pending_change().count(), 20);
     assert!(b.next_change().is_err());
 
-    b.settle_pending(|_| None).unwrap();
-    assert_eq!(b.pending_change().count(), 20, "no answer is not an empty address");
+    b.settle_pending(|_| Settle::Keep).unwrap();
+    assert_eq!(b.pending_change().count(), 20, "no answer releases nothing");
 
     b.settle_pending(|r| match r.index {
-        0 => Some(History::Confirmed),
-        1 => Some(History::Unconfirmed),
-        4 => None,
-        _ => Some(History::None),
+        0 => Settle::Used { confirmed: true },
+        1 => Settle::Used { confirmed: false },
+        4 => Settle::Keep,
+        _ => Settle::Dropped,
     })
     .unwrap();
     assert_eq!(pending(&b), [4]);
-    assert_eq!((b.used[CHANGE].get(&0), b.used[CHANGE].get(&1)), (Some(&true), Some(&false)));
+    assert_eq!((b.used[CHANGE].get(&0), b.used[CHANGE].get(&1)), (Some(&Use::Confirmed), Some(&Use::Unconfirmed)));
     assert_eq!([reserve(&mut b), reserve(&mut b), reserve(&mut b)], [Ok(2), Ok(3), Ok(5)]);
 }
 
@@ -426,6 +426,87 @@ fn an_unconfirmed_payment_that_will_be_enough_is_waited_for() {
     }
 }
 
+fn reloaded(b: &AddressBook) -> AddressBook {
+    let back = AddressBook::from_json(&b.to_json().unwrap(), &notebook()).unwrap();
+    assert_eq!(&back, b);
+    back
+}
+
+/// A stranger pays the shown top-up address and replaces the payment: the card must
+/// not wait for it for good.
+#[test]
+fn a_payment_that_is_gone_is_not_waited_for() {
+    let mut b = book();
+    b.mark_used(RECEIVE, 1, false).unwrap();
+    assert_eq!(b.gap_before_card(10), Ok(CardGap::WaitFor(1)));
+    b.mark_gone(RECEIVE, 1).unwrap();
+    assert_eq!(b.gap_before_card(10), Ok(CardGap::PayFirst(18)));
+    let mut b = reloaded(&b);
+    assert_eq!(b.gap_before_card(10), Ok(CardGap::PayFirst(18)));
+    assert!(b.is_used(RECEIVE, 1));
+    assert_eq!(b.next_top_up(), Ok(3), "never given again");
+
+    // Seen again, it counts again.
+    b.mark_used(RECEIVE, 1, false).unwrap();
+    assert_eq!(b.gap_before_card(10), Ok(CardGap::WaitFor(1)));
+    b.mark_gone(RECEIVE, 1).unwrap();
+    b.mark_used(RECEIVE, 1, true).unwrap();
+    assert_eq!(b.gap_before_card(10), Ok(CardGap::Ready));
+}
+
+#[test]
+fn the_notebooks_own_payment_is_made_again_when_it_is_gone() {
+    let mut b = book();
+    for _ in 0..2 {
+        assert_eq!(b.gap_before_card(10), Ok(CardGap::PayFirst(18)));
+        b.mark_used(RECEIVE, 18, false).unwrap();
+        assert_eq!(b.gap_before_card(10), Ok(CardGap::WaitFor(18)));
+        b.mark_gone(RECEIVE, 18).unwrap();
+        b = reloaded(&b);
+    }
+    // Another payment on its way is still waited for.
+    b.mark_used(RECEIVE, 3, false).unwrap();
+    assert_eq!(b.gap_before_card(10), Ok(CardGap::WaitFor(3)));
+
+    // 5 would have brought mailbox 24 into reach; 1 alone does not.
+    let mut b = book_with(&[3], &[]);
+    b.mark_used(RECEIVE, 1, false).unwrap();
+    b.mark_used(RECEIVE, 5, false).unwrap();
+    assert_eq!(b.gap_before_card(12), Ok(CardGap::WaitFor(5)));
+    b.mark_gone(RECEIVE, 5).unwrap();
+    assert_eq!(b.gap_before_card(12), Ok(CardGap::PayFirst(22)));
+}
+
+#[test]
+fn only_an_unconfirmed_use_can_be_gone_and_it_stays_used() {
+    let mut b = book_with(&[18], &[0]);
+    let before = b.clone();
+    b.mark_gone(RECEIVE, 18).unwrap();
+    b.mark_gone(CHANGE, 0).unwrap();
+    assert_eq!(b, before, "confirmed is final");
+    assert_eq!(b.gap_before_card(10), Ok(CardGap::Ready));
+
+    // Neither free nor pending: such an index has no payment that could be gone.
+    let r = b.reserve_change().unwrap();
+    let before = b.clone();
+    for (chain, index) in [(RECEIVE, 1), (CHANGE, r.index), (CHANGE, 7), (2, 0), (CHANGE, 1 << 31)] {
+        assert!(b.mark_gone(chain, index).is_err(), "{chain}/{index}");
+    }
+    assert_eq!(b, before);
+
+    b.mark_used(CHANGE, r.index, false).unwrap();
+    b.mark_gone(CHANGE, r.index).unwrap();
+    assert!(b.release_change(r.id).is_err());
+    assert_eq!(reloaded(&b).next_change(), Ok(r.index + 1));
+
+    // Gone does not count as confirmed: 20 past nothing is still the end.
+    let mut b = book();
+    while b.reserve_change().is_ok() {}
+    b.mark_used(CHANGE, 0, false).unwrap();
+    b.mark_gone(CHANGE, 0).unwrap();
+    assert!(b.next_change().is_err());
+}
+
 // --- restore ---
 
 /// Runs a scan against a chain on which `used` is used. Returns the asked indexes too.
@@ -539,6 +620,8 @@ fn a_restore_stops_after_two_notebooks_in_a_row_without_history() {
 fn filled() -> AddressBook {
     let mut b = book_with(&[0, 1], &[0]);
     b.mark_used(CHANGE, 1, false).unwrap();
+    b.mark_used(RECEIVE, 5, false).unwrap();
+    b.mark_gone(RECEIVE, 5).unwrap();
     b.reserve_change().unwrap();
     b.reserve_change().unwrap();
     release(&mut b, 2);
@@ -564,8 +647,10 @@ fn the_saved_form_is_pinned() {
         json!({
             "version": 1, "network": "mainnet", "notebook": 0,
             "account": "7c8fda2df649c2af",
-            "receive_used": [{"index": 0, "confirmed": true}, {"index": 1, "confirmed": true}],
-            "change_used": [{"index": 0, "confirmed": true}, {"index": 1, "confirmed": false}],
+            "receive_used": [
+                {"index": 0, "state": "confirmed"}, {"index": 1, "state": "confirmed"}, {"index": 5, "state": "gone"},
+            ],
+            "change_used": [{"index": 0, "state": "confirmed"}, {"index": 1, "state": "unconfirmed"}],
             "change_pending": [{"id": 1, "index": 3}], "next_reservation": 2,
         })
     );
@@ -634,8 +719,12 @@ fn an_unreadable_state_is_an_error_and_never_an_empty_book() {
         ("change_pending", json!([{"id": 1, "index": -1}])),
         ("next_reservation", json!(1)), // the pending id again
         ("next_reservation", json!(-1)),
-        ("change_used", json!([{"index": 4294967295u32, "confirmed": true}])),
-        ("change_used", json!([{"index": 0, "confirmed": true}, {"index": 0, "confirmed": false}])),
+        ("change_used", json!([{"index": 4294967295u32, "state": "confirmed"}])),
+        ("change_used", json!([{"index": 0, "state": "confirmed"}, {"index": 0, "state": "gone"}])),
+        ("change_used", json!([{"index": 0, "state": "lost"}])),
+        ("change_used", json!([{"index": 0, "state": "Gone"}])),
+        ("change_used", json!([{"index": 0, "state": null}])),
+        ("change_used", json!([{"index": 0, "confirmed": true}])),
         ("receive_used", json!([{"index": 0}])),
         ("receive_used", Value::Null),
     ] {

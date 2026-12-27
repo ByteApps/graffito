@@ -183,7 +183,9 @@ pub enum CardGap {
     PayFirst(u32),
     /// A payment to this receive index is in the book and not confirmed; it, or it
     /// and others after it, bring the new mailbox into reach. The card is not handed
-    /// over yet, and nothing is paid on top. Ask again once it is confirmed.
+    /// over yet, and nothing is paid on top as long as that payment can confirm. Ask
+    /// again once it is confirmed, or once it is gone and [`AddressBook::mark_gone`]
+    /// was called: then the answer is no longer to wait for it.
     WaitFor(u32),
 }
 
@@ -196,24 +198,54 @@ pub struct Reservation {
     pub index: u32,
 }
 
+/// Why an index is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Use {
+    /// A payment is on its way, or was handed to the network.
+    Unconfirmed,
+    /// A confirmed transaction pays it. Final.
+    Confirmed,
+    /// Its payment is gone: replaced, or dropped by the network.
+    Gone,
+}
+
+/// What became of the transaction of a reservation, for
+/// [`AddressBook::settle_pending`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settle {
+    /// Not known (the server gave no answer), or the transaction is still kept, with
+    /// an external signer say, and may be broadcast. The index stays pending.
+    Keep,
+    /// The chain source knows a payment to the address, confirmed or not.
+    Used { confirmed: bool },
+    /// The caller states that nobody can broadcast the transaction any more. That
+    /// the chain has nothing on the address does not say this.
+    Dropped,
+}
+
 /// Which addresses of one notebook are taken.
 ///
 /// An index of the note chain is free, pending (its transaction is built, not
-/// broadcast) or used. Only a pending one can become free again. An address of
-/// either chain that is used stays used.
+/// handed to the network) or used. Only a pending one can become free again. An
+/// address of either chain that is used stays used, also when its payment is gone.
 ///
-/// **At every start** each pending index has to be settled: seen on the chain, it
-/// is marked used; otherwise it is released, unless its transaction is still kept
-/// and can be broadcast. [`Self::settle_pending`] does that. An app that stops
-/// between reserving and broadcasting leaves its index pending, and [`GAP`] such
+/// **Before a transaction is handed to the network**, every address of the notebook
+/// that it pays is marked used, not confirmed, and the book is saved. An app that
+/// stops in between then never gives such an address again.
+///
+/// **At every start** each pending index has to be settled with
+/// [`Self::settle_pending`]: used if the chain source knows a payment to it,
+/// released if nobody can broadcast its transaction any more. An app that stops
+/// while it builds a transaction leaves its index pending, and [`GAP`] such
 /// leftovers lock the notebook: no change address is within reach any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddressBook {
     network: Network,
     notebook: u32,
     account: String,
-    /// Per chain: index, and whether a confirmed transaction pays it.
-    used: [BTreeMap<u32, bool>; 2],
+    /// Per chain: index, and why it is used.
+    used: [BTreeMap<u32, Use>; 2],
     /// Index, and the id of its reservation.
     pending: BTreeMap<u32, u64>,
     /// The id of the next reservation. Only goes up.
@@ -236,14 +268,35 @@ impl AddressBook {
         })
     }
 
-    /// An address was paid, or its transaction was handed to the network (then
-    /// `confirmed` is false). It is never given again. A pending index is settled
-    /// by this. `confirmed` is not taken back by a later call.
+    /// An address was paid, or its transaction is about to be handed to the network:
+    /// then `confirmed` is false, and the book is saved BEFORE the transaction goes
+    /// out. The address is never given again. A pending index is settled by this.
+    /// A later call never takes `confirmed` back, and it lifts [`Self::mark_gone`].
     pub fn mark_used(&mut self, chain: usize, index: u32, confirmed: bool) -> Result<(), Error> {
         check_place(chain, index)?;
-        *self.used[chain].entry(index).or_default() |= confirmed;
+        let known = self.used[chain].entry(index).or_insert(Use::Unconfirmed);
+        if confirmed {
+            *known = Use::Confirmed;
+        } else if *known == Use::Gone {
+            *known = Use::Unconfirmed;
+        }
         if chain == CHANGE {
             self.pending.remove(&index);
+        }
+        Ok(())
+    }
+
+    /// The payment to a used address is gone: the chain source answered, and knows no
+    /// payment to the address any more (it was replaced, or dropped). No answer is not
+    /// that. The address stays used and is never given again, but nothing waits for
+    /// the payment: [`Self::gap_before_card`] goes on as if it had not been made. A
+    /// payment seen later is marked with [`Self::mark_used`] as always. A confirmed
+    /// address stays confirmed. Refused for an address that is not used.
+    pub fn mark_gone(&mut self, chain: usize, index: u32) -> Result<(), Error> {
+        check_place(chain, index)?;
+        let known = self.used[chain].get_mut(&index).ok_or_else(|| err("this address is not used"))?;
+        if *known == Use::Unconfirmed {
+            *known = Use::Gone;
         }
         Ok(())
     }
@@ -253,7 +306,7 @@ impl AddressBook {
     }
 
     fn last_confirmed(&self, chain: usize) -> i64 {
-        last_found(self.used[chain].iter().filter(|(_, confirmed)| **confirmed).map(|(i, _)| *i))
+        last_found(self.used[chain].iter().filter(|(_, u)| **u == Use::Confirmed).map(|(i, _)| *i))
     }
 
     /// Coins on an address that a scan of the phrase does not reach would be lost
@@ -281,8 +334,9 @@ impl AddressBook {
     }
 
     /// Take the next change index for a transaction that is being built. Save the
-    /// book before the transaction leaves the app. Then [`Self::mark_used`] when it
-    /// is broadcast, or [`Self::release_change`] when it is dropped.
+    /// book before the transaction leaves the app, to an external signer too. Then
+    /// [`Self::mark_used`], and save, before it is handed to the network, or
+    /// [`Self::release_change`] when it is dropped.
     pub fn reserve_change(&mut self) -> Result<Reservation, Error> {
         let index = self.next_change()?;
         let id = self.next_id;
@@ -301,22 +355,20 @@ impl AddressBook {
         Ok(())
     }
 
-    /// The reservations of transactions that are built and not broadcast.
+    /// The reservations of transactions that are built and not handed to the network.
     pub fn pending_change(&self) -> impl Iterator<Item = Reservation> + '_ {
         self.pending.iter().map(|(&index, &id)| Reservation { id, index })
     }
 
-    /// The start-up rule of this type, for every pending index. `seen` says what the
-    /// chain has on it: with history it is marked used, with [`History::None`] it is
-    /// released. `None` leaves it pending: the server gave no answer, or the
-    /// transaction is still kept (with an external signer, say) and may be broadcast.
-    /// Go by the id: an answer for an older reservation of the index does not count.
-    pub fn settle_pending(&mut self, mut seen: impl FnMut(Reservation) -> Option<History>) -> Result<(), Error> {
+    /// The start-up rule of this type, for every pending index. `became` says what
+    /// became of its transaction. Go by the id: what is known of an older reservation
+    /// of the same index does not count.
+    pub fn settle_pending(&mut self, mut became: impl FnMut(Reservation) -> Settle) -> Result<(), Error> {
         for r in self.pending_change().collect::<Vec<_>>() {
-            match seen(r) {
-                None => {}
-                Some(History::None) => self.release_change(r.id)?,
-                Some(history) => self.mark_used(CHANGE, r.index, history == History::Confirmed)?,
+            match became(r) {
+                Settle::Keep => {}
+                Settle::Used { confirmed } => self.mark_used(CHANGE, r.index, confirmed)?,
+                Settle::Dropped => self.release_change(r.id)?,
             }
         }
         Ok(())
@@ -332,10 +384,11 @@ impl AddressBook {
             return Ok(CardGap::Ready);
         }
         let before = mailbox - 2; // card 0 is always within reach
-        if i64::from(mailbox) <= last_found(self.used[RECEIVE].keys().copied()) + i64::from(GAP) {
+        let alive = self.used[RECEIVE].iter().filter(|(_, u)| **u != Use::Gone).map(|(i, _)| *i);
+        if i64::from(mailbox) <= last_found(alive) + i64::from(GAP) {
             // The notebook's own payment if it made one, else the highest that a scan
             // would find next: if one alone is enough, that one is.
-            let waiting = |i: &u32| i64::from(*i) <= reach && self.used[RECEIVE].get(i) == Some(&false);
+            let waiting = |i: &u32| i64::from(*i) <= reach && self.used[RECEIVE].get(i) == Some(&Use::Unconfirmed);
             let highest = || self.used[RECEIVE].keys().rev().copied().find(|i| waiting(i));
             if let Some(index) = Some(before).filter(waiting).or_else(highest) {
                 return Ok(CardGap::WaitFor(index));
@@ -350,7 +403,7 @@ impl AddressBook {
     /// The state to save, as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
         let used = |chain: usize| {
-            self.used[chain].iter().map(|(&index, &confirmed)| SavedUse { index, confirmed }).collect()
+            self.used[chain].iter().map(|(&index, &state)| SavedUse { index, state }).collect()
         };
         let saved = SavedBook {
             version: BOOK_VERSION,
@@ -385,8 +438,8 @@ impl AddressBook {
             return Err(err("these saved addresses belong to another notebook"));
         }
         for (chain, list) in [(RECEIVE, saved.receive_used), (CHANGE, saved.change_used)] {
-            for SavedUse { index, confirmed } in list {
-                if index > MAX_INDEX || book.used[chain].insert(index, confirmed).is_some() {
+            for SavedUse { index, state } in list {
+                if index > MAX_INDEX || book.used[chain].insert(index, state).is_some() {
                     return Err(unreadable());
                 }
             }
@@ -429,7 +482,7 @@ struct SavedPending {
 #[derive(Serialize, Deserialize)]
 struct SavedUse {
     index: u32,
-    confirmed: bool,
+    state: Use,
 }
 
 /// What the chain says about one address.
