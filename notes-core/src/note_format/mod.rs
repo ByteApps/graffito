@@ -82,13 +82,24 @@ pub enum BuildError {
     NoAnswer,
     /// Two transactions spend one coin, both in blocks or both waiting.
     SeveralSpends,
-    /// The walk back has no answer yet; it goes on at this coin. See
-    /// [`coins::AsInput0::AskNext`].
-    AskNext(parse::Outpoint),
+    /// The walk back from `coin`, a coin of the notebook, has no answer yet; it goes
+    /// on at `next` (see [`coins::AsInput0::AskNext`]). Keep the answer for the
+    /// transaction that made `coin`, in [`coins::Facts::checked`] or
+    /// [`coins::Facts::not_allowed`], and ask again.
+    AskNext {
+        coin: parse::Outpoint,
+        next: parse::Outpoint,
+    },
     /// What was named as the newest coin is not that of an own chain.
     NotAnOwnChain,
     /// No open chain was named, but this coin is the newest of one.
     ChainIsOpen(parse::Outpoint),
+    /// The chain's newest coin lies on a mailbox that would be emptied, which would
+    /// break the chain. A note or a payment from it moves it to the note chain.
+    NewestCoin(parse::Outpoint),
+    /// More coins than one end takes: first [`build::join_before_end`]. If that has
+    /// no transaction, coins have to get into a block before.
+    JoinFirst,
     /// The transaction is no step of a chain.
     NotAStep,
     /// A coin was named that is not among the coins.
@@ -102,7 +113,8 @@ pub enum BuildError {
     /// The amounts are more than there can be.
     Amounts,
     NotEnoughMoney,
-    /// More than common nodes relay (6.5).
+    /// More than common nodes relay (6.5), or more inputs than
+    /// [`build::MAX_INPUTS`].
     TooLarge,
     /// Not a step of this app whose fee can be raised.
     NotReplaceable,
@@ -121,9 +133,11 @@ impl core::fmt::Display for BuildError {
             BuildError::NotThatTransaction => "not the transaction that was asked for",
             BuildError::NoAnswer => "not known whether a coin is spent",
             BuildError::SeveralSpends => "two transactions spend the same coin",
-            BuildError::AskNext(_) => "the chain is not checked to its start yet",
+            BuildError::AskNext { .. } => "the chain is not checked to its start yet",
             BuildError::NotAnOwnChain => "not a chain of this notebook",
             BuildError::ChainIsOpen(_) => "the notebook has an open chain",
+            BuildError::NewestCoin(_) => "this would break the notebook's chain",
+            BuildError::JoinFirst => "too many coins for one transaction",
             BuildError::NotAStep => "not a note",
             BuildError::UnknownCoin => "a coin is not known",
             BuildError::SameCoinTwice => "a coin is there twice",

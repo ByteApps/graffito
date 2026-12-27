@@ -50,22 +50,33 @@ fn coin(id: u8, sats: u64, chain: u32, index: u32) -> Coin {
 /// A coin as the first of a chain, through the real choice: its transaction is
 /// made up, with the coin as its only own output.
 fn first(sats: u64) -> FirstInput {
+    match start_of(sats).0 {
+        Ok(NoteInput::Use(first)) => first,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The same coin as input 0 of an end.
+fn last(sats: u64) -> LastInput {
+    match start_of(sats).1 {
+        Ok(EndInput::Use(last)) => last,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn start_of(sats: u64) -> (Result<NoteInput, BuildError>, Result<EndInput, BuildError>) {
     let raw = super::chain_tests::raw_tx(&[([1; 36], 0)], &[(sats, script_at(0, 1))]);
     let made_by = ParsedTx::parse(&raw).unwrap();
     let coin = Coin {
         outpoint: made_by.outpoint(0).unwrap(),
         ..coin(0, sats, 0, 1)
     };
-    match end_input(
-        OpenChain::None,
-        &[coin],
-        Cards::Next(0),
-        rate(1),
-        &facts(&|_| Some(&made_by)),
-    ) {
-        Ok(NoteInput::Use(first)) => first,
-        other => panic!("{other:?}"),
-    }
+    let find = |_: &Txid| Some(&made_by);
+    let (chain, cards, facts) = (OpenChain::None, Cards::Next(0), facts(&find));
+    (
+        note_input(chain, &[coin], cards, rate(1), &facts),
+        end_input(chain, &[coin], cards, rate(1), &facts),
+    )
 }
 
 fn facts<'a>(transaction: &'a dyn Fn(&Txid) -> Option<&'a ParsedTx>) -> Facts<'a> {
@@ -74,6 +85,7 @@ fn facts<'a>(transaction: &'a dyn Fn(&Txid) -> Option<&'a ParsedTx>) -> Facts<'a
         is_own: &|_| true,
         cards_written: &[],
         checked: &[],
+        not_allowed: &[],
     }
 }
 
@@ -165,7 +177,7 @@ fn vectors_of_sizes() {
                     .unwrap()
             }
             "Card-hash record, own transaction; also the promise of 7.8" => {
-                let draft = Draft::card_hash(start, [5; 32]).unwrap();
+                let draft = Draft::card_hash(start, &[5; 1_303]).unwrap();
                 draft
                     .build(&[], Cards::Next(0), change(), rate(2), LOCK_TIME)
                     .unwrap()
@@ -178,15 +190,18 @@ fn vectors_of_sizes() {
                 built += 1;
                 continue;
             }
-            "End of notebook, all to one address" => end(
-                start,
-                &[*start.coin()],
-                vec![],
-                p2wpkh(9),
-                rate(2),
-                LOCK_TIME,
-            )
-            .unwrap(),
+            "End of notebook, all to one address" => {
+                end(
+                    last(1_000_000),
+                    &[*start.coin()],
+                    vec![],
+                    p2wpkh(9),
+                    rate(2),
+                    LOCK_TIME,
+                )
+                .unwrap()
+                .transaction
+            }
             "Payment from the chain's newest coin, with the record of 3 bytes" => paid(
                 &to[0],
                 &[],
@@ -246,6 +261,19 @@ fn chain_coin(sats: u64) -> FirstInput {
     }
 }
 
+fn plain_payment<'a>(to: &'a TxOut, coins: &'a [Coin], keep: &'a [Outpoint]) -> Payment<'a> {
+    Payment {
+        to,
+        coins,
+        cards: Cards::Next(0),
+        chain: OpenChain::None,
+        has_card: false,
+        keep,
+    }
+}
+
+/// A payment from made-up coins, which no transaction made: without the look at the
+/// chain, for which see `a_payment_is_not_told_that_no_chain_is_open`.
 fn paid(
     to: &TxOut,
     others: &[Coin],
@@ -257,14 +285,8 @@ fn paid(
     if let PaymentChain::WithCard(first) | PaymentChain::WithoutCard(first) = chain {
         coins.push(*first.coin());
     }
-    let pay = Payment {
-        to,
-        coins: &coins,
-        cards: Cards::Next(0),
-        chain,
-        keep,
-    };
-    payment(&pay, p2wpkh(9), rate(sats_per_vb), LOCK_TIME)
+    let pay = plain_payment(to, &coins, keep);
+    plan_payment(&pay, chain, p2wpkh(9), rate(sats_per_vb), LOCK_TIME)
 }
 
 /// Compares a payment with the plan of a row. `name` gives the name of a coin.
@@ -349,20 +371,13 @@ fn vectors_of_payments_without_text() {
             named(row, "others"),
             number_of(row, "sats_per_vbyte") as u64,
         );
-        let mut got = paid(&to, &others, chain, &keep, sats);
+        let got = paid(&to, &others, chain, &keep, sats);
         if to.value < MIN_CHANGE {
             // Nodes do not relay it, so the app refuses it. The plan is as written.
-            assert_eq!(got, Err(BuildError::Recipient), "{row}");
+            let pay = plain_payment(&to, &others, &[]);
+            let refused = payment(&pay, p2wpkh(9), rate(sats), LOCK_TIME, &facts(&|_| None));
+            assert_eq!(refused, Err(BuildError::Recipient), "{row}");
             too_small += 1;
-            let coins = [others, vec![coins["newest"]]].concat();
-            let pay = Payment {
-                to: &to,
-                coins: &coins,
-                cards: Cards::Next(0),
-                chain,
-                keep: &keep,
-            };
-            got = plan_payment(&pay, p2wpkh(9), rate(sats), LOCK_TIME);
         }
         records += usize::from(row["payment"]["record"] == true);
         check_payment(got, row, name);
@@ -412,17 +427,26 @@ fn vectors_of_mailbox_coins() {
             to: &to,
             coins: &coins,
             cards,
-            chain: PaymentChain::None,
+            chain: OpenChain::None,
+            has_card: true,
             keep: &[],
         };
         let fee_rate = rate(number_of(row, "sats_per_vbyte") as u64);
-        check_payment(payment(&pay, p2wpkh(9), fee_rate, LOCK_TIME), row, name);
+        let find = |_: &Txid| Some(&paid_in);
+        let got = payment(&pay, p2wpkh(9), fee_rate, LOCK_TIME, &facts(&find));
+        check_payment(got, row, name);
     }
 
     let emptied = |card: u8, sats| -> Vec<String> {
-        let tx =
-            empty_mailboxes(&coins, Cards::Next(card), p2wpkh(9), rate(sats), LOCK_TIME).unwrap();
-        let Some(tx) = tx else { return Vec::new() };
+        let cards = Cards::Next(card);
+        let (none, to) = (OpenChain::None, p2wpkh(9));
+        let moves = empty_mailboxes(none, &coins, cards, to, rate(sats), LOCK_TIME).unwrap();
+        assert_eq!(moves.then, 0);
+        let Some(tx) = moves.next else {
+            assert_eq!(moves.stays, 17_000);
+            return Vec::new();
+        };
+        assert_eq!(moves.stays, 0);
         let read = finish(&tx, rate(sats));
         assert_eq!(classify(&read), Class::Payment);
         assert_eq!(read.outputs().len(), 1);
@@ -564,7 +588,7 @@ fn a_self_note_opens_with_the_input_it_was_built_with() {
 #[test]
 fn a_card_hash_an_end_and_moved_coins_come_back() {
     let start = first(9_000);
-    let draft = Draft::card_hash(start, [5; 32]).unwrap();
+    let draft = Draft::card_hash(start, &[5; 1_303]).unwrap();
     let tx = draft
         .build(&[], Cards::Next(0), p2wpkh(9), rate(3), LOCK_TIME)
         .unwrap();
@@ -572,7 +596,10 @@ fn a_card_hash_an_end_and_moved_coins_come_back() {
     assert_eq!(
         class,
         Class::Step {
-            note: Note::CardHash([5; 32]),
+            note: Note::CardHash(super::kdf::tagged_hash(
+                "card-hash",
+                &[&[5; 1_303], &start.coin().outpoint]
+            )),
             change: 0
         }
     );
@@ -586,7 +613,8 @@ fn a_card_hash_an_end_and_moved_coins_come_back() {
     ];
     coins[3].confirmed = false;
     let friend = pay(p2wpkh(1), 5_000);
-    let tx = end(
+    let start = last(9_000);
+    let ended = end(
         start,
         &coins,
         vec![friend.clone()],
@@ -595,6 +623,8 @@ fn a_card_hash_an_end_and_moved_coins_come_back() {
         LOCK_TIME,
     )
     .unwrap();
+    assert_eq!(ended.stays, 0);
+    let tx = ended.transaction;
     let read = finish(&tx, rate(3));
     assert_eq!(classify(&read), Class::End { note: Note::End });
     assert_eq!((tx.inputs().len(), tx.inputs()[0]), (4, *start.coin()));
@@ -624,7 +654,7 @@ fn the_end_may_start_from_a_mailbox() {
     let note = note_input(OpenChain::None, &[held], cards, rate(1), &facts);
     assert_eq!(words(note), ("add-money-first", None));
     let end = end_input(OpenChain::None, &[held], cards, rate(1), &facts);
-    assert_eq!(words(end), ("write", Some(held.outpoint)));
+    assert_eq!(end, Ok(EndInput::Use(LastInput::for_test(held, false))));
 }
 
 // --- amounts ---
@@ -639,9 +669,10 @@ fn the_size_is_exact_for_many_inputs_and_outputs() {
                 ..coin(0, 294, 0, 1)
             })
             .collect();
-        let start = first(1_000_000);
+        let start = last(1_000_000);
         let all = [vec![*start.coin()], coins].concat();
         let tx = end(start, &all, vec![], p2wpkh(2), rate(1), LOCK_TIME).unwrap();
+        let tx = tx.transaction;
         assert_eq!(tx.inputs().len(), all.len());
         finish(&tx, rate(1));
     }
@@ -707,7 +738,7 @@ fn what_cannot_be_paid_or_relayed_is_refused() {
     assert_eq!(build(vec![], p2tr), Err(BuildError::ChangeScript));
     let too_much = vec![pay(p2wpkh(1), u64::MAX), pay(p2wpkh(2), u64::MAX)];
     assert_eq!(build(too_much, ok()), Err(BuildError::Amounts));
-    let start = first(9_000);
+    let start = last(9_000);
     let data = end(
         start,
         &[*start.coin()],
@@ -781,7 +812,7 @@ fn a_replacement_keeps_the_bytes_and_all_coins() {
     assert_eq!(old.inputs(), &all[..3]);
     let old_read = finish(&old, rate(80));
 
-    let again = Draft::to_replace(&old_read, &all).unwrap();
+    let again = Draft::to_replace(&old_read, start, &all).unwrap();
     let new = again
         .build(&all, Cards::Next(0), p2wpkh(9), rate(90), LOCK_TIME)
         .unwrap();
@@ -802,14 +833,15 @@ fn a_replacement_keeps_the_bytes_and_all_coins() {
     // Input 0 was confirmed meanwhile: it is still the same coin, not another one.
     let mut waiting = all;
     waiting[0].confirmed = false;
-    let draft = Draft::to_replace(&old_read, &waiting).unwrap();
+    let first = FirstInput::for_test(waiting[0], false);
+    let draft = Draft::to_replace(&old_read, first, &waiting).unwrap();
     let short = draft.build(&all[..3], Cards::Next(0), p2wpkh(9), rate(90), LOCK_TIME);
     assert_eq!(short, Err(BuildError::NotEnoughMoney));
 
     let moved = again.build(&all, Cards::Next(0), p2wpkh(8), rate(90), LOCK_TIME);
     assert_eq!(moved, Err(BuildError::ChangeScript));
     assert_eq!(
-        Draft::to_replace(&old_read, &all[..2]),
+        Draft::to_replace(&old_read, start, &all[..2]),
         Err(BuildError::UnknownCoin)
     );
 }
@@ -828,7 +860,8 @@ fn only_a_note_of_this_app_is_replaced_by_a_note() {
                 ..coin(0, 99_000, 1, 0)
             })
             .collect();
-        Draft::to_replace(&tx, &coins).map(|_| ())
+        let first = FirstInput::for_test(coins[0], true);
+        Draft::to_replace(&tx, first, &coins).map(|_| ())
     };
     assert_eq!(try_it("t1 public note"), Ok(()));
     assert_eq!(try_it("t3 private note"), Ok(()));
@@ -853,14 +886,15 @@ fn a_changed_transaction_does_not_pass() {
         .build(&[], Cards::Next(0), p2wpkh(9), rate(2), LOCK_TIME)
         .unwrap();
     let ended = end(
-        start,
+        last(90_000),
         &[*start.coin()],
         to.clone(),
         p2wpkh(9),
         rate(2),
         LOCK_TIME,
     )
-    .unwrap();
+    .unwrap()
+    .transaction;
     let paid = paid(&to[0], &[coin(1, 20_000, 0, 1)], PaymentChain::None, &[], 2).unwrap();
     // No change here: 200 sats more than the fee.
     let all_of_it = pay(p2wpkh(1), 20_000 - 220 - 200);
@@ -949,4 +983,450 @@ fn a_changed_transaction_does_not_pass() {
     // One is not the other.
     let raw = sign(&note).serialize_segwit();
     assert!(ended.check_signed(&raw).is_err() && paid.check_signed(&raw).is_err());
+}
+
+/// Input 0 is held against the bytes, and so is every other input.
+#[test]
+fn a_changed_second_input_does_not_pass() {
+    let draft = Draft::public(first(10_000), vec![], "Hi", None).unwrap();
+    let tx = draft
+        .build(
+            &[coin(1, 90_000, 0, 1)],
+            Cards::Next(0),
+            p2wpkh(9),
+            rate(80),
+            LOCK_TIME,
+        )
+        .unwrap();
+    assert_eq!(tx.inputs().len(), 2);
+    let signed = sign(&tx);
+    let raw = signed.serialize_segwit();
+    assert!(tx.check_signed(&raw).is_ok());
+    let refused = |raw: &[u8], what| {
+        assert_eq!(tx.check_signed(raw), Err(BuildError::Differs(what)));
+    };
+
+    let mut swapped = signed.clone();
+    swapped.inputs.swap(0, 1);
+    swapped.witnesses.swap(0, 1);
+    refused(&swapped.serialize_segwit(), "the coins");
+    type Change = fn(&mut Vec<Vec<u8>>);
+    let changes: [Change; 5] = [
+        |w| *w[0].last_mut().unwrap() = 0x81,
+        |w| w[0].splice(0..0, [0; 9]).for_each(drop),
+        |w| w[1].truncate(32),
+        |w| w.push(vec![1]),
+        |w| w.clear(),
+    ];
+    for change in changes {
+        let mut other = signed.clone();
+        change(&mut other.witnesses[1]);
+        refused(&other.serialize_segwit(), "an input");
+    }
+    // Version, marker and flag, count, then 41 bytes for each input.
+    let at = 4 + 2 + 1 + 41 + 36 + 1;
+    let mut sequence = raw.clone();
+    assert_eq!(sequence[at..at + 4], [0xfd, 0xff, 0xff, 0xff]);
+    sequence[at] = 0xff;
+    refused(&sequence, "an input");
+}
+
+/// The hash on the chain is that of the card with input 0 as its origin (7.2), for
+/// the card of the vectors.
+#[test]
+fn a_card_hash_is_that_of_the_card_and_input_0() {
+    let all = vectors();
+    let row = &all["card"];
+    let origin = Coin {
+        outpoint: bytes_of(row, "origin").try_into().unwrap(),
+        ..coin(0, 9_000, 0, 1)
+    };
+    let hash_from = |origin, card: &[u8]| {
+        let draft = Draft::card_hash(FirstInput::for_test(origin, false), card).unwrap();
+        let tx = draft
+            .build(&[], Cards::Next(0), p2wpkh(9), rate(2), LOCK_TIME)
+            .unwrap();
+        match classify(&finish(&tx, rate(2))) {
+            Class::Step {
+                note: Note::CardHash(hash),
+                ..
+            } => hash.to_vec(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let card = bytes_of(row, "card");
+    let want = bytes_of(row, "card_hash");
+    assert_eq!(hash_from(origin, &card), want);
+    assert_ne!(hash_from(coin(1, 9_000, 0, 1), &card), want);
+    assert_ne!(hash_from(origin, &card[1..]), want);
+}
+
+/// A caller that says "no open chain" is held against the coins (9.7).
+#[test]
+fn a_payment_is_not_told_that_no_chain_is_open() {
+    let funding = super::chain_tests::raw_tx(&[([1; 36], 0)], &[(60_000, script_at(0, 1))]);
+    let funding = ParsedTx::parse(&funding).unwrap();
+    let text = super::output::data_script(b"Hi").unwrap();
+    let outputs = [(50_000, script_at(1, 0)), (0, text)];
+    let raw = super::chain_tests::raw_tx(&[(funding.outpoint(0).unwrap(), 0)], &outputs);
+    let step = ParsedTx::parse(&raw).unwrap();
+    let raw = super::chain_tests::raw_tx(&[([2; 36], 0)], &[(20_000, script_at(0, 3))]);
+    let top_up = ParsedTx::parse(&raw).unwrap();
+    let held = |tx: &ParsedTx, chain, index| Coin {
+        outpoint: tx.outpoint(0).unwrap(),
+        ..coin(0, tx.outputs()[0].value, chain, index)
+    };
+    let (newest, other) = (held(&step, 1, 0), held(&top_up, 0, 3));
+    let all = [&funding, &step, &top_up];
+    let find = |id: &Txid| all.into_iter().find(|t| t.txid() == *id);
+    let to = pay(p2wpkh(1), 30_000);
+    let ask = |chain, has_card, coins: &[Coin], keep: &[Outpoint]| {
+        let pay = Payment {
+            chain,
+            has_card,
+            ..plain_payment(&to, coins, keep)
+        };
+        payment(&pay, p2wpkh(9), rate(2), LOCK_TIME, &facts(&find))
+    };
+    let is_open = Err(BuildError::ChainIsOpen(newest.outpoint));
+    assert_eq!(ask(OpenChain::None, true, &[other, newest], &[]), is_open);
+    // On a mailbox it is not taken, so it is not asked for, unless it is kept.
+    let mut on_mailbox = newest;
+    on_mailbox.place = Place { chain: 0, index: 2 };
+    let short = Err(BuildError::NotEnoughMoney);
+    assert_eq!(ask(OpenChain::None, true, &[on_mailbox], &[]), short);
+    let kept = ask(OpenChain::None, true, &[on_mailbox], &[newest.outpoint]);
+    assert_eq!(kept, is_open);
+
+    let at = OpenChain::At(newest.outpoint);
+    for has_card in [true, false] {
+        let tx = ask(at, has_card, &[other, newest], &[]).unwrap();
+        assert_eq!(tx.inputs(), [newest]);
+        let class = classify(&finish(&tx, rate(2)));
+        assert_eq!(class.is_step(), has_card);
+    }
+    let wrong = ask(OpenChain::At(other.outpoint), true, &[other], &[]);
+    assert_eq!(wrong, Err(BuildError::NotAnOwnChain));
+    let unknown = Coin {
+        outpoint: [7; 36],
+        ..other
+    };
+    let missing = ask(OpenChain::None, true, &[newest, unknown], &[]);
+    assert!(missing.is_err());
+}
+
+// --- more coins than one transaction takes ---
+
+/// The coins of a row, as [how many, sats of each].
+fn many(row: &Value, field: &str, place: Place) -> Vec<Coin> {
+    let mut coins: Vec<Coin> = Vec::new();
+    for group in rows(row, field) {
+        let sats = group[1].as_u64().unwrap();
+        for _ in 0..group[0].as_u64().unwrap() {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&(coins.len() as u64).to_le_bytes());
+            coins.push(Coin {
+                outpoint: outpoint(&id, 0),
+                sats,
+                place,
+                confirmed: true,
+            });
+        }
+    }
+    coins
+}
+
+const NOTE_CHAIN: Place = Place { chain: 1, index: 0 };
+const MAILBOX: Place = Place { chain: 0, index: 2 };
+
+/// Makes every transaction of `ask`, each after the one before, and applies it.
+/// Gives them as the vectors have them, and what stays.
+fn make_all(
+    coins: &mut Vec<Coin>,
+    ask: impl Fn(&[Coin]) -> Result<Moves, BuildError>,
+) -> (Value, u64) {
+    let mut made = Vec::new();
+    let mut say = None;
+    loop {
+        let moves = ask(coins).unwrap();
+        let said = say.get_or_insert((moves.then + usize::from(moves.next.is_some()), moves.stays));
+        assert_eq!(moves.stays, said.1, "the same each time");
+        let Some(tx) = moves.next else {
+            assert_eq!((moves.then, made.len()), (0, said.0));
+            return (Value::Array(made), said.1);
+        };
+        assert_eq!(moves.then, said.0 - made.len() - 1);
+        assert!(tx.vsize() < 68_100 && tx.inputs().is_sorted_by(|a, b| a.sats >= b.sats));
+        assert!(tx.inputs().iter().all(|c| c.confirmed));
+        let outputs = tx.transaction().outputs;
+        let change = tx.change().unwrap();
+        assert_eq!(outputs, std::slice::from_ref(&change), "no data output");
+        made.push(serde_json::json!({"inputs": tx.inputs().len(), "change": change.value}));
+        let gone: std::collections::HashSet<_> = tx.inputs().iter().map(|c| c.outpoint).collect();
+        coins.retain(|c| !gone.contains(&c.outpoint));
+        coins.push(Coin {
+            outpoint: outpoint(&[0xee; 32], made.len() as u32),
+            sats: change.value,
+            place: NOTE_CHAIN,
+            confirmed: false,
+        });
+    }
+}
+
+#[test]
+fn vectors_of_many_coins() {
+    let all = vectors();
+    let group = &all["many_coins"];
+    assert_eq!(number_of(group, "most_inputs"), MAX_INPUTS);
+    let fee_rate = |row: &Value| rate(number_of(row, "sats_per_vbyte") as u64);
+    let mut most = 0;
+    for row in rows(group, "emptying") {
+        let mut coins = many(row, "coins", MAILBOX);
+        coins.reverse();
+        let (made, stays) = make_all(&mut coins, |coins| {
+            let (none, cards) = (OpenChain::None, Cards::Next(1));
+            empty_mailboxes(none, coins, cards, p2wpkh(9), fee_rate(row), LOCK_TIME)
+        });
+        assert_eq!(made, row["transactions"], "{row}");
+        assert_eq!(stays, number_of(row, "stays") as u64, "{row}");
+        let left: u64 = coins
+            .iter()
+            .filter(|c| c.place == MAILBOX)
+            .map(|c| c.sats)
+            .sum();
+        assert_eq!(left, stays, "nothing is lost");
+        most = most.max(made.as_array().unwrap().len());
+    }
+    assert_eq!(most, 2);
+
+    for row in rows(group, "end") {
+        let mut coins = many(row, "coins", MAILBOX);
+        let newest = row["newest"].as_u64().map(|sats| coin(0xaa, sats, 1, 5));
+        coins.extend(newest);
+        let start = |coins: &[Coin]| {
+            let largest = coins.iter().max_by_key(|c| c.sats).unwrap();
+            LastInput::for_test(newest.unwrap_or(*largest), newest.is_some())
+        };
+        let end_of = |coins: &[Coin]| {
+            end(
+                start(coins),
+                coins,
+                vec![],
+                p2wpkh(2),
+                fee_rate(row),
+                LOCK_TIME,
+            )
+        };
+        if row["joins"] != serde_json::json!([]) {
+            assert_eq!(end_of(&coins), Err(BuildError::JoinFirst), "{row}");
+        }
+        let join = |coins: &[Coin]| {
+            join_before_end(start(coins), coins, p2wpkh(9), fee_rate(row), LOCK_TIME)
+        };
+        let (made, stays) = make_all(&mut coins, join);
+        assert_eq!(made, row["joins"], "{row}");
+        assert!(newest.is_none_or(|n| coins.contains(&n)), "never joined");
+        // When the joins are in blocks there is no further one.
+        coins.iter_mut().for_each(|c| c.confirmed = true);
+        let after = join(&coins).unwrap();
+        assert_eq!((after.next, after.then, after.stays), (None, 0, stays));
+        let ended = end_of(&coins).unwrap();
+        assert_eq!(ended.stays, number_of(row, "stays") as u64, "{row}");
+        assert_eq!(ended.stays, stays, "as the joins said");
+        let tx = ended.transaction;
+        assert_eq!(tx.inputs()[0], *start(&coins).coin());
+        let outputs = tx.transaction().outputs;
+        assert_eq!(outputs.len(), 2);
+        let got = serde_json::json!({"inputs": tx.inputs().len(), "payout": outputs[0].value});
+        assert_eq!(got, row["end"], "{row}");
+        let spent: u64 = tx.inputs().iter().map(|c| c.sats).sum();
+        let held: u64 = coins.iter().map(|c| c.sats).sum();
+        assert_eq!(spent + stays, held, "nothing is lost");
+    }
+
+    for row in rows(group, "payments") {
+        let coins = many(row, "others", NOTE_CHAIN);
+        let newest = coin(0xaa, number_of(row, "newest") as u64, 1, 5);
+        let to = pay(p2wpkh(1), number_of(row, "amount") as u64);
+        let chain = PaymentChain::WithCard(FirstInput::for_test(newest, true));
+        let got = paid(
+            &to,
+            &coins,
+            chain,
+            &[],
+            number_of(row, "sats_per_vbyte") as u64,
+        );
+        let want = &row["payment"];
+        if want.is_null() {
+            assert_eq!(got, Err(BuildError::TooLarge), "{row}");
+            continue;
+        }
+        let tx = got.unwrap();
+        let record = tx.transaction().outputs.iter().any(|o| o.value == 0);
+        let change = tx.change().map(|c| c.value);
+        let got =
+            serde_json::json!({"inputs": tx.inputs().len(), "record": record, "change": change});
+        assert_eq!(got, *want, "{row}");
+        if !record {
+            // The same without a chain to fall back on: one sat more is too much.
+            let short = pay(p2wpkh(1), 158_000);
+            let none = paid(&short, &coins, PaymentChain::None, &[], 2);
+            assert_eq!(none, Err(BuildError::TooLarge));
+        }
+    }
+}
+
+/// 1,000 signed inputs, and none more, in every kind of transaction.
+#[test]
+fn a_transaction_has_at_most_1000_inputs() {
+    let row = serde_json::json!({"coins": [[1_000, 1_000]]});
+    let coins = many(&row, "coins", Place { chain: 0, index: 1 });
+    let start = last(5_000);
+    let with = |n: usize| [vec![*start.coin()], coins[..n].to_vec()].concat();
+    let tx = end(start, &with(999), vec![], p2wpkh(2), rate(1), LOCK_TIME).unwrap();
+    assert_eq!(tx.transaction.inputs().len(), 1_000);
+    // That of one input, 123.5 vB, and two more bytes for the count.
+    assert_eq!(tx.transaction.vsize(), 68_058);
+    finish(&tx.transaction, rate(1));
+    let more = end(start, &with(1_000), vec![], p2wpkh(2), rate(1), LOCK_TIME);
+    assert_eq!(more, Err(BuildError::JoinFirst));
+
+    // A note that would need 1,001: input 0 and all others.
+    let note = |sats| {
+        let to = vec![pay(p2wpkh(1), sats)];
+        let draft = Draft::public(first(5_000), to, "Hi", None).unwrap();
+        let tx = draft.build(&coins, Cards::Next(0), p2wpkh(9), rate(1), LOCK_TIME);
+        tx.map(|tx| tx.inputs().len())
+    };
+    assert_eq!(note(935_000), Ok(1_000));
+    assert_eq!(note(936_000), Err(BuildError::TooLarge));
+}
+
+/// Small coins on a mailbox do not hold back a real one beside them (4.6).
+#[test]
+fn small_coins_do_not_hold_back_a_real_one() {
+    let row = serde_json::json!({"coins": [[1, 10_000], [999, 294]]});
+    let coins = many(&row, "coins", MAILBOX);
+    let ask = |sats| {
+        let (none, cards) = (OpenChain::None, Cards::Next(1));
+        empty_mailboxes(none, &coins, cards, p2wpkh(9), rate(sats), LOCK_TIME).unwrap()
+    };
+    let moves = ask(10);
+    let tx = moves.next.unwrap();
+    assert_eq!(tx.inputs(), &coins[..1]);
+    assert_eq!((moves.then, moves.stays), (0, 999 * 294));
+    finish(&tx, rate(10));
+    // They go along where each pays for itself.
+    let moves = ask(2);
+    assert_eq!(
+        (moves.next.unwrap().inputs().len(), moves.stays),
+        (1_000, 0)
+    );
+}
+
+/// A small input 0 has a place of its own, and is not said to stay.
+#[test]
+fn an_end_from_a_small_coin_counts_it() {
+    let row = serde_json::json!({"coins": [[1_000, 1_000]]});
+    let small = coin(0xaa, 200, 0, 1);
+    let mut coins = many(&row, "coins", MAILBOX);
+    coins.push(small);
+    let first = LastInput::for_test(small, false);
+    let moves = join_before_end(first, &coins, p2wpkh(9), rate(5), LOCK_TIME).unwrap();
+    assert_eq!(moves.next.unwrap().inputs().len(), 1_000);
+    assert_eq!(moves.stays, 0);
+    coins.remove(0);
+    let moves = join_before_end(first, &coins, p2wpkh(9), rate(5), LOCK_TIME).unwrap();
+    assert_eq!((moves.next, moves.stays), (None, 0));
+    let ended = end(first, &coins, vec![], p2wpkh(2), rate(5), LOCK_TIME).unwrap();
+    assert_eq!((ended.transaction.inputs().len(), ended.stays), (1_000, 0));
+}
+
+/// Coins that wait are not joined, and an end does not go around them.
+#[test]
+fn an_end_waits_for_coins_that_are_not_in_a_block() {
+    let row = serde_json::json!({"coins": [[1_100, 1_000]]});
+    let mut coins = many(&row, "coins", MAILBOX);
+    coins[1..].iter_mut().for_each(|c| c.confirmed = false);
+    let last = LastInput::for_test(coins[0], false);
+    let join =
+        |coins: &[Coin]| join_before_end(last, coins, p2wpkh(9), rate(1), LOCK_TIME).unwrap();
+    assert_eq!(join(&coins).next, None);
+    let ended = end(last, &coins, vec![], p2wpkh(2), rate(1), LOCK_TIME);
+    assert_eq!(ended, Err(BuildError::JoinFirst));
+    coins[1..200].iter_mut().for_each(|c| c.confirmed = true);
+    assert_eq!(join(&coins).next.unwrap().inputs().len(), 200);
+}
+
+/// The chain's newest coin can lie on a mailbox. Nothing moves it without a record.
+#[test]
+fn the_newest_coin_is_not_moved_with_a_mailbox() {
+    let coins = [
+        coin(1, 9_000, 0, 0),
+        coin(2, 8_000, 0, 2),
+        coin(3, 7_000, 0, 1),
+    ];
+    let ask = |chain, sats| {
+        let cards = Cards::Next(1);
+        empty_mailboxes(chain, &coins, cards, p2wpkh(9), rate(sats), LOCK_TIME)
+    };
+    let at = |i: usize| OpenChain::At(coins[i].outpoint);
+    for i in [0, 1] {
+        let refused = Err(BuildError::NewestCoin(coins[i].outpoint));
+        assert_eq!(ask(at(i), 2), refused);
+        // Nothing is moved at this rate, so nothing is in the way.
+        let moves = ask(at(i), 1_000).unwrap();
+        assert_eq!((moves.next, moves.stays), (None, 17_000));
+    }
+    let moves = ask(at(2), 2).unwrap();
+    assert_eq!(moves.next.unwrap().inputs(), &coins[..2]);
+    // Too small to be moved itself, it still stops the others (4.6).
+    let small = [coin(4, 100, 0, 0), coins[1]];
+    let at = OpenChain::At(small[0].outpoint);
+    let refused = empty_mailboxes(at, &small, Cards::Next(1), p2wpkh(9), rate(2), LOCK_TIME);
+    assert_eq!(refused, Err(BuildError::NewestCoin(small[0].outpoint)));
+    let unknown = ask(OpenChain::At([5; 36]), 2);
+    assert_eq!(unknown, Err(BuildError::UnknownCoin));
+}
+
+/// Thousands of small coins on a mailbox: the choice for a note still has an answer.
+#[test]
+fn a_flooded_mailbox_stops_no_choice() {
+    let row = serde_json::json!({"coins": [[2_500, 294]]});
+    let coins = many(&row, "coins", MAILBOX);
+    let raw = super::chain_tests::raw_tx(&[([1; 36], 0)], &[(294, script_at(0, 2))]);
+    let made_by = ParsedTx::parse(&raw).unwrap();
+    let find = |_: &Txid| Some(&made_by);
+    let ask = |sats| {
+        let (none, cards) = (OpenChain::None, Cards::Next(1));
+        words(note_input(none, &coins, cards, rate(sats), &facts(&find))).0
+    };
+    assert_eq!(ask(2), "empty-the-mailbox-first");
+    assert_eq!(ask(5), "add-money-first");
+}
+
+/// After card 255 no step empties the mailboxes: their coins leave with an end (4.6).
+#[test]
+fn after_the_last_card_mailbox_coins_leave_only_with_the_end() {
+    let raw = super::chain_tests::raw_tx(&[([1; 36], 0)], &[(9_000, script_at(0, 2))]);
+    let made_by = ParsedTx::parse(&raw).unwrap();
+    let held = Coin {
+        outpoint: made_by.outpoint(0).unwrap(),
+        ..coin(0, 9_000, 0, 2)
+    };
+    let find = |_: &Txid| Some(&made_by);
+    let (none, facts) = (OpenChain::None, facts(&find));
+    for (cards, moves) in [(Cards::Next(255), true), (Cards::AllMade, false)] {
+        let step = empty_mailboxes(none, &[held], cards, p2wpkh(9), rate(1), LOCK_TIME).unwrap();
+        assert_eq!(step.next.is_some(), moves);
+        let note = note_input(none, &[held], cards, rate(1), &facts);
+        let want = if moves {
+            NoteInput::EmptyMailboxFirst
+        } else {
+            NoteInput::AddMoneyFirst
+        };
+        assert_eq!(note, Ok(want));
+        let end = end_input(none, &[held], cards, rate(1), &facts);
+        assert_eq!(end, Ok(EndInput::Use(LastInput::for_test(held, false))));
+    }
 }

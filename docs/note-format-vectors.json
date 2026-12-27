@@ -2581,6 +2581,30 @@
    "inputs": 1,
    "first_input_sequence": "fffffffd",
    "verdict": "cannot-read"
+  },
+  {
+   "what": "payment that keeps the chain, its record cut in two",
+   "outputs": [
+    {
+     "sats": 5000,
+     "script": "51204a8530af34b266bceb3c885add8194720225e270ff4f5e868bb94ea026a67079"
+    },
+    {
+     "sats": 1000,
+     "script": "0014aef3890b85e63ceeb2f6d59522aa73e358b3fc3c"
+    },
+    {
+     "sats": 0,
+     "script": "6a01ff"
+    },
+    {
+     "sats": 0,
+     "script": "6a020108"
+    }
+   ],
+   "inputs": 1,
+   "first_input_sequence": "fffffffd",
+   "verdict": "payment-that-keeps-the-chain"
   }
  ],
  "chain": {
@@ -4826,6 +4850,11 @@
    "what": "a memo between the outputs",
    "state": "broken",
    "coin": null
+  },
+  {
+   "what": "a payment with the record and one without it, both waiting",
+   "state": "contradictory",
+   "coin": null
   }
  ],
  "two_open_chains": {
@@ -5425,6 +5454,401 @@
     ],
     "result": "add-money-first",
     "coin": null
+   }
+  ]
+ },
+ "many_coins": {
+  "most_inputs": 1000,
+  "emptying": [
+   {
+    "what": "1,000 coins",
+    "coins": [
+     [
+      1000,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "stays": 0,
+    "transactions": [
+     {
+      "inputs": 1000,
+      "change": 157912
+     }
+    ]
+   },
+   {
+    "what": "1,001 coins, the last one too small alone",
+    "coins": [
+     [
+      1001,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "stays": 294,
+    "transactions": [
+     {
+      "inputs": 1000,
+      "change": 157912
+     }
+    ]
+   },
+   {
+    "what": "1,001 coins, the last one large enough",
+    "coins": [
+     [
+      1001,
+      600
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "stays": 0,
+    "transactions": [
+     {
+      "inputs": 1000,
+      "change": 463912
+     },
+     {
+      "inputs": 1,
+      "change": 380
+     }
+    ]
+   },
+   {
+    "what": "the largest go first",
+    "coins": [
+     [
+      1000,
+      294
+     ],
+     [
+      500,
+      5000
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "stays": 0,
+    "transactions": [
+     {
+      "inputs": 1000,
+      "change": 2510912
+     },
+     {
+      "inputs": 500,
+      "change": 78912
+     }
+    ]
+   },
+   {
+    "what": "nothing pays for itself",
+    "coins": [
+     [
+      1500,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "stays": 441000,
+    "transactions": []
+   },
+   {
+    "what": "small coins do not hold back a real one",
+    "coins": [
+     [
+      1,
+      10000
+     ],
+     [
+      999,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 10,
+    "stays": 293706,
+    "transactions": [
+     {
+      "inputs": 1,
+      "change": 8900
+     }
+    ]
+   },
+   {
+    "what": "coins that pay for themselves, but not for the transaction",
+    "coins": [
+     [
+      1,
+      700
+     ],
+     [
+      1,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "stays": 994,
+    "transactions": []
+   }
+  ],
+  "end": [
+   {
+    "what": "1,000 coins with the newest one",
+    "newest": 50000,
+    "coins": [
+     [
+      999,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "joins": [],
+    "end": {
+     "inputs": 1000,
+     "payout": 207590
+    },
+    "stays": 0
+   },
+   {
+    "what": "1,001 coins with the newest one",
+    "newest": 50000,
+    "coins": [
+     [
+      1000,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "joins": [
+     {
+      "inputs": 1000,
+      "change": 157912
+     }
+    ],
+    "end": {
+     "inputs": 2,
+     "payout": 207528
+    },
+    "stays": 0
+   },
+   {
+    "what": "1,000 coins, no open chain",
+    "newest": null,
+    "coins": [
+     [
+      1000,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "joins": [],
+    "end": {
+     "inputs": 1000,
+     "payout": 157884
+    },
+    "stays": 0
+   },
+   {
+    "what": "1,001 coins, no open chain",
+    "newest": null,
+    "coins": [
+     [
+      1001,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "joins": [
+     {
+      "inputs": 1000,
+      "change": 157912
+     }
+    ],
+    "end": {
+     "inputs": 2,
+     "payout": 157822
+    },
+    "stays": 0
+   },
+   {
+    "what": "two joins",
+    "newest": 50000,
+    "coins": [
+     [
+      2500,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "joins": [
+     {
+      "inputs": 1000,
+      "change": 157912
+     },
+     {
+      "inputs": 1000,
+      "change": 157912
+     }
+    ],
+    "end": {
+     "inputs": 503,
+     "payout": 444300
+    },
+    "stays": 0
+   },
+   {
+    "what": "some too small for a join",
+    "newest": 50000,
+    "coins": [
+     [
+      1200,
+      600
+     ],
+     [
+      1500,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "joins": [
+     {
+      "inputs": 1000,
+      "change": 259780
+     }
+    ],
+    "end": {
+     "inputs": 202,
+     "payout": 360820
+    },
+    "stays": 441000
+   },
+   {
+    "what": "too small coins are no reason to join",
+    "newest": 50000,
+    "coins": [
+     [
+      1500,
+      294
+     ],
+     [
+      3,
+      9000
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "joins": [],
+    "end": {
+     "inputs": 4,
+     "payout": 75360
+    },
+    "stays": 441000
+   },
+   {
+    "what": "an input costs what the coin has",
+    "newest": 50000,
+    "coins": [
+     [
+      1,
+      340
+     ],
+     [
+      1,
+      341
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "joins": [],
+    "end": {
+     "inputs": 2,
+     "payout": 49381
+    },
+    "stays": 340
+   },
+   {
+    "what": "a join would leave nothing worth moving",
+    "newest": 50000,
+    "coins": [
+     [
+      1200,
+      1225
+     ]
+    ],
+    "sats_per_vbyte": 18,
+    "joins": [],
+    "end": {
+     "inputs": 1000,
+     "payout": 48731
+    },
+    "stays": 246225
+   },
+   {
+    "what": "1,000 coins and small ones, no open chain",
+    "newest": null,
+    "coins": [
+     [
+      1000,
+      1000
+     ],
+     [
+      5,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "joins": [],
+    "end": {
+     "inputs": 1000,
+     "payout": 659710
+    },
+    "stays": 1470
+   }
+  ],
+  "payments": [
+   {
+    "what": "1,000 other coins are enough",
+    "amount": 157800,
+    "newest": 200000,
+    "others": [
+     [
+      1100,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "payment": {
+     "inputs": 1000,
+     "record": false,
+     "change": null
+    }
+   },
+   {
+    "what": "1,001 would be needed: the newest coin",
+    "amount": 158000,
+    "newest": 200000,
+    "others": [
+     [
+      1100,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "payment": {
+     "inputs": 1,
+     "record": true,
+     "change": 41690
+    }
+   },
+   {
+    "what": "the newest coin and 999 others are not enough",
+    "amount": 400000,
+    "newest": 200000,
+    "others": [
+     [
+      1100,
+      294
+     ]
+    ],
+    "sats_per_vbyte": 2,
+    "payment": null
    }
   ]
  },

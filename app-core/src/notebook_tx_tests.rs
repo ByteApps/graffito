@@ -8,10 +8,11 @@ use bitcoin::secp256k1::{Message, Secp256k1};
 use bitcoin::sighash::{EcdsaSighashType, SighashCache};
 use notes_core::bip32::Xprv;
 use notes_core::note_format::build::{
-    empty_mailboxes, end, pay_to_notebook, payment, Draft, FeeRate, Payment, PaymentChain,
+    empty_mailboxes, end, pay_to_notebook, payment, Draft, FeeRate, Payment,
 };
 use notes_core::note_format::coins::{
-    end_input, note_input, Cards, Facts, FirstInput, NoteInput, OpenChain,
+    end_input, note_input, replacement_input, Cards, EndInput, Facts, FirstInput, NoteInput,
+    OpenChain,
 };
 use notes_core::note_format::parse::ParsedTx;
 use notes_core::note_format::read::Note;
@@ -91,17 +92,22 @@ impl World {
         world
     }
 
-    fn first(&self, chain: OpenChain, ending: bool) -> FirstInput {
+    /// Asks with what this world knows.
+    fn with_facts<T>(&self, ask: impl FnOnce(&Facts<'_>) -> T) -> T {
         let own = |s: &[u8]| (0..2).any(|c| (0..8).any(|i| script(c, i) == s));
         let find = |id: &[u8; 32]| self.txs.get(id);
-        let facts = Facts {
+        ask(&Facts {
             transaction: &find,
             is_own: &own,
             cards_written: &[],
             checked: &[],
-        };
-        let ask = if ending { end_input } else { note_input };
-        match ask(chain, &self.coins, Cards::Next(0), rate(1), &facts) {
+            not_allowed: &[],
+        })
+    }
+
+    fn first(&self, chain: OpenChain) -> FirstInput {
+        let cards = Cards::Next(0);
+        match self.with_facts(|facts| note_input(chain, &self.coins, cards, rate(1), facts)) {
             Ok(NoteInput::Use(first)) => first,
             other => panic!("{other:?}"),
         }
@@ -188,15 +194,15 @@ fn a_whole_chain_is_written_signed_and_read() {
     };
 
     let i = next();
-    let draft = Draft::card_hash(world.first(OpenChain::None, false), [5; 32]).unwrap();
+    let draft = Draft::card_hash(world.first(OpenChain::None), &[5; 1_303]).unwrap();
     let tx = draft
         .build(&world.coins, cards, script(1, i), rate(2), 0)
         .unwrap();
     let read = world.send(&tx, i);
-    assert_eq!(step(&read), Note::CardHash([5; 32]));
+    assert!(matches!(step(&read), Note::CardHash(_)));
 
     let i = next();
-    let first = world.first(OpenChain::At(passes_on_to(&read).unwrap()), false);
+    let first = world.first(OpenChain::At(passes_on_to(&read).unwrap()));
     assert!(first.continues());
     let draft = Draft::public(first, vec![friend(294)], &"Hello ".repeat(40), None).unwrap();
     let tx = draft
@@ -213,7 +219,7 @@ fn a_whole_chain_is_written_signed_and_read() {
     assert_eq!(read.inputs()[0].spends, first.coin().outpoint);
 
     let i = next();
-    let first = world.first(OpenChain::At(passes_on_to(&read).unwrap()), false);
+    let first = world.first(OpenChain::At(passes_on_to(&read).unwrap()));
     let KeyMaterial::Mnemonic(words) = phrase() else {
         panic!()
     };
@@ -234,17 +240,18 @@ fn a_whole_chain_is_written_signed_and_read() {
     let mut newest = passes_on_to(&read).unwrap();
     for (sats, class) in [(5_000, "payment"), (30_000, "record")] {
         let i = next();
-        let first = world.first(OpenChain::At(newest), false);
         let to = friend(sats);
-        let chain = PaymentChain::WithCard(first);
         let pay = Payment {
             to: &to,
             coins: &world.coins,
             cards,
-            chain,
+            chain: OpenChain::At(newest),
+            has_card: true,
             keep: &[],
         };
-        let tx = payment(&pay, script(1, i), rate(2), 0).unwrap();
+        let tx = world
+            .with_facts(|facts| payment(&pay, script(1, i), rate(2), 0, facts))
+            .unwrap();
         let read = world.send(&tx, i);
         if class == "payment" {
             assert_eq!(classify(&read), Class::Payment);
@@ -255,14 +262,18 @@ fn a_whole_chain_is_written_signed_and_read() {
     }
 
     let i = next();
-    let tx = empty_mailboxes(&world.coins, cards, script(1, i), rate(2), 0)
-        .unwrap()
-        .unwrap();
+    let chain = OpenChain::At(newest);
+    let moves = empty_mailboxes(chain, &world.coins, cards, script(1, i), rate(2), 0).unwrap();
+    assert_eq!((moves.then, moves.stays), (0, 0));
+    let tx = moves.next.unwrap();
     assert_eq!(classify(&world.send(&tx, i)), Class::Payment);
 
-    let first = world.first(OpenChain::At(newest), true);
-    let tx = end(
-        first,
+    let asked = world.with_facts(|facts| end_input(chain, &world.coins, cards, rate(1), facts));
+    let Ok(EndInput::Use(last)) = asked else {
+        panic!("{asked:?}")
+    };
+    let ended = end(
+        last,
         &world.coins,
         vec![friend(1_000)],
         friend(0).script_pubkey,
@@ -270,11 +281,37 @@ fn a_whole_chain_is_written_signed_and_read() {
         0,
     )
     .unwrap();
+    assert_eq!(ended.stays, 0);
     assert_eq!(
-        classify(&world.send(&tx, 0)),
+        classify(&world.send(&ended.transaction, 0)),
         Class::End { note: Note::End }
     );
     assert_eq!(world.coins, []);
+}
+
+/// The fee of the first note, raised: its input 0 is asked for again.
+#[test]
+fn a_first_note_is_signed_again_with_a_higher_fee() {
+    let mut world = World::new(&[(0, 1, 60_000)]);
+    let coins = world.coins.clone();
+    let draft = Draft::public(world.first(OpenChain::None), vec![], "Hi", None).unwrap();
+    let cards = Cards::Next(0);
+    let old = draft
+        .build(&coins, cards, script(1, 0), rate(2), 0)
+        .unwrap();
+    let read = world.send(&old, 0);
+    let first = world
+        .with_facts(|facts| replacement_input(&read, &coins, cards, facts))
+        .unwrap();
+    let again = Draft::to_replace(&read, first, &coins).unwrap();
+    let new = again
+        .build(&coins, cards, script(1, 0), rate(5), 0)
+        .unwrap();
+    let signed = sign(&notebook(), &phrase(), &new, 0).unwrap();
+    check_with_bitcoin(&signed, &new);
+    let new = ParsedTx::parse(&hex::decode(&signed.raw_hex).unwrap()).unwrap();
+    assert_eq!(classify(&new), classify(&read));
+    assert_eq!(new.inputs()[0].spends, read.inputs()[0].spends);
 }
 
 /// What an external signer needs, also from the public key alone.
@@ -282,7 +319,7 @@ fn a_whole_chain_is_written_signed_and_read() {
 fn the_psbt_names_the_keys_of_the_inputs_and_of_the_change() {
     let world = World::new(&[(0, 5, 60_000), (1, 6, 50_000)]);
     let draft = Draft::public(
-        world.first(OpenChain::None, false),
+        world.first(OpenChain::None),
         vec![friend(70_000)],
         "Hi",
         None,
@@ -331,7 +368,7 @@ fn the_psbt_names_the_keys_of_the_inputs_and_of_the_change() {
 #[test]
 fn nothing_is_signed_for_another_change_or_with_another_key() {
     let world = World::new(&[(0, 1, 60_000)]);
-    let first = world.first(OpenChain::None, false);
+    let first = world.first(OpenChain::None);
     let build = |change: Vec<u8>| {
         let draft = Draft::public(first, vec![], "Hi", None).unwrap();
         draft

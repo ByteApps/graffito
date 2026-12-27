@@ -9,6 +9,10 @@
 //!    transaction. For a replacement the address of the old one is used again.
 //! 2. Build, then [`sign`]; or [`psbt`] for an external signer, and
 //!    `Unsigned::check_signed` on what comes back.
+//!    An emptying step and the joins before an end can be several transactions, each
+//!    with an address of its own: these steps are done for one, then
+//!    `empty_mailboxes` or `join_before_end` is asked for the next. The end is made
+//!    only when ALL joins are in blocks; nothing here or there notices if not.
 //! 3. `mark_used` for every address of the notebook that is paid, then save the
 //!    book. Only then hand the bytes to the network. If a payment turned out to
 //!    have no change, `release_change` instead.

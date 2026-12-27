@@ -4,7 +4,7 @@
 //! Nothing here asks a server. What the chain says comes in, and what is
 //! missing is an error, never a guess.
 
-use super::build::{emptied, FeeRate};
+use super::build::{can_empty, FeeRate};
 use super::kdf::tagged_hash;
 use super::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use super::read::Note;
@@ -73,6 +73,9 @@ pub struct Facts<'a> {
     pub cards_written: &'a [[u8; 32]],
     /// Steps for which an earlier walk ended well.
     pub checked: &'a [Txid],
+    /// Steps for which one ended badly: their change is [`AsInput0::NotAllowed`].
+    /// Without them a coin with a long walk would stop every choice.
+    pub not_allowed: &'a [Txid],
 }
 
 impl<'a> Facts<'a> {
@@ -124,8 +127,9 @@ pub enum AsInput0 {
     NotAllowed,
     /// No answer within the steps, and nothing is written before there is one. Ask
     /// for this coin next: `NotAllowed` there is the answer here too, and both other
-    /// answers mean [`AsInput0::Continues`] here. Keep a good answer in
-    /// [`Facts::checked`].
+    /// answers mean [`AsInput0::Continues`] here. Keep the answer for the transaction
+    /// that made the coin asked for first, in [`Facts::checked`] or
+    /// [`Facts::not_allowed`]: one kept for a step further back is not reached again.
     AskNext(Outpoint),
 }
 
@@ -145,6 +149,9 @@ pub fn as_input_0(
         }
         // Before the app's own lists: a stranger can copy a card hash.
         if !facts.is_own_transaction(made_by)? {
+            return Ok(AsInput0::NotAllowed);
+        }
+        if facts.not_allowed.contains(&made_by.txid()) {
             return Ok(AsInput0::NotAllowed);
         }
         answer = AsInput0::Continues;
@@ -182,9 +189,9 @@ pub enum ChainState {
 /// transactions too. `spends` are all known spends of a coin; `None` means that
 /// the source gave no answer, which is not the same as no spend.
 ///
-/// Two spends in blocks contradict each other. For two that wait and none in a
-/// block the format has no rule, so that is an error as well. A transaction that
-/// the app replaced itself is therefore left out by the caller.
+/// Two spends in blocks contradict each other, and so do two that wait with none in
+/// a block: [`BuildError::SeveralSpends`], and no answer until one is in a block. A
+/// transaction that the app replaced itself is left out by the caller.
 pub fn newest_coin<'a>(
     step: &'a ParsedTx,
     is_own: &dyn Fn(&[u8]) -> bool,
@@ -233,7 +240,7 @@ pub enum OpenChain {
 }
 
 /// A coin that may be input 0 of a transaction with data outputs. Only
-/// [`note_input`] and [`end_input`] make one, after the checks of 4.2.
+/// [`note_input`] and [`replacement_input`] make one, after the checks of 4.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FirstInput {
     pub(super) coin: Coin,
@@ -241,14 +248,6 @@ pub struct FirstInput {
 }
 
 impl FirstInput {
-    /// Input 0 of a step that was made already, for its replacement only.
-    pub(super) fn of_own_step(coin: Coin) -> Self {
-        FirstInput {
-            coin,
-            continues: false,
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn for_test(coin: Coin, continues: bool) -> Self {
         FirstInput { coin, continues }
@@ -262,6 +261,67 @@ impl FirstInput {
     pub fn continues(&self) -> bool {
         self.continues
     }
+}
+
+/// Input 0 of an end (6.3), from [`end_input`]. All money leaves with it, so it
+/// may be a coin of a mailbox. That is why no note takes it. This compiles:
+///
+/// ```
+/// use notes_core::note_format::{build::Draft, coins::FirstInput};
+/// fn note(first: FirstInput) {
+///     let _ = Draft::card_hash(first, &[]);
+///     let _ = Draft::public(first, vec![], "Hi", None);
+/// }
+/// ```
+///
+/// and this does not:
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::{build::Draft, coins::LastInput};
+/// fn note(first: LastInput) {
+///     let _ = Draft::card_hash(first, &[]);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::{build::Draft, coins::LastInput};
+/// fn note(first: LastInput) {
+///     let _ = Draft::public(first, vec![], "Hi", None);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::{build::Draft, coins::LastInput, self_note::SelfNoteKey};
+/// fn note(first: LastInput, key: &SelfNoteKey) {
+///     let _ = Draft::self_note(first, key, "Hi", None);
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastInput(FirstInput);
+
+impl LastInput {
+    #[cfg(test)]
+    pub(super) fn for_test(coin: Coin, continues: bool) -> Self {
+        LastInput(FirstInput::for_test(coin, continues))
+    }
+
+    pub fn coin(&self) -> &Coin {
+        self.0.coin()
+    }
+
+    /// Whether it is the newest coin of an open chain.
+    pub fn continues(&self) -> bool {
+        self.0.continues()
+    }
+}
+
+/// What an end starts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndInput {
+    Use(LastInput),
+    /// As [`NoteInput::PayToNotebookFirst`].
+    PayToNotebookFirst(Coin),
+    NoCoin,
 }
 
 /// What a note starts from.
@@ -291,21 +351,12 @@ pub fn note_input(
 ) -> Result<NoteInput, BuildError> {
     all_different(coins)?;
     if let OpenChain::At(newest) = chain {
-        let coin = find(coins, &newest)?;
-        return match as_input_0(&newest, facts, STEPS_BACK)? {
-            AsInput0::Continues => Ok(NoteInput::Use(FirstInput {
-                coin,
-                continues: true,
-            })),
-            AsInput0::AskNext(coin) => Err(BuildError::AskNext(coin)),
-            AsInput0::StartsAChain | AsInput0::NotAllowed => Err(BuildError::NotAnOwnChain),
-        };
+        return own_newest(&newest, coins, facts).map(NoteInput::Use);
     }
     let mut free: Vec<Coin> = coins.to_vec();
     free.retain(|c| !cards.is_mailbox(c.place));
     if free.is_empty() && !coins.is_empty() {
-        let moves = emptied(coins, cards, fee_rate)?.is_some();
-        return Ok(if moves {
+        return Ok(if can_empty(coins, cards, fee_rate)? {
             NoteInput::EmptyMailboxFirst
         } else {
             NoteInput::AddMoneyFirst
@@ -316,16 +367,12 @@ pub fn note_input(
     // them stops the choice.
     let mut allowed = None;
     for coin in &free {
-        match as_input_0(&coin.outpoint, facts, STEPS_BACK)? {
-            AsInput0::StartsAChain => allowed.get_or_insert(FirstInput {
+        if starts_a_chain(coin, facts)? {
+            allowed.get_or_insert(FirstInput {
                 coin: *coin,
                 continues: false,
-            }),
-            AsInput0::NotAllowed => continue,
-            // Not spent, so its chain is open, against what the caller said.
-            AsInput0::Continues => return Err(BuildError::ChainIsOpen(coin.outpoint)),
-            AsInput0::AskNext(coin) => return Err(BuildError::AskNext(coin)),
-        };
+            });
+        }
     }
     Ok(match (allowed, free.first()) {
         (Some(first), _) => NoteInput::Use(first),
@@ -334,21 +381,130 @@ pub fn note_input(
     })
 }
 
+/// [`as_input_0`] with an answer, or an error that names the held coin.
+fn answered(coin: &Outpoint, facts: &Facts<'_>) -> Result<AsInput0, BuildError> {
+    match as_input_0(coin, facts, STEPS_BACK)? {
+        AsInput0::AskNext(next) => Err(BuildError::AskNext { coin: *coin, next }),
+        answer => Ok(answer),
+    }
+}
+
+/// What was named as the newest coin, if it goes on with an own chain.
+fn own_newest(
+    newest: &Outpoint,
+    coins: &[Coin],
+    facts: &Facts<'_>,
+) -> Result<FirstInput, BuildError> {
+    let coin = find(coins, newest)?;
+    match answered(newest, facts)? {
+        AsInput0::Continues => Ok(FirstInput {
+            coin,
+            continues: true,
+        }),
+        _ => Err(BuildError::NotAnOwnChain),
+    }
+}
+
+/// Whether a coin may start a chain, when the caller says that none is open.
+fn starts_a_chain(coin: &Coin, facts: &Facts<'_>) -> Result<bool, BuildError> {
+    match answered(&coin.outpoint, facts)? {
+        // Not spent, so its chain is open, against what the caller said.
+        AsInput0::Continues => Err(BuildError::ChainIsOpen(coin.outpoint)),
+        answer => Ok(answer == AsInput0::StartsAChain),
+    }
+}
+
+/// Input 0 of a waiting step of this app, for its replacement with
+/// [`super::build::Draft::to_replace`]. The rules are those of [`note_input`], asked
+/// again for the coin the step spent: it starts a chain or continues one.
+///
+/// `step` is the stored bytes of a transaction that this app signed, NEVER data of
+/// a server: what is made from it is signed again, with its text and its recipients.
+/// That it is the app's own cannot be seen here. [`BuildError::NotReplaceable`] if
+/// its input 0 is no coin of the notebook or may not be input 0, also if it lies on
+/// a mailbox and starts a chain. The newest coin of a chain may lie on one
+/// (another wallet can put it there), and 4.1 wants it as input 0 all the same.
+pub fn replacement_input(
+    step: &ParsedTx,
+    coins: &[Coin],
+    cards: Cards,
+    facts: &Facts<'_>,
+) -> Result<FirstInput, BuildError> {
+    let coin = find(coins, &step.inputs()[0].spends)?;
+    let answer = answered(&coin.outpoint, facts)?;
+    let allowed = match answer {
+        AsInput0::Continues => true,
+        AsInput0::StartsAChain => !cards.is_mailbox(coin.place),
+        _ => false,
+    };
+    if !allowed || !facts.is_own_transaction(step)? {
+        return Err(BuildError::NotReplaceable);
+    }
+    Ok(FirstInput {
+        coin,
+        continues: answer == AsInput0::Continues,
+    })
+}
+
+/// The chain that a payment must not break (4.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PaymentChain {
+    /// There is no open chain.
+    None,
+    /// An open chain that nobody can follow: its newest coin is spent without a
+    /// record.
+    WithoutCard(FirstInput),
+    WithCard(FirstInput),
+}
+
+/// Holds what the caller says of the chain (9.7) against the coins that the payment
+/// may take: none of them continues a chain if there is none.
+pub(super) fn payment_chain<'c>(
+    chain: OpenChain,
+    has_card: bool,
+    coins: &[Coin],
+    may_take: impl Iterator<Item = &'c Coin>,
+    facts: &Facts<'_>,
+) -> Result<PaymentChain, BuildError> {
+    if let OpenChain::At(newest) = chain {
+        let first = own_newest(&newest, coins, facts)?;
+        return Ok(if has_card {
+            PaymentChain::WithCard(first)
+        } else {
+            PaymentChain::WithoutCard(first)
+        });
+    }
+    for coin in may_take {
+        starts_a_chain(coin, facts)?;
+    }
+    Ok(PaymentChain::None)
+}
+
 /// The coin for input 0 of the end (6.3). As [`note_input`], but all money
-/// leaves, so with nothing else a coin of a mailbox may stand first.
+/// leaves, so with nothing else a coin of a mailbox may stand first. With many
+/// coins, [`super::build::join_before_end`] comes next, then this again.
 pub fn end_input(
     chain: OpenChain,
     coins: &[Coin],
     cards: Cards,
     fee_rate: FeeRate,
     facts: &Facts<'_>,
-) -> Result<NoteInput, BuildError> {
-    match note_input(chain, coins, cards, fee_rate, facts)? {
-        NoteInput::EmptyMailboxFirst | NoteInput::AddMoneyFirst => {
-            note_input(chain, coins, Cards::Never, fee_rate, facts)
-        }
-        found => Ok(found),
+) -> Result<EndInput, BuildError> {
+    let mut found = note_input(chain, coins, cards, fee_rate, facts)?;
+    if matches!(
+        found,
+        NoteInput::EmptyMailboxFirst | NoteInput::AddMoneyFirst
+    ) {
+        found = note_input(chain, coins, Cards::Never, fee_rate, facts)?;
     }
+    Ok(match found {
+        NoteInput::Use(first) => EndInput::Use(LastInput(first)),
+        NoteInput::PayToNotebookFirst(coin) => EndInput::PayToNotebookFirst(coin),
+        // Without cards there is no mailbox, so the first two do not come back.
+        NoteInput::EmptyMailboxFirst | NoteInput::AddMoneyFirst | NoteInput::NoCoin => {
+            EndInput::NoCoin
+        }
+    })
 }
 
 /// The order of 4.2 and 4.6: the largest first, equal ones by the bytes of the

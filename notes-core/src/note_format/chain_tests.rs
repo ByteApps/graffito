@@ -185,7 +185,16 @@ fn vectors_of_shapes() {
         check_class(&tx, what);
         seen.push(want);
     }
-    assert!(seen.len() >= 46, "only {}", seen.len());
+    assert!(seen.len() >= 47, "only {}", seen.len());
+    let cut = &rows(&all, "shapes")[seen.len() - 1];
+    assert_eq!(number_of(&cut["outputs"][3], "sats"), 0, "two data outputs");
+    assert_eq!(
+        (text_of(cut, "what"), seen[seen.len() - 1]),
+        (
+            "payment that keeps the chain, its record cut in two",
+            "payment-that-keeps-the-chain"
+        )
+    );
     for kind in ["payment", "not-a-note", "end", "cannot-read", "public-note"] {
         assert!(seen.contains(&kind), "no {kind}");
     }
@@ -244,6 +253,7 @@ fn as_input_0_of(row: &Value, pool: &Pool, mine: &Mine) -> &'static str {
         is_own: &|script| mine.has(script),
         cards_written: &written,
         checked: &checked,
+        not_allowed: &[],
     };
     match as_input_0(&a_coin(row, "spends"), &facts, steps) {
         Ok(AsInput0::StartsAChain) => "starts-a-chain",
@@ -302,6 +312,7 @@ fn vectors_of_card_records_that_end_the_walk_back() {
             is_own: &|script| mine.has(script),
             cards_written: &[hash],
             checked: &[],
+            not_allowed: &[],
         };
         let got = match as_input_0(&passes_on_to(&tx).unwrap(), &facts, 1).unwrap() {
             AsInput0::Continues => "continues",
@@ -372,6 +383,7 @@ fn vectors_of_the_first_coin_of_a_chain() {
         is_own: &|script| mine.has(script),
         cards_written: &[],
         checked: &[],
+        not_allowed: &[],
     };
     for row in rows(&all, "first_coin_of_a_chain") {
         let mut coins = coins_of(row, &pool, &mine);
@@ -399,6 +411,9 @@ fn vectors_of_the_newest_coin() {
             "the end record" => &["t2 payment", "t3 private note", "t4 end"],
             "a memo in last place" => &["another wallet pays B, memo last"],
             "a memo between the outputs" => &["another wallet pays B, memo between the outputs"],
+            "a payment with the record and one without it, both waiting" => {
+                &["t2 payment", "another wallet pays B, no data"]
+            }
             other => panic!("{other}"),
         };
         let known: Vec<ParsedTx> = [&["t1 public note"], more]
@@ -419,11 +434,13 @@ fn vectors_of_the_newest_coin() {
                 .collect(),
             )
         };
-        let (state, coin) = match newest_coin(&start, &|s| mine.has(s), &spends).unwrap() {
-            ChainState::Open(coin) => ("open", Some(coin)),
-            ChainState::Ended => ("ended", None),
-            ChainState::Broken => ("broken", None),
-            ChainState::PassedOn => ("passed-on", None),
+        let (state, coin) = match newest_coin(&start, &|s| mine.has(s), &spends) {
+            Err(BuildError::SeveralSpends) => ("contradictory", None),
+            Err(other) => panic!("{other:?}"),
+            Ok(ChainState::Open(coin)) => ("open", Some(coin)),
+            Ok(ChainState::Ended) => ("ended", None),
+            Ok(ChainState::Broken) => ("broken", None),
+            Ok(ChainState::PassedOn) => ("passed-on", None),
         };
         assert_eq!(state, text_of(row, "state"), "{row}");
         assert_eq!(
@@ -433,7 +450,7 @@ fn vectors_of_the_newest_coin() {
         );
         states.push(state);
     }
-    for want in ["open", "ended", "broken", "passed-on"] {
+    for want in ["open", "ended", "broken", "passed-on", "contradictory"] {
         assert!(states.contains(&want), "no {want}");
     }
 }
@@ -539,6 +556,7 @@ fn a_long_chain_is_walked_in_parts() {
             is_own: &|script| own.iter().any(|s| s == script),
             cards_written: &[],
             checked: &[],
+            not_allowed: &[],
         };
         let mut at = coin;
         let mut walks = 0;
@@ -556,9 +574,152 @@ fn a_long_chain_is_walked_in_parts() {
             place: Place { chain: 1, index: 0 },
             confirmed: true,
         };
-        let asked = note_input(OpenChain::At(coin), &[held], Cards::Next(0), rate(), &facts);
-        assert!(matches!(asked, Err(BuildError::AskNext(_))), "{asked:?}");
+        // Asked as a caller does it, with nothing but what the error says: the answer is
+        // kept for the transaction that made the held coin.
+        let other = tx(&[([4; 36], RBF)], &[(700, script_at(0, 1))]);
+        let free = Coin {
+            outpoint: other.outpoint(0).unwrap(),
+            sats: 700,
+            ..held
+        };
+        let (mut checked, mut not_allowed) = (Vec::new(), Vec::new());
+        let is_open = want == AsInput0::Continues;
+        let chain = if is_open {
+            OpenChain::At(coin)
+        } else {
+            OpenChain::None
+        };
+        let mut asked = 0;
+        let chosen = loop {
+            let facts = Facts {
+                transaction: &|id| pool.get(id).or((*id == other.txid()).then_some(&other)),
+                checked: &checked,
+                not_allowed: &not_allowed,
+                ..facts
+            };
+            let answer = note_input(chain, &[held, free], Cards::Next(0), rate(), &facts);
+            let Err(BuildError::AskNext { coin: of, mut next }) = answer else {
+                break answer;
+            };
+            asked += 1;
+            assert_eq!((of, asked), (coin, 1), "once only");
+            let answer = loop {
+                match as_input_0(&next, &facts, STEPS_BACK).unwrap() {
+                    AsInput0::AskNext(further) => next = further,
+                    answer => break answer,
+                }
+            };
+            let (made_by, _) = split_outpoint(&of);
+            match answer {
+                AsInput0::NotAllowed => not_allowed.push(made_by),
+                _ => checked.push(made_by),
+            }
+        };
+        let taken = if is_open { held } else { free };
+        assert_eq!(asked, 1);
+        assert_eq!(
+            chosen,
+            Ok(NoteInput::Use(FirstInput::for_test(taken, is_open)))
+        );
     }
+}
+
+/// A step kept as not allowed: the bad answer wins, and a kept answer never comes
+/// before the look at whose step it is.
+#[test]
+fn a_kept_answer_does_not_make_a_foreign_step_an_own_one() {
+    let top_up = tx(&[([1; 36], RBF)], &[(9_000, script_at(0, 1))]);
+    let note = step(top_up.outpoint(0).unwrap(), 0);
+    let later = step(note.outpoint(0).unwrap(), 0);
+    let own = [script_at(0, 1), script_at_0()];
+    let find = |id: &Txid| {
+        [&top_up, &note, &later]
+            .into_iter()
+            .find(|t| t.txid() == *id)
+    };
+    let kept = [note.txid()];
+    let ask = |is_own: bool, checked, not_allowed, coin: &ParsedTx| {
+        let owns = |script: &[u8]| is_own && own.iter().any(|s| s == script);
+        let facts = Facts {
+            transaction: &|id| find(id),
+            is_own: &owns,
+            cards_written: &[],
+            checked,
+            not_allowed,
+        };
+        as_input_0(&coin.outpoint(0).unwrap(), &facts, 9)
+    };
+    assert_eq!(ask(true, &[], &[], &later), Ok(AsInput0::Continues));
+    for coin in [&note, &later] {
+        assert_eq!(ask(true, &[], &kept, coin), Ok(AsInput0::NotAllowed));
+        assert_eq!(ask(true, &kept, &kept, coin), Ok(AsInput0::NotAllowed));
+    }
+    assert_eq!(ask(false, &kept, &[], &note), Ok(AsInput0::NotAllowed));
+    // It says nothing of a coin that is not the change of that step.
+    assert_eq!(ask(true, &[], &kept, &top_up), Ok(AsInput0::StartsAChain));
+}
+
+/// Input 0 of a replacement passes the checks of 4.2 again.
+#[test]
+fn a_replacement_starts_from_a_coin_that_a_note_may_start_from() {
+    let on_mailbox = script_at(0, 2);
+    let own = [script_at(0, 1), script_at_0(), on_mailbox.clone()];
+    let top_up = tx(&[([1; 36], RBF)], &[(9_000, own[0].clone())]);
+    let first = step(top_up.outpoint(0).unwrap(), 0);
+    let second = step(first.outpoint(0).unwrap(), 0);
+    let foreign_in = tx(&[([2; 36], RBF)], &[(9_000, vec![0x51])]);
+    let foreign = step(foreign_in.outpoint(0).unwrap(), 0);
+    let on_foreign = step(foreign.outpoint(0).unwrap(), 0);
+    let paid_box = tx(&[([3; 36], RBF)], &[(9_000, on_mailbox.clone())]);
+    let from_box = step(paid_box.outpoint(0).unwrap(), 0);
+    // Another wallet with the same phrase left the change of a step on a mailbox.
+    let to_box = tx(
+        &[(top_up.outpoint(0).unwrap(), RBF)],
+        &[(8_000, on_mailbox), text("Hi")],
+    );
+    let on_box = step(to_box.outpoint(0).unwrap(), 0);
+    let all = [&top_up, &first, &foreign_in, &foreign, &paid_box, &to_box];
+    let facts = Facts {
+        transaction: &|id| all.into_iter().find(|t| t.txid() == *id),
+        is_own: &|script| own.iter().any(|s| s == script),
+        cards_written: &[],
+        checked: &[],
+        not_allowed: &[],
+    };
+    let ask = |step: &ParsedTx, place, cards| {
+        let coin = Coin {
+            place,
+            ..a_held_coin(step.inputs()[0].spends)
+        };
+        let got = replacement_input(step, &[coin], cards, &facts);
+        if let Ok(first) = got {
+            assert_eq!(*first.coin(), coin);
+            assert!(Draft::to_replace(step, first, &[coin]).is_ok());
+        }
+        got.map(|first| first.continues())
+    };
+    let (plain, mailbox) = (Place { chain: 1, index: 0 }, Place { chain: 0, index: 2 });
+    let cards = Cards::Next(0);
+    assert_eq!(ask(&first, Place { chain: 0, index: 1 }, cards), Ok(false));
+    assert_eq!(ask(&second, plain, cards), Ok(true));
+    assert_eq!(ask(&on_box, mailbox, cards), Ok(true));
+    let refused = Err(BuildError::NotReplaceable);
+    assert_eq!(ask(&on_foreign, plain, cards), refused);
+    assert_eq!(ask(&foreign, plain, cards), refused, "not an own step");
+    assert_eq!(ask(&from_box, mailbox, cards), refused);
+    assert_eq!(ask(&from_box, mailbox, Cards::Never), Ok(false));
+    let gone = step([9; 36], 0);
+    assert_eq!(
+        ask(&gone, plain, cards),
+        Err(BuildError::MissingTransaction([9; 32]))
+    );
+    // Allowed, but for another step.
+    let coins = [&first, &second].map(|t| a_held_coin(t.inputs()[0].spends));
+    let other = replacement_input(&second, &coins, cards, &facts).unwrap();
+    assert_eq!(
+        Draft::to_replace(&first, other, &coins).map(|_| ()),
+        Err(BuildError::NotReplaceable)
+    );
 }
 
 fn a_held_coin(outpoint: Outpoint) -> Coin {
@@ -594,6 +755,7 @@ fn facts_that_do_not_fit_stop_the_choice() {
         is_own: &|script| own.iter().any(|s| s == script),
         cards_written: &[],
         checked: &[],
+        not_allowed: &[],
     };
     let ask = |chain, coins: &[Coin]| note_input(chain, coins, Cards::Next(0), rate(), &facts);
 
@@ -735,7 +897,8 @@ fn hostile_transactions_get_an_answer() {
         Ok(tx) => {
             check_class(&tx, "hostile");
             let coins: Vec<Coin> = tx.inputs().iter().map(|i| a_held_coin(i.spends)).collect();
-            if let Ok(draft) = Draft::to_replace(&tx, &coins) {
+            let first = FirstInput::for_test(coins[0], true);
+            if let Ok(draft) = Draft::to_replace(&tx, first, &coins) {
                 let change = script_at_0();
                 let _ = draft.build(&coins, Cards::Next(0), change, rate(), 0);
                 replaceable += 1;
@@ -745,10 +908,12 @@ fn hostile_transactions_get_an_answer() {
                 is_own: &|_| true,
                 cards_written: &[],
                 checked: &[],
+                not_allowed: &[],
             };
             for vout in 0..3 {
                 let _ = as_input_0(&outpoint(&tx.txid(), vout), &facts, 3);
             }
+            let _ = replacement_input(&tx, &coins, Cards::Next(0), &facts);
             read += 1;
         }
         Err(_) => refused += 1,
