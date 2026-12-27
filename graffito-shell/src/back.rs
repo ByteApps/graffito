@@ -121,6 +121,9 @@ pub fn back_step(ui: &UiView) -> BackStep {
     if ui.scanning {
         return Invoke(UiAction::CancelScan);
     }
+    if ui.import_question != crate::items::ImportQuestion::None {
+        return Invoke(UiAction::ImportQuestionCancel);
+    }
     // Screens.
     let s = ui.screen;
     if s == Route::ImportKey || s == Route::BackupWords {
@@ -271,6 +274,7 @@ mod tests {
             (Box::new(|u| u.fund_rename_id = "a".into()), Invoke(UiAction::FundRenameCancel)),
             (Box::new(|u| u.nb_rename_index = 0), Invoke(UiAction::NbRenameCancel)),
             (Box::new(|u| u.scanning = true), Invoke(UiAction::CancelScan)),
+            (Box::new(|u| u.import_question = crate::ImportQuestion::RepeatedWords), Invoke(UiAction::ImportQuestionCancel)),
         ];
         for (i, (f, want)) in cases.iter().enumerate() {
             // On a screen that would otherwise do something else.

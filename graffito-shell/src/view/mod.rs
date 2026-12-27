@@ -290,6 +290,15 @@ pub struct UiView {
     /// (`copy::NODE_FEE_TOO_LOW`); derived from `status`, so it clears when
     /// the status is cleared or replaced. Native screens show "Change fee".
     pub status_fee_too_low: bool,
+    /// `in`. Native-only: the question an import has stopped at, over the
+    /// import screen (`Modal::ImportQuestion`). Raised only for a front end
+    /// that said it asks (`AppConfig::asks_import_questions`). Answered with
+    /// `UiAction::ImportQuestionAccept` or `ImportQuestionCancel`.
+    pub import_question: crate::items::ImportQuestion,
+    /// `in`. Its title.
+    pub import_question_title: String,
+    /// `in`. Its text.
+    pub import_question_text: String,
 }
 
 impl Default for UiView {
@@ -404,6 +413,9 @@ impl Default for UiView {
             qr_zoom_title: Default::default(),
             qr_zoom_value: Default::default(),
             qr_zoom_qr: Default::default(),
+            import_question: Default::default(),
+            import_question_title: Default::default(),
+            import_question_text: Default::default(),
         }
     }
 }
