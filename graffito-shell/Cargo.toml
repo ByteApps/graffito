@@ -8,7 +8,7 @@ description = "Toolkit-free view state, routes and actions for Graffito front en
 [dependencies]
 zeroize = "1"
 # QR encoding to modules only: no image decoding, no platform code.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 uniffi = { version = "0.33", optional = true }
 
 # The state machine (`app` feature): wallet, network and store logic plus the

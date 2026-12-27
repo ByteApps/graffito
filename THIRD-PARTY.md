@@ -14,7 +14,7 @@ Direct dependencies of this app and its `app-core` library. The complete transit
 | [pgp](https://crates.io/crates/pgp) (rpgp) | 0.23.1 (pinned) | MIT OR Apache-2.0 | Importing ML-KEM keys from RFC 9980 OpenPGP certificates (quantum-key import). It pins three pre-releases exactly, all MIT OR Apache-2.0: `ed448-goldilocks` 0.14.0-pre.15, `x448` 0.14.0-pre.12 and `sha1-checked` 0.11.0-rc.0 |
 | [zxcvbn](https://crates.io/crates/zxcvbn) | 3 | MIT | Passphrase-strength estimation for the post-quantum note passphrase (display only — certification requires a generated phrase) |
 | [base64](https://crates.io/crates/base64) | 0.23 | MIT OR Apache-2.0 | Armored ML-KEM key parsing |
-| [foundation-ur](https://crates.io/crates/foundation-ur) | 0.4 | MIT | Animated UR (BC-UR) QR framing — the exact codec the KeyOS scanner runs |
+| [foundation-ur](https://crates.io/crates/foundation-ur) | 0.5.1 | MIT | Animated UR (BC-UR) QR framing — the exact codec the KeyOS scanner runs |
 | [ciborium](https://crates.io/crates/ciborium) | 0.2 | Apache-2.0 | CBOR decode for hardware-wallet account-export QRs (crypto-account / crypto-hdkey) |
 | [hkdf](https://crates.io/crates/hkdf) / [sha2](https://crates.io/crates/sha2) | 0.13 / 0.11 | MIT OR Apache-2.0 | Key derivation |
 | [zeroize](https://crates.io/crates/zeroize) | 1 | Apache-2.0 OR MIT | Wiping secrets from memory |
@@ -41,12 +41,12 @@ Both crates moved here from the Passport Prime app repo on 2026-09-02; the Prime
 | [bech32](https://crates.io/crates/bech32) | 0.12 | MIT | Taproot addresses (BIP350) |
 | [bs58](https://crates.io/crates/bs58) | 0.5 | MIT/Apache-2.0 | Base58check for WIF / xprv / xpub key export |
 | [getrandom](https://crates.io/crates/getrandom) | 0.2 | MIT OR Apache-2.0 | The one source of our keys, nonces and encapsulation randomness: the operating system. Newer versions are in the graph through other libraries, with the same source. `notes-core/tests/rng_backend.rs` holds both, and says what has to be done before the shelved Passport Prime version is revived |
-| [miniz_oxide](https://crates.io/crates/miniz_oxide) | 0.8 | MIT OR Zlib OR Apache-2.0 | Deflate decompression of scanned bundle payloads |
+| [miniz_oxide](https://crates.io/crates/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | Deflate decompression of scanned bundle payloads |
 | [serde](https://crates.io/crates/serde) / [serde_json](https://crates.io/crates/serde_json) | 1 | MIT OR Apache-2.0 | Sync-bundle JSON |
 | [zeroize](https://crates.io/crates/zeroize) | 1 | Apache-2.0 OR MIT | Wiping secrets from memory |
 | [hex](https://crates.io/crates/hex) | 0.4 | MIT OR Apache-2.0 | Hex encoding (txids, exports) |
 | [bitcoin](https://crates.io/crates/bitcoin) (dev) | 0.32 | CC0-1.0 | Host-test cross-check of tx serialization/sighashes/signatures against libsecp256k1 — never a device dependency |
-| [foundation-ur](https://crates.io/crates/foundation-ur) (dev) | 0.4 | MIT | Verifies the companion's UR encoder against the exact decoder the KeyOS scanner runs |
+| [foundation-ur](https://crates.io/crates/foundation-ur) (dev) | 0.5.1 | MIT | Verifies the companion's UR encoder against the exact decoder the KeyOS scanner runs |
 | [bip39](https://crates.io/crates/bip39) (dev) | 3 | CC0-1.0 | Host-test cross-check of the ported BIP-39 against an independent implementation |
 
 ## UI & QR
@@ -54,9 +54,9 @@ Both crates moved here from the Passport Prime app repo on 2026-09-02; the Prime
 | Library | Version | License | Used for |
 |---|---|---|---|
 | [slint](https://slint.dev) (+ slint-build) | 1.17.1 (pinned) | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | The UI toolkit. **This app elects the Royalty-free license** — see the note below |
-| [qrcode](https://crates.io/crates/qrcode) | 0.14 | MIT OR Apache-2.0 | QR rendering (addresses, signed txs, backups) |
-| [rqrr](https://crates.io/crates/rqrr) | 0.7 | MIT OR Apache-2.0 | QR decoding from camera frames |
-| [png](https://crates.io/crates/png) | 0.17 | MIT OR Apache-2.0 | PNG encode for `--render` snapshots (dev tool) |
+| [qrcode](https://crates.io/crates/qrcode) | 0.15 | MIT OR Apache-2.0 | QR rendering (addresses, signed txs, backups) |
+| [rqrr](https://crates.io/crates/rqrr) | 0.11 | (MIT OR Apache-2.0) AND ISC | QR decoding from camera frames |
+| [png](https://crates.io/crates/png) | 0.18.1 | MIT OR Apache-2.0 | PNG encode for `--render` snapshots (dev tool) |
 
 ### Which Slint license this app uses
 
@@ -83,7 +83,7 @@ cannot use it and is GPL-3.0-or-later instead.
 | Library | Version | License | Used for |
 |---|---|---|---|
 | [nokhwa](https://crates.io/crates/nokhwa) | 0.10 | Apache-2.0 | Camera capture (AVFoundation) |
-| [rfd](https://crates.io/crates/rfd) | 0.14 | MIT | Native file dialogs |
+| [rfd](https://crates.io/crates/rfd) | 0.18 | MIT | Native file dialogs |
 
 ## Apple platforms (macOS + iOS)
 

@@ -49,6 +49,7 @@ android/play/app/src/main/java/com/byteapps/graffito/E2eClipboardReceiver.java a
 android/play/app/src/main/java/com/byteapps/graffito/GraffitoApplication.java an empty Application class; the hit is a comment about the biometric dex.
 app-core/src/chain/transport.rs transport layer; the hits are comments about PSBT and dice in fee notes.
 app-core/tests/chain.rs chain test; the hit is the word "decrypt" in a note-reading assertion.
+app-core/tests/ur_vectors.rs animated-QR format test; it holds a made-up PSBT-like message and public UR strings, no key, and the codec it tests is listed.
 apple/Graffito/DriverID.swift test-driver id enum; the hits are screen ids.
 apple/Graffito/Navigation.swift navigation enum; the hits are route names.
 apple/Graffito/RootView_macOS.swift macOS root view routing; the hit is a route name.

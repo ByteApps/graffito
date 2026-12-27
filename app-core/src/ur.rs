@@ -13,12 +13,39 @@
 //! interoperate with the stock Bitcoin Wallet and other UR wallets.
 
 use ciborium::value::Value;
+use foundation_ur::fountain::decoder::Limits;
 use foundation_ur::{Decoder, Encoder, UR};
 
 use crate::Error;
 
 /// The UR type for a PSBT (BCR-2020-006).
 pub const PSBT_UR_TYPE: &str = "crypto-psbt";
+
+/// Longest message a scan may claim to carry, in bytes.
+const MAX_MESSAGE_LEN: usize = 16 * 1024 * 1024;
+/// Most parts a message may claim to have. The work per mixed part and the
+/// memory of the kept ones grow with it; at 400 bytes a part, this still
+/// carries a message of 800 kB.
+const MAX_PARTS: usize = 2 * 1024;
+/// Mixed parts kept while waiting for more. A camera that comes in after the
+/// first round sees mixed parts only, and needs about as many as the message
+/// has parts: with the library's own 128, a code of 200 parts can stay unread.
+const MAX_MIXED_PARTS: usize = 1024;
+
+/// A decoder with the limits above. Every UR string comes from outside (a
+/// camera, a paste, a file), so what we refuse is stated here and does not
+/// move with a library update.
+fn new_decoder() -> Decoder {
+    let mut dec = Decoder::default();
+    dec.set_max_message_len(MAX_MESSAGE_LEN);
+    dec.set_limits(Limits {
+        max_sequence_count: MAX_PARTS,
+        max_mixed_parts: MAX_MIXED_PARTS,
+        // One new part can solve every kept one at once.
+        max_queued_parts: MAX_MIXED_PARTS + 1,
+    });
+    dec
+}
 
 /// Encode serialized PSBT bytes into animated UR fragments — one per QR frame.
 /// `max_fragment` bounds each fragment's payload size (tune to QR capacity).
@@ -57,7 +84,7 @@ fn unwrap_crypto_psbt(msg: Vec<u8>) -> Vec<u8> {
 /// into its type and reassembled CBOR message bytes. Used to dispatch account
 /// exports (`crypto-account`, `crypto-output-descriptor`, `crypto-hdkey`).
 pub fn decode_ur_string(s: &str) -> Result<(String, Vec<u8>), Error> {
-    let mut dec = Decoder::default();
+    let mut dec = new_decoder();
     for part in s.split_whitespace() {
         let lo = part.to_lowercase();
         if !lo.starts_with("ur:") {
@@ -82,9 +109,14 @@ pub fn decode_ur_string(s: &str) -> Result<(String, Vec<u8>), Error> {
 }
 
 /// Incrementally reassembles `crypto-psbt` UR fragments scanned from QR frames.
-#[derive(Default)]
 pub struct PsbtUrDecoder {
     inner: Decoder,
+}
+
+impl Default for PsbtUrDecoder {
+    fn default() -> Self {
+        Self { inner: new_decoder() }
+    }
 }
 
 impl PsbtUrDecoder {
@@ -111,7 +143,7 @@ impl PsbtUrDecoder {
 
     /// Fraction reassembled so far, for a progress indicator (0.0..=1.0).
     pub fn progress(&self) -> f32 {
-        self.inner.estimated_percent_complete() as f32 / 100.0
+        self.inner.estimated_percent_complete() as f32
     }
 
     /// The reassembled PSBT bytes, once complete. Errors if the sequence is
@@ -138,9 +170,14 @@ impl PsbtUrDecoder {
 /// Type-agnostic incremental UR reassembler — feed scanned frame strings until
 /// complete, for animated account exports (`crypto-account` etc.) that span
 /// several QR frames. Get the type + bytes with [`Self::message`].
-#[derive(Default)]
 pub struct UrDecoder {
     inner: Decoder,
+}
+
+impl Default for UrDecoder {
+    fn default() -> Self {
+        Self { inner: new_decoder() }
+    }
 }
 
 impl UrDecoder {
@@ -166,13 +203,14 @@ impl UrDecoder {
 
     /// Fraction reassembled so far, for a progress indicator (0.0..=1.0).
     pub fn progress(&self) -> f32 {
-        self.inner.estimated_percent_complete() as f32 / 100.0
+        self.inner.estimated_percent_complete() as f32
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use foundation_ur::fountain::part::Part;
 
     fn roundtrip(bytes: &[u8], frag: usize) {
         let frames = encode_psbt(bytes, frag);
@@ -228,5 +266,76 @@ mod tests {
         let mut dec = PsbtUrDecoder::new();
         assert!(dec.receive("hello").is_err());
         assert!(dec.psbt_bytes().is_err()); // nothing received yet
+    }
+
+    /// One part as text, with any numbers in its header.
+    fn forged(sequence: u32, sequence_count: u32, message_length: usize, data: &[u8]) -> String {
+        let fragment = Part { sequence, sequence_count, message_length, checksum: 0, data };
+        UR::MultiPartDeserialized { ur_type: PSBT_UR_TYPE, fragment }.to_string()
+    }
+
+    /// Every way in refuses `part`, and a scan that saw it still completes.
+    fn refused(part: &str) {
+        assert!(UrDecoder::new().receive(part).is_err(), "{part}");
+        assert!(decode_ur_string(part).is_err(), "{part}");
+        let mut dec = PsbtUrDecoder::new();
+        assert!(dec.receive(part).is_err(), "{part}");
+        assert_eq!(dec.progress(), 0.0);
+        let psbt = [b"psbt\xff".as_slice(), &[7; 90]].concat();
+        for good in encode_psbt(&psbt, 30) {
+            let _ = dec.receive(part);
+            dec.receive(&good).unwrap();
+        }
+        assert_eq!(dec.psbt_bytes().unwrap(), psbt);
+    }
+
+    #[test]
+    fn a_part_that_claims_too_much_is_refused() {
+        let parts = MAX_PARTS as u32;
+        refused(&forged(1, parts + 1, 100, &[1]));
+        refused(&forged(1, u32::MAX, 100, &[1; 100]));
+        // Two parts of just over half the limit each.
+        let half = vec![1; MAX_MESSAGE_LEN / 2 + 1];
+        let part = forged(1, 2, half.len() * 2, &half);
+        assert!(UrDecoder::new().receive(&part).is_err());
+        // The limits themselves are allowed.
+        let part = forged(1, parts, parts as usize, &[1]);
+        assert_eq!(UrDecoder::new().receive(&part), Ok(false));
+        let full = vec![1; MAX_MESSAGE_LEN / parts as usize + 1];
+        let part = forged(1, parts, MAX_MESSAGE_LEN, &full[1..]);
+        assert_eq!(UrDecoder::new().receive(&part), Ok(false));
+        refused(&forged(1, parts, MAX_MESSAGE_LEN + 1, &full));
+    }
+
+    #[test]
+    fn a_part_that_contradicts_itself_is_refused() {
+        refused(&forged(1, 1, 100, &[1; 10])); // a message longer than its parts
+        refused(&forged(1, 1, 5, &[1; 10])); // and shorter
+        refused(&forged(0, 1, 10, &[1; 10]));
+        refused(&forged(1, 0, 10, &[1; 10]));
+        refused(&forged(1, 1, 0, &[]));
+        // The numbers in the path are not the ones inside.
+        let part = forged(1, 3, 30, &[1; 10]);
+        refused(&part.replace("/1-3/", "/1-1/"));
+        refused(&part.replace("/1-3/", "/2-3/"));
+    }
+
+    /// 400 parts, and the camera came in after the first round.
+    #[test]
+    fn a_long_code_is_read_from_mixed_parts_alone() {
+        let msg: Vec<u8> = (0..4000u32).map(|i| (i * i % 253) as u8).collect();
+        let mut enc = Encoder::new();
+        enc.start("bytes", &msg, 10);
+        let n = enc.sequence_count();
+        assert_eq!(n, 400);
+        let mut dec = UrDecoder::new();
+        for i in 0..4 * n {
+            let part = enc.next_part().to_string();
+            if i >= n && dec.receive(&part).unwrap() {
+                assert_eq!(dec.inner.message().unwrap(), Some(msg.as_slice()));
+                return;
+            }
+        }
+        panic!("not read after {} parts", 3 * n);
     }
 }

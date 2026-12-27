@@ -34,7 +34,7 @@ bitcoin = { version = "0.32", features = ["base64"] }
 miniscript = "13.2"
 # Animated crypto-psbt UR (BCR-2020-006) framing for QR export/import — the
 # EXACT codec the KeyOS scanner runs, so the Prime app reassembles our frames.
-foundation-ur = "0.4"
+foundation-ur = "0.5.1"
 # CBOR decode for UR crypto-account / crypto-output-descriptor / crypto-hdkey
 # (BCR-2020-007/010/015) — hardware-wallet account-export QR import.
 ciborium = "0.2"

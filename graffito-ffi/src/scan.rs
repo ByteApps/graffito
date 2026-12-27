@@ -31,7 +31,7 @@ pub enum ScanStep {
 
 /// Frames larger than this per side are refused (a 1280x720 analysis frame is
 /// what the native layers send).
-const MAX_SIDE: u32 = 4096;
+pub(crate) const MAX_SIDE: u32 = 4096;
 
 enum Sink {
     /// Real mode: results go to the shell thread.

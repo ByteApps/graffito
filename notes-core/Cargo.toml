@@ -35,7 +35,7 @@ bech32 = "0.12"
 bs58 = { version = "0.5", default-features = false, features = ["check", "alloc"] }
 getrandom = "0.2"
 # Scanned-bundle payloads: CNB1 || deflate-raw(json). Pure Rust.
-miniz_oxide = "0.8"
+miniz_oxide = "0.9.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = { version = "1", features = ["derive"] }
@@ -68,4 +68,4 @@ bip39 = "3"
 # The EXACT UR decoder the KeyOS system QR scanner runs (see
 # apps/gui-app-qr-scanner) — used to verify the companion's JS UR encoder
 # emits parts the device will actually reassemble.
-foundation-ur = "0.4"
+foundation-ur = "0.5.1"

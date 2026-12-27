@@ -3,6 +3,7 @@
 //! action) and in real mode (the result lands in the shell).
 
 use super::*;
+use crate::scan::{decode_frame, MAX_SIDE};
 use graffito_shell::*;
 use qrcode::{Color, QrCode};
 use std::sync::Arc;
@@ -281,7 +282,7 @@ fn a_failed_grid_decode_wipes_what_it_wrote() {
 fn decoded_payloads_are_wiped_after_routing_whatever_the_purpose() {
     // A real frame through the real decoder, then the push_frame wipe.
     let (luma, w, h, st) = frame(LEGAL.as_bytes(), 0);
-    let mut payloads = crate::scan::decode_frame(&luma, w, h, st).unwrap();
+    let mut payloads = decode_frame(&luma, w, h, st).unwrap();
     assert_eq!(payloads.len(), 1);
     let seen = crate::scan::use_then_wipe(&mut payloads, |p| p[0].clone());
     assert_eq!(seen, LEGAL.as_bytes(), "routing saw the payload");
@@ -293,7 +294,7 @@ fn decoded_payloads_are_wiped_after_routing_whatever_the_purpose() {
 #[test]
 fn decoded_payloads_are_wiped_even_when_routing_panics() {
     let (luma, w, h, st) = frame(LEGAL.as_bytes(), 0);
-    let mut payloads = crate::scan::decode_frame(&luma, w, h, st).unwrap();
+    let mut payloads = decode_frame(&luma, w, h, st).unwrap();
     assert_eq!(payloads.len(), 1);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::scan::use_then_wipe(&mut payloads, |p| -> () {
@@ -304,4 +305,91 @@ fn decoded_payloads_are_wiped_even_when_routing_panics() {
     assert!(r.is_err(), "the closure panicked");
     assert!(payloads[0].is_empty(), "the wipe ran on unwind");
     assert!(whole_capacity_zero(&payloads[0]), "a panicking route left key bytes behind");
+}
+
+/// The stored QR drawings (`graffito-shell/tests/fixtures/qr-matrices.txt`),
+/// as name, text and rows of modules.
+fn stored_codes() -> Vec<(&'static str, &'static str, Vec<Vec<bool>>)> {
+    let text = include_str!("../../graffito-shell/tests/fixtures/qr-matrices.txt");
+    let cases: Vec<_> = text
+        .split("\n>")
+        .skip(1)
+        .map(|case| {
+            let (head, rows) = case.split_once('\n').unwrap();
+            let (name, data) = head.split_once(' ').unwrap();
+            let row = |r: &str| r.bytes().map(|b| b == b'#').collect();
+            (name, data, rows.lines().map(row).collect())
+        })
+        .collect();
+    assert_eq!(cases.len(), 4);
+    cases
+}
+
+/// A luma picture of `rows`: 3 px modules, a 4-module quiet zone.
+fn picture(rows: &[Vec<bool>]) -> (Vec<u8>, u32) {
+    let side = (rows.len() + 8) * 3;
+    let mut luma = vec![255u8; side * side];
+    for (i, px) in luma.iter_mut().enumerate() {
+        let (x, y) = ((i % side) / 3, (i / side) / 3);
+        if x >= 4 && y >= 4 && rows.get(y - 4).and_then(|r| r.get(x - 4)) == Some(&true) {
+            *px = 0;
+        }
+    }
+    (luma, side as u32)
+}
+
+#[test]
+fn stored_qr_drawings_are_read() {
+    for (name, data, rows) in stored_codes() {
+        let (luma, side) = picture(&rows);
+        let got = decode_frame(&luma, side, side, side).unwrap();
+        assert_eq!(got, vec![data.as_bytes().to_vec()], "{name}");
+    }
+}
+
+/// A damaged code gives its own text, another reading or nothing; the reader
+/// must not panic on it, and must repair the light damage.
+#[test]
+fn damaged_qr_drawings_do_not_panic() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move |m: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % m as u64) as usize
+    };
+    let mut read_damaged = |rows: &[Vec<bool>], flips: usize| {
+        let n = rows.len();
+        let mut r = rows.to_vec();
+        for _ in 0..flips {
+            let (x, y) = (next(n), next(n));
+            r[y][x] = !r[y][x];
+        }
+        let (luma, side) = picture(&r);
+        decode_frame(&luma, side, side, side).unwrap()
+    };
+    // Four flipped modules: how many of 40 drawings must still be read. With
+    // rqrr 0.11 it is 24, 31, 35 and 37.
+    let least = [("digits", 20), ("address", 26), ("ur-part", 30), ("descriptor", 32)];
+    for ((name, data, rows), (least_name, least)) in stored_codes().into_iter().zip(least) {
+        assert_eq!(name, least_name);
+        let repaired = (0..40)
+            .filter(|_| read_damaged(&rows, 4).iter().any(|p| p == data.as_bytes()))
+            .count();
+        assert!(repaired >= least, "{name}: {repaired} of 40");
+        // From one flipped module up to about one in six.
+        for round in 0..60 {
+            read_damaged(&rows, 1 + round * rows.len() * rows.len() / 360);
+        }
+    }
+}
+
+#[test]
+fn a_frame_size_from_outside_is_checked_before_reading() {
+    assert!(decode_frame(&[0; 16], MAX_SIDE + 1, 1, MAX_SIDE + 1).is_err());
+    assert!(decode_frame(&[0; 16], 1, MAX_SIDE + 1, 1).is_err());
+    assert!(decode_frame(&[0; 16], u32::MAX, u32::MAX, u32::MAX).is_err());
+    assert!(decode_frame(&[0; 16], 4, 4, 3).is_err());
+    assert!(decode_frame(&[0; 15], 4, 4, 4).is_err());
+    assert!(decode_frame(&[0; 16], 4, 4, 4).unwrap().is_empty());
 }
