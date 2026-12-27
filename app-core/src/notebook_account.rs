@@ -11,12 +11,15 @@
 //!
 //! The derivation is the one of [`crate::spending`]. A private key is derived for
 //! one call and wiped on drop; nothing here keeps one. The saved state holds
-//! indexes only: the mailboxes of cards that are not published are sensitive
-//! (7.3), so neither they nor the account's public key are written.
+//! indexes, the ids of reservations and a tag of the account that is not made from
+//! addresses: the mailboxes of cards that are not published are sensitive (7.3), so
+//! neither they nor the account's public key are written.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use bitcoin::bip32::{ChildNumber, Fingerprint, Xpub};
+use miniscript::descriptor::DescriptorPublicKey;
+use miniscript::Descriptor;
 use notes_core::Network;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -35,6 +38,9 @@ pub const CHANGE: usize = 1;
 pub const GAP: u32 = 20;
 /// The version of the saved state that this code reads and writes.
 pub const BOOK_VERSION: u32 = 1;
+
+/// What the account's tag in the saved state is hashed with. Part of that form.
+const TAG_DOMAIN: &[u8] = b"graffito/notebook-book/v1";
 
 /// Non-hardened indexes, and account numbers, end here.
 const MAX_INDEX: u32 = (1 << 31) - 1;
@@ -129,9 +135,29 @@ impl Notebook {
         Ok(key)
     }
 
-    /// Tells accounts apart in a saved state without giving an address or a key.
-    fn fingerprint(&self) -> Result<String, Error> {
-        Ok(hex::encode(&Sha256::digest(&self.address(CHANGE, 0)?.spk)[..8]))
+    /// The account's extended public key, from the descriptor: the one place both
+    /// forms of a notebook have it.
+    fn account_key(&self) -> Result<Xpub, Error> {
+        if let Descriptor::Wpkh(wpkh) = self.source.definite(RECEIVE, 0)? {
+            if let DescriptorPublicKey::XPub(key) = wpkh.into_inner().into_descriptor_public_key() {
+                return Ok(key.xkey);
+            }
+        }
+        Err(err("a notebook without an account key"))
+    }
+
+    /// Tells accounts apart in a saved state: a hash of the account's public key
+    /// and chain code. The chain shows neither, so a tag cannot be matched with
+    /// addresses seen there. Who has the extended public key can compute it. The
+    /// phrase and the read-only form give the same tag; the network is not in it.
+    fn account_tag(&self) -> Result<String, Error> {
+        let key = self.account_key()?;
+        let hash = Sha256::new()
+            .chain_update(TAG_DOMAIN)
+            .chain_update(key.public_key.serialize())
+            .chain_update(key.chain_code.as_bytes())
+            .finalize();
+        Ok(hex::encode(&hash[..8]))
     }
 }
 
@@ -155,9 +181,19 @@ pub enum CardGap {
     Ready,
     /// The notebook first pays this receive index once, at least 294 sats.
     PayFirst(u32),
-    /// That payment is made but not confirmed. The card is not handed over yet,
-    /// and nothing is paid a second time.
+    /// A payment to this receive index is in the book and not confirmed; it, or it
+    /// and others after it, bring the new mailbox into reach. The card is not handed
+    /// over yet, and nothing is paid on top. Ask again once it is confirmed.
     WaitFor(u32),
+}
+
+/// A change index taken for one transaction. The id belongs to this book and is
+/// never used twice in it, so it tells two transactions apart that had the same
+/// index one after the other. Keep it with the transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reservation {
+    pub id: u64,
+    pub index: u32,
 }
 
 /// Which addresses of one notebook are taken.
@@ -165,6 +201,12 @@ pub enum CardGap {
 /// An index of the note chain is free, pending (its transaction is built, not
 /// broadcast) or used. Only a pending one can become free again. An address of
 /// either chain that is used stays used.
+///
+/// **At every start** each pending index has to be settled: seen on the chain, it
+/// is marked used; otherwise it is released, unless its transaction is still kept
+/// and can be broadcast. [`Self::settle_pending`] does that. An app that stops
+/// between reserving and broadcasting leaves its index pending, and [`GAP`] such
+/// leftovers lock the notebook: no change address is within reach any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddressBook {
     network: Network,
@@ -172,7 +214,10 @@ pub struct AddressBook {
     account: String,
     /// Per chain: index, and whether a confirmed transaction pays it.
     used: [BTreeMap<u32, bool>; 2],
-    pending: BTreeSet<u32>,
+    /// Index, and the id of its reservation.
+    pending: BTreeMap<u32, u64>,
+    /// The id of the next reservation. Only goes up.
+    next_id: u64,
 }
 
 impl AddressBook {
@@ -184,9 +229,10 @@ impl AddressBook {
         Ok(AddressBook {
             network: notebook.network,
             notebook: notebook.number,
-            account: notebook.fingerprint()?,
+            account: notebook.account_tag()?,
             used: Default::default(),
-            pending: BTreeSet::new(),
+            pending: BTreeMap::new(),
+            next_id: 0,
         })
     }
 
@@ -230,31 +276,50 @@ impl AddressBook {
     /// The index the next transaction leaves its change at. Building one takes it
     /// with [`Self::reserve_change`].
     pub fn next_change(&self) -> Result<u32, Error> {
-        let free = (0..=MAX_INDEX).find(|i| !self.is_used(CHANGE, *i) && !self.pending.contains(i));
+        let free = (0..=MAX_INDEX).find(|i| !self.is_used(CHANGE, *i) && !self.pending.contains_key(i));
         self.within_reach(CHANGE, free.unwrap_or(u32::MAX))
     }
 
     /// Take the next change index for a transaction that is being built. Save the
     /// book before the transaction leaves the app. Then [`Self::mark_used`] when it
     /// is broadcast, or [`Self::release_change`] when it is dropped.
-    pub fn reserve_change(&mut self) -> Result<u32, Error> {
+    pub fn reserve_change(&mut self) -> Result<Reservation, Error> {
         let index = self.next_change()?;
-        self.pending.insert(index);
-        Ok(index)
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).ok_or_else(|| err("no more reservations in this notebook"))?;
+        self.pending.insert(index, id);
+        Ok(Reservation { id, index })
     }
 
-    /// Free the index of a transaction that was dropped, once, and only if nobody
-    /// can broadcast it any more. Refused for an index that is not pending.
-    pub fn release_change(&mut self, index: u32) -> Result<(), Error> {
-        if !self.pending.remove(&index) {
-            return Err(err("this address is not reserved"));
-        }
+    /// Free the index of a transaction that was dropped, and only if nobody can
+    /// broadcast it any more. Refused for a reservation that is not pending: a
+    /// second release does nothing to a newer transaction with the same index.
+    pub fn release_change(&mut self, id: u64) -> Result<(), Error> {
+        let index = self.pending_change().find(|r| r.id == id).map(|r| r.index);
+        let index = index.ok_or_else(|| err("this address is not reserved"))?;
+        self.pending.remove(&index);
         Ok(())
     }
 
-    /// The change indexes of transactions that are built and not broadcast.
-    pub fn pending_change(&self) -> impl Iterator<Item = u32> + '_ {
-        self.pending.iter().copied()
+    /// The reservations of transactions that are built and not broadcast.
+    pub fn pending_change(&self) -> impl Iterator<Item = Reservation> + '_ {
+        self.pending.iter().map(|(&index, &id)| Reservation { id, index })
+    }
+
+    /// The start-up rule of this type, for every pending index. `seen` says what the
+    /// chain has on it: with history it is marked used, with [`History::None`] it is
+    /// released. `None` leaves it pending: the server gave no answer, or the
+    /// transaction is still kept (with an external signer, say) and may be broadcast.
+    /// Go by the id: an answer for an older reservation of the index does not count.
+    pub fn settle_pending(&mut self, mut seen: impl FnMut(Reservation) -> Option<History>) -> Result<(), Error> {
+        for r in self.pending_change().collect::<Vec<_>>() {
+            match seen(r) {
+                None => {}
+                Some(History::None) => self.release_change(r.id)?,
+                Some(history) => self.mark_used(CHANGE, r.index, history == History::Confirmed)?,
+            }
+        }
+        Ok(())
     }
 
     /// Whether the mailbox of the card before has to be paid before card `card` is
@@ -267,10 +332,19 @@ impl AddressBook {
             return Ok(CardGap::Ready);
         }
         let before = mailbox - 2; // card 0 is always within reach
+        if i64::from(mailbox) <= last_found(self.used[RECEIVE].keys().copied()) + i64::from(GAP) {
+            // The notebook's own payment if it made one, else the highest that a scan
+            // would find next: if one alone is enough, that one is.
+            let waiting = |i: &u32| i64::from(*i) <= reach && self.used[RECEIVE].get(i) == Some(&false);
+            let highest = || self.used[RECEIVE].keys().rev().copied().find(|i| waiting(i));
+            if let Some(index) = Some(before).filter(waiting).or_else(highest) {
+                return Ok(CardGap::WaitFor(index));
+            }
+        }
         if i64::from(before) > reach {
             return Err(err("the mailbox of the card before is out of reach too"));
         }
-        Ok(if self.is_used(RECEIVE, before) { CardGap::WaitFor(before) } else { CardGap::PayFirst(before) })
+        Ok(CardGap::PayFirst(before))
     }
 
     /// The state to save, as JSON.
@@ -285,7 +359,8 @@ impl AddressBook {
             account: self.account.clone(),
             receive_used: used(RECEIVE),
             change_used: used(CHANGE),
-            change_pending: self.pending.iter().copied().collect(),
+            change_pending: self.pending_change().map(|r| SavedPending { id: r.id, index: r.index }).collect(),
+            next_reservation: self.next_id,
         };
         serde_json::to_string_pretty(&saved).map_err(|_| err("the notebook's addresses cannot be saved"))
     }
@@ -316,8 +391,15 @@ impl AddressBook {
                 }
             }
         }
-        for index in saved.change_pending {
-            if index > MAX_INDEX || book.is_used(CHANGE, index) || !book.pending.insert(index) {
+        book.next_id = saved.next_reservation;
+        let mut ids = BTreeSet::new();
+        for SavedPending { id, index } in saved.change_pending {
+            if index > MAX_INDEX
+                || book.is_used(CHANGE, index)
+                || id >= book.next_id
+                || !ids.insert(id)
+                || book.pending.insert(index, id).is_some()
+            {
                 return Err(unreadable());
             }
         }
@@ -334,7 +416,14 @@ struct SavedBook {
     account: String,
     receive_used: Vec<SavedUse>,
     change_used: Vec<SavedUse>,
-    change_pending: Vec<u32>,
+    change_pending: Vec<SavedPending>,
+    next_reservation: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedPending {
+    id: u64,
+    index: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -357,6 +446,7 @@ pub enum History {
 /// Ask for everything in [`Self::to_ask`], give each answer to [`Self::answer`],
 /// repeat until nothing is left. No answer from the server is not
 /// [`History::None`]: leave it out, and the address is asked for again.
+/// A server that hides history makes the book give a used address again.
 #[derive(Clone)]
 pub struct RestoreScan {
     notebook: Notebook,
@@ -420,7 +510,7 @@ impl RestoreScan {
     /// pending indexes too, stays. Refused while an answer is missing.
     pub fn update(&self, book: &mut AddressBook) -> Result<(), Error> {
         if (book.network, book.notebook) != (self.notebook.network, self.notebook.number)
-            || book.account != self.notebook.fingerprint()?
+            || book.account != self.notebook.account_tag()?
         {
             return Err(err("these addresses belong to another notebook"));
         }

@@ -54,6 +54,20 @@ fn network(number: &Value) -> Network {
     }
 }
 
+/// Reserves the next change index; the id is for tests that release it.
+fn reserve(b: &mut AddressBook) -> Result<u32, Error> {
+    b.reserve_change().map(|r| r.index)
+}
+
+fn pending(b: &AddressBook) -> Vec<u32> {
+    b.pending_change().map(|r| r.index).collect()
+}
+
+fn release(b: &mut AddressBook, index: u32) {
+    let id = b.pending_change().find(|r| r.index == index).expect("pending").id;
+    b.release_change(id).unwrap();
+}
+
 fn message<T>(r: Result<T, Error>) -> String {
     r.err().expect("an error").to_string()
 }
@@ -194,21 +208,20 @@ fn a_private_key_cannot_be_printed() {
 fn a_change_index_is_reserved_released_and_never_given_twice() {
     let mut b = book();
     assert_eq!(b.next_change(), Ok(0));
-    assert_eq!([b.reserve_change(), b.reserve_change(), b.reserve_change()], [Ok(0), Ok(1), Ok(2)]);
-    assert_eq!(b.pending_change().collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!([reserve(&mut b), reserve(&mut b), reserve(&mut b)], [Ok(0), Ok(1), Ok(2)]);
+    assert_eq!(pending(&b), [0, 1, 2]);
 
     // Dropped before it was broadcast: free again, and the hole is filled first.
-    b.release_change(1).unwrap();
-    assert!(b.release_change(1).is_err());
-    assert_eq!([b.reserve_change(), b.reserve_change()], [Ok(1), Ok(3)]);
+    release(&mut b, 1);
+    assert_eq!([reserve(&mut b), reserve(&mut b)], [Ok(1), Ok(3)]);
 
     // Broadcast: used for good.
     b.mark_used(CHANGE, 0, false).unwrap();
-    assert_eq!(b.pending_change().collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(pending(&b), [1, 2, 3]);
     assert!(b.release_change(0).is_err());
     assert!(b.release_change(9).is_err());
     for i in 1..4 {
-        b.release_change(i).unwrap();
+        release(&mut b, i);
     }
     assert_eq!(b.next_change(), Ok(1));
 
@@ -217,10 +230,65 @@ fn a_change_index_is_reserved_released_and_never_given_twice() {
     assert_eq!(b.next_change(), Ok(2));
 }
 
+/// A dropped transaction may be reported twice. By then its index can belong to a
+/// newer one, which must not lose it.
+#[test]
+fn a_late_second_release_does_not_free_the_index_of_a_newer_transaction() {
+    let mut b = book();
+    let old = b.reserve_change().unwrap();
+    b.release_change(old.id).unwrap();
+    // The number is not used again after a restart either, with nothing pending.
+    let mut b = AddressBook::from_json(&b.to_json().unwrap(), &notebook()).unwrap();
+    let new = b.reserve_change().unwrap();
+    assert_eq!(new.index, old.index);
+    assert!(message(b.release_change(old.id)).contains("not reserved"));
+    assert_eq!(b.pending_change().collect::<Vec<_>>(), [new]);
+    assert_eq!(b.next_change(), Ok(1));
+
+    // Settled by index; the id is worth nothing afterwards.
+    b.mark_used(CHANGE, new.index, false).unwrap();
+    assert!(b.release_change(new.id).is_err());
+    assert_eq!((b.pending_change().count(), b.next_change()), (0, Ok(1)));
+}
+
+#[test]
+fn reservations_end_with_the_last_id() {
+    let mut v: Value = serde_json::from_str(&book().to_json().unwrap()).unwrap();
+    v["next_reservation"] = json!(u64::MAX);
+    let mut b = AddressBook::from_json(&v.to_string(), &notebook()).unwrap();
+    assert!(b.reserve_change().is_err());
+    assert_eq!(b.pending_change().count(), 0);
+}
+
+/// Indexes left over from transactions that never left the app lock the notebook
+/// until the start-up rule settles them.
+#[test]
+fn leftover_reservations_are_settled_at_the_start() {
+    let mut b = book();
+    while b.reserve_change().is_ok() {}
+    let mut b = AddressBook::from_json(&b.to_json().unwrap(), &notebook()).unwrap();
+    assert_eq!(b.pending_change().count(), 20);
+    assert!(b.next_change().is_err());
+
+    b.settle_pending(|_| None).unwrap();
+    assert_eq!(b.pending_change().count(), 20, "no answer is not an empty address");
+
+    b.settle_pending(|r| match r.index {
+        0 => Some(History::Confirmed),
+        1 => Some(History::Unconfirmed),
+        4 => None,
+        _ => Some(History::None),
+    })
+    .unwrap();
+    assert_eq!(pending(&b), [4]);
+    assert_eq!((b.used[CHANGE].get(&0), b.used[CHANGE].get(&1)), (Some(&true), Some(&false)));
+    assert_eq!([reserve(&mut b), reserve(&mut b), reserve(&mut b)], [Ok(2), Ok(3), Ok(5)]);
+}
+
 #[test]
 fn change_skips_what_another_wallet_used() {
     let mut b = book_with(&[], &[0, 1, 3]);
-    assert_eq!([b.reserve_change(), b.reserve_change()], [Ok(2), Ok(4)]);
+    assert_eq!([reserve(&mut b), reserve(&mut b)], [Ok(2), Ok(4)]);
 }
 
 #[test]
@@ -228,16 +296,16 @@ fn no_change_address_beyond_what_a_restore_finds() {
     // Nothing confirmed: 0..=19 are within reach, 20 is not.
     let mut b = book();
     for i in 0..20 {
-        assert_eq!(b.reserve_change(), Ok(i));
+        assert_eq!(reserve(&mut b), Ok(i));
     }
-    assert!(message(b.reserve_change()).contains("wait for a confirmation"));
+    assert!(message(reserve(&mut b)).contains("wait for a confirmation"));
     assert_eq!(b.pending_change().count(), 20, "a refusal reserves nothing");
     // Broadcast is not enough, confirmed is.
     b.mark_used(CHANGE, 0, false).unwrap();
-    assert!(b.reserve_change().is_err());
+    assert!(reserve(&mut b).is_err());
     b.mark_used(CHANGE, 0, true).unwrap();
-    assert_eq!(b.reserve_change(), Ok(20));
-    assert!(b.reserve_change().is_err());
+    assert_eq!(reserve(&mut b), Ok(20));
+    assert!(reserve(&mut b).is_err());
 }
 
 #[test]
@@ -328,6 +396,36 @@ fn the_payment_before_a_card_has_to_be_confirmed_and_is_made_once() {
     assert!(book().gap_before_card(255).is_err());
 }
 
+/// Any payment on its way counts, not only the notebook's own: paying as well would
+/// be for nothing.
+#[test]
+fn an_unconfirmed_payment_that_will_be_enough_is_waited_for() {
+    // (confirmed, unconfirmed, card, answer)
+    for (confirmed, unconfirmed, card, want) in [
+        (&[][..], &[1][..], 10, CardGap::WaitFor(1)),
+        (&[], &[15], 17, CardGap::WaitFor(15)), // the mailbox before, 32, is out of reach still
+        (&[], &[1, 3, 19], 10, CardGap::WaitFor(19)),
+        (&[], &[18, 19], 10, CardGap::WaitFor(18)), // its own payment
+        (&[1], &[21, 41], 30, CardGap::WaitFor(21)), // both are needed, 21 first
+        (&[1, 25], &[10], 20, CardGap::WaitFor(10)), // links up with a confirmed one
+        (&[3], &[1], 12, CardGap::PayFirst(22)),
+        (&[], &[20], 10, CardGap::PayFirst(18)), // a scan would not find it
+    ] {
+        let mut b = book_with(confirmed, &[]);
+        for i in unconfirmed {
+            b.mark_used(RECEIVE, *i, false).unwrap();
+        }
+        assert_eq!(b.gap_before_card(card), Ok(want), "{confirmed:?} {unconfirmed:?} {card}");
+        // Once everything is confirmed the answer is Ready where it was to wait.
+        if let CardGap::WaitFor(_) = want {
+            for i in unconfirmed {
+                b.mark_used(RECEIVE, *i, true).unwrap();
+            }
+            assert_eq!(b.gap_before_card(card), Ok(CardGap::Ready));
+        }
+    }
+}
+
 // --- restore ---
 
 /// Runs a scan against a chain on which `used` is used. Returns the asked indexes too.
@@ -415,7 +513,7 @@ fn a_scan_adds_to_a_book_and_takes_nothing_away() {
     let (scan, _) = restore(&n, [&[0], &[1]]);
     scan.update(&mut b).unwrap();
     assert!(b.is_used(CHANGE, 0) && b.is_used(CHANGE, 1));
-    assert_eq!(b.pending_change().collect::<Vec<_>>(), [2]);
+    assert_eq!(pending(&b), [2]);
     assert_eq!(b.next_change(), Ok(3));
 
     let other = Notebook::from_key(&phrase(), Network::Mainnet, 1).unwrap();
@@ -443,7 +541,7 @@ fn filled() -> AddressBook {
     b.mark_used(CHANGE, 1, false).unwrap();
     b.reserve_change().unwrap();
     b.reserve_change().unwrap();
-    b.release_change(2).unwrap();
+    release(&mut b, 2);
     b
 }
 
@@ -452,26 +550,51 @@ fn a_book_goes_on_after_a_restart() {
     let b = filled();
     let mut back = AddressBook::from_json(&b.to_json().unwrap(), &notebook()).unwrap();
     assert_eq!(back, b);
-    assert_eq!(back.pending_change().collect::<Vec<_>>(), [3]);
-    assert_eq!([back.reserve_change(), back.reserve_change()], [Ok(2), Ok(4)]);
+    assert_eq!(pending(&back), [3]);
+    assert_eq!([reserve(&mut back), reserve(&mut back)], [Ok(2), Ok(4)]);
     assert_eq!(back.next_top_up(), Ok(3));
 }
 
 /// The format, byte for byte in meaning: a change here breaks files already saved.
 #[test]
-fn the_saved_form_is_pinned_and_holds_indexes_only() {
+fn the_saved_form_is_pinned() {
     let saved: Value = serde_json::from_str(&filled().to_json().unwrap()).unwrap();
-    let script = notebook().address(CHANGE, 0).unwrap().spk;
     assert_eq!(
         saved,
         json!({
             "version": 1, "network": "mainnet", "notebook": 0,
-            "account": hex::encode(&Sha256::digest(script)[..8]),
+            "account": "7c8fda2df649c2af",
             "receive_used": [{"index": 0, "confirmed": true}, {"index": 1, "confirmed": true}],
             "change_used": [{"index": 0, "confirmed": true}, {"index": 1, "confirmed": false}],
-            "change_pending": [3],
+            "change_pending": [{"id": 1, "index": 3}], "next_reservation": 2,
         })
     );
+}
+
+/// The tag of the account must not lead from a saved file to the chain, or back.
+#[test]
+fn the_tag_of_the_account_is_made_from_what_is_never_published() {
+    // The published key of BIP-84: 4 version, 1 depth, 4 parent, 4 number, 32 chain code, 33 key.
+    let raw = bitcoin::base58::decode_check(ZPUB).unwrap();
+    let hash = Sha256::digest([b"graffito/notebook-book/v1", &raw[45..78], &raw[13..45]].concat());
+    let tag = notebook().account_tag().unwrap();
+    assert_eq!(tag, hex::encode(&hash[..8]));
+
+    // The same keys on the chain side, another chain code: another tag.
+    let mut other = raw.clone();
+    other[..4].copy_from_slice(&[0x04, 0x88, 0xB2, 0x1E]);
+    let same = Xpub::decode(&other).unwrap();
+    other[13] ^= 1;
+    let changed = Xpub::decode(&other).unwrap();
+    let tag_of = |x: &Xpub| Notebook::from_account_xpub(x, None, Network::Mainnet).unwrap().account_tag().unwrap();
+    assert_eq!(tag_of(&same), tag);
+    assert_ne!(tag_of(&changed), tag);
+
+    // Not the hash of an address, as it once was.
+    for (chain, index) in [RECEIVE, CHANGE].into_iter().flat_map(|c| (0..40).map(move |i| (c, i))) {
+        let spk = notebook().address(chain, index).unwrap().spk;
+        assert_ne!(hex::encode(&Sha256::digest(spk)[..8]), tag, "{chain}/{index}");
+    }
 }
 
 #[test]
@@ -501,10 +624,16 @@ fn an_unreadable_state_is_an_error_and_never_an_empty_book() {
     for (field, value) in [
         ("version", json!(0)),
         ("version", json!("1")),
-        ("change_pending", json!([1])),    // used as well
-        ("change_pending", json!([3, 3])), // twice
-        ("change_pending", json!([2147483648u32])),
-        ("change_pending", json!([-1])),
+        ("change_pending", json!([3])), // no id
+        ("change_pending", json!([{"index": 3}])),
+        ("change_pending", json!([{"id": 1, "index": 1}])), // used as well
+        ("change_pending", json!([{"id": 0, "index": 3}, {"id": 1, "index": 3}])), // an index twice
+        ("change_pending", json!([{"id": 1, "index": 3}, {"id": 1, "index": 4}])), // an id twice
+        ("change_pending", json!([{"id": 2, "index": 3}])), // an id not given yet
+        ("change_pending", json!([{"id": 1, "index": 2147483648u32}])),
+        ("change_pending", json!([{"id": 1, "index": -1}])),
+        ("next_reservation", json!(1)), // the pending id again
+        ("next_reservation", json!(-1)),
         ("change_used", json!([{"index": 4294967295u32, "confirmed": true}])),
         ("change_used", json!([{"index": 0, "confirmed": true}, {"index": 0, "confirmed": false}])),
         ("receive_used", json!([{"index": 0}])),
