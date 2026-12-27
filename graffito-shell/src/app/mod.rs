@@ -822,6 +822,9 @@ pub struct State {
     /// The active external wallet whose chosen coins were all gone after a
     /// rescan: signing says so (`external_pick`) until they choose again.
     pub payfrom_pick_gone: Option<String>,
+    /// The failure of a scan that ended while Contacts was open from Settings,
+    /// for Settings to show after Back ([`State::set_sync_status`]). Or empty.
+    pub contacts_scan_failed: String,
     /// In-flight "Refresh balance" scan on the External wallets list, if any.
     pub refresh_scan: Option<FundingActivation>,
     pub refresh_scan_gen: u64,
@@ -915,11 +918,8 @@ pub struct State {
     pub last_sync: std::cell::Cell<SyncStatus>,
 }
 
-/// Cap for the device-level contacts list — mirrors
-/// `app_core::contacts::MERGE_CAP` (the iCloud merge cap); kept as its own
-/// constant here since local mutations (touch/name) don't go through the
-/// merge function.
-pub const CONTACTS_CAP: usize = 100;
+/// Cap for the device-level contacts list, the same as for the iCloud merge.
+pub const CONTACTS_CAP: usize = app_core::contacts::MERGE_CAP;
 
 /// A build+sign result awaiting the user's explicit "Broadcast" tap on the
 /// universal confirm screen (26). `raw_hex`/`txid` are the byte-truth of
@@ -1310,6 +1310,12 @@ impl State {
     /// touching a contact is an intentional resurrection, and its fresh
     /// `updated_at` is by construction newer than any prior deletion, so
     /// the stale tombstone must not survive to fight the next merge.
+    ///
+    /// A new contact in a full list takes the place of the least recently
+    /// used one that holds nothing but an address
+    /// (`app_core::contacts::make_room_for_one`). When every contact is worth
+    /// keeping, the new one is NOT stored (and a tombstone it has stays), so
+    /// no caller may rely on finding it afterwards.
     fn touch_contact(&mut self, address: &str) {
         let net = self.network.as_str().to_string();
         let existing = self
@@ -1317,6 +1323,10 @@ impl State {
             .iter()
             .position(|c| c.address == address && (c.network == net || c.network.is_empty()))
             .map(|i| self.contacts.remove(i));
+        if existing.is_none() && !app_core::contacts::make_room_for_one(&mut self.contacts, CONTACTS_CAP) {
+            println!("cb: contacts full, the recipient is not stored");
+            return;
+        }
         let name = existing.as_ref().map(|c| c.name.clone()).unwrap_or_default();
         // Preserve the opt-in sync flag across a re-touch — recency bumps
         // must never silently flip a contact's iCloud-sync opt-in either
@@ -1337,7 +1347,6 @@ impl State {
                 mlkem_ek,
             },
         );
-        self.contacts.truncate(CONTACTS_CAP);
         self.tombstones
             .retain(|t| !(t.address == address && (t.network == net || t.network.is_empty())));
     }
@@ -1651,6 +1660,7 @@ impl State {
             payfrom_scan_gen: 0,
             coins_known: CoinsKnown::default(),
             payfrom_pick_gone: None,
+            contacts_scan_failed: String::new(),
             refresh_scan: None,
             refresh_scan_gen: 0,
             bump_fetch: None,
@@ -2023,6 +2033,8 @@ mod block_screenshots_tests;
 #[cfg(test)]
 mod ask_to_unlock_tests;
 #[cfg(test)]
+mod key_error_words_tests;
+#[cfg(test)]
 mod key_lost_tests;
 #[cfg(test)]
 mod key_storage_tests;
@@ -2044,6 +2056,8 @@ mod layer_payer_tests;
 mod node_login_tests;
 #[cfg(test)]
 mod descriptor_text_tests;
+#[cfg(test)]
+mod saved_once_tests;
 
 #[cfg(test)]
 mod send_probe {

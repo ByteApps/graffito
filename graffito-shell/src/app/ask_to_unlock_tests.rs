@@ -150,7 +150,7 @@ fn a_boot_read_that_the_locked_phone_refused_runs_again_at_the_return() {
     let mut st = boot_with(None, false);
     put_off_and_return(&mut st, |cell| refused(cell, keychain::KEY_LOCKED));
 
-    for (away, e, line) in [(false, keychain::KEY_LOCKED, crate::copy::NOT_UNLOCKED), (true, "busy", "keychain: busy")] {
+    for (away, e, line) in [(false, keychain::KEY_LOCKED, crate::copy::NOT_UNLOCKED), (true, "busy", crate::copy::SAVED_KEY_UNREAD)] {
         let mut st = boot_with(None, false);
         let alive = asked(&mut st);
         if away {
@@ -275,8 +275,8 @@ fn a_prompt_that_gave_no_key_leaves_the_door_and_is_not_repeated() {
     type End = fn(&State) -> Result<BootAnswer, WorkerFailed>;
     let ends: [(&str, End, &str); 4] = [
         ("cancelled, timed out or not shown", |st| Ok(read_for_boot(&st.keys.material, true, || Err("cancelled".into()))), crate::copy::NOT_UNLOCKED),
-        ("an error", |st| Ok(read_for_boot(&st.keys.material, true, || Err("busy".into()))), "keychain: busy"),
-        ("the worker died", |_| Err(WorkerFailed), "keychain: "),
+        ("an error", |st| Ok(read_for_boot(&st.keys.material, true, || Err("busy".into()))), crate::copy::SAVED_KEY_UNREAD),
+        ("the worker died", |_| Err(WorkerFailed), crate::copy::SAVED_KEY_UNREAD),
         ("passed, and the app stayed away", |st| {
             let t0 = Instant::now();
             let r = read_for_boot(&st.keys.material, true, || {
@@ -302,7 +302,7 @@ fn a_prompt_that_gave_no_key_leaves_the_door_and_is_not_repeated() {
         });
         assert!(prompts.is_empty(), "{what}");
         assert!(st.ident.is_none() && !st.boot_check_pending && st.view.onboarding.saved_key_present, "{what}: the door");
-        assert!(st.view.ui.status.starts_with(line), "{what}: {}", st.view.ui.status);
+        assert_eq!(st.view.ui.status, line, "{what}");
         assert!(st.begin_restore_saved_key(), "{what}: the door can be tapped");
         st.finish_restore(words());
         assert!(st.ident.is_some() && st.view.ui.screen == Route::Notebooks, "{what}: and opens the wallet");

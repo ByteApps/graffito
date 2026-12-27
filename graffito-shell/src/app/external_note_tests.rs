@@ -912,6 +912,10 @@ fn coins_outside_the_external_wallet_are_refused_only_without_keys() {
     toggle_notebook(&mut st);
     assert!(st.view.ui.mixed_linkage_hint);
     assert_eq!((verdict(&st), &*st.view.compose.cost_line), (REFUSED, ""), "the notebook's coin last: no line says why");
+    write(&mut st, "");
+    assert!(st.view.compose.cost_line.ends_with("sats fee minimum"), "{}", st.view.compose.cost_line);
+    assert_eq!(verdict(&st), REFUSED, "an estimate in the line does not change that");
+    write(&mut st, "hello");
     toggle(&mut st, &desk, 2);
     assert_eq!((verdict(&st), &*st.view.compose.cost_line), (REFUSED, crate::copy::EXTERNAL_COINS_ONLY), "an external one last");
     toggle_notebook(&mut st);

@@ -3,7 +3,7 @@
 //! picks a recipient or a destination. Every step is the action a client
 //! sends, back included; nothing touches the network.
 
-use super::money_text_tests::{end_scan, end_spending_scan_of, fail_spending_scan, pass_spending_scan};
+use super::money_text_tests::{end_scan, end_spending_scan_of, end_wallet_scan_over, fail_spending_scan, pass_spending_scan};
 use super::*;
 use crate::scan::Outcome;
 use crate::{
@@ -501,6 +501,165 @@ fn a_full_list_refuses_a_new_contact_and_drops_nobody() {
     let mut app = nearly_full(1);
     app.save(&a, "Alice");
     assert_eq!(app.st.contacts.len(), CONTACTS_CAP);
+}
+
+/// What a scan could not say here, Settings says after Back, by its own rules.
+#[test]
+fn a_scan_that_fails_meanwhile_is_shown_on_settings_after_back() {
+    let found = || Some(Ok(app_core::notes_core::bundle::SyncBundle { network: "regtest".into(), full: true, tip_height: 2, ..Default::default() }));
+    let down = "transport: operation timed out";
+    let notes = |app: &mut App| end_scan(&mut app.st, Some(Err(down.into())));
+    // One notebook and the change chain, of a scan of the whole wallet.
+    let whole = |app: &mut App, open, other, change| {
+        let shown = app.st.view.ui.status.clone();
+        end_wallet_scan_over(&mut app.st, &shown, open, other, change);
+    };
+    let spending = |app: &mut App, follows: bool| {
+        app.st.spending_scan_follows = follows;
+        fail_spending_scan(&mut app.st, "timed out");
+    };
+    // The text on Settings after a visit with `scans`, over the field's own message.
+    let after = |scans: &dyn Fn(&mut App)| {
+        let mut app = App::notebook();
+        app.manage();
+        app.pick("bc1qnotanaddress");
+        let own = app.st.view.ui.status.clone();
+        assert!(!own.is_empty());
+        scans(&mut app);
+        assert_eq!(app.st.view.ui.status, own, "Contacts keeps its own message");
+        app.send(UiAction::NavBack);
+        assert_eq!(app.st.view.ui.screen, Route::Settings);
+        let said = app.st.view.ui.status.clone();
+        // Said once: another visit starts without it.
+        app.send(SettingsAction::OpenContacts);
+        app.send(UiAction::NavBack);
+        assert_eq!(app.st.view.ui.status, "");
+        said
+    };
+    let failed = crate::copy::SYNC_FAILED_SETTINGS;
+    assert_eq!(after(&|_| {}), "");
+    assert_eq!(after(&notes), failed);
+    assert_eq!(after(&|a| whole(a, Err(down), Ok(()), Ok(()))), failed);
+    assert_eq!(after(&|a| whole(a, Ok(()), Err(down), Ok(()))), failed);
+    assert_eq!(after(&|a| whole(a, Ok(()), Ok(()), Err(down))), failed);
+    let refused = after(&|a| {
+        a.st.store.as_mut().unwrap().identity_fingerprint = "00".repeat(32);
+        whole(a, Ok(()), Ok(()), Ok(()));
+    });
+    assert!(refused.starts_with("Couldn't update your notes: "), "{refused}");
+    for follows in [false, true] {
+        let said = after(&|a| spending(a, follows));
+        assert!(said.starts_with("spending wallet scan failed: "), "follows={follows}: {said}");
+    }
+    // Only a good scan of the same kind ends it.
+    for running in [crate::copy::SYNCING, crate::copy::SCANNING_SPENDING] {
+        assert_eq!(after(&|a| (notes(a), a.st.set_sync_status(running)).1), failed, "{running}");
+    }
+    assert_eq!(after(&|a| (notes(a), end_scan(&mut a.st, found())).1), "");
+    assert_eq!(after(&|a| (notes(a), whole(a, Ok(()), Ok(()), Ok(()))).1), "");
+    assert_eq!(after(&|a| (notes(a), pass_spending_scan(&mut a.st)).1), failed);
+    assert_eq!(after(&|a| (spending(a, true), pass_spending_scan(&mut a.st)).1), "");
+    assert!(after(&|a| (spending(a, true), end_scan(&mut a.st, found())).1).starts_with("spending wallet scan failed: "));
+}
+
+/// Contacts read from contacts.json, latest use first; `change` gets each one's place.
+fn with_contacts(app: &mut App, n: usize, change: impl Fn(usize, &mut app_core::store::Contact)) -> Vec<app_core::store::Contact> {
+    let contacts: Vec<_> = (0..n)
+        .map(|i| {
+            let (address, network) = (format!("contact {i}"), "regtest".to_string());
+            let mut c = app_core::store::Contact { address, name: String::new(), network, updated_at: 1, synced: false, mlkem_ek: None };
+            change(i, &mut c);
+            c
+        })
+        .collect();
+    let state = app_core::contacts::ContactState { contacts: contacts.clone(), tombstones: Vec::new() };
+    std::fs::write(app.st.contacts_path(), app_core::contacts::serialize_contacts_blob(&state)).unwrap();
+    app.st.contacts = load_or_migrate_contacts(&app.st.data_dir).contacts;
+    assert_eq!(app.st.contacts, contacts);
+    contacts
+}
+
+fn addresses(app: &App) -> Vec<String> {
+    app.st.contacts.iter().map(|c| c.address.clone()).collect()
+}
+
+/// Writing to somebody new in a full list: the least recently used contact
+/// that is only an address goes, of whatever network. One with a name, a
+/// quantum key or the iCloud mark stays, however old, and nothing tells the
+/// other devices to delete the one that went.
+#[test]
+fn a_new_recipient_takes_the_place_of_the_oldest_plain_contact_only() {
+    let mut app = App::notebook();
+    let before = with_contacts(&mut app, CONTACTS_CAP, |i, c| match i {
+        99 => (c.name, c.network) = ("Alice".into(), "testnet4".into()),
+        98 => c.mlkem_ek = Some(key_armor()),
+        97 => c.synced = true,
+        96 => c.network = "testnet4".into(),
+        _ => {}
+    });
+    app.send(HomeAction::ComposeOpen);
+    app.pick(&address(1));
+    let mut want: Vec<String> = before.iter().map(|c| c.address.clone()).collect();
+    want.remove(96);
+    want.insert(0, address(1));
+    assert_eq!(addresses(&app), want);
+    // A second recipient: the next oldest, not the one just added.
+    app.send(ComposeAction::AddRecipientOpen);
+    app.pick(&address(2));
+    assert_eq!(app.st.to_addresses_extra, [address(2)]);
+    assert_eq!(want.remove(96), "contact 95");
+    want.insert(0, address(2));
+    assert_eq!(addresses(&app), want);
+    assert_eq!(app.st.contacts[97..], before[97..]);
+    assert!(app.st.tombstones.is_empty());
+    // One that is in the list already costs nobody the place.
+    app.st.touch_contact("contact 50");
+    want.retain(|a| a != "contact 50");
+    want.insert(0, "contact 50".into());
+    assert_eq!(addresses(&app), want);
+}
+
+/// Every contact is worth keeping: the note goes to the new recipient all the
+/// same, who is not stored, and a deletion of that contact stays known.
+#[test]
+fn a_list_of_saved_contacts_is_kept_whole_and_the_draft_goes_on() {
+    let mut app = App::notebook();
+    let before = with_contacts(&mut app, CONTACTS_CAP, |i, c| match i % 3 {
+        0 => c.name = "Alice".into(),
+        1 => c.mlkem_ek = Some(key_armor()),
+        _ => c.synced = true,
+    });
+    app.st.remove_contact(&address(1));
+    let deleted = app.st.tombstones.clone();
+    assert_eq!(deleted.len(), 1);
+    app.send(HomeAction::ComposeOpen);
+    app.pick(&address(1));
+    app.send(ComposeAction::AddRecipientOpen);
+    app.pick(&address(2));
+    let ui = &app.st.view.ui;
+    assert_eq!((ui.screen, ui.status.as_str(), ui.to_label.as_str()), (Route::Compose, "", address(1).as_str()));
+    assert_eq!((app.st.to_address.clone(), app.st.to_addresses_extra.clone()), (Some(address(1)), vec![address(2)]));
+    assert_eq!(app.st.contacts, before);
+    assert_eq!(app.st.tombstones, deleted);
+    let saved = load_or_migrate_contacts(&app.st.data_dir);
+    assert_eq!((saved.contacts, saved.tombstones), (before, deleted));
+}
+
+/// More than the limit, from an older version or a merge: nothing is cut for
+/// that, and a new recipient takes one place.
+#[test]
+fn a_list_over_the_limit_is_not_cut_down_to_it() {
+    let mut app = App::notebook();
+    let before = with_contacts(&mut app, CONTACTS_CAP + 5, |_, _| {});
+    app.st.pull_icloud_contacts_on_open();
+    assert_eq!(app.st.contacts, before);
+    app.st.touch_contact("contact 104");
+    assert_eq!(app.st.contacts.len(), CONTACTS_CAP + 5);
+    app.send(HomeAction::ComposeOpen);
+    app.pick(&address(1));
+    let mut want = vec![address(1), "contact 104".to_string()];
+    want.extend((0..103).map(|i| format!("contact {i}")));
+    assert_eq!(addresses(&app), want);
 }
 
 /// Scans that end meanwhile say nothing here, whatever is shown.

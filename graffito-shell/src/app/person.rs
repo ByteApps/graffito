@@ -257,21 +257,21 @@ impl State {
 
     /// The last word before the saved key is written over ([`State::store_seed`]),
     /// whatever led there. The permission is used up.
-    pub(in crate::app) fn may_store_seed(&mut self, text: &str) -> Result<(), String> {
+    pub(in crate::app) fn may_store_seed(&mut self, text: &str) -> Result<(), &'static str> {
         if !self.replaces_saved(text) {
             return Ok(());
         }
         if self.only_boot_check_guards() {
             println!("cb: store-seed refused (boot check)");
-            return Err(crate::copy::BOOT_CHECK_PENDING_STATUS.into());
+            return Err(crate::copy::BOOT_CHECK_PENDING_STATUS);
         }
         if self.replace_unanswered() {
             println!("cb: store-seed refused (not asked)");
-            return Err(crate::copy::SAVED_KEY_STAYS.into());
+            return Err(crate::copy::SAVED_KEY_STAYS);
         }
         if self.replace_needs_person() && !self.take_person_pass(PersonFor::ReplaceKey) {
             println!("cb: store-seed refused (not confirmed)");
-            return Err(crate::copy::KEY_NOT_REPLACED.into());
+            return Err(crate::copy::KEY_NOT_REPLACED);
         }
         self.no_longer_waits(|what| what == PersonFor::ReplaceKey);
         Ok(())

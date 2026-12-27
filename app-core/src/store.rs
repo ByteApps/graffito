@@ -1510,13 +1510,14 @@ impl Store {
     /// store — the (address, network) identity only matters once merged
     /// into the device-level list). Never participates in tombstone sync
     /// (that's the device-level list's job) — `updated_at` is left 0 here.
+    /// A new address in a full list (20) replaces only an old one without a
+    /// name; when every one has a name, it is not added.
     pub fn touch_contact(&mut self, address: &str) {
-        let name = self
-            .contacts
-            .iter()
-            .position(|c| c.address == address)
-            .map(|i| self.contacts.remove(i).name)
-            .unwrap_or_default();
+        let name = match self.contacts.iter().position(|c| c.address == address) {
+            Some(i) => self.contacts.remove(i).name,
+            None if !crate::contacts::make_room_for_one(&mut self.contacts, 20) => return,
+            None => String::new(),
+        };
         self.contacts.insert(
             0,
             Contact {
@@ -1540,7 +1541,6 @@ impl Store {
                 mlkem_ek: None,
             },
         );
-        self.contacts.truncate(20);
     }
 
     pub fn name_contact(&mut self, address: &str, name: &str) {

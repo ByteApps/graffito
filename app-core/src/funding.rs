@@ -73,6 +73,21 @@ impl FundingWallet {
         })
     }
 
+    /// The entry of `saved` that is this wallet, under this text or another
+    /// spelling of it (`86'` or `86h`, with or without its checksum). The same
+    /// text comes first: a list from before this check may hold both spellings.
+    /// The ids stay as they are, so the caller goes on with the entry's own id.
+    pub fn find_saved<'a>(
+        &self,
+        saved: &'a [FundingWallet],
+        network: notes_core::Network,
+    ) -> Option<&'a FundingWallet> {
+        saved.iter().find(|w| w.id == self.id).or_else(|| {
+            let src = self.source(network).ok()?;
+            saved.iter().find(|w| w.source(network).is_ok_and(|s| s.same_wallet(&src)))
+        })
+    }
+
     /// Re-parse the stored descriptor into a live `FundingSource`.
     pub fn source(&self, network: notes_core::Network) -> Result<FundingSource, Error> {
         FundingSource::parse(&self.descriptor, network)
@@ -210,6 +225,12 @@ impl FundingSource {
         Ok(src)
     }
 
+    /// Whether both mean the same wallet: equal receive and change descriptors
+    /// (script type, key, key origin, path, script tree) on the same network.
+    fn same_wallet(&self, other: &Self) -> bool {
+        self.network == other.network && self.receive == other.receive && self.change == other.change
+    }
+
     fn chain(&self, i: usize) -> &Descriptor<DescriptorPublicKey> {
         if i == 0 {
             &self.receive
@@ -338,6 +359,71 @@ mod tests {
             let notebook = crate::identity::WalletPublic::new(&d, Network::Mainnet, 0).unwrap();
             assert_eq!(notebook.notebook(0).unwrap().address, first);
         }
+    }
+
+    fn wallet(desc: &str) -> FundingWallet {
+        FundingWallet::create(desc, "", Network::Mainnet).unwrap()
+    }
+
+    #[test]
+    fn another_spelling_of_a_saved_wallet_is_that_wallet() {
+        let key = BIP86_ACCT_XPUB;
+        let tr = format!("tr([73c5da0a/86'/0'/0']{key}/<0;1>/*)");
+        let bare = format!("tr({key}/<0;1>/*)");
+        let summed = |d: &str| {
+            let s = Descriptor::<DescriptorPublicKey>::from_str(d).unwrap().to_string();
+            assert!(s.contains('#'), "{s}");
+            s
+        };
+        let groups = [
+            vec![tr.clone(), tr.replace('\'', "h"), summed(&tr), tr.replace("73c5da0a", "73C5DA0A")],
+            vec![key.to_string(), bare.clone(), summed(&bare)],
+        ];
+        for group in &groups {
+            for (a, b) in group.iter().flat_map(|a| group.iter().map(move |b| (a, b))) {
+                let saved = [wallet(&format!("wpkh({key}/<0;1>/*)")), wallet(a)];
+                let found = wallet(b).find_saved(&saved, Network::Mainnet).expect(b);
+                assert_eq!((&found.id, &found.descriptor), (&saved[1].id, a));
+            }
+        }
+        // A list that holds both spellings: each text finds its own entry.
+        let both = [wallet(&groups[0][0]), wallet(&groups[0][1])];
+        for w in &both {
+            assert_eq!(w.find_saved(&both, Network::Mainnet).unwrap().id, w.id);
+        }
+    }
+
+    #[test]
+    fn wallets_that_differ_in_anything_are_not_the_same() {
+        let key = BIP86_ACCT_XPUB;
+        let all: Vec<_> = [
+            key.to_string(),
+            format!("wpkh({key}/<0;1>/*)"),
+            format!("tr({key}/0/*)"), // the same receive chain, and no change chain of its own
+            format!("tr({key}/<0;2>/*)"),
+            format!("tr({key}/<1;0>/*)"),
+            format!("tr({key}/0/0)"), // the same first address
+            format!("tr([73c5da0a/86'/0'/0']{key}/<0;1>/*)"), // tells a signer more
+            format!("tr([73c5da0a/86'/0'/1']{key}/<0;1>/*)"),
+            format!("tr([73c5da0b/86'/0'/0']{key}/<0;1>/*)"),
+        ]
+        .iter()
+        .map(|d| wallet(d))
+        .collect();
+        for (i, w) in all.iter().enumerate() {
+            let mut others = all.clone();
+            others.remove(i);
+            assert!(w.find_saved(&others, Network::Mainnet).is_none(), "{}", w.descriptor);
+        }
+        // Saved before script trees were refused, and an entry that cannot be read.
+        let saved_as = |id: &str, d: String| FundingWallet { id: id.into(), descriptor: d, ..all[0].clone() };
+        let saved = [saved_as("a", "tr(".into()), saved_as("b", format!("tr({key}/<0;1>/*,pk({key}/<2;3>/*))")), all[0].clone()];
+        let plain = wallet(&format!("tr({key}/<0;1>/*)"));
+        assert!(plain.find_saved(&saved[..2], Network::Mainnet).is_none());
+        assert_eq!(plain.find_saved(&saved, Network::Mainnet).unwrap().id, all[0].id);
+        let on = |n| FundingSource::parse(key, n).unwrap();
+        assert!(on(Network::Mainnet).same_wallet(&on(Network::Mainnet)));
+        assert!(!on(Network::Mainnet).same_wallet(&on(Network::Testnet4)));
     }
 
     #[test]

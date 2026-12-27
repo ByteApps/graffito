@@ -14,20 +14,20 @@ use std::sync::Arc;
 const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
 /// BIP-32 test vector 1, the master key.
 const XPRV: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
-const NET: Network = Network::Regtest;
+pub(super) const NET: Network = Network::Regtest;
 
 static EPOCH: AtomicU64 = AtomicU64::new(9_700);
 
-fn quoted() -> String {
+pub(super) fn quoted() -> String {
     format!("tr([73c5da0a/86'/1'/0']{TPUB}/<0;1>/*)")
 }
 
-fn segwit() -> String {
+pub(super) fn segwit() -> String {
     format!("wpkh([73c5da0a/84'/1'/0']{TPUB}/<0;1>/*)")
 }
 
 /// Add external wallet, opened by its button.
-fn add_screen() -> (State, Arc<TestHost>) {
+pub(super) fn add_screen() -> (State, Arc<TestHost>) {
     let host = Arc::new(TestHost::new());
     let mut st = State::stub(host.clone(), NET, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     st.poster = Poster::with_epoch(Arc::new(|| {}), EPOCH.fetch_add(1, Ordering::SeqCst));
@@ -39,7 +39,7 @@ fn add_screen() -> (State, Arc<TestHost>) {
 }
 
 /// Run one action the way the driver does: the handler, then its effects.
-fn run(st: &mut State, a: impl Into<Action>) {
+pub(super) fn run(st: &mut State, a: impl Into<Action>) {
     st.dispatch_for_test(a.into());
     settle(st);
 }
@@ -66,7 +66,7 @@ fn scanned(text: &str) -> State {
     st
 }
 
-fn picked(text: &str) -> State {
+pub(super) fn picked(text: &str) -> State {
     let (mut st, host) = add_screen();
     host.next_pick(text);
     run(&mut st, Screen::FundingFile);

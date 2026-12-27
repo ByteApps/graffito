@@ -450,6 +450,7 @@ impl State {
     /// hand-written handler sets (this is the equivalent of invoking it).
     pub fn nav_back(&mut self, scan_cancel: &std::sync::atomic::AtomicBool, flush: &mut dyn FnMut(&mut State)) -> bool {
         let from = self.view.ui.screen;
+        let managing = self.managing_contacts();
         let moved = self.nav_back_step(scan_cancel, flush);
         if moved {
             // Leaving the import screen drops its notice; leaving the create
@@ -476,6 +477,10 @@ impl State {
                 if self.view.ui.screen == Route::Compose {
                     self.refresh_compose();
                 }
+            }
+            // What a scan could not say in Contacts, where its status is the address field's.
+            if managing && self.view.ui.screen == Route::Settings {
+                self.view.ui.status = std::mem::take(&mut self.contacts_scan_failed);
             }
             // Back keeps the status; a scan's own does not belong on Settings.
             self.settle_settings_status();

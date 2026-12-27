@@ -56,10 +56,39 @@
 use crate::store::Contact;
 use serde::{Deserialize, Serialize};
 
-/// Cap applied to a merge result — recents beyond this are noise. Larger
-/// than the old per-notebook cap (20) since this is now one device-wide
+/// Cap on the contacts list. A new contact takes the place of an old one
+/// that holds nothing but an address ([`make_room`]); one worth keeping is
+/// never dropped, so a list can be longer than this. Larger than the old per-notebook cap (20) since this is now one device-wide
 /// list spanning every notebook/identity/network.
 pub const MERGE_CAP: usize = 100;
+
+/// Whether dropping `c` would lose something the user cannot get back from a
+/// note: a name, a shared quantum key, or "Save to iCloud".
+fn worth_keeping(c: &Contact) -> bool {
+    !c.name.is_empty() || c.mlkem_ek.is_some() || c.synced
+}
+
+/// Drop the least recently used contacts (the list's front is the latest use)
+/// that are not [`worth_keeping`], of any network, until `limit` are left.
+/// `false`: too many are worth keeping, and those all stay. Leaves no
+/// tombstone: this is no deletion by the user, and a tombstone would delete
+/// the contact on their other devices.
+fn make_room(contacts: &mut Vec<Contact>, limit: usize) -> bool {
+    while contacts.len() > limit {
+        let Some(i) = contacts.iter().rposition(|c| !worth_keeping(c)) else {
+            return false;
+        };
+        contacts.remove(i);
+    }
+    true
+}
+
+/// Make room for ONE new contact in a list that holds up to `cap`. A list
+/// already over `cap` gives one place and is not cut down to it. `false`:
+/// every contact is worth keeping, nothing was dropped, do not add the new one.
+pub fn make_room_for_one(contacts: &mut Vec<Contact>, cap: usize) -> bool {
+    contacts.len() < cap || make_room(contacts, contacts.len().saturating_sub(1))
+}
 
 /// How long a tombstone survives in merged state before it's GC'd — see
 /// the module doc's "90-day tombstone retention" section for the tradeoff.
@@ -169,7 +198,9 @@ struct BlobV2Owned {
 ///    doc's retention tradeoff.
 /// 5. **Cap** the surviving contact list at [`MERGE_CAP`], applied AFTER
 ///    conflict resolution (so a deletion always has the chance to take
-///    effect before the cap ever gets to trim anything).
+///    effect before the cap ever gets to trim anything). Only contacts that
+///    hold nothing but an address make room ([`make_room`]), so the result
+///    can be longer; a `local` list already over the cap is not cut for that.
 ///
 /// Output ordering is deterministic: contacts preserve local-first/
 /// incoming-appended order (same as before tombstones existed);
@@ -211,7 +242,9 @@ pub fn merge_state(local: &ContactState, incoming: &ContactState, now_ms: u64) -
     // 3. Resolve contact-vs-tombstone conflicts for keys present as both.
     let mut resolved_contacts: Vec<Contact> = Vec::with_capacity(contacts.len());
     let mut stale_tombstone_keys: Vec<(String, String)> = Vec::new();
-    for c in contacts {
+    let mut local_left = 0; // how many of `local`'s are still there
+    for (i, c) in contacts.into_iter().enumerate() {
+        let before = resolved_contacts.len();
         match tombstones.iter().find(|t| t.address == c.address && t.network == c.network) {
             Some(t) if c.updated_at > t.deleted_at => {
                 // Contact was (re)touched after the deletion — it wins,
@@ -224,6 +257,9 @@ pub fn merge_state(local: &ContactState, incoming: &ContactState, now_ms: u64) -
             }
             None => resolved_contacts.push(c),
         }
+        if i < local.contacts.len() {
+            local_left += resolved_contacts.len() - before;
+        }
     }
     tombstones.retain(|t| {
         !stale_tombstone_keys.iter().any(|(a, n)| *a == t.address && *n == t.network)
@@ -234,7 +270,7 @@ pub fn merge_state(local: &ContactState, incoming: &ContactState, now_ms: u64) -
     tombstones.retain(|t| t.deleted_at >= cutoff);
 
     // 5. Cap contacts, applied after resolution.
-    resolved_contacts.truncate(MERGE_CAP);
+    make_room(&mut resolved_contacts, MERGE_CAP.max(local_left));
 
     // Deterministic tombstone ordering.
     tombstones.sort_by(|a, b| {
@@ -571,9 +607,50 @@ mod tests {
         assert_eq!(merged.tombstones, vec![ts("tb1pSHARED", "testnet4", 2_000)]);
     }
 
-    /// The cap (100) still holds after tombstone resolution — deletions
-    /// free up room but the surviving list is never allowed past
-    /// `MERGE_CAP`.
+    /// What makes room in a merge: the plain contacts, the last ones first.
+    /// One with a name, a quantum key or the iCloud mark stays, from either
+    /// side, and no tombstone is left for one that went.
+    #[test]
+    fn merge_makes_room_with_plain_contacts_only() {
+        let mut keyed = c("keyed", "");
+        keyed.mlkem_ek = Some("armor".into());
+        let mut local: Vec<Contact> = (0..MERGE_CAP - 3).map(|i| c(&format!("plain-{i}"), "")).collect();
+        local.extend([c("named", "Alice"), keyed, cnt("synced", "", "", 0, true)]);
+        let incoming = vec![cnt("theirs-1", "", "", 0, true), cnt("theirs-2", "", "", 0, true)];
+        let merged = merge_state(&state(local.clone(), vec![]), &state(incoming.clone(), vec![]), 0);
+        let mut want = local;
+        want.drain(MERGE_CAP - 5..MERGE_CAP - 3); // the last two plain ones
+        want.extend(incoming);
+        assert_eq!(merged.contacts, want);
+        assert!(merged.tombstones.is_empty());
+    }
+
+    /// Nothing plain to drop: the merge keeps both sides whole.
+    #[test]
+    fn merge_goes_over_the_cap_for_contacts_worth_keeping() {
+        let local: Vec<Contact> = (0..MERGE_CAP).map(|i| c(&format!("local-{i}"), "Alice")).collect();
+        let incoming: Vec<Contact> = (0..5).map(|i| cnt(&format!("theirs-{i}"), "", "", 0, true)).collect();
+        let merged = merge_state(&state(local.clone(), vec![]), &state(incoming.clone(), vec![]), 0);
+        assert_eq!(merged.contacts, [local, incoming].concat());
+    }
+
+    /// A list that is over the cap already is cut neither by a merge that
+    /// brings nothing nor below its own length by one that brings a contact.
+    #[test]
+    fn merge_does_not_cut_a_list_for_being_over_the_cap() {
+        let local: Vec<Contact> = (0..MERGE_CAP + 5).map(|i| c(&format!("plain-{i}"), "")).collect();
+        let over = state(local.clone(), vec![]);
+        assert_eq!(merge_state(&over, &state(vec![], vec![]), 0).contacts, local);
+        let theirs = cnt("theirs", "", "", 0, true);
+        let merged = merge_state(&over, &state(vec![theirs.clone()], vec![]), 0);
+        assert_eq!(merged.contacts, [&local[..MERGE_CAP + 4], &[theirs][..]].concat());
+        // A deletion that arrives frees its place, and no other goes with it.
+        let deletion = state(vec![], vec![ts("plain-0", "", 10)]);
+        assert_eq!(merge_state(&over, &deletion, 10).contacts, local[1..]);
+    }
+
+    /// With plain contacts to drop, the cap (100) still holds after
+    /// tombstone resolution.
     #[test]
     fn cap_still_holds_after_tombstone_resolution() {
         let local: Vec<Contact> =

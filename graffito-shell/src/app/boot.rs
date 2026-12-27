@@ -335,6 +335,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         payfrom_scan_gen: 0,
         coins_known: CoinsKnown::default(),
         payfrom_pick_gone: None,
+        contacts_scan_failed: String::new(),
         refresh_scan: None,
         refresh_scan_gen: 0,
         bump_fetch: None,

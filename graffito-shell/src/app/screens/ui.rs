@@ -50,7 +50,7 @@ pub fn on_set_icloud_backup(&mut self, enabled: bool) {
                 self.view.ui.status = if enabled { "iCloud backup on" } else { "iCloud backup off" }.into();
             }
             Err(e) => {
-                self.view.ui.status = format!("iCloud: {e}").into();
+                self.view.ui.status = e.icloud_line().into();
                 self.icloud_backup = !enabled;
                 self.view.ui.icloud_backup = !enabled;
             }
@@ -206,7 +206,7 @@ fn apply_unlock_outcome(&mut self, r: Result<Option<Zeroizing<String>>, String>)
             println!("cb: unlock err={e}");
             s.saved_key_present = true;
             s.view.onboarding.saved_key_present = true;
-            s.view.ui.status = format!("keychain: {e}").into();
+            s.view.ui.status = crate::copy::SAVED_KEY_UNREAD.into();
         }
     }
 }

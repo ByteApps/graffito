@@ -594,7 +594,7 @@ fn a_different_wallet_is_not_saved_over_a_dropped_seed() {
     assert_eq!(st.activate(OTHER, true), Err(copy::UNLOCK_NEEDED.to_string()));
     assert!(FAIL_NEXT_SEED_STORE.with(|f| f.get()), "the key store was not touched");
     st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
-    assert_eq!(st.activate(OTHER, true), Err("store test seam".to_string()));
+    assert_eq!(st.activate(OTHER, true), Err(copy::KEY_NOT_SAVED.to_string()));
     assert!(!FAIL_NEXT_SEED_STORE.with(|f| f.get()));
     assert!(st.keys.material.holds(ABANDON));
     assert_eq!(st.keys.material.origin(), Some(SeedOrigin::SessionOnly));

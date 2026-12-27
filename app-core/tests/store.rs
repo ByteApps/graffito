@@ -571,6 +571,31 @@ fn identity_mismatch_rejected_and_persistence_roundtrip() {
     assert_eq!(loaded.contacts[0].name, "someone");
 }
 
+/// The notebook's own list, full: a new recipient replaces the oldest one
+/// without a name, and nobody when all have one.
+#[test]
+fn a_full_contact_list_never_drops_a_name() {
+    let mut store = funded_store(&alice());
+    for i in 0..20 {
+        store.touch_contact(&format!("a{i}"));
+    }
+    store.name_contact("a0", "Alice"); // the oldest
+    let addresses = |s: &Store| s.contacts.iter().map(|c| c.address.clone()).collect::<Vec<_>>();
+    store.touch_contact("new");
+    assert_eq!(store.contacts.len(), 20);
+    assert_eq!(store.contacts[0].address, "new");
+    assert_eq!(store.contacts[19].name, "Alice");
+    assert!(!addresses(&store).contains(&"a1".to_string()), "the oldest without a name goes");
+    for a in addresses(&store) {
+        store.name_contact(&a, "named");
+    }
+    let before = addresses(&store);
+    store.touch_contact("newer");
+    assert_eq!(addresses(&store), before);
+    store.touch_contact("a0");
+    assert_eq!((store.contacts.len(), store.contacts[0].address.as_str()), (20, "a0"));
+}
+
 /// Back-compat: stores written before the node choice moved to device-level
 /// config used a bare `"esplora"` key. The serde `alias` must keep those
 /// loading into `node_url` — the field the app reads once, on load, to migrate
