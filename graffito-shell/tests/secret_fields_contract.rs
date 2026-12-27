@@ -657,7 +657,7 @@ fn unwiped_java_arrays(src: &str) -> Vec<&'static str> {
         !used.trim_end().ends_with('?') && rest.next().unwrap_or("").starts_with("wipe_java_bytes(env, &pt);\n")
     };
     let mut bad = Vec::new();
-    if !ok("encrypt", "let ct = env.call_method(&cipher, \"doFinal\"") {
+    if !ok("encrypt", "let ct = env.call_method(&cipher, jni_str!(\"doFinal\")") {
         bad.push("encrypt");
     }
     if !ok("decrypt", "let out = env.convert_byte_array(&pt)") {

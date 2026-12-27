@@ -71,8 +71,10 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use jni::objects::{JByteArray, JClass, JObject, JString, JThrowable, JValue};
-use jni::JNIEnv;
+use jni::objects::{IntoAuto as _, JByteArray, JClass, JObject, JString, JThrowable, JValue, JValueOwned};
+use jni::signature::MethodSignature;
+use jni::strings::JNIStr;
+use jni::{jni_sig, jni_str, Env};
 use zeroize::Zeroizing;
 
 use super::level::{
@@ -144,35 +146,62 @@ fn blob_name(account: &str) -> String {
 }
 
 /// `.l()?` yields a `JObject`; reinterpret it as a byte array for
-/// `convert_byte_array` (jbyteArray and jobject share the sys handle).
-fn as_byte_array<'e>(obj: JObject<'e>) -> JByteArray<'e> {
-    unsafe { JByteArray::from_raw(obj.into_raw()) }
+/// `convert_byte_array` (jbyteArray and jobject share the sys handle). Only for
+/// the result of a method whose signature says `[B`. Unlike `cast_local` it
+/// cannot fail, so nothing comes between a `doFinal` and the wipe of its result.
+fn as_byte_array<'e>(env: &Env<'e>, obj: JObject<'e>) -> JByteArray<'e> {
+    unsafe { JByteArray::from_raw(env, obj.into_raw()) }
 }
 
-fn jstr<'e>(env: &mut JNIEnv<'e>, s: &str) -> jni::errors::Result<JString<'e>> {
+/// `call_static_method` on a framework class found with JNI's own `FindClass`.
+/// (Given the name, the jni crate would ask the thread's context class loader first.)
+fn call_static<'e, 's, 'a>(
+    env: &mut Env<'e>,
+    class: &JNIStr,
+    name: &JNIStr,
+    sig: impl AsRef<MethodSignature<'s, 'a>>,
+    args: &[JValue],
+) -> jni::errors::Result<JValueOwned<'e>> {
+    let class = env.find_class(class)?.auto();
+    env.call_static_method(&class, name, sig, args)
+}
+
+/// `new_object` on a framework class, found as in [`call_static`].
+fn new_of<'e, 's, 'a>(
+    env: &mut Env<'e>,
+    class: &JNIStr,
+    sig: impl AsRef<MethodSignature<'s, 'a>>,
+    args: &[JValue],
+) -> jni::errors::Result<JObject<'e>> {
+    let class = env.find_class(class)?.auto();
+    env.new_object(&class, sig, args)
+}
+
+fn jstr<'e>(env: &mut Env<'e>, s: &str) -> jni::errors::Result<JString<'e>> {
     env.new_string(s)
 }
 
-fn string_array1<'e>(env: &mut JNIEnv<'e>, s: &str) -> jni::errors::Result<JObject<'e>> {
+fn string_array1<'e>(env: &mut Env<'e>, s: &str) -> jni::errors::Result<JObject<'e>> {
     let val = jstr(env, s)?;
-    Ok(env.new_object_array(1, "java/lang/String", &val)?.into())
+    let class = env.find_class(jni_str!("java/lang/String"))?.auto();
+    Ok(env.new_object_array(1, &class, &val)?.into())
 }
 
 /// KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null, null);
-fn load_keystore<'e>(env: &mut JNIEnv<'e>) -> jni::errors::Result<JObject<'e>> {
+fn load_keystore<'e>(env: &mut Env<'e>) -> jni::errors::Result<JObject<'e>> {
     let provider = jstr(env, "AndroidKeyStore")?;
-    let ks = env
-        .call_static_method(
-            "java/security/KeyStore",
-            "getInstance",
-            "(Ljava/lang/String;)Ljava/security/KeyStore;",
-            &[JValue::Object(&provider)],
-        )?
-        .l()?;
+    let ks = call_static(
+        env,
+        jni_str!("java/security/KeyStore"),
+        jni_str!("getInstance"),
+        jni_sig!("(Ljava/lang/String;)Ljava/security/KeyStore;"),
+        &[JValue::Object(&provider)],
+    )?
+    .l()?;
     env.call_method(
         &ks,
-        "load",
-        "(Ljava/io/InputStream;[C)V",
+        jni_str!("load"),
+        jni_sig!("(Ljava/io/InputStream;[C)V"),
         &[JValue::Object(&JObject::null()), JValue::Object(&JObject::null())],
     )?;
     Ok(ks)
@@ -188,7 +217,7 @@ fn load_keystore<'e>(env: &mut JNIEnv<'e>) -> jni::errors::Result<JObject<'e>> {
 /// cannot establish absence. GET ONLY: it never generates. Exceptions
 /// propagate as a pending Java exception.
 fn get_key<'e>(
-    env: &mut JNIEnv<'e>,
+    env: &mut Env<'e>,
     ks: &JObject,
     alias_str: &str,
 ) -> jni::errors::Result<Option<JObject<'e>>> {
@@ -198,8 +227,8 @@ fn get_key<'e>(
     let key = env
         .call_method(
             ks,
-            "getKey",
-            "(Ljava/lang/String;[C)Ljava/security/Key;",
+            jni_str!("getKey"),
+            jni_sig!("(Ljava/lang/String;[C)Ljava/security/Key;"),
             &[JValue::Object(&alias_j), JValue::Object(&JObject::null())],
         )?
         .l()?;
@@ -220,7 +249,7 @@ fn get_key<'e>(
 /// `containsAlias`: a transient error reads as "absent" there, and the live
 /// key that opens the saved blob would be replaced.
 fn key_for_store<'e>(
-    env: &mut JNIEnv<'e>,
+    env: &mut Env<'e>,
     ks: &JObject,
     account: &str,
     blob_saved: bool,
@@ -267,10 +296,10 @@ fn key_for_store<'e>(
 /// and `generateKey` then succeeded in the same call: what is under it is that
 /// key, or a later one from the same call, and none of them has sealed more than
 /// the probe text. A delete that fails leaves it, as before.
-fn delete_unused_key(env: &mut JNIEnv, ks: &JObject, alias_str: &str, failed: jni::errors::Error) -> jni::errors::Error {
+fn delete_unused_key(env: &mut Env, ks: &JObject, alias_str: &str, failed: jni::errors::Error) -> jni::errors::Error {
     let failed = GenerateFailure::capture(env, failed);
     if delete_entry(env, ks, alias_str).is_err() {
-        let _ = env.exception_clear();
+        env.exception_clear();
     }
     failed.rethrow(env)
 }
@@ -278,7 +307,7 @@ fn delete_unused_key(env: &mut JNIEnv, ks: &JObject, alias_str: &str, failed: jn
 /// The key a LOAD decrypts with: get-only. This one line is the step-0 fix;
 /// the instrumented test's mutant is `key_for_store(env, ks, account, true, &mut false).map(Some)`.
 fn load_key<'e>(
-    env: &mut JNIEnv<'e>,
+    env: &mut Env<'e>,
     ks: &JObject,
     alias_str: &str,
 ) -> jni::errors::Result<Option<JObject<'e>>> {
@@ -303,7 +332,7 @@ enum NewKey {
 /// has no blob: whatever a `generateKey` here replaces has sealed nothing but
 /// the probe text.
 fn create_key<'e>(
-    env: &mut JNIEnv<'e>,
+    env: &mut Env<'e>,
     ks: &JObject,
     alias_str: &str,
     new: NewKey,
@@ -325,7 +354,7 @@ fn create_key<'e>(
             // Should this delete fail too and there is no blob, the next store
             // probes it again.
             if unproven && failed.fault != GenerateFault::Locked && delete_entry(env, ks, alias_str).is_err() {
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
             Err(failed.rethrow(env))
         }
@@ -337,7 +366,7 @@ fn create_key<'e>(
 /// key is probed only with `unlocked_only`: there is another kind to fall back to.
 /// `unproven` is set when a key that failed its probe is under the alias.
 fn create_with<'e>(
-    env: &mut JNIEnv<'e>,
+    env: &mut Env<'e>,
     alias_str: &str,
     new: NewKey,
     unlocked_only: bool,
@@ -374,16 +403,16 @@ fn create_with<'e>(
     Ok((key, result))
 }
 
-fn tee_key<'e>(env: &mut JNIEnv<'e>, alias_str: &str, unlocked_only: bool) -> jni::errors::Result<JObject<'e>> {
+fn tee_key<'e>(env: &mut Env<'e>, alias_str: &str, unlocked_only: bool) -> jni::errors::Result<JObject<'e>> {
     #[cfg(feature = "ui-test-hooks")]
     test_fault::fail_tee(env, alias_str, unlocked_only)?;
     let kg = key_generator(env, alias_str, false, unlocked_only)?;
     generate_key(env, &kg)
 }
 
-fn delete_entry(env: &mut JNIEnv, ks: &JObject, alias_str: &str) -> jni::errors::Result<()> {
+fn delete_entry(env: &mut Env, ks: &JObject, alias_str: &str) -> jni::errors::Result<()> {
     let alias_j = jstr(env, alias_str)?;
-    env.call_method(ks, "deleteEntry", "(Ljava/lang/String;)V", &[JValue::Object(&alias_j)])?;
+    env.call_method(ks, jni_str!("deleteEntry"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&alias_j)])?;
     Ok(())
 }
 
@@ -392,7 +421,7 @@ fn delete_entry(env: &mut JNIEnv, ks: &JObject, alias_str: &str) -> jni::errors:
 /// failure is cleared, so the caller can go on, and counts against the key,
 /// except that the phone is locked: that is the error, and no verdict. A refusal
 /// on an unlocked phone counts only when it lasts ([`probe_again`]).
-fn probe_key<'e>(env: &mut JNIEnv<'e>, key: &JObject, alias_str: &str) -> Result<StrongBoxResult, GenerateFailure<'e>> {
+fn probe_key<'e>(env: &mut Env<'e>, key: &JObject, alias_str: &str) -> Result<StrongBoxResult, GenerateFailure<'e>> {
     let start = Instant::now();
     loop {
         let failed = match seal_and_open_probe(env, key, alias_str) {
@@ -409,7 +438,7 @@ fn probe_key<'e>(env: &mut JNIEnv<'e>, key: &JObject, alias_str: &str) -> Result
     }
 }
 
-fn seal_and_open_probe(env: &mut JNIEnv, key: &JObject, _alias_str: &str) -> jni::errors::Result<Zeroizing<Vec<u8>>> {
+fn seal_and_open_probe(env: &mut Env, key: &JObject, _alias_str: &str) -> jni::errors::Result<Zeroizing<Vec<u8>>> {
     let blob = encrypt(env, key, &PROBE_TEXT)?;
     #[cfg(feature = "ui-test-hooks")]
     test_fault::fail_probe(env, _alias_str, &blob)?;
@@ -428,9 +457,9 @@ struct GenerateFailure<'e> {
 
 impl<'e> GenerateFailure<'e> {
     /// Capture and clear the pending exception, and only then classify it.
-    fn capture(env: &mut JNIEnv<'e>, error: jni::errors::Error) -> Self {
-        let throwable = if env.exception_check().unwrap_or(false) { env.exception_occurred().ok() } else { None };
-        let _ = env.exception_clear();
+    fn capture(env: &mut Env<'e>, error: jni::errors::Error) -> Self {
+        let throwable = env.exception_occurred();
+        env.exception_clear();
         let fault = match &throwable {
             Some(t) => classify_generate(env, t),
             None => GenerateFault::Other,
@@ -444,9 +473,9 @@ impl<'e> GenerateFailure<'e> {
     }
 
     /// Make the exception pending again, so the caller describes it as any other.
-    fn rethrow(self, env: &mut JNIEnv) -> jni::errors::Error {
+    fn rethrow(self, env: &mut Env) -> jni::errors::Error {
         if let Some(t) = self.throwable {
-            let _ = env.throw(t);
+            let _ = env.throw(t); // always an `Err`: `JavaException` once it is pending
         }
         self.error
     }
@@ -456,7 +485,7 @@ impl<'e> GenerateFailure<'e> {
 /// before `generateKey` (still pending); the inner one is `generateKey`'s
 /// own, captured, cleared, and only then classified (see [`with_env_fault`]).
 fn strongbox_attempt<'e>(
-    env: &mut JNIEnv<'e>,
+    env: &mut Env<'e>,
     alias_str: &str,
     unlocked_only: bool,
 ) -> jni::errors::Result<Result<JObject<'e>, GenerateFailure<'e>>> {
@@ -471,15 +500,15 @@ fn strongbox_attempt<'e>(
     })
 }
 
-const STRONGBOX_UNAVAILABLE_CLASS: &str = "android/security/keystore/StrongBoxUnavailableException";
-const PROVIDER_CLASS: &str = "java/security/ProviderException";
+const STRONGBOX_UNAVAILABLE_CLASS: &JNIStr = jni_str!("android/security/keystore/StrongBoxUnavailableException");
+const PROVIDER_CLASS: &JNIStr = jni_str!("java/security/ProviderException");
 
 /// `StrongBoxUnavailableException` is itself a `ProviderException`, so it is
 /// tested first. The exception's own class only, not its causes.
 ///
 /// `Locked` and `Refused` before both, when the Keystore says "locked": the phone
 /// itself tells them apart.
-fn classify_generate(env: &mut JNIEnv, t: &JObject) -> GenerateFault {
+fn classify_generate(env: &mut Env, t: &JObject) -> GenerateFault {
     if classify_throwable(env, t) == KeystoreFault::Locked {
         if device_locked(env) { GenerateFault::Locked } else { GenerateFault::Refused }
     } else if instance_of(env, t, STRONGBOX_UNAVAILABLE_CLASS) {
@@ -492,20 +521,21 @@ fn classify_generate(env: &mut JNIEnv, t: &JObject) -> GenerateFault {
 }
 
 /// `KeyguardManager.isDeviceLocked()`.
-fn device_locked_answer(env: &mut JNIEnv) -> jni::errors::Result<bool> {
-    let context = unsafe { JObject::from_raw(ndk_context::android_context().context().cast()) };
+fn device_locked_answer(env: &mut Env) -> jni::errors::Result<bool> {
+    let context = ndk_context::android_context().context().cast();
+    let context = unsafe { env.as_cast_raw::<JObject>(&context) }?;
     let name = jstr(env, "keyguard")?;
     let keyguard = env
-        .call_method(&context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?
+        .call_method(&context, jni_str!("getSystemService"), jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[JValue::Object(&name)])?
         .l()?;
-    env.call_method(&keyguard, "isDeviceLocked", "()Z", &[])?.z()
+    env.call_method(&keyguard, jni_str!("isDeviceLocked"), jni_sig!("()Z"), &[])?.z()
 }
 
 /// For a new key. No answer counts as locked: a store then fails and can be tried
 /// again, instead of making a weaker key.
-fn device_locked(env: &mut JNIEnv) -> bool {
+fn device_locked(env: &mut Env) -> bool {
     device_locked_answer(env).unwrap_or_else(|_| {
-        let _ = env.exception_clear();
+        env.exception_clear();
         true
     })
 }
@@ -517,13 +547,11 @@ fn phone_is_locked() -> Option<bool> {
 
 /// The level the OS reports for `key`. Never fails: any error is cleared and
 /// reads as `Unknown`, so it cannot block the load or store it runs in.
-fn key_level(env: &mut JNIEnv, key: &JObject) -> SecurityLevel {
+fn key_level(env: &mut Env, key: &JObject) -> SecurityLevel {
     match read_key_level(env, key) {
         Ok(level) => level,
         Err(_) => {
-            if env.exception_check().unwrap_or(false) {
-                let _ = env.exception_clear();
-            }
+            env.exception_clear();
             SecurityLevel::Unknown
         }
     }
@@ -531,30 +559,30 @@ fn key_level(env: &mut JNIEnv, key: &JObject) -> SecurityLevel {
 
 /// `((KeyInfo) SecretKeyFactory.getInstance("AES", "AndroidKeyStore")
 /// .getKeySpec(key, KeyInfo.class)).getSecurityLevel()`
-fn read_key_level(env: &mut JNIEnv, key: &JObject) -> jni::errors::Result<SecurityLevel> {
+fn read_key_level(env: &mut Env, key: &JObject) -> jni::errors::Result<SecurityLevel> {
     if sdk_int(env)? < API_SECURITY_LEVEL {
         return Ok(SecurityLevel::Unknown);
     }
     let aes = jstr(env, "AES")?;
     let provider = jstr(env, "AndroidKeyStore")?;
-    let factory = env
-        .call_static_method(
-            "javax/crypto/SecretKeyFactory",
-            "getInstance",
-            "(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/SecretKeyFactory;",
-            &[JValue::Object(&aes), JValue::Object(&provider)],
-        )?
-        .l()?;
-    let key_info = env.find_class("android/security/keystore/KeyInfo")?;
+    let factory = call_static(
+        env,
+        jni_str!("javax/crypto/SecretKeyFactory"),
+        jni_str!("getInstance"),
+        jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/SecretKeyFactory;"),
+        &[JValue::Object(&aes), JValue::Object(&provider)],
+    )?
+    .l()?;
+    let key_info = env.find_class(jni_str!("android/security/keystore/KeyInfo"))?;
     let info = env
         .call_method(
             &factory,
-            "getKeySpec",
-            "(Ljavax/crypto/SecretKey;Ljava/lang/Class;)Ljava/security/spec/KeySpec;",
+            jni_str!("getKeySpec"),
+            jni_sig!("(Ljavax/crypto/SecretKey;Ljava/lang/Class;)Ljava/security/spec/KeySpec;"),
             &[JValue::Object(key), JValue::Object(&key_info)],
         )?
         .l()?;
-    Ok(SecurityLevel::from_key_properties(env.call_method(&info, "getSecurityLevel", "()I", &[])?.i()?))
+    Ok(SecurityLevel::from_key_properties(env.call_method(&info, jni_str!("getSecurityLevel"), jni_sig!("()I"), &[])?.i()?))
 }
 
 /// Log the level of the key a store or load just used, and keep the seed's.
@@ -568,7 +596,7 @@ fn note_level(account: &str, level: SecurityLevel) {
 /// the key parameters are the ones every earlier build used. Without
 /// `unlocked_only` that setter is not called at all.
 fn key_generator<'e>(
-    env: &mut JNIEnv<'e>,
+    env: &mut Env<'e>,
     alias_str: &str,
     strongbox: bool,
     unlocked_only: bool,
@@ -576,88 +604,89 @@ fn key_generator<'e>(
     // new KeyGenParameterSpec.Builder(alias, ENCRYPT|DECRYPT)
     //   .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build()
     let alias_j = jstr(env, alias_str)?;
-    let builder = env.new_object(
-        "android/security/keystore/KeyGenParameterSpec$Builder",
-        "(Ljava/lang/String;I)V",
+    let builder = new_of(
+        env,
+        jni_str!("android/security/keystore/KeyGenParameterSpec$Builder"),
+        jni_sig!("(Ljava/lang/String;I)V"),
         &[JValue::Object(&alias_j), JValue::Int(PURPOSE_ENCRYPT_DECRYPT)],
     )?;
-    let ret = "([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;";
+    let ret = jni_sig!("([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;");
     let gcm = string_array1(env, "GCM")?;
-    let builder = env.call_method(&builder, "setBlockModes", ret, &[JValue::Object(&gcm)])?.l()?;
+    let builder = env.call_method(&builder, jni_str!("setBlockModes"), &ret, &[JValue::Object(&gcm)])?.l()?;
     let nopad = string_array1(env, "NoPadding")?;
     let builder =
-        env.call_method(&builder, "setEncryptionPaddings", ret, &[JValue::Object(&nopad)])?.l()?;
+        env.call_method(&builder, jni_str!("setEncryptionPaddings"), &ret, &[JValue::Object(&nopad)])?.l()?;
     if strongbox {
         env.call_method(
             &builder,
-            "setIsStrongBoxBacked",
-            "(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
-            &[JValue::Bool(1)],
+            jni_str!("setIsStrongBoxBacked"),
+            jni_sig!("(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;"),
+            &[JValue::Bool(true)],
         )?;
     }
     if unlocked_only {
         env.call_method(
             &builder,
-            "setUnlockedDeviceRequired",
-            "(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
-            &[JValue::Bool(1)],
+            jni_str!("setUnlockedDeviceRequired"),
+            jni_sig!("(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;"),
+            &[JValue::Bool(true)],
         )?;
     }
     let spec = env
         .call_method(
             &builder,
-            "build",
-            "()Landroid/security/keystore/KeyGenParameterSpec;",
+            jni_str!("build"),
+            jni_sig!("()Landroid/security/keystore/KeyGenParameterSpec;"),
             &[],
         )?
         .l()?;
 
     let aes = jstr(env, "AES")?;
     let provider = jstr(env, "AndroidKeyStore")?;
-    let kg = env
-        .call_static_method(
-            "javax/crypto/KeyGenerator",
-            "getInstance",
-            "(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;",
-            &[JValue::Object(&aes), JValue::Object(&provider)],
-        )?
-        .l()?;
+    let kg = call_static(
+        env,
+        jni_str!("javax/crypto/KeyGenerator"),
+        jni_str!("getInstance"),
+        jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;"),
+        &[JValue::Object(&aes), JValue::Object(&provider)],
+    )?
+    .l()?;
     env.call_method(
         &kg,
-        "init",
-        "(Ljava/security/spec/AlgorithmParameterSpec;)V",
+        jni_str!("init"),
+        jni_sig!("(Ljava/security/spec/AlgorithmParameterSpec;)V"),
         &[JValue::Object(&spec)],
     )?;
     Ok(kg)
 }
 
-fn generate_key<'e>(env: &mut JNIEnv<'e>, kg: &JObject) -> jni::errors::Result<JObject<'e>> {
-    env.call_method(kg, "generateKey", "()Ljavax/crypto/SecretKey;", &[])?.l()
+fn generate_key<'e>(env: &mut Env<'e>, kg: &JObject) -> jni::errors::Result<JObject<'e>> {
+    env.call_method(kg, jni_str!("generateKey"), jni_sig!("()Ljavax/crypto/SecretKey;"), &[])?.l()
 }
 
-fn encrypt(env: &mut JNIEnv, key: &JObject, plaintext: &[u8]) -> jni::errors::Result<Vec<u8>> {
+fn encrypt(env: &mut Env, key: &JObject, plaintext: &[u8]) -> jni::errors::Result<Vec<u8>> {
     let transform = jstr(env, "AES/GCM/NoPadding")?;
-    let cipher = env
-        .call_static_method(
-            "javax/crypto/Cipher",
-            "getInstance",
-            "(Ljava/lang/String;)Ljavax/crypto/Cipher;",
-            &[JValue::Object(&transform)],
-        )?
-        .l()?;
+    let cipher = call_static(
+        env,
+        jni_str!("javax/crypto/Cipher"),
+        jni_str!("getInstance"),
+        jni_sig!("(Ljava/lang/String;)Ljavax/crypto/Cipher;"),
+        &[JValue::Object(&transform)],
+    )?
+    .l()?;
     env.call_method(
         &cipher,
-        "init",
-        "(ILjava/security/Key;)V",
+        jni_str!("init"),
+        jni_sig!("(ILjava/security/Key;)V"),
         &[JValue::Int(ENCRYPT_MODE), JValue::Object(key)],
     )?;
     let pt = env.byte_array_from_slice(plaintext)?;
-    let ct = env.call_method(&cipher, "doFinal", "([B)[B", &[JValue::Object(&pt)]).and_then(|v| v.l());
+    let ct = env.call_method(&cipher, jni_str!("doFinal"), jni_sig!("([B)[B"), &[JValue::Object(&pt)]).and_then(|v| v.l());
     wipe_java_bytes(env, &pt);
     let ct = ct?;
-    let iv = env.call_method(&cipher, "getIV", "()[B", &[])?.l()?;
-    let iv = env.convert_byte_array(as_byte_array(iv))?;
-    let ct = env.convert_byte_array(as_byte_array(ct))?;
+    let iv = env.call_method(&cipher, jni_str!("getIV"), jni_sig!("()[B"), &[])?.l()?;
+    let iv = env.convert_byte_array(as_byte_array(env, iv))?;
+    let ct = env.convert_byte_array(as_byte_array(env, ct))?;
     // Blob = 1-byte IV length | IV | ciphertext+tag.
     let mut blob = Vec::with_capacity(1 + iv.len() + ct.len());
     blob.push(iv.len() as u8);
@@ -668,30 +697,32 @@ fn encrypt(env: &mut JNIEnv, key: &JObject, plaintext: &[u8]) -> jni::errors::Re
 
 /// `iv` and `ct` come from `app_core::secret_file::split_wrapped_blob`,
 /// which rejects a damaged blob up front (no out-of-range slice panics).
-fn decrypt(env: &mut JNIEnv, key: &JObject, iv: &[u8], ct: &[u8]) -> jni::errors::Result<Zeroizing<Vec<u8>>> {
+fn decrypt(env: &mut Env, key: &JObject, iv: &[u8], ct: &[u8]) -> jni::errors::Result<Zeroizing<Vec<u8>>> {
     let iv_arr = env.byte_array_from_slice(iv)?;
-    let gcmp = env.new_object(
-        "javax/crypto/spec/GCMParameterSpec",
-        "(I[B)V",
+    let gcmp = new_of(
+        env,
+        jni_str!("javax/crypto/spec/GCMParameterSpec"),
+        jni_sig!("(I[B)V"),
         &[JValue::Int(GCM_TAG_BITS), JValue::Object(&iv_arr)],
     )?;
     let transform = jstr(env, "AES/GCM/NoPadding")?;
-    let cipher = env
-        .call_static_method(
-            "javax/crypto/Cipher",
-            "getInstance",
-            "(Ljava/lang/String;)Ljavax/crypto/Cipher;",
-            &[JValue::Object(&transform)],
-        )?
-        .l()?;
+    let cipher = call_static(
+        env,
+        jni_str!("javax/crypto/Cipher"),
+        jni_str!("getInstance"),
+        jni_sig!("(Ljava/lang/String;)Ljavax/crypto/Cipher;"),
+        &[JValue::Object(&transform)],
+    )?
+    .l()?;
     env.call_method(
         &cipher,
-        "init",
-        "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V",
+        jni_str!("init"),
+        jni_sig!("(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V"),
         &[JValue::Int(DECRYPT_MODE), JValue::Object(key), JValue::Object(&gcmp)],
     )?;
     let ct_arr = env.byte_array_from_slice(ct)?;
-    let pt = as_byte_array(env.call_method(&cipher, "doFinal", "([B)[B", &[JValue::Object(&ct_arr)])?.l()?);
+    let pt = env.call_method(&cipher, jni_str!("doFinal"), jni_sig!("([B)[B"), &[JValue::Object(&ct_arr)])?.l()?;
+    let pt = as_byte_array(env, pt);
     let out = env.convert_byte_array(&pt).map(Zeroizing::new);
     wipe_java_bytes(env, &pt);
     out
@@ -703,13 +734,13 @@ fn decrypt(env: &mut JNIEnv, key: &JObject, iv: &[u8], ct: &[u8]) -> jni::errors
 /// (key lost or not). A failed wipe is ignored, as the secret was
 /// already used or lost by then. The garbage collector may have moved the
 /// array before; such an older copy is out of reach.
-fn wipe_java_bytes(env: &mut JNIEnv, array: &JByteArray) {
-    let pending = if env.exception_check().unwrap_or(false) { env.exception_occurred().ok() } else { None };
-    let _ = env.exception_clear();
-    if let Ok(len) = env.get_array_length(array) {
-        let _ = env.set_byte_array_region(array, 0, &vec![0; len as usize]);
+fn wipe_java_bytes(env: &mut Env, array: &JByteArray) {
+    let pending = env.exception_occurred();
+    env.exception_clear();
+    if let Ok(len) = array.len(env) {
+        let _ = array.set_region(env, 0, &vec![0; len]);
     }
-    let _ = env.exception_clear();
+    env.exception_clear();
     if let Some(t) = pending {
         let _ = env.throw(t);
     }
@@ -718,24 +749,30 @@ fn wipe_java_bytes(env: &mut JNIEnv, array: &JByteArray) {
 /// Test hooks only: [`wipe_java_bytes`] on `array`, with `pending` thrown
 /// first when it is not null; it is still pending when the JNI entry returns.
 #[cfg(feature = "ui-test-hooks")]
-pub fn test_wipe_java_bytes(env: &mut JNIEnv, array: &JByteArray, pending: JThrowable) {
+pub fn test_wipe_java_bytes(env: &mut Env, array: &JByteArray, pending: JThrowable) {
     if !pending.is_null() {
         let _ = env.throw(pending);
     }
     wipe_java_bytes(env, array);
 }
 
+/// Run `f` on the current thread, attached to the JavaVM for just that call
+/// (a thread that was attached before stays so), in a local reference frame of
+/// its own. `f` leaves no exception pending: what it threw has to be described
+/// and cleared inside, because the attachment takes away whatever is left.
+fn attached<T>(f: impl FnOnce(&mut Env) -> T) -> Result<T, String> {
+    let vm = ndk_context::android_context().vm();
+    if vm.is_null() {
+        return Err("JavaVM: null pointer".into());
+    }
+    let vm = unsafe { jni::JavaVM::from_raw(vm.cast()) };
+    vm.attach_current_thread_for_scope(|env| Ok::<_, jni::errors::Error>(f(env))).map_err(|e| format!("attach: {e}"))
+}
+
 /// Attach the current thread to the JavaVM, run `f`, and surface any
 /// pending Java exception as the error string.
-fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T, String> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
-        .map_err(|e| format!("JavaVM: {e}"))?;
-    let mut env = vm.attach_current_thread().map_err(|e| format!("attach: {e}"))?;
-    match f(&mut env) {
-        Ok(v) => Ok(v),
-        Err(e) => Err(format!("{e} :: {}", describe_exception(&mut env))),
-    }
+fn with_env<T>(f: impl FnOnce(&mut Env) -> jni::errors::Result<T>) -> Result<T, String> {
+    attached(|env| f(env).map_err(|e| format!("{e} :: {}", describe_exception(env))))?
 }
 
 /// [`with_env`], but a failure also reports WHICH Java exception it was, by
@@ -744,36 +781,30 @@ fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<
 /// not allow FindClass / IsInstanceOf while an exception is pending; CheckJNI
 /// aborts the process on it). Nothing here reads the message text.
 fn with_env_fault<T>(
-    f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>,
+    f: impl FnOnce(&mut Env) -> jni::errors::Result<T>,
 ) -> Result<T, (KeystoreFault, String)> {
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
-        .map_err(|e| (KeystoreFault::Other, format!("JavaVM: {e}")))?;
-    let mut env = vm.attach_current_thread().map_err(|e| (KeystoreFault::Other, format!("attach: {e}")))?;
-    match f(&mut env) {
-        Ok(v) => Ok(v),
-        Err(e) => {
-            let (fault, desc) = take_exception(&mut env);
-            Err((fault, format!("{e} :: {desc}")))
-        }
-    }
+    attached(|env| {
+        f(env).map_err(|e| {
+            let (fault, desc) = take_exception(env);
+            (fault, format!("{e} :: {desc}"))
+        })
+    })
+    .map_err(|e| (KeystoreFault::Other, e))?
 }
 
-const KPIE_CLASS: &str = "android/security/keystore/KeyPermanentlyInvalidatedException";
-const UNRECOVERABLE_CLASS: &str = "java/security/UnrecoverableKeyException";
-const KEYSTORE_EXCEPTION_CLASS: &str = "android/security/KeyStoreException";
+const KPIE_CLASS: &JNIStr = jni_str!("android/security/keystore/KeyPermanentlyInvalidatedException");
+const UNRECOVERABLE_CLASS: &JNIStr = jni_str!("java/security/UnrecoverableKeyException");
+const KEYSTORE_EXCEPTION_CLASS: &JNIStr = jni_str!("android/security/KeyStoreException");
 /// How far down the `getCause()` chain to look for the three classes (a
 /// provider can wrap them).
 const CAUSE_DEPTH: usize = 4;
 
 /// Capture, clear and classify the pending exception (if any).
-fn take_exception(env: &mut JNIEnv) -> (KeystoreFault, String) {
-    if !env.exception_check().unwrap_or(false) {
+fn take_exception(env: &mut Env) -> (KeystoreFault, String) {
+    let Some(t) = env.exception_occurred() else {
         return (KeystoreFault::Other, "no pending exception".into());
-    }
-    let t = env.exception_occurred().ok();
-    let _ = env.exception_clear();
-    let Some(t) = t else { return (KeystoreFault::Other, "java exception".into()) };
+    };
+    env.exception_clear();
     let t: JObject = t.into();
     let fault = classify_throwable(env, &t);
     let desc = throwable_string(env, &t);
@@ -782,11 +813,11 @@ fn take_exception(env: &mut JNIEnv) -> (KeystoreFault, String) {
 
 /// `true` when `obj` is an instance of `class`; any JNI failure (the class
 /// missing on this API level, ...) counts as `false` and is cleared.
-fn instance_of(env: &mut JNIEnv, obj: &JObject, class: &str) -> bool {
-    match env.is_instance_of(obj, class) {
+fn instance_of(env: &mut Env, obj: &JObject, class: &JNIStr) -> bool {
+    match env.find_class(class).and_then(|c| env.is_instance_of(obj, c.auto())) {
         Ok(b) => b,
         Err(_) => {
-            let _ = env.exception_clear();
+            env.exception_clear();
             false
         }
     }
@@ -798,7 +829,7 @@ fn instance_of(env: &mut JNIEnv, obj: &JObject, class: &str) -> bool {
 /// (which the table treats as a generic failure). A `KeyStoreException` that
 /// asks for the user ([`asks_for_unlock`]) is `Locked`, whatever wraps it:
 /// `Cipher.init` throws an `InvalidKeyException` around it.
-fn classify_throwable(env: &mut JNIEnv, t: &JObject) -> KeystoreFault {
+fn classify_throwable(env: &mut Env, t: &JObject) -> KeystoreFault {
     let mut cur: Option<JObject> = None;
     let (mut unrecoverable, mut locked) = (false, false);
     for depth in 0..CAUSE_DEPTH {
@@ -813,10 +844,10 @@ fn classify_throwable(env: &mut JNIEnv, t: &JObject) -> KeystoreFault {
             unrecoverable = true;
         }
         locked |= asks_for_unlock(env, obj);
-        let next = match env.call_method(obj, "getCause", "()Ljava/lang/Throwable;", &[]).and_then(|v| v.l()) {
+        let next = match env.call_method(obj, jni_str!("getCause"), jni_sig!("()Ljava/lang/Throwable;"), &[]).and_then(|v| v.l()) {
             Ok(n) => n,
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 break;
             }
         };
@@ -833,7 +864,7 @@ fn classify_throwable(env: &mut JNIEnv, t: &JObject) -> KeystoreFault {
 /// unlock or authenticate", which is how Android says DEVICE_LOCKED (-72). The
 /// number is public from API 33; below that no key of ours needs it, and the
 /// answer is `false`.
-fn asks_for_unlock(env: &mut JNIEnv, t: &JObject) -> bool {
+fn asks_for_unlock(env: &mut Env, t: &JObject) -> bool {
     #[cfg(feature = "ui-test-hooks")]
     if instance_of(env, t, test_fault::REFUSAL_CLASS) {
         return true;
@@ -841,10 +872,10 @@ fn asks_for_unlock(env: &mut JNIEnv, t: &JObject) -> bool {
     if !instance_of(env, t, KEYSTORE_EXCEPTION_CLASS) {
         return false;
     }
-    match env.call_method(t, "getNumericErrorCode", "()I", &[]).and_then(|v| v.i()) {
+    match env.call_method(t, jni_str!("getNumericErrorCode"), jni_sig!("()I"), &[]).and_then(|v| v.i()) {
         Ok(code) => code == NUMERIC_USER_AUTHENTICATION_REQUIRED,
         Err(_) => {
-            let _ = env.exception_clear();
+            env.exception_clear();
             false
         }
     }
@@ -855,7 +886,7 @@ fn asks_for_unlock(env: &mut JNIEnv, t: &JObject) -> bool {
 /// `"key-lost:invalidated"`, `"locked"`, `"failed"` or `"decrypted"`. Called only from
 /// graffito-ffi's test-hooks JNI entry; compiled out of every other build.
 #[cfg(feature = "ui-test-hooks")]
-pub fn test_classify_throwable(env: &mut JNIEnv, t: &JObject) -> String {
+pub fn test_classify_throwable(env: &mut Env, t: &JObject) -> String {
     match classify_load(true, true, classify_throwable(env, t)) {
         LoadOutcome::KeyLost(r) => format!("key-lost:{}", r.as_str()),
         LoadOutcome::Locked => "locked".into(),
@@ -869,7 +900,7 @@ pub fn test_classify_throwable(env: &mut JNIEnv, t: &JObject) -> String {
 /// throwable, as the `strongbox=` word of the fallback it leads to, or
 /// `"failed"` when there is none.
 #[cfg(feature = "ui-test-hooks")]
-pub fn test_classify_generate(env: &mut JNIEnv, t: &JObject) -> String {
+pub fn test_classify_generate(env: &mut Env, t: &JObject) -> String {
     tee_fallback(classify_generate(env, t)).map_or("failed", StrongBoxResult::as_str).into()
 }
 
@@ -877,7 +908,7 @@ pub fn test_classify_generate(env: &mut JNIEnv, t: &JObject) -> String {
 /// with NO fallback, so a test can look at what a failed attempt left behind.
 /// `"made"`, `"unavailable"`, `"provider-error"`, `"failed"` or `"refused"`.
 #[cfg(feature = "ui-test-hooks")]
-pub fn test_strongbox_attempt(env: &mut JNIEnv, account: &str) -> String {
+pub fn test_strongbox_attempt(env: &mut Env, account: &str) -> String {
     if !account.starts_with("bridge-test-") {
         return "refused".into();
     }
@@ -885,7 +916,7 @@ pub fn test_strongbox_attempt(env: &mut JNIEnv, account: &str) -> String {
         Ok(Ok(_)) => "made",
         Ok(Err(failed)) => tee_fallback(failed.fault).map_or("failed", StrongBoxResult::as_str),
         Err(_) => {
-            let _ = env.exception_clear();
+            env.exception_clear();
             "failed"
         }
     };
@@ -907,7 +938,7 @@ pub fn test_error_word(e: &str) -> &'static str {
 /// instrumented `KeystoreLevelTest`, seen by `bridge-test-` accounts alone.
 #[cfg(feature = "ui-test-hooks")]
 pub mod test_fault {
-    use super::{JNIEnv, PROVIDER_CLASS, UNRECOVERABLE_CLASS};
+    use super::{jni_str, Env, JNIStr, PROVIDER_CLASS, UNRECOVERABLE_CLASS};
     use std::sync::atomic::{AtomicU8, Ordering};
     use std::sync::Mutex;
 
@@ -932,7 +963,7 @@ pub mod test_fault {
     const AS_SEED_LOCKED: u8 = 9;
 
     /// Stands in for the Keystore's own "locked", which an app cannot construct.
-    pub(super) const REFUSAL_CLASS: &str = "java/lang/ArithmeticException";
+    pub(super) const REFUSAL_CLASS: &JNIStr = jni_str!("java/lang/ArithmeticException");
 
     static FAULT: AtomicU8 = AtomicU8::new(NONE);
     /// The refusals [`AS_SEED_LATE`] has left.
@@ -970,12 +1001,13 @@ pub mod test_fault {
         if alias.starts_with("graffito.bridge-test-") { FAULT.load(Ordering::SeqCst) } else { NONE }
     }
 
-    fn throw(env: &mut JNIEnv, class: &str) -> jni::errors::Result<()> {
-        env.throw_new(class, "test fault")?;
-        Err(jni::errors::Error::JavaException)
+    /// Always an `Err`: `JavaException` once it is pending.
+    fn throw(env: &mut Env, class: &JNIStr) -> jni::errors::Result<()> {
+        let class = env.find_class(class)?;
+        env.throw_new(class, jni_str!("test fault"))
     }
 
-    pub(super) fn fail_lookup(env: &mut JNIEnv, alias: &str) -> jni::errors::Result<()> {
+    pub(super) fn fail_lookup(env: &mut Env, alias: &str) -> jni::errors::Result<()> {
         if current(alias) == LOOKUP { throw(env, UNRECOVERABLE_CLASS) } else { Ok(()) }
     }
 
@@ -987,7 +1019,7 @@ pub mod test_fault {
         matches!(current(alias), AS_SEED | AS_SEED_REFUSED | AS_SEED_PROBE | AS_SEED_LATE | AS_SEED_LOCKED)
     }
 
-    pub(super) fn fail_tee(env: &mut JNIEnv, alias: &str, unlocked_only: bool) -> jni::errors::Result<()> {
+    pub(super) fn fail_tee(env: &mut Env, alias: &str, unlocked_only: bool) -> jni::errors::Result<()> {
         match current(alias) {
             PROBE_AND_TEE => throw(env, PROVIDER_CLASS),
             AS_SEED_REFUSED if unlocked_only => throw(env, PROVIDER_CLASS),
@@ -995,7 +1027,7 @@ pub mod test_fault {
         }
     }
 
-    pub(super) fn fail_probe(env: &mut JNIEnv, alias: &str, sealed: &[u8]) -> jni::errors::Result<()> {
+    pub(super) fn fail_probe(env: &mut Env, alias: &str, sealed: &[u8]) -> jni::errors::Result<()> {
         let class = match current(alias) {
             PROBE | PROBE_AND_TEE | AS_SEED_PROBE => PROVIDER_CLASS,
             AS_SEED_LOCKED => REFUSAL_CLASS,
@@ -1009,34 +1041,25 @@ pub mod test_fault {
     }
 }
 
-fn throwable_string(env: &mut JNIEnv, t: &JObject) -> String {
-    if let Ok(msg) = env.call_method(t, "toString", "()Ljava/lang/String;", &[]) {
-        if let Ok(obj) = msg.l() {
-            if let Ok(s) = env.get_string(&JString::from(obj)) {
-                return s.to_string_lossy().into_owned();
-            }
-        }
-    }
-    let _ = env.exception_clear();
-    "java exception".into()
+fn throwable_string(env: &mut Env, t: &JObject) -> String {
+    let text = env
+        .call_method(t, jni_str!("toString"), jni_sig!("()Ljava/lang/String;"), &[])
+        .and_then(|v| v.l())
+        .and_then(|o| env.cast_local::<JString>(o))
+        .and_then(|s| Ok(String::from(s.mutf8_chars(env)?)));
+    text.unwrap_or_else(|_| {
+        env.exception_clear();
+        "java exception".into()
+    })
 }
 
-fn describe_exception(env: &mut JNIEnv) -> String {
-    if env.exception_check().unwrap_or(false) {
-        let t = env.exception_occurred().ok();
-        let _ = env.exception_clear();
-        if let Some(t) = t {
-            if let Ok(msg) = env.call_method(&t, "toString", "()Ljava/lang/String;", &[]) {
-                if let Ok(obj) = msg.l() {
-                    if let Ok(s) = env.get_string(&JString::from(obj)) {
-                        return s.to_string_lossy().into_owned();
-                    }
-                }
-            }
+fn describe_exception(env: &mut Env) -> String {
+    match env.exception_occurred() {
+        Some(t) => {
+            env.exception_clear();
+            throwable_string(env, &t)
         }
-        "java exception".into()
-    } else {
-        "no pending exception".into()
+        None => "no pending exception".into(),
     }
 }
 
@@ -1194,8 +1217,9 @@ const BIOMETRIC_TIMEOUT_MS: i64 = 60_000;
 
 /// `Build.VERSION.SDK_INT`. `BiometricPrompt` is API 28 while this app's
 /// min_sdk is 26, so the two-version gap has to be checked at runtime.
-fn sdk_int(env: &mut JNIEnv) -> jni::errors::Result<i32> {
-    env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()
+fn sdk_int(env: &mut Env) -> jni::errors::Result<i32> {
+    let version = env.find_class(jni_str!("android/os/Build$VERSION"))?.auto();
+    env.get_static_field(&version, jni_str!("SDK_INT"), jni_sig!(jint))?.i()
 }
 
 /// Show the system biometric prompt and block until it resolves.
@@ -1222,27 +1246,30 @@ fn sdk_int(env: &mut JNIEnv) -> jni::errors::Result<i32> {
 /// Load one class out of the embedded dex (`assets/android/biometric.dex`,
 /// every `.java` under android/biometric/) with the activity's own class
 /// loader as parent so framework classes resolve.
-fn load_dex_class<'l>(env: &mut JNIEnv<'l>, activity: &JObject, name: &str) -> jni::errors::Result<JObject<'l>> {
-    let act_class = env.call_method(activity, "getClass", "()Ljava/lang/Class;", &[])?.l()?;
+fn load_dex_class<'l>(env: &mut Env<'l>, activity: &JObject, name: &str) -> jni::errors::Result<JClass<'l>> {
+    let act_class = env.call_method(activity, jni_str!("getClass"), jni_sig!("()Ljava/lang/Class;"), &[])?.l()?;
     let parent = env
-        .call_method(&act_class, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .call_method(&act_class, jni_str!("getClassLoader"), jni_sig!("()Ljava/lang/ClassLoader;"), &[])?
         .l()?;
     let buf = unsafe {
         env.new_direct_byte_buffer(BIOMETRIC_DEX.as_ptr() as *mut u8, BIOMETRIC_DEX.len())?
     };
-    let loader = env.new_object(
-        "dalvik/system/InMemoryDexClassLoader",
-        "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
+    let loader = new_of(
+        env,
+        jni_str!("dalvik/system/InMemoryDexClassLoader"),
+        jni_sig!("(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V"),
         &[JValue::Object(&buf), JValue::Object(&parent)],
     )?;
     let name = jstr(env, name)?;
-    env.call_method(
-        &loader,
-        "loadClass",
-        "(Ljava/lang/String;)Ljava/lang/Class;",
-        &[JValue::Object(&name)],
-    )?
-    .l()
+    let class = env
+        .call_method(
+            &loader,
+            jni_str!("loadClass"),
+            jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    env.cast_local::<JClass>(class)
 }
 
 /// FLAG_SECURE on/off for the activity window (see WindowSecure.java): the
@@ -1254,17 +1281,18 @@ pub fn set_window_secure(secure: bool) -> Result<(), String> {
         let activity_ptr = crate::android::activity_ptr().ok_or_else(|| {
             jni::errors::Error::JniCall(jni::errors::JniError::Other(-1))
         })?;
-        let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
+        let activity_ptr = activity_ptr.cast();
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity_ptr) }?;
         let class = load_dex_class(env, &activity, "xyz.foundation.graffito.WindowSecure")?;
         let runnable = env.new_object(
-            &JClass::from(class),
-            "(Landroid/app/Activity;Z)V",
-            &[JValue::Object(&activity), JValue::Bool(u8::from(secure))],
+            &class,
+            jni_sig!("(Landroid/app/Activity;Z)V"),
+            &[JValue::Object(&activity), JValue::Bool(secure)],
         )?;
         env.call_method(
             &activity,
-            "runOnUiThread",
-            "(Ljava/lang/Runnable;)V",
+            jni_str!("runOnUiThread"),
+            jni_sig!("(Ljava/lang/Runnable;)V"),
             &[JValue::Object(&runnable)],
         )?;
         Ok(())
@@ -1320,7 +1348,8 @@ fn user_presence_check_activity(reason: &str) -> Result<(), String> {
         let activity_ptr = crate::android::activity_ptr().ok_or_else(|| {
             jni::errors::Error::JniCall(jni::errors::JniError::Other(-1))
         })?;
-        let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
+        let activity_ptr = activity_ptr.cast();
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity_ptr) }?;
 
         let class = load_dex_class(env, &activity, "xyz.foundation.graffito.BiometricBridge")?;
 
@@ -1328,8 +1357,8 @@ fn user_presence_check_activity(reason: &str) -> Result<(), String> {
         let s = jstr(env, reason)?;
         let n = jstr(env, negative)?;
         let bridge = env.new_object(
-            &JClass::from(class),
-            "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &class,
+            jni_sig!("(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             &[
                 JValue::Object(&activity),
                 JValue::Object(&t),
@@ -1341,12 +1370,12 @@ fn user_presence_check_activity(reason: &str) -> Result<(), String> {
         // The prompt must be built and shown on the UI thread.
         env.call_method(
             &activity,
-            "runOnUiThread",
-            "(Ljava/lang/Runnable;)V",
+            jni_str!("runOnUiThread"),
+            jni_sig!("(Ljava/lang/Runnable;)V"),
             &[JValue::Object(&bridge)],
         )?;
 
-        env.call_method(&bridge, "await", "(J)I", &[JValue::Long(BIOMETRIC_TIMEOUT_MS)])?.i()
+        env.call_method(&bridge, jni_str!("await"), jni_sig!("(J)I"), &[JValue::Long(BIOMETRIC_TIMEOUT_MS)])?.i()
     })?;
 
     match outcome {

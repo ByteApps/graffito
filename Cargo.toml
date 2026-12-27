@@ -117,7 +117,7 @@ dispatch2 = "0.3"
 # android-activity NativeActivity that Slint boots).
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "=1.17.1", default-features = false, features = ["compat-1-2", "backend-android-activity-06", "renderer-skia"] }
-jni = "0.21"
+jni = "0.22.5"
 ndk-context = "0.1"
 
 # cargo-apk packaging (NativeActivity via android-activity). Build:

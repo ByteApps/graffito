@@ -38,7 +38,7 @@ graffito-platform = { path = "../graffito-platform" }
 test-hooks = ["graffito-platform/ui-test-hooks"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22.5"
 ndk-context = "0.1"
 libc = "0.2"
 
