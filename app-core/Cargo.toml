@@ -44,8 +44,8 @@ bip39 = { version = "2", features = ["zeroize"] }
 # directed private notes (see passphrase.rs) — dictionary/pattern-aware
 # guess estimation, not a naive charset-entropy formula.
 zxcvbn = "3"
-hkdf = "0.12"
-sha2 = "0.10"
+hkdf = "0.13"
+sha2 = "0.11"
 zeroize = { version = "1", features = ["derive"] }
 hex = "0.4"
 getrandom = "0.2"

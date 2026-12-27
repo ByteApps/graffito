@@ -23,7 +23,7 @@ fn wpkh_seckey(byte: u8) -> [u8; 32] {
 
 fn wpkh_spk(seckey: &[u8; 32]) -> Vec<u8> {
     let sk = SigningKey::from_bytes(seckey.into()).unwrap();
-    let pk: [u8; 33] = sk.verifying_key().to_encoded_point(true).as_bytes().try_into().unwrap();
+    let pk: [u8; 33] = sk.verifying_key().to_sec1_point(true).as_bytes().try_into().unwrap();
     p2wpkh_script_pubkey(&hash160(&pk))
 }
 
@@ -206,7 +206,7 @@ fn mixed_taproot_and_wpkh_inputs_each_sign_correctly() {
     let (_pk, pubkey_hash) = {
         let sk = SigningKey::from_bytes((&wpkh_sk).into()).unwrap();
         let pk: [u8; 33] =
-            sk.verifying_key().to_encoded_point(true).as_bytes().try_into().unwrap();
+            sk.verifying_key().to_sec1_point(true).as_bytes().try_into().unwrap();
         (pk, hash160(&pk))
     };
     let script_code = p2wpkh_script_code(&pubkey_hash);

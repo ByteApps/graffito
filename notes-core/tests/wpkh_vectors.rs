@@ -31,7 +31,7 @@ fn seckey(byte: u8) -> [u8; 32] {
 
 fn pubkey_and_hash(seckey: &[u8; 32]) -> ([u8; 33], [u8; 20]) {
     let sk = SigningKey::from_bytes(seckey.into()).unwrap();
-    let pk: [u8; 33] = sk.verifying_key().to_encoded_point(true).as_bytes().try_into().unwrap();
+    let pk: [u8; 33] = sk.verifying_key().to_sec1_point(true).as_bytes().try_into().unwrap();
     (pk, hash160(&pk))
 }
 
@@ -161,7 +161,7 @@ fn sign_p2wpkh_input_is_valid_and_low_s() {
 
     let der = &sig_with_type[..sig_with_type.len() - 1];
     let sig = Signature::from_der(der).unwrap();
-    assert!(sig.normalize_s().is_none(), "signature must already be low-S");
+    assert_eq!(sig.normalize_s(), sig, "signature must already be low-S");
 
     let (expected_pubkey, pubkey_hash) = pubkey_and_hash(&sk);
     assert_eq!(pubkey_bytes.as_slice(), expected_pubkey.as_slice());

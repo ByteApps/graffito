@@ -5,19 +5,19 @@
 //! `aux_rand` is a parameter so test vectors are byte-reproducible; the
 //! device passes fresh TRNG bytes per signature.
 
-use elliptic_curve::group::prime::PrimeCurveAffine;
+use elliptic_curve::group::CurveAffine;
 use elliptic_curve::ops::Reduce;
 use elliptic_curve::point::AffineCoordinates;
 use elliptic_curve::PrimeField;
 use k256::elliptic_curve;
-use k256::{ProjectivePoint, Scalar, U256};
+use k256::{FieldBytes, ProjectivePoint, Scalar};
 
 use crate::keys::scalar_from_bytes;
 use crate::taproot::{lift_x, tagged_hash};
 use crate::Error;
 
 fn scalar_reduce(bytes: &[u8; 32]) -> Scalar {
-    <Scalar as Reduce<U256>>::reduce_bytes(&(*bytes).into())
+    <Scalar as Reduce<FieldBytes>>::reduce(&(*bytes).into())
 }
 
 /// BIP340 sign. `seckey` is the (already taproot-tweaked, when spending)

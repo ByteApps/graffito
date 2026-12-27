@@ -16,7 +16,7 @@ Direct dependencies of this app and its `app-core` library. The complete transit
 | [base64](https://crates.io/crates/base64) | 0.21 | MIT OR Apache-2.0 | Armored ML-KEM key parsing |
 | [foundation-ur](https://crates.io/crates/foundation-ur) | 0.4 | MIT | Animated UR (BC-UR) QR framing — the exact codec the KeyOS scanner runs |
 | [ciborium](https://crates.io/crates/ciborium) | 0.2 | Apache-2.0 | CBOR decode for hardware-wallet account-export QRs (crypto-account / crypto-hdkey) |
-| [hkdf](https://crates.io/crates/hkdf) / [sha2](https://crates.io/crates/sha2) | 0.12 / 0.10 | MIT OR Apache-2.0 | Key derivation |
+| [hkdf](https://crates.io/crates/hkdf) / [sha2](https://crates.io/crates/sha2) | 0.13 / 0.11 | MIT OR Apache-2.0 | Key derivation |
 | [zeroize](https://crates.io/crates/zeroize) | 1 | Apache-2.0 OR MIT | Wiping secrets from memory |
 | [hex](https://crates.io/crates/hex) | 0.4 | MIT OR Apache-2.0 | Hex encoding |
 | [getrandom](https://crates.io/crates/getrandom) | 0.2 | MIT OR Apache-2.0 | OS entropy |
@@ -29,14 +29,14 @@ Both crates moved here from the Passport Prime app repo on 2026-09-02; the Prime
 
 | Library | Version | License | Used for |
 |---|---|---|---|
-| [k256](https://crates.io/crates/k256) | 0.13 | Apache-2.0 OR MIT | secp256k1 math: BIP341 taproot tweak, BIP340 Schnorr signing, ECDH, and (`ecdsa` feature) RFC6979 deterministic ECDSA for BIP143 P2WPKH spending-wallet signing |
-| [sha2](https://crates.io/crates/sha2) | 0.10 | MIT OR Apache-2.0 | SHA-256 (sighashes, tagged hashes) |
-| [hkdf](https://crates.io/crates/hkdf) / [hmac](https://crates.io/crates/hmac) | 0.12 | MIT OR Apache-2.0 | Key derivation (identity, encryption, directed-note keys) |
-| [pbkdf2](https://crates.io/crates/pbkdf2) | 0.12 | MIT OR Apache-2.0 | BIP-39 mnemonic → seed (recovery seeds) |
-| [ripemd](https://crates.io/crates/ripemd) | 0.1 | MIT OR Apache-2.0 | BIP-32 key fingerprints (recovery seeds) |
-| [chacha20poly1305](https://crates.io/crates/chacha20poly1305) | 0.10 | Apache-2.0 OR MIT | XChaCha20-Poly1305 sealing of private notes |
+| [k256](https://crates.io/crates/k256) | 0.14 | Apache-2.0 OR MIT | secp256k1 math: BIP341 taproot tweak, BIP340 Schnorr signing, ECDH, and (`ecdsa` feature) RFC6979 deterministic ECDSA for BIP143 P2WPKH spending-wallet signing |
+| [sha2](https://crates.io/crates/sha2) | 0.11 | MIT OR Apache-2.0 | SHA-256 (sighashes, tagged hashes) |
+| [hkdf](https://crates.io/crates/hkdf) / [hmac](https://crates.io/crates/hmac) | 0.13 | MIT OR Apache-2.0 | Key derivation (identity, encryption, directed-note keys) |
+| [pbkdf2](https://crates.io/crates/pbkdf2) | 0.13 | MIT OR Apache-2.0 | BIP-39 mnemonic → seed (recovery seeds) |
+| [ripemd](https://crates.io/crates/ripemd) | 0.2 | MIT OR Apache-2.0 | BIP-32 key fingerprints (recovery seeds) |
+| [chacha20poly1305](https://crates.io/crates/chacha20poly1305) | 0.11 | Apache-2.0 OR MIT | XChaCha20-Poly1305 sealing of private notes |
 | [ml-kem](https://crates.io/crates/ml-kem) | 0.2 | Apache-2.0 OR MIT | FIPS 203 ML-KEM (512/768/1024) — the optional post-quantum hybrid layer on private notes (`pq.rs`; deterministic APIs only, entropy via `getrandom`) |
-| [argon2](https://crates.io/crates/argon2) | 0.5 | MIT OR Apache-2.0 | Argon2id passphrase stretching for the optional password layer on private notes |
+| [argon2](https://crates.io/crates/argon2) | 0.6 | MIT OR Apache-2.0 | Argon2id passphrase stretching for the optional password layer on private notes |
 | [base64](https://crates.io/crates/base64) | 0.22 | MIT OR Apache-2.0 | Armored ML-KEM key import/export |
 | [bech32](https://crates.io/crates/bech32) | 0.11 | MIT | Taproot addresses (BIP350) |
 | [bs58](https://crates.io/crates/bs58) | 0.5 | MIT/Apache-2.0 | Base58check for WIF / xprv / xpub key export |
@@ -118,6 +118,7 @@ The companion (`docs/companion/`, served by GitHub Pages at [byteapps.com/graffi
 |---|---|---|---|
 | [bip85-core](https://github.com/ByteApps/prime-bip85) | pinned git rev | MIT OR Apache-2.0 | Parity-test fixture generator (real BIP-85 outputs feed the importer tests) |
 | [NIST ACVP-Server](https://github.com/usnistgov/ACVP-Server) (`notes-core/tests/vectors/mlkem_acvp.json`) | commit 3adf0837 | NIST notice, kept in `NIST-NOTICE.txt` beside it | Known-answer vectors for ML-KEM (tests only, never in the app) |
+| [BIP-340 test vectors](https://github.com/bitcoin/bips/blob/master/bip-0340/test-vectors.csv) (`notes-core/tests/vectors/bip340.csv`) | commit 200f9b26 | BSD-2-Clause OR MIT OR CC0-1.0 (used under CC0-1.0) | Known-answer vectors for Schnorr signatures (tests only, never in the app) |
 
 ## Patched dependencies
 

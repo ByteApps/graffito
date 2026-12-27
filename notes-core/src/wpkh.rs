@@ -96,7 +96,7 @@ pub fn sign_p2wpkh_input(
         SigningKey::from_bytes(seckey.into()).map_err(|_| Error::InvalidPrivateKey)?;
     let pubkey: [u8; 33] = signing_key
         .verifying_key()
-        .to_encoded_point(true)
+        .to_sec1_point(true)
         .as_bytes()
         .try_into()
         .expect("compressed SEC1 point is always 33 bytes");
@@ -107,7 +107,7 @@ pub fn sign_p2wpkh_input(
     let sig: Signature = signing_key
         .sign_prehash(&sighash)
         .map_err(|_| Error::Signing("ecdsa sign_prehash failed"))?;
-    let sig = sig.normalize_s().unwrap_or(sig); // Bitcoin requires low-S
+    let sig = sig.normalize_s(); // Bitcoin requires low-S
 
     let mut sig_bytes = sig.to_der().as_bytes().to_vec();
     sig_bytes.push(SIGHASH_ALL);

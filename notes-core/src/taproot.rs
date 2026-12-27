@@ -4,7 +4,7 @@
 //! which is pinned byte-identical to the bitcoin-gift-wallet reference
 //! implementation and the BIP341 vectors.
 
-use elliptic_curve::group::prime::PrimeCurveAffine;
+use elliptic_curve::group::CurveAffine;
 use elliptic_curve::point::{AffineCoordinates, DecompressPoint};
 use elliptic_curve::subtle::Choice;
 use elliptic_curve::PrimeField;
