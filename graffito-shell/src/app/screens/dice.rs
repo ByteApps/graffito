@@ -36,12 +36,11 @@ pub(in crate::app) fn update_dice_ui(&mut self) {
     // sequence.
     let counts = dice_face_counts(rolls);
     let skewed = count >= 20 && counts.iter().any(|&c| c * 10 > count * 3);
-    s.view.dice.dice_warning = if skewed {
-        "One number is coming up more than 30% of the time — if that's a real die, keep rolling.".into()
-    } else {
-        "".into()
-    };
+    s.view.dice.dice_warning = if skewed { crate::copy::DICE_ONE_NUMBER } else { "" }.into();
+    s.view.dice.dice_warning_kind = if skewed { crate::DiceWarningKind::OneNumber } else { crate::DiceWarningKind::None };
     s.view.dice.dice_ready = count >= need;
+    s.view.dice.dice_goal = need as i32;
+    s.view.dice.dice_missing = need.saturating_sub(count) as i32;
 }
 }
 

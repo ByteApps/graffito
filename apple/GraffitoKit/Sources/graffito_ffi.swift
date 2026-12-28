@@ -2946,6 +2946,15 @@ public struct AppConfig: Equatable, Hashable {
      * runs is told with `UiAction::SetCanAskToUnlock`.
      */
     public var canAskToUnlock: Bool
+    /**
+     * Whether the import screen shows `UiView::import_question` and answers it.
+     * Then an import of a published example phrase, or of one with many
+     * repeated words, stops at that question, and so does one over a saved key
+     * (`ImportQuestion::ReplaceKey`, after the first). `false` (the default)
+     * for a screen that does not know the question: it could not answer, so
+     * none is raised and an import goes on as before.
+     */
+    public var asksImportQuestions: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2975,11 +2984,20 @@ public struct AppConfig: Equatable, Hashable {
          * nothing is asked at launch and `SettingsView::ask_to_unlock` is false.
          * The value at the start: a screen lock added or removed while the app
          * runs is told with `UiAction::SetCanAskToUnlock`.
-         */canAskToUnlock: Bool = false) {
+         */canAskToUnlock: Bool = false, 
+        /**
+         * Whether the import screen shows `UiView::import_question` and answers it.
+         * Then an import of a published example phrase, or of one with many
+         * repeated words, stops at that question, and so does one over a saved key
+         * (`ImportQuestion::ReplaceKey`, after the first). `false` (the default)
+         * for a screen that does not know the question: it could not answer, so
+         * none is raised and an import goes on as before.
+         */asksImportQuestions: Bool = false) {
         self.dataDir = dataDir
         self.network = network
         self.blockScreenshotsDefault = blockScreenshotsDefault
         self.canAskToUnlock = canAskToUnlock
+        self.asksImportQuestions = asksImportQuestions
     }
 
     
@@ -3001,7 +3019,8 @@ public struct FfiConverterTypeAppConfig: FfiConverterRustBuffer {
                 dataDir: FfiConverterString.read(from: &buf), 
                 network: FfiConverterOptionString.read(from: &buf), 
                 blockScreenshotsDefault: FfiConverterBool.read(from: &buf), 
-                canAskToUnlock: FfiConverterBool.read(from: &buf)
+                canAskToUnlock: FfiConverterBool.read(from: &buf), 
+                asksImportQuestions: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3010,6 +3029,7 @@ public struct FfiConverterTypeAppConfig: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.network, into: &buf)
         FfiConverterBool.write(value.blockScreenshotsDefault, into: &buf)
         FfiConverterBool.write(value.canAskToUnlock, into: &buf)
+        FfiConverterBool.write(value.asksImportQuestions, into: &buf)
     }
 }
 

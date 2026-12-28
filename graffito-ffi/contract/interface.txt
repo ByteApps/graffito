@@ -40,6 +40,7 @@ record AppConfig
   network: Option<String>
   block_screenshots_default: bool
   can_ask_to_unlock: bool
+  asks_import_questions: bool
 record BackupWordsView
   advanced_expanded: bool
   entropy_salt: Secret
@@ -158,6 +159,10 @@ record DiceView
   dice_hash2: Secret
   dice_ready: bool
   dice_warning: String
+  dice_mode: DiceMode
+  dice_goal: i32
+  dice_missing: i32
+  dice_warning_kind: DiceWarningKind
 record EntropySourceView
 record ExportPsbtView
   psbt_qr: QrMatrix
@@ -568,6 +573,9 @@ record UiView
   qr_zoom_value: String
   qr_zoom_qr: QrMatrix
   status_fee_too_low: bool
+  import_question: ImportQuestion
+  import_question_title: String
+  import_question_text: String
 enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)
@@ -662,6 +670,15 @@ enum DemoAction
 enum DiceAction
   DiceUndo
   DiceContinue
+  DiceUseOnly
+  DiceUseMixed
+enum DiceMode
+  DiceOnly
+  Mixed
+enum DiceWarningKind
+  None
+  OneNumber
+  Pattern
 enum EntropySourceAction
   PickEntropySource(String)
 enum ExportPsbtAction
@@ -700,6 +717,11 @@ enum ImportKeyAction
   ImportScan
   ImportFile
   PasteImport
+enum ImportQuestion
+  None
+  PublishedPhrase
+  RepeatedWords
+  ReplaceKey
 enum ImportSignedPsbtAction
   PsbtImportFile
   PsbtImportScan
@@ -721,6 +743,7 @@ enum Modal
   Toast
   Splash
   OnboardingReplaceConfirm
+  ImportQuestion
 enum ModalsAction
   ContactPqFile
   PqCopyPrivate
@@ -761,6 +784,7 @@ enum OnboardingAction
   DoorCreateWithSalt(i32)
   KeyLostAcknowledgeReplace
   CreateAcknowledgeReplace
+  DoorCreateDiceMixed
 enum PayFromAction
   ToggleCoin(String, String)
   SetCoinStrategy(i32)
@@ -939,6 +963,8 @@ enum UiAction
   OpenQrZoom(QrZoomTarget)
   SetPublicKeyRowExpanded(i32, bool)
   SetCanAskToUnlock(bool)
+  ImportQuestionAccept(ImportQuestion)
+  ImportQuestionCancel
 enum ViewInput
   Screen(Route)
   Status(String)

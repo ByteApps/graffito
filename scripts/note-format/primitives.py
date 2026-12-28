@@ -395,15 +395,21 @@ def _padd(a, b):
     return x, (m * (a[0] - x) - a[1]) % SP
 
 
+@functools.lru_cache(maxsize=1024)
+def _double(a):
+    return _padd(a, a)
+
+
 def _pmul(k, pt=SG):
     out = None
     while k:
         if k & 1:
             out = _padd(out, pt)
-        pt, k = _padd(pt, pt), k >> 1
+        pt, k = _double(pt), k >> 1
     return out
 
 
+@functools.lru_cache(maxsize=None)
 def ec_public(key):
     x, y = _pmul(int.from_bytes(key, "big"))
     return bytes([2 + y % 2]) + x.to_bytes(32, "big")

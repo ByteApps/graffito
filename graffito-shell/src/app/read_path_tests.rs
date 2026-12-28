@@ -18,18 +18,11 @@ const ALICE: &str = "bcrt1p-alice-sender-address-fixture";
 const BOB: &str = "bcrt1p-bob-sender-address-fixture";
 const CAROL: &str = "bcrt1p-carol-sender-address-fixture";
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 fn notebook() -> (State, Arc<TestHost>) {
     let host = Arc::new(TestHost::new());
     let mut st =
         State::stub(host.clone(), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    let dir = std::env::temp_dir().join(format!(
-        "graffito-readpath-tests-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("readpath-tests");
     st.data_dir = dir;
     st.activate(ABANDON, false).expect("activate in-memory");
     // A multi-notebook seed lists no notebook until one is created.
@@ -619,8 +612,7 @@ fn watch() -> (State, Arc<TestHost>) {
     let host = Arc::new(TestHost::new());
     let mut st =
         State::stub(host.clone(), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    let dir = std::env::temp_dir().join(format!("graffito-readpath-watch-{}-{}", std::process::id(), DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("readpath-watch");
     st.data_dir = dir;
     st.activate(fixture::DESCRIPTOR, false).expect("watch identity");
     assert!(st.ident.as_ref().unwrap().is_watch());

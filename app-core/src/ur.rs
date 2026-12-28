@@ -13,6 +13,7 @@
 //! interoperate with the stock Bitcoin Wallet and other UR wallets.
 
 use ciborium::value::Value;
+use foundation_ur::bytewords::{self, Style};
 use foundation_ur::fountain::decoder::Limits;
 use foundation_ur::{Decoder, Encoder, UR};
 
@@ -45,6 +46,34 @@ fn new_decoder() -> Decoder {
         max_queued_parts: MAX_MIXED_PARTS + 1,
     });
     dec
+}
+
+/// Give one part of a UR (in lower case) to `dec`. A UR without part numbers
+/// (`ur:type/data`) is the whole message, so it goes in as part 1 of 1 and
+/// meets the same limits and the same check of the type. A type that is not in
+/// `types` never reaches `dec`, which keeps to the type of its first part.
+fn receive_part(dec: &mut Decoder, part: &str, types: Option<&[&str]>) -> Result<(), Error> {
+    fn refused(e: impl std::fmt::Debug) -> Error {
+        Error::Ur(format!("receive: {e:?}"))
+    }
+    let ur = UR::parse(part).map_err(|e| Error::Ur(format!("parse: {e:?}")))?;
+    if let Some(types) = types.filter(|t| !t.contains(&ur.as_type())) {
+        return Err(Error::Ur(format!("UR type {}, expected {}", ur.as_type(), types.join(" or "))));
+    }
+    match ur {
+        UR::SinglePart { ur_type, message } => {
+            // The length first: nothing is kept of a message that is too long.
+            let len = bytewords::validate(message, Style::Minimal).map_err(refused)?;
+            if ur_type.is_empty() || len == 0 || len > MAX_MESSAGE_LEN {
+                return Err(Error::Ur(format!("receive: no type, or a message of {len} bytes")));
+            }
+            let message = bytewords::decode(message, Style::Minimal).map_err(refused)?;
+            let mut whole = Encoder::new();
+            whole.start(ur_type, &message, len);
+            dec.receive(whole.next_part()).map_err(refused)
+        }
+        ur => dec.receive(ur).map_err(refused),
+    }
 }
 
 /// Encode serialized PSBT bytes into animated UR fragments — one per QR frame.
@@ -90,8 +119,7 @@ pub fn decode_ur_string(s: &str) -> Result<(String, Vec<u8>), Error> {
         if !lo.starts_with("ur:") {
             continue;
         }
-        let ur = UR::parse(&lo).map_err(|e| Error::Ur(format!("parse: {e:?}")))?;
-        dec.receive(ur).map_err(|e| Error::Ur(format!("receive: {e:?}")))?;
+        receive_part(&mut dec, &lo, None)?;
         if dec.is_complete() {
             break;
         }
@@ -126,14 +154,14 @@ impl PsbtUrDecoder {
 
     /// Feed one scanned UR string (case-insensitive). Returns `true` once the
     /// whole sequence has been reassembled. Non-UR / foreign-type strings and
-    /// malformed parts return `Err` so the caller can keep scanning.
+    /// malformed parts return `Err` and change nothing, so the caller can keep
+    /// scanning.
     pub fn receive(&mut self, part: &str) -> Result<bool, Error> {
         let lowered = part.trim().to_lowercase();
         if !lowered.starts_with("ur:") {
             return Err(Error::Ur("not a UR string".into()));
         }
-        let ur = UR::parse(&lowered).map_err(|e| Error::Ur(format!("parse: {e:?}")))?;
-        self.inner.receive(ur).map_err(|e| Error::Ur(format!("receive: {e:?}")))?;
+        receive_part(&mut self.inner, &lowered, Some(&[PSBT_UR_TYPE]))?;
         Ok(self.inner.is_complete())
     }
 
@@ -146,16 +174,10 @@ impl PsbtUrDecoder {
         self.inner.estimated_percent_complete() as f32
     }
 
-    /// The reassembled PSBT bytes, once complete. Errors if the sequence is
-    /// incomplete or carries a non-`crypto-psbt` UR type.
+    /// The reassembled PSBT bytes; an error until the sequence is complete.
     pub fn psbt_bytes(&self) -> Result<Vec<u8>, Error> {
         if !self.inner.is_complete() {
             return Err(Error::Ur("sequence incomplete".into()));
-        }
-        match self.inner.ur_type() {
-            Some(t) if t == PSBT_UR_TYPE => {}
-            Some(t) => return Err(Error::Ur(format!("UR type {t}, expected crypto-psbt"))),
-            None => return Err(Error::Ur("no UR type".into())),
         }
         let msg = self
             .inner
@@ -167,16 +189,17 @@ impl PsbtUrDecoder {
     }
 }
 
-/// Type-agnostic incremental UR reassembler — feed scanned frame strings until
-/// complete, for animated account exports (`crypto-account` etc.) that span
-/// several QR frames. Get the type + bytes with [`Self::message`].
+/// Incremental UR reassembler — feed scanned frame strings until complete. Get
+/// the result with [`Self::whole`].
 pub struct UrDecoder {
     inner: Decoder,
+    /// The types it takes; `None` is any.
+    types: Option<&'static [&'static str]>,
 }
 
 impl Default for UrDecoder {
     fn default() -> Self {
-        Self { inner: new_decoder() }
+        Self { inner: new_decoder(), types: None }
     }
 }
 
@@ -185,15 +208,20 @@ impl UrDecoder {
         Self::default()
     }
 
+    /// For the scan of a wallet's account export, which can span several QR
+    /// frames: takes only the types that can be read as one.
+    pub fn for_accounts() -> Self {
+        Self { types: Some(crate::ur_account::ACCOUNT_UR_TYPES), ..Self::default() }
+    }
+
     /// Feed one scanned UR string; returns `true` once fully reassembled.
-    /// Non-UR / malformed frames return `Err` so the caller keeps scanning.
+    /// Non-UR / malformed / foreign-type frames return `Err` so the caller keeps scanning.
     pub fn receive(&mut self, part: &str) -> Result<bool, Error> {
         let lo = part.trim().to_lowercase();
         if !lo.starts_with("ur:") {
             return Err(Error::Ur("not a UR string".into()));
         }
-        let ur = UR::parse(&lo).map_err(|e| Error::Ur(format!("parse: {e:?}")))?;
-        self.inner.receive(ur).map_err(|e| Error::Ur(format!("receive: {e:?}")))?;
+        receive_part(&mut self.inner, &lo, self.types)?;
         Ok(self.inner.is_complete())
     }
 
@@ -204,6 +232,14 @@ impl UrDecoder {
     /// Fraction reassembled so far, for a progress indicator (0.0..=1.0).
     pub fn progress(&self) -> f32 {
         self.inner.estimated_percent_complete() as f32
+    }
+
+    /// The reassembled message as a UR of one part, for [`decode_ur_string`];
+    /// `None` until it is complete. So a scan keeps no list of its frames, and
+    /// a frame that was refused has no part in the result.
+    pub fn whole(&self) -> Option<String> {
+        let message = self.inner.message().ok()??;
+        encode_ur(self.inner.ur_type()?, message, message.len()).pop()
     }
 }
 
@@ -318,6 +354,104 @@ mod tests {
         let part = forged(1, 3, 30, &[1; 10]);
         refused(&part.replace("/1-3/", "/1-1/"));
         refused(&part.replace("/1-3/", "/2-3/"));
+    }
+
+    fn single(ur_type: &str, message: &[u8]) -> String {
+        UR::new(ur_type, message).to_string()
+    }
+
+    /// `ur:type/data`, without part numbers.
+    #[test]
+    fn a_ur_without_part_numbers_is_read_everywhere() {
+        let psbt = [b"psbt\xff".as_slice(), &[7; 90]].concat();
+        let mut cbor = Vec::new();
+        ciborium::into_writer(&Value::Bytes(psbt.clone()), &mut cbor).unwrap();
+        let part = single(PSBT_UR_TYPE, &cbor);
+        assert_eq!(part.matches('/').count(), 1);
+        for part in [part.clone(), part.to_uppercase()] {
+            assert_eq!(decode_ur_string(&part).unwrap(), (PSBT_UR_TYPE.to_string(), cbor.clone()));
+            let mut dec = PsbtUrDecoder::new();
+            assert_eq!((dec.receive(&part), dec.progress()), (Ok(true), 1.0));
+            assert_eq!(dec.psbt_bytes().unwrap(), psbt);
+            let mut dec = UrDecoder::new();
+            assert_eq!(dec.receive(&part), Ok(true));
+            assert_eq!(decode_ur_string(&dec.whole().unwrap()).unwrap().1, cbor);
+        }
+    }
+
+    /// Whole or in parts, a code of another type leaves the scan as it was.
+    #[test]
+    fn a_code_of_another_type_does_not_stop_a_scan() {
+        let psbt = [b"psbt\xff".as_slice(), &[7; 90]].concat();
+        let account = |frag| encode_ur("crypto-account", &[9; 90], frag);
+        assert!(account(30).len() > 1);
+        for other in [vec![single("crypto-account", &[9; 90])], account(90), account(30)] {
+            let mut dec = PsbtUrDecoder::new();
+            for part in &other {
+                let e = Error::Ur("UR type crypto-account, expected crypto-psbt".into());
+                assert_eq!(dec.receive(part), Err(e));
+            }
+            assert!(!dec.is_complete() && dec.progress() == 0.0);
+            for part in encode_psbt(&psbt, 30) {
+                dec.receive(&part).unwrap();
+            }
+            assert_eq!(dec.psbt_bytes().unwrap(), psbt);
+        }
+        for other in [vec![single(PSBT_UR_TYPE, &psbt)], encode_psbt(&psbt, 30)] {
+            let mut dec = UrDecoder::for_accounts();
+            assert!(other.iter().all(|part| dec.receive(part).is_err()));
+            for part in account(30) {
+                dec.receive(&part).unwrap();
+            }
+            assert_eq!(decode_ur_string(&dec.whole().unwrap()).unwrap().0, "crypto-account");
+        }
+    }
+
+    /// The account scan takes exactly what the reader of an export knows.
+    #[test]
+    fn the_account_types_are_the_ones_that_are_read() {
+        let read = |t: &str| crate::ur_account::descriptors_from_ur(t, &[0xa0], notes_core::Network::Regtest);
+        let unknown = |t: &str| matches!(read(t), Err(Error::Ur(e)) if e.starts_with("unsupported UR type"));
+        assert!(crate::ur_account::ACCOUNT_UR_TYPES.iter().all(|t| !unknown(t)));
+        assert!(unknown(PSBT_UR_TYPE) && unknown("bytes"));
+        // Every name in the reader's own match is in the list.
+        let source = include_str!("ur_account.rs");
+        let arms = source.split("match ur_type {").nth(1).unwrap().split("other =>").next().unwrap();
+        let names = arms.lines().filter(|l| l.contains("=>")).flat_map(|l| l.split("=>").next().unwrap().split('"').skip(1).step_by(2));
+        let names: Vec<&str> = names.collect();
+        assert_eq!(names, crate::ur_account::ACCOUNT_UR_TYPES);
+    }
+
+    #[test]
+    fn a_ur_without_part_numbers_meets_the_same_limits() {
+        let mut long = vec![1; MAX_MESSAGE_LEN + 1];
+        assert!(UrDecoder::new().receive(&single("bytes", &long)).is_err());
+        long.pop();
+        assert_eq!(UrDecoder::new().receive(&single("bytes", &long)), Ok(true));
+        // No data, no type, a wrong checksum, half a word.
+        let good = single(PSBT_UR_TYPE, &[1, 2, 3]);
+        let (head, words) = good.split_once('/').unwrap();
+        refused(&single(PSBT_UR_TYPE, &[]));
+        refused(&format!("{head}/"));
+        refused(&format!("ur:/{words}"));
+        refused(&format!("{head}/{}", &words[2..]));
+        refused(&good[..good.len() - 1]);
+    }
+
+    /// Seen between the parts of another code, it does not take its place.
+    #[test]
+    fn a_ur_without_part_numbers_does_not_end_another_scan() {
+        let message = [9; 90];
+        let parts = encode_ur("bytes", &message, 30);
+        let mut dec = UrDecoder::new();
+        dec.receive(&parts[0]).unwrap();
+        assert!(dec.receive(&single("bytes", &[1, 2, 3])).is_err());
+        assert!(dec.receive(&single("crypto-account", &message)).is_err());
+        assert!(!dec.is_complete() && dec.whole().is_none());
+        for part in &parts[1..] {
+            dec.receive(part).unwrap();
+        }
+        assert_eq!(decode_ur_string(&dec.whole().unwrap()).unwrap(), ("bytes".to_string(), message.to_vec()));
     }
 
     /// 400 parts, and the camera came in after the first round.

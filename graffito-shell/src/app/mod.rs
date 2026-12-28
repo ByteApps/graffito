@@ -1997,6 +1997,11 @@ pub const SPENDING_WINDOW_BUFFER: u32 = 50;
 
 
 #[cfg(test)]
+#[path = "../../tests/common/test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
+use test_dir::test_dir;
+#[cfg(test)]
 mod onboarding_contract_tests;
 #[cfg(test)]
 mod read_path_tests;

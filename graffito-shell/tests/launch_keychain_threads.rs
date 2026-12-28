@@ -5,6 +5,9 @@
 //! driver are both process-wide.
 #![cfg(feature = "app")]
 
+#[path = "common/test_dir.rs"]
+mod test_dir;
+
 use graffito_shell::app::boot::BootOptions;
 use graffito_shell::app::driver::{Driver, DriverOptions, BOOT_DEFERRED_DELAY};
 use graffito_shell::host::{FileFilters, PickedFile};
@@ -15,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
+use test_dir::test_dir;
 
 fn wait(what: &str, cond: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(30);
@@ -96,9 +100,7 @@ fn launch_asks_the_keychain_on_workers_only_and_not_at_all_once_stopped() {
     // live. The live legs are the control: the trace sees the same workers.
     for (auto_unlock, stopped) in [(false, true), (true, true), (false, false), (true, false)] {
         let leg = format!("auto_unlock={auto_unlock} stopped={stopped}");
-        let dir = std::env::temp_dir().join(format!("graffito-launch-threads-{}-{auto_unlock}-{stopped}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir("launch-threads");
         std::fs::write(dir.join("config.json"), format!(r#"{{"auto_unlock": {auto_unlock}}}"#)).unwrap();
         let host = Arc::new(GateHost::default());
         let opts = DriverOptions {
