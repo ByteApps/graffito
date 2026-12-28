@@ -484,7 +484,7 @@ SWEEP_TERMS = re.compile("|".join([
     # a native front end unwrapping a shell secret (`RedactedSecret.reveal()` and its kin)
     r"\.reveal\(",
     # which certificates a TLS client trusts (a node login goes over it)
-    r"RootCertStore|webpki_roots",
+    r"RootCertStore|webpki_roots|ClientConfig|ServerCertVerifier|danger_accept|\.dangerous\(|platform_verifier",
     # access and storage
     r"[Bb]iometric|LAContext|[Pp]resence|NSFileProtection|[Dd]ata.?[Pp]rotection",
     r"allowBackup|dataExtractionRules|fullBackupContent|keychain-access-groups|isExcludedFromBackup",
@@ -612,7 +612,7 @@ def is_test_source(path):
 KEY_STATE_FILE = "graffito-shell/src/app/key_state.rs"
 KEY_STATE_FIELDS = ("material", "pending_mnemonic", "pending_import", "pq_imported", "pq_passphrase_generated",
                     "dice_rolls", "reveal_formats", "core_rpc_session_creds", "core_rpc_login_dropped",
-                    "pq_look", "pending_unlock", "reveal_asked", "person_ask", "person_pass")
+                    "pq_look", "pending_unlock", "reveal_asked", "person_ask", "person_pass", "import_asked")
 
 # Functions and types, by whole name, that return, take, stage or activate key material, a recovery phrase or dice
 # entropy and that a crate must keep public. A list kept by hand: nothing finds a missing name. The lint fails when
@@ -625,7 +625,10 @@ KEY_NAMES_RS = (
     "activate_restored", "apply_restore_result", "apply_unlock_result", "set_reveal_word_list",
     "import_suggestion_words", "key_scan_mnemonic",
     # app_core::identity
-    "KeyMaterial", "mnemonic_phrase", "dice_entropy", "mnemonic_from_dice", "realize", "realize_change",
+    "KeyMaterial", "mnemonic_phrase", "dice_entropy", "mnemonic_from_dice", "mnemonic_from_dice_mixed",
+    "dice_has_pattern", "realize", "realize_change",
+    # app_core::phrase_check
+    "phrase_concern",
     # app_core::derive
     "leaf_from_master", "leaf_from_master_chain", "leaf_from_account", "leaf_from_account_chain",
     "leaf_from_mnemonic", "leaf_from_mnemonic_chain", "identity_from_leaf", "master_from_mnemonic", "mlkem_child_key",
@@ -1658,6 +1661,12 @@ def self_test():
             code, out = sw(r)
             expect("sweep: the widened terms (bare keychain, ECDH, argon2, RECOVERY PHRASE, Keystore, SIGHASH, bip32, HMAC) hit",
                    [f for f in ("src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.kt", "src/f.rs", "src/g.rs", "src/h.rs") if f not in out], [])
+            tls = ("let c = ClientConfig::builder();", "impl ServerCertVerifier for V {}", "b.danger_accept_invalid_certs(true)",
+                   "c.dangerous()", "use rustls_platform_verifier;")
+            r = sweep_repo(dict(hit, **{"src/t%d.rs" % i: line + "\n" for i, line in enumerate(tls)}))
+            code, out = sw(r)
+            expect("sweep: each way to change which certificates are trusted hits",
+                   [line for i, line in enumerate(tls) if "src/t%d.rs" % i not in out], [])
             r = sweep_repo(dict(hit, **{"src/j.rs": "// no status-code jargon here\n"}))
             expect("sweep: \"jargon\" is not an argon hit", sw(r)[0], 0)
             r = sweep_repo(dict(hit, **{"Foo.swift": "let k = Cipher\n", "a/b/AndroidManifest.xml": "<application android:allowBackup=\"true\"/>\n", "x.entitlements": "<key>keychain-access-groups</key>\n"}))

@@ -31,8 +31,7 @@ pub(super) fn add_screen() -> (State, Arc<TestHost>) {
     let host = Arc::new(TestHost::new());
     let mut st = State::stub(host.clone(), NET, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     st.poster = Poster::with_epoch(Arc::new(|| {}), EPOCH.fetch_add(1, Ordering::SeqCst));
-    st.data_dir = std::env::temp_dir().join(format!("graffito-desctext-{}-{}", std::process::id(), st.poster.epoch));
-    std::fs::create_dir_all(&st.data_dir).unwrap();
+    st.data_dir = test_dir("desctext");
     run(&mut st, FundingWalletsAction::AddFundingWallet);
     assert_eq!(st.view.ui.screen, Route::FundingWallet);
     (st, host)

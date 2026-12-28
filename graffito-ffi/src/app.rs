@@ -496,6 +496,7 @@ impl GraffitoApp {
                 can_ask_to_unlock: config.can_ask_to_unlock,
                 // Also on a phone without a screen lock.
                 asks_before_import: cfg!(target_os = "android"),
+                asks_import_questions: config.asks_import_questions,
             },
             fail_boot: test.fail_boot,
             offline: test.offline,

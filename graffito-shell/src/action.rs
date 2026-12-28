@@ -151,6 +151,14 @@ pub enum UiAction {
     /// It counts from the next decision on; a prompt that is up stays as it is,
     /// and so does the saved "Ask to unlock" choice. Native-only (Android).
     SetCanAskToUnlock(bool),
+    /// Yes to the question an import has stopped at ("Use it anyway", "Replace
+    /// key"). It carries the question it answers and does nothing when another
+    /// one, or none, is open, so a second tap never answers the next question.
+    /// For `ReplaceKey` it includes `CreateAcknowledgeReplace`. Native-only.
+    ImportQuestionAccept(crate::items::ImportQuestion),
+    /// No to it: nothing is imported, the typed text stays. System back does the
+    /// same. Native-only.
+    ImportQuestionCancel,
 }
 
 /// Callbacks of the Slint `Modals` global.
@@ -607,6 +615,12 @@ pub enum OnboardingAction {
     /// `create_replaces_saved` is false; an acknowledgement given before the
     /// key was reported lost does not cover the key-lost state.
     CreateAcknowledgeReplace,
+    /// Native Welcome "Create with dice": the dice screen for a 24-word key,
+    /// with the device's randomness mixed in (`DiceMode::Mixed`). System back
+    /// returns to Welcome. The same guards as the other creates.
+    /// `DoorCreateDice` and `PickEntropySource("dice")` open the same screen
+    /// with the dice only. Native-only.
+    DoorCreateDiceMixed,
 }
 
 /// Callbacks of the Slint `Dice` global.
@@ -617,6 +631,11 @@ pub enum DiceAction {
     DiceUndo,
     /// Slint callback `dice-continue`.
     DiceContinue,
+    /// The "Dice only" switch on: leave the device's randomness out. The rolls
+    /// stay. Native-only.
+    DiceUseOnly,
+    /// The same switch off: mix it in. The rolls stay. Native-only.
+    DiceUseMixed,
 }
 
 /// Callbacks of the Slint `EntropySource` global.

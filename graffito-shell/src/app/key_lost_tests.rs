@@ -15,19 +15,12 @@ use app_core::notes_core::Network;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
 fn stub() -> State {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    let dir = std::env::temp_dir().join(format!(
-        "graffito-key-lost-tests-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("key-lost-tests");
     st.data_dir = dir;
     st
 }
@@ -286,6 +279,7 @@ fn create_actions() -> Vec<(&'static str, Vec<Action>, Route)> {
         ("device-12", vec![O::DoorCreateDevice(12).into()], Route::BackupWords),
         ("device-18", vec![O::DoorCreateDevice(18).into()], Route::BackupWords),
         ("dice", vec![O::DoorCreateDice(24).into()], Route::Dice),
+        ("dice-mixed", vec![O::DoorCreateDiceMixed.into()], Route::Dice),
         ("salt", vec![O::DoorCreateWithSalt(24).into()], Route::BackupWords),
         ("slint-door", vec![O::DoorCreate(24).into()], Route::EntropySource),
         ("pick-device", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),

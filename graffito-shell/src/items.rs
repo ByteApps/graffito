@@ -301,6 +301,48 @@ pub enum QuantumKeyState {
     Lost,
 }
 
+/// What a key from the dice screen is made of (`DiceView::dice_mode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum DiceMode {
+    /// The rolls alone: at least `dice_needed` of them, and the result can be
+    /// checked by hand. The default, so a client that never asks for the other
+    /// mode shows texts that are true.
+    #[default]
+    DiceOnly,
+    /// The device's randomness with the rolls mixed in: any number of rolls,
+    /// none included.
+    Mixed,
+}
+
+/// What `DiceView::dice_warning` is about, its typed twin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum DiceWarningKind {
+    /// Nothing to say, and always so while the mode is `Mixed`.
+    #[default]
+    None,
+    /// One number makes up more than 30% of the rolls.
+    OneNumber,
+    /// The rolls hold a repeat or a run.
+    Pattern,
+}
+
+/// The question an import waits for (`UiView::import_question`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum ImportQuestion {
+    /// None is open.
+    #[default]
+    None,
+    /// The phrase is a published example.
+    PublishedPhrase,
+    /// Many words of the phrase are repeats.
+    RepeatedWords,
+    /// "Replace the saved key?". Always after the other two.
+    ReplaceKey,
+}
+
 /// What the line `QuantumKeysView.pq_import_error` is, its typed twin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]

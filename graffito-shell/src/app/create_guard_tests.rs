@@ -23,19 +23,12 @@ use app_core::notes_core::Network;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
 fn stub() -> State {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    let dir = std::env::temp_dir().join(format!(
-        "graffito-create-guard-tests-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("create-guard-tests");
     st.data_dir = dir;
     st.view.ui.screen = Route::Onboarding;
     st
@@ -87,6 +80,7 @@ fn create_actions() -> Vec<(&'static str, Vec<Action>, Route)> {
         ("device-12", vec![O::DoorCreateDevice(12).into()], Route::BackupWords),
         ("device-18", vec![O::DoorCreateDevice(18).into()], Route::BackupWords),
         ("dice", vec![O::DoorCreateDice(24).into()], Route::Dice),
+        ("dice-mixed", vec![O::DoorCreateDiceMixed.into()], Route::Dice),
         ("salt", vec![O::DoorCreateWithSalt(24).into()], Route::BackupWords),
         ("slint-door", vec![O::DoorCreate(24).into()], Route::EntropySource),
         ("pick-device", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
@@ -452,31 +446,41 @@ fn mint_continue_and_pass_the_quiz(st: &mut State, first: Action) {
     run(st, crate::QuizAction::QuizSubmit(answer));
 }
 
-/// RegenerateWords is a create: from Welcome with a saved wallet and no
-/// acknowledgement, Regenerate → BackupContinue → QuizSubmit must not reach
-/// activation (Fable round 2, item 1).
+/// A create screen was open when the saved wallet was found: nobody was asked.
+fn saved_file_found_after(door: O) -> State {
+    let mut st = stub();
+    run(&mut st, door);
+    st.view.onboarding.saved_key_present = true;
+    st.settle_screens();
+    st
+}
+
+/// RegenerateWords is a create: with a saved wallet and no acknowledgement,
+/// Regenerate → BackupContinue → QuizSubmit must not reach activation
+/// (Fable round 2, item 1).
 #[test]
 fn regenerate_words_is_refused_with_a_saved_wallet_and_no_ack() {
-    let mut st = saved_file_found();
+    let mut st = saved_file_found_after(O::DoorCreateDevice(12));
     let config = config_text(&st);
+    let staged = st.keys.pending_mnemonic.clone();
+    assert!(staged.is_some() && st.view.ui.screen == Route::BackupWords);
     mint_continue_and_pass_the_quiz(&mut st, crate::BackupWordsAction::RegenerateWords.into());
-    assert!(st.keys.pending_mnemonic.is_none(), "no phrase was minted");
+    assert!(st.keys.pending_mnemonic == staged, "no phrase was minted");
     assert!(!st.has_material(), "nothing was activated over the saved wallet");
-    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    assert_eq!(st.view.ui.screen, Route::Quiz);
     assert_eq!(config_text(&st), config, "the config is not rewritten");
 }
 
 /// DiceContinue stages a phrase: the same sequence from the dice path.
 #[test]
 fn dice_continue_is_refused_with_a_saved_wallet_and_no_ack() {
-    let mut st = saved_file_found();
-    st.new_word_count = 12;
+    let mut st = saved_file_found_after(O::DoorCreateDice(12));
     st.keys.dice_rolls = enough_rolls();
     let config = config_text(&st);
     mint_continue_and_pass_the_quiz(&mut st, crate::DiceAction::DiceContinue.into());
     assert!(st.keys.pending_mnemonic.is_none(), "no phrase was staged");
     assert!(!st.has_material(), "nothing was activated over the saved wallet");
-    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    assert_eq!(st.view.ui.screen, Route::Dice);
     assert_eq!(config_text(&st), config, "the config is not rewritten");
     assert_eq!(st.keys.dice_rolls.len(), 120, "the rolls stay for a confirmed retry");
 }
@@ -496,7 +500,7 @@ fn after_the_ack_regenerate_and_dice_continue_create_as_before() {
 
     let mut st = saved_file_found();
     run(&mut st, O::CreateAcknowledgeReplace);
-    st.new_word_count = 12;
+    run(&mut st, O::DoorCreateDice(12));
     st.keys.dice_rolls = enough_rolls();
     mint_continue_and_pass_the_quiz(&mut st, crate::DiceAction::DiceContinue.into());
     assert!(st.has_material(), "dice continue after the ack activates");
