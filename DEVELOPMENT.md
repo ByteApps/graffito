@@ -107,6 +107,8 @@ Rust tests that passed (so a run that tested nothing fails):
 The pre-push hook runs it for you. The hook lives in `scripts/hooks`. A push
 that changes only Markdown skips it.
 
+A push of a clean tree that passed the check less than 60 minutes ago (same tree, hook, `host-check.sh` and Rust toolchain) skips it too and says so, so a push the hook aborted for being slow goes through on the next try.
+
 - `scripts/ensure-git-hooks.sh` turns the hook on. `scripts/build-bridge.sh`,
   the `native-verify.sh` preflight and the worktree setup hook call it, so a
   fresh clone gets the gate without a setup step.
@@ -157,7 +159,7 @@ Do not run two `native-verify.sh` runs from one worktree. They share
     gh run list --branch <branch> --limit 5
     gh run view <run-id> --log-failed
 
-- The Android emulator tests run in 4 shards. `scripts/junit-totals.py`
+- The Android emulator tests run in 6 shards. `scripts/junit-totals.py`
   prints an `::error` annotation for every failing test, so `--log-failed`
   names them. A shard that ran no tests fails at that step.
 - Download flakes (Gradle wrapper, dependency or system-image fetches) are

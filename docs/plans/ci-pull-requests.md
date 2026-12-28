@@ -23,6 +23,9 @@ changes to its screens and platform code were not compiled before review.
 - **Android app:** `cargo ndk` build of the cdylib for arm64 at API 26, the
   same library `scripts/build-play-bundle.sh` packages.
 
+Since 2026-12-28 the Mac and iOS jobs run only for work into `main`, not for
+pull requests or the merge queue of `native-ui` (docs/REVIEW.md section 5).
+
 ## Not included, on purpose
 - No signing, archive, upload or secrets: those stay on the maintainer's
   machine. The Xcode/xcodegen wrapper and the Gradle bundle step are not
