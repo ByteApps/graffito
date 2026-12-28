@@ -103,6 +103,15 @@ impl<'a> Facts<'a> {
         Ok(output.is_some_and(|o| (self.is_own)(&o.script_pubkey)))
     }
 
+    /// Whether somebody else can still replace the payment of this coin: it is not in a
+    /// block, and an input 0 that is no coin of the notebook made it.
+    pub(super) fn waits_on_others(&self, coin: &Coin) -> Result<bool, BuildError> {
+        if coin.confirmed {
+            return Ok(false);
+        }
+        Ok(!self.is_own_transaction(self.fetch(&coin.outpoint)?)?)
+    }
+
     fn wrote_the_card_of(&self, tx: &ParsedTx) -> bool {
         // A card is not checked here (7.4): one whose hash is in the list is the card
         // this app made, byte for byte, and that one passed.
@@ -253,12 +262,17 @@ pub enum OpenChain {
 pub struct FirstInput {
     pub(super) coin: Coin,
     continues: bool,
+    waits_on_others: bool,
 }
 
 impl FirstInput {
     #[cfg(test)]
     pub(super) fn for_test(coin: Coin, continues: bool) -> Self {
-        FirstInput { coin, continues }
+        FirstInput {
+            coin,
+            continues,
+            waits_on_others: false,
+        }
     }
 
     pub fn coin(&self) -> &Coin {
@@ -268,6 +282,12 @@ impl FirstInput {
     /// Whether it goes on with a chain. Otherwise it starts one.
     pub fn continues(&self) -> bool {
         self.continues
+    }
+
+    /// Whether the coin waits on a payment of somebody else, who can replace it: then
+    /// the note is gone too. There was no other coin. The app can warn.
+    pub fn waits_on_others(&self) -> bool {
+        self.waits_on_others
     }
 }
 
@@ -322,6 +342,11 @@ impl LastInput {
     pub fn continues(&self) -> bool {
         self.0.continues()
     }
+
+    /// As [`FirstInput::waits_on_others`].
+    pub fn waits_on_others(&self) -> bool {
+        self.0.waits_on_others()
+    }
 }
 
 /// What an end starts from.
@@ -351,7 +376,8 @@ pub enum NoteInput {
 
 /// The coin for input 0 of a note or of a payment with the record (4.2). `coins`
 /// are all coins of the notebook; the fee rate says whether those of mailboxes
-/// can be moved.
+/// can be moved. A coin that waits on somebody else starts a chain only if no other
+/// can.
 pub fn note_input(
     chain: OpenChain,
     coins: &[Coin],
@@ -374,14 +400,25 @@ pub fn note_input(
         return Ok(NoteInput::EmptyMailboxFirst);
     }
     largest_first(&mut free);
+    let (mut sure, mut unsure) = (Vec::new(), Vec::new());
+    for coin in free {
+        if facts.waits_on_others(&coin)? {
+            unsure.push(coin);
+        } else {
+            sure.push(coin);
+        }
+    }
+    let sure_ones = sure.len();
+    let free = [sure, unsure].concat();
     // Every coin is asked for before one is taken: a missing fact about any of
     // them stops the choice.
     let mut allowed = None;
-    for coin in &free {
+    for (i, coin) in free.iter().enumerate() {
         if starts_a_chain(coin, facts)? {
             allowed.get_or_insert(FirstInput {
                 coin: *coin,
                 continues: false,
+                waits_on_others: i >= sure_ones,
             });
         }
     }
@@ -411,6 +448,7 @@ fn own_newest(
         AsInput0::Continues => Ok(FirstInput {
             coin,
             continues: true,
+            waits_on_others: false,
         }),
         _ => Err(BuildError::NotAnOwnChain),
     }
@@ -464,6 +502,7 @@ pub fn replacement_input(
     Ok(FirstInput {
         coin,
         continues: answer == AsInput0::Continues,
+        waits_on_others: facts.waits_on_others(&coin)?,
     })
 }
 
@@ -500,8 +539,8 @@ pub(super) fn payment_chain<'c>(
 }
 
 /// The coin for input 0 of the end (6.3). As [`note_input`], but all money
-/// leaves, so with nothing else a coin of a mailbox may stand first. With many
-/// coins, [`super::build::join_before_end`] comes next, then this again.
+/// leaves, so a coin of a mailbox may stand first if there is no other, or only one
+/// that waits on somebody else. With many coins, [`super::build::join_before_end`] comes next, then this again.
 pub fn end_input(
     chain: OpenChain,
     coins: &[Coin],
@@ -510,11 +549,14 @@ pub fn end_input(
     facts: &Facts<'_>,
 ) -> Result<EndInput, BuildError> {
     let mut found = note_input(chain, coins, cards, fee_rate, facts)?;
-    if matches!(
-        found,
-        NoteInput::EmptyMailboxFirst | NoteInput::AddMoneyFirst
-    ) {
-        found = note_input(chain, coins, Cards::Never, fee_rate, facts)?;
+    let any = || note_input(chain, coins, Cards::Never, fee_rate, facts);
+    match found {
+        NoteInput::EmptyMailboxFirst | NoteInput::AddMoneyFirst => found = any()?,
+        NoteInput::Use(first) if first.waits_on_others => match any()? {
+            NoteInput::Use(sure) if !sure.waits_on_others => found = NoteInput::Use(sure),
+            _ => {}
+        },
+        _ => {}
     }
     Ok(match found {
         NoteInput::Use(first) => EndInput::Use(LastInput(first)),

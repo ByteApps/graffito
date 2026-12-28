@@ -774,6 +774,15 @@ def is_own(view, scripts, tx):
     return None if prev is None else vout < len(prev.outputs) and prev.outputs[vout][1] in scripts
 
 
+def waits_on_others(view, scripts, op, waiting):
+    """4.2: whether somebody else can still replace the payment of this coin. None: a transaction is missing."""
+    if op not in waiting:
+        return False
+    tx = view.txs.get(op[:32])
+    own = tx and is_own(view, scripts, tx)
+    return None if own is None else not own
+
+
 def passes_on(tx, op):
     """4.2: op is the change of tx, and tx is a step."""
     return is_step(tx) and shape(tx)["change"] is not None and op == outpoint(tx.txid, shape(tx)["change"])
@@ -844,15 +853,15 @@ def emptied(coins, g, rate):
     return [c for c in used if c not in stay]
 
 
-def before_end(coins, first, continues, rate, own_waiting=(), received_waiting=()):
+def before_end(coins, first, continues, rate, own_waiting=(), others_waiting=()):
     """6.3: what sends all money away needs next: ("join", coins), ("wait", None) or ("end", (coins, those that stay)).
-    first: input 0, one of the coins; continues: whether it is the chain's newest coin. The last two are the coins that are
-    not in a block, by the chain they lie on."""
+    first: input 0, one of the coins; continues: whether it is the chain's newest coin. The last two are coins that are
+    not in a block: those of the note chain that own transactions made, and all others."""
     apart = continues or not pays_for_itself(first, rate)  # input 0 has a place of its own
-    worth = largest_first(c for c in coins if pays_for_itself(c, rate) and (c == first or c not in received_waiting)
+    worth = largest_first(c for c in coins if pays_for_itself(c, rate) and (c == first or c not in others_waiting)
                           and not (apart and c == first))
     if len(worth) > MAX_INPUTS - apart:
-        ready = [c for c in worth if c not in own_waiting and c not in received_waiting][:MAX_INPUTS]
+        ready = [c for c in worth if c not in own_waiting and c not in others_waiting][:MAX_INPUTS]
         if len(ready) > 1 and moved(ready, rate) is not None:
             return "join", ready
     if any(not (continues and c == first) for c in own_waiting):
@@ -862,16 +871,19 @@ def before_end(coins, first, continues, rate, own_waiting=(), received_waiting=(
     return "end", (used, [c for c in coins if c not in gone])
 
 
-def first_coin(view, scripts, coins, mailboxes=(), later=()):
+def first_coin(view, scripts, coins, mailboxes=(), later=(), waiting=()):
     """4.2: (what to do, coin) for a new chain. Coins are (sats, outpoint). mailboxes: scripts whose coins stay (4.6).
-    later: those of cards after the next one."""
+    later: those of cards after the next one. waiting: outpoints that are not in a block."""
     def script(op):
         prev = view.txs.get(op[:32])
         return prev and prev.outputs[struct.unpack("<I", op[32:])[0]][1]
     kept = [c for c in coins if script(c[1]) not in mailboxes]
     if coins and not kept:
         return "add-money-first" if all(script(c[1]) in later for c in coins) else "empty-the-mailbox-first", None
-    coins = sorted(kept, key=lambda c: (-c[0], c[1]))
+    unsure = {c[1]: waits_on_others(view, scripts, c[1], waiting) for c in kept}
+    if None in unsure.values():
+        return "do-not-write", None
+    coins = sorted(kept, key=lambda c: (unsure[c[1]], -c[0], c[1]))
     use = {c[1]: as_input_0(view, scripts, c[1]) for c in coins}
     if {"do-not-write", "not-checked"} & set(use.values()):
         return "do-not-write", None
@@ -1858,6 +1870,31 @@ def build():
         what, coin = first_coin(view, mine, coins, boxes)
         v["first_coin_of_a_chain"].append({"what": n, "coins": [[x, o.hex()] for x, o in coins], "result": what,
                                            "coin": coin.hex() if coin else None})
+    # Coins that are not in a block (4.2, 6.3). B pays me on both chains; the last one is my own payment to myself
+    b_pays = spend(b_fund, b.coin_key(0, 0), [(30_000, a.script(0, 9)), (294, a.script(1, 19)), (19_000, b.script(1, 0))], vout=0)
+    txs = [b_fund, b_card, b_pays, a_self, fund2, t0, t4]
+    view1, by_b, by_b1 = View(txs, []), (30_000, outpoint(b_pays.txid, 0)), (294, outpoint(b_pays.txid, 1))
+    by_me, small, no_parent = (48_700, outpoint(a_self.txid, 0)), (700, outpoint(t4.txid, 0)), (60_000, outpoint(fund2.txid, 0))
+    for n, coins, waiting in (
+            ("the larger coin waits on B", [by_b, small], [by_b]), ("only a coin that waits on B", [by_b], [by_b]),
+            ("the larger coin waits, and I made it myself", [by_me, small], [by_me]), ("the larger coin of B is in a block", [by_b, small], []),
+            ("it is not known who made a waiting coin", [no_parent, small], [no_parent])):
+        ops = [o for _, o in waiting]
+        what, coin = first_coin(view1, mine, coins, boxes, waiting=ops)
+        v["first_coin_of_a_chain"].append({"what": n, "transactions": [t.raw().hex() for t in txs],
+                                           "coins": [[x, o.hex()] for x, o in coins], "waiting": [o.hex() for o in ops], "result": what,
+                                           "coin": coin.hex() if coin else None,
+                                           "waits_on_somebody_else": bool(coin and waits_on_others(view1, mine, coin, ops))})
+    v["end_with_waiting_coins"] = []
+    newest = (t0.outputs[shape(t0)["change"]][0], outpoint(t0.txid, shape(t0)["change"]))
+    for n, more in (("B paid the note chain", [by_b1]), ("B paid both chains", [by_b, by_b1]), ("my own payment to myself", [by_me]),
+                    ("both", [by_b1, by_me])):
+        unsure = {c: waits_on_others(view1, mine, c[1], [c[1]]) for c in more}
+        what, end = before_end([newest, *more], newest, True, 2, [c for c in more if not unsure[c]], [c for c in more if unsure[c]])
+        v["end_with_waiting_coins"].append({
+            "what": n, "transactions": [t.raw().hex() for t in txs], "newest": [newest[0], newest[1].hex()], "sats_per_vbyte": 2,
+            "waiting": [[x, o.hex()] for x, o in more], "result": what,
+            "spent": end and [o.hex() for _, o in end[0]], "stays": end and sum(x for x, _ in end[1])})
     v["newest_coin"] = []
     for n, txs in (("nothing spent t1's change", []), ("a payment with the record", [t2]), ("a payment without it", [plain]),
                    ("the end record", [t2, t3, t4]), ("a memo in last place", [swap]), ("a memo between the outputs", [other]),

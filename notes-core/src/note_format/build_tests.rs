@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::build::*;
 use super::chain_tests::{coin_key, script_at, words};
 use super::coins::*;
-use super::parse::{outpoint, Outpoint, ParsedTx, Txid};
+use super::parse::{outpoint, split_outpoint, Outpoint, ParsedTx, Txid};
 use super::read::Note;
 use super::record::Trailer;
 use super::self_note::{open_self_note, SelfNoteKey};
@@ -82,11 +82,37 @@ fn start_of(sats: u64) -> (Result<NoteInput, BuildError>, Result<EndInput, Build
 fn facts<'a>(transaction: &'a dyn Fn(&Txid) -> Option<&'a ParsedTx>) -> Facts<'a> {
     Facts {
         transaction,
-        is_own: &|_| true,
+        is_own: &|script| script != STRANGER,
         cards_written: &[],
         checked: &[],
         not_allowed: &[],
     }
+}
+
+/// Enough where no coin of the note chain waits but the newest one.
+fn nothing_waits() -> Facts<'static> {
+    facts(&|_| None)
+}
+
+const STRANGER: [u8; 1] = [0x51];
+
+/// Gives a coin a transaction that made it, whose input 0 is a coin of the notebook or
+/// of somebody else.
+fn made_by(coin: &mut Coin, own: bool, known: &mut HashMap<Txid, ParsedTx>) {
+    let from = if own {
+        script_at(0, 1)
+    } else {
+        STRANGER.to_vec()
+    };
+    let spent = outpoint(&[2; 32], known.len() as u32);
+    let before = super::chain_tests::raw_tx(&[(spent, 0)], &[(coin.sats, from)]);
+    let before = ParsedTx::parse(&before).unwrap();
+    let to = script_at(coin.place.chain, coin.place.index);
+    let spent = before.outpoint(0).unwrap();
+    let tx = super::chain_tests::raw_tx(&[(spent, 0)], &[(coin.sats, to)]);
+    let tx = ParsedTx::parse(&tx).unwrap();
+    coin.outpoint = tx.outpoint(0).unwrap();
+    known.extend([before, tx].map(|t| (t.txid(), t)));
 }
 
 fn sign(unsigned: &Unsigned) -> Transaction {
@@ -198,6 +224,7 @@ fn vectors_of_sizes() {
                     p2wpkh(9),
                     rate(2),
                     LOCK_TIME,
+                    &nothing_waits(),
                 )
                 .unwrap()
                 .transaction
@@ -630,6 +657,7 @@ fn a_card_hash_an_end_and_moved_coins_come_back() {
         p2wpkh(2),
         rate(3),
         LOCK_TIME,
+        &nothing_waits(),
     )
     .unwrap();
     assert_eq!(ended.stays, 0);
@@ -642,7 +670,15 @@ fn a_card_hash_an_end_and_moved_coins_come_back() {
         panic!()
     };
     assert_eq!(payouts, [friend, pay(p2wpkh(2), 59_700 - 5_000 - tx.fee())]);
-    let unknown = end(start, &coins[..2], vec![], p2wpkh(2), rate(3), LOCK_TIME);
+    let unknown = end(
+        start,
+        &coins[..2],
+        vec![],
+        p2wpkh(2),
+        rate(3),
+        LOCK_TIME,
+        &nothing_waits(),
+    );
     assert_eq!(unknown, Err(BuildError::UnknownCoin));
 
     let tx = pay_to_notebook(*start.coin(), p2wpkh(9), rate(3), LOCK_TIME).unwrap();
@@ -680,7 +716,16 @@ fn the_size_is_exact_for_many_inputs_and_outputs() {
             .collect();
         let start = last(1_000_000);
         let all = [vec![*start.coin()], coins].concat();
-        let tx = end(start, &all, vec![], p2wpkh(2), rate(1), LOCK_TIME).unwrap();
+        let tx = end(
+            start,
+            &all,
+            vec![],
+            p2wpkh(2),
+            rate(1),
+            LOCK_TIME,
+            &nothing_waits(),
+        )
+        .unwrap();
         let tx = tx.transaction;
         assert_eq!(tx.inputs().len(), all.len());
         finish(&tx, rate(1));
@@ -755,6 +800,7 @@ fn what_cannot_be_paid_or_relayed_is_refused() {
         vec![0x6a, 1, 1],
         rate(1),
         LOCK_TIME,
+        &nothing_waits(),
     );
     assert_eq!(data, Err(BuildError::Recipient));
 
@@ -901,6 +947,7 @@ fn a_changed_transaction_does_not_pass() {
         p2wpkh(9),
         rate(2),
         LOCK_TIME,
+        &nothing_waits(),
     )
     .unwrap()
     .transaction;
@@ -1169,13 +1216,14 @@ const MAILBOX: Place = Place { chain: 0, index: 2 };
 /// Gives them as the vectors have them, and what stays, as said each time.
 fn make_all(
     coins: &mut Vec<Coin>,
-    ask: impl Fn(&[Coin]) -> Result<Moves, BuildError>,
+    known: &mut HashMap<Txid, ParsedTx>,
+    ask: impl Fn(&[Coin], &Facts<'_>) -> Result<Moves, BuildError>,
 ) -> (Value, Vec<u64>) {
     let mut made = Vec::new();
     let mut say = None;
     let mut stays = Vec::new();
     loop {
-        let moves = ask(coins).unwrap();
+        let moves = ask(coins, &facts(&|id| known.get(id))).unwrap();
         let said = *say.get_or_insert(moves.then + usize::from(moves.next.is_some()));
         stays.push(moves.stays);
         let Some(tx) = moves.next else {
@@ -1191,12 +1239,14 @@ fn make_all(
         made.push(serde_json::json!({"inputs": tx.inputs().len(), "change": change.value}));
         let gone: std::collections::HashSet<_> = tx.inputs().iter().map(|c| c.outpoint).collect();
         coins.retain(|c| !gone.contains(&c.outpoint));
-        coins.push(Coin {
-            outpoint: outpoint(&[0xee; 32], made.len() as u32),
+        let mut joined = Coin {
             sats: change.value,
             place: NOTE_CHAIN,
             confirmed: false,
-        });
+            ..coin(0, 0, 0, 0)
+        };
+        made_by(&mut joined, true, known);
+        coins.push(joined);
     }
 }
 
@@ -1215,9 +1265,8 @@ fn vectors_of_many_coins() {
     for row in rows(group, "emptying") {
         let mut coins = many(row, "coins", MAILBOX);
         coins.reverse();
-        let paid_in = paid_in_by(&mut coins);
-        let find = |id: &Txid| paid_in.get(id);
-        let (made, stays) = make_all(&mut coins, |coins| {
+        let mut known = paid_in_by(&mut coins);
+        let (made, stays) = make_all(&mut coins, &mut known, |coins, facts| {
             let (none, cards) = (OpenChain::None, Cards::Next(1));
             empty_mailboxes(
                 none,
@@ -1226,7 +1275,7 @@ fn vectors_of_many_coins() {
                 p2wpkh(9),
                 fee_rate(row),
                 LOCK_TIME,
-                &facts(&find),
+                facts,
             )
         });
         assert_eq!(made, row["transactions"], "{row}");
@@ -1265,7 +1314,7 @@ fn vectors_of_many_coins() {
             let first = newest.or(small).unwrap_or(*largest);
             LastInput::for_test(first, newest.is_some())
         };
-        let end_of = |coins: &[Coin]| {
+        let end_of = |coins: &[Coin], facts: &Facts<'_>| {
             end(
                 start(coins),
                 coins,
@@ -1273,15 +1322,25 @@ fn vectors_of_many_coins() {
                 p2wpkh(2),
                 fee_rate(row),
                 LOCK_TIME,
+                facts,
             )
         };
         if row["joins"] != serde_json::json!([]) {
-            assert_eq!(end_of(&coins), Err(BuildError::JoinFirst), "{row}");
+            let first = end_of(&coins, &nothing_waits());
+            assert_eq!(first, Err(BuildError::JoinFirst), "{row}");
         }
-        let join = |coins: &[Coin]| {
-            join_before_end(start(coins), coins, p2wpkh(9), fee_rate(row), LOCK_TIME)
+        let join = |coins: &[Coin], facts: &Facts<'_>| {
+            join_before_end(
+                start(coins),
+                coins,
+                p2wpkh(9),
+                fee_rate(row),
+                LOCK_TIME,
+                facts,
+            )
         };
-        let (made, stays) = make_all(&mut coins, join);
+        let mut known = HashMap::new();
+        let (made, stays) = make_all(&mut coins, &mut known, join);
         assert_eq!(made, row["joins"], "{row}");
         // Only an estimate if a join takes the place of input 0.
         let stays = match (small, stays.as_slice()) {
@@ -1295,13 +1354,14 @@ fn vectors_of_many_coins() {
         // When the joins are in blocks there is no further one.
         if let Some(joined) = coins.iter().find(|c| c.place == NOTE_CHAIN) {
             let wait = Err(BuildError::NotInABlock(joined.outpoint));
-            assert_eq!(end_of(&coins), wait, "{row}");
+            let got = end_of(&coins, &facts(&|id| known.get(id)));
+            assert_eq!(got, wait, "{row}");
         }
         let joined = coins.iter_mut().filter(|c| c.place == NOTE_CHAIN);
         joined.for_each(|c| c.confirmed = true);
-        let after = join(&coins).unwrap();
+        let after = join(&coins, &nothing_waits()).unwrap();
         assert_eq!((after.next, after.then, after.stays), (None, 0, stays));
-        let ended = end_of(&coins).unwrap();
+        let ended = end_of(&coins, &nothing_waits()).unwrap();
         assert_eq!(ended.stays, number_of(row, "stays") as u64, "{row}");
         assert_eq!(ended.stays, stays, "as the joins said");
         let tx = ended.transaction;
@@ -1355,12 +1415,29 @@ fn a_transaction_has_at_most_1000_inputs() {
     let coins = many(&row, "coins", Place { chain: 0, index: 1 });
     let start = last(5_000);
     let with = |n: usize| [vec![*start.coin()], coins[..n].to_vec()].concat();
-    let tx = end(start, &with(999), vec![], p2wpkh(2), rate(1), LOCK_TIME).unwrap();
+    let tx = end(
+        start,
+        &with(999),
+        vec![],
+        p2wpkh(2),
+        rate(1),
+        LOCK_TIME,
+        &nothing_waits(),
+    )
+    .unwrap();
     assert_eq!(tx.transaction.inputs().len(), 1_000);
     // That of one input, 123.5 vB, and two more bytes for the count.
     assert_eq!(tx.transaction.vsize(), 68_058);
     finish(&tx.transaction, rate(1));
-    let more = end(start, &with(1_000), vec![], p2wpkh(2), rate(1), LOCK_TIME);
+    let more = end(
+        start,
+        &with(1_000),
+        vec![],
+        p2wpkh(2),
+        rate(1),
+        LOCK_TIME,
+        &nothing_waits(),
+    );
     assert_eq!(more, Err(BuildError::JoinFirst));
 
     // A note that would need 1,001: input 0 and all others.
@@ -1413,13 +1490,38 @@ fn an_end_from_a_small_coin_counts_it() {
     let mut coins = many(&row, "coins", MAILBOX);
     coins.push(small);
     let first = LastInput::for_test(small, false);
-    let moves = join_before_end(first, &coins, p2wpkh(9), rate(5), LOCK_TIME).unwrap();
+    let moves = join_before_end(
+        first,
+        &coins,
+        p2wpkh(9),
+        rate(5),
+        LOCK_TIME,
+        &nothing_waits(),
+    )
+    .unwrap();
     assert_eq!(moves.next.unwrap().inputs().len(), 1_000);
     assert_eq!(moves.stays, 0);
     coins.remove(0);
-    let moves = join_before_end(first, &coins, p2wpkh(9), rate(5), LOCK_TIME).unwrap();
+    let moves = join_before_end(
+        first,
+        &coins,
+        p2wpkh(9),
+        rate(5),
+        LOCK_TIME,
+        &nothing_waits(),
+    )
+    .unwrap();
     assert_eq!((moves.next, moves.stays), (None, 0));
-    let ended = end(first, &coins, vec![], p2wpkh(2), rate(5), LOCK_TIME).unwrap();
+    let ended = end(
+        first,
+        &coins,
+        vec![],
+        p2wpkh(2),
+        rate(5),
+        LOCK_TIME,
+        &nothing_waits(),
+    )
+    .unwrap();
     assert_eq!((ended.transaction.inputs().len(), ended.stays), (1_000, 0));
 }
 
@@ -1427,7 +1529,15 @@ fn an_end_from_a_small_coin_counts_it() {
 #[test]
 fn an_end_waits_for_own_coins_and_leaves_received_ones() {
     let ask = |first, coins: &[Coin], sats| {
-        let end = end(first, coins, vec![], p2wpkh(2), rate(sats), LOCK_TIME);
+        let end = end(
+            first,
+            coins,
+            vec![],
+            p2wpkh(2),
+            rate(sats),
+            LOCK_TIME,
+            &nothing_waits(),
+        );
         end.map(|e| (e.transaction.inputs().to_vec(), e.stays))
     };
     let waits = |coin: Coin| Coin {
@@ -1442,7 +1552,15 @@ fn an_end_waits_for_own_coins_and_leaves_received_ones() {
     let newest = LastInput::for_test(note, true);
     let all = [mailbox, top_up, note, free];
     assert_eq!(ask(newest, &all, 2), Ok((vec![note, free], 99_000)));
-    let moves = join_before_end(newest, &all, p2wpkh(9), rate(2), LOCK_TIME).unwrap();
+    let moves = join_before_end(
+        newest,
+        &all,
+        p2wpkh(9),
+        rate(2),
+        LOCK_TIME,
+        &nothing_waits(),
+    )
+    .unwrap();
     assert_eq!((moves.next, moves.then, moves.stays), (None, 0, 99_000));
 
     // Input 0 may wait: a received coin, and the newest one of a chain.
@@ -1455,17 +1573,124 @@ fn an_end_waits_for_own_coins_and_leaves_received_ones() {
     // Any other coin that the notebook paid to itself does not, small or not, and also
     // not as input 0: it can be a join of 68,000 vB.
     for sats in [294, 80_000] {
-        let own = waits(coin(5, sats, 1, 7));
+        let mut own = waits(coin(5, sats, 1, 7));
+        let mut known = HashMap::new();
+        made_by(&mut own, true, &mut known);
+        let ask = |first, coins: &[Coin]| {
+            let find = |id: &Txid| known.get(id);
+            let facts = facts(&find);
+            let end = end(first, coins, vec![], p2wpkh(2), rate(5), LOCK_TIME, &facts);
+            end.map(|e| (e.transaction.inputs().to_vec(), e.stays))
+        };
         let refused = Err(BuildError::NotInABlock(own.outpoint));
-        assert_eq!(ask(newest, &[note, free, own], 5), refused);
+        assert_eq!(ask(newest, &[note, free, own]), refused);
         let first = LastInput::for_test(own, false);
-        assert_eq!(ask(first, &[free, own], 5), refused);
+        assert_eq!(ask(first, &[free, own]), refused);
         let own = Coin {
             confirmed: true,
             ..own
         };
-        assert!(ask(newest, &[note, free, own], 5).is_ok());
+        assert!(ask(newest, &[note, free, own]).is_ok());
     }
+}
+
+/// A stranger can pay the note chain too, and holds up no end with it (6.3).
+#[test]
+fn a_stranger_on_the_note_chain_stops_no_end() {
+    let (note, free) = (coin(1, 50_000, 1, 0), coin(2, 40_000, 0, 1));
+    let newest = LastInput::for_test(note, true);
+    for sats in [294, 80_000] {
+        let mut paid = coin(5, sats, 1, 7);
+        paid.confirmed = false;
+        let mut known = HashMap::new();
+        made_by(&mut paid, false, &mut known);
+        let find = |id: &Txid| known.get(id);
+        let facts = facts(&find);
+        let ask = |first, coins: &[Coin], facts: &Facts<'_>| {
+            let end = end(first, coins, vec![], p2wpkh(2), rate(2), LOCK_TIME, facts);
+            end.map(|e| (e.transaction.inputs().to_vec(), e.stays))
+        };
+        let all = [paid, free, note];
+        assert_eq!(ask(newest, &all, &facts), Ok((vec![note, free], sats)));
+        // As input 0 it may wait, like a received coin.
+        let first = LastInput::for_test(paid, false);
+        let taken = vec![paid, note, free];
+        assert_eq!(ask(first, &all, &facts), Ok((taken, 0)));
+        // Whose it is has to be known.
+        let missing = split_outpoint(&paid.outpoint).0;
+        assert_eq!(
+            ask(newest, &all, &nothing_waits()),
+            Err(BuildError::MissingTransaction(missing))
+        );
+        let to = p2wpkh(9);
+        let join = join_before_end(newest, &all, to, rate(2), LOCK_TIME, &nothing_waits());
+        assert_eq!(join, Err(BuildError::MissingTransaction(missing)));
+    }
+
+    // Nor is it joined, or a reason to join: 998 others, the newest and 5 of these.
+    let row = serde_json::json!({"coins": [[1_000, 1_000]]});
+    let mut coins = many(&row, "coins", MAILBOX);
+    let mut known = HashMap::new();
+    for coin in &mut coins[..5] {
+        (coin.place, coin.confirmed) = (NOTE_CHAIN, false);
+        made_by(coin, false, &mut known);
+    }
+    coins.push(note);
+    let join = |coins: &[Coin]| {
+        let find = |id: &Txid| known.get(id);
+        let facts = facts(&find);
+        join_before_end(newest, coins, p2wpkh(9), rate(1), LOCK_TIME, &facts).unwrap()
+    };
+    let moves = join(&coins);
+    assert_eq!((moves.next, moves.stays), (None, 5_000));
+    let more = serde_json::json!({"coins": [[1_010, 1_000]]});
+    coins.extend(&many(&more, "coins", MAILBOX)[1_000..]);
+    let moves = join(&coins);
+    let joined = moves.next.unwrap();
+    assert_eq!((joined.inputs().len(), moves.stays), (1_000, 5_000));
+    assert!(joined.inputs().iter().all(|c| c.confirmed));
+}
+
+/// The warning is there for a replacement as well.
+#[test]
+fn a_replacement_says_that_its_coin_waits_on_others() {
+    for own in [false, true] {
+        let mut known = HashMap::new();
+        let mut paid = coin(1, 9_000, 0, 1);
+        paid.confirmed = false;
+        made_by(&mut paid, own, &mut known);
+        let hi = super::output::data_script(b"Hi").unwrap();
+        let outputs = [(8_000, script_at(1, 0)), (0, hi)];
+        let step = super::chain_tests::raw_tx(&[(paid.outpoint, 0)], &outputs);
+        let step = ParsedTx::parse(&step).unwrap();
+        let find = |id: &Txid| known.get(id);
+        let first = replacement_input(&step, &[paid], Cards::Next(0), &facts(&find)).unwrap();
+        assert_eq!((first.continues(), first.waits_on_others()), (false, !own));
+    }
+}
+
+/// An end starts from a mailbox rather than from a coin that waits on somebody else.
+#[test]
+fn an_end_prefers_a_mailbox_to_a_coin_that_waits_on_others() {
+    let mut known = HashMap::new();
+    let (mut paid, mut held) = (coin(1, 9_000, 0, 1), coin(2, 700, 0, 2));
+    paid.confirmed = false;
+    made_by(&mut paid, false, &mut known);
+    made_by(&mut held, false, &mut known);
+    let ask = |coins: &[Coin]| {
+        let find = |id: &Txid| known.get(id);
+        let facts = facts(&find);
+        let (none, cards) = (OpenChain::None, Cards::Next(1));
+        let Ok(EndInput::Use(first)) = end_input(none, coins, cards, rate(1), &facts) else {
+            panic!()
+        };
+        (*first.coin(), first.waits_on_others())
+    };
+    assert_eq!(ask(&[paid, held]), (held, false));
+    assert_eq!(ask(&[paid]), (paid, true));
+    held.confirmed = false;
+    held.sats = 10_000;
+    assert_eq!(ask(&[paid, held]), (paid, true), "both wait: as for a note");
 }
 
 /// Coins that wait are not joined, and received ones are no reason to.
@@ -1475,15 +1700,22 @@ fn only_coins_in_blocks_are_joined() {
     let mut coins = many(&row, "coins", MAILBOX);
     coins[200..].iter_mut().for_each(|c| c.confirmed = false);
     let last = LastInput::for_test(coins[0], false);
-    let join =
-        |coins: &[Coin]| join_before_end(last, coins, p2wpkh(9), rate(1), LOCK_TIME).unwrap();
+    let join = |coins: &[Coin]| {
+        join_before_end(last, coins, p2wpkh(9), rate(1), LOCK_TIME, &nothing_waits()).unwrap()
+    };
     let moves = join(&coins);
     assert_eq!((moves.next, moves.stays), (None, 900_000));
     // Own ones will need the room.
-    coins[200..].iter_mut().for_each(|c| c.place = NOTE_CHAIN);
-    let moves = join(&coins);
+    let mut known = HashMap::new();
+    for coin in &mut coins[200..] {
+        coin.place = NOTE_CHAIN;
+        made_by(coin, true, &mut known);
+    }
+    let find = |id: &Txid| known.get(id);
+    let facts = facts(&find);
+    let moves = join_before_end(last, &coins, p2wpkh(9), rate(1), LOCK_TIME, &facts).unwrap();
     assert_eq!(moves.next.unwrap().inputs().len(), 200);
-    let ended = end(last, &coins, vec![], p2wpkh(2), rate(1), LOCK_TIME);
+    let ended = end(last, &coins, vec![], p2wpkh(2), rate(1), LOCK_TIME, &facts);
     assert_eq!(ended, Err(BuildError::JoinFirst));
 }
 
@@ -1528,7 +1760,16 @@ fn nothing_is_moved_that_does_not_pay_for_itself_afterwards() {
     let newest = coin(0xaa, 50_000, 1, 5);
     coins.push(newest);
     let first = LastInput::for_test(newest, true);
-    let join = |coins: &[Coin]| join_before_end(first, coins, p2wpkh(9), rate(18), LOCK_TIME);
+    let join = |coins: &[Coin]| {
+        join_before_end(
+            first,
+            coins,
+            p2wpkh(9),
+            rate(18),
+            LOCK_TIME,
+            &nothing_waits(),
+        )
+    };
     assert_eq!(join(&coins).unwrap().next, None);
     coins[0].sats += 1;
     let tx = join(&coins).unwrap().next.unwrap();

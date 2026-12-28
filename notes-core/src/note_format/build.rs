@@ -631,8 +631,8 @@ pub(super) fn plan_payment(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct End {
     pub transaction: Unsigned,
-    /// The sats of the coins that it does not spend: too small, or received and not in
-    /// a block yet. The app says how much that is.
+    /// The sats of the coins that it does not spend: too small, or from somebody else
+    /// and not in a block yet. The app says how much that is.
     pub stays: u64,
 }
 
@@ -641,10 +641,10 @@ pub struct End {
 /// block that brings more than its input costs, those of mailboxes too.
 ///
 /// [`BuildError::JoinFirst`] if that is more than [`MAX_INPUTS`].
-/// [`BuildError::NotInABlock`] while a coin that the notebook paid to itself waits, so
-/// also after [`join_before_end`] until all joins are in blocks: nodes refuse an end
+/// [`BuildError::NotInABlock`] while a coin of the note chain waits that a transaction
+/// of the notebook made; `facts` say whose it is. So also after [`join_before_end`] until all joins are in blocks: nodes refuse an end
 /// behind more than 101,000 vB that wait, and a join has up to 68,000. As `first`
-/// the chain's newest coin may wait, and a received one.
+/// the chain's newest coin may wait, and one from somebody else.
 pub fn end(
     first: LastInput,
     coins: &[Coin],
@@ -652,9 +652,10 @@ pub fn end(
     rest_to: Vec<u8>,
     fee_rate: FeeRate,
     lock_time: u32,
+    facts: &Facts<'_>,
 ) -> Result<End, BuildError> {
     relayed(&payouts)?;
-    let plan = BeforeEnd::plan(coins, &first, fee_rate)?;
+    let plan = BeforeEnd::plan(coins, &first, fee_rate, facts)?;
     let first = find(coins, &first.coin().outpoint)?;
     if !plan.joins.is_empty() {
         return Err(BuildError::JoinFirst);
@@ -704,23 +705,41 @@ struct BeforeEnd {
 }
 
 impl BeforeEnd {
-    fn plan(coins: &[Coin], first: &LastInput, fee_rate: FeeRate) -> Result<Self, BuildError> {
+    fn plan(
+        coins: &[Coin],
+        first: &LastInput,
+        fee_rate: FeeRate,
+        facts: &Facts<'_>,
+    ) -> Result<Self, BuildError> {
         all_different(coins)?;
         let first_coin = find(coins, &first.coin().outpoint)?;
         // Input 0 has a place of its own if it is not one of `worth`: the newest coin,
         // or a small one.
         let apart = first.continues() || !pays_for_itself(first_coin.sats, fee_rate);
-        let others = coins.iter().filter(|c| !apart || **c != first_coin);
-        // A stranger can replace a payment that waits, and the end with it.
-        let may_go = |c: &Coin| c.confirmed || !c.place.is_received() || *c == first_coin;
-        let (mut worth, left_out): (Vec<Coin>, Vec<Coin>) =
-            others.partition(|c| may_go(c) && pays_for_itself(c.sats, fee_rate));
+        let (mut worth, mut left_out, mut waits) = (Vec::new(), Vec::new(), None);
+        for coin in coins {
+            let is_first = *coin == first_coin;
+            // An own coin stops the end, however small: at a lower fee rate it was worth
+            // joining. One that is input 0 and starts a chain can be a join as well. A
+            // stranger can pay the note chain too, but must not stop anything.
+            let is_newest = is_first && first.continues();
+            let not_asked = coin.confirmed || coin.place.is_received() || is_newest;
+            let own_waits = !not_asked && !facts.waits_on_others(coin)?;
+            if own_waits {
+                waits.get_or_insert(coin.outpoint);
+            }
+            if is_first && apart {
+                continue;
+            }
+            // Somebody else can replace a payment that waits, and the end with it.
+            let may_go = coin.confirmed || own_waits || is_first;
+            if may_go && pays_for_itself(coin.sats, fee_rate) {
+                worth.push(*coin);
+            } else {
+                left_out.push(*coin);
+            }
+        }
         largest_first(&mut worth);
-        // Any own coin stops the end, however small: at a lower fee rate it was worth
-        // joining. One that is input 0 and starts a chain can be a join as well.
-        let is_newest = |c: &Coin| first.continues() && *c == first_coin;
-        let stops = |c: &&Coin| !(c.confirmed || c.place.is_received() || is_newest(c));
-        let waits = coins.iter().find(stops);
         let room = MAX_INPUTS - usize::from(apart);
 
         let ready: Vec<Coin> = worth.iter().filter(|c| c.confirmed).copied().collect();
@@ -745,7 +764,7 @@ impl BeforeEnd {
         ];
         Ok(BeforeEnd {
             joins,
-            waits: waits.map(|c| c.outpoint),
+            waits,
             stays: sum(stays.into_iter()).ok_or(BuildError::Amounts)?,
             worth,
         })
@@ -794,7 +813,7 @@ impl Moves {
 /// The joins before an end with more coins than fit (6.3). `coins` are all coins of
 /// the notebook, and `first` is what [`super::coins::end_input`] chose from them. If
 /// that is the chain's newest coin it is never joined, and coins that wait are not
-/// either. Ask for `first` again each time. When there is nothing (more) to join,
+/// either; `facts` as in [`end`]. Ask for `first` again each time. When there is nothing (more) to join,
 /// `next` is `None`: then [`end`], which says itself if it has to wait for a block.
 pub fn join_before_end(
     first: LastInput,
@@ -802,8 +821,9 @@ pub fn join_before_end(
     change: Vec<u8>,
     fee_rate: FeeRate,
     lock_time: u32,
+    facts: &Facts<'_>,
 ) -> Result<Moves, BuildError> {
-    let plan = BeforeEnd::plan(coins, &first, fee_rate)?;
+    let plan = BeforeEnd::plan(coins, &first, fee_rate, facts)?;
     Moves::first_of(&plan.joins, plan.stays, change, fee_rate, lock_time)
 }
 

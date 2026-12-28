@@ -276,15 +276,15 @@ fn a_whole_chain_is_written_signed_and_read() {
     let Ok(EndInput::Use(last)) = asked else {
         panic!("{asked:?}")
     };
-    let end_now = |coins: &[Coin]| {
+    let end_now = |world: &World| {
         let (friends, rest) = (vec![friend(1_000)], friend(0).script_pubkey);
-        end(last, coins, friends, rest, rate(2), 0)
+        world.with_facts(|facts| end(last, &world.coins, friends, rest, rate(2), 0, facts))
     };
     // The newest coin may wait, what was moved from the mailbox may not.
-    let waits = end_now(&world.coins);
+    let waits = end_now(&world);
     assert!(matches!(waits, Err(BuildError::NotInABlock(_))));
     world.coins.iter_mut().for_each(|c| c.confirmed = true);
-    let ended = end_now(&world.coins).unwrap();
+    let ended = end_now(&world).unwrap();
     assert_eq!(ended.stays, 0);
     assert_eq!(
         classify(&world.send(&ended.transaction, 0)),
