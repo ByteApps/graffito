@@ -97,9 +97,10 @@ pub enum BuildError {
     /// The chain's newest coin lies on a mailbox that would be emptied, which would
     /// break the chain. A note or a payment from it moves it to the note chain.
     NewestCoin(parse::Outpoint),
-    /// More coins than one end takes: first [`build::join_before_end`]. If that has
-    /// no transaction, coins have to get into a block before.
+    /// More coins than one end takes: first [`build::join_before_end`].
     JoinFirst,
+    /// The end waits until this coin, which the notebook paid to itself, is in a block.
+    NotInABlock(parse::Outpoint),
     /// The transaction is no step of a chain.
     NotAStep,
     /// A coin was named that is not among the coins.
@@ -138,6 +139,7 @@ impl core::fmt::Display for BuildError {
             BuildError::ChainIsOpen(_) => "the notebook has an open chain",
             BuildError::NewestCoin(_) => "this would break the notebook's chain",
             BuildError::JoinFirst => "too many coins for one transaction",
+            BuildError::NotInABlock(_) => "some money is not in a block yet",
             BuildError::NotAStep => "not a note",
             BuildError::UnknownCoin => "a coin is not known",
             BuildError::SameCoinTwice => "a coin is there twice",

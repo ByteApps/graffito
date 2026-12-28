@@ -4,7 +4,7 @@
 //! Nothing here asks a server. What the chain says comes in, and what is
 //! missing is an error, never a guess.
 
-use super::build::{can_empty, FeeRate};
+use super::build::{emptying, FeeRate};
 use super::kdf::tagged_hash;
 use super::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use super::read::Note;
@@ -22,6 +22,14 @@ const RECEIVE: u32 = 0;
 pub struct Place {
     pub chain: u32,
     pub index: u32,
+}
+
+impl Place {
+    /// Whether strangers are given such an address. All others get the notebook's own
+    /// change and what it moves.
+    pub(super) fn is_received(self) -> bool {
+        self.chain == RECEIVE
+    }
 }
 
 /// An unspent coin of the notebook.
@@ -50,7 +58,7 @@ impl Cards {
     /// Whether coins at this place are coins of a mailbox (4.6): every even
     /// receive index, also that of a card not made yet.
     pub fn is_mailbox(self, place: Place) -> bool {
-        self != Cards::Never && place.chain == RECEIVE && place.index.is_multiple_of(2)
+        self != Cards::Never && place.is_received() && place.index.is_multiple_of(2)
     }
 
     /// Whether the emptying step before the next card spends this coin.
@@ -267,10 +275,11 @@ impl FirstInput {
 /// may be a coin of a mailbox. That is why no note takes it. This compiles:
 ///
 /// ```
-/// use notes_core::note_format::{build::Draft, coins::FirstInput};
-/// fn note(first: FirstInput) {
+/// use notes_core::note_format::{build::Draft, coins::FirstInput, self_note::SelfNoteKey};
+/// fn note(first: FirstInput, key: &SelfNoteKey) {
 ///     let _ = Draft::card_hash(first, &[]);
 ///     let _ = Draft::public(first, vec![], "Hi", None);
+///     let _ = Draft::self_note(first, key, "Hi", None);
 /// }
 /// ```
 ///
@@ -334,7 +343,8 @@ pub enum NoteInput {
     /// All coins are coins of mailboxes: first [`super::build::empty_mailboxes`],
     /// then the next card.
     EmptyMailboxFirst,
-    /// The coins lie on mailboxes and cannot be moved now.
+    /// The coins lie on mailboxes and cannot be moved now: too small, not in a block
+    /// yet, or of a later card.
     AddMoneyFirst,
     NoCoin,
 }
@@ -356,11 +366,12 @@ pub fn note_input(
     let mut free: Vec<Coin> = coins.to_vec();
     free.retain(|c| !cards.is_mailbox(c.place));
     if free.is_empty() && !coins.is_empty() {
-        return Ok(if can_empty(coins, cards, fee_rate)? {
-            NoteInput::EmptyMailboxFirst
-        } else {
-            NoteInput::AddMoneyFirst
-        });
+        let (moved, _) = emptying(coins, cards, fee_rate)?;
+        if moved.is_empty() {
+            return Ok(NoteInput::AddMoneyFirst);
+        }
+        none_continues(moved.iter().flatten(), facts)?;
+        return Ok(NoteInput::EmptyMailboxFirst);
     }
     largest_first(&mut free);
     // Every coin is asked for before one is taken: a missing fact about any of
@@ -412,6 +423,16 @@ fn starts_a_chain(coin: &Coin, facts: &Facts<'_>) -> Result<bool, BuildError> {
         AsInput0::Continues => Err(BuildError::ChainIsOpen(coin.outpoint)),
         answer => Ok(answer == AsInput0::StartsAChain),
     }
+}
+
+/// The same for coins that are only spent: they may be any but the newest of a chain.
+pub(super) fn none_continues<'c>(
+    coins: impl IntoIterator<Item = &'c Coin>,
+    facts: &Facts<'_>,
+) -> Result<(), BuildError> {
+    coins
+        .into_iter()
+        .try_for_each(|coin| starts_a_chain(coin, facts).map(|_| ()))
 }
 
 /// Input 0 of a waiting step of this app, for its replacement with
@@ -474,9 +495,7 @@ pub(super) fn payment_chain<'c>(
             PaymentChain::WithoutCard(first)
         });
     }
-    for coin in may_take {
-        starts_a_chain(coin, facts)?;
-    }
+    none_continues(may_take, facts)?;
     Ok(PaymentChain::None)
 }
 

@@ -821,13 +821,13 @@ def pays_for_itself(coin, rate):
 
 
 def moved(coins, rate):
-    """4.6: what one transaction to the notebook's own next address leaves of these coins, or None: too little to move."""
+    """4.6: what one transaction to the notebook's own next address leaves of these coins, or None: it is not made."""
     left = sum(c[0] for c in coins) - rate * vsize(0, [], len(coins))
-    return left if coins and left >= DUST else None
+    return left if coins and left >= DUST and pays_for_itself((left,), rate) else None
 
 
 def emptying(coins, rate):
-    """4.6: the coins of each transaction of the emptying step, and those that stay."""
+    """4.6: the coins of each transaction of the emptying step, and those that stay. All are in blocks."""
     small = [c for c in coins if not pays_for_itself(c, rate)]
     coins, made = largest_first(c for c in coins if pays_for_itself(c, rate)), []
     while moved(coins[:MAX_INPUTS], rate) is not None:
@@ -844,19 +844,22 @@ def emptied(coins, g, rate):
     return [c for c in used if c not in stay]
 
 
-def before_end(coins, newest, rate, waiting=()):
+def before_end(coins, first, continues, rate, own_waiting=(), received_waiting=()):
     """6.3: what sends all money away needs next: ("join", coins), ("wait", None) or ("end", (coins, those that stay)).
-    waiting: coins that are not in a block. newest: the chain's newest coin, or None."""
-    worth = largest_first(c for c in coins if c != newest and pays_for_itself(c, rate))
-    small = [c for c in coins if c != newest and not pays_for_itself(c, rate)]
-    room = MAX_INPUTS - bool(newest)  # without it the largest coin is input 0
-    if len(worth) > room:
-        ready = [c for c in worth if c not in waiting][:MAX_INPUTS]
-        if len(ready) > 1 and (moved(ready, rate) or 0) > rate * INPUT_VSIZE:
+    first: input 0, one of the coins; continues: whether it is the chain's newest coin. The last two are the coins that are
+    not in a block, by the chain they lie on."""
+    apart = continues or not pays_for_itself(first, rate)  # input 0 has a place of its own
+    worth = largest_first(c for c in coins if pays_for_itself(c, rate) and (c == first or c not in received_waiting)
+                          and not (apart and c == first))
+    if len(worth) > MAX_INPUTS - apart:
+        ready = [c for c in worth if c not in own_waiting and c not in received_waiting][:MAX_INPUTS]
+        if len(ready) > 1 and moved(ready, rate) is not None:
             return "join", ready
-        if waiting:
-            return "wait", None
-    return "end", ([newest] * bool(newest) + worth[:room], worth[room:] + small)
+    if any(not (continues and c == first) for c in own_waiting):
+        return "wait", None
+    used = [first] + [c for c in worth if c != first][:MAX_INPUTS - 1]
+    gone = set(used)
+    return "end", (used, [c for c in coins if c not in gone])
 
 
 def first_coin(view, scripts, coins, mailboxes=(), later=()):
@@ -1965,32 +1968,44 @@ def build():
             ("1,001 coins, the last one large enough", [[1001, 600]], 2),
             ("the largest go first", [[1000, 294], [500, 5_000]], 2), ("nothing pays for itself", [[1500, 294]], 5),
             ("small coins do not hold back a real one", [[1, 10_000], [999, 294]], 10),
-            ("coins that pay for themselves, but not for the transaction", [[1, 700], [1, 294]], 5)):
+            ("coins that pay for themselves, but not for the transaction", [[1, 700], [1, 294]], 5),
+            ("what is left would not pay for itself", [[1, 890]], 5)):
         made, stay = emptying(many(groups), rate)
         v["many_coins"]["emptying"].append({
             "what": n, "coins": groups, "sats_per_vbyte": rate, "stays": sum(c[0] for c in stay),
             "transactions": [{"inputs": len(t), "change": moved(t, rate)} for t in made]})
-    for n, groups, newest, rate in (
+    for n, groups, newest, rate, *more in (
             ("1,000 coins with the newest one", [[999, 294]], 50_000, 2), ("1,001 coins with the newest one", [[1000, 294]], 50_000, 2),
             ("1,000 coins, no open chain", [[1000, 294]], None, 2), ("1,001 coins, no open chain", [[1001, 294]], None, 2),
             ("two joins", [[2500, 294]], 50_000, 2), ("some too small for a join", [[1200, 600], [1500, 294]], 50_000, 5),
             ("too small coins are no reason to join", [[1500, 294], [3, 9_000]], 50_000, 5),
             ("an input costs what the coin has", [[1, 340], [1, 341]], 50_000, 5),
             ("a join would leave nothing worth moving", [[1200, 1_225]], 50_000, 18),
-            ("1,000 coins and small ones, no open chain", [[1000, 1_000], [5, 294]], None, 5)):
+            ("1,000 coins and small ones, no open chain", [[1000, 1_000], [5, 294]], None, 5),
+            ("999 coins behind an input 0 that costs more than it has, and received ones that wait", [[999, 1_000]], None, 5,
+             {"first": 200, "received_and_waiting": [[3, 9_000]]}),
+            ("1,000 coins behind such an input 0: after the join, that is input 0", [[1000, 1_000]], None, 5,
+             {"first": 200, "received_and_waiting": [[3, 9_000]]})):
+        more = more[0] if more else {}
         new = newest and (newest, bytes(35) + b"\x01")
-        coins, joins, waiting = many(groups) + [new] * bool(new), [], []
-        while (step := before_end(coins, new, rate, waiting))[0] == "join":
+        small = "first" in more and (more["first"], bytes(35) + b"\x03")
+        late = [(sats, op[:35] + b"\x04") for sats, op in many(more.get("received_and_waiting", []))]
+        coins, joins, waiting = many(groups) + [c for c in (new, small) if c] + late, [], []
+
+        def next_step(own_waiting):
+            first = new or not joins and small or largest_first(coins)[0]
+            return before_end(coins, first, bool(new), rate, own_waiting, late)
+        while (step := next_step(waiting))[0] == "join":
             joins.append(step[1])
             waiting.append((moved(step[1], rate), bytes([len(joins)]) + bytes(34) + b"\x02"))
             gone = set(step[1])
             coins = [c for c in coins if c not in gone] + waiting[-1:]
-        again = before_end(coins, new, rate)  # the same end when the joins are in blocks
-        assert again == step or step[0] == "wait", n
+        assert step[0] == ("wait" if joins else "end"), n
+        again = next_step(())  # when the joins are in blocks
         assert again[0] == "end", n
         used, stay = again[1]
         v["many_coins"]["end"].append({
-            "what": n, "newest": newest, "coins": groups, "sats_per_vbyte": rate,
+            "what": n, "newest": newest, "coins": groups, "sats_per_vbyte": rate, **more,
             "joins": [{"inputs": len(j), "change": moved(j, rate)} for j in joins],
             "end": {"inputs": len(used), "payout": sum(c[0] for c in used) - rate * vsize(0, [bytes([0xFF, 1, END])], len(used))},
             "stays": sum(c[0] for c in stay)})

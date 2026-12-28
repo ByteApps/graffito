@@ -5588,6 +5588,18 @@
     "sats_per_vbyte": 5,
     "stays": 994,
     "transactions": []
+   },
+   {
+    "what": "what is left would not pay for itself",
+    "coins": [
+     [
+      1,
+      890
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "stays": 890,
+    "transactions": []
    }
   ],
   "end": [
@@ -5800,6 +5812,59 @@
      "payout": 659710
     },
     "stays": 1470
+   },
+   {
+    "what": "999 coins behind an input 0 that costs more than it has, and received ones that wait",
+    "newest": null,
+    "coins": [
+     [
+      999,
+      1000
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "first": 200,
+    "received_and_waiting": [
+     [
+      3,
+      9000
+     ]
+    ],
+    "joins": [],
+    "end": {
+     "inputs": 1000,
+     "payout": 658910
+    },
+    "stays": 27000
+   },
+   {
+    "what": "1,000 coins behind such an input 0: after the join, that is input 0",
+    "newest": null,
+    "coins": [
+     [
+      1000,
+      1000
+     ]
+    ],
+    "sats_per_vbyte": 5,
+    "first": 200,
+    "received_and_waiting": [
+     [
+      3,
+      9000
+     ]
+    ],
+    "joins": [
+     {
+      "inputs": 1000,
+      "change": 659780
+     }
+    ],
+    "end": {
+     "inputs": 1,
+     "payout": 659160
+    },
+    "stays": 27200
    }
   ],
   "payments": [

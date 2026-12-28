@@ -282,8 +282,8 @@ used at once in a payment (4.6), or as a further input behind an allowed input 0
 a new chain the writer takes the largest allowed coin that is not a coin of a mailbox (4.6), of equal ones the one with
 the smaller outpoint, compared as bytes; only if it has no allowed one does it pay the largest other one to itself. With
 coins of a mailbox only, it empties the mailbox first and makes the next card (4.6). If even that step has no coin,
-because all lie on mailboxes of cards after the next one or are too small to move (4.6), nothing is written: the owner
-adds money, or sends all of it away. An owner who wants a new chain although the old one is open pays the newest coin to the notebook itself.
+because all lie on mailboxes of cards after the next one, are too small to move or are not in a block yet (4.6), nothing
+is written: the owner waits for a block, adds money, or sends all of it away. An owner who wants a new chain although the old one is open pays the newest coin to the notebook itself.
 
 What this covers: the first transaction of a notebook (its coin is a top-up, so the first card starts the chain); a coin
 from the change position of a stranger's note, also when it was paid to a mailbox (second row); and an
@@ -378,15 +378,18 @@ mailbox leave in two ways only:
 
 - by the **emptying step**, one or more transactions without data outputs, each to its own next note address of the
   notebook, which are followed by a new card. Before card `g` it takes the coins of the mailboxes of the cards 0 to `g` that
-  pay for themselves, the largest first (in the order of step 1 above), up to 1,000 in each transaction. Those of later cards
-  stay until their card is made;
-- when all money of the notebook is sent away (6.3). Then every coin goes along that pays for itself.
+  are in a block and pay for themselves, the largest first (in the order of step 1 above), up to 1,000 in each transaction.
+  Those of later cards stay until their card is made;
+- when all money of the notebook is sent away (6.3).
 
 **A coin pays for itself** if it brings more than its input costs: more sats than the fee for 68 vB. Any other coin stays
-where it is, so small coins from a stranger never hold back a real one beside them. A transaction of the emptying step whose
-coins together still bring less than its fee and 294 sats is not made either. The card is made without the coins that stay.
+where it is, so small coins from a stranger never hold back a real one beside them. A transaction that moves coins (one of
+the emptying step, or a join before the end, 6.3) is made only if what it leaves pays for itself too and is at least 294
+sats. The card is made without the coins that stay.
 
-The app counts all these coins in the balance, says why a payment does not use them, and says how much is too small to move.
+The app counts all these coins in the balance, says why a payment does not use them, and says how much stays because it is
+too small or not in a block yet. If it finds no open chain, it still asks 4.2 about every coin it would move, and moves
+nothing if one of them continues a chain or a transaction is missing.
 If the chain's newest coin lies on one of the mailboxes to be emptied (another wallet with the same phrase can put it
 there), the app moves nothing until a note or a payment has moved that coin on.
 
@@ -494,16 +497,21 @@ That is what a writer makes; what a reader does with more bytes or more data out
 All other outputs come before it and are payouts; none is a change. The chain ends. A writer MUST use this record when it
 sends all money away. After it, the notebook can start a new chain, and its owner hands out the card again.
 
-**Which coins.** The end spends input 0 (4.2) and every other coin that pays for itself (4.6). The others stay behind, since
-each would make the payout smaller, and the app says how much that is.
+**Which coins.** The end spends input 0 (4.2), whatever it brings, and every other coin that is in a block and pays for
+itself (4.6). The others stay behind, and the app says how much that is.
+
+**Coins that are not in a block.** Input 0 may wait if it is the chain's newest coin or lies on the receive chain. Another
+waiting coin of the receive chain stays behind: a stranger can have paid it and can still replace it. Every other waiting
+coin of the note chain, also a small one, makes the end wait until it is in a block: it is the notebook's own change or a
+join. The app says that some money is still on its way. The owner waits for it, or leaves behind what was received.
 
 **More coins than fit.** The end has at most 1,000 inputs (4.6). If more coins than that go along, the app first joins
 coins: as in the emptying step, the largest first, up to 1,000 in each transaction, without data outputs, each to its own
 next note address of the notebook, until the rest fits. Coins of a mailbox may be joined too, because all money leaves. The
-chain's newest coin MUST NOT be joined, and a coin that is not in a block is not. The app waits until all these transactions
-are in blocks and then makes the end: common nodes refuse a transaction that has more than 101,000 vB together with the
-waiting ones before it. A join whose output would not pay for itself is not made; if too many coins
-are left because of that, the end takes the largest and the others stay behind as well.
+chain's newest coin MUST NOT be joined, and a coin that is not in a block is not. What the joins leave lies on the note
+chain, so the end waits until all of them are in blocks. Common nodes would refuse it before: they take no transaction that
+has more than 101,000 vB together with the waiting ones before it. If too many coins are left because a join would leave too
+little (4.6), the end takes the largest and the others stay behind as well.
 
 A confirmed spend that is no step breaks the chain (9.3), and nobody can tell whether the owner meant it. The end record
 says that the owner did.
@@ -1316,7 +1324,7 @@ published vectors of each standard (named in `primitives.py`), then recomputes
 | `next_index`, `next_notebook` | 3.1, 3.3 |
 | `coin_as_input_0`, `first_coin_of_a_chain`, `newest_coin`, `two_open_chains` | 4.2, 9.7 |
 | `oversized_step`: stored without the long run of equal bytes. The transaction is `raw_start`, then `fill` repeated `fill_count` times, then `raw_end`, witness included; before it stand `funding`, `t0 card hash` and `t1 public note` of `chain` | 4.2, 6.4 |
-| `payments_without_text`, `mailbox_coins`, `many_coins` (as numbers: how many coins, and the sats of each) | 4.6, 6.3 |
+| `payments_without_text`, `mailbox_coins`, `many_coins` (as numbers: how many coins, and the sats of each; `first` is an input 0 that starts a chain, until a join takes its place, and `received_and_waiting` are not in a block) | 4.6, 6.3 |
 | `card`, `card_shared`, `card_checks`, `x25519_keys_refused`, `card_commitment_checks`, `card_replacement`, `promise`, `card_hash_after_restore` | 7 |
 | `card_records_that_count`: every layout, for the contact and for the owner. `handed_over` is the result when the card of the row is given to the contact, `walk_back_ends_here` when the app wrote that hash and goes back one step | 7.6, 7.8, 9.3, 9.4, 4.2 |
 | `text_accepted`, `text_refused`, `split_text` (small limits test the rule), `op_return_scripts` | 4.3, 5 |

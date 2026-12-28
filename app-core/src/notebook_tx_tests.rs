@@ -18,6 +18,7 @@ use notes_core::note_format::parse::ParsedTx;
 use notes_core::note_format::read::Note;
 use notes_core::note_format::self_note::{open_self_note, SelfNoteKey};
 use notes_core::note_format::shape::{classify, passes_on_to, Class};
+use notes_core::note_format::BuildError;
 use notes_core::tx::TxOut;
 use notes_core::Network;
 
@@ -263,7 +264,10 @@ fn a_whole_chain_is_written_signed_and_read() {
 
     let i = next();
     let chain = OpenChain::At(newest);
-    let moves = empty_mailboxes(chain, &world.coins, cards, script(1, i), rate(2), 0).unwrap();
+    let moves = world.with_facts(|facts| {
+        empty_mailboxes(chain, &world.coins, cards, script(1, i), rate(2), 0, facts)
+    });
+    let moves = moves.unwrap();
     assert_eq!((moves.then, moves.stays), (0, 0));
     let tx = moves.next.unwrap();
     assert_eq!(classify(&world.send(&tx, i)), Class::Payment);
@@ -272,15 +276,15 @@ fn a_whole_chain_is_written_signed_and_read() {
     let Ok(EndInput::Use(last)) = asked else {
         panic!("{asked:?}")
     };
-    let ended = end(
-        last,
-        &world.coins,
-        vec![friend(1_000)],
-        friend(0).script_pubkey,
-        rate(2),
-        0,
-    )
-    .unwrap();
+    let end_now = |coins: &[Coin]| {
+        let (friends, rest) = (vec![friend(1_000)], friend(0).script_pubkey);
+        end(last, coins, friends, rest, rate(2), 0)
+    };
+    // The newest coin may wait, what was moved from the mailbox may not.
+    let waits = end_now(&world.coins);
+    assert!(matches!(waits, Err(BuildError::NotInABlock(_))));
+    world.coins.iter_mut().for_each(|c| c.confirmed = true);
+    let ended = end_now(&world.coins).unwrap();
     assert_eq!(ended.stays, 0);
     assert_eq!(
         classify(&world.send(&ended.transaction, 0)),

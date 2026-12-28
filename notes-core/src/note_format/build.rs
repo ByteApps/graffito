@@ -9,8 +9,8 @@
 //! and change 4.1 allows too, is not built here.
 
 use super::coins::{
-    all_different, find, largest_first, payment_chain, Cards, Coin, Facts, FirstInput, LastInput,
-    OpenChain, PaymentChain,
+    all_different, find, largest_first, none_continues, payment_chain, Cards, Coin, Facts,
+    FirstInput, LastInput, OpenChain, PaymentChain,
 };
 use super::kdf::tagged_hash;
 use super::output::{public_note, read_output, record_note, DataOutput};
@@ -631,18 +631,20 @@ pub(super) fn plan_payment(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct End {
     pub transaction: Unsigned,
-    /// The sats of the coins that it does not spend. The app says how much that is.
+    /// The sats of the coins that it does not spend: too small, or received and not in
+    /// a block yet. The app says how much that is.
     pub stays: u64,
 }
 
 /// Ends the notebook (6.3): `payouts` are paid, and `rest_to` gets what is left.
-/// `coins` are all coins of the notebook. Spent are `first` and every other one
-/// that brings more than its input costs, those of mailboxes too.
+/// `coins` are all coins of the notebook. Spent are `first` and every other one in a
+/// block that brings more than its input costs, those of mailboxes too.
 ///
-/// [`BuildError::JoinFirst`] if that is more than [`MAX_INPUTS`]. NOT noticed here:
-/// after [`join_before_end`] the caller calls this only when all those transactions
-/// are in blocks. Nodes refuse an end behind more than 101,000 vB that wait, and a
-/// join has up to 68,000.
+/// [`BuildError::JoinFirst`] if that is more than [`MAX_INPUTS`].
+/// [`BuildError::NotInABlock`] while a coin that the notebook paid to itself waits, so
+/// also after [`join_before_end`] until all joins are in blocks: nodes refuse an end
+/// behind more than 101,000 vB that wait, and a join has up to 68,000. As `first`
+/// the chain's newest coin may wait, and a received one.
 pub fn end(
     first: LastInput,
     coins: &[Coin],
@@ -654,8 +656,11 @@ pub fn end(
     relayed(&payouts)?;
     let plan = BeforeEnd::plan(coins, &first, fee_rate)?;
     let first = find(coins, &first.coin().outpoint)?;
-    if plan.waits || !plan.joins.is_empty() {
+    if !plan.joins.is_empty() {
         return Err(BuildError::JoinFirst);
+    }
+    if let Some(coin) = plan.waits {
+        return Err(BuildError::NotInABlock(coin));
     }
     let mut inputs = vec![first];
     let others = plan.worth.iter().filter(|c| **c != first);
@@ -687,14 +692,14 @@ fn worth_of(coins: &[Coin]) -> Result<u64, BuildError> {
 
 /// What has to happen before an end (6.3).
 struct BeforeEnd {
-    /// The coins that bring more than their input costs, without the chain's newest
-    /// one, the largest first.
+    /// The coins that go along, the largest first, without an input 0 that has a place
+    /// of its own.
     worth: Vec<Coin>,
     /// The coins of each join. Empty when the end can be made, or has to wait.
     joins: Vec<Vec<Coin>>,
-    /// Even then there are too many, and some are not in a block yet.
-    waits: bool,
-    /// The sats of the coins that stay when all joins are made.
+    /// A coin that the notebook paid to itself and that is not in a block yet.
+    waits: Option<Outpoint>,
+    /// The sats of the coins that stay when all joins are made, as far as is known.
     stays: u64,
 }
 
@@ -706,30 +711,41 @@ impl BeforeEnd {
         // or a small one.
         let apart = first.continues() || !pays_for_itself(first_coin.sats, fee_rate);
         let others = coins.iter().filter(|c| !apart || **c != first_coin);
-        let (mut worth, small): (Vec<Coin>, Vec<Coin>) =
-            others.partition(|c| pays_for_itself(c.sats, fee_rate));
+        // A stranger can replace a payment that waits, and the end with it.
+        let may_go = |c: &Coin| c.confirmed || !c.place.is_received() || *c == first_coin;
+        let (mut worth, left_out): (Vec<Coin>, Vec<Coin>) =
+            others.partition(|c| may_go(c) && pays_for_itself(c.sats, fee_rate));
         largest_first(&mut worth);
+        // Any own coin stops the end, however small: at a lower fee rate it was worth
+        // joining. One that is input 0 and starts a chain can be a join as well.
+        let is_newest = |c: &Coin| first.continues() && *c == first_coin;
+        let stops = |c: &&Coin| !(c.confirmed || c.place.is_received() || is_newest(c));
+        let waits = coins.iter().find(stops);
         let room = MAX_INPUTS - usize::from(apart);
 
         let ready: Vec<Coin> = worth.iter().filter(|c| c.confirmed).copied().collect();
         let mut left = worth.len();
         let mut joins = Vec::new();
         for some in ready.chunks(MAX_INPUTS) {
-            // What a join leaves has to be worth its input in the end.
-            let leaves = moved(some, fee_rate)?;
-            let pays = some.len() > 1 && leaves.is_some_and(|sats| pays_for_itself(sats, fee_rate));
-            if left <= room || !pays {
+            if left <= room || some.len() == 1 || moved(some, fee_rate)?.is_none() {
                 break;
             }
             left -= some.len() - 1;
             joins.push(some.to_vec());
         }
-        let waits = left > room && worth.len() > ready.len();
-        let beyond = if waits { 0 } else { left.saturating_sub(room) };
-        let stays = [worth_of(&small)?, worth_of(&worth[worth.len() - beyond..])?];
+        // What waits may still be joined.
+        let beyond = if waits.is_some() {
+            0
+        } else {
+            left.saturating_sub(room)
+        };
+        let stays = [
+            worth_of(&left_out)?,
+            worth_of(&worth[worth.len() - beyond..])?,
+        ];
         Ok(BeforeEnd {
             joins,
-            waits,
+            waits: waits.map(|c| c.outpoint),
             stays: sum(stays.into_iter()).ok_or(BuildError::Amounts)?,
             worth,
         })
@@ -745,8 +761,10 @@ pub struct Moves {
     pub next: Option<Unsigned>,
     /// How many follow after it.
     pub then: usize,
-    /// The sats of the coins that stay where they are, because they are too small.
-    /// The app says how much that is.
+    /// The sats of the coins that stay where they are, because they are too small or
+    /// not in a block yet. The app says how much that is. Before an end it is an
+    /// ESTIMATE: input 0 is chosen again after each join, and coins get into blocks.
+    /// What counts is [`End::stays`].
     pub stays: u64,
 }
 
@@ -777,7 +795,7 @@ impl Moves {
 /// the notebook, and `first` is what [`super::coins::end_input`] chose from them. If
 /// that is the chain's newest coin it is never joined, and coins that wait are not
 /// either. Ask for `first` again each time. When there is nothing (more) to join,
-/// `next` is `None`: then [`end`], after all joins are in blocks.
+/// `next` is `None`: then [`end`], which says itself if it has to wait for a block.
 pub fn join_before_end(
     first: LastInput,
     coins: &[Coin],
@@ -809,11 +827,13 @@ fn move_coins(
     assemble(coins, &asked, lock_time)
 }
 
-/// What such a transaction leaves of these coins. `None`: less than its fee and 294
-/// sats.
+/// What a transaction of the emptying step or a join leaves of these coins (4.6).
+/// `None`: it is not made, because that is less than 294 sats or does not pay for
+/// itself.
 fn moved(coins: &[Coin], fee_rate: FeeRate) -> Result<Option<u64>, BuildError> {
     let any_change = [&[0, 20][..], &[0; 20]].concat();
-    Ok(move_coins(coins, any_change, fee_rate, 0)?.and_then(|t| t.rest))
+    let left = move_coins(coins, any_change, fee_rate, 0)?.and_then(|t| t.rest);
+    Ok(left.filter(|sats| pays_for_itself(*sats, fee_rate)))
 }
 
 /// Pays the coin of [`super::coins::NoteInput::PayToNotebookFirst`] to the
@@ -828,9 +848,12 @@ pub fn pay_to_notebook(
 }
 
 /// The emptying step before the next card (4.6): one or more transactions, over the
-/// coins of the mailboxes up to that card that bring more than their inputs cost.
-/// `coins` are all coins of the notebook. Without a transaction the card is made at
-/// once.
+/// coins of the mailboxes up to that card that are in blocks and bring more than their
+/// inputs cost. `coins` are all coins of the notebook. Without a transaction the card
+/// is made at once.
+///
+/// If no chain is said to be open, every coin that would be moved is asked for as in
+/// [`super::coins::note_input`], and one that continues a chain stops it.
 ///
 /// [`BuildError::NewestCoin`] if there is something to move and the chain's newest
 /// coin lies on one of these mailboxes: nothing is moved before that coin has gone.
@@ -841,27 +864,31 @@ pub fn empty_mailboxes(
     change: Vec<u8>,
     fee_rate: FeeRate,
     lock_time: u32,
+    facts: &Facts<'_>,
 ) -> Result<Moves, BuildError> {
     all_different(coins)?;
     let (made, stays) = emptying(coins, cards, fee_rate)?;
-    if let OpenChain::At(newest) = chain {
-        let newest = find(coins, &newest)?;
-        if !made.is_empty() && cards.empties_now(newest.place) {
-            return Err(BuildError::NewestCoin(newest.outpoint));
+    match chain {
+        OpenChain::At(newest) => {
+            let newest = find(coins, &newest)?;
+            if !made.is_empty() && cards.empties_now(newest.place) {
+                return Err(BuildError::NewestCoin(newest.outpoint));
+            }
         }
+        OpenChain::None => none_continues(made.iter().flatten(), facts)?,
     }
     Moves::first_of(&made, stays, change, fee_rate, lock_time)
 }
 
 /// The coins of each transaction of the emptying step, and the sats that stay.
-fn emptying(
+pub(super) fn emptying(
     coins: &[Coin],
     cards: Cards,
     fee_rate: FeeRate,
 ) -> Result<(Vec<Vec<Coin>>, u64), BuildError> {
     let there = coins.iter().filter(|c| cards.empties_now(c.place));
-    let (mut worth, small): (Vec<Coin>, Vec<Coin>) =
-        there.partition(|c| pays_for_itself(c.sats, fee_rate));
+    let (mut worth, left_out): (Vec<Coin>, Vec<Coin>) =
+        there.partition(|c| c.confirmed && pays_for_itself(c.sats, fee_rate));
     largest_first(&mut worth);
     let mut made = Vec::new();
     let mut rest = worth.as_slice();
@@ -874,14 +901,5 @@ fn emptying(
         made.push(some.to_vec());
         rest = more;
     }
-    Ok((made, worth_of(&[rest, &small].concat())?))
-}
-
-/// Whether [`empty_mailboxes`] has a transaction to make.
-pub(super) fn can_empty(
-    coins: &[Coin],
-    cards: Cards,
-    fee_rate: FeeRate,
-) -> Result<bool, BuildError> {
-    Ok(!emptying(coins, cards, fee_rate)?.0.is_empty())
+    Ok((made, worth_of(&[rest, &left_out].concat())?))
 }
