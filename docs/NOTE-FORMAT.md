@@ -28,7 +28,7 @@ Open points are marked **OPEN** and collected in section 11.
 5. A sealed note works only in the transaction it was made for, with the recipients it was made for.
 6. A reader can prove that a note was written by the notebook that a contact card belongs to. One case is excepted, in
    which another wallet has given the notebook's chain away (1.3). An owner can close it for private notes with the
-   **sender proof** (7.8), which is optional and off by default.
+   **sender proof** (7.8), which is on by default and can be turned off.
 7. All recipients of one private note see the same text.
 
 ### 1.2 What it does not do
@@ -63,7 +63,7 @@ Open points are marked **OPEN** and collected in section 11.
   looks like a note: the memo shows as a public note of the owner. If the output right before the text is the payee's,
   and it is P2WPKH, the chain goes on at **the payee**. From then on the payee's transactions with a text count for
   every contact as public notes of the owner. **Without the sender proof, the payee can also send private notes that show
-  as the owner's;** that is the price of leaving it off. With it (7.8) the owner's contacts see "sender cannot be checked"
+  as the owner's;** that is the price of turning it off. With it (7.8) the owner's contacts see "sender cannot be checked"
   on such private notes. Public notes have no such proof. Somebody who asks for such a payment can intend exactly this.
   The payee **cannot read** private notes, old or
   later ones, and cannot make a contact seal to another key or send to another mailbox without being asked (7.6). It
@@ -579,7 +579,7 @@ mailbox        20      hash of the P2WPKH address for notes
 receive key    1,216   pk(g)
 proof key      32      proof(g), 3.2
 next           32      commitment to the next card, 7.3
-name length    1       bits 0..6: 0..32. Bit 7: the promise of 7.8, off by default
+name length    1       bits 0..6: 0..32. Bit 7: the promise of 7.8, set by default
 name           0..32   UTF-8, 5.2, without line feed and tab
 ```
 
@@ -774,12 +774,14 @@ chain is replaced, the origin changes, and the card needs a new record.
 
 ### 7.8 The sender proof: a promise in the card
 
-**Off by default.** Private notes then rest on the chain proof (9.3) alone, and no byte of a note is spent on this.
-**On,** the owner promises that every private note to contacts from now on carries a tag for each recipient (8.5), and
+**On by default:** the first card of a notebook has bit 7 set, unless the owner turned the proof off before it was made.
+**Off,** private notes rest on the chain proof (9.3) alone, and no byte of a note is spent on this. Before the app turns
+it off it says what is lost: if the phrase is also used in another wallet, private notes of somebody else can show as the
+owner's (1.3), and every contact needs a new card. **On,** the owner promises that every private note to contacts from now on carries a tag for each recipient (8.5), and
 the card says so in bit 7 of the name length. The promise is what gives the tag its worth: without it, somebody who
 writes in the owner's name would just leave the tag out.
 
-**Turning it on.** The app records the *present* card again, now with bit 7 set: a card-hash record (46 vB behind a
+**Turning it on later.** The app records the *present* card again, now with bit 7 set: a card-hash record (46 vB behind a
 public note, 156 vB alone), or the card itself. No new number, mailbox or key. Each private note after that record MUST
 carry the tags, and `sender_card` is the hash of the new record.
 
@@ -805,7 +807,7 @@ says.
 **Turning it off.** The app records the present card without bit 7 and the owner hands it over again. Each contact is
 asked and compares a new short code. Until then that contact sees "sender cannot be checked" on the owner's notes.
 
-| The contact | sees after the owner turned it on |
+| The contact | sees after the owner turned it on later |
 |---|---|
 | follows the chain | nothing changes in the list; its card takes the promise on the next check |
 | has not checked the chain so far | the notes as before; the record lies before them, so no note is judged without it |
@@ -1153,8 +1155,10 @@ a new card a successor.
 2. Fetch the transaction that input 0 spends, hash it as well, and take the amount and the script of that output. The
    script is P2WPKH.
 3. The witness of input 0 has two parts: a signature whose last byte is `01` (SIGHASH_ALL), and a 33-byte public key whose
-   hash is in the script. Any other last byte is refused, since others could then change the outputs.
-4. The signature is valid for the [BIP-143](https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki) hash of input 0.
+   hash is in the script. The input's own script is empty: the signature does not cover it but the id does, so otherwise
+   a second transaction with the same signature could be made without a key. Any other last byte is refused, since others could then change the outputs.
+4. The signature is strict DER ([BIP-66](https://github.com/bitcoin/bips/blob/master/bip-0066.mediawiki)); a high S is
+   accepted, since blocks allow it and anyone can flip it without changing the id. It is valid for the [BIP-143](https://github.com/bitcoin/bips/blob/master/bip-0143.mediawiki) hash of input 0.
 
 The same steps with another input `j` in place of input 0 are "9.2 for input `j`". It is needed when a coin of the chain is
 spent elsewhere than in input 0.
@@ -1175,7 +1179,8 @@ Given a card with its origin, the transaction `T` that carries it, and a note tr
    - Some are left, none of them in a block: **waiting for confirmation**.
    - More than one is said to be in a block: **not proven**. A coin is spent once, so the source contradicts itself. The app
      says so, and stores nothing from this answer.
-   - Exactly one is in a block: this one decides, whatever unconfirmed ones there are.
+   - Exactly one is in a block: this one decides, whatever unconfirmed ones there are. If its place is not after that of
+     the transaction whose change it spends, the source contradicts itself as well: not proven, and nothing is stored.
 7. If `j` is 0 and that transaction is a step (4.2), the chain goes on, also when its record cannot be read. Otherwise:
    **chain broken**. So a payment without data outputs breaks the chain; it does not end it, because the reader cannot
    tell whether the owner meant it. It is never followed to one of its outputs.
@@ -1273,7 +1278,9 @@ replaced itself. Two that are both said to be in blocks give no answer either (9
 **Which chain goes on.** A notebook can have two open chains, for example when a second device wrote before it knew of
 the first one. Then the one goes on whose last own card or card-hash record is the latest, because that is the card the
 contacts were given last. *Latest* is the higher block, in one block the later place; a waiting transaction comes after
-all blocks, and of two waiting ones the one with the larger id, compared as bytes. A chain without such a record comes
+all blocks. Of two waiting ones, the one that spends an output of the other, directly or through further waiting ones, is
+the later; if neither does, the one with the larger id, compared as bytes. With more than two, the order is built from
+the end: among those that no remaining one must follow, the largest id is the last. A chain without such a record comes
 after every chain that has one, and among themselves the latest last step decides. Only open chains take part, and if
 there is none, the next note starts a new chain. Once everything is in blocks this depends on nothing but the chain, so
 every device and every restore finds the same one. While a transaction waits, a device that has not seen it can choose
