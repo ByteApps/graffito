@@ -111,6 +111,7 @@ class WaveSixRealModeTest {
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveSixRealModeTest", RealEnv.WAVE6_MNEMONIC))
         rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         tap(Ids.CREATE_NOTEBOOK)
         waitRoute(Route.ACCOUNT_PICKER)

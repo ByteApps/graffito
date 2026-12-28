@@ -217,7 +217,15 @@ fn import_invalid(&mut self, msg: String) {
     }
 
 /// `text` is borrowed from its wipe-on-drop holder, as in `on_import_changed`.
+/// Every way of importing ends here: typed, pasted, a file and a scan only fill
+/// the field.
 pub fn on_import_confirm(&mut self, text: &str) {
+        self.confirm_import(text, false);
+    }
+
+/// `phrase_ok`: the question about this phrase has been answered with yes.
+pub(in crate::app) fn confirm_import(&mut self, text: &str, phrase_ok: bool) {
+        self.close_import_question();
         // Sal 2026-07-22: a SEED (hierarchical: mnemonic/xprv) no longer
         // branches into the account picker — it activates account 0 directly,
         // auto-creates its first notebook, and lands on the notebook LIST.
@@ -240,8 +248,12 @@ pub fn on_import_confirm(&mut self, text: &str) {
             return;
         }
         let hierarchical = is_hierarchical(text.trim(), self.network);
+        let concern = parsed.as_ref().ok().and_then(app_core::phrase_check::phrase_concern);
         drop(parsed);
-        if self.import_waits_for_person(text.trim()) {
+        if self.phrase_is_asked_about(text.trim(), concern, phrase_ok) {
+            return;
+        }
+        if self.import_waits_for_person(text.trim(), phrase_ok) {
             return;
         }
         match self.activate_at(0, 0, text.trim(), SeedSource::Save) {
@@ -282,6 +294,7 @@ pub fn on_import_confirm(&mut self, text: &str) {
     }
 
 pub fn on_paste_import(&mut self) {
+        self.close_import_question();
         match self.host.clipboard_text() {
             Some(text) => {
                 self.view.import_key.import_notice = "".into();
@@ -299,6 +312,7 @@ pub fn on_paste_import(&mut self) {
     }
 
 pub fn on_import_file(&mut self) {
+        self.close_import_question();
         // The file is a key: it moves as a secret.
         let picked = self
             .host

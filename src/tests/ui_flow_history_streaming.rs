@@ -139,7 +139,13 @@ pub(super) fn drain_settle(app: &AppWindow, st: &mut State) {
             idle += 1;
             if idle > 50 {
                 wait_lane_idle();
-                return;
+                // The result can have been posted while the lane was being waited for:
+                // on a busy machine a scan takes longer than the 50 empty looks.
+                if QUEUE.lock().expect("pending queue mutex").is_empty() {
+                    return;
+                }
+                idle = 0;
+                continue;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }

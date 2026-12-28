@@ -177,7 +177,7 @@ class KeyboardInsetsTest {
     @Test fun aRefusedImportSaysSoAboveTheKeyboardInTheLargestFont() {
         previousFontScale = TestEnv.getSetting("system", "font_scale")
         fontScaled = true
-        TestEnv.shell("settings put system font_scale 2.0")
+        TestEnv.setFontScale(2.0f)
         val line = "Not confirmed, so your saved key was not replaced."
         val views = GraffitoApp.newFixture("import-key-valid").let { ScreenViews.of(it).also { _ -> it.close() } }
         val shown = views.copy(importKey = views.importKey.copy(importNotice = line))

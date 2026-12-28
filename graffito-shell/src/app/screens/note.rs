@@ -320,6 +320,7 @@ pub fn settle_screens(&mut self) {
     self.settle_left_quantum_key();
     self.refresh_status_flags();
     self.settle_create_guard();
+    self.settle_import_question();
     self.update_fees_gate();
     let (was, now) = (self.settled_route, self.view.ui.screen);
     if was == Route::Note && now != Route::Note {
