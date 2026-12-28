@@ -1807,6 +1807,140 @@ fn a_card_that_is_gone_keeps_its_name() {
     assert!(good(&dir).gone_names().next().is_none() && listed(&book) == [0]);
 }
 
+/// A card that is gone is recorded again from the same coin, so it has the same hash. After every
+/// step that changes the list, the book on the disk is read.
+#[test]
+fn a_gone_card_that_is_recorded_again_costs_no_book() {
+    let dir = Dir::new();
+    let empty = World::new(&[60_000]);
+    let mut world = empty.clone();
+    let facts = world.card(&numbered(0), 0);
+    world.put(&ToSend(facts.bytes_to_send().unwrap().to_vec()), None);
+    let mut book = restoring(&dir).finish(keys(), &world.scan(), &world.restored(), &Settled::default()).unwrap();
+    let hash = book.cards().cards().next().map(|card| card.card().card().hash(card.origin())).unwrap();
+    let state = |book: &Book| (listed(book), book.gone_names().count(), book.cards_to_find());
+    let lose = |book: &mut Book| {
+        book.cards_from_chain(keys(), &empty.restored(), &[hash].into()).unwrap();
+        assert_eq!(state(&good(&dir)), (vec![], 1, false));
+    };
+    lose(&mut book);
+
+    // Sent again, and the person knows of it or not.
+    let (r, change) = reserved(&mut book);
+    let again = empty.card(&numbered(0), r.index);
+    assert_ne!(id(&again), id(&facts));
+    book.save_send(keys(), &again, change, Some(&numbered(0))).unwrap();
+    assert_eq!(book.carrier(&hash), Some(&id(&again)));
+    let mut book = good(&dir);
+    assert_eq!((state(&book), book.journal().len()), ((vec![0], 0, false), 1));
+
+    // Given up, back again, and lost for good to another transaction.
+    book.give_up(keys(), id(&again)).unwrap();
+    let mut book = good(&dir);
+    assert_eq!(state(&book), (vec![], 0, true));
+    book.cards_from_chain(keys(), &empty.restored(), &[hash].into()).unwrap();
+    book.answer(keys(), &[(id(&again), Answer::Waiting)]).unwrap();
+    let mut book = good(&dir);
+    assert_eq!((state(&book), book.journal().len()), ((vec![], 0, true), 1));
+    let mut there = empty.clone();
+    there.put(&ToSend(again.bytes_to_send().unwrap().to_vec()), None);
+    book.cards_from_chain(keys(), &there.restored(), &BTreeSet::new()).unwrap();
+    assert_eq!(state(&good(&dir)), (vec![0], 0, false));
+    let spender = empty.moved(0, 6, 9).bytes_to_send().unwrap().to_vec();
+    let never = Answer::Never { spender, coin_from: empty.txs[0].0.clone(), confirmations: FINAL };
+    book.answer(keys(), &[(id(&again), never)]).unwrap();
+    let mut book = good(&dir);
+    assert_eq!((state(&book), lost(&book)), ((vec![], 0, true), [id(&again)].into()));
+
+    // Gone, and then in a final block after all.
+    book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()).unwrap();
+    book.told(keys(), &[id(&again)]).unwrap();
+    lose(&mut book);
+    let (r, change) = reserved(&mut book);
+    let third = empty.card(&numbered(0), r.index);
+    book.save_send(keys(), &third, change, Some(&numbered(0))).unwrap();
+    good(&dir).answer(keys(), &[(id(&third), DEEP)]).unwrap();
+    let book = good(&dir);
+    assert_eq!((state(&book), book.settled().cards.clone()), ((vec![0], 0, false), [hash].into()));
+
+    // The book is lost while a card is gone: the next one starts from the chain.
+    std::fs::remove_file(dir.at(BOOK)).unwrap();
+    let mut book = restoring(&dir).finish(keys(), &world.scan(), &world.restored(), &Settled::default()).unwrap();
+    lose(&mut book);
+    std::fs::remove_file(dir.at(BOOK)).unwrap();
+    drop(restoring(&dir).finish(keys(), &world.scan(), &world.restored(), &Settled::default()).unwrap());
+    assert_eq!(state(&good(&dir)), (vec![0], 0, false));
+}
+
+/// Whatever goes wrong in this code: a book that could not be read again is not written. The one
+/// on the disk and the one in memory stay.
+#[test]
+fn a_book_that_could_not_be_read_is_not_written() {
+    type Break<'a> = &'a dyn Fn(&mut State);
+    let listed_and_gone = |state: &mut State| {
+        let card = *state.carriers.keys().next().unwrap();
+        state.gone_cards.push(GoneCard { card, number: 0, name: "Ana".into(), told: false });
+    };
+    let entry_twice = |state: &mut State| state.journal.push(state.journal[0].clone());
+    let in_both = |state: &mut State| {
+        let entry = state.journal[0].clone();
+        state.lost.push(Lost { entry, why: WhyLost::GivenUp, by: None, parent: None });
+    };
+    let known_and_to_find = |state: &mut State| state.cards_to_find = true;
+    let breaks: [Break<'_>; 4] = [&listed_and_gone, &entry_twice, &in_both, &known_and_to_find];
+    for (n, broken) in breaks.into_iter().enumerate() {
+        let dir = Dir::new();
+        with_two_cards(&dir);
+        let mut book = good(&dir);
+        let before = std::fs::read(dir.at(BOOK)).unwrap();
+        let made = book.change(keys(), |state| {
+            broken(state);
+            Ok(())
+        });
+        assert!(matches!(made, Err(StoreError::Refused(_))), "{n}");
+        assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), before, "{n}");
+        assert_eq!((book.journal().len(), book.lost().len(), book.gone_names().count()), (1, 0, 0), "{n}");
+        assert!(!book.cards_to_find());
+        // It still can be written.
+        book.set_proof(keys(), false).unwrap();
+        assert_eq!(good(&dir).proof(), Proof::Off);
+
+        // Nor is it the start of a book.
+        let mut state = book.state.clone();
+        broken(&mut state);
+        let other = Dir::new();
+        let Restoring { files, slot, .. } = restoring(&other);
+        assert!(matches!(Book::start(&files, slot, keys(), state), Err(StoreError::Refused(_))), "{n}");
+        assert!(!other.at(BOOK).exists());
+    }
+}
+
+/// How long the check before each write takes. Run it with `--release --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn time_of_a_large_book() {
+    let dir = Dir::new();
+    with_two_cards(&dir);
+    let mut book = good(&dir);
+    book.change(keys(), |state| {
+        for n in 0..10_000u32 {
+            let mut note = [0; 32];
+            note[..4].copy_from_slice(&n.to_le_bytes());
+            state.marks.insert(note, Marks { read: true, sender: Some([4; 32]), ..Marks::default() });
+        }
+        (0..5_000).for_each(|i| state.addresses.mark_used(CHANGE, i, true).unwrap());
+        Ok(())
+    })
+    .unwrap();
+    let size = std::fs::metadata(dir.at(BOOK)).unwrap().len();
+    let start = Instant::now();
+    (0..20).for_each(|n| book.set_proof(keys(), n % 2 == 0).unwrap());
+    let write = start.elapsed() / 20;
+    let start = Instant::now();
+    (0..20).for_each(|_| drop(good(&dir)));
+    println!("{size} bytes: a change {write:?}, reading {:?}", start.elapsed() / 20);
+}
+
 /// What the book says was final or is gone is read as strictly as the rest, also with a right MAC.
 #[test]
 fn what_was_final_or_is_gone_is_read_strictly() {

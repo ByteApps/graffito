@@ -36,7 +36,8 @@
 //! and, where the system has file locks, other processes. Rust has none on Android, where the
 //! app is one process. Who does not get it soon gets [`StoreError::Busy`]. After ANY other
 //! error of a write it is not known which of the two versions is on the disk; both are whole.
-//! The one in memory stays the old one.
+//! The one in memory stays the old one. Before a book is written, the reader of the next start
+//! reads those bytes. If it would refuse them, nothing is written ([`StoreError::Refused`]).
 //!
 //! **A book is new or restored.** Only [`Files::new_notebook`] starts one without a search,
 //! only with [`NeverUsed`], and only for a number that is in no index and has left no file.
@@ -506,11 +507,7 @@ impl Files {
             Box::new(Restoring { files: self.clone(), slot, notebook: notebook.clone(), why })
         };
         let read = self.read(self.slot("nbk-book", Some(notebook.number())), |bytes| {
-            let (version, body) = open_frame(keys.book_key(), bytes).ok_or(Bad::Unreadable)?;
-            if version > BOOK_VERSION {
-                return Err(Bad::Newer);
-            }
-            State::from_json(body, notebook, own)
+            State::read(bytes, keys, |cards| WrittenCards::from_json(cards, own))
         });
         Ok(match read? {
             Read::NoneYet(slot) => Opened::Restore(restoring(slot, WhyRestore::Missing)),
@@ -1011,13 +1008,17 @@ impl Book {
         Ok(book)
     }
 
-    /// `next` is the state only once it is on the disk.
+    /// `next` is the state only once it is on the disk. What the next start could not read is
+    /// not written.
     fn save(&mut self, keys: &NotebookKeys, next: State) -> Result<(), StoreError> {
         self.files.check_keys(keys)?;
         if keys.notebook().number() != self.notebook.number() {
             return Err(StoreError::Refused("the keys of another notebook"));
         }
         let bytes = frame(keys.book_key(), BOOK_VERSION, &next.to_json()?);
+        if State::read(&bytes, keys, |cards| next.cards.read_again(cards)).is_err() {
+            return Err(StoreError::Refused("the book could not be read again"));
+        }
         self.files.write(&mut self.slot, &bytes)?;
         self.state = next;
         Ok(())
@@ -1238,16 +1239,17 @@ impl Book {
             return Err(StoreError::Waits);
         }
         self.change(keys, |state| {
-            let is_back = |hash: &CardHash| carriers.contains_key(hash);
-            state.gone_cards.retain(|g| !is_back(&g.card) && !gone.contains(&g.card));
+            state.gone_cards.retain(|g| !gone.contains(&g.card));
             for card in state.cards.cards() {
                 let (hash, card) = (card.card().card().hash(card.origin()), card.card().card());
-                if gone.contains(&hash) && !is_back(&hash) {
+                if gone.contains(&hash) {
                     let (number, name) = (card.number(), card.name().to_owned());
                     state.gone_cards.push(GoneCard { card: hash, number, name, told: false });
                 }
             }
-            (state.cards, state.carriers, state.cards_to_find) = (cards, carriers, false);
+            (state.cards, state.cards_to_find) = (cards, false);
+            state.carriers.clear();
+            state.carry(carriers);
             Ok(())
         })
     }
@@ -1358,7 +1360,7 @@ impl Book {
                 if !next.cards_to_find {
                     let added = next.cards.add(card, record.origin());
                     added.map_err(|_| StoreError::Refused("a card of another network"))?;
-                    next.carriers.insert(record.hash(), tx.txid());
+                    next.carry([(record.hash(), tx.txid())]);
                 }
             }
             _ => return Err(StoreError::Refused("not the card of this transaction")),
@@ -1544,6 +1546,13 @@ impl State {
     fn card_in(&self, entry: &Entry) -> Option<CardHash> {
         let hash = CardRecord::of(&entry.tx, self.cards.network())?.hash();
         (self.carriers.get(&hash) == Some(&entry.txid())).then_some(hash)
+    }
+
+    /// The only way of a card into `carriers`. One that was gone is there again: recorded again
+    /// from the same coin it has the same hash.
+    fn carry(&mut self, cards: impl IntoIterator<Item = (CardHash, Txid)>) {
+        self.carriers.extend(cards);
+        self.gone_cards.retain(|gone| !self.carriers.contains_key(&gone.card));
     }
 
     /// Which own cards there are is not known until the chain was asked.
@@ -1737,9 +1746,26 @@ impl State {
         serde_json::to_string(&saved).map_err(|_| failed())
     }
 
+    /// The one reader of a book file: at the start, and before each write.
+    fn read(
+        bytes: &[u8],
+        keys: &NotebookKeys,
+        read_cards: impl FnOnce(&str) -> Result<WrittenCards, SavedCardsError>,
+    ) -> Result<Self, Bad> {
+        let (version, body) = open_frame(keys.book_key(), bytes).ok_or(Bad::Unreadable)?;
+        if version > BOOK_VERSION {
+            return Err(Bad::Newer);
+        }
+        Self::from_json(body, keys.notebook(), read_cards)
+    }
+
     /// After the MAC was checked. Pending reservations are dropped: [`Book::save_send`] settles
     /// one in the write that comes before the bytes.
-    fn from_json(text: &str, notebook: &Notebook, own: &OwnCards) -> Result<Self, Bad> {
+    fn from_json(
+        text: &str,
+        notebook: &Notebook,
+        read_cards: impl FnOnce(&str) -> Result<WrittenCards, SavedCardsError>,
+    ) -> Result<Self, Bad> {
         fn no<E>(_: E) -> Bad {
             Bad::Unreadable
         }
@@ -1751,7 +1777,7 @@ impl State {
 
         let cards = saved.cards.to_string();
         check_version(&cards, SAVED_CARDS_VERSION)?;
-        let cards = WrittenCards::from_json(&cards, own).map_err(|e| match e {
+        let cards = read_cards(&cards).map_err(|e| match e {
             SavedCardsError::NewerVersion => Bad::Newer,
             SavedCardsError::Unreadable | SavedCardsError::OtherNotebook => Bad::Unreadable,
         })?;

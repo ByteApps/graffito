@@ -629,6 +629,26 @@ impl WrittenCards {
     /// phrase. Every error, of that check or from here, leads to [`Self::before_restore`] and
     /// a search of the chain, never to [`Self::new`], which says that there is no card.
     pub fn from_json(text: &str, own: &OwnCards) -> Result<Self, SavedCardsError> {
+        Self::read(text, own.network(), |number, name, promise| own.card(number, name, promise).ok())
+    }
+
+    /// Reads a text as [`Self::from_json`] does, but takes the cards from this list, not from the
+    /// phrase: to see that what is about to be saved can be read again.
+    pub fn read_again(&self, text: &str) -> Result<Self, SavedCardsError> {
+        Self::read(text, self.network, |number, name, promise| {
+            let same = |card: &&OwnCard| {
+                let card = card.card();
+                card.number() == number && card.name() == name && card.has_promise() == promise
+            };
+            self.cards.iter().map(|kept| &kept.card).find(same).cloned()
+        })
+    }
+
+    fn read(
+        text: &str,
+        network: Network,
+        card_of: impl Fn(u8, &str, bool) -> Option<OwnCard>,
+    ) -> Result<Self, SavedCardsError> {
         let unreadable = |_| SavedCardsError::Unreadable;
         let SavedVersion { version } = serde_json::from_str(text).map_err(unreadable)?;
         if version > SAVED_CARDS_VERSION {
@@ -638,7 +658,7 @@ impl WrittenCards {
             return Err(SavedCardsError::Unreadable);
         }
         let saved: SavedCards = serde_json::from_str(text).map_err(unreadable)?;
-        if saved.network != own.network().as_str() {
+        if saved.network != network.as_str() {
             return Err(SavedCardsError::OtherNotebook);
         }
         let as_written = match saved.newest {
@@ -649,14 +669,13 @@ impl WrittenCards {
         if !as_written {
             return Err(SavedCardsError::Unreadable);
         }
-        let mut written = Self::new(own.network());
+        let mut written = Self::new(network);
         for saved in &saved.cards {
             let unreadable = SavedCardsError::Unreadable;
             let (mut origin, mut hash): (Outpoint, CardHash) = ([0; 36], [0; 32]);
             hex::decode_to_slice(&saved.origin, &mut origin).map_err(|_| unreadable)?;
             hex::decode_to_slice(&saved.hash, &mut hash).map_err(|_| unreadable)?;
-            let card = own.card(saved.number, &saved.name, saved.promise);
-            let card = card.map_err(|_| unreadable)?;
+            let card = card_of(saved.number, &saved.name, saved.promise).ok_or(unreadable)?;
             if card.card().hash(&origin) != hash {
                 return Err(SavedCardsError::OtherNotebook);
             }

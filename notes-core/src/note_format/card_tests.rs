@@ -596,6 +596,7 @@ fn saved_and_read(written: &WrittenCards) -> WrittenCards {
     };
     assert_eq!(state(&read), state(written));
     assert_eq!(read.to_json(), text);
+    assert_eq!(written.read_again(&text).unwrap().to_json(), text);
     read
 }
 
@@ -663,7 +664,12 @@ fn a_saved_list_that_is_not_as_written_is_refused() {
     written.add(&a_card(1, "Ana", true), &origin(1)).unwrap();
     written.add(&a_card(2, "Ana", true), &origin(2)).unwrap();
     let good = written.to_json();
-    let read = |text: &str| WrittenCards::from_json(text, cards_of(0)).map(|w| w.to_json());
+    // The check before the text is saved refuses what the reader does.
+    let read = |text: &str| {
+        let read = WrittenCards::from_json(text, cards_of(0)).map(|w| w.to_json());
+        assert_eq!(written.read_again(text).is_ok(), read.is_ok(), "{text}");
+        read
+    };
     assert_eq!(read(&good), Ok(good.clone()));
     let change = |from: &str, to: &str| {
         let changed = good.replacen(from, to, 1);
