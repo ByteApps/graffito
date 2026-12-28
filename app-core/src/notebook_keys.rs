@@ -5,7 +5,7 @@
 //! |---|---|---|
 //! | [`Notebook`]: addresses | the phrase, or [`NotebookKeys::notebook`] | also while locked |
 //! | [`NotebookKeys`]: self-notes, sent notes, cards, proofs | [`NotebookKeys::from_key`], quick | until the lock |
-//! | [`OwnCards`]: the 256 cards | [`CardsToMake::make`], slow, on a worker | until the lock |
+//! | [`OwnCards`]: the 256 cards | [`CardsToMake::of`], then [`CardsToMake::make`] on a worker | until the lock |
 //!
 //! What the CALLER does: it drops [`NotebookKeys`], [`CardsToMake`] and [`OwnCards`] when the
 //! wallet is locked, and drops the cards of a worker that ends only after that. Each is wiped
@@ -125,10 +125,15 @@ impl NotebookKeys {
     }
 }
 
-/// The work that gives the 256 cards of a notebook. On a Mac it took 83 ms, and 1.4 s in a
-/// debug build (2026-12-28); on a phone nobody has measured it. So it goes to a worker. It
-/// holds the master of the phrase, and [`Self::make`] uses it up. Wiped on drop. No `Debug`,
-/// no `Clone` and no `Serialize`.
+/// The work that gives the 256 cards of a notebook. [`Self::of`] is quick and stays with the
+/// caller, [`Self::make`] goes to a worker. On a Mac (2026-12-28) they took 2.5 ms and 56 ms,
+/// in a debug build 6 ms and 0.8 s; on a phone nobody has measured them.
+///
+/// A lock cannot reach the worker, so of the secrets only what the cards of this notebook
+/// need goes there: the parents of its card keys and proof keys. Not the phrase or its master,
+/// no spending key and no key of another notebook. With them goes a copy of the public
+/// [`Notebook`], for the mailboxes. [`Self::make`] uses it all up. The keys are wiped on drop.
+/// No `Debug`, no `Clone` and no `Serialize`.
 ///
 /// This compiles:
 ///
@@ -163,30 +168,40 @@ impl NotebookKeys {
 /// ```
 #[derive(ZeroizeOnDrop)]
 pub struct CardsToMake {
-    master: Xprv,
+    /// In a box, so that a move to the worker copies a pointer and leaves no keys behind.
+    /// `skip`: a box has no wipe of its own, and [`AllCardKeys`] wipes itself on drop.
     #[zeroize(skip)]
-    network: Network,
-    number: u32,
+    keys: Box<AllCardKeys>,
+    /// Public: for the mailboxes.
+    #[zeroize(skip)]
+    notebook: Notebook,
 }
 
 impl CardsToMake {
-    /// Refused if `material` is not the key of `notebook`.
+    /// Refused if `material` is not the key of `notebook`: the mailboxes come from the one and
+    /// the keys from the other.
     pub fn of(material: &KeyMaterial, notebook: &Notebook) -> Result<Self, Error> {
         drop(notebook.private_key(material, RECEIVE, 0)?);
+        let (network, number) = (notebook.network(), notebook.number());
+        let keys = AllCardKeys::from_master(&master(material)?, network, number)?;
         Ok(CardsToMake {
-            master: master(material)?,
-            network: notebook.network(),
-            number: notebook.number(),
+            keys: Box::new(keys),
+            notebook: notebook.clone(),
         })
     }
 
     /// The cards are SENSITIVE until they are published (7.3): see [`OwnCards`].
     pub fn make(self) -> Result<OwnCards, Error> {
-        Ok(OwnCards::from_master(
-            &self.master,
-            self.network,
-            self.number,
-        )?)
+        let mut mailboxes = [[0; 20]; 256];
+        for (card, hash) in (0..=u8::MAX).zip(mailboxes.iter_mut()) {
+            // A P2WPKH script: version 0, then the hash.
+            let script = self.notebook.mailbox(card)?.spk;
+            *hash = script
+                .strip_prefix(&[0, 20])
+                .and_then(|hash| hash.try_into().ok())
+                .ok_or_else(|| Error::Funding("a mailbox that is no P2WPKH address".into()))?;
+        }
+        Ok(OwnCards::from_keys(&self.keys, &mailboxes)?)
     }
 }
 

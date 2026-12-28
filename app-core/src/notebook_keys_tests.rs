@@ -195,6 +195,22 @@ fn the_cards_fit_the_keys_and_the_mailboxes() {
     }
 }
 
+/// The worker has no master, and its 256 cards are byte for byte those from the master.
+#[test]
+fn the_cards_of_the_worker_are_those_from_the_master() {
+    let phrase = parse_key_material(PHRASE, Network::Regtest).unwrap();
+    for (network, number) in [(Network::Regtest, 0), (Network::Mainnet, 3)] {
+        let notebook = Notebook::from_key(&phrase, network, number).unwrap();
+        let made = CardsToMake::of(&phrase, &notebook).unwrap().make().unwrap();
+        let want = OwnCards::from_master(&master(&phrase).unwrap(), network, number).unwrap();
+        assert_eq!(made.network(), network);
+        for card in 0..=u8::MAX {
+            let [made, want] = [&made, &want].map(|own| own.card(card, "", false).unwrap());
+            assert!(made == want, "{network:?}, notebook {number}, card {card}");
+        }
+    }
+}
+
 /// The phrase and its master key give the same keys, and another notebook or network others.
 #[test]
 fn the_phrase_and_its_master_key_give_the_same() {
@@ -258,8 +274,8 @@ fn how_long_the_keys_take() {
     println!("the keys of one notebook: {:?}", start.elapsed());
     let start = Instant::now();
     let work = CardsToMake::of(&phrase, keys.notebook()).unwrap();
-    println!("the work for its cards, ready: {:?}", start.elapsed());
+    println!("CardsToMake::of: {:?}", start.elapsed());
     let start = Instant::now();
     work.make().unwrap();
-    println!("its 256 cards: {:?}", start.elapsed());
+    println!("CardsToMake::make: {:?}", start.elapsed());
 }

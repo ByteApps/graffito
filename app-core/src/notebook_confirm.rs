@@ -15,7 +15,8 @@
 //!    from the transaction or its draft. The one exception is `keeps_chain`, which nobody
 //!    chooses.
 //! 2. Call [`Signed::read`](crate::notebook_tx::Signed::read) with the [`Unsigned`] that was
-//!    signed. What an external signer sends back goes into [`read`], which is the same.
+//!    signed. [`read`] is the same for bytes from elsewhere; external
+//!    signers are not in the first version.
 //! 3. Show the [`Facts`], among them ALWAYS [`Facts::fee`] and [`Facts::leaving`], and for
 //!    an end what `rest_to` gets: nobody meant these amounts, so no problem names them.
 //!    Show the [`Facts::warnings`] too. A problem is an error of the program or of a

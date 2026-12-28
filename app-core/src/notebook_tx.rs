@@ -7,9 +7,8 @@
 //! 1. [`AddressBook::reserve_change`](crate::notebook_account::AddressBook::reserve_change),
 //!    then save the book. The script of that address is the change of the
 //!    transaction. For a replacement the address of the old one is used again.
-//! 2. Build, then [`sign`] and [`Signed::read`]; or [`psbt`] for an external signer, and
-//!    [`notebook_confirm::read`](crate::notebook_confirm::read) on what comes back. Both
-//!    give the [`Facts`] of the confirm screen.
+//! 2. Build, then [`sign`] and [`Signed::read`], which gives the [`Facts`] of the confirm
+//!    screen.
 //!    An emptying step and the joins before an end can be several transactions, each
 //!    with an address of its own: these steps are done for one, then
 //!    `empty_mailboxes` or `join_before_end` is asked for the next. Until all joins
@@ -71,7 +70,11 @@ pub fn coin(found: &FundingUtxo) -> Result<Coin, Error> {
 ///
 /// Refused if the change goes anywhere else (1.3): who signs that gives the
 /// notebook's chain away.
-pub fn psbt(notebook: &Notebook, tx: &Unsigned, change_index: u32) -> Result<Psbt, Error> {
+///
+/// Only for [`sign`]. External signers are not in the first version, so no PSBT of a notebook
+/// leaves this crate: signed elsewhere, its bytes could reach the network without
+/// [`notebook_confirm::read`]. Who makes this public for them has to close that way first.
+pub(crate) fn psbt(notebook: &Notebook, tx: &Unsigned, change_index: u32) -> Result<Psbt, Error> {
     let bytes = tx.transaction().serialize_legacy();
     let unsigned: bitcoin::Transaction =
         bitcoin::consensus::deserialize(&bytes).map_err(|_| err("not a transaction"))?;
@@ -135,6 +138,12 @@ fn place(coin: &Coin) -> Result<(usize, u32), Error> {
 /// fn send<T: Transport>(net: &ChainClient<T>, signed: &Signed) {
 ///     let _ = net.broadcast(&hex::encode(&signed.raw));
 /// }
+/// ```
+///
+/// Nor does this: nobody outside gets the PSBT, to sign and finish it another way.
+///
+/// ```compile_fail,E0603
+/// use app_core::notebook_tx::psbt;
 /// ```
 ///
 /// `Debug` shows of the bytes only how many.

@@ -568,6 +568,11 @@ impl WrittenCards {
     /// The list to save, as JSON. No key and no card is in it, only what
     /// [`Self::from_json`] needs to find each card again among those of the phrase. It has the
     /// names of the cards. Which notebook it belongs to, the file around it says.
+    ///
+    /// The text is NOT authenticated. The hash of a card covers public data, so whoever can
+    /// write the file can make a fitting one, and it covers neither `made` nor `newest` nor
+    /// the order of the cards. The file around it must be authenticated, with a key from the
+    /// phrase.
     pub fn to_json(&self) -> String {
         let cards = self.cards.iter().map(|kept| {
             let card = kept.card.card();
@@ -592,6 +597,11 @@ impl WrittenCards {
     /// Reads a saved list. `own` are the cards of the same notebook: each card is made again
     /// from them and held against the hash it was saved with. Whatever is not as written is
     /// an error, a field that this version does not know too.
+    ///
+    /// That finds damage and the list of another notebook, not a forger: see
+    /// [`Self::to_json`]. The caller first checks the file around `text`, with a key from the
+    /// phrase. Every error, of that check or from here, leads to [`Self::before_restore`] and
+    /// a search of the chain, never to [`Self::new`], which says that there is no card.
     pub fn from_json(text: &str, own: &OwnCards) -> Result<Self, SavedCardsError> {
         let unreadable = |_| SavedCardsError::Unreadable;
         let SavedVersion { version } = serde_json::from_str(text).map_err(unreadable)?;
