@@ -260,12 +260,21 @@ impl OwnCards {
     /// Which own cards `records` stand for, after a restore. `typed` is
     /// the name the owner says a card had.
     pub fn after_restore(&self, records: &OwnCardRecords, typed: Option<&str>) -> AfterRestore {
+        self.after_restore_with(records, typed)
+    }
+
+    /// The same with several names: those of cards that the app still knows, and the typed one.
+    pub fn after_restore_with<'n>(
+        &self,
+        records: &'n OwnCardRecords,
+        known: impl IntoIterator<Item = &'n str>,
+    ) -> AfterRestore {
         let mut names = vec![""];
         let published = records.iter().filter_map(|r| match &r.recorded {
             Recorded::Card(card) if self.recognise(card).is_some() => Some(card.name()),
             _ => None,
         });
-        for name in published.chain(typed) {
+        for name in published.chain(known) {
             if !names.contains(&name) {
                 names.push(name);
             }

@@ -146,9 +146,19 @@ pub struct NotebookScan {
     /// Coins of the notebook, each with a transaction that spends it and does not
     /// pass 9.2. Its bytes may be damaged: the id does not cover the signature.
     refused: BTreeSet<(Outpoint, Txid)>,
+    /// See [`Self::is_whole`]. It is not saved.
+    whole: bool,
 }
 
 impl NotebookScan {
+    /// Whether the scan that made this searched the whole notebook ([`Reach::Everything`]), and it
+    /// was not read from a file. Only then what is not here was not found: a quick look asks only
+    /// where something can have changed. The caller uses it at once. Unlike a [`FullScan`] this
+    /// can be copied and kept.
+    pub fn is_whole(&self) -> bool {
+        self.whole
+    }
+
     pub fn has_history(&self) -> bool {
         !self.transactions.is_empty()
     }
@@ -179,6 +189,33 @@ impl NotebookScan {
         let paying = self.transactions.values().filter(|t| t.tx.outputs().iter().any(|o| o.script_pubkey == *spk));
         let paid = paying.map(|t| if t.height.is_some() { History::Confirmed } else { History::Unconfirmed });
         paid.chain([history_in(&asked.stats)]).max()
+    }
+
+    pub(crate) fn network(&self) -> Network {
+        self.network
+    }
+
+    /// Whether this is a scan of that notebook, of the same phrase.
+    pub(crate) fn is_of(&self, notebook: &Notebook) -> Result<bool, Error> {
+        Ok((self.number, self.network, &self.account)
+            == (notebook.number(), notebook.network(), &notebook.account_tag()?))
+    }
+
+    /// A new book with every address that this result has as used: for a notebook whose book
+    /// is lost.
+    pub(crate) fn new_address_book(&self, notebook: &Notebook) -> Result<AddressBook, Error> {
+        if !self.is_of(notebook)? {
+            return Err(Error::Store("the scan of another notebook".into()));
+        }
+        let mut book = AddressBook::new(notebook)?;
+        for a in self.addresses.values() {
+            let (chain, index) = (a.place.chain as usize, a.place.index);
+            let history = self.history_of(chain, index).unwrap_or(History::None);
+            if history != History::None {
+                book.mark_used(chain, index, history == History::Confirmed)?;
+            }
+        }
+        Ok(book)
     }
 
     /// The spends of an output of the notebook, as
@@ -228,14 +265,122 @@ pub fn scan_notebook(
     Ok(scan)
 }
 
+/// A result with [`Reach::Everything`] that the server gave just now, never one that was
+/// read from a file. Only [`search_notebook`] and [`find_notebooks`] make one.
+///
+/// ```compile_fail,E0308
+/// use app_core::notebook_scan::{FullScan, NotebookScan};
+/// fn as_new(saved: NotebookScan) -> FullScan {
+///     saved
+/// }
+/// ```
+pub struct FullScan(NotebookScan);
+
+impl FullScan {
+    pub fn into_scan(self) -> NotebookScan {
+        self.0
+    }
+}
+
+impl core::ops::Deref for FullScan {
+    type Target = NotebookScan;
+
+    fn deref(&self) -> &NotebookScan {
+        &self.0
+    }
+}
+
+/// Everything of one notebook, without a last result, and a new book, filled.
+pub fn search_notebook(
+    source: &impl NotebookSource,
+    notebook: &Notebook,
+) -> Result<(FullScan, AddressBook), Error> {
+    let mut book = AddressBook::new(notebook)?;
+    let scan = scan_notebook(source, notebook, &mut book, None, Reach::Everything)?;
+    Ok((FullScan(scan), book))
+}
+
+/// That a notebook was never used: where the number of a new one comes from. For one
+/// notebook, and used up by [`crate::notebook_store::Files::new_notebook`].
+pub struct NeverUsed {
+    network: Network,
+    number: u32,
+    account: String,
+    /// No chain was asked: only for a phrase without any notebook.
+    first: bool,
+}
+
+impl NeverUsed {
+    /// The caller states that this app made the phrase just now, on this device, and that
+    /// nobody typed or restored it. Only for notebook 0, the first one. For any other phrase and
+    /// every further notebook there is [`find_notebooks`].
+    pub fn phrase_just_made(notebook: &Notebook) -> Result<Self, Error> {
+        if notebook.number() != 0 {
+            return Err(Error::Store("a further notebook comes from a search".into()));
+        }
+        Self::of(notebook, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn as_if_searched(notebook: &Notebook) -> Self {
+        Self::of(notebook, false).unwrap()
+    }
+
+    pub(crate) fn is_first(&self) -> bool {
+        self.first
+    }
+
+    fn of(notebook: &Notebook, first: bool) -> Result<Self, Error> {
+        Ok(NeverUsed {
+            first,
+            network: notebook.network(),
+            number: notebook.number(),
+            account: notebook.account_tag()?,
+        })
+    }
+
+    pub(crate) fn is_for(&self, notebook: &Notebook) -> Result<bool, Error> {
+        Ok((self.network, self.number, &self.account)
+            == (notebook.network(), notebook.number(), &notebook.account_tag()?))
+    }
+}
+
+/// What [`find_notebooks`] found, by number.
+pub struct FoundNotebooks(Vec<(FullScan, AddressBook)>);
+
+impl core::ops::Deref for FoundNotebooks {
+    type Target = [(FullScan, AddressBook)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl FoundNotebooks {
+    pub fn into_vec(self) -> Vec<(FullScan, AddressBook)> {
+        self.0
+    }
+
+    /// For a new notebook: `None` if the number has history, or was not searched.
+    pub fn never_used(&self, number: u32) -> Option<NeverUsed> {
+        let (scan, _) = self.0.iter().find(|(scan, _)| scan.number == number)?;
+        (!scan.has_history()).then(|| NeverUsed {
+            first: false,
+            network: scan.network,
+            number,
+            account: scan.account.clone(),
+        })
+    }
+}
+
 /// The notebooks a phrase has, from number 0 until two in a row without history
 /// (those two included). `notebook` gives the notebook of a number. The books are
 /// new ones, filled.
 pub fn find_notebooks(
     source: &impl NotebookSource,
     mut notebook: impl FnMut(u32) -> Result<Notebook, Error>,
-) -> Result<Vec<(NotebookScan, AddressBook)>, Error> {
-    let mut found: Vec<(NotebookScan, AddressBook)> = Vec::new();
+) -> Result<FoundNotebooks, Error> {
+    let mut found: Vec<(FullScan, AddressBook)> = Vec::new();
     let mut history = Vec::new();
     while let Some(number) = next_notebook_to_restore(&history) {
         let notebook = notebook(number)?;
@@ -245,9 +390,9 @@ pub fn find_notebooks(
         walk.mark(&mut book)?;
         let scan = walk.finish()?;
         history.push(scan.has_history());
-        found.push((scan, book));
+        found.push((FullScan(scan), book));
     }
-    Ok(found)
+    Ok(FoundNotebooks(found))
 }
 
 fn history_in(stats: &AddrStats) -> History {
@@ -266,7 +411,7 @@ struct Walk<'a, S> {
     notebook: &'a Notebook,
     before: Option<&'a NotebookScan>,
     /// The notebooks scanned just before, whose transactions are not fetched again.
-    earlier: &'a [(NotebookScan, AddressBook)],
+    earlier: &'a [(FullScan, AddressBook)],
     /// By script. In a refresh it starts as the last result has it.
     addresses: BTreeMap<Vec<u8>, Asked>,
     /// An address whose numbers did not move keeps its list: in a refresh only.
@@ -276,6 +421,8 @@ struct Walk<'a, S> {
     /// What the histories of this scan say of each transaction's block.
     listed: BTreeMap<Txid, Option<u64>>,
     fetched: BTreeMap<Txid, (Vec<u8>, ParsedTx)>,
+    /// The search of everything came to its end.
+    whole: bool,
 }
 
 impl<'a, S: NotebookSource> Walk<'a, S> {
@@ -283,7 +430,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         source: &'a S,
         notebook: &'a Notebook,
         before: Option<&'a NotebookScan>,
-        earlier: &'a [(NotebookScan, AddressBook)],
+        earlier: &'a [(FullScan, AddressBook)],
     ) -> Self {
         Walk {
             source,
@@ -295,6 +442,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             asked: BTreeSet::new(),
             listed: BTreeMap::new(),
             fetched: BTreeMap::new(),
+            whole: false,
         }
     }
 
@@ -309,7 +457,9 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
                 restore.answer(chain, index, history)?;
             }
         }
-        self.fetch_listed()
+        self.fetch_listed()?;
+        self.whole = true;
+        Ok(())
     }
 
     /// First what can have changed, then what those transactions pay, until
@@ -490,7 +640,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             if self.fetched.contains_key(id) {
                 continue;
             }
-            let earlier = self.earlier.iter().map(|(scan, _)| scan);
+            let earlier = self.earlier.iter().map(|(scan, _)| &scan.0);
             let good = |scan: &&NotebookScan| !scan.refused.iter().any(|(_, by)| by == id);
             let held = self.before.into_iter().chain(earlier).filter(good).find_map(|scan| scan.transactions.get(id));
             match held {
@@ -547,6 +697,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             addresses: self.addresses,
             spends: BTreeMap::new(),
             refused: BTreeSet::new(),
+            whole: self.whole,
         };
         read(&mut scan);
         Ok(scan)
@@ -821,6 +972,7 @@ impl NotebookScan {
             addresses,
             spends: BTreeMap::new(),
             refused: BTreeSet::new(),
+            whole: false,
         };
         read(&mut scan);
         Ok(scan)

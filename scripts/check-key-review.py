@@ -649,6 +649,7 @@ KEY_NAMES_RS = (
     "SelfNoteKey", "seal_self_note", "open_self_note", "PrivateText",
     # notes_core::note_format::xwing, own_cards, contact_note, inner, sender
     "XWingKey", "ProofKey", "CardKeys", "AllCardKeys", "OwnCards", "SentNoteKey", "open_received_note",
+    "count_open_received_note",
     "open_sent_note", "SenderCard", "ReceivedNote",
     # notes_core::note_format::walk, signed, sender, contact, own_cards: a proof, or a verdict about a sender
     "WalkEnd", "NotSigned", "ShownSender", "taken_over", "tag_still_counts", "PromiseSetting",

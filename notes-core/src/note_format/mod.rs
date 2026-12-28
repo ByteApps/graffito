@@ -32,7 +32,8 @@
 //! - [`walk`]: the proof that a note belongs to a contact's chain (9.3).
 //! - [`hint`]: the way back from a note of an unknown sender to a card (9.4).
 //!
-//! Not here: which of two open chains of a notebook goes on (9.7).
+//! Not here: which of two open chains of a notebook goes on (9.7). [`card_record::in_order`]
+//! gives the order for it.
 //!
 //! Every function takes any bytes and never panics. The only copies made while
 //! reading are of input that passed the limit of [`MAX_PAYLOAD_BYTES`].
