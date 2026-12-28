@@ -84,6 +84,7 @@ fn doors() -> Vec<(&'static str, Action, Route)> {
         ("door-create", O::DoorCreate(24).into(), Route::EntropySource),
         ("door-create-device", O::DoorCreateDevice(24).into(), Route::BackupWords),
         ("door-create-dice", O::DoorCreateDice(24).into(), Route::Dice),
+        ("door-create-dice-mixed", O::DoorCreateDiceMixed.into(), Route::Dice),
         ("door-create-with-salt", O::DoorCreateWithSalt(24).into(), Route::BackupWords),
     ]
 }

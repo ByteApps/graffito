@@ -33,6 +33,11 @@ pub struct BootOptions {
     /// which includes it. `false` (the default: the Slint app, the Apple app)
     /// until its import screen asks: an import goes through as it always did.
     pub asks_before_import: bool,
+    /// Whether this front end shows the questions of the import screen
+    /// (`UiView::import_question`) and answers them; it needs neither of the two
+    /// above for that. `false` (the default) for one that does not know them: it
+    /// could not answer, so an import never stops at one.
+    pub asks_import_questions: bool,
 }
 
 /// [`boot_state`] in the shape the Slint adapter holds it.
@@ -222,6 +227,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
             reveal_asked: false,
             person_ask: None,
             person_pass: None,
+            import_asked: None,
             material: Default::default(),
             pending_import: None,
             pending_mnemonic: None,
@@ -274,6 +280,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         block_screenshots_saved,
         can_ask_to_unlock: opts.can_ask_to_unlock,
         asks_before_import: opts.asks_before_import,
+        asks_import_questions: opts.asks_import_questions,
         ask_to_unlock_saved,
         ask_off: AskOff::Idle,
         saved_key_present: false,

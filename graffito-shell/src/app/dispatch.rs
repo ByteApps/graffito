@@ -89,8 +89,8 @@ impl State {
             UiAction::OpenQrZoom(target) => self.on_open_qr_zoom(target),
             UiAction::SetPublicKeyRowExpanded(i, e) => self.on_set_public_key_row_expanded(i, e),
             UiAction::SetCanAskToUnlock(can) => self.on_set_can_ask_to_unlock(can),
-            // No question is raised yet.
-            UiAction::ImportQuestionAccept(_) | UiAction::ImportQuestionCancel => {}
+            UiAction::ImportQuestionAccept(question) => self.on_import_question_accept(question),
+            UiAction::ImportQuestionCancel => self.on_import_question_cancel(),
             // Hand-wired in `run()`; see the header.
             UiAction::SyncBusyToast
             | UiAction::CancelScan
@@ -179,7 +179,10 @@ impl State {
             ImportKeyAction::PasteImport => self.on_paste_import(),
             // The Slint `run()` still hand-wires its own (see the header);
             // the native driver opens the overlay here, like the other scans.
-            ImportKeyAction::ImportScan => self.begin_scan(crate::ScanPurpose::ImportKey),
+            ImportKeyAction::ImportScan => {
+                self.close_import_question();
+                self.begin_scan(crate::ScanPurpose::ImportKey)
+            }
         }
     }
 
@@ -358,8 +361,9 @@ impl State {
             OnboardingAction::DoorCreateWithSalt(a0) => {
                 self.welcome_create("door-create-with-salt", |s| s.on_door_create_with_salt(a0));
             }
-            // No client sends it yet.
-            OnboardingAction::DoorCreateDiceMixed => println!("cb: door=create source=dice-mixed ignored"),
+            OnboardingAction::DoorCreateDiceMixed => {
+                self.welcome_create("door-create-dice-mixed", |s| s.on_door_create_dice_mixed());
+            }
             OnboardingAction::KeyLostAcknowledgeReplace | OnboardingAction::CreateAcknowledgeReplace => {
                 self.on_create_acknowledge_replace()
             }
@@ -372,8 +376,8 @@ impl State {
         match a {
             DiceAction::DiceUndo => self.on_dice_undo(),
             DiceAction::DiceContinue => self.on_dice_continue(),
-            // No client sends them yet.
-            DiceAction::DiceUseOnly | DiceAction::DiceUseMixed => {}
+            DiceAction::DiceUseOnly => self.on_dice_mode(crate::DiceMode::DiceOnly),
+            DiceAction::DiceUseMixed => self.on_dice_mode(crate::DiceMode::Mixed),
         }
     }
 

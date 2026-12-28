@@ -158,10 +158,11 @@ impl Drop for Phone {
     }
 }
 
-fn doors() -> [(OnboardingAction, Route); 4] {
+fn doors() -> [(OnboardingAction, Route); 5] {
     [
         (OnboardingAction::DoorCreateDevice(12), Route::BackupWords),
         (OnboardingAction::DoorCreateDice(12), Route::Dice),
+        (OnboardingAction::DoorCreateDiceMixed, Route::Dice),
         (OnboardingAction::DoorCreateWithSalt(12), Route::BackupWords),
         (OnboardingAction::DoorCreate(12), Route::EntropySource),
     ]
@@ -599,6 +600,329 @@ fn a_front_end_without_the_import_question_still_imports() {
     assert!(p.at() == Route::ImportKey && p.st.create_replace_ack == CreateReplaceAck::None);
     p.confirm(OTHER);
     assert_eq!((p.at(), p.saved().as_deref() == Some(OTHER)), (Route::Notebooks, true));
+}
+
+// ---- the questions of an import --------------------------------------------------
+
+/// Three words over and over, with the checksum right.
+const REPEATED: &str = "zebra ocean zebra ladder ocean zebra ladder zebra ocean zebra ladder absent";
+
+/// Random words of this run: nothing to ask about.
+fn fresh() -> String {
+    app_core::identity::generate_mnemonic(12).unwrap().to_string()
+}
+
+impl Phone {
+    /// The front end shows the questions. That alone is enough.
+    fn that_asks(mut self) -> Phone {
+        self.st.asks_before_import = false;
+        self.st.asks_import_questions = true;
+        self
+    }
+
+    /// The import screen with `text` typed.
+    fn type_in(&mut self, text: &str) {
+        self.tap(OnboardingAction::DoorImport);
+        crate::ViewInput::ImportText(Secret::from(text)).apply(&mut self.st.view);
+        self.tap(ImportKeyAction::ImportChanged(Secret::from(text)));
+        assert!(self.st.view.import_key.import_ready, "{}", self.st.view.import_key.import_feedback);
+    }
+
+    /// Confirm what is in the field, as the screens do.
+    fn confirm_field(&mut self) {
+        let text = self.st.view.import_key.import_text.clone();
+        self.tap(ImportKeyAction::ImportConfirm(text));
+    }
+
+    fn question(&self) -> ImportQuestion {
+        let (u, held) = (&self.st.view.ui, self.st.keys.import_asked.is_some());
+        assert_eq!(held, u.import_question != ImportQuestion::None, "held and shown together");
+        assert!(held != u.import_question_title.is_empty() && held != u.import_question_text.is_empty());
+        assert_eq!(crate::open_modals(&self.st.view).contains(&Modal::ImportQuestion), held);
+        u.import_question
+    }
+
+    fn yes(&mut self, q: ImportQuestion) {
+        self.tap(UiAction::ImportQuestionAccept(q));
+    }
+
+    fn field(&self) -> &str {
+        self.st.view.import_key.import_text.as_str()
+    }
+}
+
+#[test]
+fn a_known_or_repeating_phrase_is_asked_about_and_yes_imports_it() {
+    for (text, question, title) in [
+        (OTHER, ImportQuestion::PublishedPhrase, copy::IMPORT_PUBLISHED_TITLE),
+        (REPEATED, ImportQuestion::RepeatedWords, copy::IMPORT_REPEATED_TITLE),
+    ] {
+        let mut p = Phone::empty(true).that_asks();
+        p.type_in(text);
+        p.confirm_field();
+        assert_eq!((p.question(), p.at(), p.field()), (question, Route::ImportKey, text));
+        assert_eq!(p.st.view.ui.import_question_title, title);
+        assert!(p.saved().is_none() && p.st.ident.is_none(), "nothing before the answer");
+        // The answer to another question is none to this one.
+        for other in [ImportQuestion::None, ImportQuestion::ReplaceKey] {
+            p.yes(other);
+            assert_eq!((p.question(), p.at()), (question, Route::ImportKey), "{other:?}");
+        }
+        p.yes(question);
+        assert_eq!((p.at(), p.question(), p.prompts().len()), (Route::Notebooks, ImportQuestion::None, 0));
+        assert!(p.saved().as_deref() == Some(text) && p.field().is_empty());
+        p.yes(question); // a late second tap
+        assert_eq!(p.at(), Route::Notebooks);
+    }
+}
+
+#[test]
+fn a_phrase_is_asked_about_however_it_came_in() {
+    type Way = fn(&mut Phone, &TestHost);
+    let ways: [(&str, Way); 4] = [
+        ("typed", |p, _| p.type_in(OTHER)),
+        ("pasted", |p, h| {
+            h.set_clipboard(&format!("  {OTHER}\n"));
+            p.tap(ImportKeyAction::PasteImport);
+        }),
+        ("file", |p, h| {
+            h.next_pick(OTHER);
+            p.tap(ImportKeyAction::ImportFile);
+        }),
+        ("scan", |p, _| {
+            p.tap(ImportKeyAction::ImportScan);
+            let m = bip39::Mnemonic::parse(OTHER).unwrap();
+            let code = app_core::seedqr::encode_compact(&m);
+            let fed = crate::scan::ScanRouter::new(crate::ScanPurpose::ImportKey).feed(&code);
+            let Ok(crate::scan::Fed::Done(o)) = fed else { panic!("one code is enough") };
+            o.apply(&mut p.st);
+            p.settle();
+        }),
+    ];
+    for (way, bring) in ways {
+        let mut p = Phone::empty(false).that_asks();
+        let host = Arc::new(TestHost::new());
+        p.st.host = host.clone();
+        p.tap(OnboardingAction::DoorImport);
+        bring(&mut p, &host);
+        assert_eq!(p.field().trim(), OTHER, "{way}");
+        p.confirm_field();
+        assert_eq!((p.question(), p.at()), (ImportQuestion::PublishedPhrase, Route::ImportKey), "{way}");
+        assert!(p.saved().is_none(), "{way}");
+    }
+}
+
+#[test]
+fn other_keys_and_ordinary_phrases_are_not_asked_about() {
+    let f = app_core::keyexport::export_formats(SAVED, Network::Regtest, 0, 0).unwrap();
+    let hex = "0000000000000000000000000000000000000000000000000000000000000001".to_string();
+    let keys = [("words", fresh()), ("hex", hex), ("account key", f.account_xpub.unwrap())];
+    for (what, text) in keys {
+        let mut p = Phone::empty(false).that_asks();
+        p.type_in(&text);
+        p.confirm_field();
+        assert_eq!(p.question(), ImportQuestion::None, "{what}");
+        assert!(p.st.ident.is_some() && p.at() != Route::ImportKey, "{what}: {}", p.st.view.import_key.import_feedback);
+    }
+}
+
+/// The screens of today: no question they could not answer.
+#[test]
+fn a_front_end_that_does_not_know_the_question_imports_as_before() {
+    for text in [OTHER, REPEATED] {
+        for (can_ask, asks) in [(false, false), (false, true), (true, true)] {
+            let mut p = Phone::empty(can_ask);
+            p.st.asks_before_import = asks;
+            p.type_in(text);
+            p.confirm_field();
+            assert_eq!((p.question(), p.at()), (ImportQuestion::None, Route::Notebooks));
+            assert!(p.saved().as_deref() == Some(text));
+        }
+    }
+    // Over a saved key, the line it knows.
+    let mut p = Phone::new(false);
+    p.type_in(OTHER);
+    p.confirm_field();
+    assert_eq!((p.question(), p.st.view.import_key.import_notice.as_str()), (ImportQuestion::None, copy::SAVED_KEY_STAYS));
+    p.kept("not asked");
+}
+
+#[test]
+fn the_phrase_then_the_saved_key_then_the_prompt() {
+    let mut p = Phone::new(true).that_asks();
+    p.type_in(OTHER);
+    p.confirm_field();
+    assert_eq!((p.question(), p.prompts().len()), (ImportQuestion::PublishedPhrase, 0));
+    p.yes(ImportQuestion::PublishedPhrase);
+    assert_eq!((p.question(), p.prompts().len()), (ImportQuestion::ReplaceKey, 0));
+    assert_eq!(p.st.view.ui.import_question_title, copy::SAVED_WALLET_REPLACE_TITLE);
+    assert_eq!(p.st.view.ui.import_question_text, copy::SAVED_WALLET_REPLACE_WARNING);
+    // The second tap of a double tap does not answer the next question.
+    p.yes(ImportQuestion::PublishedPhrase);
+    assert_eq!((p.question(), p.prompts().len()), (ImportQuestion::ReplaceKey, 0));
+    p.kept("one of two answers");
+    p.yes(ImportQuestion::ReplaceKey);
+    assert_eq!((p.question(), p.prompts()), (ImportQuestion::None, vec![copy::REPLACE_KEY_REASON]));
+    p.kept("before the prompt is answered");
+    // A second Confirm while the prompt is up opens nothing over it.
+    p.confirm_field();
+    assert_eq!((p.question(), p.prompts().len()), (ImportQuestion::None, 1));
+    p.answer(true);
+    assert_eq!((p.at(), p.prompts().len()), (Route::Notebooks, 1), "nothing is asked twice");
+    assert!(p.saved().as_deref() == Some(OTHER));
+}
+
+#[test]
+fn a_cancelled_prompt_starts_with_the_first_question_again() {
+    let mut p = Phone::new(true).that_asks();
+    p.type_in(OTHER);
+    for n in 1..=2 {
+        p.confirm_field();
+        p.yes(ImportQuestion::PublishedPhrase);
+        p.yes(ImportQuestion::ReplaceKey);
+        p.answer(false);
+        assert_eq!((p.question(), p.prompts().len(), p.at()), (ImportQuestion::None, n, Route::ImportKey));
+        assert_eq!((p.field(), p.st.view.import_key.import_notice.as_str()), (OTHER, copy::KEY_NOT_REPLACED));
+        p.kept("not confirmed");
+    }
+}
+
+/// A key with nothing to say about itself still asks before the saved one goes,
+/// and the wallet's own words saved again replace nothing.
+#[test]
+fn only_the_replace_question_for_another_key() {
+    let words = fresh();
+    let mut p = Phone::new(false).that_asks();
+    p.type_in(&words);
+    p.confirm_field();
+    assert_eq!(p.question(), ImportQuestion::ReplaceKey);
+    p.kept("not answered");
+    p.yes(ImportQuestion::ReplaceKey);
+    assert!(p.at() == Route::Notebooks && p.saved().as_deref() == Some(words.as_str()));
+    assert!(p.prompts().is_empty(), "nobody can be asked on this phone");
+    // A failed write leaves no answer behind.
+    let mut p = Phone::new(false).that_asks();
+    p.type_in(&words);
+    p.confirm_field();
+    FAIL_NEXT_SEED_STORE.with(|f| f.set(true));
+    p.yes(ImportQuestion::ReplaceKey);
+    p.confirm_field();
+    assert_eq!(p.question(), ImportQuestion::ReplaceKey);
+}
+
+/// A yes is for the import it was given to. When that one stops at a line, the
+/// next key is asked about again.
+#[test]
+fn a_yes_does_not_outlive_its_import() {
+    type Set = fn(&mut State, bool);
+    let stops: [(&str, Set, &str); 2] = [
+        ("a prompt of something else", |st, on| st.keys.reveal_asked = on, copy::WELCOME_BUSY_STATUS),
+        ("the boot check", |st, on| st.boot_check_pending = on, copy::BOOT_CHECK_PENDING_STATUS),
+    ];
+    for (why, set, line) in stops {
+        let mut p = Phone::new(true).that_asks();
+        p.type_in(&fresh());
+        p.confirm_field();
+        assert_eq!(p.question(), ImportQuestion::ReplaceKey, "{why}");
+        set(&mut p.st, true);
+        p.yes(ImportQuestion::ReplaceKey);
+        assert_eq!((p.question(), p.st.view.import_key.import_notice.as_str()), (ImportQuestion::None, line), "{why}");
+        set(&mut p.st, false);
+        // In the field itself: the door would start over by itself.
+        let other = fresh();
+        crate::ViewInput::ImportText(Secret::from(other.as_str())).apply(&mut p.st.view);
+        p.tap(ImportKeyAction::ImportChanged(Secret::from(other.as_str())));
+        p.confirm_field();
+        assert_eq!((p.question(), p.prompts().len()), (ImportQuestion::ReplaceKey, 0), "{why}");
+        p.kept(why);
+    }
+}
+
+/// A second Confirm while this import's own prompt is up takes nothing from it.
+#[test]
+fn a_second_confirm_leaves_the_yes_to_the_waiting_import() {
+    let words = fresh();
+    let mut p = Phone::new(true).that_asks();
+    p.type_in(&words);
+    p.confirm_field();
+    p.yes(ImportQuestion::ReplaceKey);
+    p.confirm_field();
+    assert_eq!((p.question(), p.prompts().len()), (ImportQuestion::None, 1));
+    p.answer(true);
+    assert_eq!((p.at(), p.question(), p.prompts().len()), (Route::Notebooks, ImportQuestion::None, 1));
+    assert!(p.saved().as_deref() == Some(words.as_str()));
+}
+
+/// Every way out wipes the question with its text, and takes no answer along.
+#[test]
+fn every_way_out_closes_the_question() {
+    type Out = fn(&mut Phone);
+    let ways: [(&str, Out, Route, bool); 9] = [
+        ("cancel", |p| p.tap(UiAction::ImportQuestionCancel), Route::ImportKey, true),
+        ("back", |p| p.back(), Route::ImportKey, true),
+        ("background", |p| p.away_and_back(), Route::ImportKey, true),
+        ("typing", |p| {
+            crate::ViewInput::ImportText("aband".into()).apply(&mut p.st.view);
+            p.tap(ImportKeyAction::ImportChanged("aband".into()));
+        }, Route::ImportKey, false),
+        ("paste", |p| p.tap(ImportKeyAction::PasteImport), Route::ImportKey, true),
+        ("file", |p| p.tap(ImportKeyAction::ImportFile), Route::ImportKey, true),
+        ("scan", |p| p.tap(ImportKeyAction::ImportScan), Route::ImportKey, true),
+        ("back twice", |p| { p.back(); p.back() }, Route::Onboarding, true),
+        ("erase", |p| { p.st.view.ui.show_reset_confirm = true; p.tap(ModalsAction::ResetIdentity) }, Route::Onboarding, false),
+    ];
+    for (way, out, lands, text_stays) in ways {
+        for question in [ImportQuestion::PublishedPhrase, ImportQuestion::ReplaceKey] {
+            let mut p = Phone::new(false).that_asks();
+            p.type_in(OTHER);
+            p.confirm_field();
+            if question == ImportQuestion::ReplaceKey {
+                p.yes(ImportQuestion::PublishedPhrase);
+            }
+            assert_eq!(p.question(), question, "{way}");
+            out(&mut p);
+            assert!(p.st.keys.import_asked.is_none(), "{way}: its text is gone");
+            assert_eq!((p.question(), p.at()), (ImportQuestion::None, lands), "{way}");
+            assert_eq!(p.field() == OTHER, text_stays, "{way}: the text in the field");
+            // A yes that comes late does nothing.
+            p.yes(question);
+            assert!(p.st.ident.is_none() && p.at() == lands, "{way}: a late yes");
+            if way != "erase" {
+                p.kept(way);
+                p.st.view.ui.scanning = false;
+                p.type_in(OTHER);
+                p.confirm_field();
+                assert_eq!(p.question(), ImportQuestion::PublishedPhrase, "{way}: asked from the start again");
+            }
+        }
+    }
+}
+
+/// Leaving for another screen by any route, not only by back.
+#[test]
+fn the_question_does_not_outlive_its_screen() {
+    let mut p = Phone::empty(false).that_asks();
+    p.type_in(OTHER);
+    p.confirm_field();
+    assert_eq!(p.question(), ImportQuestion::PublishedPhrase);
+    p.st.dispatch_action(UiAction::OpenNotebooks.into(), &p.ctx);
+    p.settle();
+    assert_ne!(p.at(), Route::ImportKey);
+    assert_eq!(p.question(), ImportQuestion::None);
+}
+
+/// The text of a question is in no view text but the field, which is a secret.
+#[test]
+fn the_question_names_no_word() {
+    for text in [OTHER, REPEATED] {
+        let mut p = Phone::new(false).that_asks();
+        p.type_in(text);
+        p.confirm_field();
+        let shown = format!("{:?} {:?}", p.st.view, UiAction::ImportQuestionAccept(p.question()));
+        for word in ["legal", "winner", "sausage", "zebra", "ocean", "ladder"] {
+            assert!(!shown.contains(word), "{word}");
+        }
+    }
 }
 
 // ---- erase ------------------------------------------------------------------------

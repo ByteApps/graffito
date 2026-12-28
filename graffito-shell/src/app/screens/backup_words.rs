@@ -6,6 +6,12 @@ use app_core::identity::generate_mnemonic_with_salt;
 
 impl State {
 pub fn on_regenerate_words(&mut self) {
+        // Late, after Continue or Back: the quiz is about the words the user
+        // wrote down, and nothing else shows a new phrase.
+        if self.view.ui.screen != Route::BackupWords {
+            println!("cb: regenerate-words refused route");
+            return;
+        }
         // Mints a new phrase, so it is a create: the same guard as the doors
         // (the quiz would otherwise activate it over a saved wallet with no
         // acknowledgement).

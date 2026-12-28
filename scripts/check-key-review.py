@@ -612,7 +612,7 @@ def is_test_source(path):
 KEY_STATE_FILE = "graffito-shell/src/app/key_state.rs"
 KEY_STATE_FIELDS = ("material", "pending_mnemonic", "pending_import", "pq_imported", "pq_passphrase_generated",
                     "dice_rolls", "reveal_formats", "core_rpc_session_creds", "core_rpc_login_dropped",
-                    "pq_look", "pending_unlock", "reveal_asked", "person_ask", "person_pass")
+                    "pq_look", "pending_unlock", "reveal_asked", "person_ask", "person_pass", "import_asked")
 
 # Functions and types, by whole name, that return, take, stage or activate key material, a recovery phrase or dice
 # entropy and that a crate must keep public. A list kept by hand: nothing finds a missing name. The lint fails when
@@ -625,7 +625,10 @@ KEY_NAMES_RS = (
     "activate_restored", "apply_restore_result", "apply_unlock_result", "set_reveal_word_list",
     "import_suggestion_words", "key_scan_mnemonic",
     # app_core::identity
-    "KeyMaterial", "mnemonic_phrase", "dice_entropy", "mnemonic_from_dice", "realize", "realize_change",
+    "KeyMaterial", "mnemonic_phrase", "dice_entropy", "mnemonic_from_dice", "mnemonic_from_dice_mixed",
+    "dice_has_pattern", "realize", "realize_change",
+    # app_core::phrase_check
+    "phrase_concern",
     # app_core::derive
     "leaf_from_master", "leaf_from_master_chain", "leaf_from_account", "leaf_from_account_chain",
     "leaf_from_mnemonic", "leaf_from_mnemonic_chain", "identity_from_leaf", "master_from_mnemonic", "mlkem_child_key",
