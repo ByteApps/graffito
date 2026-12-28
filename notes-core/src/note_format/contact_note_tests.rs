@@ -32,20 +32,20 @@ use crate::pq::PwCost;
 use crate::Network;
 
 /// The transaction that [`WalkEnd::proven_for_test`] proves.
-const NOTE: [u8; 32] = [0; 32];
+pub(super) const NOTE: [u8; 32] = [0; 32];
 
 // --- helpers ---
 
-const NET: Network = Network::Regtest;
+pub(super) const NET: Network = Network::Regtest;
 /// Of the notebooks of the vectors, by their place in `keys`.
-const A: usize = 0;
-const B: usize = 1;
-const C: usize = 2;
+pub(super) const A: usize = 0;
+pub(super) const B: usize = 1;
+pub(super) const C: usize = 2;
 const INPUT: Outpoint = [0x5a; 36];
 const ENTRY: usize = CIPHERTEXT_LEN + 48;
-const PASSWORD: &str = "correct horse battery staple";
+pub(super) const PASSWORD: &str = "correct horse battery staple";
 
-fn array<const N: usize>(row: &Value, field: &str) -> [u8; N] {
+pub(super) fn array<const N: usize>(row: &Value, field: &str) -> [u8; N] {
     bytes_of(row, field).try_into().unwrap()
 }
 
@@ -55,11 +55,11 @@ fn hexes(row: &Value, field: &str) -> Vec<Vec<u8>> {
 }
 
 /// The stand-in of `check.py` for random bytes: `det(label, 32)`.
-fn stand_in(label: &str) -> [u8; 32] {
+pub(super) fn stand_in(label: &str) -> [u8; 32] {
     Sha256::digest([label.as_bytes(), &[0]].concat()).into()
 }
 
-fn sent_key(of: usize) -> SentNoteKey {
+pub(super) fn sent_key(of: usize) -> SentNoteKey {
     // Made once: reading the vectors takes a while.
     static SECRETS: [OnceLock<[u8; 32]>; 3] = [const { OnceLock::new() }; 3];
     let make = || SentNoteKey::from_master(&master(&vectors(), of), NET, 0).unwrap();
@@ -69,25 +69,25 @@ fn sent_key(of: usize) -> SentNoteKey {
     }
 }
 
-fn card_keys(of: usize) -> &'static AllCardKeys {
+pub(super) fn card_keys(of: usize) -> &'static AllCardKeys {
     static KEYS: [OnceLock<AllCardKeys>; 3] = [const { OnceLock::new() }; 3];
     KEYS[of].get_or_init(|| AllCardKeys::from_master(&master(&vectors(), of), NET, 0).unwrap())
 }
 
-fn proof_key(of: usize, number: u8) -> ProofKey {
+pub(super) fn proof_key(of: usize, number: u8) -> ProofKey {
     let CardKeys { proof, .. } = &card_keys(of).of_card(number).unwrap();
     ProofKey {
         secret: proof.secret,
     }
 }
 
-fn card(of: usize, number: u8) -> Card {
+pub(super) fn card(of: usize, number: u8) -> Card {
     let own = cards_of(of).card(number, "", false).unwrap();
     own.card().clone()
 }
 
 /// `card` with other bytes from `at` on.
-fn changed(card: &Card, at: usize, bytes: &[u8]) -> Card {
+pub(super) fn changed(card: &Card, at: usize, bytes: &[u8]) -> Card {
     let mut raw = card.as_bytes().to_vec();
     raw[at..at + bytes.len()].copy_from_slice(bytes);
     UncheckedCard::new(&raw).check(NET).unwrap()
@@ -97,12 +97,15 @@ fn origin() -> Outpoint {
     array(&vectors()["card"], "origin")
 }
 
-fn cheap() -> Costs {
+pub(super) fn cheap() -> Costs {
     Costs::from_bytes([1, 10, 1]).unwrap()
 }
 
 /// A source that gives `fresh`, then `salt`, then nothing.
-fn source(fresh: [u8; 32], salt: [u8; 16]) -> impl FnMut(&mut [u8]) -> Result<(), SealError> {
+pub(super) fn source(
+    fresh: [u8; 32],
+    salt: [u8; 16],
+) -> impl FnMut(&mut [u8]) -> Result<(), SealError> {
     let mut left = vec![salt.to_vec(), fresh.to_vec()];
     move |bytes| {
         bytes.copy_from_slice(&left.pop().ok_or(SealError::NoRandomBytes)?);
@@ -112,17 +115,22 @@ fn source(fresh: [u8; 32], salt: [u8; 16]) -> impl FnMut(&mut [u8]) -> Result<()
 
 /// A sender that the public functions refuse too: the vectors name cards without the
 /// promise and make tags for them all the same.
-fn from<'a>(hash: [u8; 32], items: &[u8], proof: Option<&'a ProofKey>) -> SenderCard<'a> {
+pub(super) fn from<'a>(
+    hash: [u8; 32],
+    items: &[u8],
+    proof: Option<&'a ProofKey>,
+) -> SenderCard<'a> {
     SenderCard {
         hash,
         network: NET,
         items: items.to_vec().into(),
         proof,
+        origin: None,
     }
 }
 
 /// A notebook that has written no card.
-fn nobody() -> SenderCard<'static> {
+pub(super) fn nobody() -> SenderCard<'static> {
     static EMPTY: OnceLock<WrittenCards> = OnceLock::new();
     let written = EMPTY.get_or_init(|| WrittenCards::new(NET));
     match written.present() {
@@ -132,7 +140,7 @@ fn nobody() -> SenderCard<'static> {
 }
 
 /// Names `card`, written with [`origin`] as the last one.
-fn naming<'a>(
+pub(super) fn naming<'a>(
     card: &OwnCard,
     introduce: Introduce,
     proof: Option<&'a ProofKey>,
@@ -159,7 +167,7 @@ fn scripts(to: &[&Card]) -> Vec<Vec<u8>> {
     to.iter().map(|c| c.mailbox_script()).collect()
 }
 
-fn at(record: &[u8], first_input: Outpoint, recipients: &[Vec<u8>]) -> SealedNote {
+pub(super) fn at(record: &[u8], first_input: Outpoint, recipients: &[Vec<u8>]) -> SealedNote {
     SealedNote {
         first_input,
         recipients: recipients.to_vec(),
@@ -176,7 +184,7 @@ fn sealed(to: &[&Card], sender: &SenderCard<'_>, text: &str, password: Option<&s
 }
 
 /// A opened note as `of`, whose mailboxes 0 to 2 may be paid, with cards 0 and 1.
-fn open_as(
+pub(super) fn open_as(
     of: usize,
     note: &SealedNote,
     password: Option<&str>,
@@ -187,7 +195,7 @@ fn open_as(
 }
 
 /// The word the vectors use for a result.
-fn word<T>(result: &Result<T, OpenError>) -> &'static str {
+pub(super) fn word<T>(result: &Result<T, OpenError>) -> &'static str {
     match result {
         Ok(_) => "opened",
         Err(OpenError::CannotRead(_)) => "cannot-read",
@@ -266,7 +274,7 @@ fn assert_values(note: &SealedNote, key: &SentNoteKey, values: &Value, password:
 
 /// `note` with another `inner`, sealed correctly under the same key: what a dishonest
 /// sender can make.
-fn with_inner(note: &SealedNote, key: &SentNoteKey, inner: &[u8]) -> SealedNote {
+pub(super) fn with_inner(note: &SealedNote, key: &SentNoteKey, inner: &[u8]) -> SealedNote {
     let to: Vec<&[u8]> = note.recipients.iter().map(Vec::as_slice).collect();
     let parts = contact_note_parts(&note.record, &to).unwrap();
     let ctx = context(parts.kind, NET, &note.first_input, &to).unwrap();
@@ -1085,7 +1093,7 @@ fn hostile_bytes_get_an_answer() {
 
 // --- the sender ---
 
-fn placed(own: &OwnCard) -> PlacedCard {
+pub(super) fn placed(own: &OwnCard) -> PlacedCard {
     PlacedCard {
         card: own.card().clone(),
         origin: origin(),
@@ -1479,7 +1487,7 @@ fn nothing_is_sealed_without_random_bytes() {
 
 // --- as a transaction ---
 
-fn first() -> FirstInput {
+pub(super) fn first() -> FirstInput {
     let coin = Coin {
         outpoint: outpoint(&[1; 32], 1),
         sats: 1_000_000,

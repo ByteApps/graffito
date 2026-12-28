@@ -101,6 +101,32 @@ impl<'a> Facts<'a> {
         Ok(output.is_some_and(|o| (self.is_own)(&o.script_pubkey)))
     }
 
+    /// The steps behind input 0, from the one whose change `coin` is back to the one that
+    /// spends `origin`, which carries the card with that origin (7.2). `None` if they do
+    /// not lead there or one is missing: then `coin` is not known to go on with the chain
+    /// of that card.
+    ///
+    /// Without an origin: as far back as they lead.
+    pub(super) fn steps_since(
+        &self,
+        origin: Option<&Outpoint>,
+        coin: &Outpoint,
+    ) -> Option<Vec<Txid>> {
+        let mut steps = Vec::new();
+        let mut at = *coin;
+        while let Ok(tx) = self.fetch(&at) {
+            if passes_on_to(tx) != Some(at) {
+                break;
+            }
+            steps.push(tx.txid());
+            at = tx.inputs()[0].spends;
+            if origin == Some(&at) {
+                return Some(steps);
+            }
+        }
+        origin.is_none().then_some(steps)
+    }
+
     /// Whether somebody else can still replace the payment of this coin: it is not in a
     /// block, and an input 0 that is no coin of the notebook made it.
     pub(super) fn waits_on_others(&self, coin: &Coin) -> Result<bool, BuildError> {

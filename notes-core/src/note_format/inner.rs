@@ -10,18 +10,19 @@ use super::card_record::{NoCard, PresentCard};
 use super::contact::PlacedCard;
 use super::kdf::kdf;
 use super::own_cards::ProofKey;
-use super::parse::Txid;
+use super::parse::{Outpoint, Txid};
 use super::read::CannotRead;
 use super::self_note::SealError;
 use super::text::read_text;
 use super::xwing::{x25519_shared, RECEIVE_KEY_LEN, X25519_LEN};
 use crate::Network;
 
-/// The types of the items. `03` is for stage 2, so it is refused.
+/// The types of the items.
 const CARD_TRANSACTION: u8 = 1;
 const WHOLE_CARD: u8 = 2;
+const PAIR_KEY: u8 = 3;
 const TAGS: u8 = 4;
-const END_OF_ITEMS: u8 = 0;
+pub(super) const END_OF_ITEMS: u8 = 0;
 const HASH_LEN: usize = 32;
 /// The tag of one recipient.
 pub(super) const TAG_LEN: usize = 16;
@@ -102,9 +103,11 @@ pub enum Introduce {
 pub struct SenderCard<'a> {
     pub(super) hash: CardHash,
     pub(super) network: Network,
-    /// Items `01` and `02`.
+    /// Items `01` to `03`.
     pub(super) items: Zeroizing<Vec<u8>>,
     pub(super) proof: Option<&'a ProofKey>,
+    /// Where the chain of the named card starts (7.2). `None` if none is named.
+    pub(super) origin: Option<Outpoint>,
 }
 
 impl<'a> SenderCard<'a> {
@@ -115,6 +118,7 @@ impl<'a> SenderCard<'a> {
             network: no_card.network(),
             items: Zeroizing::default(),
             proof: None,
+            origin: None,
         }
     }
 
@@ -153,7 +157,20 @@ impl<'a> SenderCard<'a> {
             network: card.network(),
             items: Zeroizing::new(items),
             proof,
+            origin: Some(*origin),
         })
+    }
+
+    /// The same with item `03`: `key` is `P` of a setup note (8.10). Only for a note of
+    /// kind `02` to one recipient, and once.
+    pub(super) fn with_pair_key(&self, key: &[u8; 32]) -> Self {
+        // The buffer never grows, so no part of the key stays in an older one.
+        let len = self.items.len() + ITEM_HEAD + key.len();
+        let mut items = Zeroizing::new(Vec::with_capacity(len));
+        items.extend_from_slice(&self.items);
+        items.extend_from_slice(&item_head(PAIR_KEY, key.len()));
+        items.extend_from_slice(key);
+        SenderCard { items, ..*self }
     }
 
     /// `inner`, with `tags` as the value of item `04` if there is one.
@@ -200,6 +217,9 @@ pub struct Content {
     card_transaction: Option<Txid>,
     #[zeroize(skip)]
     whole_card: Option<PlacedCard>,
+    /// The value of item `03`.
+    #[zeroize(skip)]
+    pair_key: Option<Range<usize>>,
     /// Item `04` with its head.
     #[zeroize(skip)]
     tags: Option<Range<usize>>,
@@ -213,23 +233,25 @@ impl Content {
         inner: Zeroizing<Vec<u8>>,
         network: Network,
         count: usize,
+        password: bool,
     ) -> Result<Self, CannotRead> {
         let mut content = Content {
             inner,
             card_transaction: None,
             whole_card: None,
+            pair_key: None,
             tags: None,
             text_at: 0,
         };
         content.text_at = content
-            .read_items(network, count)
+            .read_items(network, count, password)
             .ok_or(CannotRead::Inner)?;
         read_text(&content.inner[content.text_at..]).ok_or(CannotRead::Text)?;
         Ok(content)
     }
 
     /// Where the text begins. `None` if the items break 8.5.
-    fn read_items(&mut self, network: Network, count: usize) -> Option<usize> {
+    fn read_items(&mut self, network: Network, count: usize, password: bool) -> Option<usize> {
         let sender_card: CardHash = *self.inner.first_chunk()?;
         let (mut at, mut before) = (HASH_LEN, 0);
         loop {
@@ -251,6 +273,11 @@ impl Content {
                         return None;
                     }
                     self.whole_card = Some(placed);
+                }
+                // Only for one recipient, since every other one would learn the key, and
+                // not behind a password, which would lock later notes too.
+                PAIR_KEY if value.len() == 32 && count == 1 && !password => {
+                    self.pair_key = Some(at + ITEM_HEAD..end);
                 }
                 TAGS if value.len() == count * TAG_LEN && sender_card != [0; HASH_LEN] => {
                     self.tags = Some(at..end);
@@ -282,6 +309,11 @@ impl Content {
     /// file, [`PlacedCard::check_carrier`] has to be asked.
     pub fn whole_card(&self) -> Option<&PlacedCard> {
         self.whole_card.as_ref()
+    }
+
+    /// `P`, if this is a setup note (8.10).
+    pub(super) fn pair_key(&self) -> Option<&[u8; 32]> {
+        self.inner[self.pair_key.clone()?].first_chunk()
     }
 
     /// The tag of recipient `index`. `None` for a note without the sender proof.

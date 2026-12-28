@@ -47,7 +47,7 @@ pub(super) fn self_note_child(
 
 /// The text of an opened note. Wiped on drop. No `Debug`.
 #[derive(ZeroizeOnDrop)]
-pub struct PrivateText(String);
+pub struct PrivateText(pub(super) String);
 
 impl PrivateText {
     pub fn as_str(&self) -> &str {

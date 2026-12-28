@@ -18,6 +18,8 @@ pub(super) const COMMITMENT_LEN: usize = 32;
 /// The shortest sealed part of a note to contacts: a card hash, the end of the
 /// items and one byte of text (8.5).
 pub(super) const MIN_INNER_LEN: usize = 32 + 1 + 1;
+/// What stands open in a note under a pair key and names its key (8.10).
+pub(super) const CHECK_LEN: usize = 8;
 /// The most recipients of a private note (6.1).
 pub const MAX_RECIPIENTS: usize = 64;
 
@@ -50,6 +52,9 @@ pub enum Note {
     /// A whole sealed record of kind `02` or `82`, long enough to be opened,
     /// with one entry for each recipient.
     ContactNote { password: bool, record: Vec<u8> },
+    /// A whole sealed record of kind `05` or `85`, long enough to be opened, with one
+    /// recipient.
+    PairNote { password: bool, record: Vec<u8> },
     /// The end of the notebook (kind `07`).
     End,
     /// A payment that keeps the chain (kind `08`). It is shown as an ordinary
@@ -156,7 +161,7 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
         Kind::SelfNote { .. } | Kind::Card | Kind::CardHash => recipients.is_empty(),
         Kind::CardPointer => return Err(CannotRead::WrongPlace),
         // A note to contacts is held against its recipients below.
-        Kind::ContactNote { .. } | Kind::End | Kind::Payment => true,
+        Kind::ContactNote { .. } | Kind::PairNote { .. } | Kind::End | Kind::Payment => true,
     };
     if !recipients_fit {
         return Err(CannotRead::WrongRecipients);
@@ -169,6 +174,10 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
         Kind::ContactNote { password } => {
             contact_note_parts(&record, recipients)?;
             Ok(Note::ContactNote { password, record })
+        }
+        Kind::PairNote { password } => {
+            pair_note_parts(&record, recipients)?;
+            Ok(Note::PairNote { password, record })
         }
         Kind::Card => Ok(Note::UncheckedCard(UncheckedCard::new(
             &record[HEADER_LEN..],
@@ -256,6 +265,47 @@ pub(super) fn contact_note_parts<'a>(
         head,
         entries: entries.filter_map(entry).collect(),
         commitment: head.last_chunk().ok_or(CannotRead::Damaged)?,
+        sealed,
+    })
+}
+
+/// A note under a pair key, cut into the parts of 8.10.
+pub(super) struct PairNoteParts<'a> {
+    pub(super) kind: Kind,
+    pub(super) block: Option<PasswordBlock>,
+    /// Everything before the nonce.
+    pub(super) head: &'a [u8],
+    pub(super) check: &'a [u8; CHECK_LEN],
+    /// The nonce and what is sealed with it.
+    pub(super) sealed: &'a [u8],
+}
+
+/// The parts of a note under a pair key, if it can be opened (6.4, 8.10). Takes any
+/// bytes, as [`self_note_head`].
+pub(super) fn pair_note_parts<'a>(
+    record: &'a [u8],
+    recipients: &[&[u8]],
+) -> Result<PairNoteParts<'a>, CannotRead> {
+    if record.len() > MAX_PAYLOAD_BYTES {
+        return Err(CannotRead::TooLong);
+    }
+    let kind = Kind::of_record(record)?;
+    let Kind::PairNote { password } = kind else {
+        return Err(CannotRead::WrongPlace);
+    };
+    if recipients.len() != 1 {
+        return Err(CannotRead::WrongRecipients);
+    }
+    let (block, len) = head(record, password)?;
+    let head_len = len + CHECK_LEN;
+    // The end of the items and one byte of text.
+    at_least(record, head_len + NONCE_LEN + 1 + 1 + AEAD_TAG_LEN)?;
+    let (head, sealed) = record.split_at(head_len);
+    Ok(PairNoteParts {
+        kind,
+        block,
+        head,
+        check: head.last_chunk().ok_or(CannotRead::Damaged)?,
         sealed,
     })
 }
