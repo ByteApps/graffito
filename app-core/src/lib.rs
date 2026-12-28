@@ -22,6 +22,7 @@ pub mod notebook_account;
 pub mod notebooks;
 pub mod passphrase;
 pub mod pgp_import;
+pub mod phrase_check;
 pub mod pqkeys;
 pub mod psbt_build;
 pub mod psbt_finalize;

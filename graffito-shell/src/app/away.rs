@@ -230,6 +230,8 @@ impl State {
         }
         self.view.ui.pq_show_export_private_confirm = false;
         self.view.ui.pq_show_backup_confirm = false;
+        // The text stays in its field, as a typed import always did.
+        self.close_import_question();
     }
 
     /// The imported quantum key leaves memory; it is known to be saved, so Sign

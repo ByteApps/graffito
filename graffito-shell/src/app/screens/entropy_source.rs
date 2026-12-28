@@ -23,6 +23,8 @@ pub fn on_pick_entropy_source(&mut self, kind: String) {
                 // `door_create` (a genuinely new seed) or via "Start over",
                 // which now confirms.
                 self.view.backup_words.seed_from_dice = true;
+                // Only `DoorCreateDiceMixed` mixes; see `on_door_create_dice`.
+                self.view.dice.dice_mode = crate::DiceMode::DiceOnly;
                 self.update_dice_ui();
                 self.view.ui.screen = Route::Dice;
             }

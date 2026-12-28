@@ -16,6 +16,7 @@ app-core/src/identity.rs
 app-core/src/derive.rs
 app-core/src/keyexport.rs
 app-core/src/passphrase.rs
+app-core/src/phrase_check.rs
 app-core/src/pqkeys.rs
 app-core/src/secret_file.rs
 app-core/src/seedqr.rs
@@ -102,6 +103,7 @@ graffito-shell/src/app/unlock.rs
 graffito-shell/src/app/unlock_tests.rs
 graffito-shell/src/app/person.rs
 graffito-shell/src/app/replace_key_tests.rs
+graffito-shell/src/app/dice_tests.rs
 graffito-ffi/src/replace_key_tests.rs
 graffito-shell/src/app/erase_tests.rs
 graffito-shell/src/app/layer_payer_tests.rs
