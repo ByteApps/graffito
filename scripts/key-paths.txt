@@ -27,6 +27,9 @@ app-core/src/notebook_account_tests.rs
 # The PSBT and the signatures of the new note format's transactions, and the check after signing.
 app-core/src/notebook_tx.rs
 app-core/src/notebook_tx_tests.rs
+# What the confirm screen says of those transactions, from the signed bytes, and whether they may be sent.
+app-core/src/notebook_confirm.rs
+app-core/src/notebook_confirm_tests.rs
 app-core/src/compose.rs
 app-core/src/confirm.rs
 # Key import, and the PSBT built for signing and validated after it.
