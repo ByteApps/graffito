@@ -514,17 +514,26 @@ struct SearchMark {
     end: u32,
     /// Searched from this time on.
     since: u64,
-    /// When the node was started that searches. 0 for a search that failed, or of which
-    /// it is not certain that the node was asked.
+    /// When the node was started that searches. 0 for a search that failed.
     node_start: u64,
+    /// The time that the import named. The node keeps it with the descriptors, and no
+    /// other import has it: this shows that the node got the import.
+    stamp: u64,
 }
 
 /// An account to import, for [`CoreRpcTransport::import_and_mark`].
 struct Account {
     spec: WatchDescriptor,
     first_address: String,
-    /// Whether the wallet has its addresses already.
-    watched: bool,
+}
+
+/// One chain of an account, as the node lists it.
+#[derive(Debug, Clone, Copy)]
+struct ListedChain {
+    chain: usize,
+    start: u32,
+    end: u32,
+    timestamp: u64,
 }
 
 impl SearchMark {
@@ -532,11 +541,11 @@ impl SearchMark {
 
     fn label(&self) -> String {
         let state = if self.done { "done" } else { "begun" };
-        format!("{}:{state}:{}:{}:{}", Self::NAME, self.end, self.since, self.node_start)
+        format!("{}:{state}:{}:{}:{}:{}", Self::NAME, self.end, self.since, self.node_start, self.stamp)
     }
 
     fn read(label: &str) -> Option<Self> {
-        let [name, state, end, since, node_start] = label.split(':').collect::<Vec<_>>().try_into().ok()?;
+        let [name, state, end, since, node_start, stamp] = label.split(':').collect::<Vec<_>>().try_into().ok()?;
         let done = match state {
             "done" => true,
             "begun" => false,
@@ -547,8 +556,19 @@ impl SearchMark {
             end: end.parse().ok()?,
             since: since.parse().ok()?,
             node_start: node_start.parse().ok()?,
+            stamp: stamp.parse().ok()?,
         };
         (name == Self::NAME).then_some(mark)
+    }
+
+    /// Whether both chains are as the import of this mark left them. That they are
+    /// watched is not enough: the node watches further by itself as addresses are used,
+    /// and another program can have imported them, searching from a later time.
+    fn arrived(&self, listed: &[ListedChain]) -> bool {
+        [0, 1].iter().all(|chain| {
+            let mut own = listed.iter().filter(|l| l.chain == *chain);
+            own.any(|l| l.start == 0 && l.end >= self.end && l.timestamp == self.stamp)
+        })
     }
 }
 
@@ -954,17 +974,10 @@ impl CoreRpcTransport {
     fn import_descriptors(&self, requests: serde_json::Value) -> Result<serde_json::Value, Error> {
         IMPORT_DESCRIPTORS_CALLS.fetch_add(1, Ordering::Relaxed);
         // Diagnostic (stderr, like every `cb:` line): a real rescan is the
-        // most expensive thing this transport ever asks a node for, so
-        // every request names what it imports and from when.
+        // most expensive thing this transport ever asks a node for.
         if let Some(reqs) = requests.as_array() {
             for r in reqs {
-                let desc = r.get("desc").and_then(|d| d.as_str()).unwrap_or("?");
-                let head: String = desc.chars().take(40).collect();
-                eprintln!(
-                    "cb: core importdescriptors desc={head}… timestamp={} range={}",
-                    r.get("timestamp").map(|t| t.to_string()).unwrap_or_default(),
-                    r.get("range").map(|t| t.to_string()).unwrap_or_else(|| "-".into())
-                );
+                eprintln!("{}", import_log_line(r));
             }
         }
         match self.call_timeout(
@@ -1610,8 +1623,8 @@ impl CoreRpcTransport {
     ///
     /// Unlike [`Self::watch_descriptors`] this believes a finished search only if a
     /// [`SearchMark`] says so. A search whose answer was lost (it can outlast
-    /// [`Self::RESCAN_TIMEOUT`]) counts as finished once the wallet is idle and the node
-    /// was not started again since. The node does not tell a search that somebody stopped
+    /// [`Self::RESCAN_TIMEOUT`]) counts as finished once the wallet is idle, if the node
+    /// has the descriptors of that import and was not started again since. The node does not tell a search that somebody stopped
     /// (`abortrescan`) in that time from a finished one.
     pub(super) fn register(&self, specs: Vec<WatchDescriptor>) -> Result<(), Error> {
         if specs.is_empty() {
@@ -1621,33 +1634,28 @@ impl CoreRpcTransport {
         let mut missing = Vec::new();
         let mut families = Vec::new();
         // Asked only if a search is not known to be done.
-        let mut node_start = None;
+        let mut state = None;
         for mut spec in specs {
             let source = FundingSource::parse(&spec.descriptor, spec.network)?;
             let first = source.derive(0, 0)?.address;
-            let (watched, mark) = self.search_mark(&first)?;
+            let mark = self.search_mark(&first)?;
             let enough = mark.filter(|m| m.end >= spec.range_end && m.since <= spec.timestamp);
             if let Some(mark) = mark {
                 spec.range_end = spec.range_end.max(mark.end);
                 spec.timestamp = spec.timestamp.min(mark.since);
             }
             if !enough.is_some_and(|m| m.done) {
-                let start = match node_start {
-                    Some(start) => start,
-                    None => {
-                        if self.is_searching()? {
-                            let text = "your node is still searching for transactions, try again shortly";
-                            return Err(Error::Transport(text.into()));
-                        }
-                        *node_start.insert(self.node_start()?)
-                    }
-                };
-                match enough {
-                    // The two clocks of the node are read one after the other.
-                    Some(mark) if mark.node_start.abs_diff(start) <= 5 => {
+                if state.is_none() {
+                    state = Some((self.idle_node_start()?, self.listed_descriptors()?));
+                }
+                let (start, listed) = state.as_ref().expect("asked just now");
+                // The two clocks of the node are read one after the other.
+                let same_run = |m: &SearchMark| m.node_start.abs_diff(*start) <= 5;
+                match enough.filter(same_run) {
+                    Some(mark) if mark.arrived(&chains_of(&spec, listed)?) => {
                         self.set_mark(&first, SearchMark { done: true, ..mark })?;
                     }
-                    _ => missing.push(Account { spec: spec.clone(), first_address: first, watched }),
+                    _ => missing.push(Account { spec: spec.clone(), first_address: first }),
                 }
             }
             families.push(RangedWatch {
@@ -1658,8 +1666,14 @@ impl CoreRpcTransport {
                 registered: true,
             });
         }
-        if let (false, Some(start)) = (missing.is_empty(), node_start) {
-            self.import_and_mark(&missing, start)?;
+        if let (false, Some((start, _))) = (missing.is_empty(), state) {
+            self.import_and_mark(&mut missing, start)?;
+            for family in &mut families {
+                if let Some(a) = missing.iter().find(|a| a.spec.descriptor == family.spec.descriptor) {
+                    family.spec.range_end = a.spec.range_end;
+                    family.imported_end = a.spec.range_end;
+                }
+            }
         }
         let mut ranged = self.ranged.lock().expect("ranged-watch mutex poisoned");
         // Registered before with this client: the newer entry takes the place.
@@ -1669,48 +1683,70 @@ impl CoreRpcTransport {
     }
 
     /// Import these accounts, and mark them as searched if the node says so for every one.
-    fn import_and_mark(&self, accounts: &[Account], node_start: u64) -> Result<(), Error> {
+    /// `node_start` is from [`Self::idle_node_start`]. Sets each range to the one sent:
+    /// the node widens a range by its keypool and refuses a narrower one afterwards.
+    fn import_and_mark(&self, accounts: &mut [Account], node_start: u64) -> Result<(), Error> {
         let from_genesis = accounts.iter().any(|a| a.spec.timestamp == 0);
         let status = self.compute_status()?;
         if from_genesis && status.pruned && status.prune_height.unwrap_or(0) > 0 {
             return Err(Error::Http("your node has deleted old blocks, so it cannot search for this notebook".into()));
         }
+        let listed = self.listed_descriptors()?;
         let mut requests = Vec::new();
-        for Account { spec, .. } in accounts {
-            requests.push(self.import_request(spec, spec.range_end)?);
+        let mut stamps = Vec::new();
+        for Account { spec, .. } in accounts.iter_mut() {
+            let chains = chains_of(spec, &listed)?;
+            // Ours starts at 0, so with the furthest end it has every range in it.
+            spec.range_end = chains.iter().map(|l| l.end).fold(spec.range_end, u32::max);
+            let stamp = new_stamp(spec.timestamp, &chains);
+            requests.push(self.import_request(&WatchDescriptor { timestamp: stamp, ..spec.clone() }, spec.range_end)?);
+            stamps.push(stamp);
         }
-        let mark = |a: &Account, done: bool, node_start: u64| {
-            let mark = SearchMark { done, end: a.spec.range_end, since: a.spec.timestamp, node_start };
-            self.set_mark(&a.first_address, mark)
+        let mark_all = |done: bool, node_start: u64| {
+            accounts.iter().zip(&stamps).try_for_each(|(a, stamp)| {
+                let (end, since) = (a.spec.range_end, a.spec.timestamp);
+                self.set_mark(&a.first_address, SearchMark { done, end, since, node_start, stamp: *stamp })
+            })
         };
-        // If the answer is lost, an account that is watched then and was not before shows
-        // that the node got the import. One that was watched before shows nothing.
-        accounts.iter().try_for_each(|a| mark(a, false, if a.watched { 0 } else { node_start }))?;
+        mark_all(false, node_start)?;
         let imported = match self.import_descriptors(serde_json::Value::Array(requests)) {
-            Err(e @ Error::Transport(_)) => {
-                // The search may go on without us.
-                if self.is_searching() == Ok(true) {
-                    accounts.iter().try_for_each(|a| mark(a, false, node_start))?;
-                }
-                return Err(e);
-            }
+            // The search may go on without us, or the node was never asked: the next
+            // registration sees which.
+            Err(e @ Error::Transport(_)) => return Err(e),
             other => other.and_then(|answer| all_imported(&answer, accounts.len())),
         };
         if let Err(e) = imported {
-            accounts.iter().try_for_each(|a| mark(a, false, 0))?;
+            mark_all(false, 0)?;
             return Err(e);
         }
-        accounts.iter().try_for_each(|a| mark(a, true, node_start))
+        mark_all(true, node_start)
     }
 
-    /// Whether the wallet has the address, and the mark on it.
-    fn search_mark(&self, address: &str) -> Result<(bool, Option<SearchMark>), Error> {
+    /// The descriptors of the watch wallet, one for each chain of an account.
+    fn listed_descriptors(&self) -> Result<Vec<serde_json::Value>, Error> {
+        let answer = self.rpc(Some(&Self::watch_wallet()), "listdescriptors", serde_json::json!([]))?;
+        let list = answer.get("descriptors").and_then(|d| d.as_array()).cloned();
+        list.ok_or_else(|| Error::Json("listdescriptors: no list".into()))
+    }
+
+    /// [`Self::node_start`] of a node that does not search. Asked before every import:
+    /// the node refuses one during a search.
+    fn idle_node_start(&self) -> Result<u64, Error> {
+        if self.is_searching()? {
+            let text = "your node is still searching for transactions, try again shortly";
+            return Err(Error::Transport(text.into()));
+        }
+        self.node_start()
+    }
+
+    /// The mark on an address that the wallet has.
+    fn search_mark(&self, address: &str) -> Result<Option<SearchMark>, Error> {
         let info = self.rpc(Some(&Self::watch_wallet()), "getaddressinfo", serde_json::json!([address]))?;
         if info.get("ismine").and_then(|v| v.as_bool()) != Some(true) {
-            return Ok((false, None));
+            return Ok(None);
         }
         let labels = info.get("labels").and_then(|v| v.as_array());
-        Ok((true, labels.into_iter().flatten().find_map(|label| SearchMark::read(label.as_str()?))))
+        Ok(labels.into_iter().flatten().find_map(|label| SearchMark::read(label.as_str()?)))
     }
 
     fn set_mark(&self, address: &str, mark: SearchMark) -> Result<(), Error> {
@@ -1773,16 +1809,19 @@ impl CoreRpcTransport {
                     }
                 }
                 if chunk.contains_key(address) {
+                    let mut end = to;
                     if rw.registered {
-                        let first = rw.source.derive(0, 0)?.address;
+                        let first_address = rw.source.derive(0, 0)?.address;
                         let wider = WatchDescriptor { range_end: to, ..rw.spec.clone() };
-                        let account = Account { spec: wider, first_address: first, watched: true };
-                        self.import_and_mark(&[account], self.node_start()?)?;
+                        let mut account = [Account { spec: wider, first_address }];
+                        self.import_and_mark(&mut account, self.idle_node_start()?)?;
+                        end = account[0].spec.range_end;
+                        Self::populate_index(rw, to + 1, end);
                     } else {
                         self.import_ranged(&rw.spec, to)?;
                     }
                     rw.index.extend(chunk);
-                    rw.imported_end = to;
+                    rw.imported_end = end;
                     return Ok(true);
                 }
                 if to == u32::MAX {
@@ -2110,6 +2149,50 @@ impl CoreRpcTransport {
 // Electrum backend's fee route shares them byte-for-byte — called above
 // as `esplora_shape::*`. This module's own tests for them (below) now
 // call through that path too.
+
+/// The chains of a registered account among the descriptors of the node, which writes
+/// `h` for `'` and one entry for each chain.
+fn chains_of(spec: &WatchDescriptor, listed: &[serde_json::Value]) -> Result<Vec<ListedChain>, Error> {
+    let key = CoreRpcTransport::descriptor_xpub_token(&spec.descriptor);
+    let key = key.ok_or_else(|| Error::Json("a descriptor without an account key".into()))?;
+    let mut found = Vec::new();
+    for entry in listed {
+        let text = entry.get("desc").and_then(|d| d.as_str()).unwrap_or("").split('#').next().unwrap_or("");
+        for chain in [0, 1] {
+            if !text.starts_with("wpkh(") || !text.ends_with(&format!("{key}/{chain}/*)")) {
+                continue;
+            }
+            let bound = |at: usize| entry.get("range")?.get(at)?.as_u64().and_then(|n| u32::try_from(n).ok());
+            let timestamp = entry.get("timestamp").and_then(|t| t.as_u64());
+            let (Some(start), Some(end), Some(timestamp)) = (bound(0), bound(1), timestamp) else {
+                return Err(Error::Json("listdescriptors: an entry without its range or time".into()));
+            };
+            found.push(ListedChain { chain, start, end, timestamp });
+        }
+    }
+    Ok(found)
+}
+
+/// Only the kind of descriptor and the range: the rest is the owner's keys and addresses.
+fn import_log_line(request: &serde_json::Value) -> String {
+    let kind = request.get("desc").and_then(|d| d.as_str()).and_then(|d| d.split_once('(')).map_or("?", |(kind, _)| kind);
+    let range = request.get("range").map_or_else(|| "-".into(), |range| range.to_string());
+    format!("cb: core importdescriptors {kind} range={range}")
+}
+
+/// A time to import with that searches at least from `since` on and that none of the
+/// listed descriptors has: see [`SearchMark::stamp`].
+fn new_stamp(since: u64, listed: &[ListedChain]) -> u64 {
+    // Before the first block of every chain any time means the whole chain.
+    const FIRST_BLOCK: u64 = 1_231_006_505;
+    let (latest, span) = if since < FIRST_BLOCK { (1_100_000_000, 1_000_000_000) } else { (since, 86_400) };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let mut stamp = latest - now % span;
+    while listed.iter().any(|l| l.timestamp == stamp) {
+        stamp -= 1;
+    }
+    stamp
+}
 
 /// Whether an `importdescriptors` answer says for each of `asked` requests that it went
 /// well. A failed one is no RPC error: it is an entry with `success` false.

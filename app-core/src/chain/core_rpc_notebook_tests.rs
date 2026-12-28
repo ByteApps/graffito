@@ -34,8 +34,8 @@ fn code(code: i64) -> MockResponse {
 #[derive(Default)]
 struct Wallet {
     labels: BTreeMap<String, String>,
-    /// The first addresses of what was imported.
-    watched: HashSet<String>,
+    /// By descriptor, for both of its chains: the end of the range, and the time.
+    imported: BTreeMap<String, (u32, u64)>,
     searching: bool,
     started: u64,
     pruned: bool,
@@ -56,6 +56,27 @@ enum Import {
     /// It does not reach the node.
     NeverArrives,
     OneShort,
+}
+
+impl Wallet {
+    /// As Core 31: the range grows to the keypool, and cannot shrink again. The
+    /// descriptor stays when the search fails.
+    fn import(&mut self, descriptor: &str, end: u32, timestamp: u64) -> bool {
+        let old = self.imported.get(descriptor).map_or(0, |(end, _)| *end);
+        if end >= old {
+            self.imported.insert(descriptor.into(), (end.max(999), timestamp));
+        }
+        end >= old
+    }
+
+    fn has(&self, address: &str) -> bool {
+        self.imported.iter().any(|(descriptor, (end, _))| {
+            let source = FundingSource::parse(descriptor, Network::Regtest).unwrap();
+            // The addresses that these tests ask about.
+            let asked = [(0, 0), (1, 600), (1, 1_100)];
+            asked.iter().any(|(chain, i)| i <= end && source.derive(*chain, *i).unwrap().address == address)
+        })
+    }
 }
 
 struct Node(MockRpcServer, Arc<Mutex<Wallet>>);
@@ -88,7 +109,16 @@ impl Node {
         mock.script("getaddressinfo", with(|w, p| {
             let address = p[0].as_str().unwrap();
             let labels: Vec<&String> = w.labels.get(address).into_iter().collect();
-            MockResponse::Ok(json!({"ismine": w.watched.contains(address), "labels": labels}))
+            MockResponse::Ok(json!({"ismine": w.has(address), "labels": labels}))
+        }));
+        mock.script("listdescriptors", with(|w, _| {
+            let chains = w.imported.iter().flat_map(|(descriptor, (end, timestamp))| {
+                [0, 1].map(|chain| {
+                    let desc = descriptor.replace('\'', "h").replace("<0;1>", &chain.to_string());
+                    json!({"desc": desc + "#abc", "timestamp": timestamp, "range": [0, end]})
+                })
+            });
+            MockResponse::Ok(json!({"descriptors": chains.collect::<Vec<_>>()}))
         }));
         mock.script("importdescriptors", with(|w, p| {
             let requests = p[0].as_array().unwrap();
@@ -96,11 +126,13 @@ impl Node {
             if w.import == Import::NeverArrives {
                 return MockResponse::Drop;
             }
-            for request in requests {
+            for (request, result) in requests.iter().zip(&mut results) {
                 let descriptor = request["desc"].as_str().unwrap().split('#').next().unwrap();
-                let source = FundingSource::parse(descriptor, Network::Regtest).unwrap();
-                // A real node keeps it also when the search fails.
-                w.watched.insert(source.derive(0, 0).unwrap().address);
+                let end = request["range"][1].as_u64().unwrap() as u32;
+                if !w.import(descriptor, end, request["timestamp"].as_u64().unwrap()) {
+                    let message = "new range must include current range";
+                    *result = json!({"success": false, "error": {"code": -4, "message": message}});
+                }
             }
             match w.import {
                 Import::Fails => *results.last_mut().unwrap() = json!({"success": false, "error": {"code": -1, "message": "Rescan failed"}}),
@@ -149,7 +181,7 @@ fn notebooks_are_registered_in_one_import_and_only_once() {
             let ours = notebook(number as u32).address(chain, index).unwrap();
             assert_eq!(source.derive(chain, index).unwrap().address, ours.address);
         }
-        assert_eq!(request["timestamp"], 0);
+        assert!(request["timestamp"].as_u64().unwrap() < 1_231_006_505, "before the first block");
         // Every mailbox, and the gap behind the last one.
         assert_eq!(request["range"], json!([0, 530]));
     }
@@ -184,7 +216,10 @@ fn a_failed_search_is_an_error_every_time_until_one_succeeds() {
 fn a_descriptor_that_the_node_has_without_a_finished_search_is_imported_again() {
     // As the old wallet of the same account leaves it.
     let node = Node::start();
-    node.set(|w| w.watched.extend([notebook(0).address(0, 0).unwrap().address]));
+    node.set(|w| assert!(w.import(&notebook(0).descriptor().unwrap(), 1_200, 7)));
+    node.register(&[0], 0).unwrap();
+    assert_eq!(node.imports().len(), 1);
+    assert_eq!(node.imports()[0][0]["range"], json!([0, 1_200]), "not narrower than the node has it");
     node.register(&[0], 0).unwrap();
     assert_eq!(node.imports().len(), 1);
 }
@@ -218,7 +253,7 @@ fn an_import_that_never_arrived_does_not_count() {
         node.set(|w| {
             w.import = Import::NeverArrives;
             if watched_before {
-                w.watched.insert(notebook(0).address(0, 0).unwrap().address);
+                w.import(&notebook(0).descriptor().unwrap(), 530, 7);
             }
         });
         assert!(node.register(&[0], 0).is_err());
@@ -229,15 +264,101 @@ fn an_import_that_never_arrived_does_not_count() {
     }
 }
 
+/// The node is not asked, and searches for something else meanwhile.
+#[test]
+fn a_lost_import_during_another_search_does_not_count_as_that_search() {
+    for since in [0, 1_700_000_000] {
+        for watched_before in [false, true] {
+            let node = Node::start();
+            let old_wallet = |w: &mut Wallet, end| assert!(w.import(&notebook(0).descriptor().unwrap(), end, since));
+            if watched_before {
+                node.set(|w| old_wallet(w, 1_200));
+            }
+            node.set(|w| w.import = Import::NeverArrives);
+            assert!(node.register(&[0], since).is_err());
+            // The old wallet imports the same account, as far or further.
+            node.set(|w| {
+                old_wallet(w, 1_300);
+                w.import = Import::Works;
+            });
+            node.register(&[0], since).unwrap();
+            assert_eq!(node.imports().len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_repeated_import_whose_answer_was_lost_counts_only_if_the_node_has_it() {
+    let node = Node::start();
+    node.set(|w| w.import = Import::Fails);
+    assert!(node.register(&[0], 0).is_err());
+    node.set(|w| w.import = Import::AnswerLostWhileSearching);
+    assert!(node.register(&[0], 0).is_err());
+    node.set(|w| w.searching = false);
+    node.register(&[0], 0).unwrap();
+    assert_eq!(node.imports().len(), 2);
+}
+
+#[test]
+fn widening_waits_for_another_search_and_does_not_take_it_for_its_own() {
+    let node = Node::start();
+    let client = client(&node.0);
+    let ours = notebook(0);
+    client.register_notebooks(&[&ours], 0).unwrap();
+    let AnyTransport::Core(core) = &client.transport else { unreachable!() };
+    let far = ours.address(1, 1_100).unwrap().address;
+    node.set(|w| w.searching = true);
+    assert!(matches!(core.ensure_address_watched(&far), Err(Error::Transport(m)) if m.contains("searching")));
+    assert_eq!(node.imports().len(), 1);
+    // The search starts just after the question, and the import is lost.
+    node.set(|w| {
+        w.searching = false;
+        w.import = Import::NeverArrives;
+    });
+    assert!(core.ensure_address_watched(&far).is_err());
+    // The node widens by itself, past the end that was asked for.
+    node.set(|w| {
+        w.import = Import::Works;
+        w.imported.values_mut().for_each(|(end, _)| *end = 1_600);
+    });
+    node.register(&[0], 0).unwrap();
+    assert_eq!(node.imports().len(), 3);
+    assert_eq!(node.imports()[2][0]["range"], json!([0, 1_600]));
+}
+
+#[test]
+fn the_log_has_no_key_and_no_address() {
+    let descriptor = notebook(0).descriptor().unwrap();
+    let line = import_log_line(&json!({"desc": descriptor, "timestamp": 5, "range": [0, 530]}));
+    assert_eq!(line, "cb: core importdescriptors wpkh range=[0,530]");
+    let line = import_log_line(&json!({"desc": "addr(bcrt1qexample)#abc", "timestamp": 5}));
+    assert_eq!(line, "cb: core importdescriptors addr range=-");
+}
+
+#[test]
+fn the_time_of_an_import_is_a_new_one_and_never_later_than_asked() {
+    let listed = |timestamp| ListedChain { chain: 0, start: 0, end: 1, timestamp };
+    for since in [0, 1_231_006_504, 1_231_006_505, 1_700_000_000] {
+        let latest = if since < 1_231_006_505 { 1_231_006_504 } else { since };
+        // Every time that could be next is taken but for one.
+        let first = new_stamp(since, &[]);
+        assert!(first <= latest && first > 0);
+        let taken: Vec<_> = (first.saturating_sub(100)..=latest.min(first + 5_000)).map(listed).collect();
+        let next = new_stamp(since, &taken);
+        assert!(next <= latest && taken.iter().all(|l| l.timestamp != next));
+    }
+}
+
 #[test]
 fn a_search_from_a_later_time_is_not_enough_for_an_earlier_one() {
     let node = Node::start();
     node.register(&[0], 1_700_000_000).unwrap();
     node.register(&[0], 1_800_000_000).unwrap();
     assert_eq!(node.imports().len(), 1);
-    assert_eq!(node.imports()[0][0]["timestamp"], 1_700_000_000);
+    let time = |at: usize| node.imports()[at][0]["timestamp"].as_u64().unwrap();
+    assert!((1_700_000_000 - 86_400..=1_700_000_000).contains(&time(0)));
     node.register(&[0], 0).unwrap();
-    assert_eq!(node.imports()[1][0]["timestamp"], 0);
+    assert!(time(1) < 1_231_006_505);
     node.register(&[0], 1_700_000_000).unwrap();
     assert_eq!(node.imports().len(), 2);
 }
@@ -255,7 +376,7 @@ fn a_pruned_node_is_refused_unless_it_has_searched_before() {
 
 #[test]
 fn no_answer_about_the_state_of_the_node_is_an_error() {
-    for method in ["createwallet", "getaddressinfo", "getwalletinfo", "uptime", "getnettotals", "getblockchaininfo", "setlabel"] {
+    for method in ["createwallet", "getaddressinfo", "getwalletinfo", "uptime", "getnettotals", "getblockchaininfo", "setlabel", "listdescriptors"] {
         let node = Node::start();
         node.0.script(method, |_| code(-1));
         assert!(node.register(&[0], 0).is_err(), "{method}");
@@ -271,15 +392,15 @@ fn an_address_past_the_range_widens_it_and_a_failure_is_seen() {
     client.register_notebooks(&[&ours], 0).unwrap();
     let AnyTransport::Core(core) = &client.transport else { unreachable!() };
     node.set(|w| w.import = Import::Fails);
-    let far = ours.address(1, 600).unwrap().address;
+    let far = ours.address(1, 1_100).unwrap().address;
     client.register_notebooks(&[&ours], 0).unwrap();
     assert_eq!(core.ranged.lock().unwrap().len(), 1, "registered twice, watched once");
     assert!(core.ensure_address_watched(&far).is_err());
-    assert_eq!(node.imports()[1][0]["range"], json!([0, 630]));
+    assert_eq!(node.imports()[1][0]["range"], json!([0, 1_130]));
     // The next client does not take the account for searched, and searches as far.
     node.set(|w| w.import = Import::Works);
     node.register(&[0], 0).unwrap();
-    assert_eq!(node.imports()[2][0]["range"], json!([0, 630]));
+    assert_eq!(node.imports()[2][0]["range"], json!([0, 1_130]));
     node.register(&[0], 0).unwrap();
     assert_eq!(node.imports().len(), 3);
 }
