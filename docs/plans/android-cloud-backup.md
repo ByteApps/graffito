@@ -1540,7 +1540,8 @@ The rule rests on order instead (it replaces the timed window of round 9):
   the check says `Available`**. An inherited `Write` marker can outlast both
   (a missing intent allows no store that would clear it), and then nothing is
   being saved: the text of that state shows, for a missing intent "copy from
-  before" with a key record for this id and "nothing found" without one.
+  before" with a key record for this id and "nothing found" without one
+  (another key's record always shows "different key" instead).
   **Except while key-lost**: then no
   progress string for the phone's own key is shown, whatever the marker
   holds, and the key-lost card speaks instead (below);
@@ -2125,7 +2126,7 @@ The switch is labelled **Back up to your Google Account**.
 | Different key in the backup (`cloud_backup_other_key`) | Settings | This phone's Google backup holds a different key. Remove it only if you still have that key's recovery phrase or key backup. (new in round 7, for design review) |
 | Saving (intent on, check `Available`, and `key_backup_unsettled` is `Write`) | Settings | Saving your key to this phone's Google backup… (new in round 7, for design review) |
 | Off, a copy from before (intent missing, or off while `key_backup_ask` names this id; a key record for this id) | Settings | This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it. (new, for design review) |
-| Off, nothing found (intent missing, no key record for this id, and `key_backup_unsettled` is `Write`: an old save may still land, so nothing says "never backed up") | Settings | Google backup is off for this key. Turn it on to back it up. Keep your recovery phrase or key backup safe. (new, for design review) |
+| Off, nothing found (intent missing, no key record for this id, `cloud_backup_other_key` false, and `key_backup_unsettled` is `Write`: an old save may still land, so nothing says "never backed up") | Settings | Google backup is off for this key. Turn it on to back it up. Keep your recovery phrase or key backup safe. (new, for design review) |
 | No screen lock (intent off, or pre-save) | first-run pages | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password now, or turn it on later in Settings. |
 | No screen lock (intent off) | Settings | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key. |
 | Not ready yet: lock present, check says no (any intent, or pre-save) | all three | Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that backup is on in the phone's settings. (In Settings, with a key record for this id, then: Graffito leaves your key's copy there as it is.) (new, for design review; section 5) |
@@ -2297,7 +2298,7 @@ calls or after a simulated restart, so tests can drive late landings.
     this id: over several restarts Settings shows "copy from before" and
     never "Saving", with one read per process and no store. The same without
     a record shows "nothing found", and "copy from before" once the old store
-    has landed;
+    has landed; with another key's record it shows "different key";
   - across a simulated restart, with the marker inherited on disk: a key
     write that lands after the new process's first read is replaced by the
     tombstone, both with a usable local key and intent off, and with no
