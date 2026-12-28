@@ -392,12 +392,14 @@ const NoteFormat = (function () {
   // origin (bytes: the start must carry this card, 9.3 step 1).
   // Returns {end, steps: [{txid, height, info}]}. end: server-says (as the
   // server says, the chain goes this far, or reaches the target),
-  // chain-ended, chain-broken, waiting-for-confirmation, not-checked,
+  // chain-ended, chain-broken, waiting-for-confirmation, not-checked (then also
+  // `why`: no-answer, limit or spenders, and `limit`, the number of steps),
   // not-proven, source-contradicts. Never "proven": see the head of this file.
   async function follow(source, start, opts) {
     const limit = opts.steps === undefined ? STEPS : opts.steps;
     const steps = [];
-    const stop = (end) => ({ end, steps });
+    // `why` says which of three things ended a "not-checked" walk.
+    const stop = (end, why) => (why ? { end, steps, why, limit } : { end, steps });
     try {
       const tx = await fetched(source, start);
       if (!tx) return stop("not-proven");
@@ -418,10 +420,10 @@ const NoteFormat = (function () {
         if (last.txid === opts.target) return stop("server-says");
         const change = last.info.change;
         if (change === null) return stop("chain-ended");
-        if (steps.length > limit) return stop("not-checked");
+        if (steps.length > limit) return stop("not-checked", "limit");
 
         const named = [...new Set(await source.spenders(last.txid, change))].sort();
-        if (named.length > MAX_SPENDERS) return stop("not-checked");
+        if (named.length > MAX_SPENDERS) return stop("not-checked", "spenders");
         if (!named.length) return stop(opts.target ? "not-proven" : "server-says");
         let waiting = false;
         let decides = null;
@@ -441,7 +443,7 @@ const NoteFormat = (function () {
         last = { txid: decides.txid, height: decides.height, info: next, tx: decides.tx };
       }
     } catch {
-      return stop("not-checked");
+      return stop("not-checked", "no-answer");
     }
   }
 
@@ -477,6 +479,51 @@ const NoteFormat = (function () {
     };
   }
 
+  /* ------------------------------------------------ an address in a link */
+  const HRP = ["bc", "tb", "tb", "bcrt"]; // by network number
+  const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+  // The script of a segwit address of this network (BIP-173, BIP-350) as hex, or
+  // null for every other string.
+  function addressScript(address, network) {
+    const s = address.toLowerCase();
+    const hrp = HRP[network];
+    if ((s !== address && address.toUpperCase() !== address) || s.length > 90 || !s.startsWith(hrp + "1")) return null;
+    const data = Array.from(s.slice(hrp.length + 1), (c) => BECH32.indexOf(c));
+    if (data.length < 7 || data.includes(-1)) return null;
+    let check = 1;
+    const codes = Array.from(hrp, (c) => c.charCodeAt(0));
+    for (const v of [...codes.map((c) => c >> 5), 0, ...codes.map((c) => c & 31), ...data]) {
+      const top = check >>> 25;
+      check = ((check & 0x1ffffff) << 5) ^ v;
+      [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((g, i) => { if ((top >>> i) & 1) check ^= g; });
+    }
+    const version = data[0];
+    if (version > 16 || check !== (version ? 0x2bc830a3 : 1)) return null;
+    let bits = 0, value = 0;
+    const program = [];
+    for (const v of data.slice(1, -6)) {
+      value = ((value << 5) | v) & 0xfff;
+      bits += 5;
+      if (bits >= 8) { bits -= 8; program.push((value >> bits) & 255); }
+    }
+    if (bits >= 5 || value & ((1 << bits) - 1)) return null;
+    const n = program.length;
+    if (n < 2 || n > 40 || (!version && n !== 20 && n !== 32)) return null;
+    return hex(Uint8Array.of(version ? 0x50 + version : 0, n, ...program));
+  }
+
+  // Whether the transaction pays the address or spends from it. tx: parsed from
+  // the bytes; server: the server's JSON of it, whose word is taken for what an
+  // input spends, and for the outputs if the address is no segwit address.
+  function atAddress(tx, server, address, network) {
+    const script = addressScript(address, network);
+    const pays = script === null
+      ? server.vout.some((o) => o.scriptpubkey_address === address)
+      : tx.vout.some((o) => o.scriptpubkey.toLowerCase() === script);
+    return pays || server.vin.some((i) => !!i.prevout && i.prevout.scriptpubkey_address === address);
+  }
+
   /* ----------------------------------------------------------- the page */
   // Text as a list of pieces: {text} as it stands, {mark} for a character that
   // changes the reading direction (5.2), which is never put in the page itself.
@@ -495,13 +542,17 @@ const NoteFormat = (function () {
 
   function appendMarked(parent, text) {
     for (const p of markText(text)) {
-      parent.appendChild(p.mark ? el("span", "mark", `[${p.mark}]`) : document.createTextNode(p.text));
+      if (!p.mark) { parent.appendChild(document.createTextNode(p.text)); continue; }
+      const mark = el("span", "mark", `[${p.mark}]`);
+      const words = `Hidden text-direction character ${p.mark}, shown instead of applied`;
+      for (const [name, value] of [["role", "img"], ["title", words], ["aria-label", words]]) mark.setAttribute(name, value);
+      parent.appendChild(mark);
     }
   }
 
   const LABEL = {
     "public-note": "public", "private-note": "private", "private-self-note": "private", card: "contact card",
-    "card-hash": "card hash", end: "closed", "cannot-read": "unreadable", "payment-that-keeps-the-chain": "payment",
+    "card-hash": "card record", end: "closed", "cannot-read": "unreadable", "payment-that-keeps-the-chain": "payment",
     payment: "payment", "not-a-note": "payment",
   };
 
@@ -514,6 +565,7 @@ const NoteFormat = (function () {
     const n = info.recipients;
     switch (info.verdict) {
       case "private-self-note":
+        return `Private note to self, ${info.size} bytes.`;
       case "private-note":
         return `Private note, ${n} recipient${n === 1 ? "" : "s"}, ${info.size} bytes.`;
       case "card":
@@ -521,7 +573,7 @@ const NoteFormat = (function () {
       case "card-hash": return "A record that a contact card belongs to this notebook.";
       case "end": return "This notebook was closed.";
       case "cannot-read": return "A note this version cannot read.";
-      case "payment-that-keeps-the-chain": return "A payment that keeps the notebook's chain going.";
+      case "payment-that-keeps-the-chain": return "A payment from this notebook, with no note in it.";
       default: return "An ordinary payment.";
     }
   }
@@ -532,8 +584,10 @@ const NoteFormat = (function () {
     const info = n.info;
     const card = el("div", "note");
     const head = el("div", "note-head");
-    head.appendChild(el("span", "", `note ${n.txid.slice(0, 8)}`));
-    for (const p of [LABEL[info.verdict], ...(n.pills || []), ...(n.height == null ? ["unconfirmed"] : [])]) {
+    const payment = LABEL[info.verdict] === "payment";
+    head.appendChild(el("span", "", `${payment ? "payment" : "note"} ${n.txid.slice(0, 8)}`));
+    const kind = payment ? [] : [LABEL[info.verdict]];
+    for (const p of [...kind, ...(n.pills || []), ...(n.height == null ? ["unconfirmed"] : [])]) {
       head.appendChild(el("span", "pill", p));
     }
     if (permalinkHref) {
@@ -557,7 +611,7 @@ const NoteFormat = (function () {
       card.appendChild(name);
     }
     if (info.pointerTxid) card.appendChild(el("div", "note-meta", `sender's card said to be in ${info.pointerTxid}`));
-    if (info.cardHash) card.appendChild(el("div", "note-meta", `card hash ${info.cardHash}`));
+    if (info.cardHash) card.appendChild(el("div", "note-meta", `card record ${info.cardHash}`));
 
     const meta = el("div", "note-meta", n.height == null ? "unconfirmed · " : `height ${n.height} · `);
     const link = el(explorer ? "a" : "code", "", n.txid);
@@ -572,20 +626,34 @@ const NoteFormat = (function () {
   }
 
   const WALK_END = {
-    "server-says": "As the server says, this is as far as the chain goes: nothing has spent the last change yet.",
+    "server-says": "As the server says, this is the latest step so far.",
     "chain-ended": "As the server says, the notebook was closed here.",
-    "chain-broken": "As the server says, the chain breaks here: the next spend does not carry it on.",
+    "chain-broken": "As the server says, the notebook does not continue past here.",
     "waiting-for-confirmation": "The next step is not in a block yet.",
-    "not-checked": "Not checked to the end: the server gave no answer, or the step limit was reached.",
     "not-proven": "The chain cannot be followed: the server's answers do not lead on from here.",
     "source-contradicts": "The server's answers do not fit together.",
   };
-  const walkSentence = (end) =>
-    `${WALK_END[end]} This page does not check signatures or blocks.`;
+  // walk: what follow() returns.
+  function walkSentence(walk) {
+    const words = walk.end !== "not-checked" ? WALK_END[walk.end]
+      : walk.why === "limit" ? `Stopped after ${walk.limit} steps.`
+      : walk.why === "spenders" ? "Stopped: the server named too many spends to check."
+      : "The server did not answer.";
+    return `${words} This page does not check signatures or blocks.`;
+  }
+  // Whether a new try can give another result.
+  const walkRetry = (walk) => walk.end === "not-checked";
+
+  // The line above the list. hidden: how many transactions of the address are
+  // not in it, or null if this load did not look at all of them.
+  function countsLine(notes, hidden) {
+    const line = `${notes} note${notes === 1 ? "" : "s"}`;
+    return hidden ? `${line} · ${hidden} payment${hidden === 1 ? "" : "s"} without a note, not shown` : line;
+  }
 
   return {
     NETWORKS, parseTx, readPush, readText, x25519KeyOk, readCard, cardHash, classify, isNote, follow, esploraSource,
-    markText, sentence, fetched, buildCard, walkSentence, sha256, ripemd160,
+    markText, sentence, fetched, buildCard, walkSentence, walkRetry, countsLine, addressScript, atAddress, sha256, ripemd160,
   };
 })();
 

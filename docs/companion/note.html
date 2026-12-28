@@ -43,7 +43,7 @@
   <h1>Graffito — Note <span class="pill" id="modePill">static</span></h1>
   <p class="sub">A single note read straight from the blockchain. Public notes
   render as text; private notes stay encrypted — only the device can read them.
-  <a id="allLink" href="viewer.html">All notes at this address</a> ·
+  <span id="allLinkWrap" hidden><a id="allLink">All notes at this address</a> ·</span>
   <a href="index.html">Companion</a></p>
 
   <section>
@@ -109,11 +109,17 @@ function log(el, msg, cls) {
   }
 
   $("noteId").textContent = noteId;
-  $("addrLine").textContent = address ? `${address} · ${network}` : network;
+  $("addrLine").textContent = network;
   const mineQuery = mineAddresses.length
     ? `&mine=${encodeURIComponent(mineAddresses.join(","))}` : "";
-  if (!address) { $("allLink").nextSibling.remove(); $("allLink").remove(); }
-  else $("allLink").href = `viewer.html?address=${encodeURIComponent(address)}&network=${network}${mineQuery}`;
+  // Anybody can write an address into a link: it goes into the page only once
+  // the transaction is known to pay it or spend from it.
+  const showAddress = () => {
+    if (!address) return;
+    $("addrLine").textContent = `${address} · ${network}`;
+    $("allLink").href = `viewer.html?address=${encodeURIComponent(address)}&network=${network}${mineQuery}`;
+    $("allLinkWrap").hidden = false;
+  };
 
   try {
     log(logEl, `Fetching tx ${noteId}…`);
@@ -131,6 +137,10 @@ function log(el, msg, cls) {
       if (!parsed) return log(logEl, "The server did not give the bytes of this transaction.", "err");
       const info = NoteFormat.classify(parsed, NoteFormat.NETWORKS[network]);
       if (!NoteFormat.isNote(info)) return log(logEl, `${NoteFormat.sentence(info)} Not a note.`, "err");
+      if (address && !NoteFormat.atAddress(parsed, tx, address, NoteFormat.NETWORKS[network])) {
+        return log(logEl, "This note does not belong to this address.", "err");
+      }
+      showAddress();
       const found = { noteId, info, height: tx.status.confirmed ? tx.status.block_height : null };
       $("note").appendChild(NoteFormat.buildCard(
         { txid: noteId, info, height: found.height }, API[network].explorer, null));
@@ -144,6 +154,7 @@ function log(el, msg, cls) {
       return log(logEl, `Tx ${noteId} is not a Graffito entry at this address ` +
         `(not found, doesn't touch the address, or has no valid PNTE header).`, "err");
     }
+    showAddress();
     $("note").appendChild(buildNoteCard(note, API[network].explorer, null));
     log(logEl, "Done.", "ok");
     window.__cnNote = { notes: [note], note };

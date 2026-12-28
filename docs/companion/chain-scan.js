@@ -367,17 +367,30 @@ function noteFromTx(t, address, mine, notebookSet, network) {
 function newNoteFromTx(t, address, mine, network) {
   const info = NoteFormat.classify(t, network);
   if (!NoteFormat.isNote(info)) return null;
-  const spends = t.vin.some((i) => i.prevout && mine.has(i.prevout.scriptpubkey_address));
-  if (!spends && !t.vout.some((o) => o.scriptpubkey_address === address)) return null;
+  const spent = (test) => t.vin.some((i) => !!i.prevout && test(i.prevout.scriptpubkey_address));
+  const spends = spent((a) => mine.has(a));
+  const here = spent((a) => a === address);
+  const pays = t.vout.some((o) => o.scriptpubkey_address === address);
+  if (!spends && !pays) return null;
   return {
     accepted: spends ? "own" : "received",
     note: {
       noteId: t.txid,
       info,
       received: !spends,
+      sent: here ? "here" : spends ? "other" : null,
+      // Whether note.html will accept this address for it.
+      atAddress: here || pays,
       height: t.status.confirmed ? t.status.block_height : null,
     },
   };
+}
+
+// What the pill of a note of the newer format says about the viewed address.
+// A record saved without `sent` was scanned for that address alone.
+function sentPill(n) {
+  if (n.received) return "pays this address";
+  return n.sent === "other" ? "sent from your other wallet" : "sent from this address";
 }
 
 // Which of the four networks of the format an API base belongs to.
@@ -452,7 +465,7 @@ async function fetchNote(base, txid, address, myAddresses, notebookAddresses, t)
 function buildNoteCard(n, explorer, permalinkHref) {
   if (n.info) {
     return NoteFormat.buildCard(
-      { txid: n.noteId, info: n.info, height: n.height, pills: [n.received ? "pays this address" : "spends from this address"] },
+      { txid: n.noteId, info: n.info, height: n.height, pills: [sentPill(n)] },
       explorer, permalinkHref);
   }
   const card = document.createElement("div");

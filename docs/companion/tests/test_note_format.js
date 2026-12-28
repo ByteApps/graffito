@@ -313,7 +313,50 @@ async function main() {
   eq((await follow(source([funding, t0], []))).end, "waiting-for-confirmation", "unconfirmed start");
   const silent = source(chain, chain);
   silent.spenders = async () => { throw new Error("no outspend"); };
-  eq((await follow(silent)).end, "not-checked", "no answer");
+  got = await follow(silent);
+  eq([got.end, got.why], ["not-checked", "no-answer"], "no answer");
+  const last = " This page does not check signatures or blocks.";
+  eq(NF.walkSentence(got), "The server did not answer." + last, "words: no answer");
+  eq(NF.walkRetry(got), true, "no answer can be tried again");
+  got = await NF.follow(source(chain, chain), t0.txid, { network: REGTEST, steps: 2 });
+  eq([got.end, got.why, got.limit], ["not-checked", "limit", 2], "the step limit");
+  eq(NF.walkSentence({ end: "not-checked", why: "limit", limit: 200 }), "Stopped after 200 steps." + last, "words: limit");
+  eq(NF.walkRetry(got), true, "the limit keeps the button");
+  const crowd = source(chain, chain);
+  crowd.spenders = async () => Array.from({ length: 101 }, (_, i) => i.toString(16).padStart(64, "0"));
+  got = await follow(crowd);
+  eq([got.end, got.why], ["not-checked", "spenders"], "too many spenders");
+  eq(NF.walkSentence(got), "Stopped: the server named too many spends to check." + last, "words: spenders");
+  for (const [end, words] of [["server-says", "As the server says, this is the latest step so far."],
+    ["chain-broken", "As the server says, the notebook does not continue past here."]]) {
+    eq(NF.walkSentence({ end }), words + last, end);
+    eq(NF.walkRetry({ end }), false, "no second try: " + end);
+  }
+  eq(NF.sentence(NF.classify(t2, REGTEST)), "A payment from this notebook, with no note in it.", "words: payment");
+  eq(NF.sentence({ verdict: "private-self-note", recipients: 0, size: 90 }), "Private note to self, 90 bytes.", "words: to self");
+  eq([NF.countsLine(5, 1), NF.countsLine(1, 2), NF.countsLine(0, 0), NF.countsLine(2, null)],
+    ["5 notes · 1 payment without a note, not shown", "1 note · 2 payments without a note, not shown", "0 notes", "2 notes"],
+    "the counts line");
+
+  /* ----------------------------------------------- an address in a link */
+  // The examples of BIP-173 and BIP-350.
+  const P2WPKH = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+  const script = "0014751e76e8199196d454941c45d1b3a323f1433bd6";
+  eq(NF.addressScript(P2WPKH, 0), script, "bech32");
+  eq(NF.addressScript(P2WPKH.toUpperCase(), 0), script, "upper case");
+  eq(NF.addressScript("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0", 0),
+    "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798", "bech32m");
+  for (const [bad, network] of [[P2WPKH, 1], [P2WPKH.slice(0, -1) + "5", 0], ["B" + P2WPKH.slice(1), 0], ["me", 0]]) {
+    eq(NF.addressScript(bad, network), null, "no script: " + bad);
+  }
+  const paying = { vout: [{ value: 1, scriptpubkey: script }] };
+  const server = (from, to) => ({ vin: [{ prevout: { scriptpubkey_address: from } }], vout: [{ scriptpubkey_address: to }] });
+  eq(NF.atAddress(paying, server("x", null), P2WPKH, 0), true, "pays, by the bytes");
+  eq(NF.atAddress({ vout: [CHANGE] }, server("x", P2WPKH), P2WPKH, 0), false, "the server's word for an output is not taken");
+  eq(NF.atAddress({ vout: [CHANGE] }, server(P2WPKH, null), P2WPKH, 0), true, "spends from it");
+  eq(NF.atAddress({ vout: [CHANGE] }, server("x", "1Legacy"), "1Legacy", 0), true, "no segwit address: the server's outputs");
+  eq(NF.atAddress({ vout: [CHANGE] }, server("x", "y"), "1Legacy", 0), false, "somebody else's");
+
 
   /* ----------------------------------------------- a server that lies */
   // Another transaction under the id that was asked for, the first time it is
@@ -400,7 +443,8 @@ async function main() {
 
   // A document whose elements cannot take HTML.
   const element = (tag) => {
-    const e = { tag, children: [], textContent: "", className: "", classList: { add() {} } };
+    const e = { tag, children: [], attrs: {}, textContent: "", className: "", classList: { add() {} } };
+    e.setAttribute = (name, value) => { e.attrs[name] = value; };
     e.appendChild = (c) => e.children.push(c);
     Object.defineProperty(e, "innerHTML", { set() { throw new Error("HTML"); } });
     return e;
@@ -413,6 +457,13 @@ async function main() {
   const built = NF.buildCard({ txid: t1.txid, info, height: 1 }, null, null);
   assert.ok(all(built).includes("<script>alert(1)</script>[U+202E]<img src=x onerror=alert(2)>")); checks++;
   assert.ok(!all(built).includes("\u202e")); checks++;
+  const find = (e, test) => (test(e) ? [e] : e.children.flatMap((c) => find(c, test)));
+  const said = "Hidden text-direction character U+202E, shown instead of applied";
+  eq(find(built, (e) => e.className === "mark")[0].attrs, { role: "img", title: said, "aria-label": said }, "mark is named");
+  const headOf = (tx, height = 1) => find(NF.buildCard({ txid: tx.txid, info: NF.classify(tx, REGTEST), height }, null, null),
+    (e) => e.className === "note-head")[0].children.map((c) => c.textContent);
+  eq(headOf(t2), [`payment ${t2.txid.slice(0, 8)}`], "the head of a payment");
+  eq(headOf(t0), [`note ${t0.txid.slice(0, 8)}`, "card record"], "the head of a card record");
   assert.ok(!tags(built).includes("script") && !tags(built).includes("img")); checks++;
   const sealed = NF.buildCard({ txid: t3.txid, info: NF.classify(t3, REGTEST), height: null }, null, null);
   assert.ok(all(sealed).includes("Private note, 1 recipient,")); checks++;
@@ -434,8 +485,20 @@ async function main() {
   eq(list(utf8("PNTE100 hi")).note.info, undefined, "a PNTE header is read the old way");
   eq(list("ff0108").note, null, "a payment that keeps the chain is no note");
 
+  // The pill is about the viewed address.
+  const pill = (from, mine) => vm.runInContext(
+    `sentPill(noteFromTx(${JSON.stringify({
+      txid: "44".repeat(32), status: { confirmed: false },
+      vin: [{ txid: "22".repeat(32), vout: 0, prevout: { scriptpubkey_address: from } }],
+      vout: [CHANGE, { ...data(utf8("hi")), scriptpubkey_type: "op_return" },].map((o, i) =>
+        (i ? o : { ...o, scriptpubkey_address: "me" })),
+    })}, "me", new Set(${JSON.stringify(mine)}), null, 3).note)`, ctx);
+  eq([pill("me", ["me"]), pill("wallet", ["me", "wallet"]), pill("x", ["me"])],
+    ["sent from this address", "sent from your other wallet", "pays this address"], "the pill");
+  eq(vm.runInContext(`sentPill({ received: false })`, ctx), "sent from this address", "a saved record without `sent`");
+
   // A run that tested nothing fails.
-  const FLOOR = 288;
+  const FLOOR = 319;
   assert.ok(checks >= FLOOR, `${checks} checks, floor ${FLOOR}`);
   console.log(`NOTE FORMAT TESTS PASSED: ${checks} checks (floor ${FLOOR})`);
 }
