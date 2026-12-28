@@ -8,10 +8,11 @@ use bitcoin::secp256k1::{Message, Secp256k1};
 use bitcoin::sighash::{EcdsaSighashType, SighashCache};
 use notes_core::note_format::contact_note::{open_received_note, SealedNote};
 use notes_core::note_format::output::read_output;
+use notes_core::note_format::pair_note::RENEW_AFTER;
 use notes_core::note_format::WriteError;
 
 use super::*;
-use crate::notebook_confirm::What;
+use crate::notebook_confirm::{LockTime, What};
 use crate::notebook_scan::search_notebook;
 use crate::notebook_state::tests::{
     card, goes_on_at, rate, script, stranger, who, App, Server, Where, World, ANA, BO, CY, NET, PASSWORD, TIP,
@@ -471,6 +472,85 @@ fn the_end_of_a_long_walk_is_the_answer() {
     }
 }
 
+/// A server that always has one transaction more behind the last one. A scan of an honest one has
+/// all of them.
+#[test]
+fn a_walk_that_a_server_feeds_has_an_end() {
+    let most = STEPS_BACK + 1;
+    let walk = |steps: usize| {
+        let mut world = World::new();
+        world.sides[ANA].coins.truncate(1);
+        for i in 0..steps as u32 {
+            world.public(ANA, Some((200 + i, 1)), &[], "x");
+        }
+        let coin = world.newest(ANA);
+        let mut app = App::new(ANA);
+        let mut now = Now::of(&world, &mut app);
+        now.scan.transactions.retain(|id, _| *id == split_outpoint(&coin).0);
+        let asked = now.with(&mut app, |writer, book| {
+            Known::new(writer, book).ask(|facts| match as_input_0(&coin, facts, STEPS_BACK)? {
+                AsInput0::AskNext(next) if facts.checked.is_empty() => Err(BuildError::AskNext { coin, next }),
+                found => Ok(found),
+            })
+        });
+        let fetched = now.server.asked.borrow().len();
+        (asked, fetched)
+    };
+    // The payment before the first step is fetched as well.
+    assert_eq!(walk(most), (Ok(AsInput0::Continues), most));
+    assert_eq!(walk(most + 1), (Err(Refusal::TooFarBack), most));
+}
+
+/// The scan bounds what the server says of the end of the chain.
+#[test]
+fn a_tip_that_does_not_fit_the_scan_is_not_known() {
+    let bo = card(BO, 0, true);
+    let to_bo = [to(bo.card())];
+    let (mut world, mut app, _) = with_card(true);
+    sent(&mut world, &mut app, &private("the first", &to_bo), Some((201, 1)));
+    let mut now = Now::of(&world, &mut app);
+    let mut says = |app: &mut App, tip: Option<u32>| {
+        now.server.tip = tip;
+        let note = now.write(app, &private("the second", &to_bo)).unwrap();
+        let What::ToContacts { with_earlier_key, .. } = *note.facts().what() else { panic!() };
+        let lock_time = note.facts().lock_time();
+        note.discard(&mut app.book, keys(ANA)).unwrap();
+        (lock_time, with_earlier_key)
+    };
+    let last = 201 + RENEW_AFTER - 1;
+    for (tip, height, with_earlier_key) in [
+        (Some(TIP), Some(TIP), true),
+        (Some(last), Some(last), true),
+        // A block that the scan has is there.
+        (Some(150), Some(201), true),
+        (Some(0), Some(201), true),
+        (Some(last + 1), None, false),
+        (Some(499_999_999), None, false),
+        (Some(500_000_000), None, false),
+        (Some(u32::MAX), None, false),
+        (None, None, false),
+    ] {
+        let lock_time = height.map_or(LockTime::None, LockTime::Height);
+        assert_eq!(says(&mut app, tip), (lock_time, with_earlier_key), "{tip:?}");
+    }
+
+    // A tip that is too low does not make an old key young.
+    let pays = vec![TxOut { value: 9_000, script_pubkey: script(ANA, RECEIVE, 11) }];
+    world.funding(30, pays, Some((201 + RENEW_AFTER, 1)));
+    let mut now = Now::of(&world, &mut app);
+    now.server.tip = Some(300);
+    let note = now.write(&mut app, &private("the third", &to_bo)).unwrap();
+    assert!(matches!(note.facts().what(), What::ToContacts { with_earlier_key: false, .. }));
+    assert_eq!(note.facts().lock_time(), LockTime::Height(201 + RENEW_AFTER));
+
+    // Nothing is in a block, so nothing bounds it.
+    let mut world = World::new();
+    world.txs.clear();
+    paid_by_a_stranger(&mut world, None);
+    let note = write_now(&world, &mut App::new(ANA), &public("one")).unwrap();
+    assert_eq!(note.facts().lock_time(), LockTime::None);
+}
+
 /// Which mailboxes are of a card that is not made yet.
 #[test]
 fn the_next_card_is_the_one_after_all_that_were_made() {
@@ -592,6 +672,155 @@ fn of_two_prepared_notes_one_is_sent() {
     let a = sends(&mut world, &mut app, a, None);
     assert_eq!(b.send(&mut app.book, keys(ANA)).unwrap_err(), StoreError::Changed);
     assert_eq!(app.book.journal().last().unwrap().txid(), a);
+}
+
+/// Nobody gets the bytes, and the book is as it was.
+fn is_too_late(app: &mut App, note: Prepared) {
+    let ids = |book: &Book| book.journal().iter().map(Entry::txid).collect::<Vec<_>>();
+    let before = ids(&app.book);
+    assert_eq!(note.send(&mut app.book, keys(app.n)).unwrap_err(), StoreError::Changed);
+    assert_eq!((ids(&app.book), ids(&app.open_again())), (before.clone(), before));
+    assert_eq!(app.book.addresses().pending_change().count(), 0);
+}
+
+/// A waiting note again with a higher fee, and the next note after it. Each is right alone. The
+/// second one would put the first one out of the network, or spend what is not there any more.
+#[test]
+fn a_replacement_and_the_next_note_do_not_both_go() {
+    for replacement_first in [false, true] {
+        let (mut world, mut app, _) = with_card(true);
+        let waits = sent(&mut world, &mut app, &public("one"), None);
+        let now = Now::of(&world, &mut app);
+        let again = now.speed_up(&mut app, &waits, 9_000).unwrap();
+        let next = now.write(&mut app, &public("two")).unwrap();
+        assert_eq!(split_outpoint(&next.facts().inputs()[0].outpoint).0, waits);
+        let (first, second) = if replacement_first { (again, next) } else { (next, again) };
+        sends(&mut world, &mut app, first, None);
+        is_too_late(&mut app, second);
+    }
+}
+
+/// Two first notes, of a scan before a payment came in and of one after it.
+fn two_that_share_no_coin(world: &mut World, app: &mut App) -> [Prepared; 2] {
+    let one = write_now(world, app, &public("one")).unwrap();
+    world.funding(30, vec![TxOut { value: 500_000, script_pubkey: script(ANA, RECEIVE, 11) }], Some((300, 1)));
+    let two = write_now(world, app, &public("two")).unwrap();
+    assert_eq!([one.starts_chain(), two.starts_chain()], [Some(WhyNew::First); 2]);
+    let coins = |note: &Prepared| note.facts().inputs().iter().map(|i| i.outpoint).collect::<BTreeSet<_>>();
+    assert!(coins(&one).is_disjoint(&coins(&two)));
+    [one, two]
+}
+
+/// They would be two chains.
+#[test]
+fn two_first_notes_that_share_no_coin_do_not_both_go() {
+    for turned in [false, true] {
+        let (mut world, mut app) = (World::new(), App::new(ANA));
+        let mut notes = two_that_share_no_coin(&mut world, &mut app);
+        if turned {
+            notes.reverse();
+        }
+        let [first, second] = notes;
+        sends(&mut world, &mut app, first, None);
+        is_too_late(&mut app, second);
+    }
+}
+
+/// The journal can be empty again, and what was in it has still been sent.
+#[test]
+fn a_journal_that_looks_as_before_is_not_the_same() {
+    // The other one is final.
+    let (mut world, mut app) = (World::new(), App::new(ANA));
+    let [one, two] = two_that_share_no_coin(&mut world, &mut app);
+    let one = sends(&mut world, &mut app, one, None);
+    app.book.answer(keys(ANA), &[(one, Answer::InBlock { confirmations: 6 })]).unwrap();
+    assert!(app.book.journal().is_empty());
+    is_too_late(&mut app, two);
+
+    // The person gave it up and was told.
+    let (mut world, mut app) = (World::new(), App::new(ANA));
+    let [one, two] = two_that_share_no_coin(&mut world, &mut app);
+    drop(one.send(&mut app.book, keys(ANA)).unwrap());
+    let one = app.book.journal()[0].txid();
+    app.book.give_up(keys(ANA), one).unwrap();
+    app.book.told(keys(ANA), &[one]).unwrap();
+    assert!(app.book.journal().is_empty() && app.book.lost().is_empty());
+    is_too_late(&mut app, two);
+}
+
+/// The note that it replaces was given up meanwhile.
+#[test]
+fn a_replacement_of_what_was_given_up_is_late() {
+    let (mut world, mut app, _) = with_card(true);
+    let waits = sent(&mut world, &mut app, &public("one"), None);
+    let now = Now::of(&world, &mut app);
+    app.book = app.open_again();
+    let held = now.speed_up(&mut app, &waits, 9_000).unwrap();
+    app.book.give_up(keys(ANA), waits).unwrap();
+    is_too_late(&mut app, held);
+}
+
+/// The book was closed and opened again: its journal is the same, and still nobody knows what
+/// happened between.
+#[test]
+fn a_note_does_not_outlive_the_open_book() {
+    let (mut world, mut app, _) = with_card(true);
+    let waits = sent(&mut world, &mut app, &public("one"), None);
+    let held = Now::of(&world, &mut app).speed_up(&mut app, &waits, 9_000).unwrap();
+    app.book = app.open_again();
+    is_too_late(&mut app, held);
+}
+
+/// Another device wrote meanwhile, and a refresh saw it. One that sees nothing new changes nothing.
+#[test]
+fn a_refresh_that_sees_another_chain_makes_the_held_note_late() {
+    for at in [None, Some((TIP, 1)), Some((202, 1))] {
+        let (mut world, mut app, _) = with_card(true);
+        let held = write_now(&world, &mut app, &public("one")).unwrap();
+        world.public(ANA, at, &[], "from another device");
+        app.sees(&world);
+        assert!(app.book.journal().is_empty());
+        is_too_late(&mut app, held);
+    }
+    let (mut world, mut app, _) = with_card(true);
+    let held = write_now(&world, &mut app, &public("one")).unwrap();
+    let other = write_now(&world, &mut app, &public("other")).unwrap();
+    other.discard(&mut app.book, keys(ANA)).unwrap();
+    app.sees(&world);
+    app.book.answer(keys(ANA), &[]).unwrap();
+    sends(&mut world, &mut app, held, None);
+}
+
+/// Own cards that were found meanwhile: a held private note would name an older one.
+#[test]
+fn another_list_of_own_cards_makes_the_held_note_late() {
+    let (mut world, mut app, _) = with_card(true);
+    let bo = card(BO, 0, true);
+    let held = write_now(&world, &mut app, &private("hello", &[to(bo.card())])).unwrap();
+    world.records(ANA, Some((TIP, 1)), &card(ANA, 1, true), true);
+    app.sees(&world);
+    assert_eq!(app.book.cards().cards().count(), 2);
+    is_too_late(&mut app, held);
+}
+
+/// One coin of a waiting note was spent in a block by another device, so the note never comes.
+/// Its other coin is free, also while the journal still has the note.
+#[test]
+fn a_coin_of_a_note_that_never_comes_is_free_again() {
+    let (mut world, mut app, _) = with_card(true);
+    let paid = [Paid { script: stranger(), sats: 99_000 }];
+    let nearly_all = |text| NewNote::Public { text, to: &paid };
+    let mut other = world.clone();
+    let dead = sent(&mut world, &mut app, &nearly_all("never"), None);
+    let [first, second] = world.tx(&dead).inputs() else { panic!() };
+    let (first, second) = (first.spends, second.spends);
+    let theirs = other.public(ANA, Some((TIP, 1)), &[], "from another device");
+    assert_eq!(other.tx(&theirs).inputs()[0].spends, first);
+    let note = write_now(&other, &mut app, &nearly_all("again")).unwrap();
+    assert_eq!(app.book.journal().iter().map(Entry::txid).collect::<Vec<_>>(), [dead]);
+    assert!(note.facts().inputs()[1..].iter().any(|input| input.outpoint == second));
+    assert_eq!(note.replaces(), None);
+    sends(&mut other, &mut app, note, None);
 }
 
 /// The entry is on the disk before the bytes are there, and without it there are none.
@@ -749,6 +978,29 @@ fn a_replacement_changes_only_the_fee() {
         let state = Now::of(&world, &mut app);
         assert_eq!(state.scan.transactions.len(), before + 1);
         assert_eq!(split_outpoint(&goes_on_at(&state.state)).0, old);
+    }
+}
+
+/// The size of the old one is that of the signatures of this device, whatever a server or a saved
+/// scan has in their place.
+#[test]
+fn the_least_fee_does_not_come_from_foreign_witnesses() {
+    let paid = [Paid { script: stranger(), sats: 99_000 }];
+    for note in [public("one coin"), NewNote::Public { text: "two coins", to: &paid }] {
+        let (mut world, mut app, _) = with_card(true);
+        let old = sent(&mut world, &mut app, &note, None);
+        let (fee, size) = check_with_bitcoin(&world, &world.get(&old).unwrap().raw);
+        let right = Refusal::FeeTooLow { least: (fee * 1_000).div_ceil(size) + 1_000 };
+        let edits: [fn(&mut bitcoin::Witness); 3] =
+            [|_| (), |witness| witness.push([7; 50_000]), bitcoin::Witness::clear];
+        for edit in edits {
+            let mut now = Now::of(&world, &mut app);
+            let raw = &mut now.scan.transactions.get_mut(&old).unwrap().raw;
+            let mut tx: bitcoin::Transaction = bitcoin::consensus::deserialize(raw).unwrap();
+            tx.input.iter_mut().for_each(|input| edit(&mut input.witness));
+            *raw = bitcoin::consensus::serialize(&tx);
+            assert_eq!(now.speed_up(&mut app, &old, 1).unwrap_err(), right);
+        }
     }
 }
 

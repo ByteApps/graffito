@@ -1226,6 +1226,9 @@ impl Session {
     /// has an own card that the book lacks, and when a search of the whole notebook
     /// ([`NotebookScan::is_whole`]) does not find one that was never final.
     ///
+    /// If another chain goes on now than at the last refresh, or the book changed, a note that is
+    /// prepared and not sent is late ([`Prepared::send`](crate::notebook_send::Prepared::send)).
+    ///
     /// An error only if scan, book, keys and cards are not of one notebook.
     pub fn refresh<T: Transport>(
         &mut self,
@@ -1284,6 +1287,7 @@ impl Session {
             Ok((goes_on, latest)) => (goes_on, latest),
             Err(why) => (GoesOn::NoAnswer(why), None),
         };
+        book.now_goes_on(goes_on);
 
         self.forget_what_is_gone(scan);
         let not_yet = self.open_all(&txs, keys, &mut answers);

@@ -76,7 +76,7 @@ use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bitcoin::hashes::{hash160, Hash};
@@ -95,7 +95,7 @@ use crate::notebook_account::{AddressBook, Notebook, Reservation, Settle, BOOK_V
 use crate::notebook_confirm::{Facts, Role, What};
 use crate::notebook_keys::{BookKey, NotebookKeys};
 use crate::notebook_scan::{FullScan, NeverUsed, NotebookScan, SCAN_VERSION};
-use crate::notebook_state::{lacking, NoAnswer};
+use crate::notebook_state::{lacking, GoesOn, NoAnswer};
 use crate::secret_file::write_atomic;
 use crate::Error;
 
@@ -486,7 +486,7 @@ impl Files {
             cards: WrittenCards::new(self.network),
             carriers: BTreeMap::new(),
             cards_to_find: false,
-            settled: Settled::default(),
+            settled: Settled::none(),
             gone_cards: Vec::new(),
             proof: Proof::On,
             journal: Vec::new(),
@@ -521,6 +521,8 @@ impl Files {
                 state,
                 known: BTreeSet::new(),
                 seen: BTreeSet::new(),
+                goes_on: None,
+                moment: Moment::new(),
             })),
         })
     }
@@ -692,13 +694,43 @@ type Carriers = BTreeMap<CardHash, Txid>;
 
 /// What was once in a block with [`FINAL`] confirmations. A scan without it is not whole, so
 /// nothing is concluded from what else that scan lacks. `Debug` shows how many.
-#[derive(Clone, Default, PartialEq, Eq)]
+///
+/// Only a scan makes one ([`cards_after_restore`](crate::notebook_state::cards_after_restore)):
+/// nobody can say that there is nothing, or something else. This compiles:
+///
+/// ```
+/// use app_core::notebook_store::{Book, Settled};
+/// fn of(book: &Book) -> &Settled {
+///     book.settled()
+/// }
+/// ```
+///
+/// and these do not:
+///
+/// ```compile_fail,E0451
+/// use app_core::notebook_store::Settled;
+/// fn nothing() -> Settled {
+///     Settled { steps: [].into(), cards: [].into() }
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn default<T: Default>() {}
+/// default::<app_core::notebook_store::Settled>();
+/// ```
+#[derive(Clone, PartialEq, Eq)]
 pub struct Settled {
     /// The latest own step (docs/NOTE-FORMAT.md 4.2). More than one only until a scan says which
     /// of them is the latest: [`Book::answer`] does not know their order.
-    pub steps: BTreeSet<Txid>,
+    pub(crate) steps: BTreeSet<Txid>,
     /// Every own card record, by [`CardRecord::hash`].
-    pub cards: BTreeSet<CardHash>,
+    pub(crate) cards: BTreeSet<CardHash>,
+}
+
+impl Settled {
+    pub(crate) fn none() -> Self {
+        Settled { steps: BTreeSet::new(), cards: BTreeSet::new() }
+    }
 }
 
 impl core::fmt::Debug for Settled {
@@ -911,6 +943,11 @@ impl Entry {
         &self.tx
     }
 
+    /// The bytes of [`Self::transaction`], without signatures.
+    pub(crate) fn unsigned(&self) -> &[u8] {
+        &self.raw
+    }
+
     /// The index on the note chain of its change. A transaction that replaces it uses it again.
     pub fn change_index(&self) -> Option<u32> {
         self.change
@@ -1037,6 +1074,29 @@ pub struct Book {
     known: BTreeSet<Txid>,
     /// Which the server has had at any time since the book was opened.
     seen: BTreeSet<Txid>,
+    /// What the last refresh said. Not saved.
+    goes_on: Option<GoesOn>,
+    moment: Moment,
+}
+
+/// What a transaction is prepared from, as long as nothing of it changes: the journal, what was
+/// lost, what was final, the own cards, and which chain goes on. The copies of one are equal, and
+/// no other one ever is. So a book that LOOKS as before after a change (a journal that is empty
+/// again, for example), or that was opened again, is not the same moment, as it would be if the
+/// contents were compared.
+#[derive(Debug, Clone)]
+pub(crate) struct Moment(Arc<()>);
+
+impl Moment {
+    fn new() -> Self {
+        Moment(Arc::new(()))
+    }
+}
+
+impl PartialEq for Moment {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 #[derive(Clone)]
@@ -1068,6 +1128,8 @@ impl Book {
             state,
             known: BTreeSet::new(),
             seen: BTreeSet::new(),
+            goes_on: None,
+            moment: Moment::new(),
         };
         book.save(keys, book.state.clone())?;
         Ok(book)
@@ -1085,8 +1147,24 @@ impl Book {
             return Err(StoreError::Refused("the book could not be read again"));
         }
         self.files.write(&mut self.slot, &bytes)?;
+        if !next.prepares_the_same(&self.state) {
+            self.moment = Moment::new();
+        }
         self.state = next;
         Ok(())
+    }
+
+    /// For [`Prepared`](crate::notebook_send::Prepared): taken before the first look at the book,
+    /// and compared before the transaction goes out.
+    pub(crate) fn moment(&self) -> Moment {
+        self.moment.clone()
+    }
+
+    /// What a refresh says now. What was prepared for another chain is late.
+    pub(crate) fn now_goes_on(&mut self, goes_on: GoesOn) {
+        if self.goes_on != Some(goes_on) {
+            (self.goes_on, self.moment) = (Some(goes_on), Moment::new());
+        }
     }
 
     fn change<T>(
@@ -1126,7 +1204,24 @@ impl Book {
     /// Adds what a scan has in final blocks. `now.steps` takes the place of the steps here, unless
     /// it is empty: the caller gives the latest one, and only of a scan in which those here are
     /// final, too. No card leaves the list but by [`Self::drop_missing`].
-    pub fn settle(&mut self, keys: &NotebookKeys, now: Settled) -> Result<(), StoreError> {
+    ///
+    /// Only a refresh does this. From outside a step leaves the book with what the owner agreed
+    /// to, so the first of these compiles and the second does not:
+    ///
+    /// ```
+    /// use app_core::{notebook_keys::NotebookKeys, notebook_store::{Book, MayDrop, StoreError}};
+    /// fn agreed(book: &mut Book, keys: &NotebookKeys, may: MayDrop) -> Result<(), StoreError> {
+    ///     book.drop_missing(keys, may)
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail,E0624
+    /// use app_core::{notebook_keys::NotebookKeys, notebook_store::{Book, Settled, StoreError}};
+    /// fn not_asked(book: &mut Book, keys: &NotebookKeys, now: Settled) -> Result<(), StoreError> {
+    ///     book.settle(keys, now)
+    /// }
+    /// ```
+    pub(crate) fn settle(&mut self, keys: &NotebookKeys, now: Settled) -> Result<(), StoreError> {
         let mut next = self.state.settled.clone();
         if !now.steps.is_empty() {
             next.steps = now.steps;
@@ -1664,6 +1759,16 @@ impl State {
         (self.journal.iter().map(Entry::txid).collect(), lost.collect())
     }
 
+    /// Whether a transaction that was prepared from one of them can go out with the other. The
+    /// addresses are left out: a reservation is checked by itself.
+    fn prepares_the_same(&self, other: &Self) -> bool {
+        let State { cards_to_find, settled, gone_cards, carriers, .. } = self;
+        // `carriers` has each card of the list, by its hash.
+        self.ids() == other.ids()
+            && (cards_to_find, settled) == (&other.cards_to_find, &other.settled)
+            && (gone_cards, carriers) == (&other.gone_cards, &other.carriers)
+    }
+
     /// Puts what was lost and is there after all back into the journal: see [`Book::answer`].
     fn take_back(&mut self, answers: &[(Txid, Answer)]) {
         let said = |id: Txid| answers.iter().filter(move |(of, _)| *of == id).map(|(_, answer)| answer);
@@ -1904,7 +2009,7 @@ impl State {
             let mut hash = CardHash::default();
             hex::decode_to_slice(text, &mut hash).map(|()| hash)
         };
-        let mut settled = Settled::default();
+        let mut settled = Settled::none();
         for step in &saved.final_steps {
             if !settled.steps.insert(txid_from_hex(step).map_err(no)?) {
                 return Err(Bad::Unreadable);

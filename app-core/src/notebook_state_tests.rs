@@ -1373,7 +1373,7 @@ fn a_restore_says_what_was_final() {
         cards_after_restore(&ChainClient::new(server, NET), &world.scan(ANA), &who(ANA).own, None).unwrap().1
     };
     assert_eq!(ask(&world.server()), Settled { steps: [last].into(), cards: [hash].into() });
-    assert_eq!(ask(&Server { tip: None, ..world.server() }), Settled::default());
+    assert_eq!(ask(&Server { tip: None, ..world.server() }), Settled::none());
 }
 
 /// The first card waits and a payment that waits took its place: the book still says that there

@@ -34,7 +34,7 @@ use notes_core::note_format::coins::{
 use notes_core::note_format::contact::Standing;
 use notes_core::note_format::inner::{Introduce, SenderCard};
 use notes_core::note_format::own_cards::OwnCard;
-use notes_core::note_format::pair_note::{usable_pair_key, PlacedSetup};
+use notes_core::note_format::pair_note::{usable_pair_key, PlacedSetup, RENEW_AFTER};
 use notes_core::note_format::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use notes_core::note_format::read::Note;
 use notes_core::note_format::record::Trailer;
@@ -54,8 +54,8 @@ use crate::notebook_scan::{FullScan, NotebookScan};
 use crate::notebook_state::{
     coins_to_spend, lacking, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, WhyNew,
 };
-use crate::notebook_store::{Book, Change, Entry, Missing, SentAs, StoreError, ToSend};
-use crate::notebook_tx::sign;
+use crate::notebook_store::{Book, Change, Entry, Missing, Moment, SentAs, StoreError, ToSend};
+use crate::notebook_tx::{sign, signed_vsize};
 
 /// What a replacement pays for each 1,000 vB more than the old one. Nodes ask for no more than
 /// this (BIP-125, rules 3 and 4).
@@ -151,6 +151,9 @@ pub enum Refusal {
     NotFromHere,
     /// A replacement needs this rate, in sats for 1,000 vB.
     FeeTooLow { least: u64 },
+    /// The server has more behind a coin than the scan of an honest one leaves to ask for. There is
+    /// no answer about the coin.
+    TooFarBack,
     /// From the note format.
     Build(BuildError),
     /// From the book. [`StoreError::Waits`] and [`StoreError::TellFirst`] come before anything is
@@ -180,6 +183,7 @@ impl core::fmt::Display for Refusal {
             Refusal::InABlock => "the note is in a block",
             Refusal::NotFromHere => "the note was not sent from this device",
             Refusal::FeeTooLow { .. } => "the fee is too low to replace the note",
+            Refusal::TooFarBack => "the server names too many transactions behind a coin",
             Refusal::Build(e) => return e.fmt(f),
             Refusal::Store(e) => return e.fmt(f),
             Refusal::NotSigned => "the note could not be signed",
@@ -258,6 +262,8 @@ pub struct Prepared {
     input_waits: Option<InputWaits>,
     starts_chain: Option<WhyNew>,
     replaces: Option<Txid>,
+    /// All that the book said when it was written.
+    of: Moment,
 }
 
 impl Prepared {
@@ -285,10 +291,12 @@ impl Prepared {
     /// Writes the note down in the book, and only then gives the bytes. After an error there are
     /// none, nothing may be sent, and the note is made again.
     ///
-    /// [`StoreError::Changed`] if the journal has another transaction by now that spends one of
-    /// these coins: this note would take its place, and nobody asked for that.
+    /// [`StoreError::Changed`] if the journal, what was final or lost, the own cards or the chain
+    /// that goes on have changed since, or the book was opened again. That the transactions share
+    /// no coin does not make it right: this one can rest on what another one replaced, or start a
+    /// second chain. A refresh that sees nothing new changes nothing.
     pub fn send(self, book: &mut Book, keys: &NotebookKeys) -> Result<ToSend, StoreError> {
-        let sent = if self.is_still_right(book) {
+        let sent = if self.of == book.moment() {
             book.save_send(keys, &self.facts, self.change, self.card.as_ref())
         } else {
             Err(StoreError::Changed)
@@ -307,16 +315,6 @@ impl Prepared {
             Change::AsBefore(_) | Change::None => Ok(()),
         }
     }
-
-    /// Of all that the journal has from these coins, the latest is what this note replaces. For a
-    /// note that replaces none there is nothing.
-    fn is_still_right(&self, book: &Book) -> bool {
-        let spends = |entry: &&Entry| {
-            let mut spent = entry.transaction().inputs().iter();
-            spent.any(|input| self.facts.inputs().iter().any(|own| own.outpoint == input.spends))
-        };
-        book.journal().iter().rev().find(spends).map(Entry::txid) == self.replaces
-    }
 }
 
 // --- writing ---
@@ -329,6 +327,7 @@ pub fn write<'a, T: Transport>(
     note: &NewNote<'a>,
     fee_rate: FeeRate,
 ) -> Result<Prepared, Refusal> {
+    let of = book.moment();
     let (chain, starts_chain) = from.follows(book)?;
     let coins = coins_to_spend(from.scan, book, None)?;
     if matches!(chain, OpenChain::At(newest) if !coins.iter().any(|coin| coin.outpoint == newest)) {
@@ -373,7 +372,8 @@ pub fn write<'a, T: Transport>(
         let _ = book.release(from.keys, reserved);
     })?;
     let input_waits = waits(&first);
-    Ok(Prepared { facts, change: Change::Reserved(reserved), card: None, input_waits, starts_chain, replaces: None })
+    let change = Change::Reserved(reserved);
+    Ok(Prepared { facts, change, card: None, input_waits, starts_chain, replaces: None, of })
 }
 
 /// The newest note again with a higher fee: the same bytes of the text, the same recipients, the
@@ -387,6 +387,7 @@ pub fn speed_up<T: Transport>(
     note: &Txid,
     fee_rate: FeeRate,
 ) -> Result<Prepared, Refusal> {
+    let of = book.moment();
     let (chain, _) = from.follows(book)?;
     let coins = coins_to_spend(from.scan, book, Some(note))?;
     let scanned = from.scan.transactions.get(note).ok_or(Refusal::NotTheNewest)?;
@@ -403,7 +404,7 @@ pub fn speed_up<T: Transport>(
     let old = entry.transaction();
     let not_replaceable = Refusal::Build(BuildError::NotReplaceable);
     let index = entry.change_index().ok_or(not_replaceable.clone())?;
-    let least = least_rate(old, &scanned.raw, &coins)?;
+    let least = from.least_rate(entry, &coins)?;
     // The rate itself: the fee for 1,000 vB.
     if fee_rate.fee(1_000) < least {
         return Err(Refusal::FeeTooLow { least });
@@ -449,7 +450,7 @@ pub fn speed_up<T: Transport>(
     let finishing = Finishing { from, chain, coins: &coins, cards, tip: from.tip(), fee_rate };
     let facts = finishing.finish(book, &known.fetched, &draft, &meant, index)?;
     let (change, input_waits) = (Change::AsBefore(index), waits(&first));
-    Ok(Prepared { facts, change, card, input_waits, starts_chain: None, replaces: Some(*note) })
+    Ok(Prepared { facts, change, card, input_waits, starts_chain: None, replaces: Some(*note), of })
 }
 
 /// What was final once and what `searched`, a search of the whole notebook made just now, does
@@ -508,24 +509,6 @@ fn next_card(book: &Book) -> Cards {
     }
 }
 
-/// The least fee rate, in sats for 1,000 vB, with which nodes take a replacement: that of the old
-/// one and [`MORE_PER_KVB`]. The new one is not smaller than the old one, so its fee is then
-/// higher by what BIP-125 asks for as well. `raw` is the old one with its signatures.
-fn least_rate(old: &ParsedTx, raw: &[u8], coins: &[Coin]) -> Result<u64, Refusal> {
-    let whole: bitcoin::Transaction =
-        bitcoin::consensus::deserialize(raw).map_err(|_| BuildError::NotThatTransaction)?;
-    let mut fee = Some(0u64);
-    for input in old.inputs() {
-        let coin = coins.iter().find(|coin| coin.outpoint == input.spends).ok_or(BuildError::UnknownCoin)?;
-        fee = fee.and_then(|sum| sum.checked_add(coin.sats));
-    }
-    for output in old.outputs() {
-        fee = fee.and_then(|left| left.checked_sub(output.value));
-    }
-    let rate = fee.and_then(|fee| Some(fee.checked_mul(1_000)?.div_ceil(whole.vsize().max(1) as u64)));
-    Ok(rate.and_then(|rate| rate.checked_add(MORE_PER_KVB)).ok_or(BuildError::Amounts)?)
-}
-
 impl NewNote<'_> {
     /// Who is paid, in order, after the checks that need nothing else.
     fn recipients(&self) -> Result<Vec<Paid>, Refusal> {
@@ -572,10 +555,38 @@ impl<T: Transport> Writer<'_, T> {
         Ok((chain, starts))
     }
 
-    /// The height of the newest block, if the server says one.
+    /// The height of the newest block, if the server says one that fits the scan. Without one the
+    /// lock time is 0 and no pair key is used again.
+    ///
+    /// Not below the highest block of the scan, which is there. And less than [`RENEW_AFTER`]
+    /// blocks, about a year, above it: the scan is new, but its newest transaction is as old as the
+    /// last use of the notebook. After a longer rest no pair key could be used again anyway (8.10),
+    /// and a lock time is not needed. If nothing in the scan is in a block, nothing bounds the
+    /// number, and it is not taken.
     fn tip(&self) -> Option<u32> {
-        let tip = self.net.tip_height().ok().and_then(|tip| u32::try_from(tip).ok());
-        tip.filter(|tip| *tip < bitcoin::absolute::LOCK_TIME_THRESHOLD)
+        let in_scan = self.scan.transactions.values().filter_map(|t| t.height).max()?;
+        let tip = self.net.tip_height().ok()?.max(in_scan);
+        let tip = u32::try_from(tip).ok().filter(|_| tip - in_scan < u64::from(RENEW_AFTER))?;
+        (tip < bitcoin::absolute::LOCK_TIME_THRESHOLD).then_some(tip)
+    }
+
+    /// The least fee rate, in sats for 1,000 vB, with which nodes take a replacement: that of the
+    /// old one and [`MORE_PER_KVB`]. The new one is not smaller than the old one, so its fee is
+    /// then higher by what BIP-125 asks for as well. The size is that of the signatures this
+    /// device makes, the same each time: the journal has none, and those of a server can be padded
+    /// or cut without another id.
+    fn least_rate(&self, entry: &Entry, coins: &[Coin]) -> Result<u64, Refusal> {
+        let old = entry.transaction();
+        let spent = old.inputs().iter().map(|input| coins.iter().find(|coin| coin.outpoint == input.spends));
+        let spent: Vec<Coin> = spent.map(|coin| coin.copied()).collect::<Option<_>>().ok_or(BuildError::UnknownCoin)?;
+        let mut fee = spent.iter().try_fold(0u64, |sum, coin| sum.checked_add(coin.sats));
+        for output in old.outputs() {
+            fee = fee.and_then(|left| left.checked_sub(output.value));
+        }
+        let size = signed_vsize(self.keys.notebook(), self.material, entry.unsigned(), &spent);
+        let size = size.map_err(|_| Refusal::NotSigned)?;
+        let rate = fee.and_then(|fee| Some(fee.checked_mul(1_000)?.div_ceil(size.max(1))));
+        Ok(rate.and_then(|rate| rate.checked_add(MORE_PER_KVB)).ok_or(BuildError::Amounts)?)
     }
 }
 
@@ -594,12 +605,17 @@ struct Known<'a, T: Transport> {
     /// [`ChainFacts::checked`] and [`ChainFacts::not_allowed`].
     checked: Vec<Txid>,
     not_allowed: Vec<Txid>,
+    /// How many are fetched at most. The scan has all that pays the notebook, so a walk leaves it
+    /// at most once for each coin, to the one transaction before it. As much again as one walk has
+    /// steps is for a quick scan, which can lack an old payment.
+    most: usize,
 }
 
 impl<'a, T: Transport> Known<'a, T> {
     fn new(from: &Writer<'a, T>, book: &Book) -> Self {
         let (fetched, checked, not_allowed) = Default::default();
-        Known { net: from.net, scan: from.scan, written: book.cards().clone(), fetched, checked, not_allowed }
+        let (written, most) = (book.cards().clone(), from.scan.transactions.len() + STEPS_BACK);
+        Known { net: from.net, scan: from.scan, written, fetched, checked, not_allowed, most }
     }
 
     fn with_facts<R>(&self, ask: impl FnOnce(&ChainFacts<'_>) -> R) -> R {
@@ -613,7 +629,8 @@ impl<'a, T: Transport> Known<'a, T> {
     }
 
     /// Asks, and gets what is missing for the answer: a transaction, or the rest of a walk back
-    /// of more than [`STEPS_BACK`] steps. Each is asked for once.
+    /// of more than [`STEPS_BACK`] steps. Each is asked for once, and only so many: a server can
+    /// always make up one more. After [`Refusal::TooFarBack`] there is no answer at all.
     fn ask<R>(&mut self, ask: impl Fn(&ChainFacts<'_>) -> Result<R, BuildError>) -> Result<R, Refusal> {
         // The transaction that made the coin, and where the walk back from it goes on.
         let walk: Cell<Option<(Txid, Outpoint)>> = Cell::new(None);
@@ -639,6 +656,9 @@ impl<'a, T: Transport> Known<'a, T> {
             };
             match why {
                 BuildError::MissingTransaction(id) if !self.fetched.contains_key(&id) => {
+                    if self.fetched.len() >= self.most {
+                        return Err(Refusal::TooFarBack);
+                    }
                     let raw = self.net.fetch_tx_hex(&txid_hex(&id)).ok().and_then(|text| hex::decode(text).ok());
                     let tx = raw.and_then(|raw| ParsedTx::parse(&raw).ok()).filter(|tx| tx.txid() == id);
                     self.fetched.insert(id, tx.ok_or(why)?);
