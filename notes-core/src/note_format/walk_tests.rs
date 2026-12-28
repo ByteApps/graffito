@@ -1646,8 +1646,9 @@ fn own_records_that_wait_have_one_order() {
         let sats = 7_000 + u64::from(number);
         signed(&coins, &[(sats, script(1)), data(&record)])
     };
-    let funds: Vec<_> = (1..40).map(|n| top_up(n, 1)).collect();
-    let order = |given: &[&Vec<u8>], in_block: &[&Vec<u8>]| -> Vec<Txid> {
+    let funds: Vec<_> = (1..50).map(|n| top_up(n, 1)).collect();
+    // `elsewhere` is checked at input 1, all others at input 0.
+    let order_with = |given: &[&Vec<u8>], in_block: &[&Vec<u8>], elsewhere: Option<Txid>| {
         let known: Vec<ParsedTx> = given
             .iter()
             .chain(in_block)
@@ -1670,8 +1671,9 @@ fn own_records_that_wait_have_one_order() {
         let signed: Vec<Signed> = known[..given.len() + in_block.len()]
             .iter()
             .map(|tx| {
-                let (spent, _) = split_outpoint(&tx.inputs()[0].spends);
-                Signed::at(tx.clone(), 0, (facts.transaction)(&spent).unwrap()).unwrap()
+                let input = usize::from(elsewhere == Some(tx.txid()));
+                let (spent, _) = split_outpoint(&tx.inputs()[input].spends);
+                Signed::at(tx.clone(), input, (facts.transaction)(&spent).unwrap()).unwrap()
             })
             .collect();
         let all = signed.iter().enumerate().map(|(at, tx)| {
@@ -1694,8 +1696,10 @@ fn own_records_that_wait_have_one_order() {
             forth[in_block.len()..],
             "one that is given twice is one"
         );
-        forth.iter().map(|r: &CardRecord| *r.carrier()).collect()
+        let carriers = forth.iter().map(|r: &CardRecord| *r.carrier());
+        carriers.collect::<Vec<Txid>>()
     };
+    let order = |given: &[&Vec<u8>], in_block: &[&Vec<u8>]| order_with(given, in_block, None);
 
     // Without a link the larger id is the last, by its bytes.
     let free: Vec<_> = (0..12).map(|n| make(&funds[n], 0, n as u8, &[])).collect();
@@ -1704,6 +1708,7 @@ fn own_records_that_wait_have_one_order() {
     assert_eq!(order(&free.iter().collect::<Vec<_>>(), &[]), ids);
 
     let (mut against, mut along) = (0, 0);
+    let mut against_elsewhere = 0;
     for n in 0..12 {
         let first = &free[n];
         // Right behind it, behind a note, and with its change as a later input.
@@ -1723,6 +1728,13 @@ fn own_records_that_wait_have_one_order() {
                 &mut along
             } += 1;
         }
+        // The link counts whatever input of the one between was checked.
+        let from = [coin(first, 0, 1), coin(&funds[32 + n], 0, 1)];
+        let between = signed(&from, &[(9_000, script(1)), data(b"between")]);
+        let far = make(&between, 0, 23, &[]);
+        let got = order_with(&[first, &between, &far], &[], Some(id(&between)));
+        assert_eq!(got, [id(first), id(&far)]);
+        against_elsewhere += usize::from(id(&far) < id(first));
         // A chain of two and a free one: the last of the chain and the free one compare
         // their ids, as the last records of two chains do.
         let free_one = &free[(n + 1) % 12];
@@ -1735,6 +1747,7 @@ fn own_records_that_wait_have_one_order() {
         assert_eq!(got, [id(first), id(&next)]);
     }
     assert!(against > 5 && along > 5, "{against} {along}");
+    assert!(against_elsewhere > 0, "the ids alone give the same order");
 }
 
 /// A source needs no key to make up a transaction with a card record that spends an own
