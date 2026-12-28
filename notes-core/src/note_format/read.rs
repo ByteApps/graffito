@@ -5,16 +5,19 @@ use super::card::UncheckedCard;
 use super::password::{PasswordBlock, PASSWORD_BLOCK_LEN};
 use super::record::{Kind, Trailer, HEADER_LEN, MARKER};
 use super::text::read_text;
+use super::xwing::CIPHERTEXT_LEN;
 use super::MAX_PAYLOAD_BYTES;
+use crate::crypt::NONCE_LEN;
 
-const NONCE_LEN: usize = 24;
 pub(super) const AEAD_TAG_LEN: usize = 16;
+/// The key of the note and a tag (8.6, step 6).
+pub(super) const WRAP_LEN: usize = 32 + AEAD_TAG_LEN;
 /// `kem_ct (1,120) || wrap (48)` (8.6).
-const ENTRY_LEN: usize = 1_120 + 48;
-const COMMITMENT_LEN: usize = 32;
+const ENTRY_LEN: usize = CIPHERTEXT_LEN + WRAP_LEN;
+pub(super) const COMMITMENT_LEN: usize = 32;
 /// The shortest sealed part of a note to contacts: a card hash, the end of the
 /// items and one byte of text (8.5).
-const MIN_INNER_LEN: usize = 32 + 1 + 1;
+pub(super) const MIN_INNER_LEN: usize = 32 + 1 + 1;
 /// The most recipients of a private note (6.1).
 pub const MAX_RECIPIENTS: usize = 64;
 
@@ -75,6 +78,11 @@ pub enum CannotRead {
     /// The note was opened, but what is in it is not valid text (5.2).
     /// [`read_note`] never says this: it takes the key to know.
     Text,
+    /// A key fits a note to contacts, but the sealed part behind it is damaged or
+    /// was never one text for all recipients (8.7, steps 4 and 5; 8.8).
+    Body,
+    /// A note to contacts was opened, but what stands before its text breaks 8.5.
+    Inner,
 }
 
 /// Says what the payloads are, in the order of 6.4.
@@ -146,9 +154,9 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
     let kind = Kind::of_record(&record)?;
     let recipients_fit = match kind {
         Kind::SelfNote { .. } | Kind::Card | Kind::CardHash => recipients.is_empty(),
-        Kind::ContactNote { .. } => (1..=MAX_RECIPIENTS).contains(&recipients.len()),
         Kind::CardPointer => return Err(CannotRead::WrongPlace),
-        Kind::End | Kind::Payment => true,
+        // A note to contacts is held against its recipients below.
+        Kind::ContactNote { .. } | Kind::End | Kind::Payment => true,
     };
     if !recipients_fit {
         return Err(CannotRead::WrongRecipients);
@@ -159,16 +167,7 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
             Ok(Note::SelfNote { password, record })
         }
         Kind::ContactNote { password } => {
-            let (_, head) = head(&record, password)?;
-            let count = usize::from(*record.get(head).ok_or(CannotRead::Damaged)?);
-            if count != recipients.len() || !all_different(recipients) {
-                return Err(CannotRead::WrongRecipients);
-            }
-            let sealed = NONCE_LEN + MIN_INNER_LEN + AEAD_TAG_LEN;
-            at_least(
-                &record,
-                head + 1 + count * ENTRY_LEN + COMMITMENT_LEN + sealed,
-            )?;
+            contact_note_parts(&record, recipients)?;
             Ok(Note::ContactNote { password, record })
         }
         Kind::Card => Ok(Note::UncheckedCard(UncheckedCard::new(
@@ -199,6 +198,66 @@ pub(super) fn self_note_head(
     let (block, len) = head(record, password)?;
     at_least(record, len + NONCE_LEN + 1 + AEAD_TAG_LEN)?;
     Ok((kind, block, len))
+}
+
+/// A note to contacts, cut into the parts of 8.6.
+pub(super) struct ContactNoteParts<'a> {
+    pub(super) kind: Kind,
+    pub(super) block: Option<PasswordBlock>,
+    /// Everything before the nonce.
+    pub(super) head: &'a [u8],
+    pub(super) entries: Vec<Entry<'a>>,
+    pub(super) commitment: &'a [u8; COMMITMENT_LEN],
+    /// The nonce and what is sealed with it.
+    pub(super) sealed: &'a [u8],
+}
+
+/// What a note to contacts holds for one recipient.
+pub(super) struct Entry<'a> {
+    pub(super) ciphertext: &'a [u8; CIPHERTEXT_LEN],
+    pub(super) wrap: &'a [u8; WRAP_LEN],
+}
+
+/// The parts of a note to contacts, if it can be opened (6.4; 8.7, step 1). Takes any
+/// bytes, as [`self_note_head`].
+pub(super) fn contact_note_parts<'a>(
+    record: &'a [u8],
+    recipients: &[&[u8]],
+) -> Result<ContactNoteParts<'a>, CannotRead> {
+    if record.len() > MAX_PAYLOAD_BYTES {
+        return Err(CannotRead::TooLong);
+    }
+    let kind = Kind::of_record(record)?;
+    let Kind::ContactNote { password } = kind else {
+        return Err(CannotRead::WrongPlace);
+    };
+    if !(1..=MAX_RECIPIENTS).contains(&recipients.len()) {
+        return Err(CannotRead::WrongRecipients);
+    }
+    let (block, len) = head(record, password)?;
+    let count = usize::from(*record.get(len).ok_or(CannotRead::Damaged)?);
+    if count != recipients.len() || !all_different(recipients) {
+        return Err(CannotRead::WrongRecipients);
+    }
+    let entries_end = len + 1 + count * ENTRY_LEN;
+    let head_len = entries_end + COMMITMENT_LEN;
+    at_least(record, head_len + NONCE_LEN + MIN_INNER_LEN + AEAD_TAG_LEN)?;
+    let (head, sealed) = record.split_at(head_len);
+    let entry = |entry: &'a [u8]| {
+        Some(Entry {
+            ciphertext: entry.first_chunk()?,
+            wrap: entry.last_chunk()?,
+        })
+    };
+    let entries = head[len + 1..entries_end].chunks_exact(ENTRY_LEN);
+    Ok(ContactNoteParts {
+        kind,
+        block,
+        head,
+        entries: entries.filter_map(entry).collect(),
+        commitment: head.last_chunk().ok_or(CannotRead::Damaged)?,
+        sealed,
+    })
 }
 
 /// The password block, and the length of the header with it. Refuses costs

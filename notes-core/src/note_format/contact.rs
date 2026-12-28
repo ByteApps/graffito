@@ -8,7 +8,8 @@
 
 use super::card::Card;
 use super::card_record::{CardRecord, Recorded};
-use super::parse::{Outpoint, ParsedTx, Txid};
+use super::parse::{Outpoint, Txid};
+use super::walk::{Walk, WalkEnd};
 use super::BuildError;
 
 /// A card with its place on the chain: what a reader holds for a contact, and what
@@ -20,47 +21,6 @@ pub struct PlacedCard {
     pub origin: Outpoint,
     /// The transaction with the card or its hash.
     pub carrier: Txid,
-}
-
-/// How the forward walk ended (9.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WalkEnd {
-    /// At the transaction that was asked for.
-    Proven,
-    WaitingForConfirmation,
-    /// After 200 steps, or the source gave no answer.
-    NotChecked,
-    NotProven,
-    ChainBroken,
-    ChainEnded,
-}
-
-/// A forward walk (9.3) from the carrier of a card. Only the walk itself makes one,
-/// and that is not written yet, so today only the tests do.
-#[derive(Debug, Clone)]
-pub struct Walk<'a> {
-    /// The proven transactions, from the carrier on.
-    steps: Vec<&'a ParsedTx>,
-    end: WalkEnd,
-}
-
-impl<'a> Walk<'a> {
-    #[cfg(test)]
-    pub(super) fn for_test(steps: Vec<&'a ParsedTx>, end: WalkEnd) -> Self {
-        Walk { steps, end }
-    }
-
-    /// The card records of the steps, `None` for a step without one that counts.
-    /// [`BuildError::NotThatTransaction`] if the walk is not one from `held`.
-    fn records(&self, held: &PlacedCard) -> Result<Vec<Option<CardRecord>>, BuildError> {
-        let network = held.card.network();
-        let records = self.steps.iter().map(|tx| CardRecord::of(tx, network));
-        let records: Vec<_> = records.collect();
-        match records.first() {
-            Some(Some(first)) if held.is(first) => Ok(records),
-            _ => Err(BuildError::NotThatTransaction),
-        }
-    }
 }
 
 /// What becomes of a new card (7.6).
@@ -101,24 +61,23 @@ pub fn replacement(
     new: &PlacedCard,
     walk: &Walk<'_>,
 ) -> Result<Replacement, BuildError> {
-    let unproven = match walk.end {
-        WalkEnd::Proven => None,
+    let unproven = match walk.end() {
+        WalkEnd::Proven(_) => None,
         WalkEnd::WaitingForConfirmation => Some(Replacement::WaitingForConfirmation),
         WalkEnd::NotChecked => Some(Replacement::NotChecked),
-        WalkEnd::NotProven | WalkEnd::ChainBroken | WalkEnd::ChainEnded => {
-            return Ok(Replacement::Stranger)
-        }
+        WalkEnd::NotProven
+        | WalkEnd::SourceContradictsItself
+        | WalkEnd::ChainBroken
+        | WalkEnd::ChainEnded => return Ok(Replacement::Stranger),
     };
-    if unproven.is_some() && walk.steps.is_empty() {
+    if unproven.is_some() && walk.last().is_none() {
         let may = new.card.follows(&held.card);
         return Ok(unproven.filter(|_| may).unwrap_or(Replacement::Stranger));
     }
     let records = walk.records(held)?;
     let before = match unproven {
         Some(_) => &records[..],
-        None if walk.steps.last().map(|tx| tx.txid()) != Some(new.carrier) => {
-            return Err(BuildError::NotThatTransaction)
-        }
+        None if walk.last() != Some(&new.carrier) => return Err(BuildError::NotThatTransaction),
         None => &records[..records.len() - 1],
     };
     let (taken, from) = follow(held, before);
@@ -189,7 +148,7 @@ fn with_the_promise(held: &Card, record: &CardRecord) -> Option<Card> {
 ///
 /// It takes what `walk` has proven, however it ended.
 pub fn taken_over(held: &PlacedCard, walk: &Walk<'_>) -> Result<Vec<PlacedCard>, BuildError> {
-    if walk.steps.is_empty() {
+    if walk.last().is_none() {
         return Ok(Vec::new());
     }
     Ok(follow(held, &walk.records(held)?).0)

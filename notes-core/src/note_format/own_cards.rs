@@ -7,7 +7,7 @@ use super::card::{
     commitment, hash_of_parts, Card, CardError, CardHash, HEAD_LEN, MAILBOX_AT, NEXT_AT,
     PROOF_KEY_AT, RECEIVE_KEY_AT,
 };
-use super::card_record::{CardRecord, Recorded};
+use super::card_record::{CardRecord, OwnCardRecords, Recorded};
 use super::kdf::kdf;
 use super::parse::Outpoint;
 use super::paths::{network_byte, note_keys, receive_chain, CARD_KEYS, PROOF_KEYS};
@@ -48,6 +48,7 @@ impl ProofKey {
 }
 
 /// `m/20561'/1'/net'/n'/0'` and `…/3'`: the parents of all card and proof keys.
+#[derive(ZeroizeOnDrop)]
 struct Parents {
     cards: Xprv,
     proofs: Xprv,
@@ -86,6 +87,38 @@ impl CardKeys {
     }
 }
 
+/// The secrets of all cards of a notebook, each made when it is asked for: what opens
+/// received notes (8.7). Wiped on drop. No `Debug` and no `Clone`.
+///
+/// ```compile_fail,E0277
+/// fn shown<T: core::fmt::Debug>() {}
+/// shown::<notes_core::note_format::own_cards::AllCardKeys>();
+/// ```
+#[derive(ZeroizeOnDrop)]
+pub struct AllCardKeys {
+    #[zeroize(skip)]
+    network: Network,
+    parents: Parents,
+}
+
+impl AllCardKeys {
+    /// From the BIP-32 master of the phrase. `notebook` counts from 0.
+    pub fn from_master(master: &Xprv, network: Network, notebook: u32) -> Result<Self, Error> {
+        Ok(AllCardKeys {
+            network,
+            parents: Parents::of(master, network, notebook)?,
+        })
+    }
+
+    pub fn network(&self) -> Network {
+        self.network
+    }
+
+    pub fn of_card(&self, number: u8) -> Result<CardKeys, Error> {
+        self.parents.keys(number)
+    }
+}
+
 /// All 256 cards of a notebook, without names.
 ///
 /// Holds no private key, but it is SENSITIVE: with it somebody who has the spending
@@ -115,11 +148,13 @@ impl OwnCard {
     }
 }
 
-/// Whether private notes carry the sender proof, after a restore (7.8).
+/// Whether private notes carry the sender proof, after a restore (7.8). Never off without
+/// a question: whoever holds the spending key can record the owner's public card without
+/// the promise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromiseSetting {
+    /// An own card has the promise, or there is no own card record: on is the default.
     On,
-    Off,
     /// The owner is asked. The answer set beforehand is on, the safe one.
     Ask,
 }
@@ -127,12 +162,23 @@ pub enum PromiseSetting {
 /// What the phrase says about the own card records on the chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AfterRestore {
-    /// For each record in turn, the own card it stands for. The owner is shown it with
-    /// its name and promise, since somebody with the spending key can record a card
-    /// that is known; then it goes into [`super::card_record::WrittenCards`]. `None`:
-    /// not a card of this phrase, or one with a name that nobody gave.
-    pub cards: Vec<Option<OwnCard>>,
+    network: Network,
+    cards: Vec<(CardRecord, Option<OwnCard>)>,
     pub promise: PromiseSetting,
+}
+
+impl AfterRestore {
+    pub(super) fn network(&self) -> Network {
+        self.network
+    }
+
+    /// Each record in turn, with the own card it stands for. The owner is shown it with
+    /// its name and promise, since somebody with the spending key can record a card
+    /// that is known. `None`: not a card of this phrase, or one with a name that nobody
+    /// gave. All of it goes into [`super::card_record::WrittenCards::restored`].
+    pub fn cards(&self) -> &[(CardRecord, Option<OwnCard>)] {
+        &self.cards
+    }
 }
 
 impl OwnCards {
@@ -200,10 +246,9 @@ impl OwnCards {
         None
     }
 
-    /// Which own cards `records` stand for, after a restore. `records` are all of
-    /// [`super::card_record::own_card_records`]; `typed` is the name the owner says a
-    /// card had.
-    pub fn after_restore(&self, records: &[CardRecord], typed: Option<&str>) -> AfterRestore {
+    /// Which own cards `records` stand for, after a restore. `typed` is
+    /// the name the owner says a card had.
+    pub fn after_restore(&self, records: &OwnCardRecords, typed: Option<&str>) -> AfterRestore {
         let mut names = vec![""];
         let published = records.iter().filter_map(|r| match &r.recorded {
             Recorded::Card(card) if self.recognise(card).is_some() => Some(card.name()),
@@ -214,29 +259,29 @@ impl OwnCards {
                 names.push(name);
             }
         }
-        let (mut on, mut unknown) = (false, false);
+        let (mut promised, mut own_record) = (false, false);
         let mut cards = Vec::with_capacity(records.len());
-        for record in records {
-            cards.push(match &record.recorded {
-                Recorded::Card(card) => {
-                    // Its bit counts whoever made it: on is the safe answer.
-                    on |= card.has_promise();
-                    self.recognise(card)
-                }
-                Recorded::Hash(hash) => {
-                    let found = self.find(hash, &record.origin, &names);
-                    on |= found.as_ref().is_some_and(|own| own.0.has_promise());
-                    unknown |= found.is_none();
-                    found
-                }
-            });
+        for record in records.iter() {
+            let own = match &record.recorded {
+                Recorded::Card(card) => self.recognise(card),
+                Recorded::Hash(hash) => self.find(hash, &record.origin, &names),
+            };
+            promised |= own.as_ref().is_some_and(|own| own.0.has_promise());
+            // A whole card of another phrase is not an own record (7.6). A hash that
+            // fits none may be of an own card whose name is not known.
+            own_record |= own.is_some() || matches!(record.recorded, Recorded::Hash(_));
+            cards.push((record.clone(), own));
         }
-        let promise = match (on, unknown) {
-            (true, _) => PromiseSetting::On,
-            (false, true) => PromiseSetting::Ask,
-            (false, false) => PromiseSetting::Off,
+        let promise = if promised || !own_record {
+            PromiseSetting::On
+        } else {
+            PromiseSetting::Ask
         };
-        AfterRestore { cards, promise }
+        AfterRestore {
+            network: self.network,
+            cards,
+            promise,
+        }
     }
 }
 

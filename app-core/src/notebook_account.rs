@@ -221,8 +221,9 @@ pub enum Settle {
     /// The transaction was handed to the network, or the chain source knows it,
     /// confirmed or not. A payment to the address alone does not say this.
     Used { confirmed: bool },
-    /// The caller states that nobody can broadcast the transaction any more. That
-    /// the chain has nothing on the address does not say this.
+    /// The caller states that nobody can broadcast the transaction any more, nor any
+    /// replacement of it that shares its reservation. That the chain has nothing on the
+    /// address does not say this.
     Dropped,
 }
 
@@ -250,7 +251,7 @@ pub enum Settle {
 /// **At every start** each pending index has to be settled with
 /// [`Self::settle_pending`]: used if this transaction was handed to the network or
 /// the chain source knows this transaction (a payment to the address alone does not
-/// count), released if nobody can broadcast it any more. An app that stops
+/// count), released if [`Settle::Dropped`] holds. An app that stops
 /// while it builds a transaction leaves its index pending, and [`GAP`] such
 /// leftovers lock the notebook: no change address is within reach any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,7 +389,8 @@ impl AddressBook {
     }
 
     /// Free the index of a transaction that was dropped, and only if nobody can
-    /// broadcast it any more. One that was given again goes back to how the payments
+    /// broadcast it any more, nor any replacement of it that shares its reservation
+    /// ([`Settle::Dropped`]). One that was given again goes back to how the payments
     /// to it left it. Refused for a reservation that is not pending: a
     /// second release does nothing to a newer transaction with the same index.
     pub fn release_change(&mut self, id: u64) -> Result<(), Error> {

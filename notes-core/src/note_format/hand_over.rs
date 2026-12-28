@@ -111,13 +111,12 @@ impl CardPointer {
 impl PlacedCard {
     /// The card file, for a card whose hash is in the carrier.
     pub fn to_file(&self) -> Vec<u8> {
-        [
-            FILE_MAGIC,
-            self.card.as_bytes(),
-            &self.origin,
-            &self.carrier,
-        ]
-        .concat()
+        [&FILE_MAGIC[..], &self.to_item()].concat()
+    }
+
+    /// The file without its first four bytes: item `02` of a private note (8.5).
+    pub(super) fn to_item(&self) -> Vec<u8> {
+        [self.card.as_bytes(), &self.origin, &self.carrier].concat()
     }
 
     pub fn to_link(&self) -> String {
@@ -129,9 +128,14 @@ impl PlacedCard {
     /// asked, nothing from its chain counts as proven, and it replaces no other card
     /// (7.6). A new contact can be written to with it.
     pub fn from_file(file: &[u8], network: Network) -> Result<Self, HandOverError> {
+        let item = file.strip_prefix(FILE_MAGIC);
+        Self::from_item(item.ok_or(HandOverError::Unreadable)?, network)
+    }
+
+    /// The same for item `02` of a private note.
+    pub(super) fn from_item(item: &[u8], network: Network) -> Result<Self, HandOverError> {
         let read = || {
-            let rest = file.strip_prefix(FILE_MAGIC)?;
-            let (rest, carrier) = rest.split_last_chunk::<32>()?;
+            let (rest, carrier) = item.split_last_chunk::<32>()?;
             let (card, origin) = rest.split_last_chunk::<36>()?;
             (card.len() <= MIN_CARD_LEN + MAX_NAME_LEN).then_some((card, *origin, *carrier))
         };

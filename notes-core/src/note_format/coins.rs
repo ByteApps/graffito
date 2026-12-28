@@ -8,6 +8,7 @@ use super::build::{emptying, FeeRate};
 use super::card_record::WrittenCards;
 use super::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use super::shape::{classify, passes_on_to, Class};
+use super::signed::Signed;
 use super::BuildError;
 
 /// How many steps [`as_input_0`] goes back at a time (4.2).
@@ -158,13 +159,11 @@ pub fn as_input_0(
     Ok(AsInput0::AskNext(at))
 }
 
-/// A transaction that is said to spend a coin.
+/// A transaction that is said to spend a coin. One that does not pass 9.2 at the input
+/// that spends the coin is left out, as if it had not been named.
 #[derive(Debug, Clone, Copy)]
 pub struct Spend<'a> {
-    pub tx: &'a ParsedTx,
-    /// Whether the input that spends the coin passes 9.2. If not, the spend is
-    /// left out, as if it had not been named.
-    pub signed: bool,
+    pub tx: &'a Signed,
     pub confirmed: bool,
 }
 
@@ -208,20 +207,21 @@ pub fn newest_coin<'a>(
             return Ok(ChainState::PassedOn);
         }
         let mut found = spends(&coin).ok_or(BuildError::NoAnswer)?;
-        found.retain(|s| s.signed);
         if found.iter().any(|s| s.confirmed) {
             found.retain(|s| s.confirmed);
         }
         tx = match found.as_slice() {
             [] => return Ok(ChainState::Open(coin)),
-            [one] => one.tx,
+            [one] if *one.tx.spends() != coin => return Err(BuildError::NotThatTransaction),
+            [one] => {
+                if one.tx.input() != 0 {
+                    return Ok(ChainState::Broken);
+                }
+                one.tx.tx()
+            }
             _ => return Err(BuildError::SeveralSpends),
         };
-        match tx.inputs().iter().position(|i| i.spends == coin) {
-            Some(0) => class = classify(tx),
-            Some(_) => return Ok(ChainState::Broken),
-            None => return Err(BuildError::NotThatTransaction),
-        }
+        class = classify(tx);
     }
 }
 

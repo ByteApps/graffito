@@ -11,6 +11,7 @@ const NOTE_FORMAT_BRANCH: u32 = 1;
 /// The branches under a notebook.
 pub(super) const CARD_KEYS: u32 = 0;
 pub(super) const SELF_NOTE_KEY: u32 = 1;
+pub(super) const COPY_KEY: u32 = 2;
 pub(super) const PROOF_KEYS: u32 = 3;
 
 /// `m/20561'/1'/net'/n'`. Every level is wiped when the next one is made.

@@ -12,6 +12,7 @@ use super::card_tests::check;
 use super::coins::*;
 use super::parse::{outpoint, split_outpoint, Outpoint, ParsedTx, Txid};
 use super::shape::{classify, passes_on_to, shape, Class, Shape};
+use super::signed::Signed;
 use super::tests::{bytes_of, number_of, rows, text_of, vectors, verdict};
 use super::{BuildError, MAX_PAYLOAD_BYTES};
 use crate::address::p2wpkh_script_pubkey;
@@ -529,19 +530,20 @@ fn vectors_of_the_newest_coin() {
             }
             other => panic!("{other}"),
         };
-        let known: Vec<ParsedTx> = [&["t1 public note"], more]
-            .concat()
-            .into_iter()
-            .map(named)
-            .collect();
+        let mut known: Vec<Signed> = Vec::new();
+        for name in [&["t1 public note"], more].concat() {
+            let before = known.last().map_or(&start, Signed::tx);
+            let signed = Signed::at(named(name), 0, before);
+            // The second one of two spends of one coin.
+            known.push(
+                signed.unwrap_or_else(|_| Signed::at(named(name), 0, known[0].tx()).unwrap()),
+            );
+        }
         let spends = |coin: &Outpoint| {
-            let of = known
-                .iter()
-                .filter(|t| t.inputs().iter().any(|i| i.spends == *coin));
+            let of = known.iter().filter(|t| t.spends() == coin);
             Some(
                 of.map(|tx| Spend {
                     tx,
-                    signed: true,
                     confirmed: false,
                 })
                 .collect(),
@@ -594,18 +596,18 @@ fn the_newest_coin_is_never_a_guess() {
         &[([9; 36], RBF), (coin, RBF)],
         &[(5_000, own.clone()), text("Hi")],
     );
-    let state = |list: &[(&ParsedTx, bool, bool)]| {
-        let list: Vec<(ParsedTx, bool, bool)> = list
-            .iter()
-            .map(|(t, s, c)| ((*t).clone(), *s, *c))
-            .collect();
+    let state = |list: &[(&ParsedTx, bool)]| {
+        let signed = |t: &ParsedTx| {
+            let input = t.inputs().iter().position(|i| i.spends == coin);
+            Signed::for_test(t.clone(), input.unwrap_or(0))
+        };
+        let list: Vec<(Signed, bool)> = list.iter().map(|(t, c)| (signed(t), *c)).collect();
         let list = Box::leak(Box::new(list));
         newest_coin(&first, &mine, &|asked| {
             let of = list.iter().filter(|_| *asked == coin);
             Some(
-                of.map(|(tx, signed, confirmed)| Spend {
+                of.map(|(tx, confirmed)| Spend {
                     tx,
-                    signed: *signed,
                     confirmed: *confirmed,
                 })
                 .collect(),
@@ -613,25 +615,23 @@ fn the_newest_coin_is_never_a_guess() {
         })
     };
     assert_eq!(state(&[]), Ok(ChainState::Open(coin)));
-    assert_eq!(state(&[(&on, true, false)]), Ok(ChainState::Open(on_coin)));
-    assert_eq!(state(&[(&second, true, true)]), Ok(ChainState::Broken));
-    // Without a valid signature a spend does not count, whatever is said of it.
-    assert_eq!(state(&[(&breaks, false, true)]), Ok(ChainState::Open(coin)));
+    assert_eq!(state(&[(&on, false)]), Ok(ChainState::Open(on_coin)));
+    assert_eq!(state(&[(&second, true)]), Ok(ChainState::Broken));
     // One in a block decides over one that waits, in either order.
     for list in [
-        [(&breaks, true, false), (&on, true, true)],
-        [(&on, true, true), (&breaks, true, false)],
+        [(&breaks, false), (&on, true)],
+        [(&on, true), (&breaks, false)],
     ] {
         assert_eq!(state(&list), Ok(ChainState::Open(on_coin)));
     }
     for confirmed in [false, true] {
-        let both = [(&breaks, true, confirmed), (&on, true, confirmed)];
+        let both = [(&breaks, confirmed), (&on, confirmed)];
         assert_eq!(state(&both), Err(BuildError::SeveralSpends));
     }
     // A spend of something else, no answer, and a start that is no step.
     let other = step([3; 36], 0);
     assert_eq!(
-        state(&[(&other, true, true)]),
+        state(&[(&other, true)]),
         Err(BuildError::NotThatTransaction)
     );
     assert_eq!(

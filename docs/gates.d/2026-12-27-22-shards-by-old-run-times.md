@@ -1,0 +1,1 @@
+- 2026-12-27: A merge queue run failed after 40 minutes in one Android shard, no test failed: the shard plan still used the run times of 2026-12-19, so the shards took 17 to 32 minutes, and a slow machine did the rest. `MEASURED` in `scripts/android-test-shard.py` is new (about 23 minutes each). A change that adds screenshot tests refreshes it with `--timings`.

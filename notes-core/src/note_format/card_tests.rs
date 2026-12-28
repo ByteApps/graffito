@@ -9,13 +9,13 @@ use sha2::{Digest, Sha256};
 
 use super::build::{Draft, FeeRate};
 use super::card::*;
-use super::card_record::{CardRecord, Recorded, WrittenCards};
+use super::card_record::{CardRecord, OwnCardRecords, Present, Recorded, WrittenCards};
 use super::chain_tests::script_at;
 use super::coins::{Cards, Coin, FirstInput, Place};
-use super::kdf::kdf;
+use super::contact_note::SentNoteKey;
 use super::own_cards::*;
 use super::parse::{outpoint, Outpoint, ParsedTx};
-use super::paths::{note_keys, CARD_KEYS, PROOF_KEYS};
+use super::paths::{note_keys, CARD_KEYS, COPY_KEY, PROOF_KEYS};
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
 use super::xwing::{x25519_key_ok, XWingKey, RECEIVE_KEY_LEN};
 use crate::bip32::{Xprv, HARDENED};
@@ -23,7 +23,7 @@ use crate::Network;
 
 // --- helpers ---
 
-fn master(all: &Value, key: usize) -> Xprv {
+pub(super) fn master(all: &Value, key: usize) -> Xprv {
     Xprv::from_seed(&bytes_of(&rows(all, "keys")[key], "bip32_seed")).unwrap()
 }
 
@@ -88,29 +88,6 @@ fn receive_key(key: &XWingKey) -> [u8; RECEIVE_KEY_LEN] {
 
 // --- keys ---
 
-/// Appendix C of draft-connolly-cfrg-xwing-kem-11: seed, SHA-256 of the public key.
-/// `scripts/note-format/primitives.py` has the same three.
-#[test]
-fn x_wing_public_keys_of_the_draft() {
-    for (seed, public) in [
-        (
-            "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26",
-            "2e816deebcd76c5c80d0cd2d174478871658e8e2ff42bc9d4a6e486372e856bb",
-        ),
-        (
-            "badfd6dfaac359a5efbb7bcc4b59d538df9a04302e10c8bc1cbf1a0b3a5120ea",
-            "c42ba5f8430d7d2c83739338203819f090e8303ce9c8b02107c272bfa5376916",
-        ),
-        (
-            "ef58538b8d23f87732ea63b02b4fa0f4873360e2841928cd60dd4cee8cc0d4c9",
-            "6b080d6b84f095342092fa7a22423e58bd681397ad0ef00eac92bd254db4fa95",
-        ),
-    ] {
-        let key = XWingKey::from_seed(&hex::decode(seed).unwrap().try_into().unwrap());
-        assert_eq!(hex::encode(Sha256::digest(receive_key(&key))), public);
-    }
-}
-
 #[test]
 fn vectors_of_card_keys() {
     let all = vectors();
@@ -132,12 +109,11 @@ fn vectors_of_card_keys() {
             let public = Sha256::digest(receive_key(&keys.receive)).to_vec();
             assert_eq!(public, by_number(row, "card_public_key_sha256")[&g]);
         }
-        // The copy key belongs to sealing, which is not here yet; its path and its
-        // derivation go through what is.
-        let copy = parent.derive_hardened(2).unwrap().key;
+        let copy = parent.derive_hardened(COPY_KEY).unwrap().key;
         assert_eq!(copy[..], bytes_of(row, "copy_child_key"));
-        let copy = kdf("copy-key", &[&copy], &[b"copy-secret"]);
-        assert_eq!(copy[..], bytes_of(row, "copy_secret"));
+        let copy = SentNoteKey::from_master(&master, network, notebook).unwrap();
+        assert_eq!(copy.secret[..], bytes_of(row, "copy_secret"));
+        assert_eq!(copy.network, network);
         // Every notebook, network and coin number: the mailboxes in the cards.
         let made;
         let own = if n < 3 {
@@ -512,6 +488,82 @@ fn only_what_was_added_is_written_by_this_app() {
     assert_eq!(refused, Err(CardError::OtherNetwork));
 }
 
+/// The card that a note names now, with its origin.
+fn named(written: &WrittenCards) -> Option<(OwnCard, Outpoint)> {
+    match written.present() {
+        Present::Card(present) => Some((present.card().clone(), *present.origin())),
+        _ => None,
+    }
+}
+
+fn found_in(after: &AfterRestore) -> Vec<Option<OwnCard>> {
+    after.cards().iter().map(|(_, own)| own.clone()).collect()
+}
+
+/// A hash that fits no card is never passed over for an older card, or for none (8.5).
+#[test]
+fn a_newest_card_that_is_not_known_is_never_replaced_by_an_older_one() {
+    let hash = |card: &OwnCard, byte| CardRecord {
+        recorded: Recorded::Hash(card.card().hash(&origin(byte))),
+        origin: origin(byte),
+        carrier: [byte; 32],
+    };
+    let (known, again) = (a_card(0, "", false), a_card(1, "", false));
+    // Nobody types this name.
+    let secret = a_card(1, "Ana", false);
+    let restored = |records: Vec<CardRecord>| {
+        let after = cards_of(0).after_restore(&OwnCardRecords(records), None);
+        WrittenCards::restored(&after)
+    };
+    let only = restored(vec![hash(&secret, 1)]);
+    let newest = restored(vec![hash(&known, 1), hash(&secret, 2)]);
+    for (what, mut written) in [("only", only), ("newest", newest)] {
+        assert!(matches!(written.present(), Present::NotKnown), "{what}");
+        // Reported to the owner, who is asked.
+        assert!(!written.wrote(&hash(&secret, 1)) && !written.wrote(&hash(&secret, 2)));
+        written.add(&again, &origin(3)).unwrap();
+        assert_eq!(named(&written), Some((again.clone(), origin(3))), "{what}");
+    }
+    let older = restored(vec![hash(&secret, 1), hash(&known, 2)]);
+    assert_eq!(named(&older), Some((known.clone(), origin(2))));
+    assert!(older.wrote(&hash(&known, 2)) && !older.wrote(&hash(&secret, 1)));
+
+    // A whole card of another phrase is not the notebook's, so it hides nothing.
+    let foreign = CardRecord {
+        recorded: Recorded::Card(cards_of(1).card(1, "Eve", false).unwrap().card().clone()),
+        origin: origin(3),
+        carrier: [3; 32],
+    };
+    let written = restored(vec![hash(&known, 2), foreign.clone()]);
+    assert_eq!(named(&written), Some((known, origin(2))));
+    let nothing = [restored(vec![]), restored(vec![foreign])];
+    assert!(nothing
+        .iter()
+        .all(|w| matches!(w.present(), Present::NoCard(_))));
+    let before = WrittenCards::before_restore(Network::Regtest);
+    assert!(matches!(before.present(), Present::NotKnown));
+}
+
+/// Private notes name the card written last, with its own origin, and no older one.
+#[test]
+fn the_present_card_is_the_last_one_written() {
+    let mut written = WrittenCards::new(Network::Regtest);
+    match written.present() {
+        Present::NoCard(none) => assert_eq!(none.network(), Network::Regtest),
+        other => panic!("{other:?}"),
+    }
+    let (ana, eve) = (a_card(1, "Ana", false), a_card(1, "Eve", false));
+    // The third replaces the transaction of the second, the fourth that of the third.
+    for (card, byte) in [(&ana, 1), (&ana, 2), (&eve, 2), (&ana, 2)] {
+        written.add(card, &origin(byte)).unwrap();
+        assert_eq!(named(&written), Some((card.clone(), origin(byte))));
+    }
+    // One that is refused changes nothing.
+    let mut elsewhere = WrittenCards::new(Network::Signet);
+    elsewhere.add(&ana, &origin(1)).unwrap_err();
+    assert!(matches!(elsewhere.present(), Present::NoCard(_)));
+}
+
 /// All rows: which card is behind each hash, and the setting.
 #[test]
 fn vectors_of_the_card_hash_after_a_restore() {
@@ -520,24 +572,28 @@ fn vectors_of_the_card_hash_after_a_restore() {
     assert_eq!(group["notebook"], "keys[0]");
     let mut seen = Vec::new();
     for row in rows(group, "rows") {
-        let whole = row["own_cards_of_kind_03"].as_array().unwrap().iter();
-        let whole = whole.map(|c| CardRecord {
-            recorded: Recorded::Card(check(&hex::decode(c.as_str().unwrap()).unwrap()).unwrap()),
+        // Each may be empty.
+        let list = |name: &str| row[name].as_array().unwrap();
+        let cards = list("cards_of_kind_03");
+        let whole = cards.iter().map(|c| CardRecord {
+            recorded: Recorded::Card(check(&bytes_of(c, "card")).unwrap()),
             origin: origin(3),
             carrier: [3; 32],
         });
-        let hashes = rows(row, "records").iter().map(|r| CardRecord {
+        let hashes = list("records").iter().map(|r| CardRecord {
             recorded: Recorded::Hash(bytes_of(r, "card_hash").try_into().unwrap()),
             origin: bytes_of(r, "origin").try_into().unwrap(),
             carrier: [6; 32],
         });
-        let records: Vec<CardRecord> = whole.chain(hashes).collect();
-        let got = cards_of(0).after_restore(&records, row["typed_name"].as_str());
+        let records = OwnCardRecords(whole.chain(hashes).collect());
+        let got_all = cards_of(0).after_restore(&records, row["typed_name"].as_str());
 
-        let found = rows(row, "found");
-        let (kind_03, kind_06) = got.cards.split_at(records.len() - found.len());
-        assert!(kind_03.iter().all(Option::is_some));
-        for ((got, want), record) in kind_06.iter().zip(found).zip(rows(row, "records")) {
+        let found = list("found");
+        let (kind_03, kind_06) = got_all.cards().split_at(records.len() - found.len());
+        for ((_, own), want) in kind_03.iter().zip(cards) {
+            assert_eq!(want["own"], own.is_some(), "{}", row["what"]);
+        }
+        for ((record, got), want) in kind_06.iter().zip(found) {
             let Some(own) = got else {
                 assert!(want.is_null(), "{}", row["what"]);
                 continue;
@@ -546,24 +602,22 @@ fn vectors_of_the_card_hash_after_a_restore() {
             assert_eq!(own.card().name(), text_of(want, "name"));
             assert_eq!(want["promise"], own.card().has_promise());
             // Now the app can name it, and it goes into the list.
-            let mut written = WrittenCards::new(Network::Regtest);
-            let origin = bytes_of(record, "origin").try_into().unwrap();
-            written.add(own, &origin).unwrap();
-            assert!(records.iter().any(|r| written.wrote(r)));
+            assert!(WrittenCards::restored(&got_all).wrote(record));
         }
-        let setting = match got.promise {
+        // A whole card of another phrase is passed over.
+        let mut own = got_all.cards().iter().rev();
+        let newest = own.find(|(r, own)| own.is_some() || matches!(r.recorded, Recorded::Hash(_)));
+        let newest = newest.and_then(|(r, own)| Some((own.clone()?, *r.origin())));
+        assert_eq!(named(&WrittenCards::restored(&got_all)), newest);
+        let setting = match got_all.promise {
             PromiseSetting::On => "on",
-            PromiseSetting::Off => "off",
             PromiseSetting::Ask => "ask, on is preset",
         };
         assert_eq!(setting, text_of(row, "setting"), "{}", row["what"]);
         seen.push(setting);
     }
     let count = |want| seen.iter().filter(|s| **s == want).count();
-    assert_eq!(
-        (count("on"), count("off"), count("ask, on is preset")),
-        (4, 3, 3)
-    );
+    assert_eq!((count("on"), count("ask, on is preset")), (5, 8));
 }
 
 /// 7.8 lets the search go over all 256 numbers, so a record that a server hides does
@@ -577,22 +631,26 @@ fn the_search_after_a_restore_finds_every_number() {
     };
     for number in [0, 1, 128, 255] {
         let own = a_card(number, "", number == 128);
-        let found = cards_of(0).after_restore(&[record(&own, 1, 1)], None);
-        assert_eq!(found.cards, [Some(own.clone())]);
-        let none = cards_of(0).after_restore(&[record(&own, 2, 1)], None);
+        let found = cards_of(0).after_restore(&OwnCardRecords(vec![record(&own, 1, 1)]), None);
+        assert_eq!(found_in(&found), [Some(own.clone())]);
+        let none = cards_of(0).after_restore(&OwnCardRecords(vec![record(&own, 2, 1)]), None);
         assert_eq!(
-            (none.cards, none.promise),
+            (found_in(&none), none.promise),
             (vec![None], PromiseSetting::Ask)
         );
-        let none = cards_of(1).after_restore(&[record(&own, 1, 1)], None);
-        assert_eq!(none.cards, [None]);
+        let none = cards_of(1).after_restore(&OwnCardRecords(vec![record(&own, 1, 1)]), None);
+        assert_eq!(found_in(&none), [None]);
     }
-    let nothing = cards_of(0).after_restore(&[], None);
-    assert_eq!(nothing.promise, PromiseSetting::Off);
+    let nothing = cards_of(0).after_restore(&OwnCardRecords(vec![]), None);
+    assert_eq!(nothing.promise, PromiseSetting::On, "the default");
+    // Anybody with the spending key can record the card without the promise.
+    let without = record(&a_card(0, "", false), 1, 1);
+    let asked = cards_of(0).after_restore(&OwnCardRecords(vec![without]), None);
+    assert_eq!(asked.promise, PromiseSetting::Ask);
 }
 
 /// A kind 03 record of somebody with the spending key: not one of ours, its name is
-/// not tried, but its promise turns the setting on.
+/// not tried, and it changes nothing about the setting, with the promise or without.
 #[test]
 fn a_foreign_card_among_the_own_records_is_not_ours() {
     let foreign = |promise| CardRecord {
@@ -605,13 +663,20 @@ fn a_foreign_card_among_the_own_records_is_not_ours() {
         origin: origin(2),
         carrier: [2; 32],
     };
-    let got = cards_of(0).after_restore(&[foreign(false), ours], None);
-    assert_eq!(
-        (got.cards, got.promise),
-        (vec![None, None], PromiseSetting::Ask)
-    );
-    let got = cards_of(0).after_restore(&[foreign(true)], None);
-    assert_eq!((got.cards, got.promise), (vec![None], PromiseSetting::On));
+    for promise in [false, true] {
+        let both = OwnCardRecords(vec![foreign(promise), ours.clone()]);
+        let got = cards_of(0).after_restore(&both, None);
+        assert_eq!(
+            (found_in(&got), got.promise),
+            (vec![None, None], PromiseSetting::Ask)
+        );
+        let alone = OwnCardRecords(vec![foreign(promise)]);
+        let got = cards_of(0).after_restore(&alone, None);
+        assert_eq!(
+            (found_in(&got), got.promise),
+            (vec![None], PromiseSetting::On)
+        );
+    }
 }
 
 /// The cards that the vectors restored notes were sealed to come in this order.
