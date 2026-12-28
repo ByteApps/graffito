@@ -146,9 +146,19 @@ pub struct NotebookScan {
     /// Coins of the notebook, each with a transaction that spends it and does not
     /// pass 9.2. Its bytes may be damaged: the id does not cover the signature.
     refused: BTreeSet<(Outpoint, Txid)>,
+    /// See [`Self::is_whole`]. It is not saved.
+    whole: bool,
 }
 
 impl NotebookScan {
+    /// Whether the scan that made this searched the whole notebook ([`Reach::Everything`]), and it
+    /// was not read from a file. Only then what is not here was not found: a quick look asks only
+    /// where something can have changed. The caller uses it at once. Unlike a [`FullScan`] this
+    /// can be copied and kept.
+    pub fn is_whole(&self) -> bool {
+        self.whole
+    }
+
     pub fn has_history(&self) -> bool {
         !self.transactions.is_empty()
     }
@@ -411,6 +421,8 @@ struct Walk<'a, S> {
     /// What the histories of this scan say of each transaction's block.
     listed: BTreeMap<Txid, Option<u64>>,
     fetched: BTreeMap<Txid, (Vec<u8>, ParsedTx)>,
+    /// The search of everything came to its end.
+    whole: bool,
 }
 
 impl<'a, S: NotebookSource> Walk<'a, S> {
@@ -430,6 +442,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             asked: BTreeSet::new(),
             listed: BTreeMap::new(),
             fetched: BTreeMap::new(),
+            whole: false,
         }
     }
 
@@ -444,7 +457,9 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
                 restore.answer(chain, index, history)?;
             }
         }
-        self.fetch_listed()
+        self.fetch_listed()?;
+        self.whole = true;
+        Ok(())
     }
 
     /// First what can have changed, then what those transactions pay, until
@@ -682,6 +697,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             addresses: self.addresses,
             spends: BTreeMap::new(),
             refused: BTreeSet::new(),
+            whole: self.whole,
         };
         read(&mut scan);
         Ok(scan)
@@ -956,6 +972,7 @@ impl NotebookScan {
             addresses,
             spends: BTreeMap::new(),
             refused: BTreeSet::new(),
+            whole: false,
         };
         read(&mut scan);
         Ok(scan)

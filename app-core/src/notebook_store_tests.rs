@@ -517,7 +517,7 @@ fn with_two_cards(dir: &Dir) {
     let first = own().card(0, "Ana", true).unwrap();
     let facts = world.card(&first, 0);
     world.put(&ToSend(facts.bytes_to_send().unwrap().to_vec()), Some(101));
-    let mut book = restoring(dir).finish(keys(), &world.scan(), &world.restored()).unwrap();
+    let mut book = restoring(dir).finish(keys(), &world.scan(), &world.restored(), &Settled::default()).unwrap();
     let (r, change) = reserved(&mut book);
     let card = own().card(1, "Ana", true).unwrap();
     let mut rest = world.clone();
@@ -622,7 +622,7 @@ fn a_mix_up_of_the_caller_costs_no_file() {
     world.put(&ToSend(facts.bytes_to_send().unwrap().to_vec()), None);
     let theirs = world.restored_for(second());
     assert!(theirs.cards()[0].1.is_some());
-    assert!(book.cards_from_chain(keys(), &theirs).is_err());
+    assert!(book.cards_from_chain(keys(), &theirs, &BTreeSet::new()).is_err());
     assert_eq!(dir.names(), [BOOK, INDEX]);
     assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), before);
 }
@@ -874,7 +874,7 @@ fn a_notebook_without_its_book_is_restored() {
     let found = restoring(&dir);
     assert_eq!(found.why(), WhyRestore::Missing);
     assert!(matches!(found.cards().present(), Present::NotKnown));
-    let book = found.finish(keys(), &world.scan(), &world.restored()).unwrap();
+    let book = found.finish(keys(), &world.scan(), &world.restored(), &Settled::default()).unwrap();
     drop(book);
 
     let mut book = good(&dir);
@@ -885,7 +885,7 @@ fn a_notebook_without_its_book_is_restored() {
     assert_eq!(book.carrier(&card.card().hash(cards[0].origin())), Some(&id(&facts)));
     // The proof is on, and stays a question until it is answered.
     assert!(book.proof() == Proof::OnAskOnce && book.proof().is_on());
-    book.cards_from_chain(keys(), &world.restored()).unwrap();
+    book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()).unwrap();
     assert_eq!(good(&dir).proof(), Proof::OnAskOnce);
     book.set_proof(keys(), true).unwrap();
     assert_eq!(good(&dir).proof(), Proof::On);
@@ -898,11 +898,11 @@ fn a_restore_does_not_take_the_scan_or_the_cards_of_another_notebook() {
     let found = restoring(&dir);
     let second_book = keys_of(PHRASE, NET, 1);
     let (theirs, _) = search_notebook(&world, second_book.notebook()).unwrap();
-    assert!(found.finish(keys(), &theirs, &world.restored()).is_err());
+    assert!(found.finish(keys(), &theirs, &world.restored(), &Settled::default()).is_err());
     // Nor the keys of that one, with its own scan or with ours.
     let refused = StoreError::Refused("the keys of another notebook");
     for scan in [&theirs, &world.scan()] {
-        assert_eq!(found.finish(&second_book, scan, &world.restored()).err(), Some(refused.clone()));
+        assert_eq!(found.finish(&second_book, scan, &world.restored(), &Settled::default()).err(), Some(refused.clone()));
     }
     assert!(dir.names().is_empty());
 }
@@ -1371,7 +1371,7 @@ fn a_lost_card_that_arrives_after_all_makes_the_newest_one_unknown() {
     let c = chain(Some(&card));
     let mut book = good(&c.dir);
     book.answer(keys(), &[(id(&c.first), c.never.clone())]).unwrap();
-    book.cards_from_chain(keys(), &World::new(&[60_000]).restored()).unwrap();
+    book.cards_from_chain(keys(), &World::new(&[60_000]).restored(), &BTreeSet::new()).unwrap();
     assert!(matches!(book.cards().present(), Present::NoCard(_)));
     book.answer(keys(), &[(id(&c.first), Answer::Waiting), (c.other, Answer::NotKnown)]).unwrap();
     assert!(matches!(good(&c.dir).cards().present(), Present::NotKnown));
@@ -1538,10 +1538,10 @@ fn giving_up_a_card_makes_the_list_unknown() {
     let (r, change) = reserved(&mut book);
     let facts = world.card(&card, r.index);
     book.save_send(keys(), &facts, change, Some(&card)).unwrap();
-    assert_eq!(book.cards_from_chain(keys(), &world.restored()), Err(StoreError::Waits));
+    assert_eq!(book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()), Err(StoreError::Waits));
     book.give_up(keys(), id(&facts)).unwrap();
     assert!(good(&dir).cards_to_find() && matches!(book.cards().present(), Present::NotKnown));
-    book.cards_from_chain(keys(), &world.restored()).unwrap();
+    book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()).unwrap();
     assert!(matches!(good(&dir).cards().present(), Present::NoCard(_)));
 }
 
@@ -1709,10 +1709,144 @@ fn a_card_follows_the_transaction_that_carries_it() {
             assert_eq!(book.carrier(&hash), None);
             assert!(matches!(book.cards().present(), Present::NotKnown));
             // Until the chain was asked.
-            book.cards_from_chain(keys(), &world.restored()).unwrap();
+            book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()).unwrap();
             assert!(matches!(good(&dir).cards().present(), Present::NoCard(_)));
         }
     }
+}
+
+/// Which step was final, whatever the order in which the server says so: none is forgotten before
+/// a scan knows the latest one.
+#[test]
+fn a_final_step_is_kept_until_a_scan_knows_a_later_one() {
+    let card = own().card(0, "Ana", true).unwrap();
+    for order in [[0, 1], [1, 0]] {
+        for at_once in [true, false] {
+            let dir = Dir::new();
+            let mut world = World::new(&[60_000, 50_000]);
+            let mut book = new_book(&dir);
+            let (r, change) = reserved(&mut book);
+            let first = world.card(&card, r.index);
+            let sent = book.save_send(keys(), &first, change, Some(&card)).unwrap();
+            book.answer(keys(), &[(id(&first), Answer::Waiting)]).unwrap();
+            let spent = ParsedTx::parse(&sent.0).unwrap().inputs()[0].spends;
+            world.coins.retain(|coin| coin.outpoint != spent);
+            let (r, change) = reserved(&mut book);
+            let second = world.card(&numbered(1), r.index);
+            book.save_send(keys(), &second, change, Some(&numbered(1))).unwrap();
+            let cards: BTreeSet<CardHash> =
+                book.cards().cards().map(|card| card.card().card().hash(card.origin())).collect();
+
+            // Young blocks are none.
+            let young = Answer::InBlock { confirmations: FINAL - 1 };
+            book.answer(keys(), &[(id(&first), young.clone()), (id(&second), young)]).unwrap();
+            assert_eq!(good(&dir).settled(), &Settled::default());
+            let answers = order.map(|n| (id([&first, &second][n]), DEEP));
+            if at_once {
+                book.answer(keys(), &answers).unwrap();
+            } else {
+                answers.iter().for_each(|one| good(&dir).answer(keys(), std::slice::from_ref(one)).unwrap());
+            }
+            let mut book = good(&dir);
+            let both = Settled { steps: [id(&first), id(&second)].into(), cards: cards.clone() };
+            assert_eq!(book.settled(), &both);
+            assert_eq!(format!("{both:?}"), "Settled(2 steps, 2 cards)");
+
+            // A scan has the order. The cards stay, and nothing to add changes nothing.
+            book.settle(keys(), Settled { steps: [id(&second)].into(), cards: BTreeSet::new() }).unwrap();
+            let latest = Settled { steps: [id(&second)].into(), cards };
+            assert_eq!(good(&dir).settled(), &latest);
+            book.settle(keys(), Settled::default()).unwrap();
+            assert_eq!(good(&dir).settled(), &latest);
+        }
+    }
+    // A payment is no step.
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let moved = world.moved(0, r.index, 2);
+    book.save_send(keys(), &moved, change, None).unwrap();
+    book.answer(keys(), &[(id(&moved), DEEP)]).unwrap();
+    assert!(book.journal().is_empty() && book.settled() == &Settled::default());
+}
+
+/// In one write: the card leaves the list, and its name and number stay for the owner.
+#[test]
+fn a_card_that_is_gone_keeps_its_name() {
+    let dir = Dir::new();
+    let mut world = World::new(&[60_000]);
+    let empty = world.clone();
+    let facts = world.card(&numbered(0), 0);
+    world.put(&ToSend(facts.bytes_to_send().unwrap().to_vec()), None);
+    let settled = Settled { steps: [[7; 32]].into(), cards: [[8; 32]].into() };
+    let mut book = restoring(&dir).finish(keys(), &world.scan(), &world.restored(), &settled).unwrap();
+    assert_eq!(good(&dir).settled(), &settled);
+    let hash = book.cards().cards().next().map(|card| card.card().card().hash(card.origin())).unwrap();
+
+    // Not asked for, so nothing is said to be gone; and what is there is not gone.
+    book.cards_from_chain(keys(), &world.restored(), &[hash].into()).unwrap();
+    assert!(good(&dir).gone_names().next().is_none() && listed(&book) == [0]);
+
+    let gone = [hash].into();
+    fail_at(1, Fault::Before);
+    assert_eq!(book.cards_from_chain(keys(), &empty.restored(), &gone), Err(BROKEN));
+    heal();
+    assert!(listed(&book) == [0] && book.gone_cards().next().is_none());
+    book.cards_from_chain(keys(), &empty.restored(), &gone).unwrap();
+    let mut book = good(&dir);
+    assert!(listed(&book).is_empty());
+    let told: Vec<_> = book.gone_cards().map(|gone| (gone.card, gone.number, gone.name.as_str())).collect();
+    assert_eq!(told, [(hash, 0, "Ana")]);
+    book.told_of_cards(keys(), &[[1; 32]]).unwrap();
+    assert_eq!(good(&dir).gone_cards().count(), 1);
+    book.told_of_cards(keys(), &[hash]).unwrap();
+    let mut book = good(&dir);
+    assert_eq!((book.gone_cards().count(), book.gone_names().collect::<Vec<_>>()), (0, vec!["Ana"]));
+    book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()).unwrap();
+    assert!(good(&dir).gone_names().next().is_none() && listed(&book) == [0]);
+}
+
+/// What the book says was final or is gone is read as strictly as the rest, also with a right MAC.
+#[test]
+fn what_was_final_or_is_gone_is_read_strictly() {
+    let made = || {
+        let dir = Dir::new();
+        with_two_cards(&dir);
+        let mut book = good(&dir);
+        let settled = Settled { steps: [[7; 32]].into(), cards: [[8; 32]].into() };
+        book.settle(keys(), settled).unwrap();
+        (dir, book)
+    };
+    type Edit<'a> = &'a dyn Fn(&mut serde_json::Value);
+    let gone = |card: &str| serde_json::json!({"card": card, "number": 3, "name": "Ana", "told": false});
+    let (one, two) = ("09".repeat(32), "0a".repeat(32));
+    let read = |edit: Edit<'_>| {
+        let (dir, _book) = made();
+        let mut book: serde_json::Value = serde_json::from_str(&body(&dir)).unwrap();
+        edit(&mut book);
+        std::fs::write(dir.at(BOOK), frame(keys().book_key(), 1, &book.to_string())).unwrap();
+        matches!(open(&dir), Opened::Good(_))
+    };
+    assert!(read(&|_| {}) && read(&|book| book["gone_cards"] = serde_json::json!([gone(&one), gone(&two)])));
+    for field in ["final_steps", "final_cards", "gone_cards"] {
+        assert!(!read(&|book| drop(book.as_object_mut().unwrap().remove(field))), "{field}");
+        assert!(!read(&|book| book[field] = serde_json::json!(["00"])), "{field}");
+        let twice = |book: &mut serde_json::Value| {
+            let first = if field == "gone_cards" { gone(&one) } else { book[field][0].clone() };
+            book[field] = serde_json::json!([first, first]);
+        };
+        assert!(!read(&twice), "{field}");
+    }
+    let (dir, book) = made();
+    let listed = book.cards().cards().next().map(|c| hex::encode(c.card().card().hash(c.origin()))).unwrap();
+    drop(dir);
+    assert!(!read(&|book| book["gone_cards"] = serde_json::json!([gone(&listed)])), "in the list and gone");
+    assert!(!read(&|book| {
+        let mut entry = gone(&one);
+        entry["more"] = true.into();
+        book["gone_cards"] = serde_json::json!([entry]);
+    }));
 }
 
 fn numbered(number: u8) -> OwnCard {
@@ -1757,14 +1891,14 @@ fn a_card_replaced_by_another_one_loses_no_older_card() {
         assert_eq!(book.journal().len(), 2);
 
         // The server shows neither: a list without them is not taken.
-        assert_eq!(book.cards_from_chain(keys(), &world.restored()), Err(StoreError::Waits));
+        assert_eq!(book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()), Err(StoreError::Waits));
         assert!(good(&dir).cards_to_find());
 
         // It shows the other one, and then this one is in a block.
         let sent = sent.map(|facts| ToSend(facts.bytes_to_send().unwrap().to_vec()));
         let mut before = world.clone();
         before.put(&sent[1 - arrives], None);
-        book.cards_from_chain(keys(), &before.restored()).unwrap();
+        book.cards_from_chain(keys(), &before.restored(), &BTreeSet::new()).unwrap();
         assert_eq!((listed(&good(&dir)), good(&dir).cards_to_find()), (vec![0, 2 - arrives as u8], false));
         let made = ParsedTx::parse(&sent[arrives].0).unwrap().txid();
         book.answer(keys(), &[(made, DEEP)]).unwrap();
@@ -1773,7 +1907,7 @@ fn a_card_replaced_by_another_one_loses_no_older_card() {
         assert!(matches!(book.cards().present(), Present::NotKnown));
 
         world.put(&sent[arrives], Some(102));
-        book.cards_from_chain(keys(), &world.restored()).unwrap();
+        book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()).unwrap();
         assert_eq!((listed(&good(&dir)), good(&dir).cards_to_find()), (vec![0, 1 + arrives as u8], false));
     }
 }
@@ -1791,7 +1925,7 @@ fn a_new_card_does_not_end_the_search_for_the_others() {
     let sent = book.save_send(keys(), &facts, change, Some(&numbered(2))).unwrap();
     assert!(good(&dir).cards_to_find() && matches!(book.cards().present(), Present::NotKnown));
     world.put(&sent, None);
-    book.cards_from_chain(keys(), &world.restored()).unwrap();
+    book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()).unwrap();
     assert_eq!((listed(&good(&dir)), good(&dir).cards_to_find()), (vec![0, 2], false));
 }
 
@@ -1804,7 +1938,7 @@ fn a_card_that_the_list_from_the_chain_missed_makes_it_unknown() {
     let mut book = good(&dir);
     // What replaced it is there, so the list without it is right for now.
     book.answer(keys(), &[(id(&second), Answer::Waiting)]).unwrap();
-    book.cards_from_chain(keys(), &world.restored()).unwrap();
+    book.cards_from_chain(keys(), &world.restored(), &BTreeSet::new()).unwrap();
     assert_eq!((listed(&good(&dir)), good(&dir).cards_to_find()), (vec![0], false));
     book.answer(keys(), &[(id(&first), DEEP)]).unwrap();
     assert!(good(&dir).cards_to_find() && matches!(book.cards().present(), Present::NotKnown));

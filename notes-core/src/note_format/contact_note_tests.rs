@@ -183,6 +183,17 @@ fn sealed(to: &[&Card], sender: &SenderCard<'_>, text: &str, password: Option<&s
     at(&record, INPUT, &scripts(to))
 }
 
+/// [`try_numbers`] without the count.
+fn open_with_numbers(
+    note: &SealedNote,
+    cards: &AllCardKeys,
+    numbers: impl IntoIterator<Item = u8>,
+    is_mine: &dyn Fn(&[u8]) -> bool,
+    password: Option<&str>,
+) -> Result<ReceivedNote, OpenError> {
+    try_numbers(note, cards, numbers, is_mine, password, &mut 0)
+}
+
 /// A opened note as `of`, whose mailboxes 0 to 2 may be paid, with cards 0 and 1.
 pub(super) fn open_as(
     of: usize,
@@ -894,9 +905,18 @@ fn vectors_of_notes_received_after_a_restore() {
 fn the_card_numbers_are_tried_in_their_order() {
     let (zero, two) = (card(B, 0), card(B, 2));
     let note = sealed(&[&zero, &two], &nobody(), "x", None);
-    for (records, opened) in [(0, 0), (1, 0), (2, 2), (3, 2)] {
-        let got = open_received_note(&note, card_keys(B), records, &|_| true, None);
+    for (records, opened, tries) in [(0, 0, 1), (1, 0, 3), (2, 2, 2), (3, 2, 4)] {
+        let mut tried = 0;
+        let got = count_open_received_note(
+            &note,
+            card_keys(B),
+            records,
+            &|_| true,
+            None,
+            &mut tried,
+        );
         assert_eq!(got.ok().unwrap().opened_with_card(), opened, "{records}");
+        assert_eq!(tried, tries, "{records}");
     }
 }
 
@@ -1619,7 +1639,7 @@ fn vectors_of_the_sizes_of_notes_to_contacts() {
     let all = vectors();
     let key = sent_key(A);
     let (plain, promised) = (a_card(0, "", false), a_card(0, "", true));
-    let long_name = a_card(0, "0123456789", false);
+    let long_name = a_card(0, "0123456789", true);
     let proof = proof_key(A, 0);
     let named = |card, introduce, proof| {
         let named = naming(card, introduce, proof);
@@ -1627,7 +1647,7 @@ fn vectors_of_the_sizes_of_notes_to_contacts() {
     };
     let without = named(&plain, Introduce::No, None);
     let with = named(&promised, Introduce::No, Some(&proof));
-    let whole = named(&long_name, Introduce::WholeCard([7; 32]), None);
+    let whole = named(&long_name, Introduce::WholeCard([7; 32]), Some(&proof));
     let mut seen = 0;
     for row in rows(&all, "sizes") {
         let what = text_of(row, "what");
@@ -1639,8 +1659,8 @@ fn vectors_of_the_sizes_of_notes_to_contacts() {
         }
         let from = match what {
             _ if what.starts_with("First") => &whole,
-            _ if what.ends_with("with the sender proof") => &with,
-            _ => &without,
+            _ if what.ends_with("without the sender proof") => &without,
+            _ => &with,
         };
         let to: Vec<Card> = (0..people as u8).map(|g| card(B, g)).collect();
         let to: Vec<(&Card, u64)> = to.iter().map(|card| (card, MIN_CHANGE)).collect();
@@ -1662,13 +1682,17 @@ fn vectors_of_the_sizes_of_notes_to_contacts() {
         let got = open_with_numbers(&note, card_keys(B), [last], &is_mine, password);
         let got = got.ok().unwrap();
         assert_eq!(got.content().text(), text);
-        let known = KnownCard::in_use(&placed(&promised));
+        let known = [&promised, &long_name].map(|card| KnownCard::in_use(&placed(card)));
         let proven = got
-            .sender(card_keys(B), &[known], Standing::Waiting)
+            .sender(card_keys(B), &known, Standing::Waiting)
             .unwrap()
             .tag()
             == Tag::Right;
-        assert_eq!(proven, what.ends_with("with the sender proof"), "{what}");
+        assert_eq!(
+            proven,
+            !what.ends_with("without the sender proof"),
+            "{what}"
+        );
         let outputs = built.transaction().outputs;
         let data = outputs
             .iter()

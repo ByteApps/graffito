@@ -43,7 +43,9 @@ use notes_core::note_format::coins::{
     as_input_0, newest_coin, AsInput0, ChainState, Facts, OpenChain, Spend, STEPS_BACK,
 };
 use notes_core::note_format::contact::{tag_still_counts, taken_over, PlacedCard, Standing};
-use notes_core::note_format::contact_note::{open_received_note, open_sent_note, OpenError, SealedNote, SentNote};
+use notes_core::note_format::contact_note::{
+    count_open_received_note, open_received_note, open_sent_note, OpenError, SealedNote, SentNote,
+};
 use notes_core::note_format::inner::Content;
 use notes_core::note_format::own_cards::{AfterRestore, OwnCards};
 use notes_core::note_format::pair_note::{
@@ -68,11 +70,12 @@ use crate::chain::{ChainClient, Transport};
 use crate::notebook_account::{Notebook, CHANGE, GAP, RECEIVE};
 use crate::notebook_keys::NotebookKeys;
 use crate::notebook_scan::{NotebookScan, ScannedTx, Whose};
-use crate::notebook_store::{Book, Entry, Marks, StoreError, FINAL};
+use crate::notebook_store::{Book, Entry, GoneCard, Marks, Settled, StoreError, FINAL};
 use crate::Error;
 
-/// About how many tries of a card on a recipient output one refresh makes for received notes.
-/// A note that no card opens takes 256 for each of its outputs that pay the notebook.
+/// About how many tries of a card on a recipient output one refresh makes for received notes,
+/// also for those that open or need a password. A note that no card opens takes 256 for each of
+/// its outputs that pay the notebook.
 pub const TRIES: usize = 32 * 256;
 /// For how many transactions one refresh asks the place in their block.
 pub const PLACES: usize = 200;
@@ -94,7 +97,8 @@ pub enum NoAnswer {
     NotSigned,
     /// Two transactions that decide are in one block, and the server did not say in which order.
     PlaceNotKnown,
-    /// The scan does not have all it should: search the whole notebook again.
+    /// The scan does not have all it should, for example a card of the book, a step that was final
+    /// once or what an own transaction spends: search the whole notebook again.
     ScanIncomplete,
 }
 
@@ -145,7 +149,7 @@ pub enum GoesOn {
 /// Why no own chain is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WhyNew {
-    /// There was none before.
+    /// There was none before, and the book does not know of one either.
     First,
     /// An end record: the notebook was closed.
     Ended,
@@ -217,9 +221,11 @@ pub enum CardsNotKnown {
     /// The newest record is a hash that fits no card. The owner is asked for the name that the
     /// card had, for `typed` of [`Session::refresh`], or records a card again.
     CannotName,
-    /// The scan has a card that the book does not have, and lacks one that it has. The book was
-    /// not changed: a server that hides a card must not take it out of the list. Search the
-    /// whole notebook again.
+    /// The scan lacks a card that the book has. The list was not changed: a server that hides a
+    /// card must not take it out. Search the whole notebook again
+    /// ([`search_notebook`](crate::notebook_scan::search_notebook)). If the card was in no final
+    /// block and that does not find it either, it goes to [`NotebookState::gone_cards`]. If
+    /// another transaction that waits is in its place, it ends when one of the two is in a block.
     LacksOne,
     /// The book was not written. [`StoreError::Waits`]: a card in the journal is not in the scan.
     Store(StoreError),
@@ -299,7 +305,8 @@ pub enum By {
 /// Why [`Sender`] says no more. The first that fits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotSure {
-    /// The note is in no block.
+    /// The note is in no block, or the first note, whose tag speaks for this one (8.10), is in
+    /// none. The only reason that can come with a [`Sender::Contact`].
     Waiting,
     /// The chain of a contact is not checked to its end, or the server gave no answer.
     NotChecked,
@@ -308,6 +315,9 @@ pub enum NotSure {
     /// The chain of the contact that the note names was broken: ask for the new card.
     ChainBroken,
     ChainEnded,
+    /// The chain, or the card that the note names, fits more than one contact. Which of them it
+    /// is cannot be told.
+    SeveralContacts,
     /// It is on no chain of a contact.
     NotOnChain,
 }
@@ -364,6 +374,10 @@ pub struct NotebookState {
     /// block stand, one that spends from the other comes after it, and then the larger id.
     pub notes: Vec<NoteRow>,
     pub contacts: Vec<ContactState>,
+    /// Own cards that were in no final block, and that the search of the whole notebook did not
+    /// find any more ([`Book::gone_cards`]). The screen names them and says that each may still
+    /// arrive, then [`Book::told_of_cards`].
+    pub gone_cards: Vec<GoneCard>,
     /// Some received notes were not tried yet, or a key could not be collected: refresh again.
     pub unfinished: bool,
 }
@@ -586,6 +600,20 @@ struct OwnChain {
     by: Txid,
 }
 
+/// Where an own card of the book is, by the scan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OnChain {
+    There,
+    /// Another transaction took its place, in a block, or one before it did. If the card was final
+    /// once, [`OwnTxs::lacks`] comes first.
+    Replaced,
+    /// Another transaction that waits is in its place.
+    Contested,
+    /// Nothing says why it is not there: a server hides it, the scan is not whole, or it was in
+    /// no final block and is gone.
+    Missing,
+}
+
 fn spends_the_same(a: &ParsedTx, b: &ParsedTx) -> bool {
     a.inputs().iter().any(|i| b.inputs().iter().any(|j| i.spends == j.spends))
 }
@@ -653,6 +681,12 @@ impl<'s> OwnTxs<'s> {
             let there = self.scan.transactions.contains_key(&entry.txid());
             if !there && !replaced && !tx.inputs().iter().any(|input| ended(&input.spends)) {
                 return Some(NoAnswer::NotInScan);
+            }
+            // Input 0 is an own coin (the book checks that), and the scan has every transaction
+            // that paid the notebook. So this one goes on with something hidden, a chain maybe.
+            let made_by = split_outpoint(&tx.inputs()[0].spends).0;
+            if there && !replaced && self.scan.transaction(&made_by).is_none() {
+                return Some(NoAnswer::ScanIncomplete);
             }
         }
         for (_, t) in self.all() {
@@ -857,6 +891,49 @@ impl<'s> OwnTxs<'s> {
         self.with_facts(&written, |facts| own_card_records(list, facts)).map_err(no_answer)
     }
 
+    /// Whether the scan has a card of the book. A card that was lost, or replaced in the journal,
+    /// is not in the book any more.
+    fn on_chain(&self, book: &Book, hash: &CardHash, origin: &Outpoint) -> OnChain {
+        let Some(carrier) = book.carrier(hash) else { return OnChain::Missing };
+        let spends = self.spends(origin).unwrap_or_default();
+        let has_it = |s: &Spend<'_>| CardRecord::of(s.tx.tx(), self.scan.network()).is_some_and(|r| r.hash() == *hash);
+        match () {
+            () if spends.iter().any(has_it) => OnChain::There,
+            // Its own answers settle it.
+            () if book.journal().iter().any(|entry| entry.txid() == *carrier) => OnChain::There,
+            () if spends.iter().any(|s| s.confirmed) || self.left_out.contains(carrier) => OnChain::Replaced,
+            () if !spends.is_empty() => OnChain::Contested,
+            () => OnChain::Missing,
+        }
+    }
+
+    /// Whether the scan has nothing at all of a card that is [`OnChain::Missing`]: neither its
+    /// transaction nor one that spends from it.
+    fn no_trace(&self, carrier: &Txid) -> bool {
+        let from_it = |t: &ScannedTx| t.tx.inputs().iter().any(|i| split_outpoint(&i.spends).0 == *carrier);
+        !self.scan.transactions.contains_key(carrier) && !self.scan.transactions.values().any(from_it)
+    }
+
+    /// The latest own step in a final block, and all own card records in one. Nothing is final if
+    /// the server does not say how long the chain is.
+    fn settled(&self, tip: Option<u32>) -> Settled {
+        let is_final = |t: &ScannedTx| matches!(place_of(t, tip), Place::Final { .. });
+        let steps: Vec<_> = self.own_steps().filter(|(_, t)| is_final(t)).collect();
+        let record = |(_, t): &(&Txid, &ScannedTx)| CardRecord::of(&t.tx, self.scan.network());
+        Settled {
+            cards: steps.iter().filter_map(record).map(|record| record.hash()).collect(),
+            steps: self.list_order(steps.iter().map(|(id, _)| **id)).pop().into_iter().collect(),
+        }
+    }
+
+    /// What was final once and is not an own step of the scan: whether a step is, and a card.
+    fn lacks(&self, before: &Settled) -> (bool, bool) {
+        let steps: BTreeSet<Txid> = self.own_steps().map(|(id, _)| *id).collect();
+        let record = |(_, t): (&Txid, &ScannedTx)| CardRecord::of(&t.tx, self.scan.network());
+        let cards: BTreeSet<CardHash> = self.own_steps().filter_map(record).map(|r| r.hash()).collect();
+        (!before.steps.is_subset(&steps), !before.cards.is_subset(&cards))
+    }
+
     /// The order of [`NotebookState::notes`].
     fn list_order(&self, ids: impl IntoIterator<Item = Txid>) -> Vec<Txid> {
         // Those that wait come after every block.
@@ -908,13 +985,13 @@ impl<'s> OwnTxs<'s> {
 
 /// What the phrase says of the own card records on the chain, for
 /// [`Restoring::finish`](crate::notebook_store::Restoring::finish). `typed` is the name that the
-/// owner says a card had.
+/// owner says a card had. What the scan has in final blocks comes with it, for the same call.
 pub fn cards_after_restore<T: Transport>(
     net: &ChainClient<T>,
     scan: &NotebookScan,
     own: &OwnCards,
     typed: Option<&str>,
-) -> Result<AfterRestore, NoAnswer> {
+) -> Result<(AfterRestore, Settled), NoAnswer> {
     let mut txs = OwnTxs::new(scan, &[]);
     if let Some(why) = txs.trouble(&[]) {
         return Err(why);
@@ -922,7 +999,7 @@ pub fn cards_after_restore<T: Transport>(
     let steps: Vec<Txid> = txs.own_steps().map(|(id, _)| *id).collect();
     let mut answers = Answers::new(net);
     txs.indexes = places_in_blocks(&mut answers, scan, &steps, &BTreeSet::new(), &BTreeMap::new());
-    Ok(own.after_restore(&txs.records()?, typed))
+    Ok((own.after_restore(&txs.records()?, typed), txs.settled(answers.tip)))
 }
 
 /// The places of those of `ids` that share a block, or whose block is in `heights`. Those in
@@ -1052,7 +1129,7 @@ pub struct Session {
 struct Line<'c> {
     contact: u32,
     held: &'c PlacedCard,
-    /// The place of the card that was accepted by hand after it.
+    /// The earliest place of a card that was accepted by hand after it.
     instead: Option<Standing>,
     saved: Option<Saved>,
     seen: BTreeSet<Txid>,
@@ -1112,8 +1189,10 @@ impl Session {
     /// What the notebook shows now. `source` names the server that `net` asks. `typed` is a name
     /// that the owner says an own card had ([`CardsNotKnown::CannotName`]).
     ///
-    /// The book is written only for the list of own cards ([`Book::cards_from_chain`]): when it
-    /// is not known which is the newest, and when the scan has an own card that the book lacks.
+    /// The book is written for what is in final blocks ([`Book::settle`]) and for the list of own
+    /// cards ([`Book::cards_from_chain`]): when it is not known which is the newest, when the scan
+    /// has an own card that the book lacks, and when a search of the whole notebook
+    /// ([`NotebookScan::is_whole`]) does not find one that was never final.
     ///
     /// An error only if scan, book, keys and cards are not of one notebook.
     pub fn refresh<T: Transport>(
@@ -1157,8 +1236,19 @@ impl Session {
         self.keep_places(&txs, answers.tip);
 
         let trouble = txs.trouble(book.journal());
+        if trouble.is_none() {
+            let mut now = txs.settled(answers.tip);
+            // The latest one takes the place only of steps that are final here, too.
+            let is_final = |id: &Txid| matches!(txs.scan.transactions.get(id), Some(t)
+                if matches!(place_of(t, answers.tip), Place::Final { .. }));
+            if !book.settled().steps.iter().all(is_final) {
+                now.steps.clear();
+            }
+            // Before the list changes. If it cannot be written, the next refresh does it.
+            let _ = book.settle(keys, now);
+        }
         let (cards, not_made_here) = self.own_cards(&txs, trouble, keys, own, book, typed);
-        let (goes_on, latest) = match trouble.map_or_else(|| which_goes_on(&txs, &self.notebook, book.cards()), Err) {
+        let (goes_on, latest) = match trouble.map_or_else(|| self.goes_on(&txs, book), Err) {
             Ok((goes_on, latest)) => (goes_on, latest),
             Err(why) => (GoesOn::NoAnswer(why), None),
         };
@@ -1186,6 +1276,7 @@ impl Session {
             not_made_here,
             notes: rows,
             contacts: contacts.iter().map(|contact| contact_state(contact, &lines)).collect(),
+            gone_cards: book.gone_cards().cloned().collect(),
             unfinished: !not_yet.is_empty() || !self.to_collect.is_empty(),
         })
     }
@@ -1208,7 +1299,7 @@ impl Session {
         if tried && !self.worth_a_try(scan, note, t) {
             return Err(PasswordError::Closed(self.closed(note)));
         }
-        match self.open(scan, keys, note, t, Some(password)) {
+        match self.open(scan, keys, note, t, Some(password), &mut 0) {
             Ok(opened) => {
                 self.keep(*note, opened);
                 Ok(())
@@ -1245,6 +1336,20 @@ impl Session {
         }
     }
 
+    /// A chain that the book knows of and the scan does not have is no reason to start one.
+    fn goes_on(&self, txs: &OwnTxs<'_>, book: &Book) -> Result<(GoesOn, Option<Latest>), NoAnswer> {
+        let mut cards = book.cards().cards().peekable();
+        let has_card = cards.peek().is_some();
+        let (lacks_step, lacks_card) = txs.lacks(book.settled());
+        if lacks_step || lacks_card || cards.any(|c| txs.on_chain(book, &c.card().card().hash(c.origin()), c.origin()) == OnChain::Missing) {
+            return Err(NoAnswer::ScanIncomplete);
+        }
+        match which_goes_on(txs, &self.notebook, book.cards())? {
+            (GoesOn::NewChain(WhyNew::First), _) if has_card => Err(NoAnswer::ScanIncomplete),
+            found => Ok(found),
+        }
+    }
+
     /// See [`Session::refresh`]. The records that the book does not have even then come with it.
     fn own_cards(
         &mut self,
@@ -1262,6 +1367,7 @@ impl Session {
         };
         self.own_records = records.len();
         self.card_names.extend(book.cards().cards().map(|c| c.card().card().name().to_owned()));
+        self.card_names.extend(book.gone_names().map(str::to_owned));
 
         let mut names = self.card_names.clone();
         names.extend(typed.map(str::to_owned));
@@ -1278,13 +1384,29 @@ impl Session {
         let to_do = not_present || not_in_book(book).iter().any(may_be_ours);
         let is_new = self.made_from.as_ref().is_none_or(|(of, with)| *of != records || *with != names);
         let mut made = false;
-        if book.cards_to_find() || (to_do && is_new) {
-            let there: BTreeSet<CardHash> = records.iter().map(CardRecord::hash).collect();
-            if book.cards().cards().any(|c| !there.contains(&c.card().card().hash(c.origin()))) {
-                return (CardList::NotKnown(CardsNotKnown::LacksOne), not_in_book(book));
+        let (lacks_step, mut lacks_card) = txs.lacks(book.settled());
+        let (mut replaced, mut gone) = (false, BTreeSet::new());
+        for card in book.cards().cards() {
+            let hash = card.card().card().hash(card.origin());
+            let no_trace = || book.carrier(&hash).is_some_and(|carrier| txs.no_trace(carrier));
+            match txs.on_chain(book, &hash, card.origin()) {
+                OnChain::There => {}
+                OnChain::Replaced => replaced = true,
+                OnChain::Missing if txs.scan.is_whole() && !lacks_card && !lacks_step && no_trace() => {
+                    gone.insert(hash);
+                }
+                OnChain::Missing | OnChain::Contested => lacks_card = true,
             }
+        }
+        if lacks_card {
+            return (CardList::NotKnown(CardsNotKnown::LacksOne), not_in_book(book));
+        }
+        if lacks_step {
+            return not_known(CardsNotKnown::NoAnswer(NoAnswer::ScanIncomplete));
+        }
+        if book.cards_to_find() || replaced || !gone.is_empty() || (to_do && is_new) {
             let found = own.after_restore_with(&records, names.iter().map(String::as_str));
-            if let Err(e) = book.cards_from_chain(keys, &found) {
+            if let Err(e) = book.cards_from_chain(keys, &found, &gone) {
                 return (CardList::NotKnown(CardsNotKnown::Store(e)), not_in_book(book));
             }
             self.made_from = Some((records.clone(), names));
@@ -1326,12 +1448,9 @@ impl Session {
                 not_yet.insert(*id);
                 continue;
             }
-            self.open_once(txs.scan, keys, id, t);
+            let of_this = self.open_once(txs.scan, keys, id, t);
             if t.whose != Whose::Own {
-                tries += match self.tried.get(id) {
-                    Some(Tried::NoCard { ours }) => 256 * ours.max(&1),
-                    _ => 1,
-                };
+                tries += of_this.max(1);
             }
         }
         self.collect(txs, keys, answers);
@@ -1365,14 +1484,17 @@ impl Session {
         if t.whose == Whose::Own { self.sent_setups.len() } else { self.received_setups.len() }
     }
 
-    fn open_once(&mut self, scan: &NotebookScan, keys: &NotebookKeys, id: &Txid, t: &ScannedTx) {
-        match self.open(scan, keys, id, t, None) {
+    /// Gives how many tries of a card on an output it took.
+    fn open_once(&mut self, scan: &NotebookScan, keys: &NotebookKeys, id: &Txid, t: &ScannedTx) -> usize {
+        let mut tries = 0;
+        match self.open(scan, keys, id, t, None, &mut tries) {
             Ok(opened) => self.keep(*id, opened),
             Err(Shut::Tried(tried)) => drop(self.tried.insert(*id, tried)),
             // Neither comes without a password.
             Err(Shut::WrongPassword | Shut::OutOfMemory) => {}
             Err(Shut::NotOurs) => drop(self.tried.insert(*id, Tried::Damaged)),
         }
+        tries
     }
 
     fn keep(&mut self, id: Txid, opened: Opened) {
@@ -1384,7 +1506,8 @@ impl Session {
     }
 
     /// One try. Only an own transaction, which is signed by the notebook, is opened as an own
-    /// note (8.7): so nobody else can make Argon2 run with one.
+    /// note (8.7): so nobody else can make Argon2 run with one. `tries` goes up by one for each
+    /// try of a card on a recipient output of a received note.
     fn open(
         &self,
         scan: &NotebookScan,
@@ -1392,6 +1515,7 @@ impl Session {
         id: &Txid,
         t: &ScannedTx,
         password: Option<&str>,
+        tries: &mut usize,
     ) -> Result<Opened, Shut> {
         let Class::Step { note, .. } = &t.class else { return Err(Shut::NotOurs) };
         let (own, tx) = (t.whose == Whose::Own, &t.tx);
@@ -1430,7 +1554,8 @@ impl Session {
             Note::ContactNote { .. } if t.whose == Whose::Received => {
                 let sealed = SealedNote::of(tx).ok_or(damaged)?;
                 let is_ours = |script: &[u8]| is_receive(scan, script);
-                let opened = open_received_note(&sealed, keys.cards(), self.own_records, &is_ours, password);
+                let opened =
+                    count_open_received_note(&sealed, keys.cards(), self.own_records, &is_ours, password, tries);
                 let opened = opened.map(|note| Opened::Received(Box::new(note)));
                 opened.map_err(|e| shut(e, Tried::NoCard { ours: ours_of(scan, tx) }))
             }
@@ -1530,9 +1655,11 @@ impl Session {
         let (mut lines, mut kept) = (Vec::new(), BTreeMap::new());
         for contact in contacts {
             let by_hand = |(at, held): &(usize, &HeldCard)| *at == 0 || held.by_hand;
-            let mut cards = contact.cards.iter().enumerate().filter(by_hand).map(|(_, held)| &held.card).peekable();
+            let mut cards = contact.cards.iter().enumerate().filter(by_hand).map(|(_, held)| &held.card);
             while let Some(held) = cards.next() {
-                let instead = cards.peek().map(|next| match answers.place(&next.carrier) {
+                // The earliest: one that waits, or that came later, takes no limit away.
+                let later = cards.clone();
+                let instead = later.map(|later| match answers.place(&later.carrier) {
                     TxPlace::Waiting => Standing::Waiting,
                     TxPlace::InBlock(at) => {
                         Standing::InBlock { height: at.height, index: at.position.unwrap_or(0) }
@@ -1540,6 +1667,7 @@ impl Session {
                     // Not known: no note counts as one from before it.
                     TxPlace::NotKnown => Standing::InBlock { height: 0, index: 0 },
                 });
+                let instead = instead.min();
                 let key = (held.card.hash(&held.origin), held.carrier);
                 let before = self.walks.remove(&key).or_else(|| kept.remove(&key));
                 let Walked { saved, mut seen } = before.unwrap_or_default();
@@ -1563,12 +1691,14 @@ impl Session {
 
     /// The first note that brought the pair key of `opened_with`. One that was replaced by another
     /// version to the same card brought the same key, and may name another sender. Both keys are
-    /// kept (8.10), but only the version that is still there speaks for the sender.
-    fn setup_of(&self, opened_with: &Txid, txs: &OwnTxs<'_>) -> Option<&ReceivedSetup> {
+    /// kept (8.10), but only the version that is still there speaks for the sender: the one in a
+    /// block before one that waits, then the smaller id.
+    fn setup_of(&self, opened_with: &Txid, txs: &OwnTxs<'_>) -> Option<(&Txid, &ReceivedSetup)> {
         let used = self.received_setups.iter().find(|(id, _)| id == opened_with)?;
         let versions = self.received_setups.iter().filter(|(_, setup)| setup.same_key(&used.1));
         let there = |id: &Txid| txs.scan.transactions.contains_key(id) && !txs.left_out.contains(id);
-        versions.min_by_key(|(id, _)| (!there(id), *id)).map(|(_, setup)| &**setup)
+        let first = versions.min_by_key(|(id, _)| (!there(id), txs.waits(id), *id));
+        first.map(|(id, setup)| (id, &**setup))
     }
 
     fn what(&self, id: &Txid, t: &ScannedTx, note: &Note, not_yet: &BTreeSet<Txid>) -> What {
@@ -1615,57 +1745,86 @@ impl Session {
                 proven.push((line, checked));
             }
         }
-        let on_chain_of = proven.first().map(|(line, _)| line.contact);
+        // A chain that fits two contacts says of neither that the note is theirs, whatever their
+        // order. The same for a card that two have.
+        let on_chain_of = || one_of(proven.iter().map(|(line, _)| line.contact));
+        let named = |card: &CardHash| one_of(known.iter().filter(|(_, k)| k.hash == *card).map(|(of, _)| *of));
 
         let cards: Vec<KnownCard> = known.iter().map(|(_, card)| *card).collect();
+        let mut first_waits = false;
         let tag = match self.opened.get(id) {
             Some(Opened::Received(note)) => note.sender(keys.cards(), &cards, standing).ok().map(TagOf::Whole),
             Some(Opened::Pair(_, first)) => {
                 let setup = self.setup_of(first, txs);
-                setup.zip(SealedPairNote::of(&t.tx)).and_then(|(setup, note)| {
+                let in_block = |id: &Txid| txs.scan.transactions.get(id).is_some_and(|t| t.height.is_some());
+                first_waits = setup.is_some_and(|(id, _)| !in_block(id));
+                setup.zip(SealedPairNote::of(&t.tx)).and_then(|((_, setup), note)| {
                     sender_again(&note, setup, keys.cards(), &cards, standing).ok().flatten().map(TagOf::Pair)
                 })
             }
             _ => None,
         };
+        // `Err`: it is not said to be from one of several.
         let sender = match (what, tag) {
             (What::Private { closed: None, .. }, Some(tag)) => {
                 let shown = |line: &Line<'_>, checked: &Checked| {
-                    let shown = tag.shown(id, line.held, &checked.walk()).ok()?;
-                    let of = |hash: &CardHash| known.iter().find(|(_, card)| card.hash == *hash).map(|(of, _)| *of);
-                    // With two contacts on one chain: the tag first, then the answer that says less.
-                    Some(match shown {
-                        ShownSender::FromCard(card) => (0, Sender::Contact { contact: of(&card)?, by: By::Tag }),
-                        ShownSender::OnChainNotChecked => (1, Sender::NotebookOf(line.contact)),
-                        ShownSender::FromChain { names_another_card } => {
-                            (2, Sender::Contact { contact: line.contact, by: By::Chain { names_another_card } })
+                    // The tag first, then the answer that says less.
+                    Some(match tag.shown(id, line.held, &checked.walk()).ok()? {
+                        ShownSender::FromCard(card) => {
+                            (0, named(&card)?.map(|contact| Sender::Contact { contact, by: By::Tag }))
                         }
-                        ShownSender::SaysItIsFrom(card) => (3, Sender::SaysItIsFrom(of(&card)?)),
-                        ShownSender::Unknown => (4, Sender::Unknown),
+                        ShownSender::OnChainNotChecked => (1, on_chain_of()?.map(Sender::NotebookOf)),
+                        ShownSender::FromChain { names_another_card } => {
+                            let by = By::Chain { names_another_card };
+                            (2, on_chain_of()?.map(|contact| Sender::Contact { contact, by }))
+                        }
+                        ShownSender::SaysItIsFrom(card) => (3, named(&card)?.map(Sender::SaysItIsFrom)),
+                        ShownSender::Unknown => (4, Ok(Sender::Unknown)),
                     })
                 };
                 let found = proven.iter().filter_map(|(line, checked)| shown(line, checked));
                 let found = found.min_by_key(|(rank, _)| *rank);
+                // Without a proof no walk has a say, so any of them does.
                 let without_proof = || lines.first().and_then(|line| shown(line, &line.whole));
-                found.or_else(without_proof).map_or(Sender::Unknown, |(_, sender)| sender)
+                found.or_else(without_proof).map_or(Ok(Sender::Unknown), |(_, sender)| sender)
             }
-            (What::Private { .. }, _) => Sender::NotOpen { notebook_of: on_chain_of },
-            (What::Public { .. }, _) => on_chain_of.map_or(Sender::Unknown, |contact| Sender::Contact {
-                contact,
-                by: By::Chain { names_another_card: false },
-            }),
+            (What::Private { .. }, _) => match on_chain_of() {
+                None => Ok(Sender::NotOpen { notebook_of: None }),
+                Some(of) => of.map(|contact| Sender::NotOpen { notebook_of: Some(contact) }),
+            },
+            (What::Public { .. }, _) => {
+                let by = By::Chain { names_another_card: false };
+                on_chain_of().map_or(Ok(Sender::Unknown), |of| of.map(|contact| Sender::Contact { contact, by }))
+            }
             // It may be a private one, so the chain alone does not say who wrote it.
-            _ => on_chain_of.map_or(Sender::Unknown, Sender::NotebookOf),
+            _ => on_chain_of().map_or(Ok(Sender::Unknown), |of| of.map(Sender::NotebookOf)),
         };
+        let several = sender.is_err();
+        let sender = sender.unwrap_or(match what {
+            What::Private { closed: Some(_), .. } => Sender::NotOpen { notebook_of: None },
+            _ => Sender::Unknown,
+        });
+        let by_first = first_waits && matches!(sender, Sender::Contact { by: By::Tag, .. });
         let not_sure = match sender {
+            _ if t.height.is_none() || by_first => Some(NotSure::Waiting),
+            _ if several => Some(NotSure::SeveralContacts),
             Sender::Myself | Sender::Contact { .. } | Sender::NotebookOf(_) => None,
             Sender::NotOpen { notebook_of: Some(_) } => None,
-            _ if t.height.is_none() => Some(NotSure::Waiting),
             Sender::SaysItIsFrom(contact) => Some(not_sure(lines.iter().filter(|l| l.contact == contact), true)),
             _ => Some(not_sure(lines.iter(), false)),
         };
         (sender, not_sure)
     }
+}
+
+/// More than one contact.
+struct Several;
+
+/// `None`: no contact.
+fn one_of(contacts: impl Iterator<Item = u32>) -> Option<Result<u32, Several>> {
+    let all: BTreeSet<u32> = contacts.collect();
+    let first = all.first().copied()?;
+    Some(if all.len() == 1 { Ok(first) } else { Err(Several) })
 }
 
 /// `named`: the note names the contact of these lines, so what became of their chain matters.
@@ -1746,21 +1905,22 @@ fn what_of(t: &ScannedTx, note: &Note, network: notes_core::Network, private: im
 }
 
 /// Every card that a contact has or had, and those that a walk takes over now.
-fn known_cards(contacts: &[Contact], lines: &[Line<'_>]) -> Vec<(u32, KnownCard)> {
+fn known_cards(contacts: &[Contact], all: &[Line<'_>]) -> Vec<(u32, KnownCard)> {
     let mut known = Vec::new();
     for contact in contacts {
-        let mut instead = lines.iter().filter(|line| line.contact == contact.number).map(|line| line.instead);
+        // One line for each card taken by hand, in their order. It is the line of the cards after
+        // it, too, up to the next one taken by hand, and so is its limit (8.7).
+        let mut lines = all.iter().filter(|line| line.contact == contact.number);
+        let mut taken_instead = None;
         for (at, held) in contact.cards.iter().enumerate() {
-            let mut card = KnownCard::in_use(&held.card);
-            // The one that was in use when the user took another by hand. Those that were replaced
-            // without asking have no limit (8.7).
-            let next = contact.cards.get(at + 1);
-            if next.is_some_and(|next| next.by_hand) {
-                card.taken_instead = instead.next().flatten();
+            if at == 0 || held.by_hand {
+                // Without a line nothing would count.
+                let never = Some(Standing::InBlock { height: 0, index: 0 });
+                taken_instead = lines.next().map_or(never, |line| line.instead);
             }
-            known.push((contact.number, card));
+            known.push((contact.number, KnownCard { taken_instead, ..KnownCard::in_use(&held.card) }));
         }
-        let taken = contact_state(contact, lines).taken;
+        let taken = contact_state(contact, all).taken;
         known.extend(taken.iter().map(|card| (contact.number, KnownCard::in_use(card))));
     }
     known

@@ -24,8 +24,8 @@ use crate::chain::{AddrStats, EsploraTx};
 use crate::identity::{index_fp8, parse_key_material, KeyMaterial};
 use crate::notebook_confirm::{Lookups, Meant};
 use crate::notebook_keys::CardsToMake;
-use crate::notebook_scan::{search_notebook, NeverUsed, NotebookSource};
-use crate::notebook_store::{Change, Files, Index, Read};
+use crate::notebook_scan::{scan_notebook, search_notebook, NeverUsed, NotebookSource, Reach};
+use crate::notebook_store::{Change, Files, Index, Opened as OpenedBook, Read};
 use crate::notebook_tx::sign;
 
 const ANAS: &str =
@@ -287,14 +287,27 @@ impl World {
         &mut self,
         n: usize,
         at: Where,
+        setup: (&Txid, &Card),
+        text: &str,
+        password: Option<(&str, PwCost)>,
+    ) -> Txid {
+        self.pair_with(n, at, setup, Standing::Waiting, text, password)
+    }
+
+    /// `standing`: where the writer thinks that the first note is.
+    fn pair_with(
+        &mut self,
+        n: usize,
+        at: Where,
         (setup, to): (&Txid, &Card),
+        standing: Standing,
         text: &str,
         password: Option<(&str, PwCost)>,
     ) -> Txid {
         let first = self.first(n);
         let key = who(n).keys.sent_notes();
         let opened = self.with_facts(n, |f| SentSetup::open(self.tx(setup), key, f)).unwrap().unwrap();
-        let placed = [PlacedSetup { setup: &opened, standing: Standing::Waiting }];
+        let placed = [PlacedSetup { setup: &opened, standing }];
         let draft = self.with_sender(n, |from| {
             let pair = self.with_facts(n, |f| usable_pair_key(first, key, to, from, &placed, TIP, f)).unwrap();
             Draft::pair_note(&pair, key, 600, text, password).unwrap()
@@ -314,6 +327,13 @@ impl World {
         self.sides[n].coins.push(moved);
         self.sides[n].change += 1;
         id
+    }
+
+    /// The next note of `n` starts another chain.
+    fn new_chain(&mut self, n: usize) {
+        let coin = self.newest(n);
+        self.sides[n].chain = OpenChain::None;
+        self.sides[n].coins.retain(|c| c.outpoint != coin);
     }
 
     fn newest(&self, n: usize) -> Outpoint {
@@ -390,6 +410,13 @@ impl World {
 
     fn scan(&self, n: usize) -> NotebookScan {
         search_notebook(self, who(n).keys.notebook()).unwrap().0.into_scan()
+    }
+
+    /// A quick look after `before`, not the whole notebook.
+    fn quick(&self, n: usize, before: &NotebookScan) -> NotebookScan {
+        let notebook = who(n).keys.notebook();
+        let mut book = before.new_address_book(notebook).unwrap();
+        scan_notebook(self, notebook, &mut book, Some(before), Reach::Refresh { cards: 0 }).unwrap()
     }
 
     fn touches(&self, address: &str) -> Vec<&Tx> {
@@ -562,6 +589,14 @@ impl App {
         let cards = cards.iter().map(|(card, by_hand)| HeldCard { card: (*card).clone(), by_hand: *by_hand });
         self.contacts.push(Contact { number, cards: cards.collect() });
         self
+    }
+
+    /// The book as the next start of the app reads it.
+    fn open_again(&self) -> Book {
+        let who = who(self.n);
+        let files = Files::new(&self._dir.0, NET, &index_fp8(&who.material, NET).unwrap(), |_| Ok(())).unwrap();
+        let OpenedBook::Good(book) = files.open_book(&who.keys, &who.own).unwrap() else { panic!() };
+        *book
     }
 
     fn asks(&mut self, scan: &NotebookScan, server: &Server) -> NotebookState {
@@ -786,7 +821,8 @@ fn two_spends_of_one_coin_are_no_answer_until_one_is_in_a_block() {
     assert_eq!(state.goes_on.for_writing(), Err(NoAnswer::TwoSpends));
     assert!(state.cards == CardList::NotKnown(CardsNotKnown::NoAnswer(NoAnswer::TwoSpends)));
 
-    world.is_at(&note, Some((201, 4)));
+    // In a young block: one that was final would not go away again.
+    world.is_at(&note, Some((TIP - 4, 4)));
     let state = app.sees(&world);
     assert_eq!(goes_on_at(&state), passes_on_to(world.tx(&note)).unwrap());
 
@@ -1072,6 +1108,273 @@ fn a_server_that_hides_a_card_does_not_take_it_out_of_the_book() {
     assert_ne!(goes_on_at(&state), coin);
 }
 
+/// The book has a card, and the server hides the chain with it and shows a coin that nothing
+/// spent: no second chain starts. It ends when a scan has the chain.
+#[test]
+fn a_hidden_chain_is_no_leave_to_start_another() {
+    let mut world = World::new();
+    world.records(ANA, Some((200, 1)), &card(ANA, 0, false), true);
+    let mut app = App::new(ANA);
+    app.sees(&world);
+    let hidden = World::new();
+    for _ in 0..2 {
+        let state = app.sees(&hidden);
+        assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+        assert!(state.latest.is_none());
+        assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::LacksOne));
+        assert_eq!(app.book.cards().cards().count(), 1);
+    }
+    // Neither does another chain that is open go on.
+    let mut other = World::new();
+    other.sides[ANA].coins.remove(0);
+    other.public(ANA, Some((201, 1)), &[], "on another chain");
+    let state = app.sees(&other);
+    assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+    assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::LacksOne));
+
+    let state = app.sees(&world);
+    assert_eq!((goes_on_at(&state), state.cards), (world.newest(ANA), CardList::Known));
+}
+
+/// The journal has a transaction that spends the newest coin, and the server hides the note
+/// that made it.
+#[test]
+fn a_hidden_step_before_the_journal_is_no_leave_to_start_another() {
+    let mut world = World::new();
+    let first = world.public(ANA, Some((200, 1)), &[], "one");
+    let newest = *world.sides[ANA].coins.last().unwrap();
+    let mut app = App::new(ANA);
+    // The change index 0 is that of the note.
+    app.book.reserve(&who(ANA).keys).unwrap();
+    journal(&mut app, &mut world, &[newest], 2);
+    let state = app.sees(&world.without(&first));
+    assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+    assert!(state.cards == CardList::NotKnown(CardsNotKnown::NoAnswer(NoAnswer::ScanIncomplete)));
+    assert!(app.sees(&world).goes_on == GoesOn::NewChain(WhyNew::Broken));
+}
+
+/// A card that another device recorded and then replaced is not hidden: the chain goes on over
+/// what took its place, and in a block that takes the card out of the book.
+#[test]
+fn a_card_that_was_replaced_is_not_missing() {
+    let mut world = World::new();
+    world.records(ANA, Some((200, 1)), &card(ANA, 0, false), true);
+    let mut instead = world.clone();
+    let carrier = world.records(ANA, None, &card(ANA, 1, false), true);
+    let note = instead.public(ANA, None, &[], "in place of the card");
+    let mut app = App::new(ANA);
+    let numbers = |app: &App| app.book.cards().cards().map(|c| c.card().card().number()).collect::<Vec<_>>();
+    app.sees(&world);
+    assert_eq!(numbers(&app), [0, 1]);
+
+    let state = app.sees(&instead);
+    assert_eq!(goes_on_at(&state), instead.newest(ANA));
+    assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::LacksOne));
+    assert_eq!(numbers(&app), [0, 1], "it could still be the card that gets into a block");
+    instead.is_at(&note, Some((201, 1)));
+    let state = app.sees(&instead);
+    assert_eq!((goes_on_at(&state), state.cards), (instead.newest(ANA), CardList::MadeAgain));
+    assert_eq!(numbers(&app), [0]);
+    assert_eq!(app.sees(&instead).cards, CardList::Known);
+
+    // The server still has it, and the note before it was replaced.
+    let mut world = World::new();
+    let coin = world.sides[ANA].coins[0].outpoint;
+    let mut instead = world.clone();
+    let before = world.public(ANA, None, &[], "one");
+    let after = world.records(ANA, None, &card(ANA, 0, false), true);
+    let mut app = App::new(ANA);
+    app.sees(&world);
+    assert_eq!(numbers(&app), [0]);
+    let moved = instead.moves(ANA, Some((201, 1)), &coin);
+    world.txs.push(instead.get(&moved).unwrap().clone());
+    let state = app.sees(&world);
+    assert_eq!(state.cards, CardList::MadeAgain);
+    assert!(numbers(&app).is_empty() && state.goes_on == GoesOn::NewChain(WhyNew::First));
+    assert!(world.get(&before).is_some() && world.get(&after).is_some() && carrier != after);
+}
+
+/// The last own step was final once, and the server hides it: with no card, and in a session and
+/// an app that start anew. It ends when a scan has it.
+#[test]
+fn a_hidden_step_that_was_final_is_no_leave_to_start_another() {
+    let mut world = World::new();
+    let first = world.public(ANA, Some((200, 1)), &[], "one");
+    let short = world.clone();
+    let last = world.public(ANA, Some((201, 1)), &[], "two");
+    let young = world.public(ANA, Some((TIP - 4, 1)), &[], "with five confirmations");
+    let mut app = App::new(ANA);
+    // Without the height of the chain nothing is final.
+    app.asks(&world.scan(ANA), &Server { tip: None, ..world.server() });
+    assert!(app.book.settled().steps.is_empty());
+    app.sees(&world);
+    assert_eq!(app.book.settled().steps, [last].into());
+    let none = |state: NotebookState| {
+        assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+        assert!(state.latest.is_none());
+        assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::NoAnswer(NoAnswer::ScanIncomplete)));
+    };
+    let mut app = App { session: Session::new(&who(ANA).keys), ..app };
+    none(app.sees(&World::new()));
+    // The older part of the chain alone, and the step without what it spends.
+    none(app.sees(&short));
+    none(app.sees(&world.without(&first)));
+    // The young one may go. The older one that is final does not take the place of the last.
+    let state = app.sees(&world.without(&young));
+    assert_eq!(goes_on_at(&state), passes_on_to(world.tx(&last)).unwrap());
+    let mut waits = world.clone();
+    waits.is_at(&last, None);
+    waits.is_at(&young, None);
+    app.sees(&waits);
+    assert_eq!(app.book.settled().steps, [last].into());
+    assert_eq!(goes_on_at(&app.sees(&world)), world.newest(ANA));
+    none(app.sees(&short));
+}
+
+/// A card that only ever waited, or whose block was young, is gone from the server. A quick look
+/// does not say that it is lost. A search of everything does: the list is made without it, and
+/// the owner is told.
+#[test]
+fn a_card_that_never_was_final_can_be_lost() {
+    for at in [None, Some((TIP - 4, 1))] {
+        let mut world = World::new();
+        world.sides[ANA].coins.truncate(1);
+        let empty = world.clone();
+        world.records(ANA, at, &card(ANA, 0, false), false);
+        let before = world.scan(ANA);
+        let mut app = App::new(ANA);
+        let state = app.asks(&before, &world.server());
+        assert!(state.cards == CardList::MadeAgain && state.gone_cards.is_empty());
+
+        let quick = empty.quick(ANA, &before);
+        assert!(quick.transactions.len() < before.transactions.len());
+        // Read from a file a search is no search of now.
+        let saved = NotebookScan::from_json(&empty.scan(ANA).to_json().unwrap(), who(ANA).keys.notebook()).unwrap();
+        for scan in [&quick, &saved] {
+            let state = app.asks(scan, &empty.server());
+            assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+            assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::LacksOne));
+            assert!(state.gone_cards.is_empty());
+        }
+
+        // The write fails: no answer, and nothing is lost.
+        let away = app._dir.0.with_extension("away");
+        std::fs::rename(&app._dir.0, &away).unwrap();
+        let state = app.asks(&empty.scan(ANA), &empty.server());
+        std::fs::rename(&away, &app._dir.0).unwrap();
+        assert!(matches!(state.cards, CardList::NotKnown(CardsNotKnown::Store(_))));
+        assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete) && state.gone_cards.is_empty());
+
+        let state = app.asks_with(&empty.scan(ANA), &empty.server(), None);
+        assert!(state.goes_on == GoesOn::NewChain(WhyNew::First));
+        assert_eq!(state.cards, CardList::MadeAgain);
+        let told = |state: &NotebookState| {
+            state.gone_cards.iter().map(|gone| (gone.number, gone.name.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(told(&state), [(0, "Ana".to_owned())]);
+        assert!(matches!(app.book.cards().present(), Present::NoCard(_)));
+        // Until the owner has seen it, also after a new start.
+        let mut app = App { book: app.open_again(), session: Session::new(&who(ANA).keys), ..app };
+        let state = app.asks_with(&empty.scan(ANA), &empty.server(), None);
+        assert_eq!((told(&state).len(), state.cards), (1, CardList::Known));
+        let seen = [state.gone_cards[0].card];
+        app.book.told_of_cards(&who(ANA).keys, &seen).unwrap();
+        let mut app = App { book: app.open_again(), session: Session::new(&who(ANA).keys), ..app };
+        assert!(app.asks_with(&empty.scan(ANA), &empty.server(), None).gone_cards.is_empty());
+
+        // It comes back, only as a hash, and nobody types its name again.
+        let state = app.asks_with(&world.scan(ANA), &world.server(), None);
+        assert_eq!((goes_on_at(&state), state.cards), (world.newest(ANA), CardList::MadeAgain));
+        assert!(state.gone_cards.is_empty() && app.book.gone_names().next().is_none());
+        let Present::Card(present) = app.book.cards().present() else { panic!() };
+        assert_eq!(present.card().card().name(), "Ana");
+    }
+}
+
+/// A card that was final once is not lost, whatever a search says: not while a later step is
+/// there, not behind a transaction that is said to have its place, and not while the list is
+/// made again.
+#[test]
+fn a_card_that_was_final_is_never_lost() {
+    let mut world = World::new();
+    let coin = world.sides[ANA].coins[0].outpoint;
+    let mut instead = world.clone();
+    let mut later = world.clone();
+    world.records(ANA, Some((200, 1)), &card(ANA, 0, false), true);
+    later.sides[ANA].coins.remove(0);
+    let last = later.public(ANA, Some((205, 1)), &[], "on another chain");
+    let step = later.get(&last).unwrap().clone();
+    world.txs.push(step.clone());
+    instead.moves(ANA, Some((201, 1)), &coin);
+    instead.txs.push(step);
+    let mut app = App::new(ANA);
+    app.sees(&world);
+    assert_eq!(app.book.settled().steps, [last].into());
+    for hidden in [&later, &instead] {
+        let state = app.sees(hidden);
+        assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+        assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::LacksOne));
+        assert!(state.gone_cards.is_empty() && app.book.cards().cards().count() == 1);
+    }
+    assert_eq!(app.sees(&world).cards, CardList::Known);
+
+    // The list was dropped, and the one from this chain would miss the card.
+    let mut dropped = App::new(ANA);
+    dropped.book.settle(&who(ANA).keys, app.book.settled().clone()).unwrap();
+    let state = dropped.sees(&later);
+    assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+    assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::LacksOne));
+    assert_eq!(dropped.sees(&world).cards, CardList::MadeAgain);
+}
+
+/// The scan still has something of the card, so a search that lacks the rest was not whole.
+#[test]
+fn a_card_that_left_a_trace_is_not_lost() {
+    let mut world = World::new();
+    let before = world.public(ANA, None, &[], "one");
+    let carrier = world.records(ANA, None, &card(ANA, 0, false), true);
+    let mut app = App::new(ANA);
+    app.sees(&world);
+    world.public(ANA, None, &[], "two");
+    // What it spends is hidden; it is hidden, and not what spends from it; or both.
+    for hidden in [world.without(&before), world.without(&carrier), world.without(&before).without(&carrier)] {
+        let state = app.sees(&hidden);
+        assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::LacksOne));
+        assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete) && state.gone_cards.is_empty());
+    }
+}
+
+/// A book that was made again takes over what the scan of the restore has in final blocks.
+#[test]
+fn a_restore_says_what_was_final() {
+    let mut world = World::new();
+    let carrier = world.records(ANA, Some((200, 1)), &card(ANA, 0, false), true);
+    let last = world.public(ANA, Some((201, 1)), &[], "two");
+    world.public(ANA, Some((TIP - 4, 1)), &[], "with five confirmations");
+    let hash = CardRecord::of(world.tx(&carrier), NET).unwrap().hash();
+    let ask = |server: &Server| {
+        cards_after_restore(&ChainClient::new(server, NET), &world.scan(ANA), &who(ANA).own, None).unwrap().1
+    };
+    assert_eq!(ask(&world.server()), Settled { steps: [last].into(), cards: [hash].into() });
+    assert_eq!(ask(&Server { tip: None, ..world.server() }), Settled::default());
+}
+
+/// The first card waits and a payment that waits took its place: the book still says that there
+/// was a chain, so none starts before one of them is in a block.
+#[test]
+fn a_book_with_a_card_starts_no_first_chain() {
+    let mut world = World::new();
+    let coin = world.sides[ANA].coins[0].outpoint;
+    let mut instead = world.clone();
+    world.records(ANA, None, &card(ANA, 0, false), true);
+    let mut app = App::new(ANA);
+    app.sees(&world);
+    let moved = instead.moves(ANA, None, &coin);
+    assert!(app.sees(&instead).goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+    instead.is_at(&moved, Some((201, 1)));
+    assert!(app.sees(&instead).goes_on == GoesOn::NewChain(WhyNew::First));
+}
+
 #[test]
 fn after_a_restore_the_cards_come_from_the_chain() {
     let mut world = World::new();
@@ -1080,7 +1383,7 @@ fn after_a_restore_the_cards_come_from_the_chain() {
     let find = |server: &Server| {
         cards_after_restore(&ChainClient::new(server, NET), &world.scan(ANA), &who(ANA).own, None)
     };
-    let found = find(&world.server()).unwrap();
+    let (found, _) = find(&world.server()).unwrap();
     let numbers: Vec<_> = found.cards().iter().map(|(_, card)| card.as_ref().unwrap().card().number()).collect();
     assert_eq!(numbers, [0, 1]);
     assert_eq!(find(&Server { no_positions: true, ..world.server() }).err(), Some(NoAnswer::PlaceNotKnown));
@@ -1327,6 +1630,33 @@ fn notes_that_no_key_opens_cost_a_limited_time() {
     assert!(app.session.worth_a_try(&scan, &wrong[0], &scan.transactions[&wrong[0]]));
 }
 
+/// A note to a later card costs the tries of all cards before it, whether it opens or needs a
+/// password.
+#[test]
+fn every_card_that_was_tried_is_counted() {
+    let mut world = World::new();
+    let late = card(BO, 9, false);
+    let password = [None, PASSWORD, None, PASSWORD];
+    let to = [late.card()];
+    let sent: Vec<_> =
+        (200..).zip(password).map(|(at, with)| world.private(ANA, Some((at, 1)), &to, "late", with)).collect();
+    let mut app = App::new(BO);
+    // Card 9 is the tenth that is tried.
+    app.session.tries = 20;
+    let first = app.sees(&world);
+    let closed_now = |state: &NotebookState| sent.iter().map(|id| closed(state, id)).collect::<Vec<_>>();
+    let (not_yet, locked) = (Some(Closed::NotYet), Some(Closed::PasswordNeeded));
+    assert_eq!(closed_now(&first), [not_yet, not_yet, None, locked]);
+    assert!(first.unfinished);
+    let second = app.sees(&world);
+    assert_eq!(closed_now(&second), [None, locked, None, locked]);
+    assert!(!second.unfinished);
+    // One more than two of them cost: a third is tried.
+    let mut app = App::new(BO);
+    app.session.tries = 21;
+    assert_eq!(closed_now(&app.sees(&world)), [not_yet, locked, None, locked]);
+}
+
 /// A stranger copies a sealed note into a transaction that pays Bo: for him it does not open.
 /// A damaged one of his own is told as damaged.
 #[test]
@@ -1545,6 +1875,117 @@ fn a_replaced_first_note_does_not_say_who_sent_the_later_ones() {
     assert!(state == App::new(BO).knows(7, &[(&ana, true)]).sees(&world));
 }
 
+/// Both versions are in the scan. The one in a block counts, whichever has the smaller id.
+#[test]
+fn the_first_note_in_a_block_goes_before_its_other_version() {
+    let mut world = World::new();
+    let bo = card(BO, 0, false);
+    let carrier = world.records(ANA, Some((200, 1)), &card(ANA, 0, true), true);
+    let ana = world.placed(ANA, 0, &carrier);
+    let mut before = world.clone();
+    before.sides[ANA].written = WrittenCards::new(NET);
+    let old = before.setup(ANA, None, bo.card(), "names nobody");
+    let setup = world.setup(ANA, None, bo.card(), "names Ana");
+    let pair = world.pair(ANA, Some((202, 1)), (&setup, bo.card()), "the second", None);
+    world.txs.push(before.get(&old).unwrap().clone());
+    for (in_block, waits, wanted) in [(setup, old, from_tag(7)), (old, setup, Sender::Unknown)] {
+        world.is_at(&in_block, Some((201, 1)));
+        world.is_at(&waits, None);
+        let mut app = App::new(BO).knows(7, &[(&ana, true)]);
+        let state = app.sees(&world);
+        assert_eq!(app.session.received_setups.len(), 2);
+        assert_eq!(row(&state, &pair).sender, wanted);
+    }
+}
+
+/// A right tag does not say that the note was sent, nor that the first note, with the tag, was.
+#[test]
+fn a_note_that_rests_on_one_that_waits_says_so() {
+    let mut world = World::new();
+    let bo = card(BO, 0, false);
+    let carrier = world.records(ANA, Some((200, 1)), &card(ANA, 0, true), true);
+    let ana = world.placed(ANA, 0, &carrier);
+    let note = world.private(ANA, Some((201, 1)), &[bo.card()], "one", None);
+    // The first note is on another chain.
+    let mut other = world.clone();
+    other.new_chain(ANA);
+    other.sides[ANA].change += 5;
+    let setup = other.setup(ANA, None, bo.card(), "the first");
+    world.txs.push(other.get(&setup).unwrap().clone());
+    let sure = Standing::InBlock { height: 300, index: 0 };
+    let pair = world.pair_with(ANA, Some((302, 1)), (&setup, bo.card()), sure, "the second", None);
+    let is = |world: &World, id: &Txid| {
+        let state = App::new(BO).knows(7, &[(&ana, true)]).sees(world);
+        (row(&state, id).sender, row(&state, id).not_sure)
+    };
+    let waits = Some(NotSure::Waiting);
+    assert_eq!(is(&world, &note), (from_tag(7), None));
+    assert_eq!(is(&world, &pair), (from_tag(7), waits));
+    world.is_at(&setup, Some((300, 1)));
+    assert_eq!(is(&world, &pair), (from_tag(7), None));
+    world.is_at(&note, None);
+    world.is_at(&pair, None);
+    assert_eq!(is(&world, &note), (from_tag(7), waits));
+
+    // The server says "in a block" to the walk and "waits" to the scan.
+    let talk = talk(false);
+    let mut waiting = talk.world.clone();
+    let ids = ["public", "contact", "contact password"].map(|name| talk.notes[name]);
+    ids.iter().for_each(|id| waiting.is_at(id, None));
+    let state = App::new(BO).knows(7, &[(&talk.ana, true)]).asks(&waiting.scan(BO), &talk.world.server());
+    let locked = Sender::NotOpen { notebook_of: Some(7) };
+    let got = ids.map(|id| (row(&state, &id).sender, row(&state, &id).not_sure));
+    assert_eq!(got, [(from_chain(7), waits), (from_chain(7), waits), (locked, waits)]);
+}
+
+/// Two contacts on one chain: a note that only the chain knows is said to be from neither, in
+/// whatever order the contacts stand.
+#[test]
+fn a_chain_that_fits_two_contacts_names_none() {
+    let mut world = World::new();
+    let bo = card(BO, 0, false);
+    let first = world.records(ANA, Some((200, 1)), &card(ANA, 0, false), true);
+    let first = world.placed(ANA, 0, &first);
+    // Somebody else will name the first card.
+    world.sides[CY].written = world.sides[ANA].written.clone();
+    let early = world.public(ANA, Some((201, 1)), &[BO], "before the second card");
+    let second = world.records(ANA, Some((202, 1)), &card(ANA, 1, true), true);
+    let second = world.placed(ANA, 1, &second);
+    let public = world.public(ANA, Some((203, 1)), &[BO], "for all");
+    let tagged = world.private(ANA, Some((204, 1)), &[bo.card()], "with a tag", None);
+    let locked = world.private(ANA, Some((205, 1)), &[bo.card()], "locked", PASSWORD);
+    let with_both = world.sides[ANA].written.clone();
+    world.sides[ANA].written = WrittenCards::new(NET);
+    let bare = world.private(ANA, Some((206, 1)), &[bo.card()], "names nobody", None);
+    // From a chain that nobody knows, with the tag of a card that both have.
+    world.sides[ANA].written = with_both;
+    world.new_chain(ANA);
+    let elsewhere = world.private(ANA, Some((207, 1)), &[bo.card()], "from elsewhere", None);
+    let claimed = world.private(CY, Some((208, 1)), &[bo.card()], "I am Ana", None);
+    let none = (Sender::Unknown, Some(NotSure::SeveralContacts));
+    let closed = (Sender::NotOpen { notebook_of: None }, Some(NotSure::SeveralContacts));
+    for turned in [false, true] {
+        let (one, two) = ([(&first, true)], [(&second, true)]);
+        let app = App::new(BO);
+        let mut app = if turned { app.knows(2, &two).knows(1, &one) } else { app.knows(1, &one).knows(2, &two) };
+        let state = app.sees(&world);
+        let is = |id: &Txid| (row(&state, id).sender, row(&state, id).not_sure);
+        assert_eq!(is(&early), (from_chain(1), None), "{turned}");
+        for id in [&public, &tagged, &bare, &elsewhere] {
+            assert_eq!(is(id), none, "{turned}");
+        }
+        assert_eq!(is(&locked), closed, "{turned}");
+        assert_eq!(is(&claimed), (Sender::SaysItIsFrom(1), Some(NotSure::NotOnChain)), "{turned}");
+        // Both have the first card.
+        let state = App::new(BO).knows(1, &one).knows(2, &one).sees(&world);
+        assert_eq!((row(&state, &claimed).sender, row(&state, &claimed).not_sure), none);
+        // One contact with both cards is one contact.
+        let state = App::new(BO).knows(3, &[(&first, true), (&second, false)]).sees(&world);
+        assert_eq!(row(&state, &public).sender, from_chain(3));
+        assert_eq!(row(&state, &tagged).sender, from_tag(3));
+    }
+}
+
 /// Two contacts on one chain. The right tag of the one goes before the chain of the other.
 #[test]
 fn a_right_tag_goes_before_the_chain_of_another_contact() {
@@ -1689,6 +2130,84 @@ fn a_replaced_card_counts_up_to_the_new_one() {
     let gone = world.without(&second);
     let state = App::new(BO).knows(7, &[(&ana, true), (&new, true)]).sees(&gone);
     assert!(!matches!(row(&state, &by_old).sender, Sender::Contact { .. }));
+}
+
+/// Every card from before one that the user took by hand proves only what stands before that
+/// one, also those that were replaced without asking, and before each further one taken by
+/// hand. The places are those of the vectors.
+#[test]
+fn a_card_taken_by_hand_limits_all_before_it() {
+    let all: Value = serde_json::from_str(include_str!("../../docs/note-format-vectors.json")).unwrap();
+    let cases = all["cards_before_one_taken_by_hand"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    let place = |v: &Value| v.as_array().map(|at| (at[0].as_u64().unwrap() as u32, at[1].as_u64().unwrap() as u32));
+    let taken = cases[0]["cards"].as_array().unwrap();
+    assert_eq!(taken.len(), 5);
+
+    let mut world = World::new();
+    let bo = card(BO, 0, false);
+    let (mut held, mut written, mut on_chain) = (Vec::new(), Vec::new(), Vec::new());
+    for (number, how) in taken.iter().enumerate() {
+        let by_hand = how["by_hand"].as_bool().unwrap();
+        if by_hand && number > 0 {
+            on_chain.push(world.public(ANA, Some((230, number as u32)), &[BO], "late on the old chain"));
+            world.new_chain(ANA);
+        }
+        let number = number as u8;
+        let carrier = world.records(ANA, place(&how["at"]), &card(ANA, number, true), true);
+        held.push((world.placed(ANA, number, &carrier), by_hand));
+        written.push(world.sides[ANA].written.clone());
+        let (height, _) = place(&how["at"]).unwrap();
+        on_chain.push(world.public(ANA, Some((height + 1, 1)), &[BO], "soon after the card"));
+    }
+    // Whoever has the phrase can name any of them, from a chain that no contact knows.
+    world.new_chain(ANA);
+    let named: Vec<_> = written
+        .into_iter()
+        .map(|cards| {
+            world.sides[ANA].written = cards;
+            world.private(ANA, None, &[bo.card()], "names a card", None)
+        })
+        .collect();
+
+    let app = |count: usize| {
+        let held: Vec<_> = held[..count].iter().map(|(card, by_hand)| (card, *by_hand)).collect();
+        App::new(BO).knows(7, &held)
+    };
+    // By the chain alone, public notes: card 0, 1, late, 2, 3, late, 4.
+    let chains = [
+        [true, true, false, true, true, false, true],
+        // The chain of card 2 waits, and what stands on it is not proven.
+        [true, true, false, false, false, false, true],
+        [true, true, false, false, false, false, true],
+    ];
+    for (case, chains) in cases.iter().zip(chains) {
+        for ((card, _), how) in held.iter().zip(case["cards"].as_array().unwrap()) {
+            world.is_at(&card.carrier, place(&how["at"]));
+        }
+        let rows = case["notes"].as_array().unwrap();
+        assert_eq!(rows.len(), 35);
+        let places: Vec<Where> = rows.iter().take(7).map(|row| place(&row["at"])).collect();
+        for at in places {
+            named.iter().for_each(|id| world.is_at(id, at));
+            let state = app(5).sees(&world);
+            for row_of in rows.iter().filter(|row| place(&row["at"]) == at) {
+                let number = row_of["names"].as_u64().unwrap() as usize;
+                let right = row_of["tag"] == "right-tag";
+                assert_eq!(row(&state, &named[number]).sender == from_tag(7), right, "{} {row_of}", case["what"]);
+            }
+            // With the first three only card 0 and 1 have a limit.
+            let limit = place(&case["cards"][2]["at"]);
+            let state = app(3).sees(&world);
+            for (number, id) in named[..3].iter().enumerate() {
+                let right = number == 2 || at.is_some_and(|at| limit.is_none_or(|limit| at < limit));
+                assert_eq!(row(&state, id).sender == from_tag(7), right, "{number} {at:?}");
+            }
+        }
+        let state = app(5).sees(&world);
+        let from: Vec<bool> = on_chain.iter().map(|id| row(&state, id).sender == from_chain(7)).collect();
+        assert_eq!(from, chains, "{}", case["what"]);
+    }
 }
 
 /// Two contacts, whatever their order, give the same senders.

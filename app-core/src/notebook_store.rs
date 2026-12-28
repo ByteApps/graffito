@@ -4,7 +4,7 @@
 //! | File | Holds | Read | OS backup |
 //! |---|---|---|---|
 //! | `nbk-index-<net>-<fp8>.json` | the list: number, name, archived, last balance and count | while locked | yes |
-//! | `nbk-local/nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, proof setting, journal, what was lost, marks | unlocked | no: an old copy could name an old card |
+//! | `nbk-local/nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, which own steps and cards were final, cards that are gone, proof setting, journal, what was lost, marks | unlocked | no: an old copy could name an old card |
 //! | `nbk-local/nbk-scan-<net>-<fp8>-<n>.json` | [`NotebookScan`] | while locked | no |
 //! | `nbk-local/nbk.lock` | nothing: who holds it may write | | no |
 //!
@@ -83,6 +83,7 @@ use notes_core::note_format::card::CardHash;
 use notes_core::note_format::card_record::{CardRecord, Present, SavedCardsError, WrittenCards, SAVED_CARDS_VERSION};
 use notes_core::note_format::own_cards::{AfterRestore, OwnCard, OwnCards};
 use notes_core::note_format::parse::{split_outpoint, ParsedTx, Txid};
+use notes_core::note_format::shape::classify;
 use notes_core::note_format::signed::Signed;
 use notes_core::Network;
 use serde::{Deserialize, Serialize};
@@ -483,6 +484,8 @@ impl Files {
             cards: WrittenCards::new(self.network),
             carriers: BTreeMap::new(),
             cards_to_find: false,
+            settled: Settled::default(),
+            gone_cards: Vec::new(),
             proof: Proof::On,
             journal: Vec::new(),
             lost: Vec::new(),
@@ -651,7 +654,9 @@ impl Restoring {
     /// Writes the book of what was found. `scan` is of
     /// [`search_notebook`](crate::notebook_scan::search_notebook), made now: the saved one can
     /// be older than the lost book. `found` is what
-    /// [`OwnCards::after_restore`] says of its card records.
+    /// [`OwnCards::after_restore`] says of its card records, and `settled` what the same scan has
+    /// in final blocks: both from
+    /// [`cards_after_restore`](crate::notebook_state::cards_after_restore).
     ///
     /// The sender proof is on, and the owner is to be asked once ([`Proof::OnAskOnce`]). An
     /// entry of the lost journal that the server does not know is gone: see the module about
@@ -661,6 +666,7 @@ impl Restoring {
         keys: &NotebookKeys,
         scan: &FullScan,
         found: &AfterRestore,
+        settled: &Settled,
     ) -> Result<Book, StoreError> {
         if keys.notebook().number() != self.notebook.number() {
             return Err(StoreError::Refused("the keys of another notebook"));
@@ -672,6 +678,8 @@ impl Restoring {
             cards,
             carriers,
             cards_to_find: false,
+            settled: settled.clone(),
+            gone_cards: Vec::new(),
             proof: Proof::OnAskOnce,
             journal: Vec::new(),
             lost: Vec::new(),
@@ -683,6 +691,35 @@ impl Restoring {
 }
 
 type Carriers = BTreeMap<CardHash, Txid>;
+
+/// What was once in a block with [`FINAL`] confirmations. A scan without it is not whole, so
+/// nothing is concluded from what else that scan lacks. `Debug` shows how many.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Settled {
+    /// The latest own step (docs/NOTE-FORMAT.md 4.2). More than one only until a scan says which
+    /// of them is the latest: [`Book::answer`] does not know their order.
+    pub steps: BTreeSet<Txid>,
+    /// Every own card record, by [`CardRecord::hash`].
+    pub cards: BTreeSet<CardHash>,
+}
+
+impl core::fmt::Debug for Settled {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Settled({} steps, {} cards)", self.steps.len(), self.cards.len())
+    }
+}
+
+/// An own card that was in no final block, and that a search of the whole notebook did not find
+/// any more. Its transaction MAY STILL ARRIVE. No `Debug`: it has a name.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GoneCard {
+    /// [`CardRecord::hash`]
+    pub card: CardHash,
+    pub number: u8,
+    pub name: String,
+    /// The owner has seen it.
+    told: bool,
+}
 
 fn cards_of(notebook: &Notebook, found: &AfterRestore) -> Result<(WrittenCards, Carriers), StoreError> {
     let mut carriers = Carriers::new();
@@ -949,6 +986,9 @@ struct State {
     /// The list was dropped, and is empty and not known until it is made from the chain. A new
     /// card alone would hide that older ones are missing, so it is not added meanwhile.
     cards_to_find: bool,
+    settled: Settled,
+    /// Each card once. It stays after the owner was told, for its name.
+    gone_cards: Vec<GoneCard>,
     proof: Proof,
     /// The latest at the end.
     journal: Vec<Entry>,
@@ -1011,6 +1051,50 @@ impl Book {
     /// The transaction that carries an own card, by [`Card::hash`](notes_core::note_format::card::Card::hash).
     pub fn carrier(&self, card: &CardHash) -> Option<&Txid> {
         self.state.carriers.get(card)
+    }
+
+    pub fn settled(&self) -> &Settled {
+        &self.state.settled
+    }
+
+    /// Adds what a scan has in final blocks. `now.steps` takes the place of the steps here, unless
+    /// it is empty: the caller gives the latest one, and only of a scan in which those here are
+    /// final, too. No card ever leaves the list.
+    pub fn settle(&mut self, keys: &NotebookKeys, now: Settled) -> Result<(), StoreError> {
+        let mut next = self.state.settled.clone();
+        if !now.steps.is_empty() {
+            next.steps = now.steps;
+        }
+        next.cards.extend(now.cards);
+        if next == self.state.settled {
+            return Ok(());
+        }
+        self.change(keys, |state| {
+            state.settled = next;
+            Ok(())
+        })
+    }
+
+    /// The own cards that are gone and that the owner has not been told of, until
+    /// [`Self::told_of_cards`] or until they are found again.
+    pub fn gone_cards(&self) -> impl Iterator<Item = &GoneCard> {
+        self.state.gone_cards.iter().filter(|gone| !gone.told)
+    }
+
+    /// The names of all cards that are gone, also of those that the owner was told of.
+    pub fn gone_names(&self) -> impl Iterator<Item = &str> {
+        self.state.gone_cards.iter().map(|gone| gone.name.as_str())
+    }
+
+    /// The owner has seen that these cards are gone AND that each may still arrive.
+    pub fn told_of_cards(&mut self, keys: &NotebookKeys, seen: &[CardHash]) -> Result<(), StoreError> {
+        if !self.gone_cards().any(|gone| seen.contains(&gone.card)) {
+            return Ok(());
+        }
+        self.change(keys, |state| {
+            state.gone_cards.iter_mut().filter(|gone| seen.contains(&gone.card)).for_each(|gone| gone.told = true);
+            Ok(())
+        })
     }
 
     pub fn proof(&self) -> Proof {
@@ -1130,7 +1214,16 @@ impl Book {
     ///
     /// [`StoreError::Waits`] if an entry of the journal has a card that is not in `found`, and
     /// the server has nothing else that takes its place: the list would miss it.
-    pub fn cards_from_chain(&mut self, keys: &NotebookKeys, found: &AfterRestore) -> Result<(), StoreError> {
+    ///
+    /// `gone` are cards of the list that a search of the whole notebook did not find. The same
+    /// write puts those that `found` does not have either into [`Self::gone_cards`]. A card
+    /// there that is in `found` again leaves it.
+    pub fn cards_from_chain(
+        &mut self,
+        keys: &NotebookKeys,
+        found: &AfterRestore,
+        gone: &BTreeSet<CardHash>,
+    ) -> Result<(), StoreError> {
         let (cards, carriers) = cards_of(&self.notebook, found)?;
         let network = self.notebook.network();
         let record = |entry: &Entry| CardRecord::of(&entry.tx, network).map(|record| record.hash());
@@ -1145,6 +1238,15 @@ impl Book {
             return Err(StoreError::Waits);
         }
         self.change(keys, |state| {
+            let is_back = |hash: &CardHash| carriers.contains_key(hash);
+            state.gone_cards.retain(|g| !is_back(&g.card) && !gone.contains(&g.card));
+            for card in state.cards.cards() {
+                let (hash, card) = (card.card().card().hash(card.origin()), card.card().card());
+                if gone.contains(&hash) && !is_back(&hash) {
+                    let (number, name) = (card.number(), card.name().to_owned());
+                    state.gone_cards.push(GoneCard { card: hash, number, name, told: false });
+                }
+            }
             (state.cards, state.carriers, state.cards_to_find) = (cards, carriers, false);
             Ok(())
         })
@@ -1529,7 +1631,11 @@ impl State {
         if let Some(index) = made.change {
             self.addresses.mark_used(CHANGE, index, true).map_err(StoreError::Addresses)?;
         }
+        if classify(&made.tx).is_step() {
+            self.settled.steps.insert(made.txid());
+        }
         let record = CardRecord::of(&made.tx, self.cards.network());
+        self.settled.cards.extend(record.iter().map(CardRecord::hash));
         if record.is_some_and(|record| !self.carriers.contains_key(&record.hash())) {
             self.forget_cards();
         }
@@ -1592,6 +1698,18 @@ impl State {
             cards: value(self.cards.to_json())?,
             carriers: carriers.collect::<Result<_, _>>()?,
             cards_to_find: self.cards_to_find,
+            final_steps: self.settled.steps.iter().map(txid_hex).collect(),
+            final_cards: self.settled.cards.iter().map(hex::encode).collect(),
+            gone_cards: self
+                .gone_cards
+                .iter()
+                .map(|gone| SavedGone {
+                    card: hex::encode(gone.card),
+                    number: gone.number,
+                    name: gone.name.clone(),
+                    told: gone.told,
+                })
+                .collect(),
             proof: self.proof,
             journal: self.journal.iter().map(Entry::to_saved).collect(),
             lost: self
@@ -1660,12 +1778,32 @@ impl State {
             let id = |text: Option<String>| text.as_deref().map(txid_from_hex).transpose().map_err(no);
             lost.push(Lost { entry: entry(saved)?, why, by: id(by)?, parent: id(parent)? });
         }
+        let card_hash = |text: String| {
+            let mut hash = CardHash::default();
+            hex::decode_to_slice(text, &mut hash).map(|()| hash)
+        };
+        let mut settled = Settled::default();
+        for step in &saved.final_steps {
+            if !settled.steps.insert(txid_from_hex(step).map_err(no)?) {
+                return Err(Bad::Unreadable);
+            }
+        }
+        for card in saved.final_cards {
+            if !settled.cards.insert(card_hash(card).map_err(no)?) {
+                return Err(Bad::Unreadable);
+            }
+        }
+        let mut gone_cards: Vec<GoneCard> = Vec::new();
+        for SavedGone { card, number, name, told } in saved.gone_cards {
+            let card = card_hash(card).map_err(no)?;
+            if carriers.contains_key(&card) || gone_cards.iter().any(|gone| gone.card == card) {
+                return Err(Bad::Unreadable);
+            }
+            gone_cards.push(GoneCard { card, number, name, told });
+        }
         let mut marks = BTreeMap::new();
         for m in saved.marks {
-            let sender = m.sender.map(|text| {
-                let mut hash = CardHash::default();
-                hex::decode_to_slice(text, &mut hash).map(|()| hash)
-            });
+            let sender = m.sender.map(card_hash);
             let given = Marks {
                 read: m.read,
                 hidden: m.hidden,
@@ -1676,7 +1814,8 @@ impl State {
                 return Err(Bad::Unreadable);
             }
         }
-        Ok(State { addresses, cards, carriers, cards_to_find, proof: saved.proof, journal, lost, marks })
+        let proof = saved.proof;
+        Ok(State { addresses, cards, carriers, cards_to_find, settled, gone_cards, proof, journal, lost, marks })
     }
 }
 
@@ -1692,6 +1831,10 @@ struct SavedBook {
     /// For each of the cards, in their order.
     carriers: Vec<String>,
     cards_to_find: bool,
+    /// [`Settled`]
+    final_steps: Vec<String>,
+    final_cards: Vec<String>,
+    gone_cards: Vec<SavedGone>,
     proof: Proof,
     journal: Vec<SavedEntry>,
     lost: Vec<SavedLost>,
@@ -1717,6 +1860,15 @@ struct SavedLost {
     by: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     parent: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedGone {
+    card: String,
+    number: u8,
+    name: String,
+    told: bool,
 }
 
 #[derive(Serialize, Deserialize)]

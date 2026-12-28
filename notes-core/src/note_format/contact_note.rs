@@ -249,16 +249,31 @@ pub fn open_received_note(
     is_mine: &dyn Fn(&[u8]) -> bool,
     password: Option<&str>,
 ) -> Result<ReceivedNote, OpenError> {
-    open_with_numbers(note, cards, numbers_to_try(own_records), is_mine, password)
+    count_open_received_note(note, cards, own_records, is_mine, password, &mut 0)
 }
 
-/// [`open_received_note`] with the card numbers to try.
-pub(super) fn open_with_numbers(
+/// [`open_received_note`]. `tries` goes up by one for each card tried on an own output, whatever
+/// comes of it: for a caller that limits its work.
+pub fn count_open_received_note(
+    note: &SealedNote,
+    cards: &AllCardKeys,
+    own_records: usize,
+    is_mine: &dyn Fn(&[u8]) -> bool,
+    password: Option<&str>,
+    tries: &mut usize,
+) -> Result<ReceivedNote, OpenError> {
+    let numbers = numbers_to_try(own_records);
+    try_numbers(note, cards, numbers, is_mine, password, tries)
+}
+
+/// [`count_open_received_note`] with the card numbers to try.
+pub(super) fn try_numbers(
     note: &SealedNote,
     cards: &AllCardKeys,
     numbers: impl IntoIterator<Item = u8>,
     is_mine: &dyn Fn(&[u8]) -> bool,
     password: Option<&str>,
+    tries: &mut usize,
 ) -> Result<ReceivedNote, OpenError> {
     let opening = note.read(cards.network())?;
     let mine = |i: &usize| is_mine(&note.recipients[*i]);
@@ -271,7 +286,7 @@ pub(super) fn open_with_numbers(
         let Ok(keys) = cards.of_card(number) else {
             continue;
         };
-        if let Some((index, k)) = fitting(&opening, &mine, &keys) {
+        if let Some((index, k)) = fitting(&opening, &mine, &keys, tries) {
             let content = opening.open(&k, password)?;
             return Ok(ReceivedNote {
                 content,
@@ -289,9 +304,11 @@ fn fitting(
     opening: &Opening<'_>,
     mine: &[usize],
     keys: &CardKeys,
+    tries: &mut usize,
 ) -> Option<(usize, Zeroizing<[u8; 32]>)> {
     let receive = keys.receive.expand();
     mine.iter().find_map(|index| {
+        *tries += 1;
         let shared = receive.decaps(opening.parts.entries[*index].ciphertext)?;
         Some((*index, opening.note_key(*index, &shared)?))
     })
