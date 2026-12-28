@@ -4,8 +4,12 @@
 //! | File | Holds | Read | OS backup |
 //! |---|---|---|---|
 //! | `nbk-index-<net>-<fp8>.json` | the list: number, name, archived, last balance and count | while locked | yes |
-//! | `nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, proof setting, journal, marks | unlocked | no: an old copy could name an old card |
-//! | `nbk-scan-<net>-<fp8>-<n>.json` | [`NotebookScan`] | while locked | no |
+//! | `nbk-local/nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, proof setting, journal, what was lost, marks | unlocked | no: an old copy could name an old card |
+//! | `nbk-local/nbk-scan-<net>-<fp8>-<n>.json` | [`NotebookScan`] | while locked | no |
+//! | `nbk-local/nbk.lock` | nothing: who holds it may write | | no |
+//!
+//! The folder `nbk-local` as a whole is kept out of the backup, and with it every unfinished
+//! file and every one that was set aside. Whoever erases the wallet removes the folder.
 //!
 //! The contacts file (`nbk-cards-`) is not here yet. No key, phrase, password or opened
 //! private text is in any of them.
@@ -28,12 +32,15 @@
 //!
 //! **Writing** replaces the whole file at once ([`write_atomic`]), and only if it still is
 //! what this program read or wrote last: a second writer gets [`StoreError::Changed`] and
-//! reads again. The lock is one of this process. Two processes that write in the same moment
-//! are not kept apart. After ANY error of a write it is not known which of the two versions
-//! is on the disk; both are whole. The one in memory stays the old one.
+//! reads again. From that look to the end of the write a lock is held, against other threads
+//! and, where the system has file locks, other processes. Rust has none on Android, where the
+//! app is one process. Who does not get it soon gets [`StoreError::Busy`]. After ANY other
+//! error of a write it is not known which of the two versions is on the disk; both are whole.
+//! The one in memory stays the old one.
 //!
 //! **A book is new or restored.** Only [`Files::new_notebook`] starts one without a search,
-//! and only for a number that the index does not have. If the book of a notebook is missing
+//! only with [`NeverUsed`], and only for a number that is in no index and has left no file.
+//! If the book of a notebook is missing
 //! or was set aside, [`Files::open_book`] gives a [`Restoring`], which gives no address
 //! until there is a scan and the own cards of it.
 //!
@@ -49,21 +56,34 @@
 //!   sent ([`Book::not_sure`]), and [`Book::save_send`] takes nothing but a transaction that
 //!   spends the same coins again. So only one of the two can ever get into a block, and
 //!   nobody is paid twice;
-//! - the saved bytes are not sent again. An [`Entry`] does not give them.
+//! - what turned out not to get into a block is in [`Book::lost`], from the same write that takes
+//!   it out of the journal, until the person has seen it ([`Book::told`]). Other things can be
+//!   sent meanwhile, and the screen warns;
+//! - what was sent is not sent again from here: the journal has it without its signatures.
+//!
+//! **What this does not prevent.** A transaction can wait at other servers while the one that
+//! is asked does not see it. If the journal is lost as well, nothing here knows of it any
+//! more: its change address counts as free again, and if the person writes the payment again
+//! from other coins, both can arrive and it is paid TWICE. So before a payment is made again
+//! after a restore, or while it is in [`Book::lost`], the screen says that the earlier one may
+//! still arrive.
 //!
 //! No error and no `Debug` here shows an address, a name, a text or a path.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use bitcoin::hashes::{hash160, Hash};
 use notes_core::note_format::card::CardHash;
 use notes_core::note_format::card_record::{CardRecord, SavedCardsError, WrittenCards, SAVED_CARDS_VERSION};
 use notes_core::note_format::own_cards::{AfterRestore, OwnCard, OwnCards};
 use notes_core::note_format::parse::{split_outpoint, ParsedTx, Txid};
+use notes_core::note_format::signed::Signed;
 use notes_core::Network;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -72,7 +92,7 @@ use crate::chain::places::{txid_from_hex, txid_hex};
 use crate::notebook_account::{AddressBook, Notebook, Reservation, Settle, BOOK_VERSION as ADDRESSES_VERSION, CHANGE};
 use crate::notebook_confirm::{Facts, Role, What};
 use crate::notebook_keys::{BookKey, NotebookKeys};
-use crate::notebook_scan::{NotebookScan, SCAN_VERSION};
+use crate::notebook_scan::{FullScan, NeverUsed, NotebookScan, SCAN_VERSION};
 use crate::secret_file::write_atomic;
 use crate::Error;
 
@@ -80,6 +100,14 @@ use crate::Error;
 /// any part of a file that an older app must not drop needs a new one.
 pub const INDEX_VERSION: u64 = 1;
 pub const BOOK_VERSION: u64 = 1;
+
+/// From this many confirmations on a transaction counts as final.
+pub const FINAL: u32 = 6;
+
+const LOCAL: &str = "nbk-local";
+const LOCK: &str = "nbk.lock";
+/// How long a reader or writer waits for the lock.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 const BOOK_MARK: &str = "graffito-book ";
 const BOOK_KIND: &str = "nbk-book";
@@ -89,6 +117,10 @@ const BOOK_KIND: &str = "nbk-book";
 pub enum StoreError {
     /// The disk refused, or did not answer.
     Disk(ErrorKind),
+    /// Somebody else has the files. Nothing was written; it can be tried again.
+    Busy,
+    /// The folder of the books could not be kept out of the backup of the system.
+    Backup(ErrorKind),
     /// The file is no longer the one that was read: read it again.
     Changed,
     /// It is not sure whether an earlier transaction of this notebook was sent
@@ -104,6 +136,8 @@ impl core::fmt::Display for StoreError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             StoreError::Disk(kind) => write!(f, "a notebook file: {kind}"),
+            StoreError::Busy => f.write_str("the notebook files are in use"),
+            StoreError::Backup(kind) => write!(f, "the notebook files are not kept out of the backup: {kind}"),
             StoreError::Changed => f.write_str("the notebook file was changed meanwhile"),
             StoreError::Waits => f.write_str("it is not known whether an earlier transaction was sent"),
             StoreError::Refused(why) => f.write_str(why),
@@ -130,7 +164,6 @@ pub struct Slot<T> {
     path: PathBuf,
     /// The hash of the whole file, `None` for no file.
     seen: Option<[u8; 32]>,
-    in_backup: bool,
     of: PhantomData<fn() -> T>,
 }
 
@@ -194,32 +227,108 @@ pub struct Files {
     dir: PathBuf,
     network: Network,
     phrase: String,
-    no_backup: Arc<dyn Fn(&Path) + Send + Sync>,
 }
 
-/// One writer at a time: [`write_atomic`] has one name for its unfinished file.
-static DISK: Mutex<()> = Mutex::new(());
+/// The folders that a thread of this process works in. One at a time: [`write_atomic`] has one
+/// name for its unfinished file.
+static BUSY: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+static FREE: Condvar = Condvar::new();
+
+/// One folder, held against other threads and, by the lock of the file, other processes.
+struct Held {
+    local: PathBuf,
+    /// The lock ends when it is closed.
+    file: Option<File>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.file = None;
+        BUSY.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.local);
+        FREE.notify_all();
+    }
+}
+
+/// Tries for [`PATIENCE`], so that nobody hangs behind a process that does not go on.
+fn hold(local: &Path) -> Result<Held, StoreError> {
+    let until = Instant::now() + PATIENCE;
+    let left = || until.saturating_duration_since(Instant::now());
+    let busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
+    let waited = FREE.wait_timeout_while(busy, left(), |busy| busy.contains(local));
+    let (mut busy, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+    if waited.timed_out() {
+        return Err(StoreError::Busy);
+    }
+    busy.insert(local.into());
+    drop(busy);
+    let mut held = Held { local: local.into(), file: None };
+
+    let file = File::options().write(true).create(true).truncate(false).open(local.join(LOCK)).map_err(disk)?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if left().is_zero() => return Err(StoreError::Busy),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
+            Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => break,
+            Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Interrupted => {}
+            Err(TryLockError::Error(e)) => return Err(disk(e)),
+        }
+    }
+    held.file = Some(file);
+    Ok(held)
+}
 
 impl Files {
-    /// `phrase` is the fingerprint of [`crate::identity::index_fp8`]. `no_backup` takes a file
-    /// out of the backup of the system. That mark is lost with every write, so it is called
-    /// after each one, and when a file is read.
+    /// `phrase` is the fingerprint of [`crate::identity::index_fp8`]. This makes the folder
+    /// `nbk-local` in `dir` if there is none, and `no_backup` takes it out of the backup of the
+    /// system, at every start again.
+    ///
+    /// After an error, [`StoreError::Backup`] among them, there are no files: the caller shows
+    /// that the notebooks cannot be opened now, writes nothing, and tries again when the person
+    /// asks for it and at the next start. It never goes on without the mark.
     pub fn new(
         dir: &Path,
         network: Network,
         phrase: &str,
-        no_backup: impl Fn(&Path) + Send + Sync + 'static,
+        no_backup: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<Self, StoreError> {
         if phrase.len() != 8 || !phrase.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return Err(StoreError::Refused("not the fingerprint of a phrase"));
         }
-        Ok(Files { dir: dir.into(), network, phrase: phrase.into(), no_backup: Arc::new(no_backup) })
+        let local = dir.join(LOCAL);
+        match std::fs::create_dir(&local) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            made => made.map_err(disk)?,
+        }
+        no_backup(&local).map_err(|e| StoreError::Backup(e.kind()))?;
+        sync_dir(&local)?;
+        Ok(Files { dir: dir.into(), network, phrase: phrase.into() })
     }
 
     fn slot<T>(&self, kind: &str, number: Option<u32>) -> Slot<T> {
         let number = number.map(|n| format!("-{n}")).unwrap_or_default();
         let name = format!("{kind}-{}-{}{number}.json", self.network.as_str(), self.phrase);
-        Slot { path: self.dir.join(name), seen: None, in_backup: kind == "nbk-index", of: PhantomData }
+        let dir = if kind == "nbk-index" { self.dir.clone() } else { self.local() };
+        Slot { path: dir.join(name), seen: None, of: PhantomData }
+    }
+
+    fn local(&self) -> PathBuf {
+        self.dir.join(LOCAL)
+    }
+
+    /// Whether a notebook has left a book or a scan, also one that was set aside or not
+    /// finished.
+    fn has_left(&self, number: u32) -> Result<bool, StoreError> {
+        let of = |kind| self.slot::<()>(kind, Some(number)).path;
+        let names = [of("nbk-book"), of("nbk-scan")];
+        for entry in std::fs::read_dir(self.local()).map_err(disk)? {
+            let there = entry.map_err(disk)?.file_name();
+            let there = there.to_string_lossy();
+            if names.iter().filter_map(|path| path.file_name()).any(|n| there.starts_with(&*n.to_string_lossy())) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn check_keys(&self, keys: &NotebookKeys) -> Result<(), StoreError> {
@@ -232,34 +341,26 @@ impl Files {
         mut slot: Slot<T>,
         parse: impl FnOnce(&[u8]) -> Result<T, Bad>,
     ) -> Result<Read<T>, StoreError> {
-        let _one = DISK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _held = hold(&self.local())?;
         let Some(bytes) = read_file(&slot.path)? else {
             return Ok(Read::NoneYet(slot));
         };
         match parse(&bytes) {
             Ok(value) => {
-                self.keep_out(&slot, &slot.path);
                 slot.seen = Some(Sha256::digest(&bytes).into());
                 Ok(Read::Good(value, slot))
             }
             Err(Bad::Newer) => Ok(Read::Newer),
             Err(Bad::Unreadable) => {
-                let aside = set_aside(&slot.path)?;
-                self.keep_out(&slot, &aside);
+                set_aside(&slot.path)?;
                 Ok(Read::SetAside(slot))
             }
         }
     }
 
-    fn keep_out<T>(&self, slot: &Slot<T>, path: &Path) {
-        if !slot.in_backup {
-            (self.no_backup)(path);
-        }
-    }
-
     /// The one way of a notebook file to the disk.
     fn write<T>(&self, slot: &mut Slot<T>, bytes: &[u8]) -> Result<(), StoreError> {
-        let _one = DISK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _held = hold(&self.local())?;
         let there = read_file(&slot.path)?.map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)));
         if there != slot.seen {
             return Err(StoreError::Changed);
@@ -267,7 +368,8 @@ impl Files {
         #[cfg(test)]
         tests::fault(&slot.path, bytes)?;
         write_atomic(&slot.path, bytes).map_err(disk)?;
-        self.keep_out(slot, &slot.path);
+        #[cfg(test)]
+        tests::fault_after()?;
         // `write_atomic` does not say when this fails, and then the old file can come back.
         sync_dir(&slot.path)?;
         slot.seen = Some(Sha256::digest(bytes).into());
@@ -322,23 +424,28 @@ impl Files {
     }
 
     /// Makes a notebook on this device: its row in the index, then its book, without history.
-    /// Refused for a number that the index has or that has a book: that one exists, and an
-    /// empty book would give its addresses again. After a stop between the two writes the
-    /// notebook has a row and no book, and is restored.
-    ///
-    /// For a phrase that may have been used before, the caller searches the chain first.
+    /// `number` says where the number comes from: a search of the chain made now, or a phrase
+    /// that this app has just made. Refused for a number that the index has or that has left a
+    /// file, set aside or not: that one existed, and an empty book would give its addresses
+    /// again. The caller then puts it into the index if it is not there, and goes on with
+    /// [`Self::open_book`]. After a stop between the two writes here the notebook has a row and
+    /// no book, and is restored.
     pub fn new_notebook(
         &self,
         keys: &NotebookKeys,
         slot: &mut Slot<Index>,
         index: &mut Index,
+        never_used: NeverUsed,
         name: &str,
     ) -> Result<Book, StoreError> {
         self.check_keys(keys)?;
         let notebook = keys.notebook();
         let number = notebook.number();
+        if !never_used.is_for(notebook).map_err(StoreError::Addresses)? {
+            return Err(StoreError::Refused("another notebook was searched"));
+        }
         let book = self.slot("nbk-book", Some(number));
-        if index.notebooks.iter().any(|row| row.number == number) || read_file(&book.path)?.is_some() {
+        if index.notebooks.iter().any(|row| row.number == number) || self.has_left(number)? {
             return Err(StoreError::Refused("this notebook exists already"));
         }
         let mut more = index.clone();
@@ -357,6 +464,7 @@ impl Files {
             carriers: BTreeMap::new(),
             proof: Proof::On,
             journal: Vec::new(),
+            lost: Vec::new(),
             marks: BTreeMap::new(),
         };
         Book::start(self, book, keys, state)
@@ -413,12 +521,10 @@ fn read_file(path: &Path) -> Result<Option<Vec<u8>>, StoreError> {
 /// Makes a rename last through a loss of power. A file system that has no such call is not
 /// an error: it would end all sending there.
 fn sync_dir(path: &Path) -> Result<(), StoreError> {
-    #[cfg(test)]
-    tests::fault_after()?;
     let Some(dir) = path.parent() else {
         return Ok(());
     };
-    match std::fs::File::open(dir).and_then(|dir| dir.sync_all()) {
+    match File::open(dir).and_then(|dir| dir.sync_all()) {
         Err(e) if !matches!(e.kind(), ErrorKind::Unsupported | ErrorKind::InvalidInput) => Err(disk(e)),
         _ => Ok(()),
     }
@@ -426,21 +532,29 @@ fn sync_dir(path: &Path) -> Result<(), StoreError> {
 
 /// Gives a file the next free name. The name is taken with an empty file first, since a
 /// rename replaces whatever is there.
-fn set_aside(path: &Path) -> Result<PathBuf, StoreError> {
+fn set_aside(path: &Path) -> Result<(), StoreError> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     for n in 1..=u32::MAX {
         let aside = path.with_file_name(format!("{name}.aside-{n}"));
-        match std::fs::File::create_new(&aside) {
+        match File::create_new(&aside) {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(disk(e)),
             Ok(_) => {}
         }
-        if let Err(e) = std::fs::rename(path, &aside) {
-            let _ = std::fs::remove_file(&aside); // Our own empty one. The rename's error counts.
+        let moved = std::fs::rename(path, &aside);
+        #[cfg(test)]
+        let moved = moved.and_then(|()| tests::late_error());
+        if let Err(e) = moved {
+            // The empty one goes away again only if the file still has its old name: an error can
+            // come after the rename was made. The rename's error counts.
+            if path.try_exists().is_ok_and(|there| there) {
+                let _ = std::fs::remove_file(&aside);
+            }
             return Err(disk(e));
         }
-        sync_dir(path)?;
-        return Ok(aside);
+        #[cfg(test)]
+        tests::fault_after()?;
+        return sync_dir(path);
     }
     Err(StoreError::Disk(ErrorKind::AlreadyExists))
 }
@@ -512,20 +626,23 @@ impl Restoring {
         WrittenCards::before_restore(self.notebook.network())
     }
 
-    /// Writes the book of what was found. `scan` is one with
-    /// [`Reach::Everything`](crate::notebook_scan::Reach::Everything), made NOW: not the
-    /// saved one, which can be older than the lost book. `found` is what
+    /// Writes the book of what was found. `scan` is of
+    /// [`search_notebook`](crate::notebook_scan::search_notebook), made now: the saved one can
+    /// be older than the lost book. `found` is what
     /// [`OwnCards::after_restore`] says of its card records.
     ///
     /// The sender proof is on, and the owner is to be asked once ([`Proof::OnAskOnce`]). An
-    /// entry of the lost journal that the server does not know is gone: nobody can say any
-    /// more that it was meant to be sent.
+    /// entry of the lost journal that the server does not know is gone: see the module about
+    /// what that can cost.
     pub fn finish(
         &self,
         keys: &NotebookKeys,
-        scan: &NotebookScan,
+        scan: &FullScan,
         found: &AfterRestore,
     ) -> Result<Book, StoreError> {
+        if keys.notebook().number() != self.notebook.number() {
+            return Err(StoreError::Refused("the keys of another notebook"));
+        }
         self.files.check_keys(keys)?;
         let (cards, carriers) = cards_of(&self.notebook, found)?;
         let state = State {
@@ -534,9 +651,10 @@ impl Restoring {
             carriers,
             proof: Proof::OnAskOnce,
             journal: Vec::new(),
+            lost: Vec::new(),
             marks: BTreeMap::new(),
         };
-        let slot = Slot { path: self.slot.path.clone(), seen: self.slot.seen, in_backup: false, of: PhantomData };
+        let slot = Slot { path: self.slot.path.clone(), seen: self.slot.seen, of: PhantomData };
         Book::start(&self.files, slot, keys, state)
     }
 }
@@ -619,16 +737,12 @@ impl SentAs {
 
 /// A transaction that was given out to be sent and is in no block yet.
 ///
-/// Its bytes stay here. To send it again it is built and confirmed again from the same coins:
-/// [`Self::transaction`] is what the builder asks for. This does not compile:
-///
-/// ```compile_fail,E0616
-/// fn again(entry: &app_core::notebook_store::Entry) -> &[u8] {
-///     &entry.raw
-/// }
-/// ```
+/// It is kept without its signatures, so it cannot be sent from here. To send it again it is
+/// built, signed and confirmed again from the same coins: [`Self::transaction`] is what the
+/// builder asks for.
 #[derive(Clone)]
 pub struct Entry {
+    /// Without witnesses.
     raw: Vec<u8>,
     tx: ParsedTx,
     change: Option<u32>,
@@ -642,6 +756,31 @@ impl core::fmt::Debug for Entry {
 }
 
 impl Entry {
+    fn new(signed: &[u8], change: Option<u32>, meant: SentAs) -> Result<Self, StoreError> {
+        let bad = || StoreError::Refused("not a transaction");
+        let mut tx: bitcoin::Transaction = bitcoin::consensus::deserialize(signed).map_err(|_| bad())?;
+        tx.input.iter_mut().for_each(|input| input.witness.clear());
+        let raw = bitcoin::consensus::serialize(&tx);
+        let tx = ParsedTx::parse(&raw).map_err(|_| bad())?;
+        Ok(Entry { raw, tx, change, meant })
+    }
+
+    fn to_saved(&self) -> SavedEntry {
+        SavedEntry {
+            txid: txid_hex(&self.txid()),
+            raw: hex::encode(&self.raw),
+            change: self.change,
+            meant: self.meant,
+        }
+    }
+
+    fn from_saved(saved: SavedEntry) -> Option<Self> {
+        let SavedEntry { txid, raw, change, meant } = saved;
+        let raw = hex::decode(raw).ok()?;
+        let tx = ParsedTx::parse(&raw).ok()?;
+        (txid_hex(&tx.txid()) == txid).then_some(Entry { raw, tx, change, meant })
+    }
+
     pub fn txid(&self) -> Txid {
         self.tx.txid()
     }
@@ -665,8 +804,38 @@ fn rivals(a: &ParsedTx, b: &ParsedTx) -> bool {
     a.inputs().iter().any(|i| b.inputs().iter().any(|j| i.spends == j.spends))
 }
 
+/// A transaction that will not be in a block, by what the server showed. A server that lies
+/// about the confirmations can make this up, so the earlier one MAY STILL ARRIVE. The screen
+/// says so with it before the person makes the payment again: that is from other coins, and
+/// both could be paid.
+#[derive(Clone)]
+pub struct Lost {
+    pub entry: Entry,
+    pub why: WhyLost,
+    /// The final transaction that ended it.
+    by: Txid,
+    /// For [`WhyLost::BuiltOnLost`]: the one whose output it spends.
+    parent: Option<Txid>,
+}
+
+impl core::fmt::Debug for Lost {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Lost").field("entry", &self.entry).field("why", &self.why).finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WhyLost {
+    /// Another transaction spends one of its coins, with this many confirmations, as the server
+    /// says.
+    CoinSpent { confirmations: u32 },
+    /// It spends an output of one that is lost or was replaced.
+    BuiltOnLost,
+}
+
 /// What the server says of a transaction of the journal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Answer {
     /// None. Whatever was known stays.
     NoAnswer,
@@ -674,10 +843,18 @@ pub enum Answer {
     NotKnown,
     /// It has it, in no block.
     Waiting,
-    InBlock,
-    /// The caller states that it can never get into a block: ANOTHER transaction that IS in a
-    /// block spends one of its coins. That a server does not know it does not say this.
-    Never,
+    /// It is in a block; 1 is the newest one.
+    InBlock { confirmations: u32 },
+    /// ANOTHER transaction, that is in a block, spends one of its coins. That a server does not
+    /// know the transaction does not say this.
+    Never {
+        /// The bytes of the other one, with its signatures.
+        spender: Vec<u8>,
+        /// The bytes of the transaction that made this coin: what the signature is checked
+        /// against. Its id is in the coin, so it cannot be another one.
+        coin_from: Vec<u8>,
+        confirmations: u32,
+    },
 }
 
 /// Where the change of a transaction goes, for [`Book::save_send`].
@@ -686,7 +863,7 @@ pub enum Change {
     /// To an address from [`Book::reserve`]. If a payment turned out to have no change, the
     /// address is free again.
     Reserved(Reservation),
-    /// To the address of the transaction that this one replaces.
+    /// To the address of the transaction in the journal that this one replaces.
     AsBefore(u32),
     /// An end has none.
     None,
@@ -730,6 +907,8 @@ struct State {
     proof: Proof,
     /// The latest at the end.
     journal: Vec<Entry>,
+    /// What the person has not been told yet. Nothing is here and in the journal.
+    lost: Vec<Lost>,
     marks: BTreeMap<Txid, Marks>,
 }
 
@@ -790,9 +969,33 @@ impl Book {
         self.state.marks.get(note).cloned().unwrap_or_default()
     }
 
-    /// All that is in no block, the latest at the end: what the server is asked about.
+    /// All that is in no final block, the latest at the end.
     pub fn journal(&self) -> &[Entry] {
         &self.state.journal
+    }
+
+    /// What will not be in a block and has nothing in its place, until [`Self::told`]. The
+    /// person has to be told, and warned before paying again: see [`Lost`].
+    pub fn lost(&self) -> &[Lost] {
+        &self.state.lost
+    }
+
+    /// The person has seen that these were lost. From here on nobody asks for them any more.
+    pub fn told(&mut self, keys: &NotebookKeys, seen: &[Txid]) -> Result<(), StoreError> {
+        if !self.state.lost.iter().any(|lost| seen.contains(&lost.entry.txid())) {
+            return Ok(());
+        }
+        self.change(keys, |state| {
+            state.lost.retain(|lost| !seen.contains(&lost.entry.txid()));
+            Ok(())
+        })
+    }
+
+    /// Which transactions the server is asked about for [`Self::answer`]: the journal, what was
+    /// lost, and what ended that.
+    pub fn to_ask(&self) -> BTreeSet<Txid> {
+        let lost = self.state.lost.iter().flat_map(|lost| [lost.entry.txid(), lost.by]);
+        self.state.journal.iter().map(Entry::txid).chain(lost).collect()
     }
 
     pub fn set_proof(&mut self, keys: &NotebookKeys, on: bool) -> Result<(), StoreError> {
@@ -867,7 +1070,9 @@ impl Book {
     /// as used, and the new card. Only then it gives the bytes. After an error nothing may be
     /// sent, and nothing was given out.
     ///
-    /// `card` is the own card whose record the transaction has, `None` if it has none.
+    /// `card` is the own card whose record the transaction has, `None` if it has none. If it
+    /// takes the place of one with an own card and does not have that card itself, the list of
+    /// own cards is not known until [`Self::cards_from_chain`].
     /// Addresses of another notebook of this person that it pays are marked by the next scan
     /// of that one.
     ///
@@ -919,7 +1124,7 @@ impl Book {
         self.may_go(&tx)?;
 
         let mut next = self.state.clone();
-        let index = self.take_change(&mut next.addresses, facts, change)?;
+        let index = self.take_change(&mut next.addresses, facts, &tx, change)?;
         for output in facts.outputs() {
             if let Role::Own { notebook, place } = output.role {
                 if notebook == self.notebook.number() {
@@ -928,7 +1133,13 @@ impl Book {
                 }
             }
         }
-        match (CardRecord::of(&tx, self.notebook.network()), card) {
+        let record = CardRecord::of(&tx, self.notebook.network());
+        let has_it = |hash: &CardHash| record.as_ref().is_some_and(|record| record.hash() == *hash);
+        let mut replaced = next.journal.iter().filter(|entry| rivals(&entry.tx, &tx));
+        if replaced.any(|entry| next.card_in(entry).is_some_and(|hash| !has_it(&hash))) {
+            next.forget_cards();
+        }
+        match (record, card) {
             (None, None) => {}
             (Some(record), Some(card))
                 if card.card().hash(record.origin()) == record.hash() && is_ours(&self.notebook, card) =>
@@ -940,13 +1151,19 @@ impl Book {
             _ => return Err(StoreError::Refused("not the card of this transaction")),
         }
         next.journal.retain(|entry| entry.txid() != tx.txid());
-        next.journal.push(Entry { raw: raw.clone(), tx: tx.clone(), change: index, meant });
+        next.journal.push(Entry::new(&raw, index, meant)?);
+        next.lost.retain(|lost| lost.entry.txid() != tx.txid());
         self.save(keys, next)?;
-        // Which of the rivals the server has is open again.
-        let replaced = self.state.journal.iter().filter(|entry| rivals(&entry.tx, &tx));
-        for id in replaced.map(Entry::txid).collect::<Vec<_>>() {
-            self.known.remove(&id);
+        // Which of the rivals the server has is open again, and so is all that spends from them.
+        let journal = &self.state.journal;
+        let mut open: Vec<_> = journal.iter().filter(|entry| rivals(&entry.tx, &tx)).collect();
+        let mut done = BTreeSet::new();
+        while let Some(entry) = open.pop() {
+            if done.insert(entry.txid()) {
+                open.extend(journal.iter().filter(|child| spends_from(&child.tx, &entry.txid())));
+            }
         }
+        self.known.retain(|id| !done.contains(id));
         Ok(ToSend(raw))
     }
 
@@ -980,13 +1197,17 @@ impl Book {
         &self,
         addresses: &mut AddressBook,
         facts: &Facts,
+        tx: &ParsedTx,
         change: Change,
     ) -> Result<Option<u32>, StoreError> {
+        let before = |index| {
+            let mut journal = self.state.journal.iter();
+            journal.any(|entry| entry.change == Some(index) && rivals(&entry.tx, tx))
+        };
         let output = facts.outputs().iter().find(|output| output.role == Role::Change);
         let index = match change {
             Change::Reserved(r) if addresses.pending_change().any(|p| p == r) => r.index,
-            // The one before was handed to the network, so its address is used.
-            Change::AsBefore(index) if addresses.is_used(CHANGE, index) => index,
+            Change::AsBefore(index) if before(index) => index,
             Change::None if output.is_none() => return Ok(None),
             _ => return Err(StoreError::Refused("the change address was not reserved")),
         };
@@ -1007,16 +1228,31 @@ impl Book {
         Ok(Some(index))
     }
 
-    /// What the server says of the transactions of the journal, at every start and after each
-    /// send. One that is in a block leaves the journal, and with it its rivals and what spends
-    /// their outputs: these can never get into one.
+    /// What the server says of the transactions of [`Self::to_ask`], at every start and after
+    /// each send. One that is in a block is known. A block can still be replaced, so only from
+    /// [`FINAL`] confirmations on it leaves the journal, and with it its rivals and what spends
+    /// their outputs. The same number is needed for [`Answer::Never`], whose bytes are checked
+    /// here: they spend a coin of the entry, with a right signature. Refused if they do not;
+    /// with fewer confirmations nothing changes, and it is asked again later.
     ///
-    /// Gives back what will never be in a block and has nothing in its place. The person has
-    /// to be told: a note or a payment was not made. If one of these had an own card, the
-    /// newest card is not known until [`Self::cards_from_chain`].
-    pub fn answer(&mut self, keys: &NotebookKeys, answers: &[(Txid, Answer)]) -> Result<Vec<Entry>, StoreError> {
+    /// What will not be in a block and has nothing in its place goes to [`Self::lost`] in the
+    /// same write. If one of these had an own card, the newest card is not known until
+    /// [`Self::cards_from_chain`].
+    ///
+    /// **A lost one that the server has after all** ([`Answer::Waiting`] or
+    /// [`Answer::InBlock`]) goes back into the journal, with the lost ones whose outputs it
+    /// spends, and is treated as every other one there. It stays lost, and nothing changes:
+    ///
+    /// - until the same `answers` say that the final transaction that ended it is not final any
+    ///   more. Both cannot be true, and the final one counts;
+    /// - if it is in no final block and what it spends from is not here any more. Nothing could
+    ///   ever settle it, and the notebook would wait for it for ever.
+    ///
+    /// **A server that lies** can still make up the confirmations, of the entry and of a
+    /// spender that was really signed and never got into a block. It cannot make up a spender.
+    pub fn answer(&mut self, keys: &NotebookKeys, answers: &[(Txid, Answer)]) -> Result<(), StoreError> {
         let (mut next, mut known) = (self.state.clone(), self.known.clone());
-        let mut lost = Vec::new();
+        next.take_back(answers);
         for (id, answer) in answers {
             let Some(at) = next.journal.iter().position(|entry| entry.txid() == *id) else {
                 continue;
@@ -1025,32 +1261,125 @@ impl Book {
                 Answer::NoAnswer => {}
                 Answer::NotKnown => drop(known.remove(id)),
                 Answer::Waiting => drop(known.insert(*id)),
-                Answer::InBlock => lost.extend(next.in_block(at)?),
-                Answer::Never => {
-                    let dead = next.journal.remove(at);
-                    lost.extend(next.never(vec![dead], None));
+                Answer::InBlock { confirmations } if *confirmations >= FINAL => {
+                    next.in_block(at, *confirmations)?;
+                }
+                Answer::InBlock { confirmations: 0 } => {}
+                Answer::InBlock { .. } => drop(known.insert(*id)),
+                Answer::Never { spender, coin_from, confirmations } => {
+                    let by = takes_a_coin(spender, coin_from, &next.journal[at].tx)
+                        .ok_or(StoreError::Refused("this does not spend a coin of the transaction"))?;
+                    if *confirmations >= FINAL {
+                        let entry = next.journal.remove(at);
+                        let why = WhyLost::CoinSpent { confirmations: *confirmations };
+                        next.never(vec![Lost { entry, why, by, parent: None }], None);
+                    }
                 }
             }
         }
-        if next.journal.len() != self.state.journal.len() {
+        if next.ids() != self.state.ids() {
             self.save(keys, next)?;
         }
         known.retain(|id| self.state.journal.iter().any(|entry| entry.txid() == *id));
         self.known = known;
-        Ok(lost)
+        Ok(())
     }
 }
 
+fn spends_from(tx: &ParsedTx, made_by: &Txid) -> bool {
+    tx.inputs().iter().any(|input| split_outpoint(&input.spends).0 == *made_by)
+}
+
+/// The id of `spender`, if it is another transaction that spends a coin of `tx` and the owner of
+/// the coin signed it.
+fn takes_a_coin(spender: &[u8], coin_from: &[u8], tx: &ParsedTx) -> Option<Txid> {
+    let (other, before) = (ParsedTx::parse(spender).ok()?, ParsedTx::parse(coin_from).ok()?);
+    let id = other.txid();
+    let signed = |coin| Signed::check_spend(&id, spender, coin, &before).is_ok();
+    (id != tx.txid() && tx.inputs().iter().any(|input| signed(&input.spends))).then_some(id)
+}
+
 impl State {
-    fn in_block(&mut self, at: usize) -> Result<Vec<Entry>, StoreError> {
+    /// The hash of the own card that the list has from this transaction.
+    fn card_in(&self, entry: &Entry) -> Option<CardHash> {
+        let hash = CardRecord::of(&entry.tx, self.cards.network())?.hash();
+        (self.carriers.get(&hash) == Some(&entry.txid())).then_some(hash)
+    }
+
+    /// Which own cards there are is not known until the chain was asked.
+    fn forget_cards(&mut self) {
+        self.cards = WrittenCards::before_restore(self.cards.network());
+        self.carriers.clear();
+    }
+
+    /// What is in the journal and what was lost.
+    fn ids(&self) -> (Vec<Txid>, Vec<Txid>) {
+        let lost = self.lost.iter().map(|lost| lost.entry.txid());
+        (self.journal.iter().map(Entry::txid).collect(), lost.collect())
+    }
+
+    /// Puts what was lost and is there after all back into the journal: see [`Book::answer`].
+    fn take_back(&mut self, answers: &[(Txid, Answer)]) {
+        let said = |id: Txid| answers.iter().filter(move |(of, _)| *of == id).map(|(_, answer)| answer);
+        let not_final = |answer: &Answer| match answer {
+            Answer::NotKnown | Answer::Waiting => true,
+            Answer::InBlock { confirmations } => (1..FINAL).contains(confirmations),
+            Answer::NoAnswer | Answer::Never { .. } => false,
+        };
+        let is_final = |answer: &Answer| matches!(answer, Answer::InBlock { confirmations } if *confirmations >= FINAL);
+        let open = |lost: &Lost| said(lost.by).any(not_final) && !said(lost.by).any(is_final);
+
+        let mut back = BTreeSet::new();
+        for lost in self.lost.iter().filter(|lost| open(lost)) {
+            let id = lost.entry.txid();
+            let in_final = said(id).any(is_final);
+            let there = |answer| matches!(answer, &Answer::Waiting | &Answer::InBlock { confirmations: 1.. });
+            if !in_final && !said(id).any(there) {
+                continue;
+            }
+            let (mut line, mut parent, mut whole) = (vec![id], lost.parent, true);
+            while let Some(id) = parent {
+                if self.journal.iter().any(|entry| entry.txid() == id) {
+                    break;
+                }
+                let Some(before) = self.lost.iter().find(|lost| lost.entry.txid() == id && open(lost)) else {
+                    whole = false;
+                    break;
+                };
+                line.push(id);
+                parent = before.parent;
+            }
+            if whole {
+                back.extend(line);
+            } else if in_final {
+                back.insert(id);
+            }
+        }
+        let (found, lost): (Vec<_>, _) =
+            std::mem::take(&mut self.lost).into_iter().partition(|lost| back.contains(&lost.entry.txid()));
+        self.lost = lost;
+        for Lost { entry, .. } in found {
+            // The list of own cards was made without this one.
+            if CardRecord::of(&entry.tx, self.cards.network()).is_some() && self.card_in(&entry).is_none() {
+                self.forget_cards();
+            }
+            self.journal.push(entry);
+        }
+    }
+
+    fn in_block(&mut self, at: usize, confirmations: u32) -> Result<(), StoreError> {
         let made = self.journal.remove(at);
         if let Some(index) = made.change {
             self.addresses.mark_used(CHANGE, index, true).map_err(StoreError::Addresses)?;
         }
         self.carried_by(&made);
-        let (dead, rest) = std::mem::take(&mut self.journal).into_iter().partition(|e| rivals(&e.tx, &made.tx));
+        let (dead, rest): (Vec<_>, _) =
+            std::mem::take(&mut self.journal).into_iter().partition(|e| rivals(&e.tx, &made.tx));
         self.journal = rest;
-        Ok(self.never(dead, Some(&made)))
+        let why = WhyLost::CoinSpent { confirmations };
+        let ended = |entry| Lost { entry, why, by: made.txid(), parent: None };
+        self.never(dead.into_iter().map(ended).collect(), Some(&made));
+        Ok(())
     }
 
     /// The own card in a transaction has it as its carrier from now on.
@@ -1061,38 +1390,31 @@ impl State {
         }
     }
 
-    /// `dead` have left the journal. What spends their outputs leaves it too. Gives those with
-    /// nothing in their place.
-    fn never(&mut self, mut dead: Vec<Entry>, made: Option<&Entry>) -> Vec<Entry> {
-        let mut lost = Vec::new();
-        while let Some(entry) = dead.pop() {
-            let spends_it = |e: &Entry| e.tx.inputs().iter().any(|i| split_outpoint(&i.spends).0 == entry.txid());
-            let (more, rest) = std::mem::take(&mut self.journal).into_iter().partition(spends_it);
+    /// `dead` have left the journal. What spends their outputs leaves it too. Those with nothing
+    /// in their place are lost.
+    fn never(&mut self, mut dead: Vec<Lost>, made: Option<&Entry>) {
+        while let Some(Lost { entry, why, by, parent }) = dead.pop() {
+            let id = entry.txid();
+            let (more, rest): (Vec<_>, _) =
+                std::mem::take(&mut self.journal).into_iter().partition(|e| spends_from(&e.tx, &id));
             self.journal = rest;
-            dead.extend::<Vec<Entry>>(more);
+            let built = |entry| Lost { entry, why: WhyLost::BuiltOnLost, by, parent: Some(id) };
+            dead.extend(more.into_iter().map(built));
 
-            let others = self.journal.iter().chain(&dead).chain(made);
+            let others = self.journal.iter().chain(dead.iter().map(|lost| &lost.entry)).chain(made);
             let instead: Vec<Entry> = others.filter(|e| rivals(&e.tx, &entry.tx)).cloned().collect();
-            if let Some(record) = CardRecord::of(&entry.tx, self.cards.network()) {
-                let hash = record.hash();
-                if self.carriers.get(&hash) == Some(&entry.txid()) {
-                    let has_it = |e: &&Entry| {
-                        CardRecord::of(&e.tx, self.cards.network()).is_some_and(|r| r.hash() == hash)
-                    };
-                    match instead.iter().find(has_it) {
-                        Some(other) => self.carried_by(&other.clone()),
-                        None => {
-                            self.cards = WrittenCards::before_restore(self.cards.network());
-                            self.carriers.clear();
-                        }
-                    }
+            if let Some(hash) = self.card_in(&entry) {
+                let network = self.cards.network();
+                let has_it = |e: &&Entry| CardRecord::of(&e.tx, network).is_some_and(|r| r.hash() == hash);
+                match instead.iter().find(has_it) {
+                    Some(other) => self.carried_by(other),
+                    None => self.forget_cards(),
                 }
             }
             if instead.is_empty() {
-                lost.push(entry);
+                self.lost.push(Lost { entry, why, by, parent });
             }
         }
-        lost
     }
 
     fn to_json(&self) -> Result<String, StoreError> {
@@ -1107,14 +1429,15 @@ impl State {
             cards: value(self.cards.to_json())?,
             carriers: carriers.collect::<Result<_, _>>()?,
             proof: self.proof,
-            journal: self
-                .journal
+            journal: self.journal.iter().map(Entry::to_saved).collect(),
+            lost: self
+                .lost
                 .iter()
-                .map(|e| SavedEntry {
-                    txid: txid_hex(&e.txid()),
-                    raw: hex::encode(&e.raw),
-                    change: e.change,
-                    meant: e.meant,
+                .map(|lost| SavedLost {
+                    entry: lost.entry.to_saved(),
+                    why: lost.why,
+                    by: txid_hex(&lost.by),
+                    parent: lost.parent.as_ref().map(txid_hex),
                 })
                 .collect(),
             marks: self
@@ -1158,14 +1481,16 @@ impl State {
             carriers.insert(card.card().card().hash(card.origin()), txid_from_hex(carrier).map_err(no)?);
         }
 
-        let mut journal: Vec<Entry> = Vec::new();
-        for SavedEntry { txid, raw, change, meant } in saved.journal {
-            let raw = hex::decode(raw).map_err(no)?;
-            let tx = ParsedTx::parse(&raw).map_err(no)?;
-            if txid_hex(&tx.txid()) != txid || journal.iter().any(|e| e.txid() == tx.txid()) {
-                return Err(Bad::Unreadable);
-            }
-            journal.push(Entry { raw, tx, change, meant });
+        let mut seen = BTreeSet::new();
+        let mut entry = |saved| {
+            let entry = Entry::from_saved(saved).ok_or(Bad::Unreadable)?;
+            if seen.insert(entry.txid()) { Ok(entry) } else { Err(Bad::Unreadable) }
+        };
+        let journal = saved.journal.into_iter().map(&mut entry).collect::<Result<_, Bad>>()?;
+        let mut lost = Vec::new();
+        for SavedLost { entry: saved, why, by, parent } in saved.lost {
+            let parent = parent.as_deref().map(txid_from_hex).transpose().map_err(no)?;
+            lost.push(Lost { entry: entry(saved)?, why, by: txid_from_hex(&by).map_err(no)?, parent });
         }
         let mut marks = BTreeMap::new();
         for m in saved.marks {
@@ -1183,7 +1508,7 @@ impl State {
                 return Err(Bad::Unreadable);
             }
         }
-        Ok(State { addresses, cards, carriers, proof: saved.proof, journal, marks })
+        Ok(State { addresses, cards, carriers, proof: saved.proof, journal, lost, marks })
     }
 }
 
@@ -1200,6 +1525,7 @@ struct SavedBook {
     carriers: Vec<String>,
     proof: Proof,
     journal: Vec<SavedEntry>,
+    lost: Vec<SavedLost>,
     marks: Vec<SavedMarks>,
 }
 
@@ -1211,6 +1537,16 @@ struct SavedEntry {
     #[serde(deserialize_with = "Option::deserialize")]
     change: Option<u32>,
     meant: SentAs,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedLost {
+    entry: SavedEntry,
+    why: WhyLost,
+    by: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    parent: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]

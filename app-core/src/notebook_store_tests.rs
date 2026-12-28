@@ -1,4 +1,4 @@
-//! Tests of `notebook_store`, on real files, with published test phrases and signed
+//! Tests of `notebook_store`, on real files, with published test mnemonics and signed
 //! transactions of a made-up chain.
 
 use std::cell::Cell;
@@ -17,13 +17,14 @@ use crate::chain::{AddrStats, EsploraTx};
 use crate::identity::{index_fp8, parse_key_material, KeyMaterial};
 use crate::notebook_account::RECEIVE;
 use crate::notebook_confirm::{Lookups, Meant, MeantBehind, Paid};
-use crate::notebook_scan::{scan_notebook, NotebookSource, Reach};
+use crate::notebook_scan::{find_notebooks, scan_notebook, search_notebook, NotebookSource, Reach};
 use crate::notebook_tx::sign;
 
 const PHRASE: &str =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const OTHER: &str = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
 const NET: Network = Network::Regtest;
+const DEEP: Answer = Answer::InBlock { confirmations: FINAL };
 const TEXT: &str = "Meet me at noon";
 
 // --- a disk that fails ---
@@ -43,6 +44,15 @@ thread_local! {
     static WRITES: Cell<usize> = const { Cell::new(0) };
     /// Which of them fails, and how.
     static FAULT: Cell<Option<(usize, Fault)>> = const { Cell::new(None) };
+}
+
+thread_local! {
+    /// A file that is set aside is moved, and the system reports an error all the same.
+    static LATE_ERROR: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn late_error() -> std::io::Result<()> {
+    if LATE_ERROR.get() { Err(ErrorKind::StorageFull.into()) } else { Ok(()) }
 }
 
 fn fail_at(write: usize, fault: Fault) {
@@ -93,18 +103,27 @@ impl Dir {
     }
 
     fn files(&self) -> Files {
-        Files::new(&self.0, NET, "73c5da0a", |_| {}).unwrap()
+        Files::new(&self.0, NET, "73c5da0a", |_| Ok(())).unwrap()
     }
 
     fn names(&self) -> Vec<String> {
-        let entries = std::fs::read_dir(&self.0).unwrap();
-        let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let list = |dir: &Path| -> Vec<String> {
+            let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+            entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
+        };
+        let (mut outside, inside) = (list(&self.0), list(&self.0.join(LOCAL)));
+        outside.retain(|name| name != LOCAL);
+        // Each file is where it belongs.
+        assert!(outside.iter().all(|name| name.starts_with("nbk-index-")), "{outside:?}");
+        assert!(!inside.iter().any(|name| name.starts_with("nbk-index-")), "{inside:?}");
+        let mut names: Vec<_> = [outside, inside].concat().into_iter().filter(|name| name != LOCK).collect();
         names.sort();
         names
     }
 
     fn at(&self, name: &str) -> PathBuf {
-        self.0.join(name)
+        let dir = if name.starts_with("nbk-index-") { self.0.clone() } else { self.0.join(LOCAL) };
+        dir.join(name)
     }
 }
 
@@ -157,7 +176,11 @@ fn stranger() -> Vec<u8> {
 fn new_book(dir: &Dir) -> Book {
     let files = dir.files();
     let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
-    files.new_notebook(keys(), &mut slot, &mut Index::default(), "Diary").unwrap()
+    files.new_notebook(keys(), &mut slot, &mut Index::default(), unused(keys()), "Diary").unwrap()
+}
+
+fn unused(keys: &NotebookKeys) -> NeverUsed {
+    NeverUsed::phrase_just_made(keys.notebook()).unwrap()
 }
 
 fn open(dir: &Dir) -> Opened {
@@ -304,9 +327,8 @@ impl World {
         own.after_restore(&records.unwrap(), Some("Ana"))
     }
 
-    fn scan(&self) -> NotebookScan {
-        let mut book = AddressBook::new(keys().notebook()).unwrap();
-        scan_notebook(self, keys().notebook(), &mut book, None, Reach::Everything).unwrap()
+    fn scan(&self) -> FullScan {
+        search_notebook(self, keys().notebook()).unwrap().0
     }
 
     fn touches(&self, address: &str) -> Vec<&(Vec<u8>, ParsedTx, Option<u32>)> {
@@ -401,7 +423,12 @@ fn everything_in_a_book_comes_back() {
     assert_eq!((again.proof(), again.proof().is_on()), (Proof::Off, false));
     let [entry] = again.journal() else { panic!() };
     assert_eq!((entry.txid(), entry.meant()), (id(&facts), SentAs::CardHash));
-    assert_eq!((entry.change_index(), &entry.raw), (Some(r.index), &sent.0));
+    assert_eq!(entry.change_index(), Some(r.index));
+    // Without its signatures, in the file too.
+    assert!(entry.transaction().inputs().iter().all(|input| input.witness.is_empty()));
+    let signature = ParsedTx::parse(&sent.0).unwrap().inputs()[0].witness[0].clone();
+    let text = std::fs::read_to_string(dir.at(BOOK)).unwrap();
+    assert!(text.contains(facts.txid()) && !text.contains(&hex::encode(&signature)));
     let origin = *entry.transaction().inputs().first().map(|i| &i.spends).unwrap();
     let Present::Card(present) = again.cards().present() else { panic!() };
     assert_eq!((present.card(), present.origin()), (&card, &origin));
@@ -428,23 +455,30 @@ fn the_index_and_the_scan_come_back() {
     assert_eq!(dir.names(), [BOOK, INDEX, SCAN]);
 }
 
-/// Book and scan stay out of the backup, after every write, and their renamed copies too.
+/// One folder is marked, when it is made and at every start, and it has all but the index:
+/// [`Dir::names`] checks that for every test. Without the mark there are no files.
 #[test]
 fn only_the_index_is_in_the_backup() {
     let dir = Dir::new();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let note = seen.clone();
-    let files = Files::new(&dir.0, NET, "73c5da0a", move |path: &Path| {
-        assert!(path.exists());
-        note.lock().unwrap().push(path.file_name().unwrap().to_str().unwrap().to_string());
-    })
-    .unwrap();
-    let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
-    let mut book = files.new_notebook(keys(), &mut slot, &mut Index::default(), "").unwrap();
-    book.reserve(keys()).unwrap();
+    let start = |answer: std::io::Result<()>| {
+        let mut marked = Vec::new();
+        let files = Files::new(&dir.0, NET, "73c5da0a", |path| {
+            assert!(path.is_dir());
+            marked.push(path.to_path_buf());
+            answer
+        });
+        assert_eq!(marked, [dir.0.join("nbk-local")]);
+        files
+    };
+    let denied = || Err(ErrorKind::PermissionDenied.into());
+    assert_eq!(start(denied()).err(), Some(StoreError::Backup(ErrorKind::PermissionDenied)));
+    assert!(start(Ok(())).is_ok());
+    drop(new_book(&dir));
+    assert_eq!(start(denied()).err(), Some(StoreError::Backup(ErrorKind::PermissionDenied)));
+    assert!(start(Ok(())).is_ok());
     std::fs::write(dir.at(SCAN), "x").unwrap();
-    assert!(matches!(files.read_scan(keys().notebook()).unwrap(), Read::SetAside(_)));
-    assert_eq!(*seen.lock().unwrap(), [BOOK, BOOK, &format!("{SCAN}.aside-1")]);
+    assert!(matches!(dir.files().read_scan(keys().notebook()).unwrap(), Read::SetAside(_)));
+    assert_eq!(dir.names(), [BOOK.to_string(), INDEX.into(), format!("{SCAN}.aside-1")]);
 }
 
 /// What a person wrote, and what tells whom they paid, is in no error and no `Debug`.
@@ -458,13 +492,11 @@ fn nothing_shows_a_text_or_an_address() {
     let meant = Meant::Public { text: TEXT, to: &[], behind: None::<MeantBehind<'_>> };
     let facts = world.facts(&tx, &meant, Some(r.index));
     let sent = book.save_send(keys(), &facts, change, None).unwrap();
-    let len = sent.0.len();
-    assert_eq!(format!("{sent:?}"), format!("ToSend({len} bytes)"));
+    assert_eq!(format!("{sent:?}"), format!("ToSend({} bytes)", sent.0.len()));
+    let len = book.journal()[0].raw.len();
     assert_eq!(format!("{:?}", book.journal()[0]), format!("Entry {{ raw_len: {len}, meant: Public }}"));
 
-    let missing = Files::new(&dir.at("secret-folder"), NET, "73c5da0a", |_| {}).unwrap();
-    let mut slot = missing.slot::<Index>("nbk-index", None);
-    let failed = missing.write_index(&mut slot, &Index::default()).unwrap_err();
+    let failed = Files::new(&dir.0.join("secret-folder"), NET, "73c5da0a", |_| Ok(())).err().unwrap();
     assert_eq!(failed, StoreError::Disk(ErrorKind::NotFound));
     assert!(!failed.to_string().contains("secret-folder"), "{failed}");
 }
@@ -560,9 +592,9 @@ fn the_book_of_another_notebook_network_or_phrase_is_not_read() {
         let theirs = keys_of(words, network, number);
         let dir = Dir::new();
         let phrase = index_fp8(&material(words), NET).unwrap();
-        let files = Files::new(&dir.0, network, &phrase, |_| {}).unwrap();
+        let files = Files::new(&dir.0, network, &phrase, |_| Ok(())).unwrap();
         let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
-        drop(files.new_notebook(&theirs, &mut slot, &mut Index::default(), "").unwrap());
+        drop(files.new_notebook(&theirs, &mut slot, &mut Index::default(), unused(&theirs), "").unwrap());
         let name = format!("nbk-book-{}-{phrase}-{number}.json", network.as_str());
         std::fs::rename(dir.at(&name), dir.at(BOOK)).unwrap();
         assert_eq!(restoring(&dir).why(), WhyRestore::SetAside);
@@ -581,7 +613,7 @@ fn a_mix_up_of_the_caller_costs_no_file() {
     assert!(files.open_book(&other, own()).is_err());
     assert!(book.reserve(&next).is_err());
     assert!(book.reserve(&other).is_err());
-    assert!(Files::new(&dir.0, NET, "../../ab", |_| {}).is_err());
+    assert!(Files::new(&dir.0, NET, "../../ab", |_| Ok(())).is_err());
     let mut world = World::new(&[60_000]);
     let facts = world.card(&second().card(0, "Ana", false).unwrap(), 0);
     world.put(&ToSend(facts.bytes_to_send().unwrap().to_vec()), None);
@@ -611,7 +643,7 @@ fn a_file_of_a_newer_version_is_left_byte_for_byte() {
         assert!(matches!(open(&dir), Opened::Newer));
         assert_eq!(book.reserve(keys()), Err(StoreError::Changed));
         let Read::Good(mut index, mut slot) = files.read_index().unwrap() else { panic!() };
-        assert!(files.new_notebook(keys(), &mut slot, &mut index, "").is_err());
+        assert!(files.new_notebook(keys(), &mut slot, &mut index, unused(keys()), "").is_err());
         assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), newer);
     }
     // One that only says so is a damaged one.
@@ -674,8 +706,9 @@ fn an_index_that_is_not_as_written_is_set_aside() {
 #[test]
 fn a_disk_error_sets_nothing_aside() {
     let dir = Dir::new();
+    let files = dir.files();
     std::fs::create_dir(dir.at(BOOK)).unwrap();
-    assert!(matches!(dir.files().open_book(keys(), own()), Err(StoreError::Disk(_))));
+    assert!(matches!(files.open_book(keys(), own()), Err(StoreError::Disk(_))));
     assert_eq!(dir.names(), [BOOK]);
 
     std::fs::write(dir.at(INDEX), "damaged").unwrap();
@@ -683,6 +716,20 @@ fn a_disk_error_sets_nothing_aside() {
     let failed = dir.files().read_index();
     heal();
     assert!(matches!(failed, Err(BROKEN)));
+    assert_eq!(std::fs::read_to_string(dir.at(&format!("{INDEX}.aside-1"))).unwrap(), "damaged");
+}
+
+/// The only copy is under the new name then, and stays there.
+#[test]
+fn an_error_after_the_rename_costs_no_file() {
+    let dir = Dir::new();
+    let files = dir.files();
+    std::fs::write(dir.at(INDEX), "damaged").unwrap();
+    LATE_ERROR.set(true);
+    let failed = files.read_index();
+    LATE_ERROR.set(false);
+    assert!(matches!(failed, Err(BROKEN)));
+    assert_eq!(dir.names(), [format!("{INDEX}.aside-1")]);
     assert_eq!(std::fs::read_to_string(dir.at(&format!("{INDEX}.aside-1"))).unwrap(), "damaged");
 }
 
@@ -751,7 +798,60 @@ fn a_scan_of_an_older_book_is_not_taken() {
     assert!(good(&dir).addresses().is_used(RECEIVE, 1));
 }
 
+/// Another process has the lock: nobody waits for ever, and nothing is written.
+#[test]
+fn a_lock_of_another_process_is_waited_for_only_a_short_time() {
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let before = std::fs::read(dir.at(BOOK)).unwrap();
+    let theirs = File::options().write(true).open(dir.at(LOCK)).unwrap();
+    theirs.lock().unwrap();
+    let start = Instant::now();
+    assert_eq!(book.set_proof(keys(), false), Err(StoreError::Busy));
+    assert!(start.elapsed() < PATIENCE * 5);
+    assert!(matches!(dir.files().open_book(keys(), own()), Err(StoreError::Busy)));
+    assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), before);
+    drop(theirs);
+    book.set_proof(keys(), false).unwrap();
+}
+
 // --- new or restored ---
+
+/// The index is lost too, and only a file of the notebook tells that it existed.
+#[test]
+fn a_notebook_that_left_a_file_is_not_a_new_one() {
+    for left in [BOOK.to_string(), format!("{BOOK}.aside-1"), SCAN.into(), format!("{SCAN}.aside-3")] {
+        let dir = Dir::new();
+        let files = dir.files();
+        std::fs::write(dir.at(&left), "x").unwrap();
+        // The file of notebook 10 is not that of notebook 1.
+        std::fs::write(dir.at("nbk-book-regtest-73c5da0a-10.json"), "x").unwrap();
+        let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
+        let mut index = Index::default();
+        let made = files.new_notebook(keys(), &mut slot, &mut index, unused(keys()), "");
+        assert_eq!(made.err(), Some(StoreError::Refused("this notebook exists already")), "{left}");
+        assert!(index.notebooks.is_empty());
+        let next = keys_of(PHRASE, NET, 1);
+        files.new_notebook(&next, &mut slot, &mut index, unused(&next), "").unwrap();
+    }
+}
+
+/// The number of a new notebook comes from a search that found nothing at it, for it alone.
+#[test]
+fn a_new_notebook_needs_a_search_without_history() {
+    let dir = Dir::new();
+    let files = dir.files();
+    let numbers = |n| Notebook::from_key(&material(PHRASE), NET, n);
+    let found = find_notebooks(&World::new(&[60_000]), numbers).unwrap();
+    assert!(found.never_used(0).is_none(), "it has history");
+    assert!(found.never_used(3).is_none(), "it was not searched");
+    let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
+    let mut index = Index::default();
+    let other = files.new_notebook(keys(), &mut slot, &mut index, found.never_used(1).unwrap(), "");
+    assert_eq!(other.err(), Some(StoreError::Refused("another notebook was searched")));
+    let next = keys_of(PHRASE, NET, 1);
+    files.new_notebook(&next, &mut slot, &mut index, found.never_used(1).unwrap(), "").unwrap();
+}
 
 /// The index came back from a backup and the book did not.
 #[test]
@@ -761,7 +861,7 @@ fn a_notebook_without_its_book_is_restored() {
     std::fs::remove_file(dir.at(BOOK)).unwrap();
     let files = dir.files();
     let Read::Good(mut index, mut slot) = files.read_index().unwrap() else { panic!() };
-    let again = files.new_notebook(keys(), &mut slot, &mut index, "Diary");
+    let again = files.new_notebook(keys(), &mut slot, &mut index, unused(keys()), "Diary");
     assert!(matches!(again, Err(StoreError::Refused(_))));
 
     let mut world = World::new(&[60_000]);
@@ -794,13 +894,40 @@ fn a_restore_does_not_take_the_scan_or_the_cards_of_another_notebook() {
     let world = World::new(&[60_000]);
     let found = restoring(&dir);
     let second_book = keys_of(PHRASE, NET, 1);
-    let mut addresses = AddressBook::new(second_book.notebook()).unwrap();
-    let theirs = scan_notebook(&world, second_book.notebook(), &mut addresses, None, Reach::Everything).unwrap();
+    let (theirs, _) = search_notebook(&world, second_book.notebook()).unwrap();
     assert!(found.finish(keys(), &theirs, &world.restored()).is_err());
+    // Nor the keys of that one, with its own scan or with ours.
+    let refused = StoreError::Refused("the keys of another notebook");
+    for scan in [&theirs, &world.scan()] {
+        assert_eq!(found.finish(&second_book, scan, &world.restored()).err(), Some(refused.clone()));
+    }
     assert!(dir.names().is_empty());
 }
 
 // --- sending ---
+
+/// "As before" is the address of a transaction that this one replaces, not any used one.
+#[test]
+fn a_change_address_is_used_again_only_by_a_replacement() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000, 50_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let first = world.moved(0, r.index, 2);
+    book.save_send(keys(), &first, change, None).unwrap();
+    book.answer(keys(), &[(id(&first), Answer::Waiting)]).unwrap();
+    let refused = Err(StoreError::Refused("the change address was not reserved"));
+    let beside = world.moved(1, r.index, 2);
+    assert_eq!(book.save_send(keys(), &beside, Change::AsBefore(r.index), None).map(drop), refused);
+    // A replacement at an address that is used, and not by what it replaces.
+    let (r2, change2) = reserved(&mut book);
+    let second = world.moved(1, r2.index, 2);
+    book.save_send(keys(), &second, change2, None).unwrap();
+    book.answer(keys(), &[(id(&second), Answer::Waiting)]).unwrap();
+    let mixed = world.moved(0, r2.index, 9);
+    assert_eq!(book.save_send(keys(), &mixed, Change::AsBefore(r2.index), None).map(drop), refused);
+    book.save_send(keys(), &world.moved(0, r.index, 9), Change::AsBefore(r.index), None).unwrap();
+}
 
 /// Every write of a whole send fails in every way, and the app starts again. The state is
 /// always one that the rule names, no bytes came out without their entry on the disk, and
@@ -819,14 +946,15 @@ fn a_stop_at_any_step_of_a_send() {
         let result = (|| {
             let files = dir.files();
             let Read::NoneYet(mut slot) = files.read_index()? else { panic!() };
-            let mut book = files.new_notebook(keys(), &mut slot, &mut Index::default(), "")?;
+            let mut book = files.new_notebook(keys(), &mut slot, &mut Index::default(), unused(keys()), "")?;
             done.0 = 1;
             let r = book.reserve(keys())?;
             done.0 = 2;
             let sent = book.save_send(keys(), facts, Change::Reserved(r), Some(card))?;
             done.0 = 3;
             done.1 = !sent.into_bytes().is_empty();
-            assert!(book.answer(keys(), &[(id(facts), Answer::InBlock)])?.is_empty());
+            book.answer(keys(), &[(id(facts), DEEP)])?;
+            assert!(book.lost().is_empty());
             done.0 = 4;
             Ok(())
         })();
@@ -939,7 +1067,8 @@ fn an_uncertain_send_waits_or_is_built_again_from_the_same_coins() {
     let (r2, change2) = reserved(&mut book);
     let beside = world.paid(&[1], stranger(), 5_000, r2.index, 2);
     for answer in [Answer::NoAnswer, Answer::NotKnown] {
-        assert!(book.answer(keys(), &[(id(&first), answer)]).unwrap().is_empty());
+        book.answer(keys(), &[(id(&first), answer)]).unwrap();
+        assert!(book.lost().is_empty());
         assert_eq!(book.save_send(keys(), &beside, change2, None).unwrap_err(), StoreError::Waits);
         assert_eq!(unsure(&book), [id(&first)]);
     }
@@ -951,14 +1080,16 @@ fn an_uncertain_send_waits_or_is_built_again_from_the_same_coins() {
     // The server has one of the two, and it does not matter which.
     for known in [&first, &again] {
         let mut book = good(&dir);
-        assert!(book.answer(keys(), &[(id(known), Answer::Waiting)]).unwrap().is_empty());
+        book.answer(keys(), &[(id(known), Answer::Waiting)]).unwrap();
+        assert!(book.lost().is_empty());
         assert!(unsure(&book).is_empty());
         assert_eq!(book.journal().len(), 2);
         // Nothing of that is saved: the next start asks again.
         assert_eq!(unsure(&good(&dir)).len(), 2);
     }
     let mut book = good(&dir);
-    assert!(book.answer(keys(), &[(id(&first), Answer::InBlock)]).unwrap().is_empty());
+    book.answer(keys(), &[(id(&first), DEEP)]).unwrap();
+    assert!(book.lost().is_empty());
     let (r2, change2) = reserved(&mut book);
     let beside = world.paid(&[1], stranger(), 5_000, r2.index, 2);
     book.save_send(keys(), &beside, change2, None).unwrap();
@@ -1015,10 +1146,284 @@ fn a_send_that_can_never_be_made_is_given_back() {
     book.save_send(keys(), &next, change2, None).unwrap();
 
     let mut book = good(&dir);
-    let lost = book.answer(keys(), &[(id(&first), Answer::Never)]).unwrap();
-    let lost: BTreeSet<_> = lost.iter().map(Entry::txid).collect();
-    assert_eq!(lost, [id(&first), id(&next)].into());
+    let coin_from = world.txs[0].0.clone();
+    let other = world.moved(0, 6, 9).bytes_to_send().unwrap().to_vec();
+    let never = |spender: &[u8], coin_from: &[u8], confirmations| {
+        let (spender, coin_from) = (spender.to_vec(), coin_from.to_vec());
+        [(id(&first), Answer::Never { spender, coin_from, confirmations })]
+    };
+    let mut forged: bitcoin::Transaction = bitcoin::consensus::deserialize(&other).unwrap();
+    let mut unsigned = forged.clone();
+    unsigned.input[0].witness.clear();
+    // The same signature on another amount.
+    forged.output[0].value -= bitcoin::Amount::ONE_SAT;
+    let [forged, unsigned] = [forged, unsigned].map(|tx| bitcoin::consensus::serialize(&tx));
+    let beside = world.moved(1, 6, 9).bytes_to_send().unwrap().to_vec();
+    for (what, spender, coin_from) in [
+        ("another amount", &forged, &coin_from),
+        ("no signature", &unsigned, &coin_from),
+        ("another coin", &beside, &coin_from),
+        ("itself", &sent.0, &coin_from),
+        ("a coin of another transaction", &other, &other),
+        ("no transaction", &vec![1, 2], &coin_from),
+    ] {
+        let result = book.answer(keys(), &never(spender, coin_from, 100));
+        assert!(matches!(result, Err(StoreError::Refused(_))), "{what}");
+    }
+    book.answer(keys(), &never(&other, &coin_from, FINAL - 1)).unwrap();
+    assert!(book.lost().is_empty());
+    assert_eq!((book.journal().len(), unsure(&book).len()), (2, 2));
+
+    book.answer(keys(), &never(&other, &coin_from, FINAL)).unwrap();
+    let lost: BTreeMap<_, _> = book.lost().iter().map(|lost| (lost.entry.txid(), lost.why)).collect();
+    let spent = WhyLost::CoinSpent { confirmations: FINAL };
+    assert_eq!(lost, [(id(&first), spent), (id(&next), WhyLost::BuiltOnLost)].into());
     assert!(good(&dir).journal().is_empty());
+}
+
+/// A send, one that spends its change, and what can end both. Coin 1 has nothing to do with them.
+struct Chain {
+    dir: Dir,
+    world: World,
+    first: Facts,
+    child: Facts,
+    other: Txid,
+    never: Answer,
+}
+
+/// With `card`, the first one carries it, and there is no coin 1.
+fn chain(card: Option<&OwnCard>) -> Chain {
+    let dir = Dir::new();
+    let mut world = World::new(if card.is_some() { &[60_000] } else { &[60_000, 50_000] });
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let first = card.map_or_else(|| world.moved(0, r.index, 2), |card| world.card(card, r.index));
+    let sent = book.save_send(keys(), &first, change, card).unwrap();
+    world.put(&sent, None);
+    book.answer(keys(), &[(id(&first), Answer::Waiting)]).unwrap();
+    let tx = ParsedTx::parse(&sent.0).unwrap();
+    let at = tx.outputs().iter().position(|o| o.script_pubkey == script(CHANGE, r.index)).unwrap();
+    let place = Place { chain: 1, index: r.index };
+    world.coins.push(Coin { outpoint: tx.outpoint(at).unwrap(), sats: tx.outputs()[at].value, place, confirmed: false });
+    let (r2, change2) = reserved(&mut book);
+    let child = world.moved(world.coins.len() - 1, r2.index, 2);
+    book.save_send(keys(), &child, change2, None).unwrap();
+    let other = world.moved(0, 6, 9);
+    let spender = other.bytes_to_send().unwrap().to_vec();
+    let never = Answer::Never { spender, coin_from: world.txs[0].0.clone(), confirmations: FINAL };
+    Chain { dir, first, child, other: id(&other), never, world }
+}
+
+fn journal(book: &Book) -> BTreeSet<Txid> {
+    book.journal().iter().map(Entry::txid).collect()
+}
+
+fn lost(book: &Book) -> BTreeSet<Txid> {
+    book.lost().iter().map(|lost| lost.entry.txid()).collect()
+}
+
+/// A stop at any place of the write: the send is in the journal or among the lost, never in
+/// neither, and the next start says so.
+#[test]
+fn what_was_lost_survives_a_stop_until_the_person_was_told() {
+    for fault in [Fault::Before, Fault::During, Fault::After] {
+        let c = chain(None);
+        let both = BTreeSet::from([id(&c.first), id(&c.child)]);
+        let answers = [(id(&c.first), c.never.clone())];
+        let mut book = good(&c.dir);
+        fail_at(1, fault);
+        assert_eq!(book.answer(keys(), &answers), Err(BROKEN));
+        heal();
+        assert_eq!((journal(&book), lost(&book)), (both.clone(), BTreeSet::new()), "{fault:?}");
+
+        let mut book = good(&c.dir);
+        let saved = fault == Fault::After;
+        let expected = if saved { (BTreeSet::new(), both.clone()) } else { (both.clone(), BTreeSet::new()) };
+        assert_eq!((journal(&book), lost(&book)), expected, "{fault:?}");
+        book.answer(keys(), &answers).unwrap();
+
+        // The next start has them, with the reason and without signatures.
+        let mut book = good(&c.dir);
+        assert_eq!((journal(&book), lost(&book)), (BTreeSet::new(), both.clone()));
+        let why: BTreeMap<_, _> = book.lost().iter().map(|lost| (lost.entry.txid(), lost.why)).collect();
+        assert_eq!(why[&id(&c.first)], WhyLost::CoinSpent { confirmations: FINAL });
+        assert_eq!(why[&id(&c.child)], WhyLost::BuiltOnLost);
+        let inputs = |lost: &Lost| lost.entry.transaction().inputs().iter().all(|i| i.witness.is_empty());
+        assert!(book.lost().iter().all(inputs));
+        assert_eq!(book.to_ask(), [id(&c.first), id(&c.child), c.other].into());
+
+        // Something else can be sent. That tells nobody.
+        let (r, change) = reserved(&mut book);
+        let beside = c.world.moved(1, r.index, 2);
+        book.save_send(keys(), &beside, change, None).unwrap();
+        assert_eq!(lost(&good(&c.dir)), both);
+
+        // A stop while it is written that the person was told.
+        fail_at(1, fault);
+        assert_eq!(book.told(keys(), &[id(&c.first)]), Err(BROKEN));
+        heal();
+        let mut book = good(&c.dir);
+        assert_eq!(lost(&book).contains(&id(&c.first)), !saved);
+        book.told(keys(), &[id(&c.first), [7; 32]]).unwrap();
+        assert_eq!(lost(&good(&c.dir)), [id(&c.child)].into());
+        assert_eq!(journal(&good(&c.dir)), [id(&beside)].into());
+    }
+}
+
+/// The server had made up the block of the other one, or the chain changed.
+#[test]
+fn a_lost_send_that_arrives_after_all_is_in_the_journal_again() {
+    let young = Answer::InBlock { confirmations: 1 };
+    let c = chain(None);
+    let (first, child) = (id(&c.first), id(&c.child));
+    let both = BTreeSet::from([first, child]);
+    good(&c.dir).answer(keys(), &[(first, c.never.clone())]).unwrap();
+    let before = std::fs::read(c.dir.at(BOOK)).unwrap();
+
+    // While its rival is final, or nobody says that it is not, it stays lost.
+    for there in [Answer::Waiting, young.clone(), DEEP] {
+        for rival in [None, Some(Answer::NoAnswer), Some(Answer::InBlock { confirmations: 0 }), Some(DEEP)] {
+            let mut answers = vec![(first, there.clone()), (child, there.clone())];
+            answers.extend(rival.map(|rival| (c.other, rival)));
+            good(&c.dir).answer(keys(), &answers).unwrap();
+            assert_eq!(std::fs::read(c.dir.at(BOOK)).unwrap(), before);
+        }
+    }
+    // That the rival is not final any more does not bring back what the server does not have.
+    for gone in [Answer::NoAnswer, Answer::NotKnown, Answer::InBlock { confirmations: 0 }] {
+        good(&c.dir).answer(keys(), &[(first, gone), (c.other, Answer::NotKnown)]).unwrap();
+        assert_eq!(std::fs::read(c.dir.at(BOOK)).unwrap(), before);
+    }
+
+    for there in [Answer::Waiting, young] {
+        for rival in [Answer::NotKnown, Answer::Waiting, Answer::InBlock { confirmations: FINAL - 1 }] {
+            std::fs::write(c.dir.at(BOOK), &before).unwrap();
+            let mut book = good(&c.dir);
+            book.answer(keys(), &[(first, there.clone()), (c.other, rival.clone())]).unwrap();
+            assert_eq!((journal(&book), lost(&book)), ([first].into(), [child].into()));
+            assert!(unsure(&book).is_empty());
+            // Nobody is paid twice: it is waited for again after the next start.
+            let mut book = good(&c.dir);
+            assert_eq!(unsure(&book), [first]);
+            let (r, change) = reserved(&mut book);
+            let beside = c.world.moved(1, r.index, 2);
+            assert_eq!(book.save_send(keys(), &beside, change, None).unwrap_err(), StoreError::Waits);
+            // And it can be lost again.
+            book.answer(keys(), &[(first, c.never.clone())]).unwrap();
+            assert_eq!((journal(&book), lost(&book)), (BTreeSet::new(), both.clone()));
+
+            // Who has the child has what it spends from.
+            std::fs::write(c.dir.at(BOOK), &before).unwrap();
+            let mut book = good(&c.dir);
+            book.answer(keys(), &[(child, there.clone()), (c.other, rival)]).unwrap();
+            assert_eq!((journal(&book), lost(&book)), (both.clone(), BTreeSet::new()));
+        }
+    }
+    // In a final block it is done.
+    std::fs::write(c.dir.at(BOOK), &before).unwrap();
+    let mut book = good(&c.dir);
+    book.answer(keys(), &[(child, DEEP), (first, DEEP), (c.other, Answer::NotKnown)]).unwrap();
+    assert!(good(&c.dir).journal().is_empty() && good(&c.dir).lost().is_empty());
+}
+
+/// Nothing could settle it in the journal, and the notebook would wait for ever.
+#[test]
+fn what_was_built_on_something_that_is_gone_comes_back_only_in_a_final_block() {
+    let c = chain(None);
+    let (first, child) = (id(&c.first), id(&c.child));
+    let mut book = good(&c.dir);
+    book.answer(keys(), &[(first, c.never.clone())]).unwrap();
+    book.told(keys(), &[first]).unwrap();
+    book.answer(keys(), &[(child, Answer::Waiting), (c.other, Answer::NotKnown)]).unwrap();
+    assert_eq!((journal(&book), lost(&book)), (BTreeSet::new(), [child].into()));
+    book.answer(keys(), &[(child, DEEP), (c.other, Answer::NotKnown)]).unwrap();
+    assert!(good(&c.dir).journal().is_empty() && good(&c.dir).lost().is_empty());
+}
+
+/// The very same transaction, made and confirmed again, is not in the book twice.
+#[test]
+fn a_lost_send_that_is_sent_again_is_not_lost() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let mut book = new_book(&dir);
+    // What is left is too little for a change.
+    let first = world.paid(&[0], stranger(), 59_700, 0, 2);
+    book.save_send(keys(), &first, Change::None, None).unwrap();
+    let spender = world.moved(0, 6, 9).bytes_to_send().unwrap().to_vec();
+    let never = Answer::Never { spender, coin_from: world.txs[0].0.clone(), confirmations: FINAL };
+    book.answer(keys(), &[(id(&first), never)]).unwrap();
+    assert_eq!((journal(&book), lost(&book)), (BTreeSet::new(), [id(&first)].into()));
+    book.save_send(keys(), &first, Change::None, None).unwrap();
+    assert_eq!((journal(&good(&dir)), lost(&good(&dir))), ([id(&first)].into(), BTreeSet::new()));
+}
+
+/// The list of own cards that was made meanwhile does not have its card.
+#[test]
+fn a_lost_card_that_arrives_after_all_makes_the_newest_one_unknown() {
+    let card = own().card(0, "Ana", true).unwrap();
+    let c = chain(Some(&card));
+    let mut book = good(&c.dir);
+    book.answer(keys(), &[(id(&c.first), c.never.clone())]).unwrap();
+    book.cards_from_chain(keys(), &World::new(&[60_000]).restored()).unwrap();
+    assert!(matches!(book.cards().present(), Present::NoCard(_)));
+    book.answer(keys(), &[(id(&c.first), Answer::Waiting), (c.other, Answer::NotKnown)]).unwrap();
+    assert!(matches!(good(&c.dir).cards().present(), Present::NotKnown));
+}
+
+/// A block can be replaced, and a server can lie: a young block says that the server has it,
+/// and nothing leaves the journal.
+#[test]
+fn a_young_block_ends_nothing() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let first = world.moved(0, r.index, 2);
+    let again = world.moved(0, r.index, 9);
+    book.save_send(keys(), &first, change, None).unwrap();
+    book.save_send(keys(), &again, Change::AsBefore(r.index), None).unwrap();
+    let before = std::fs::read(dir.at(BOOK)).unwrap();
+    for confirmations in 1..FINAL {
+        book.answer(keys(), &[(id(&first), Answer::InBlock { confirmations })]).unwrap();
+        assert!(book.lost().is_empty());
+        assert!(unsure(&book).is_empty());
+        assert_eq!(book.journal().len(), 2);
+    }
+    assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), before);
+    // The block is gone again.
+    book.answer(keys(), &[(id(&first), Answer::NotKnown)]).unwrap();
+    assert!(book.lost().is_empty());
+    assert_eq!(unsure(&book).len(), 2);
+    book.answer(keys(), &[(id(&first), DEEP)]).unwrap();
+    assert!(book.lost().is_empty());
+    assert!(good(&dir).journal().is_empty());
+}
+
+/// What spends from a replaced transaction is as open as that one.
+#[test]
+fn a_replacement_opens_what_was_built_on_the_old_one() {
+    let dir = Dir::new();
+    let mut world = World::new(&[60_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let first = world.moved(0, r.index, 2);
+    let sent = book.save_send(keys(), &first, change, None).unwrap();
+    book.answer(keys(), &[(id(&first), Answer::Waiting)]).unwrap();
+    world.put(&sent, None);
+    let tx = ParsedTx::parse(&sent.0).unwrap();
+    let place = Place { chain: 1, index: r.index };
+    world.coins.push(Coin { outpoint: tx.outpoint(0).unwrap(), sats: tx.outputs()[0].value, place, confirmed: false });
+    let (r2, change2) = reserved(&mut book);
+    let child = world.moved(1, r2.index, 2);
+    book.save_send(keys(), &child, change2, None).unwrap();
+    book.answer(keys(), &[(id(&child), Answer::Waiting)]).unwrap();
+    assert!(unsure(&book).is_empty());
+
+    let again = world.moved(0, r.index, 9);
+    book.save_send(keys(), &again, Change::AsBefore(r.index), None).unwrap();
+    assert_eq!(unsure(&book), [id(&first), id(&child), id(&again)]);
+    book.answer(keys(), &[(id(&again), DEEP)]).unwrap();
+    assert!(matches!(book.lost(), [lost] if lost.entry.txid() == id(&child) && lost.why == WhyLost::BuiltOnLost));
 }
 
 /// The version of a send that got into a block ends the others. If that one has the card too,
@@ -1041,7 +1446,12 @@ fn a_card_follows_the_transaction_that_carries_it() {
             (world.moved(0, r.index, 9), None)
         };
         book.save_send(keys(), &other, Change::AsBefore(r.index), carries).unwrap();
-        assert!(book.answer(keys(), &[(id(&other), Answer::InBlock)]).unwrap().is_empty());
+        // At once, not only when it is in a block.
+        let now = good(&dir);
+        assert_eq!(now.carrier(&hash), other_has_it.then(|| id(&other)).as_ref());
+        assert_eq!(matches!(now.cards().present(), Present::NotKnown), !other_has_it);
+        book.answer(keys(), &[(id(&other), DEEP)]).unwrap();
+        assert!(book.lost().is_empty());
         let mut book = good(&dir);
         if other_has_it {
             assert_eq!(book.carrier(&hash), Some(&id(&other)));
@@ -1102,7 +1512,7 @@ fn a_book_sends_nothing_of_another_notebook() {
     let files = dir.files();
     let theirs = keys_of(PHRASE, NET, 1);
     let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
-    let mut book = files.new_notebook(&theirs, &mut slot, &mut Index::default(), "").unwrap();
+    let mut book = files.new_notebook(&theirs, &mut slot, &mut Index::default(), unused(&theirs), "").unwrap();
     let r = book.reserve(&theirs).unwrap();
     let facts = World::new(&[60_000]).moved(0, r.index, 2);
     let result = book.save_send(&theirs, &facts, Change::Reserved(r), None);
