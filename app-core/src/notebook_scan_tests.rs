@@ -1,7 +1,7 @@
 //! Tests of `notebook_scan`, over a made-up chain served through the real
 //! `ChainClient`. The accounts come from made-up seeds.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use bitcoin::bip32::{ChildNumber, Xpriv, Xpub};
@@ -103,6 +103,12 @@ struct Chain {
     /// The numbers of an address do not move when a transaction is confirmed,
     /// as some backends' do not.
     blind_stats: bool,
+    /// A list has at most this many waiting transactions.
+    waiting_cap: Option<usize>,
+    /// This many lists that have waiting transactions leave all of them out.
+    hides_waiting: Cell<u32>,
+    /// A transaction that appears once the numbers of this address were given.
+    arrives: Option<(String, Transaction)>,
 }
 
 impl Chain {
@@ -114,15 +120,41 @@ impl Chain {
         address.parse::<bitcoin::Address<_>>().unwrap().assume_checked().script_pubkey()
     }
 
+    fn known(&self) -> Vec<(&Transaction, Option<u64>)> {
+        let mut known: Vec<_> = self.txs.iter().map(|(t, h)| (t, *h)).collect();
+        if let Some((address, tx)) = &self.arrives {
+            let paths = self.paths.borrow();
+            let before = &paths[..paths.len().saturating_sub(1)];
+            if before.contains(&format!("/address/{address}")) {
+                known.push((tx, None));
+            }
+        }
+        known
+    }
+
     fn history(&self, address: &str) -> Vec<(&Transaction, Option<u64>)> {
         let script = Self::script_of(address);
         let spends = |input: &TxIn| {
             let from = input.previous_output;
-            let made = self.txs.iter().find(|(t, _)| t.compute_txid() == from.txid);
+            let known = self.known();
+            let made = known.iter().find(|(t, _)| t.compute_txid() == from.txid);
             made.is_some_and(|(t, _)| t.output[from.vout as usize].script_pubkey == script)
         };
         let touches = |t: &Transaction| t.output.iter().any(|o| o.script_pubkey == script) || t.input.iter().any(spends);
-        self.txs.iter().filter(|(t, _)| touches(t)).map(|(t, h)| (t, *h)).collect()
+        self.known().into_iter().filter(|(t, _)| touches(t)).collect()
+    }
+
+    /// What the waiting transactions spend of the address's outputs.
+    fn waiting_spend(&self, address: &str) -> u64 {
+        let script = Self::script_of(address);
+        let known = self.known();
+        let inputs = known.iter().filter(|(_, h)| h.is_none()).flat_map(|(t, _)| &t.input);
+        let spent = inputs.filter_map(|i| {
+            let (made, _) = known.iter().find(|(t, _)| t.compute_txid() == i.previous_output.txid)?;
+            let output = &made.output[i.previous_output.vout as usize];
+            (output.script_pubkey == script).then(|| output.value.to_sat())
+        });
+        spent.sum()
     }
 
     fn requests(&self) -> Vec<String> {
@@ -138,7 +170,8 @@ impl Transport for &Chain {
             return Err(Error::Transport("down".into()));
         }
         if let Some(id) = path.strip_prefix("/tx/").and_then(|p| p.strip_suffix("/hex")) {
-            let held = self.wrong.get(id).or_else(|| self.txs.iter().map(|(t, _)| t).find(|t| shown(t) == id));
+            let known = self.known();
+            let held = self.wrong.get(id).or_else(|| known.iter().map(|(t, _)| *t).find(|t| shown(t) == id));
             let held = held.filter(|_| self.lacks.as_deref() != Some(id));
             return held.map(bitcoin::consensus::encode::serialize_hex).ok_or_else(|| Error::Http("404".into()));
         }
@@ -149,8 +182,19 @@ impl Transport for &Chain {
         }
         let history = self.history(address);
         if route == "txs" {
+            // Only a list that has a waiting transaction uses one up.
+            let hidden = self.hides_waiting.get();
+            if history.iter().any(|(_, height)| height.is_none()) {
+                self.hides_waiting.set(hidden.saturating_sub(1));
+            }
+            let cap = if hidden > 0 { 0 } else { self.waiting_cap.unwrap_or(usize::MAX) };
+            let mut waiting = 0;
             let list: Vec<_> = history
                 .iter()
+                .filter(|(_, height)| {
+                    waiting += usize::from(height.is_none());
+                    height.is_some() || waiting <= cap
+                })
                 .take(self.shows_only.unwrap_or(usize::MAX))
                 .map(|(t, height)| {
                     let status = serde_json::json!({"confirmed": height.is_some(), "block_height": height});
@@ -166,7 +210,7 @@ impl Transport for &Chain {
         }
         Ok(serde_json::json!({
             "chain_stats": {"tx_count": count(true)},
-            "mempool_stats": {"tx_count": count(false)},
+            "mempool_stats": {"tx_count": count(false), "spent_txo_sum": self.waiting_spend(address)},
         })
         .to_string())
     }
@@ -250,7 +294,7 @@ fn notes_are_own_steps_and_only_the_last_change_is_a_coin() {
 }
 
 #[test]
-fn searching_again_with_the_last_result_asks_only_the_numbers() {
+fn searching_again_asks_the_lists_and_no_transaction_again() {
     let txs = three_notes();
     let chain = confirmed(&txs);
     let (first, mut book) = scan(&chain);
@@ -258,8 +302,9 @@ fn searching_again_with_the_last_result_asks_only_the_numbers() {
     let saved = book.clone();
     let again = scan_notebook(&client(&chain), &notebook(), &mut book, Some(&first), Reach::Everything).unwrap();
     let paths = chain.requests();
-    assert_eq!(paths.len(), 290);
-    assert!(paths.iter().all(|p| p.matches('/').count() == 2));
+    // The numbers, and the lists of the 4 addresses with history.
+    assert_eq!(paths.len(), 290 + 8);
+    assert!(paths.iter().all(|p| !p.ends_with("/hex")));
     assert_eq!(book, saved);
     assert_eq!(again.coins, first.coins);
     assert_eq!(of(&again, &txs[1]).height, Some(100));
@@ -730,6 +775,110 @@ fn a_refresh_with_every_card_used_asks_every_mailbox() {
     refresh(&chain, &mut book, &first, 256);
     let asked = asked(&chain.requests());
     assert!((0..=u8::MAX).all(|card| asked.contains(&(0, mailbox_index(card)))));
+}
+
+// ----- what a server leaves out or damages -----
+
+#[test]
+fn searching_again_sees_a_moved_block_with_equal_numbers() {
+    let txs = three_notes();
+    let mut chain = confirmed(&txs);
+    let (first, mut book) = scan(&chain);
+    chain.txs[1].1 = Some(105);
+    let again = scan_notebook(&client(&chain), &notebook(), &mut book, Some(&first), Reach::Everything).unwrap();
+    assert_eq!(of(&again, &txs[1]).height, Some(105));
+}
+
+#[test]
+fn a_cut_list_of_waiting_payments_scans_and_is_asked_again() {
+    let mailbox = mailbox_index(1);
+    let pays = |salt| from_outside(salt, vec![pay(mine(RECEIVE, mailbox), 600)]);
+    let list = format!("/address/{}/txs", notebook().address(RECEIVE, mailbox).unwrap().address);
+    // With no waiting one listed, only the count shows that the list was cut.
+    for cap in [50, 0] {
+        let mut txs = vec![(from_outside(100, vec![pay(mine(RECEIVE, mailbox), 900)]), Some(100))];
+        txs.extend((0..51).map(|salt| (pays(salt), None)));
+        let chain = Chain { txs, waiting_cap: Some(cap), ..Chain::default() };
+        let (first, mut book) = scan(&chain);
+        assert_eq!(first.coins.len(), 1 + cap);
+        refresh(&chain, &mut book, &first, 1);
+        assert!(chain.requests().contains(&list), "cap {cap}");
+    }
+}
+
+#[test]
+fn a_list_that_leaves_out_a_waiting_spend_of_ours_is_asked_twice_then_refused() {
+    let txs = three_notes();
+    let spent = spend(&txs[3], 0, 1, 2, vec![pay(stranger(), 19_000)]);
+    let mut chain = confirmed(&txs);
+    chain.txs.push((spent, None));
+    let (_, book) = scan(&chain);
+    // Once: it moved between the two answers.
+    chain.hides_waiting.set(1);
+    let mut copy = book.clone();
+    let found = scan_notebook(&client(&chain), &notebook(), &mut copy, None, Reach::Everything).unwrap();
+    assert!(found.coins[0].spent_by.is_some());
+    chain.hides_waiting.set(100);
+    let failed = scan_notebook(&client(&chain), &notebook(), &mut copy, None, Reach::Everything);
+    assert!(matches!(failed, Err(Error::Json(m)) if m.contains("leaves out a spend")));
+    assert_eq!(copy, book);
+}
+
+#[test]
+fn a_spend_is_counted_when_the_list_cut_the_payment_that_made_the_coin() {
+    let made = from_outside(0, vec![pay(mine(RECEIVE, 1), 50_000)]);
+    let spent = spend(&made, 0, 0, 1, vec![pay(stranger(), 49_000)]);
+    // The spend is listed first and the cap leaves the payment out.
+    let older = from_outside(1, vec![pay(mine(RECEIVE, 1), 700)]);
+    let txs = vec![(older, Some(100)), (spent, None), (made, None)];
+    let chain = Chain { txs, waiting_cap: Some(1), ..Chain::default() };
+    let (found, _) = scan(&chain);
+    // Scanned at all: the spend was counted against the payment fetched for it.
+    assert_eq!(found.transactions.len(), 2);
+}
+
+#[test]
+fn a_transaction_served_without_its_signature_is_fetched_again() {
+    let txs = three_notes();
+    let mut stripped = txs[3].clone();
+    stripped.input[0].witness = Witness::new();
+    let mut chain = confirmed(&txs);
+    chain.wrong.insert(shown(&txs[3]), stripped);
+    let (first, mut book) = scan(&chain);
+    let coin = of(&first, &txs[2]).tx.outpoint(0).unwrap();
+    assert!(first.spends(&coin).is_none());
+    chain.wrong.clear();
+    let again = refresh(&chain, &mut book, &first, 0);
+    assert_eq!(again.spends(&coin).map(|s| s.len()), Some(1));
+    assert_eq!(of(&again, &txs[3]).whose, Whose::Own);
+}
+
+#[test]
+fn a_spend_that_never_passes_leaves_its_coin_unknown_and_not_offered() {
+    let top_up = from_outside(0, vec![pay(mine(RECEIVE, 1), 50_000)]);
+    let mut odd = spend(&top_up, 0, 0, 1, vec![pay(stranger(), 49_000)]);
+    odd.input[0].witness = Witness::new();
+    let (found, _) = scan(&confirmed(&[top_up.clone(), odd]));
+    let coin = of(&found, &top_up).tx.outpoint(0).unwrap();
+    assert!(found.spends(&coin).is_none());
+    assert!(found.coins.is_empty());
+}
+
+#[test]
+fn a_note_that_appears_during_a_scan_keeps_its_change_from_being_given_again() {
+    let mailbox = mailbox_index(50);
+    let mut txs = three_notes().to_vec();
+    let funds = from_outside(9, vec![pay(mine(RECEIVE, mailbox), 5_000)]);
+    txs.push(funds.clone());
+    let note = spend(&funds, 0, 0, mailbox, vec![pay(mine(CHANGE, 3), 4_000), data(b"late")]);
+    let mut chain = confirmed(&txs);
+    // Change address 3 is asked first, the mailbox that lists the note later.
+    chain.arrives = Some((notebook().address(CHANGE, 3).unwrap().address, note));
+    let (found, book) = scan(&chain);
+    assert!(coins(&found).contains(&(1, 3, 4_000)));
+    assert!(book.is_used(CHANGE, 3));
+    assert_eq!(book.next_change().unwrap(), 4);
+    assert_eq!(found.history_of(CHANGE, 3), Some(History::Unconfirmed));
 }
 
 // ----- save and load -----

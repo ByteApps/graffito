@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use bitcoin::hashes::{hash160, Hash};
 use notes_core::note_format::coins::{Coin, Place, Spend};
 use notes_core::note_format::parse::{Outpoint, ParsedTx, Txid};
 use notes_core::note_format::shape::{classify, shape, Class, Shape};
@@ -61,7 +62,8 @@ pub enum Reach {
     /// Not found until [`Reach::Everything`]: a payment from outside to a mailbox
     /// above `cards`, to a change address without a coin, or to an unused address
     /// past the next ones. A block that was undone is not seen on an address that
-    /// is not asked.
+    /// is not asked, and a kept height can then be old until
+    /// [`Reach::Everything`].
     Refresh { cards: u16 },
 }
 
@@ -119,6 +121,9 @@ pub struct NotebookScan {
     addresses: BTreeMap<Vec<u8>, Asked>,
     /// The signed spends of the notebook's outputs, and whether each is in a block.
     spends: BTreeMap<Outpoint, Vec<(Signed, bool)>>,
+    /// Coins of the notebook, each with a transaction that spends it and does not
+    /// pass 9.2. Its bytes may be damaged: the id does not cover the signature.
+    refused: BTreeSet<(Outpoint, Txid)>,
 }
 
 impl NotebookScan {
@@ -136,22 +141,26 @@ impl NotebookScan {
         self.addresses.contains_key(script)
     }
 
-    /// What the last answer for an address was; `None` if it was never asked. A
-    /// refresh does not ask every address, so the answer can be from an earlier
-    /// scan.
+    /// What the last answer for an address was, or more if a transaction of this
+    /// result pays it; `None` if it was never asked. A refresh does not ask every
+    /// address, so the answer can be from an earlier scan.
     pub fn history_of(&self, chain: usize, index: u32) -> Option<History> {
-        let at = |a: &&Asked| a.place.chain as usize == chain && a.place.index == index;
-        self.addresses.values().find(at).map(|a| history_in(&a.stats))
+        let at = |a: &(&Vec<u8>, &Asked)| a.1.place.chain as usize == chain && a.1.place.index == index;
+        let (spk, asked) = self.addresses.iter().find(at)?;
+        let paying = self.transactions.values().filter(|t| t.tx.outputs().iter().any(|o| o.script_pubkey == *spk));
+        let paid = paying.map(|t| if t.height.is_some() { History::Confirmed } else { History::Unconfirmed });
+        paid.chain([history_in(&asked.stats)]).max()
     }
 
     /// The spends of an output of the notebook, as
-    /// [`notes_core::note_format::coins::newest_coin`] asks for them. One that
-    /// does not pass 9.2 is left out. `None` for an output of another: the scan
-    /// does not know its spends.
+    /// [`notes_core::note_format::coins::newest_coin`] asks for them. `None`: not
+    /// known, for an output of another, and for a coin with a spend that does not
+    /// pass 9.2. `newest_coin` then gives no answer, where an empty list would say
+    /// that the coin is unspent.
     pub fn spends(&self, coin: &Outpoint) -> Option<Vec<Spend<'_>>> {
         let (txid, _) = notes_core::note_format::parse::split_outpoint(coin);
         let output = self.transaction(&txid)?.output_at(coin)?;
-        if !self.is_own(&output.script_pubkey) {
+        if !self.is_own(&output.script_pubkey) || self.refused.iter().any(|(c, _)| c == coin) {
             return None;
         }
         let found = self.spends.get(coin).into_iter().flatten();
@@ -249,6 +258,8 @@ struct Walk<'a, S> {
     earlier: &'a [(NotebookScan, AddressBook)],
     /// By script. In a refresh it starts as the last result has it.
     addresses: BTreeMap<Vec<u8>, Asked>,
+    /// An address whose numbers did not move keeps its list: in a refresh only.
+    reuse: bool,
     /// The scripts asked in this scan.
     asked: BTreeSet<Vec<u8>>,
     /// What the histories of this scan say of each transaction's block.
@@ -269,6 +280,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             before,
             earlier,
             addresses: BTreeMap::new(),
+            reuse: false,
             asked: BTreeSet::new(),
             listed: BTreeMap::new(),
             fetched: BTreeMap::new(),
@@ -295,6 +307,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
     /// a coin that is asked about, and so leads to its own change.
     fn refresh(&mut self, before: &NotebookScan, book: &AddressBook, cards: u16) -> Result<(), Error> {
         self.addresses = before.addresses.clone();
+        self.reuse = true;
         let mut next = BTreeSet::new();
         for a in before.addresses.values() {
             let used_receive = a.place.chain == RECEIVE as u32 && history_in(&a.stats) != History::None;
@@ -357,71 +370,131 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         if self.asked.len() >= MOST_ADDRESSES {
             return Err(Error::Json("the server reports history on too many addresses".into()));
         }
-        let stats = self.source.stats(&address.address)?;
-        let history = history_in(&stats);
-        // A waiting transaction is asked about again even if the numbers are the
-        // same: not every backend's numbers move when it is confirmed.
-        let unchanged = self
-            .before
-            .and_then(|b| b.addresses.get(&address.spk))
-            .filter(|old| old.stats == stats && !self.waits(&old.txids));
-        let txids = match unchanged {
-            Some(old) => old.txids.clone(),
-            None if history == History::None => BTreeSet::new(),
-            None => {
-                let list = self.source.history(&address.address)?;
-                // A cut history would hide spends and notes. Some backends only
-                // say 1 where there are more, none says too many.
-                let in_blocks = list.iter().filter(|t| t.status.confirmed).count() as u64;
-                if list.is_empty() || in_blocks < stats.chain_tx_count {
-                    return Err(Error::Json("the history of an address came cut short".into()));
-                }
+        let mut again = false;
+        let (stats, txids) = loop {
+            let stats = self.source.stats(&address.address)?;
+            // A waiting transaction is asked about again even if the numbers are
+            // the same: not every backend's numbers move when it is confirmed.
+            // So is a list that was cut.
+            let unchanged =
+                self.before.filter(|_| self.reuse).and_then(|b| b.addresses.get(&address.spk)).filter(|old| {
+                    old.stats == stats && !self.waits(&old.txids) && lists_all(&old.stats, old.txids.len())
+                });
+            if let Some(old) = unchanged {
+                break (stats, old.txids.clone());
+            }
+            if history_in(&stats) == History::None {
+                break (stats, BTreeSet::new());
+            }
+            let list = self.list(&address.address, &stats)?;
+            // Servers cut long lists of waiting transactions, which a stranger
+            // can bring about: that alone is no error. A spend of ours that the
+            // list leaves out is one.
+            if stats.mempool_spent == 0 || stats.mempool_spent <= self.listed_spend(&list, &address.spk)? {
                 let mut ids = BTreeSet::new();
-                for tx in list {
-                    let height = match (tx.status.confirmed, tx.status.block_height) {
-                        (false, _) => None,
-                        (true, Some(height)) => Some(height),
-                        (true, None) => return Err(Error::Json("a confirmed transaction without its block".into())),
-                    };
-                    let id = txid_from_hex(&tx.txid)?;
+                for (id, height) in list {
                     let known = self.listed.entry(id).or_insert(height);
                     *known = known.or(height);
                     ids.insert(id);
                 }
-                ids
+                break (stats, ids);
             }
+            // A transaction can be confirmed or replaced between the two answers.
+            if again {
+                return Err(Error::Json("the history of an address leaves out a spend".into()));
+            }
+            again = true;
         };
+        let history = history_in(&stats);
         let place = Place { chain: address.chain as u32, index: address.index };
         self.asked.insert(address.spk.clone());
         self.addresses.insert(address.spk, Asked { place, stats, txids });
         Ok(history)
     }
 
+    /// The transactions of an address, each with its block.
+    fn list(&self, address: &str, stats: &AddrStats) -> Result<Vec<(Txid, Option<u64>)>, Error> {
+        let list = self.source.history(address)?;
+        // A cut history would hide spends and notes. Some backends only say 1
+        // where there are more, none says too many.
+        let in_blocks = list.iter().filter(|t| t.status.confirmed).count() as u64;
+        if list.is_empty() || in_blocks < stats.chain_tx_count {
+            return Err(Error::Json("the history of an address came cut short".into()));
+        }
+        let mut found = Vec::new();
+        for tx in list {
+            let height = match (tx.status.confirmed, tx.status.block_height) {
+                (false, _) => None,
+                (true, Some(height)) => Some(height),
+                (true, None) => return Err(Error::Json("a confirmed transaction without its block".into())),
+            };
+            found.push((txid_from_hex(&tx.txid)?, height));
+        }
+        Ok(found)
+    }
+
+    /// How much of the address's coins the waiting transactions of a list spend.
+    fn listed_spend(&mut self, list: &[(Txid, Option<u64>)], spk: &[u8]) -> Result<u64, Error> {
+        for (id, _) in list {
+            self.hold(id)?;
+        }
+        let mut coins = BTreeMap::new();
+        for (id, _) in list.iter().filter(|(_, height)| height.is_none()) {
+            for input in self.fetched[id].1.inputs().to_vec() {
+                let (made_by, _) = notes_core::note_format::parse::split_outpoint(&input.spends);
+                // The list can have cut the transaction that made the coin.
+                let key = input.witness.get(1).map(|key| hash160::Hash::hash(key).to_byte_array());
+                if key.is_some_and(|key| spk.ends_with(&key)) {
+                    self.hold(&made_by)?;
+                }
+                let coin = self.fetched.get(&made_by).and_then(|(_, tx)| tx.output_at(&input.spends));
+                if let Some(coin) = coin.filter(|coin| coin.script_pubkey == spk) {
+                    coins.insert(input.spends, coin.value);
+                }
+            }
+        }
+        Ok(coins.values().sum())
+    }
+
     /// The bytes of every listed transaction that is not held yet.
     fn fetch_listed(&mut self) -> Result<(), Error> {
-        for id in self.addresses.values().flat_map(|a| &a.txids) {
-            if self.fetched.contains_key(id) {
-                continue;
-            }
-            let old = self.before.and_then(|b| b.transactions.get(id));
-            let held = old.or_else(|| self.earlier.iter().find_map(|(scan, _)| scan.transactions.get(id)));
-            let found = match held {
-                Some(t) => (t.raw.clone(), t.tx.clone()),
-                None => fetch(self.source, id)?,
-            };
-            self.fetched.insert(*id, found);
+        let listed: BTreeSet<Txid> = self.addresses.values().flat_map(|a| &a.txids).copied().collect();
+        listed.iter().try_for_each(|id| self.hold(id))
+    }
+
+    /// Have the bytes of one transaction. Those of one that was refused as a spend
+    /// are asked for again.
+    fn hold(&mut self, id: &Txid) -> Result<(), Error> {
+        if self.fetched.contains_key(id) {
+            return Ok(());
         }
+        let earlier = self.earlier.iter().map(|(scan, _)| scan);
+        let good = |scan: &&NotebookScan| !scan.refused.iter().any(|(_, by)| by == id);
+        let held = self.before.into_iter().chain(earlier).filter(good).find_map(|scan| scan.transactions.get(id));
+        let found = match held {
+            Some(t) => (t.raw.clone(), t.tx.clone()),
+            None => fetch(self.source, id)?,
+        };
+        self.fetched.insert(*id, found);
         Ok(())
     }
 
-    /// The used addresses of this scan's answers, into the book. Older answers are
-    /// left alone: they would undo [`AddressBook::mark_gone`].
+    /// The used addresses of this scan's answers, into the book, and those that a
+    /// transaction listed now pays: it can have come after its address was asked.
+    /// Older answers are left alone: they would undo [`AddressBook::mark_gone`].
     fn mark(&self, book: &mut AddressBook) -> Result<(), Error> {
         for spk in &self.asked {
             let a = &self.addresses[spk];
             let history = history_in(&a.stats);
             if history != History::None {
                 book.mark_used(a.place.chain as usize, a.place.index, history == History::Confirmed)?;
+            }
+        }
+        for (id, height) in &self.listed {
+            for output in self.fetched.get(id).into_iter().flat_map(|(_, tx)| tx.outputs()) {
+                if let Some(a) = self.addresses.get(&output.script_pubkey) {
+                    book.mark_used(a.place.chain as usize, a.place.index, height.is_some())?;
+                }
             }
         }
         Ok(())
@@ -448,10 +521,16 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             coins: Vec::new(),
             addresses: self.addresses,
             spends: BTreeMap::new(),
+            refused: BTreeSet::new(),
         };
         read(&mut scan);
         Ok(scan)
     }
+}
+
+/// Whether a list has as many transactions as the numbers count.
+fn lists_all(stats: &AddrStats, listed: usize) -> bool {
+    listed as u64 >= stats.chain_tx_count.saturating_add(stats.mempool_tx_count)
 }
 
 /// Whose it is needs all transactions: [`read`] fills it in.
@@ -498,8 +577,11 @@ fn read(scan: &mut NotebookScan) {
             let Some(before) = scan.transactions.get(&made_by) else {
                 continue;
             };
-            if let Ok(signed) = Signed::check_spend(id, &t.raw, &input.spends, &before.tx) {
-                scan.spends.entry(input.spends).or_default().push((signed, t.height.is_some()));
+            match Signed::check_spend(id, &t.raw, &input.spends, &before.tx) {
+                Ok(signed) => scan.spends.entry(input.spends).or_default().push((signed, t.height.is_some())),
+                Err(_) => {
+                    scan.refused.insert((input.spends, *id));
+                }
             }
         }
     }
@@ -680,6 +762,7 @@ impl NotebookScan {
             coins: Vec::new(),
             addresses,
             spends: BTreeMap::new(),
+            refused: BTreeSet::new(),
         };
         read(&mut scan);
         Ok(scan)
