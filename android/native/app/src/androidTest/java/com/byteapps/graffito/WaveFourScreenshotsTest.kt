@@ -243,7 +243,7 @@ class WaveFourScreenshotsTest {
         }
         scenario?.close(); scenario = null
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
-        TestEnv.shell("settings put system font_scale $scale")
+        TestEnv.setFontScale(scale)
         val all = shots()
         state.value = all.first().views
         shotNo.intValue = 0

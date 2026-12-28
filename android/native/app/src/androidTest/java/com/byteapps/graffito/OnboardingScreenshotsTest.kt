@@ -114,7 +114,7 @@ class OnboardingScreenshotsTest {
         }
         scenario?.close(); scenario = null
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
-        TestEnv.shell("settings put system font_scale $scale")
+        TestEnv.setFontScale(scale)
         state.value = fixture("onboarding")
         scenario = launchComposeAwaiting(
             rule, "$name onboarding screenshot pass",
@@ -366,7 +366,7 @@ class OnboardingScreenshotsTest {
         previousFontScale = TestEnv.getSetting("system", "font_scale")
         saved = true
         TestEnv.shell("cmd uimode night no")
-        TestEnv.shell("settings put system font_scale 2.0")
+        TestEnv.setFontScale(2.0f)
         state.value = fixture("onboarding")
         scenario = launchComposeAwaiting(
             rule, "the small window pass",
