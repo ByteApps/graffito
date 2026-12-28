@@ -2605,3 +2605,169 @@ fn core_rpc_rescan_guard_is_one_probe_per_transport_and_lets_an_idle_wallet_thro
 
     eprintln!("core_rpc_rescan_guard_is_one_probe_per_transport_and_lets_an_idle_wallet_through: PASS (synthetic)");
 }
+
+/// Reads the chain, and pays nothing unless it is a new one without any payment (CI): then
+/// the faucet pays itself. Two notebooks registered with the node in one
+/// import, the second of an account that no other run has, then who spent a coin and
+/// where a transaction is, compared with what the node says in its own words.
+#[test]
+fn a_real_node_searches_for_notebooks_once_and_names_places() {
+    use app_core::chain::{BlockPlace, Spender, TxPlace};
+    use app_core::notebook_account::{AddressBook, Notebook};
+    use app_core::notebook_scan::{scan_notebook, Reach};
+    use app_core::notes_core::note_format::parse::{outpoint, Txid};
+    use bitcoin::bip32::{ChildNumber, Xpriv, Xpub};
+
+    let _guard = serialize_nodes();
+    let node = connect_node();
+    require_regtest("a_real_node_searches_for_notebooks_once_and_names_places", &node.env);
+    let new_client = || {
+        let env = &node.env;
+        let proxy =
+            common::count_proxy::CountingProxy::start(env.host.clone(), env.port, env.user.clone(), env.pass.clone());
+        let transport = AnyTransport::new(&proxy.base_url(), None).expect("construct Core RPC transport");
+        (ChainClient::new(transport, Network::Regtest), proxy)
+    };
+    let calls = |proxy: &common::count_proxy::CountingProxy, method: &str| proxy.snapshot().get(method).copied().unwrap_or(0);
+    let notebook = |number: u32| {
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let seed = bip39::Mnemonic::parse(TEST_MNEMONIC).unwrap().to_seed("");
+        let master = Xpriv::new_master(bitcoin::Network::Regtest, &seed).unwrap();
+        let path = [84, 1, number].map(|i| ChildNumber::from_hardened_idx(i).unwrap());
+        let account = Xpub::from_priv(&secp, &master.derive_priv(&secp, &path).unwrap());
+        let notebook = Notebook::from_account_xpub(&account, Some(master.fingerprint(&secp)), Network::Regtest);
+        (notebook.unwrap(), account.to_string())
+    };
+
+    let ((used, used_xpub), (fresh, fresh_xpub)) = (notebook(0), notebook(random_account()));
+    // A node whose newest block is old says after a start that it is still loading, and then
+    // names nobody as "not spent".
+    if node.rpc(None, "getblockchaininfo", serde_json::json!([]))["initialblockdownload"] == true {
+        node.generate(1, &node.fresh_addr("testwallet"));
+    }
+    let (client, proxy) = new_client();
+    let began = Instant::now();
+    client.register_notebooks(&[&used, &fresh], 0).expect("both are searched for");
+    assert_eq!(calls(&proxy, "importdescriptors"), 1);
+    eprintln!("two notebooks registered in {:?}", began.elapsed());
+    // Only these two: the other tests share the wallet.
+    let ours = |desc: &str| desc.contains(&used_xpub) || desc.contains(&fresh_xpub);
+    let watched = watch_wallet_descriptors(&node).into_iter().filter(|(desc, _)| ours(desc));
+    let ends: Vec<u32> = watched.map(|(_, end)| end).collect();
+    assert!(ends.len() == 4 && ends.iter().all(|end| *end >= 530), "{ends:?}");
+
+    // Core has widened the range by its keypool, and refuses the first one now. The
+    // account is imported again if the mark is missing, says failed, or is about an
+    // import that the node did not get; not if only the answer to it was lost.
+    let first_address = fresh.address(0, 0).unwrap().address;
+    let mark = || {
+        let info = node.rpc(Some(&watch_wallet()), "getaddressinfo", serde_json::json!([first_address]));
+        info["labels"][0].as_str().unwrap().split(':').map(str::to_string).collect::<Vec<_>>()
+    };
+    let done = mark();
+    assert_eq!((done[0].as_str(), done[1].as_str()), ("graffito-search", "done"));
+    let changed = |state: &str, at: usize, value: &str| {
+        let mut mark = mark();
+        mark[1] = state.into();
+        mark[at] = value.into();
+        mark.join(":")
+    };
+    let (stamp, begun) = (mark()[5].clone(), 1);
+    let cases: [(&str, &dyn Fn() -> String, u32); 4] = [
+        ("missing", &String::new, 1),
+        ("failed", &|| changed("begun", 4, "0"), 1),
+        ("not received", &|| changed("begun", 5, &stamp), 1),
+        ("answer lost", &|| changed("begun", begun, "begun"), 0),
+    ];
+    for (name, label, imports) in cases {
+        node.rpc(Some(&watch_wallet()), "setlabel", serde_json::json!([first_address, label()]));
+        let (client, proxy) = new_client();
+        client.register_notebooks(&[&used, &fresh], 0).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(calls(&proxy, "importdescriptors"), imports, "{name}");
+        assert_eq!(mark()[1], "done", "{name}");
+        eprintln!("mark {name}: {imports} imports, registered");
+    }
+    assert_eq!(mark()[2], "999", "the range as the node has it");
+
+    // What the app does at the next start: nothing is searched again.
+    let (client, proxy) = new_client();
+    client.register_notebooks(&[&fresh, &used], 0).expect("already searched for");
+    assert_eq!((calls(&proxy, "importdescriptors"), calls(&proxy, "getaddressinfo")), (0, 2));
+    let mut scans = Vec::new();
+    for notebook in [&used, &fresh] {
+        let mut book = AddressBook::new(notebook).unwrap();
+        let scan = scan_notebook(&client, notebook, &mut book, None, Reach::Everything).expect("the scan");
+        eprintln!("a scan found {} transactions", scan.transactions.len());
+        scans.push(scan);
+    }
+    assert!(scans[1].transactions.is_empty());
+    assert_eq!(calls(&proxy, "importdescriptors"), 0, "the scan asks for no address that is not watched");
+
+    // A transaction of the wallet, if the account of the public test words has any here.
+    for (id, tx) in scans[0].transactions.iter().take(5) {
+        match (client.tx_places(&[*id]).unwrap()[0], tx.height) {
+            (TxPlace::InBlock(place), height) => {
+                assert_eq!(Some(u64::from(place.height)), height);
+                let hash = node.rpc(None, "getblockhash", serde_json::json!([place.height]));
+                let block = node.rpc(None, "getblock", serde_json::json!([hash, 1]));
+                let mut shown = *id;
+                shown.reverse();
+                assert_eq!(block["tx"][place.position.unwrap() as usize], hex::encode(shown));
+            }
+            (place, height) => assert_eq!((place, height), (TxPlace::Waiting, None)),
+        }
+    }
+
+    // The newest blocks with more in them than the coinbase.
+    let to_bytes = |id: &str| -> Txid {
+        let mut bytes: Txid = hex::decode(id).unwrap().try_into().unwrap();
+        bytes.reverse();
+        bytes
+    };
+    let newest = || {
+        let tip = node.tip_height();
+        (tip.saturating_sub(300)..=tip).rev()
+    };
+    let hash_at = |height: u64| node.rpc(None, "getblockhash", serde_json::json!([height]));
+    let has_payment = |height: u64| {
+        let block = node.rpc(None, "getblock", serde_json::json!([hash_at(height), 1]));
+        block["tx"].as_array().unwrap().len() > 1
+    };
+    if !newest().any(has_payment) {
+        let faucet = node.fresh_addr("testwallet");
+        node.rpc(Some("testwallet"), "sendtoaddress", serde_json::json!([faucet, 0.001]));
+        node.generate(1, &faucet);
+    }
+    let mut compared = 0;
+    for height in newest() {
+        let hash = hash_at(height);
+        let block = node.rpc(None, "getblock", serde_json::json!([hash, 2]));
+        let txs = block["tx"].as_array().unwrap();
+        if txs.len() < 2 || compared == 3 {
+            continue;
+        }
+        compared += 1;
+        let ids: Vec<Txid> = txs.iter().take(10).map(|t| to_bytes(t["txid"].as_str().unwrap())).collect();
+        for (position, place) in client.tx_places(&ids).unwrap().into_iter().enumerate() {
+            let TxPlace::InBlock(BlockPlace { height: h, hash: b, position: p }) = place else { panic!("{place:?}") };
+            assert_eq!((u64::from(h), b, p), (height, to_bytes(hash.as_str().unwrap()), Some(position as u32)));
+        }
+        // Its coin was spent in a block: this node has no index for that.
+        let input = &txs[1]["vin"][0];
+        let spent = outpoint(&to_bytes(input["txid"].as_str().unwrap()), input["vout"].as_u64().unwrap() as u32);
+        match &client.who_spent(&[spent]).unwrap()[0] {
+            Spender::Nobody => panic!("the coin was spent"),
+            Spender::Transaction { txid, .. } => assert_eq!(*txid, ids[1]),
+            Spender::NotKnown => eprintln!("a spend in a block: not known, as documented"),
+        }
+    }
+    assert!(compared > 0, "no block with a transaction among the last 300");
+
+    // An unspent coin of the faucet, and coins that never were.
+    let unspent = node.rpc(Some("testwallet"), "listunspent", serde_json::json!([1]));
+    let coin = &unspent.as_array().unwrap()[0];
+    let coin = outpoint(&to_bytes(coin["txid"].as_str().unwrap()), coin["vout"].as_u64().unwrap() as u32);
+    let found = client.who_spent(&[coin, outpoint(&[1; 32], 0)]).unwrap();
+    assert_eq!(found, [Spender::Nobody, Spender::NotKnown]);
+    assert_eq!(client.tx_places(&[[1; 32]]).unwrap(), [TxPlace::NotKnown]);
+}

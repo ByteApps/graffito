@@ -17,6 +17,7 @@ use notes_core::note_format::signed::Signed;
 use notes_core::Network;
 use serde::{Deserialize, Serialize};
 
+use crate::chain::places::{txid_from_hex, txid_hex};
 use crate::chain::{AddrStats, ChainClient, EsploraTx, Transport};
 use crate::funding::DerivedAddr;
 use crate::notebook_account::{
@@ -24,8 +25,9 @@ use crate::notebook_account::{
 };
 use crate::Error;
 
-/// The version of the saved result that this code reads and writes.
-pub const SCAN_VERSION: u32 = 1;
+/// The version of the saved result that this code reads and writes. Version 1, which
+/// no released app wrote, had the address of every mailbox and is refused.
+pub const SCAN_VERSION: u32 = 2;
 
 /// A server that reports history on every address would keep a scan going for
 /// ever. No notebook needs this many.
@@ -109,12 +111,31 @@ struct Asked {
     txids: BTreeSet<Txid>,
 }
 
+/// The numbers of an address without any history.
+const UNUSED: AddrStats = AddrStats {
+    chain_tx_count: 0,
+    chain_funded: 0,
+    chain_spent: 0,
+    mempool_tx_count: 0,
+    mempool_funded: 0,
+    mempool_spent: 0,
+};
+
+impl Asked {
+    /// The card whose mailbox this is, if the answer was that nothing ever paid it.
+    fn unused_mailbox(&self) -> Option<u8> {
+        let card = u8::try_from(self.place.index / 2).ok()?;
+        let is_mailbox = self.place.chain == RECEIVE as u32 && self.place.index == mailbox_index(card);
+        (is_mailbox && self.stats == UNUSED && self.txids.is_empty()).then_some(card)
+    }
+}
+
 /// What one scan of one notebook found.
 #[derive(Debug, Clone)]
 pub struct NotebookScan {
     pub number: u32,
     network: Network,
-    /// The first receive address: tells which notebook of which phrase this is.
+    /// [`Notebook::account_tag`]: tells which notebook of which phrase this is.
     account: String,
     pub transactions: BTreeMap<Txid, ScannedTx>,
     pub coins: Vec<ScannedCoin>,
@@ -139,7 +160,14 @@ impl NotebookScan {
 
     /// For [`notes_core::note_format::coins::Facts::is_own`].
     pub fn is_own(&self, script: &[u8]) -> bool {
-        self.addresses.contains_key(script)
+        self.place_of(script).is_some()
+    }
+
+    /// Where in the notebook a script is, used or not. `None` for a stranger's, and for
+    /// an address of the notebook that no scan has asked yet: one that the book gave
+    /// since the last scan can be that.
+    pub fn place_of(&self, script: &[u8]) -> Option<Place> {
+        self.addresses.get(script).map(|a| a.place)
     }
 
     /// What the last answer for an address was, or more if a transaction of this
@@ -185,7 +213,7 @@ pub fn scan_notebook(
     // A copy to work on. Reading it back refuses the book of another notebook.
     let mut marked = AddressBook::from_json(&book.to_json()?, notebook)?;
     if let Some(before) = before {
-        if (before.network, &before.account) != (notebook.network(), &account_of(notebook)?) {
+        if (before.network, &before.account) != (notebook.network(), &notebook.account_tag()?) {
             return Err(Error::Store("the last result belongs to another notebook".into()));
         }
     }
@@ -222,10 +250,6 @@ pub fn find_notebooks(
     Ok(found)
 }
 
-fn account_of(notebook: &Notebook) -> Result<String, Error> {
-    Ok(notebook.address(RECEIVE, 0)?.address)
-}
-
 fn history_in(stats: &AddrStats) -> History {
     if stats.chain_tx_count > 0 {
         History::Confirmed
@@ -234,20 +258,6 @@ fn history_in(stats: &AddrStats) -> History {
     } else {
         History::None
     }
-}
-
-/// The id in the order of the bytes, from the hex that servers write.
-fn txid_from_hex(text: &str) -> Result<Txid, Error> {
-    let mut id = [0; 32];
-    hex::decode_to_slice(text, &mut id).map_err(|_| Error::Json("a transaction id that is none".into()))?;
-    id.reverse();
-    Ok(id)
-}
-
-fn txid_hex(id: &Txid) -> String {
-    let mut id = *id;
-    id.reverse();
-    hex::encode(id)
 }
 
 /// One scan while it runs.
@@ -531,7 +541,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         let mut scan = NotebookScan {
             number: self.notebook.number(),
             network: self.notebook.network(),
-            account: account_of(self.notebook)?,
+            account: self.notebook.account_tag()?,
             transactions,
             coins: Vec::new(),
             addresses: self.addresses,
@@ -661,7 +671,12 @@ struct SavedScan {
     notebook: u32,
     account: String,
     transactions: Vec<SavedTx>,
+    /// All that were asked, but for `unused_mailboxes`.
     addresses: Vec<SavedAddress>,
+    /// The cards whose mailbox was asked and never used, by number and in order. The
+    /// file has neither the address nor the script of such a mailbox: the owner may not
+    /// have published it (docs/NOTE-FORMAT.md 7.3).
+    unused_mailboxes: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -689,9 +704,15 @@ impl NotebookScan {
             .values()
             .map(|t| SavedTx { raw: hex::encode(&t.raw), height: t.height })
             .collect();
-        let addresses = self.addresses.iter().map(|(spk, a)| {
+        let mut addresses = Vec::new();
+        let mut unused_mailboxes = Vec::new();
+        for (spk, a) in &self.addresses {
+            if let Some(card) = a.unused_mailbox() {
+                unused_mailboxes.push(card);
+                continue;
+            }
             let s = &a.stats;
-            SavedAddress {
+            addresses.push(SavedAddress {
                 chain: a.place.chain,
                 index: a.place.index,
                 script: hex::encode(spk),
@@ -704,9 +725,9 @@ impl NotebookScan {
                     s.mempool_spent,
                 ],
                 txids: a.txids.iter().map(txid_hex).collect(),
-            }
-        });
-        let addresses = addresses.collect();
+            });
+        }
+        unused_mailboxes.sort_unstable();
         let saved = SavedScan {
             version: SCAN_VERSION,
             network: self.network.as_str().into(),
@@ -714,6 +735,7 @@ impl NotebookScan {
             account: self.account.clone(),
             transactions,
             addresses,
+            unused_mailboxes,
         };
         serde_json::to_string(&saved).map_err(|_| Error::Store("the notebook's history cannot be saved".into()))
     }
@@ -732,7 +754,7 @@ impl NotebookScan {
             _ => return Err(unreadable()),
         }
         let saved: SavedScan = serde_json::from_value(value).map_err(|_| unreadable())?;
-        let account = account_of(notebook)?;
+        let account = notebook.account_tag()?;
         let (network, number) = (notebook.network(), notebook.number());
         if (saved.network.as_str(), saved.notebook, &saved.account) != (network.as_str(), number, &account) {
             return Err(Error::Store("this saved history belongs to another notebook".into()));
@@ -775,6 +797,13 @@ impl NotebookScan {
             };
             let place = Place { chain: a.chain, index: a.index };
             if addresses.insert(derived.spk, Asked { place, stats, txids }).is_some() {
+                return Err(unreadable());
+            }
+        }
+        for card in saved.unused_mailboxes {
+            let mailbox = notebook.mailbox(card)?;
+            let place = Place { chain: RECEIVE as u32, index: mailbox.index };
+            if addresses.insert(mailbox.spk, Asked { place, stats: UNUSED, txids: BTreeSet::new() }).is_some() {
                 return Err(unreadable());
             }
         }

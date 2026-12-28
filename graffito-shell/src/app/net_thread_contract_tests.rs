@@ -26,6 +26,9 @@ const CALLS: &[&str] = &[
     ".fetch_tx_hex(",
     ".fee_rates(",
     ".btc_usd(",
+    ".who_spent(",
+    ".tx_places(",
+    ".register_notebooks(",
 ];
 
 const SPAWN_MARKERS: &[&str] = &["thread::spawn(", ".spawn(move ||", "let job = move ||"];

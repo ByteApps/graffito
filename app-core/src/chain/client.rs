@@ -2,13 +2,17 @@ use std::collections::HashSet;
 
 use notes_core::address::address_to_script_pubkey;
 use notes_core::bundle::{BundleUtxo, FeeRates, OnchainTx, SyncBundle};
+use notes_core::note_format::parse::{Outpoint, Txid};
 use notes_core::tx::op_return_payload;
 use notes_core::Network;
 
+use crate::notebook_account::{mailbox_index, Notebook, GAP};
 use crate::Error;
 
+use super::core_rpc::WatchDescriptor;
 use super::esplora::{AddrStats, EsploraAddrStats, EsploraTx, EsploraUtxo};
-use super::transport::{Transport, TxLookupStatus};
+use super::places::{check_spender, Spender, TxPlace};
+use super::transport::{AnyTransport, Transport, TxLookupStatus};
 
 /// How many already-known CONFIRMED txids [`ChainClient::scan_history`] must
 /// see in a page before it's allowed to stop paging early. mempool.space
@@ -141,6 +145,14 @@ fn tx_hex_path(txid: &str) -> String {
     format!("/tx/{txid}/hex")
 }
 
+/// A list with an answer missing or too many says nothing about any of them.
+fn one_each(answers: usize, asked: usize) -> Result<(), Error> {
+    if answers != asked {
+        return Err(Error::Json("the server did not answer every question".into()));
+    }
+    Ok(())
+}
+
 fn parse_stats(text: &str) -> Result<AddrStats, Error> {
     let raw: EsploraAddrStats = parse_json(text)?;
     Ok(AddrStats {
@@ -192,6 +204,40 @@ fn page_bundle(
         utxos: utxos.to_vec(),
         notes_onchain,
         ..SyncBundle::default()
+    }
+}
+
+/// The last index of both chains that a node watches from the start: every mailbox, and
+/// the gap behind the last one. The node goes further by itself as addresses are used.
+const WATCHED_END: u32 = mailbox_index(u8::MAX) + GAP;
+
+impl ChainClient<AnyTransport> {
+    /// Have the user's own node watch these notebooks, both chains with every mailbox.
+    /// **Before every scan of a notebook, and a scan only after `Ok`:** a node says
+    /// "nothing there" for what it did not search. Other backends need no registration
+    /// and are asked nothing.
+    ///
+    /// A notebook that the node has finished searching costs one question. Those that are
+    /// new to it are imported in one call, and the node searches its chain once for all
+    /// of them, from `since` on (seconds since 1970). That can take more than an hour, so
+    /// give as many as are known at once. `since` is 0 for every notebook that may have a
+    /// history: only for one that was made just now is it another time.
+    ///
+    /// [`Error::Transport`] while the node still searches, or gave no answer: ask again
+    /// later. A search that failed or was cut short starts again with the next call.
+    pub fn register_notebooks(&self, notebooks: &[&Notebook], since: u64) -> Result<(), Error> {
+        let AnyTransport::Core(node) = &self.transport else {
+            return Ok(());
+        };
+        let family = |notebook: &&Notebook| {
+            Ok(WatchDescriptor {
+                descriptor: notebook.descriptor()?,
+                network: notebook.network(),
+                timestamp: since,
+                range_end: WATCHED_END,
+            })
+        };
+        node.register(notebooks.iter().map(family).collect::<Result<_, Error>>()?)
     }
 }
 
@@ -425,6 +471,43 @@ impl<T: Transport> ChainClient<T> {
     pub fn fetch_tx_hex_many(&self, txids: &[&str]) -> Result<Vec<String>, Error> {
         let paths: Vec<String> = txids.iter().map(|id| tx_hex_path(id)).collect();
         Ok(self.transport.get_texts(&paths)?.iter().map(|text| text.trim().to_string()).collect())
+    }
+
+    /// Who spent each of these coins: one answer per coin, in the order asked. A spender
+    /// is given only if its bytes have the id it was named by and spend the coin; that
+    /// a real one is the server's word. **The signature is not checked:** the id does not
+    /// cover the witness, so a server can invent a spender with a junk witness. The caller
+    /// checks the signature (`Signed::check_spend`) before the answer counts for
+    /// docs/NOTE-FORMAT.md 9.3. An error, also about one coin, answers none of them:
+    /// no connection, or a server that names a wrong transaction.
+    ///
+    /// Esplora and Electrum answer for every coin whose transaction they have. Electrum
+    /// says [`Spender::NotKnown`] for a spent coin whose script has more than 200 later
+    /// transactions. **Core** knows unspent coins and waiting spends. A spend in a
+    /// block it knows only with its `txospenderindex` (Core 31, off by default);
+    /// without it a coin spent in a block is [`Spender::NotKnown`], one of the
+    /// notebook too: those spends are in [`crate::notebook_scan::NotebookScan::spends`].
+    /// A node that still loads the chain says nothing.
+    pub fn who_spent(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
+        let found = self.transport.spenders(coins)?;
+        one_each(found.len(), coins.len())?;
+        for (coin, spender) in coins.iter().zip(&found) {
+            check_spender(coin, spender)?;
+        }
+        Ok(found)
+    }
+
+    /// The block of each of these transactions, and the position in it: one answer per
+    /// transaction, in the order asked. An error, also about one, answers none.
+    ///
+    /// Esplora and Electrum give the position with a merkle proof, checked against the
+    /// header that the same server gives. Core finds the transaction in its block, for
+    /// which it needs its `txindex`; without one it knows only the transactions of the
+    /// watched addresses, and those that wait.
+    pub fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
+        let found = self.transport.tx_places(txids)?;
+        one_each(found.len(), txids.len())?;
+        Ok(found)
     }
 
     /// Task #14 (dropped-pending detection): unlike [`Self::fetch_tx_status`]

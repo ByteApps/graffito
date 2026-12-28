@@ -9,9 +9,12 @@
 //! fee tiers, one address's history/utxos/stats, one tx by id, and the
 //! established-absence answer for a txid that cannot exist.
 
-use app_core::chain::{AddrStats, AnyTransport, ChainClient, EsploraTx, Transport, TxLookupStatus};
+use app_core::chain::{
+    AddrStats, AnyTransport, BlockPlace, ChainClient, EsploraTx, Spender, Transport, TxLookupStatus, TxPlace,
+};
 use app_core::notebook_account::{AddressBook, Notebook};
 use app_core::notebook_scan::{scan_notebook, NotebookScan, NotebookSource, Reach};
+use app_core::notes_core::note_format::parse::{outpoint, split_outpoint};
 use app_core::notes_core::Network;
 use app_core::Error;
 use std::cell::Cell;
@@ -201,4 +204,66 @@ fn a_real_account_is_found_saved_and_refreshed() {
     println!("refresh: {:?} requests, {:?}", source.1.get(), began.elapsed());
     assert!(refresh.transactions.len() >= all.transactions.values().filter(|t| t.height.is_some()).count());
     assert!(source.1.get()[0] < 100, "a refresh asks only what can have changed");
+}
+
+/// What the scan of the account says from the bytes of its transactions, the server says
+/// too when it is asked who spent a coin and where a transaction is.
+#[test]
+fn a_real_server_names_spenders_and_places_as_the_scan_has_them() {
+    let client = client();
+    let mut bytes = bitcoin::base58::decode_check(BIP84_ACCOUNT).unwrap();
+    bytes[..4].copy_from_slice(&[0x04, 0x88, 0xb2, 0x1e]);
+    let xpub = bitcoin::bip32::Xpub::from_str(&bitcoin::base58::encode_check(&bytes)).unwrap();
+    let notebook = Notebook::from_account_xpub(&xpub, None, Network::Mainnet).unwrap();
+    let mut book = AddressBook::new(&notebook).unwrap();
+    let scan = scan_notebook(&client, &notebook, &mut book, None, Reach::Everything).unwrap();
+
+    let mut spent = Vec::new();
+    for (id, t) in scan.transactions.iter().filter(|(_, t)| t.height.is_some()) {
+        for input in t.tx.inputs() {
+            let before = scan.transactions.get(&split_outpoint(&input.spends).0);
+            let output = before.and_then(|t| t.tx.output_at(&input.spends));
+            if output.is_some_and(|o| scan.place_of(&o.script_pubkey).is_some()) {
+                spent.push((input.spends, *id));
+            }
+        }
+    }
+    spent.truncate(12);
+    let coins: Vec<_> = spent.iter().map(|(coin, _)| *coin).collect();
+    assert!(coins.len() > 5);
+    let began = std::time::Instant::now();
+    let mut told = [0; 3];
+    for ((coin, by), spender) in spent.iter().zip(client.who_spent(&coins).unwrap()) {
+        match spender {
+            Spender::Transaction { txid, .. } => {
+                assert_eq!(txid, *by);
+                told[0] += 1;
+            }
+            Spender::Nobody => panic!("{} was spent", hex::encode(coin)),
+            // A script with a long history.
+            Spender::NotKnown => told[1] += 1,
+        }
+    }
+    println!("{} coins: {} spenders, {} not known, {:?}", coins.len(), told[0], told[1], began.elapsed());
+    assert!(told[0] > 0);
+
+    let ids: Vec<_> = scan.transactions.iter().filter(|(_, t)| t.height.is_some()).map(|(id, _)| *id).take(25).collect();
+    let began = std::time::Instant::now();
+    for (id, place) in ids.iter().zip(client.tx_places(&ids).unwrap()) {
+        let TxPlace::InBlock(place) = place else { panic!("{place:?}") };
+        assert_eq!(Some(u64::from(place.height)), scan.transactions[id].height);
+        assert!(place.position.is_some_and(|position| position > 0), "not a coinbase");
+    }
+    println!("{} places, {:?}", ids.len(), began.elapsed());
+
+    // The first coinbase after genesis, which nobody has spent, and a transaction that
+    // cannot exist.
+    let mut first = [0; 32];
+    hex::decode_to_slice(BLOCK1_COINBASE, &mut first).unwrap();
+    first.reverse();
+    let coins = [(first, 0), (first, 1), ([1; 32], 0)].map(|(id, vout)| outpoint(&id, vout));
+    assert_eq!(client.who_spent(&coins).unwrap(), [Spender::Nobody, Spender::NotKnown, Spender::NotKnown]);
+    let places = client.tx_places(&[first, [1; 32]]).unwrap();
+    assert!(matches!(places[0], TxPlace::InBlock(BlockPlace { height: 1, position: Some(0), .. })), "{places:?}");
+    assert_eq!(places[1], TxPlace::NotKnown);
 }

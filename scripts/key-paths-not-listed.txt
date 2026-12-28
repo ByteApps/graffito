@@ -9,6 +9,7 @@ apple/GraffitoUITests/* test suites that drive the UI with fixtures and assert o
 uitests/* test suites that drive the UI with fixtures and assert on key screens; they implement no key handling.
 app-core/examples/* developer CLI and funding tools, not shipped in any app.
 app-core/src/notebook_scan_tests.rs tests of the notebook chain scan that sign fixture transactions with a made-up seed; the scan itself reads public data only.
+app-core/src/chain/core_rpc_notebook_tests.rs tests of what notebooks ask a made-up Core node; one fixed seed that protects nothing gives the public keys, and the code they test is listed.
 app-core/tests/chain_contract.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 app-core/tests/common/mod.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 app-core/tests/core_rpc_conformance.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
