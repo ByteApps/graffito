@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the UniFFI bridge (graffito-ffi) for the native apps.
 #
-#   scripts/build-bridge.sh [--apple] [--android] [--contract] [--check] [--test-hooks]
+#   scripts/build-bridge.sh [--apple] [--android] [--contract] [--check] [--test-hooks] [--block-store]
 #
 # --apple    static libs for ios-sim / ios / macOS (arm64), Swift bindings into
 #            apple/GraffitoKit/Sources, apple/GraffitoKit/GraffitoFFI.xcframework.
@@ -43,6 +43,11 @@
 #            a Release configuration that would link a hooks-on library.
 #            Android keeps the modes apart the same way: main/jniLibs
 #            (default) vs debug/jniLibs (hooks), each with its own stamp.
+# --block-store  Android only: build with graffito-ffi's `block-store` feature (the
+#            cloud backup of the key), which no app has yet. So only with
+#            --check, which leaves no library behind, or --test-hooks, for
+#            BlockStoreBridgeTest (Gradle needs -Pgraffito.blockStore=true too).
+#            The .so is scanned for it either way.
 # Each build is serialised by a lock under target/.locks (scripts/dir-lock.sh;
 # BUILD_LOCK_TIMEOUT seconds, default 1800).
 # default    both platforms.
@@ -57,7 +62,7 @@ cd "$ROOT"
 scripts/ensure-git-hooks.sh || true
 export PATH="$HOME/.cargo/bin:$PATH"
 
-DO_APPLE=0; DO_ANDROID=0; CHECK=0; HOOKS=0; CONTRACT=0
+DO_APPLE=0; DO_ANDROID=0; CHECK=0; HOOKS=0; CONTRACT=0; BLOCK=0
 for a in "$@"; do
   case "$a" in
     --apple) DO_APPLE=1 ;;
@@ -65,10 +70,15 @@ for a in "$@"; do
     --check) CHECK=1 ;;
     --contract) CONTRACT=1 ;;
     --test-hooks) HOOKS=1 ;;
-    -h|--help) sed -n 2,42p "$0"; exit 0 ;;
+    --block-store) BLOCK=1 ;;
+    -h|--help) sed -n 2,47p "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
+if [ $BLOCK = 1 ] && { [ $DO_ANDROID = 0 ] || [ $DO_APPLE = 1 ] || [ "$CHECK$HOOKS" = 00 ]; }; then
+  echo "--block-store needs --android alone, with --check or --test-hooks" >&2
+  exit 2
+fi
 if [ $DO_APPLE = 0 ] && [ $DO_ANDROID = 0 ] && [ $CONTRACT = 0 ]; then DO_APPLE=1; DO_ANDROID=1; fi
 
 CRATE=graffito-ffi
@@ -176,6 +186,7 @@ if [ $DO_ANDROID = 1 ]; then
   # hooks-on build has its own cargo target dir, like the Apple one.
   FEAT=""; ATD="target"
   if [ $HOOKS = 1 ]; then FEAT="--features test-hooks"; ATD="target/test-hooks"; fi
+  if [ $BLOCK = 1 ]; then FEAT="$FEAT --features block-store"; fi
   # --platform 34: the native app's minSdk (Android 14, Sal 2026-12-18), so
   # the .so links against the API-34 sysroot; keep in step with
   # android/native/app/build.gradle.kts.
@@ -190,6 +201,13 @@ if [ $DO_ANDROID = 1 ]; then
   if [ "$HAS" != "$HOOKS" ]; then
     echo "FAIL: $SO test-hooks marker present=$HAS but --test-hooks=$HOOKS requested" >&2
     # Remove the stamp too, so a deleted .so is never left looking built.
+    rm -f "$SO"; [ $CHECK = 0 ] && rm -f "$OUT/.graffito-ffi-mode"
+    exit 1
+  fi
+  # The same for the cloud backup, told by the name of its Kotlin class.
+  if grep -aqF "com/byteapps/graffito/platform/BlockStoreBridge" "$SO"; then HAS=1; else HAS=0; fi
+  if [ "$HAS" != "$BLOCK" ]; then
+    echo "FAIL: $SO has the Block Store code=$HAS but --block-store=$BLOCK requested" >&2
     rm -f "$SO"; [ $CHECK = 0 ] && rm -f "$OUT/.graffito-ffi-mode"
     exit 1
   fi

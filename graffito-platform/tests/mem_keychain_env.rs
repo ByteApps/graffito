@@ -82,6 +82,36 @@ fn env_switch_alone_keeps_every_entry_point_in_memory() {
     assert!(keychain::load_rpc_creds(net).unwrap().is_none());
     no_real_calls("load_rpc_creds");
 
+    // The cloud backup, whose item here is the synced one. Nothing of it asks the
+    // person, and the parts that are Block Store's say so.
+    use keychain::{BackupClear, BackupEntryState, BackupWrite, ClearFor, CloudAvailability, CloudBackupKind, LateStore};
+    assert_eq!(keychain::cloud_backup_kind(), CloudBackupKind::IcloudKeychain);
+    let unasked = keychain::backup_stamp_cached(acct);
+    assert!(!unasked.fresh && unasked.state == BackupEntryState::Unread);
+    no_real_calls("backup_stamp_cached");
+    keychain::store_secret_protected(acct, secret, false).unwrap();
+    for refresh in [keychain::backup_stamp_refresh, keychain::backup_availability_refresh] {
+        let stamp = refresh(acct);
+        assert!(stamp.fresh && stamp.state == BackupEntryState::None);
+        assert_eq!(stamp.availability == CloudAvailability::Available, keychain::icloud_available());
+        assert_eq!(keychain::backup_stamp_cached(acct), stamp);
+        no_real_calls("a backup stamp refresh");
+    }
+    keychain::backup_stamp_publish(acct, unasked);
+    assert_eq!(keychain::backup_stamp_cached(acct), unasked);
+    let id = keychain::backup_id(secret);
+    let not_here = CloudAvailability::NoPlayServices;
+    assert_eq!(keychain::cloud_backup_write(acct, secret, None, &[]), BackupWrite::NotNow(not_here));
+    assert_eq!(keychain::cloud_backup_clear(acct, id, ClearFor::OwnKey, true), BackupClear::NotNow(not_here));
+    assert_eq!(keychain::cloud_backup_late_store(), LateStore::None);
+    assert!(keychain::cloud_backup_read_verified(acct, &[]).is_err());
+    no_real_calls("a Block Store function");
+    assert_eq!(keychain::presence_gate("prompt"), Ok(()));
+    no_real_calls("presence_gate");
+    assert_eq!(keychain::remove_invalidated_key(acct), Ok(false));
+    no_real_calls("remove_invalidated_key");
+    keychain::delete_secret(acct).unwrap();
+
     // The env switch did the diverting, not the force.
     assert_eq!(graffito_platform::forced_keychain_hits(), 0);
 }

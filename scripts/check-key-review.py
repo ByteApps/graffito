@@ -485,6 +485,8 @@ SWEEP_TERMS = re.compile("|".join([
     r"\.reveal\(",
     # which certificates a TLS client trusts (a node login goes over it)
     r"RootCertStore|webpki_roots|ClientConfig|ServerCertVerifier|danger_accept|\.dangerous\(|platform_verifier",
+    # the cloud backup of the key
+    r"[Bb]lock.?[Ss]tore|[Bb]ackup.?[Rr]ecord",
     # access and storage
     r"[Bb]iometric|LAContext|[Pp]resence|NSFileProtection|[Dd]ata.?[Pp]rotection",
     r"allowBackup|dataExtractionRules|fullBackupContent|keychain-access-groups|isExcludedFromBackup",
@@ -627,6 +629,9 @@ KEY_NAMES_RS = (
     # app_core::identity
     "KeyMaterial", "mnemonic_phrase", "dice_entropy", "mnemonic_from_dice", "mnemonic_from_dice_mixed",
     "dice_has_pattern", "realize", "realize_change",
+    "canonical_key_text",
+    # graffito_platform::keychain, the cloud backup: what takes or gives the key text
+    "cloud_backup_write", "cloud_backup_read_verified", "read_verified", "key_record",
     # app_core::notebook_keys
     "NotebookKeys", "CardsToMake",
     # app_core::phrase_check

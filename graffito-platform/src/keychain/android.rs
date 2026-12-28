@@ -83,8 +83,8 @@ use super::level::{
     REFUSED_PAUSE,
 };
 use super::outcome::{
-    classify_load, is_key_lost, key_locked_log_line, key_lost_log_line, load_behind_prompt, KeystoreFault, LoadOutcome,
-    KEY_LOCKED, KEY_LOST,
+    classify_load, delete_key_then_file, is_key_lost, key_has_to_go, key_locked_log_line, key_lost_log_line,
+    load_behind_prompt, KeystoreFault, LoadOutcome, KEY_LOCKED, KEY_LOST,
 };
 use super::proof::{Proofs, SavedItem};
 
@@ -149,7 +149,7 @@ fn blob_name(account: &str) -> String {
 /// `convert_byte_array` (jbyteArray and jobject share the sys handle). Only for
 /// the result of a method whose signature says `[B`. Unlike `cast_local` it
 /// cannot fail, so nothing comes between a `doFinal` and the wipe of its result.
-fn as_byte_array<'e>(env: &Env<'e>, obj: JObject<'e>) -> JByteArray<'e> {
+pub(super) fn as_byte_array<'e>(env: &Env<'e>, obj: JObject<'e>) -> JByteArray<'e> {
     unsafe { JByteArray::from_raw(env, obj.into_raw()) }
 }
 
@@ -734,7 +734,7 @@ fn decrypt(env: &mut Env, key: &JObject, iv: &[u8], ct: &[u8]) -> jni::errors::R
 /// (key lost or not). A failed wipe is ignored, as the secret was
 /// already used or lost by then. The garbage collector may have moved the
 /// array before; such an older copy is out of reach.
-fn wipe_java_bytes(env: &mut Env, array: &JByteArray) {
+pub(super) fn wipe_java_bytes(env: &mut Env, array: &JByteArray) {
     let pending = env.exception_occurred();
     env.exception_clear();
     if let Ok(len) = array.len(env) {
@@ -760,7 +760,7 @@ pub fn test_wipe_java_bytes(env: &mut Env, array: &JByteArray, pending: JThrowab
 /// (a thread that was attached before stays so), in a local reference frame of
 /// its own. `f` leaves no exception pending: what it threw has to be described
 /// and cleared inside, because the attachment takes away whatever is left.
-fn attached<T>(f: impl FnOnce(&mut Env) -> T) -> Result<T, String> {
+pub(super) fn attached<T>(f: impl FnOnce(&mut Env) -> T) -> Result<T, String> {
     let vm = ndk_context::android_context().vm();
     if vm.is_null() {
         return Err("JavaVM: null pointer".into());
@@ -1114,12 +1114,23 @@ pub fn icloud_available() -> bool {
 }
 
 pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
-    PROOFS.read(account, PROOFS.turn(account), || read_item(account), phone_is_locked).0
+    PROOFS.read(account, PROOFS.turn(account), || read_item(account, true), phone_is_locked).0
+}
+
+/// Does the saved item open, now and without a prompt, and is it the key with this
+/// backup id? What a clear of the cloud backup of this phone's own key asks right
+/// before it sends anything (the backup turned off, or the screen lock removed):
+/// `false`, for whatever reason, means that the backup may be the only copy.
+/// The text and the Java array it came in are wiped here, and a load like this
+/// leaves no line in the log.
+pub(super) fn saved_key_has_id(account: &str, id: super::BackupId) -> bool {
+    let read = PROOFS.read(account, PROOFS.turn(account), || read_item(account, false), phone_is_locked).0;
+    matches!(read, Ok(Some(text)) if super::backup_id(&text) == id)
 }
 
 /// One read. A refusal as locked is not judged here: [`Proofs::read`] does, and
-/// may read once more before.
-fn read_item(account: &str) -> Result<Option<Zeroizing<String>>, String> {
+/// may read once more before. `log`: whether a read that went well leaves its lines.
+fn read_item(account: &str, log: bool) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     let turn = PROOFS.turn(account);
     let path = blob_path(account);
@@ -1131,26 +1142,7 @@ fn read_item(account: &str) -> Result<Option<Zeroizing<String>>, String> {
         // It may be there: never "no key", and never [`KEY_LOST`].
         Err(e) => return Err(format!("read blob: {}", e.kind())),
     };
-    let (iv, ct) = app_core::secret_file::split_wrapped_blob(&blob)?;
-    let alias_str = alias(account);
-    // Get-only (step 0): a load NEVER creates a key, and it never deletes or
-    // rewrites the blob. `Ok(None)` = the lookup found no key.
-    let res = with_env_fault(|env| {
-        let ks = load_keystore(env)?;
-        match load_key(env, &ks, &alias_str)? {
-            Some(key) => {
-                let pt = decrypt(env, &key, iv, ct)?;
-                Ok(Some((pt, key_level(env, &key))))
-            }
-            None => Ok(None),
-        }
-    });
-    let (alias_present, fault, pt, err) = match res {
-        Ok(Some(pt)) => (true, KeystoreFault::None, Some(pt), None),
-        Ok(None) => (false, KeystoreFault::None, None, None),
-        Err((fault, msg)) => (true, fault, None, Some(msg)),
-    };
-    let outcome = classify_load(true, alias_present, fault);
+    let (outcome, pt, err) = open_blob(account, &blob)?;
     if !matches!(outcome, LoadOutcome::Decrypted | LoadOutcome::Locked) {
         PROOFS.doubted(account, turn);
     }
@@ -1169,9 +1161,40 @@ fn read_item(account: &str) -> Result<Option<Zeroizing<String>>, String> {
     };
     let s = super::secret_text(pt)?;
     PROOFS.proven(account, turn, &blob, &s);
-    log_len("load", s.len());
-    note_level(account, level);
+    if log {
+        log_len("load", s.len());
+        note_level(account, level);
+    } else {
+        SEED_LEVEL.record(account, level);
+    }
     Ok(Some(s))
+}
+
+/// What came of opening a blob: the outcome, the bytes with the level of the key,
+/// and the text of a failure.
+type Opened = (LoadOutcome, Option<(Zeroizing<Vec<u8>>, SecurityLevel)>, Option<String>);
+
+fn open_blob(account: &str, blob: &[u8]) -> Result<Opened, String> {
+    let (iv, ct) = app_core::secret_file::split_wrapped_blob(blob)?;
+    let alias_str = alias(account);
+    // Get-only (step 0): a load NEVER creates a key, and it never deletes or
+    // rewrites the blob. `Ok(None)` = the lookup found no key.
+    let res = with_env_fault(|env| {
+        let ks = load_keystore(env)?;
+        match load_key(env, &ks, &alias_str)? {
+            Some(key) => {
+                let pt = decrypt(env, &key, iv, ct)?;
+                Ok(Some((pt, key_level(env, &key))))
+            }
+            None => Ok(None),
+        }
+    });
+    let (alias_present, fault, pt, err) = match res {
+        Ok(Some(pt)) => (true, KeystoreFault::None, Some(pt), None),
+        Ok(None) => (false, KeystoreFault::None, None, None),
+        Err((fault, msg)) => (true, fault, None, Some(msg)),
+    };
+    Ok((classify_load(true, alias_present, fault), pt, err))
 }
 
 /// What can be said about the saved item before anyone is asked for it: is the
@@ -1320,6 +1343,11 @@ pub fn clear_user_presence_hook(token: &UserPresenceHook) -> bool {
     PRESENCE_HOOK.clear_if_owner(token)
 }
 
+pub(super) fn ask_for_presence(reason: &str) -> Result<(), String> {
+    crate::trace::call();
+    user_presence_check(reason)
+}
+
 fn user_presence_check(reason: &str) -> Result<(), String> {
     if let Some(hook) = PRESENCE_HOOK.get() {
         return hook(reason);
@@ -1423,18 +1451,54 @@ pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<Zeroizing
     )
 }
 
+/// The key in the Keystore goes first, then the file. When the Keystore does not
+/// delete it, that is the error and the file stays, so nothing has changed and the
+/// saved key still opens. `deleteEntry` returns normally when there is no such key,
+/// so its result alone decides; neither `getKey` nor `containsAlias` is asked. Cut
+/// off in between, a file without its key is left: [`KEY_LOST`], which the next
+/// store or delete ends.
 pub fn delete_secret(account: &str) -> Result<(), String> {
     crate::trace::call();
     let _held = STORE_LOCK.hold();
     PROOFS.forget(account);
-    let _ = std::fs::remove_file(store_path(account)?);
+    let path = store_path(account)?;
+    delete_key_then_file(|| delete_key(account), || std::fs::remove_file(path))
+}
+
+/// Only with [`STORE_LOCK`] held. The error says what kind it is and no more: the
+/// text of the exception names the alias, and with it the account.
+fn delete_key(account: &str) -> Result<(), String> {
     let alias_str = alias(account);
-    let _ = with_env(|env| {
+    with_env_fault(|env| {
         let ks = load_keystore(env)?;
         delete_entry(env, &ks, &alias_str)
-    });
+    })
+    .map_err(|(fault, _)| format!("delete key: {fault:?}"))?;
     SEED_LEVEL.forget(account);
     Ok(())
+}
+
+/// Before a create, an import or a restore stores over a saved item that is lost
+/// for good: a permanently invalidated key is still under its alias, a store next
+/// to the file would take it, and it cannot seal. Delete that key, and only that
+/// one: the item is opened here, and any answer but
+/// "permanently invalidated" (it opens, the phone is locked, an error, no key,
+/// nothing saved) deletes nothing. `Ok(true)`: it was deleted. An error: it is
+/// still there, so nothing may be stored. The file stays as it is.
+pub fn remove_invalidated_key(account: &str) -> Result<bool, String> {
+    crate::trace::call();
+    let _held = STORE_LOCK.hold();
+    let blob = match std::fs::read(store_path(account)?) {
+        Ok(blob) => blob,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("read the saved item: {}", e.kind())),
+    };
+    let Ok((outcome, ..)) = open_blob(account, &blob) else { return Ok(false) };
+    if !key_has_to_go(outcome) {
+        return Ok(false);
+    }
+    PROOFS.forget(account);
+    delete_key(account).map(|()| true)
 }
 
 fn log_len(op: &str, n: usize) {
@@ -1484,7 +1548,7 @@ pub fn saved_item_is(account: &str, same: &mut dyn FnMut(SavedItem) -> bool) -> 
     PROOFS.check(
         account,
         same,
-        || read_item(account),
+        || read_item(account, true),
         phone_is_locked,
         || std::fs::read(blob_path(account)).ok(),
         || look_for_key(account),

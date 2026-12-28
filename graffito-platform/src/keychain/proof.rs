@@ -514,11 +514,15 @@ mod tests {
             }
         };
         in_order("pub fn store_secret_protected(", &["STORE_LOCK.hold()", "PROOFS.forget(account)", "with_env_fault(", "write_atomic(&path, &blob)", "?;", "PROOFS.proven(account, turn, &blob, secret)"]);
-        in_order("pub fn delete_secret(", &["STORE_LOCK.hold()", "PROOFS.forget(account)", "remove_file("]);
-        in_order("pub fn load_secret_protected(", &["PROOFS.read(account, PROOFS.turn(account), || read_item(account), phone_is_locked).0"]);
-        in_order("fn read_item(", &["PROOFS.turn(account)", "std::fs::read(", "with_env_fault(", "PROOFS.doubted(account, turn)", "secret_text(pt)?", "PROOFS.proven(account, turn, &blob, &s)"]);
+        in_order("pub fn delete_secret(", &["STORE_LOCK.hold()", "PROOFS.forget(account)", "store_path(account)?", "delete_key_then_file(|| delete_key(account), || std::fs::remove_file(path))"]);
+        in_order("pub fn remove_invalidated_key(", &["STORE_LOCK.hold()", "open_blob(account, &blob)", "if !key_has_to_go(outcome) {", "return Ok(false)", "PROOFS.forget(account)", "delete_key(account)"]);
+        assert_eq!(src.matches("delete_key(account)").count(), 2, "a key is deleted from two places only");
+        in_order("fn delete_key(", &["delete_entry(env, &ks, &alias_str)", ".map_err(|(fault, _)| format!(\"delete key: {fault:?}\"))?;", "SEED_LEVEL.forget(account)"]);
+        in_order("fn saved_key_has_id(", &["PROOFS.read(account, PROOFS.turn(account), || read_item(account, false), phone_is_locked).0", "matches!(read, Ok(Some(text)) if super::backup_id(&text) == id)"]);
+        in_order("pub fn load_secret_protected(", &["PROOFS.read(account, PROOFS.turn(account), || read_item(account, true), phone_is_locked).0"]);
+        in_order("fn read_item(", &["PROOFS.turn(account)", "std::fs::read(", "open_blob(account, &blob)", "PROOFS.doubted(account, turn)", "secret_text(pt)?", "PROOFS.proven(account, turn, &blob, &s)"]);
         in_order("fn look_for_key(", &["PROOFS.turn(account)", "load_keystore(", "LoadOutcome::KeyLost(_)", "PROOFS.doubted(account, turn)"]);
-        in_order("pub fn saved_item_is(", &["PROOFS.check(", "|| read_item(account)", "phone_is_locked,", "std::fs::read(blob_path(account)).ok()", "look_for_key(account)"]);
+        in_order("pub fn saved_item_is(", &["PROOFS.check(", "|| read_item(account, true)", "phone_is_locked,", "std::fs::read(blob_path(account)).ok()", "look_for_key(account)"]);
         assert_eq!(src.matches("PROOFS.proven(").count(), 2);
         // `Proofs::read` judges a refusal, once, after its second read.
         assert!(!body("pub fn saved_item_is(").contains("load_secret"));

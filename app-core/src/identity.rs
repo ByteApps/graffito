@@ -352,6 +352,24 @@ fn normalize_mnemonic(s: &str) -> Zeroizing<String> {
     normalized
 }
 
+/// The one spelling of a key text: `input` trimmed, a recovery phrase in the form
+/// [`parse_key_material`] reads (lower case, single spaces), a 32-byte hex key in
+/// lower case, everything else as it is. The same kinds as there, told apart the
+/// same way; nothing is checked, and the network does not matter. The result is
+/// filled without a reallocation and wiped on drop.
+pub fn canonical_key_text(input: &str) -> Zeroizing<String> {
+    let s = input.trim();
+    if s.split_whitespace().nth(1).is_some() {
+        return normalize_mnemonic(s);
+    }
+    let mut out = Zeroizing::new(String::with_capacity(s.len()));
+    out.push_str(s);
+    if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        out.make_ascii_lowercase();
+    }
+    out
+}
+
 /// Most bytes a recovery phrase's text can take: 24 words of at most 8
 /// letters (the longest on the English BIP-39 list), 23 single spaces.
 pub const MNEMONIC_PHRASE_CAPACITY: usize = 24 * 9;
@@ -919,6 +937,22 @@ mod tests {
         // The capacity bound: no English word is longer than 8 letters.
         let longest = bip39::Language::English.word_list().iter().map(|w| w.len()).max();
         assert_eq!(longest, Some(8));
+    }
+
+    /// Two spellings of one key give one text, and what is case-sensitive stays.
+    #[test]
+    fn canonical_key_text_changes_only_phrases_and_hex() {
+        let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let messy = format!("  {}\n", phrase.to_uppercase().replace(' ', " \t "));
+        assert_eq!(*canonical_key_text(&messy), phrase);
+        assert_eq!(*canonical_key_text(phrase), phrase);
+        let hex = "00000000000000000000000000000000000000000000000000000000000000Ab";
+        assert_eq!(*canonical_key_text(&format!(" {hex} ")), hex.to_lowercase());
+        for kept in ["L4rK1yDtCWekvXuE6oXD9jCYfFNV2cWRpVuPLBcCU2z8TrisoyY1", "[ABCD1234/86'/0'/0']xpub6BgB", &hex[2..], ""] {
+            assert_eq!(*canonical_key_text(&format!("\n{kept} ")), kept);
+        }
+        let long = canonical_key_text(&messy);
+        assert_eq!(long.capacity(), String::with_capacity(phrase.len()).capacity(), "the buffer was reallocated");
     }
 
     /// The normalizer's one buffer is exactly as long as the normalized

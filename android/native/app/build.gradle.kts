@@ -3,6 +3,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Google Block Store, the cloud backup of the key. OFF: no build sets this property, and without it neither the
+// class that calls Block Store nor Google's library is in the app. `-Pgraffito.blockStore=true` puts them in;
+// the bridge needs its `block-store` feature as well (scripts/build-bridge.sh --block-store).
+val blockStore = providers.gradleProperty("graffito.blockStore").orNull == "true"
+
 android {
     namespace = "com.byteapps.graffito"
     // Compose 1.13 requires compiling against API 37.1; targetSdk stays 36.
@@ -34,6 +39,14 @@ android {
     // The launcher icon: the same resources the Play build and cargo-apk use
     // (assets/icon/android/res, made by scripts/gen-icon-assets.sh), not a copy.
     sourceSets.getByName("main").res.srcDir("../../../assets/icon/android/res")
+
+    // The parts of the backup that need no library are tested in every build: without the property they are
+    // compiled into the unit tests alone.
+    sourceSets.getByName(if (blockStore) "main" else "test").kotlin.srcDir("src/blockStoreCore/java")
+    if (blockStore) {
+        sourceSets.getByName("main").kotlin.srcDir("src/blockStore/java")
+        sourceSets.getByName("androidTest").kotlin.srcDir("src/androidTestBlockStore/java")
+    }
 }
 
 // The androidTest SecretRedactionTest scans the app's own sources for raw
@@ -65,6 +78,9 @@ tasks.configureEach {
 // Gradle would call the tests up to date after a change there. The whole folder: a new test may read another file.
 tasks.withType<Test>().configureEach {
     inputs.dir("../../../graffito-shell/src").withPropertyName("shellSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    // BackupRecordTest: the golden vectors it shares with Rust.
+    inputs.file("../../../graffito-platform/tests/vectors/backup-records.txt").withPropertyName("backupVectors")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 dependencies {
@@ -82,6 +98,11 @@ dependencies {
     implementation(libs.camerax.camera2)
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.view)
+
+    if (blockStore) {
+        implementation(libs.play.services.auth.blockstore)
+        implementation(libs.play.services.base) // GoogleApiAvailability
+    }
 
     testImplementation(libs.junit)
 
