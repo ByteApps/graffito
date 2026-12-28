@@ -21,6 +21,9 @@ app-core/src/pqkeys.rs
 app-core/src/secret_file.rs
 app-core/src/seedqr.rs
 app-core/src/spending.rs
+# A notebook as its own BIP-84 account: which address is given next, and its private key on demand.
+app-core/src/notebook_account.rs
+app-core/src/notebook_account_tests.rs
 app-core/src/compose.rs
 app-core/src/confirm.rs
 # Key import, and the PSBT built for signing and validated after it.
