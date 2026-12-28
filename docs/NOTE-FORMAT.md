@@ -84,7 +84,7 @@ Open points are marked **OPEN** and collected in section 11.
 - **A chain that is broken stays broken.** Every contact has to take the owner's new card by hand and compare a new short
   code. The same holds after card 255, which has no successor. Private notes with the sender proof can still be checked
   with the card the contact has.
-- **The sender proof can be forced on a contact, not off.** Whoever can write on the chain can record the owner's public
+- **The sender proof can be forced on a contact, not off.** This concerns an owner who turned it off. Whoever can write on the chain can record the owner's public
   card with the promise of 7.8 although the owner never made it. The owner's notes then show as "sender cannot be checked"
   until the owner turns the proof on. The owner's app sees the record (7.6). The same person could as well break the chain.
 - **The sender proof rests on X25519.** Whoever can break elliptic curves can make tags, from the public keys in two
@@ -826,7 +826,8 @@ own kind 03 record (7.6), and, if the owner types the name the card had, with th
 instead, whose cards 7.3 makes in any case; then a record that a server hides does not change the count.
 
 - A kind 03 record has bit 7, or a kind 06 record fits a card with it: the setting is on.
-- No kind 03 record has it, and every kind 06 record fits a card without it: the setting is off.
+- There is no own card record at all: the setting is on, the default.
+- There is one, no kind 03 record has the bit, and every kind 06 record fits a card without it: the setting is off.
 - Otherwise the app asks the owner. The answer set beforehand is **on**, the safe one.
 
 If nothing fits, the app does not know which card the old record stands for, and cannot name it as `sender_card`. It then
@@ -1179,8 +1180,10 @@ Given a card with its origin, the transaction `T` that carries it, and a note tr
    - Some are left, none of them in a block: **waiting for confirmation**.
    - More than one is said to be in a block: **not proven**. A coin is spent once, so the source contradicts itself. The app
      says so, and stores nothing from this answer.
-   - Exactly one is in a block: this one decides, whatever unconfirmed ones there are. If its place is not after that of
-     the transaction whose change it spends, the source contradicts itself as well: not proven, and nothing is stored.
+   - Exactly one is in a block: this one decides, whatever unconfirmed ones there are. If its block is
+     neither a higher one than that of the transaction whose change it spends nor the same, the source contradicts itself
+     as well: not proven, and nothing is stored. Blocks that were replaced between two questions can look like that too;
+     the next check starts at the card and settles it.
 7. If `j` is 0 and that transaction is a step (4.2), the chain goes on, also when its record cannot be read. Otherwise:
    **chain broken**. So a payment without data outputs breaks the chain; it does not end it, because the reader cannot
    tell whether the owner meant it. It is never followed to one of its outputs.
@@ -1374,7 +1377,7 @@ proof, and dropping stored results when the chain source changes (9.3).
 | Requirement | Where | How |
 |---|---|---|
 | R1 A card can be replaced only by its owner | 7.3, 7.6 | **Met for the receive key, the proof key and the mailbox:** a commitment over all later ones, and the first record on the chain that opens it. **Not met for the name:** someone with the spending key can put the card the owner has just shown on the chain first, under another name; the stored name of a contact therefore never changes by itself. They can also stop the replacement. The promise of 7.8 is not in the commitment; it can be added by anyone who writes on the chain and never removed without asking the contact. Any other card is a stranger's and is asked about |
-| R2a The change, and with it the identity, never passes to a payee | 1.3, 4.2, 4.4, 4.6, 6.3, 9.3, 9.7 | **Met for everything the app makes, and for every payment without a text:** only a step passes the chain on, an end record has no change, any other confirmed and signed spend breaks the chain. **Not met** when another wallet with the same phrase spends the newest coin with a text and the payee stands right before it. Decided by the product owner; private notes stay unreadable to that payee, and with the sender proof (7.8, off by default) that payee cannot write private notes as the owner |
+| R2a The change, and with it the identity, never passes to a payee | 1.3, 4.2, 4.4, 4.6, 6.3, 9.3, 9.7 | **Met for everything the app makes, and for every payment without a text:** only a step passes the chain on, an end record has no change, any other confirmed and signed spend breaks the chain. **Not met** when another wallet with the same phrase spends the newest coin with a text and the payee stands right before it. Decided by the product owner; private notes stay unreadable to that payee, and with the sender proof (7.8, on by default) that payee cannot write private notes as the owner |
 | R2b The backward walk enters only through the change output | 9.4, 4.2 | output index compared; a hint only. Its start is right only if the writer kept the rule of 4.2; a reader cannot check that |
 | R2c A server cannot invent steps | 9.2, 9.3, 9.5 | **Met for a server without keys,** for steps, breaks and ends: ids hashed, the signature on the spending input checked, SIGHASH_ALL only, only a confirmed spender decides. **Not met** for false claims of confirmation: it can show a replaced transaction the owner did sign, unless the reader validates block headers. It can always hide things |
 | R2d Proven only when confirmed | 9.3 | definition, with reorganisations |
