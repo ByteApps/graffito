@@ -95,6 +95,7 @@ use crate::notebook_account::{AddressBook, Notebook, Reservation, Settle, BOOK_V
 use crate::notebook_confirm::{Facts, Role, What};
 use crate::notebook_keys::{BookKey, NotebookKeys};
 use crate::notebook_scan::{FullScan, NeverUsed, NotebookScan, SCAN_VERSION};
+use crate::notebook_state::{lacking, NoAnswer};
 use crate::secret_file::write_atomic;
 use crate::Error;
 
@@ -706,6 +707,70 @@ impl core::fmt::Debug for Settled {
     }
 }
 
+/// Own steps and cards that were final once, and that a search of the whole notebook does not
+/// find. What was final never leaves the book by itself, so the notebook writes nothing as long
+/// as one of them is missing. This is the way out, and only the OWNER takes it: a server can hide
+/// them, or have said that they were final when they were not. The screen names them all, says
+/// that contacts may need a new card, and then gives back what it named ([`Self::agreed`]).
+///
+/// Only [`what_is_missing`](crate::notebook_send::what_is_missing) makes one. No `Debug`: it has
+/// names.
+pub struct Missing {
+    steps: BTreeSet<Txid>,
+    cards: Vec<MissingCard>,
+    /// All that the book had then.
+    of: Settled,
+}
+
+/// An own card that is missing.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MissingCard {
+    /// [`CardRecord::hash`]
+    pub card: CardHash,
+    /// Its number and name, if the book knows them.
+    pub known: Option<(u8, String)>,
+}
+
+impl Missing {
+    pub fn steps(&self) -> &BTreeSet<Txid> {
+        &self.steps
+    }
+
+    pub fn cards(&self) -> &[MissingCard] {
+        &self.cards
+    }
+
+    /// The owner has seen THESE steps and cards and lets them go. `None` if that is not exactly
+    /// what is missing.
+    pub fn agreed(self, steps: &[Txid], cards: &[CardHash]) -> Option<MayDrop> {
+        let missing: BTreeSet<CardHash> = self.cards.iter().map(|missing| missing.card).collect();
+        let same = steps.iter().copied().collect::<BTreeSet<_>>() == self.steps
+            && cards.iter().copied().collect::<BTreeSet<_>>() == missing;
+        same.then_some(MayDrop { missing: Settled { steps: self.steps, cards: missing }, of: self.of })
+    }
+}
+
+/// That the owner agreed, for [`Book::drop_missing`]. Used up there. The first of these compiles,
+/// the second does not:
+///
+/// ```
+/// use app_core::notebook_store::{MayDrop, Missing};
+/// fn asked(missing: Missing, steps: &[[u8; 32]], cards: &[[u8; 32]]) -> Option<MayDrop> {
+///     missing.agreed(steps, cards)
+/// }
+/// ```
+///
+/// ```compile_fail,E0451
+/// use app_core::notebook_store::{MayDrop, Settled};
+/// fn without_asking(all: Settled) -> MayDrop {
+///     MayDrop { missing: all.clone(), of: all }
+/// }
+/// ```
+pub struct MayDrop {
+    missing: Settled,
+    of: Settled,
+}
+
 /// An own card that was in no final block, and that a search of the whole notebook did not find
 /// any more. Its transaction MAY STILL ARRIVE. No `Debug`: it has a name.
 #[derive(Clone, PartialEq, Eq)]
@@ -1060,7 +1125,7 @@ impl Book {
 
     /// Adds what a scan has in final blocks. `now.steps` takes the place of the steps here, unless
     /// it is empty: the caller gives the latest one, and only of a scan in which those here are
-    /// final, too. No card ever leaves the list.
+    /// final, too. No card leaves the list but by [`Self::drop_missing`].
     pub fn settle(&mut self, keys: &NotebookKeys, now: Settled) -> Result<(), StoreError> {
         let mut next = self.state.settled.clone();
         if !now.steps.is_empty() {
@@ -1072,6 +1137,36 @@ impl Book {
         }
         self.change(keys, |state| {
             state.settled = next;
+            Ok(())
+        })
+    }
+
+    /// What a search of the whole notebook does not have, for
+    /// [`what_is_missing`](crate::notebook_send::what_is_missing). `None`: nothing.
+    pub(crate) fn missing(&self, searched: &FullScan) -> Result<Option<Missing>, NoAnswer> {
+        let lacking = lacking(searched, self)?;
+        let name = |hash: &CardHash| {
+            let mut there = self.state.cards.cards();
+            let there = there.find(|card| card.card().card().hash(card.origin()) == *hash);
+            let there = there.map(|card| (card.card().card().number(), card.card().card().name().to_owned()));
+            let gone = || self.state.gone_cards.iter().find(|gone| gone.card == *hash);
+            there.or_else(|| gone().map(|gone| (gone.number, gone.name.clone())))
+        };
+        let cards = lacking.cards.iter().map(|card| MissingCard { card: *card, known: name(card) });
+        let missing = Missing { cards: cards.collect(), steps: lacking.steps, of: self.state.settled.clone() };
+        Ok((!missing.steps.is_empty() || !missing.cards.is_empty()).then_some(missing))
+    }
+
+    /// Takes out of [`Self::settled`] what the owner let go, and nothing else. A card among it
+    /// goes to [`Self::gone_cards`] with the next refresh after a search of the whole notebook.
+    /// [`StoreError::Changed`] if more was settled since: then it is asked again.
+    pub fn drop_missing(&mut self, keys: &NotebookKeys, may: MayDrop) -> Result<(), StoreError> {
+        if self.state.settled != may.of {
+            return Err(StoreError::Changed);
+        }
+        self.change(keys, |state| {
+            state.settled.steps.retain(|step| !may.missing.steps.contains(step));
+            state.settled.cards.retain(|card| !may.missing.cards.contains(card));
             Ok(())
         })
     }
@@ -1393,7 +1488,8 @@ impl Book {
         })
     }
 
-    fn may_go(&self, tx: &ParsedTx) -> Result<(), StoreError> {
+    /// What [`Self::save_send`] asks first; a caller can ask it before anything is signed.
+    pub(crate) fn may_go(&self, tx: &ParsedTx) -> Result<(), StoreError> {
         let journal = &self.state.journal;
         let replaced: Vec<_> = journal.iter().filter(|entry| rivals(&entry.tx, tx)).collect();
         let theirs = journal.iter().filter(|entry| replaced.iter().any(|r| rivals(&r.tx, &entry.tx)));

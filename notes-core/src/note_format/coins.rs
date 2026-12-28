@@ -107,7 +107,7 @@ impl<'a> Facts<'a> {
     /// of that card.
     ///
     /// Without an origin: as far back as they lead.
-    pub(super) fn steps_since(
+    pub fn steps_since(
         &self,
         origin: Option<&Outpoint>,
         coin: &Outpoint,
