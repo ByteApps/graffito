@@ -2,7 +2,7 @@
 
 Status: **DRAFT, record version 01, waiting for the key and encryption review.** What is built is pure code in
 `notes-core/src/note_format/`, without a network, a store or a screen, and no app calls it yet. The checks and walks of 9.2
-to 9.4 and stage 2 (8.10) are not built. The values become frozen when the first note is confirmed on mainnet. From then on
+to 9.4 are not built. The values become frozen when the first note is confirmed on mainnet. From then on
 a salt, a label, a path or a layout is never changed; a change gets a new record version or a new kind.
 
 This document says how a notebook writes notes into Bitcoin transactions, how private notes are sealed, and what a
@@ -97,6 +97,9 @@ Open points are marked **OPEN** and collected in section 11.
 - **A recipient can pass the text on.** Nothing proves to a third person what a sealed note said.
 - **A person can copy the receive key of someone's card into a card of their own.** Notes to the copy are readable by the
   owner of the key and not by the copier. The copy has another short code.
+- **The key for later notes opens a whole direction.** The first private note to a contact carries it (8.10). Whoever opens
+  that note, or gets the key, reads every note under it. Such a person cannot write one that shows as the contact's
+  without writing on the contact's chain too. 8.10 says exactly what is possible.
 - **Random numbers.** If the generator repeats itself or can be predicted while a note is sealed, the note stays private
   while the phrase is secret, because the phrase goes into every value drawn (8.11). This does not help a phrase that
   was itself made with a bad generator.
@@ -126,7 +129,7 @@ All tags:
 
 | Used with `H` | Used with `KDF` |
 |---|---|
-| `card-hash`, `next-card`, `short-code`, `ctx`, `draw-for` | `card-key`, `self-key`, `copy-key`, `draw`, `note-key`, `wrap`, `body`, `proof-key`, `sender-proof`; reserved for stage 2: `pair-key`, `pair-note` |
+| `card-hash`, `next-card`, `short-code`, `ctx`, `draw-for` | `card-key`, `self-key`, `copy-key`, `draw`, `note-key`, `wrap`, `body`, `proof-key`, `sender-proof`, `pair-key`, `pair-note` |
 
 ### 2.3 Networks
 
@@ -208,6 +211,9 @@ X25519 value out of somebody's note as its key would make a sender compute with 
    For received notes, first try the *counted* card numbers: from `c` down to 0, where `c` is the number of readable card
    and card-hash records in the notebook's own chain, at most 255. **If none of them opens the note, try all other
    numbers up to 255, the lowest first.** Only then is the result "no key fits". It can be stored for the note.
+4. Notes of kind 05 and 85 open last, with the keys out of the setup notes that step 3 opened (8.10): sent notes with those
+   of the sent ones, received notes with those of the received ones. "No key fits" is not final for them: a setup note
+   that is found later can bring the key.
 
 **A new notebook is not created after two in a row without confirmed history,** wherever in the list those two are, since
 step 1 stops there and would never find it. The app says that one of the empty notebooks can be used. With confirmed
@@ -478,7 +484,7 @@ kind       1 byte
 | `02`, `82` | private note to contacts; `82` with a password | 1 to 64 | no | 8.6 |
 | `03` | contact card | none | no | 7.1 |
 | `04` | card pointer | any | only | 6.2 |
-| `05`, `85` | note under a pair key, **stage 2, not yet** | 1 | no | 8.10 |
+| `05`, `85` | private note under the key of an earlier note; `85` with a password | 1 | no | 8.10 |
 | `06` | card hash | none, or any after text | yes | 6.2 |
 | `07` | end of notebook | see 6.3 | no | 6.3 |
 | `08` | payment that keeps the chain | any | no | 4.6 |
@@ -547,7 +553,7 @@ For the record:
    Kind `07` counts only when 4.4, step 3, found it in the first payload; otherwise cannot read.
 6. Password block present: its three cost bytes are in range (8.2). Otherwise cannot read. **This comes before any
    Argon2 call.**
-7. Kinds `01`, `02`: length and count (8.4, 8.7). Otherwise cannot read.
+7. Kinds `01`, `02`, `05`: length and count (8.4, 8.7, 8.10). Otherwise cannot read.
 
 After opening: if the tag of the AEAD is right and the text breaks 5.2, or the inner part breaks 8.5, the result is **cannot
 read**, never "wrong password". The password was right.
@@ -782,13 +788,15 @@ chain is replaced, the origin changes, and the card needs a new record.
 **On by default:** the first card of a notebook has bit 7 set, unless the owner turned the proof off before it was made.
 **Off,** private notes rest on the chain proof (9.3) alone, and no byte of a note is spent on this. Before the app turns
 it off it says what is lost: if the phrase is also used in another wallet, private notes of somebody else can show as the
-owner's (1.3), and every contact needs a new card. **On,** the owner promises that every private note to contacts from now on carries a tag for each recipient (8.5), and
-the card says so in bit 7 of the name length. The promise is what gives the tag its worth: without it, somebody who
-writes in the owner's name would just leave the tag out.
+owner's (1.3), and every contact needs a new card. **On,** the owner promises that every private
+note of kind 02 or 82 from now on carries a tag for each recipient (8.5), and the card says so in bit 7 of the name
+length. The promise is what gives the tag its worth: without it, somebody who writes in the owner's name would just leave
+the tag out.
 
 **Turning it on later.** The app records the *present* card again, now with bit 7 set: a card-hash record (46 vB behind a
-public note, 156 vB alone), or the card itself. No new number, mailbox or key. Each private note after that record MUST
-carry the tags, and `sender_card` is the hash of the new record.
+public note, 156 vB alone), or the card itself. No new number, mailbox or key. Each private note of kind 02 or 82 after that
+record MUST carry the tags, and `sender_card` is the hash of the new record. A note of kind 05 or 85 has no tag of its
+own; the tag of its setup note counts for it (8.10).
 
 **A reader takes the promise over without asking** when a step on the chain after the card it holds, proven by 9.3, has
 a record that counts by 7.6 and is
@@ -841,8 +849,8 @@ If nothing fits, the app does not know which card the old record stands for, and
 records the card again, with bit 7 by the setting, and the owner hands it over. Until a contact who holds the promise has
 that card, it sees "sender cannot be checked".
 
-What the setting tells others: the card says it to everyone who has the card. A private note is 3 + 16 × recipients
-bytes longer.
+What the setting tells others: the card says it to everyone who has the card. A private note of kind 02 or 82 is
+3 + 16 × recipients bytes longer.
 
 ## 8. Sealing
 
@@ -884,7 +892,8 @@ The password is one more secret on top of the key, not in place of it. `pw_key` 
 
 ### 8.3 Body key
 
-`S` is the 32-byte secret of the record: `self_secret` for a self-note, `K` for a note to contacts.
+`S` is the 32-byte secret of the record: `self_secret` for a self-note, `K` for a note to contacts, and
+the `S` of 8.10 for a note under a pair key, which has no commitment.
 
 ```
 body_key   = KDF("body", S || pw_key, "key"    || ctx)
@@ -922,12 +931,13 @@ none: it records a card again before it seals a note to contacts.
 |---|---|---|
 | `01` | txid (32) of the transaction with the sender's card or card hash | the recipient may not know the card, and it is on the chain |
 | `02` | card \|\| origin (36) \|\| txid (32) | the recipient may not know the card, and it is not on the chain |
-| `03` | reserved, stage 2 (8.10) | |
+| `03` | `P` (32), the key for later notes to this contact (8.10) | only in kind 02, with one recipient: a setup note |
 | `04` | tag(0) \|\| … \|\| tag(count−1), 16 bytes each, in the order of the recipients | the sender's card has the promise of 7.8 |
 
 Items are in rising order of type, each at most once. A reader refuses any other type, a wrong length, a missing `00`, a
-card that fails 7.4, a card in item `02` whose hash is not `sender_card`, or item `04` with a zero `sender_card`: cannot
-read. **A wrong tag is not among these:** it changes who the note is said to be from, never whether it can be read.
+card that fails 7.4, a card in item `02` whose hash is not `sender_card`, item `03` in kind 82 or in a note to more than one
+recipient, or item `04` with a zero `sender_card`: cannot read.
+**A wrong tag is not among these:** it changes who the note is said to be from, never whether it can be read.
 
 **The tag of recipient `i`.** `g` is the number of the card that `sender_card` names, `pk_i` and `proof_i` are the keys
 in the recipient's card, and `rest` is `items || 00 || text` without item `04`.
@@ -1016,6 +1026,10 @@ A recipient knows `i` from the outputs: the recipient outputs that pay one of it
    such limit. The result is not final: it is made again when the contact gets a new card, when a card is taken as a
    contact, and when one of the two transactions gets into a block or changes its place.
 
+These steps are for kinds 02 and 82. Kinds 05 and 85 are opened by 8.10. They have no tag of their own: they take the
+result of step 7 from their setup note, and when that is made again, so is theirs. **For them a right tag is not enough;**
+the chain has to lead to the note as well (8.10, 9.6).
+
 A reader keeps the hash and the proof key of every card it ever accepted for a contact, so that notes from before a
 replacement can be checked. If the sender's present card has not reached the reader yet, the result is *card not known*,
 not *wrong tag*.
@@ -1026,13 +1040,14 @@ was, only the address.
 
 ### 8.8 One text for all recipients
 
-**Decision: every note to contacts carries a commitment of 32 bytes.** Without it a dishonest sender could wrap different
-keys for different recipients and build one ciphertext that opens to two texts, because Poly1305 does not fix the key. The
-commitment is a SHA-256 based value over the final key, so two different keys (or two passwords) with the same commitment
-cannot be found in practice, and one key opens one text. It costs about 37 vB with the
+**Decision: every note of kind 02 or 82 carries a commitment of 32 bytes.** Without it a dishonest sender could wrap
+different keys for different recipients and build one ciphertext that opens to two texts, because Poly1305 does not fix
+the key. The commitment is a SHA-256 based value over the final key, so two different keys (or two passwords) with the
+same commitment cannot be found in practice, and one key opens one text. It costs about 37 vB with the
 output framing, 74 sats at 2 sat/vB, 2% of a private note.
 It is there with one recipient too, so that there is one layout and a sender and a recipient cannot disagree about what a
-note said. Self-notes have none.
+note said. Self-notes have none, and a note under a pair key has none either: it has one recipient, whose copy and the
+sender's are opened with the same `P`.
 
 It is not a proof towards others: a recipient cannot show a third person what the note said without giving away `K`.
 
@@ -1059,38 +1074,132 @@ It is not a proof towards others: a recipient cannot show a third person what th
   8.12 are ours to get right in any case. What checks the lines: the three test vectors of the draft, and `check.py`, a
   second implementation, which made the private notes of the vectors here.
 
-### 8.10 Stage 2, not yet: pair keys (kinds 05 and 85)
+### 8.10 Pair keys: later notes to the same contact (kinds 05 and 85)
 
-**Not to be built from this text.** It is not reviewed, has no vectors, and is here so that the numbers stay free. A
-reader of version 01 shows kind 05 and item 03 as "cannot read".
-
-The first note to a contact, with exactly one recipient, would carry a key for later notes in that direction:
+A private note to one contact can carry a key `P` for later notes in the same direction. It is then a *setup note*. A
+later note needs no X-Wing ciphertext and no items.
 
 ```
-P      = KDF("pair-key", copy_secret, network || first input of this note (36) || sender card_hash || recipient card_hash)
-item 03 = P (32) || recipient card_hash (32)
+P       = KDF("pair-key", copy_secret, network || first input of the setup note (36) || pk_r || proof_r)
+item 03 = P (32)        only in kind 02 with one recipient (8.5)
 
-later:   S = KDF("pair-note", P, ctx)          ctx with kind 05 or 85 and count 1
-head   = FF 01 kind || [password block]
-record = head || nonce (24) || AEAD(body_key, nonce, ctx || head, items || 00 || text)
+S       = KDF("pair-note", P, "key"   || first input of the setup note (36) || ctx)
+check   = first 8 bytes of KDF("pair-note", P, "check" || first input of the setup note (36) || ctx)
+head    = FF 01 kind || [password block] || check (8)
+record  = head || nonce (24) || AEAD(body_key, nonce, ctx || head, 00 || text)
 ```
 
-- The first input of the setup note makes `P` new at each renewal (once a year), also when both cards stay the same.
-- If the sender's promise (7.8) is in force, `P` counts as the sender's only out of a setup note with a right tag.
-- `P` is used only after the setup note is confirmed, and only while both cards are the ones it names.
-- The sender finds `P` again by opening the setup note. Two directions have two keys.
-- **A leaked `P` opens every note of that direction that uses it,** up to the next renewal.
+`pk_r` and `proof_r` are the receive key and the proof key in the recipient's card. `ctx` (8.1) has kind 05 or 85 and one
+recipient. `body_key` is that of 8.3 with this `S`. The nonce is drawn by 8.11.
+
+A note under a pair key has **no items and no `sender_card`**: `00` comes first, and anything before it is cannot read. So
+it brings no new `P`; that always takes a note of kind 02. A record has at least 53 bytes, 72 with a password.
+
+Why this is so:
+
+- **`P` is a value that only the writer can compute.** The recipient takes it as it comes and cannot check how it was made.
+  That is why the setup outpoint is in `S` and `check` again, where both sides put it in themselves. The mailbox is there
+  too, in `ctx`.
+- **A new setup note makes a new `P`,** also with the same two cards, because its first input is another one. A setup note
+  that is replaced by one to another card has the same first input; then the keys of the card make the difference.
+- **A note with a password brings no `P`.** Otherwise whoever had not typed that password yet could not open the later
+  notes either, not even those without one. A note of kind 85 uses the `P` of a setup note without a password. If there
+  is none, a note with a password is a whole note of kind 82.
+- **`check` tells which `P` fits, at the cost of two HMACs for each, before Argon2.** Without it everybody could make a
+  reader run Argon2 by paying its mailbox, and a `P` that does not fit would look like a wrong password. It is no
+  proof: the AEAD is. It says nothing to somebody who has no `P`.
+
+**The reader:**
+
+1. The checks of 6.4. One recipient, and the shortest length. Otherwise cannot read.
+2. It keeps the `P` of every setup note it opened, for ever, with the first input of the setup note, the script that note
+   paid, the number `g` of the own card that opened it, and its sender result (8.7, step 7). It never drops one because of
+   its age. It MUST NOT keep one from a transaction of its own (4.4) for notes that come in.
+3. For a note that comes in, it takes only the `P` whose setup note paid **the same script**. For each it computes `check`
+   and compares in constant time. If none fits: could not be opened, and no password is asked for. The first one that fits
+   is used, and no other is tried after it. Making another `P` whose `check` fits too costs about 2^64 tries for each note,
+   and only makes that note unreadable.
+4. With a password, Argon2 runs now. A wrong tag of the AEAD is wrong password, or without a password cannot read. The
+   body has to begin with `00` and the text to pass 5.2; otherwise cannot read.
+5. A note that could not be opened is tried again whenever a new `P` arrives: it can come before its setup note.
+
+**Who it is from** takes two things together:
+
+- **the setup note:** its `sender_card` and its tag, by 8.7, step 7. Only *card replaced* is judged at the place of **this**
+  note; and
+- **the chain to this note** (9.3), from the card that the setup note names.
+
+A right tag alone says only who made `P`, not who used it. So a note under a pair key shows as from the contact only if
+the setup note has a right tag **and** the walk proves this note. The walk has to start at the card that the setup note
+names, or take that card over on the way (7.6, 7.8). That its hash was recorded somewhere on the walk is not enough:
+everybody can record any hash on a chain of their own. If the chain does not lead to the note, it shows what a note
+without a tag shows there. If the setup note has no tag, 9.6 applies as to any note without one, with the chain and the
+promise of this note.
+
+A reader who takes another card by hand keeps the old one with its origin and its transaction. Notes from before the new
+card are still proven from the old one.
+
+**The sender** finds `P` again by opening the setup note as its own (8.7), so the phrase and the chain are enough. It opens
+its own notes of kind 05 with the `P` of its own setup notes, in the same way. The two directions of a conversation have
+two keys.
+
+**The writer** uses a `P` only if all of this holds, and otherwise makes a new setup note:
+
+- The setup note was made with the receive key, the proof key and the mailbox of the contact's present card.
+- Its `sender_card` is the hash that a note of kind 02 would name now (8.5). So a new card number, a promise that was made
+  after it, and a card that was recorded again each lead to a new setup note.
+- This note goes on with the chain of that card: from input 0 back, each transaction is a step whose change the next one
+  spends, up to the one with the record of the card. The app follows the whole way in its own copies, however long it is;
+  if one is missing, it uses no `P`. Without this rule the first note of a new chain, before the card is recorded again,
+  would be an honest one that no contact can prove. A notebook that has no card has no such chain, and its notes show no
+  sender in any case.
+- The setup note is an ancestor of this note, or has 6 confirmations. An ancestor is one that lies on the way back from
+  this note over input 0. Otherwise the setup note could be replaced while this note gets into a block, and then nobody
+  could open this note again, not even with the phrase.
+- Fewer than 52,560 blocks came after the block of the setup note, about a year.
+
+Of several, it takes the latest in the order of 9.7. A reader checks none of these five: it opens whatever fits.
+
+So the notes of a writer who keeps these rules always lie on the chain of the card they need. A contact still sees "cannot be
+checked" on an honest one while it waits for a block (a note of kind 02 with a right tag shows its sender at once), while the
+walk is not finished, or when the source leaves something out. The first two pass.
+
+**What somebody who has `P` can do, and what not.** These have it: whoever has the phrase of one of the two sides, whoever
+has opened the setup note, and whoever got `P` in another way.
+
+- They **can read every note under this `P`,** earlier and later ones. For a note with a password they still need the
+  password, but they can try guesses as fast as Argon2 lets them. A new setup note closes the later notes to
+  somebody who has only the old `P` or the old setup note. It does not help against whoever has the phrase of one of the
+  two sides: that person opens the new setup note as well.
+- They **can write a note under this `P`** to the same mailbox, in a transaction of their own, and the contact can open it.
+  **It does not show as from the sender,** also when the setup note has a right tag, and also after the renewal: it is not on
+  the sender's chain, so the reader sees "Says it is from … The sender cannot be checked".
+- They **cannot write one that shows as the sender's, unless they can also write on the sender's chain:** with the spending
+  key of the notebook, or because the chain was given to them (1.3). Then `P` stands in for the phrase: with a right tag in
+  the setup note, their note under `P` shows as from the sender until the contact takes another card by hand. Without `P`
+  the sender proof would have stopped them.
+- With `P` alone they **cannot** open a note of kind 02 or 82, a note in the other direction, or one to anybody else; compute
+  `copy_secret`, another `P` or a tag; make a public note of the sender, a step of its chain or a card; spend a coin; change
+  a note that is there; or put their own `P` in the place of this one.
+
+The app has to tell the user, in plain words: "Later notes to this contact are cheaper because they reuse one key from your
+first note. If someone else gets that key or opens that first note, they can read all notes to this contact until the key is
+renewed. Renewing does not help if they have your recovery phrase or your contact's."
+
+**What an observer sees:** `FF 01 05` says that an earlier note to the same mailbox carried a key. How often a key is renewed
+can be seen too. **Post-quantum:** a later note uses only symmetric functions, so it is as safe as the X-Wing ciphertext of
+its setup note. One opened setup note opens all of them.
 
 ### 8.11 Drawing nonces and seeds; raising the fee, replacing a note
 
 Nonces and the 64 bytes for X-Wing are not taken from the generator as they come. `S0` is `self_secret` for a self-note and
-`copy_secret` for a note to contacts. `plain` is the text (8.4) or `inner` (8.5). With item `04`, whose
-tags need `K` and so the result of the draw, `plain` is `inner` with `proof_0 || … || proof_(count−1)` as the value of that
-item (32 bytes each, and the length says so).
+`copy_secret` for a note to contacts, also under a pair key. `plain` is the text (8.4), `inner` (8.5) or `00 || text`
+(8.10). With item `04`, whose tags need `K` and so the result of the draw, `plain` is `inner` with `proof_0 || … ||
+proof_(count−1)` as the value of that item (32 bytes each, and the length says so).
 
 ```
 fresh     = 32 new random bytes for each sealing
-what      = H("draw-for", pk_0 || … || pk_(count−1) || plain)       no keys for a self-note
+what      = H("draw-for", pk_0 || … || pk_(count−1) || plain)       no keys for a self-note and for kind 05
 draw(l)   = KDF("draw", S0 || fresh, l || ctx || what)
 
 nonce     = first 24 bytes of draw("nonce")
@@ -1135,11 +1244,13 @@ Fees and replacements:
   - `fresh`, `what`, every `draw`, `eseed_i`; the two halves of `ss_i` (ML-KEM and X25519) and `ss_i`; `wk_i`;
   - `dh_i` of the sender proof (8.5);
   - the password, the memory of Argon2, `pw_key`;
-  - `K`, `body_key`, `P`; the extracted key inside each HKDF, and the joined inputs `S || pw_key` and `S0 || fresh`;
+  - `K`, `body_key`, `P` and the `S` of 8.10; the extracted key inside each HKDF, and the joined inputs `S || pw_key` and
+    `S0 || fresh`;
   - the text and `inner` of a private note, when the screen or the sealing no longer needs them.
 - The cards not yet published (`c(g)`, their receive keys, proof keys and mailboxes, 7.3) are sensitive too. They may be
   kept, but only like a secret.
-- Tags, those of the sender proof too, the commitment and the opened `K` of 8.6, step 10, are compared in constant time.
+- Tags, those of the sender proof too, the commitment, the `check` of 8.10 and the opened `K` of 8.6, step 10, are compared
+  in constant time.
 
 ## 9. The chain, and what "proven" means
 
@@ -1154,8 +1265,8 @@ phrase gave the chain away (1.3). No signature and no bytes in the note are need
 signed by whoever controls the chain that starts at the card. It holds for public and private notes, and new cards need
 it (7.6). It is lost when the chain breaks, and goes to somebody else when the chain does. A right tag (8.5) says: this
 private note was made with the phrase behind the card. It needs no chain, so it still holds after a break, and it does
-not go along when the chain is given away. It says nothing about public notes, does not mend a chain, and does not make
-a new card a successor.
+not go along when the chain is given away. A note under a pair key (8.10) needs both. It says nothing about public notes,
+does not mend a chain, and does not make a new card a successor.
 
 ### 9.2 Checking one transaction
 
@@ -1253,16 +1364,19 @@ chain (7.8). The first row that fits:
 
 | Chain | Tag | Promise | Shown |
 |---|---|---|---|
-| any | right | any | from the contact whose card is named, also when the chain is broken or is somebody else's |
+| any | right, kind 02 or 82 | any | from the contact whose card is named, also when the chain is broken or is somebody else's |
+| proven from the card named | right, in the setup note of kind 05 or 85 | any | from the contact whose card is named |
 | proven | none, or card not known | no | from the contact of the chain; the price of 1.3 |
-| proven | wrong, or card replaced | any | "Sent from [contact]'s notebook. The sender cannot be checked" |
-| proven | none, or card not known | yes | the same |
+| proven | any other | any | "Sent from [contact]'s notebook. The sender cannot be checked" |
 | not proven | any other, `sender_card` is a card of a contact | any | "Says it is from … The sender cannot be checked" |
 | not proven | any other | any | unknown sender |
 
 "Cannot be checked" is never "forged" or "false". The owner may use an older program, may have turned the proof off or may
 have restored the notebook. The text is shown in every case. While the transaction is not in a block, the note is shown as
 waiting, with a right tag too: a tag does not say that a note was sent.
+
+For kinds 05 and 85 the tag is that of the setup note, and *proven from the card named* means: the walk proves this note, and
+it starts at the card that the setup note names or takes it over on the way. Any other right tag counts there as *any other*.
 
 **All notes:**
 
@@ -1272,7 +1386,7 @@ waiting, with a right tag too: a tag does not say that a note was sent.
 | private note, shown by the chain alone, whose `sender_card` is not zero and is no card on the proven chain | from the proven contact, with a warning; the named card is not used for a reply |
 | waiting, not checked | the same, with the reason |
 | the source names two confirmed spenders | "Not proven. The server's answers do not fit together" |
-| broken (confirmed and signed, 9.3), also by a payment without the record | private notes with a right tag: as above. Otherwise "New notes from this notebook cannot be checked. Ask for the new card", no accusation: the owner may just have paid from another wallet. The contact stays; new notes are not proven until the owner hands over a new card, which is a stranger's card (7.6): the app asks, and a new short code has to be compared |
+| broken (confirmed and signed, 9.3), also by a payment without the record | private notes of kind 02 or 82 with a right tag, and all notes proven before the break: as above. Otherwise "New notes from this notebook cannot be checked. Ask for the new card", no accusation: the owner may just have paid from another wallet. The contact stays; new notes are not proven until the owner hands over a new card, which is a stranger's card (7.6): the app asks, and a new short code has to be compared |
 | ended (confirmed and signed) | "This notebook was closed" |
 | unknown sender, also a text that another program wrote | a separate list, not in the notebook |
 
@@ -1323,6 +1437,7 @@ gives the 202 vB, 1,674 vB and 1,425 vB that a node reported for one and sevente
 | Private note to 1 contact, with the sender proof | 1,396 | 18 | 1,752 | 3,504 | 294 |
 | Private note to 5 contacts, with the sender proof | 6,132 | 77 | 7,320 | 14,640 | 1,470 |
 | Private note to 64 contacts, with the sender proof | 75,988 | 950 | 89,483 | 178,966 | 18,816 |
+| Setup note: the first to a contact, with the pair key and the sender proof | 1,431 | 18 | 1,787 | 3,574 | 294 |
 | First private note with the full card inside (name of 10 bytes) | 2,761 | 35 | 3,321 | 6,642 | 294 |
 | Card on chain (name of 10 bytes) | 1,316 | 17 | 1,629 | 3,258 | 0 |
 | Card-hash record, own transaction; also the promise of 7.8 | 35 | 1 | 156 | 312 | 0 |
@@ -1331,11 +1446,13 @@ gives the 202 vB, 1,674 vB and 1,425 vB that a node reported for one and sevente
 | Payment from the chain's newest coin, with the record of 3 bytes | 3 | 1 | 155 | 310 | 294 |
 | Payment from other coins, one input, no record | 0 | 0 | 141 | 282 | 294 |
 | Coin paid to the notebook itself before it starts a chain (4.2) | 0 | 0 | 110 | 220 | 0 |
-| Stage 2, note under a pair key, 100 characters | 144 | 2 | 308 | 616 | 294 |
+| Note under the pair key (8.10), 100 characters | 152 | 2 | 316 | 632 | 294 |
+| Note under the pair key with a password | 171 | 3 | 347 | 694 | 294 |
 
 Parts of a private note to one contact, 1,277 bytes plus the text: header and count 4, X-Wing ciphertext 1,120, wrap 48,
 commitment 32, nonce 24, tag 16, `sender_card` and end of items 33. The sender proof adds 3 bytes and
-16 for each recipient: 19 vB, 38 sats at 2 sat/vB, with one. Each output of 80 bytes adds 12 vB of its own.
+16 for each recipient: 19 vB, 38 sats at 2 sat/vB, with one. The key for later notes adds 35 bytes: 35 vB, 70 sats. Each
+output of 80 bytes adds 12 vB of its own.
 
 The payment record adds 14 vB, 28 sats at 2 sat/vB. Each further input adds 68 vB, so paying from several other coins
 (4.6, step 1) can cost more than one payment from the newest coin with the record; that is the price for not showing the
@@ -1349,6 +1466,7 @@ record.
 | O2 | Whether 256 key generations and 256 addresses (7.3), and the search over 256 cards after a restore (3.3), are fast enough on the slowest supported phone. If not, fewer card numbers | measurement |
 | O3 | **Closed:** own code for X-Wing over `ml-kem` and `x25519-dalek`, not the crate `x-wing` (8.9) | decided when it was built |
 | O4 | The name of the setting of 7.8 and its place in the app | design |
+| O5 | **Closed:** a pair key does not stay in use when the sender records the same card again. The writer makes a new setup note (8.10) | product owner |
 
 ## 12. Test vectors
 
@@ -1371,12 +1489,13 @@ published vectors of each standard (named in `primitives.py`), then recomputes
 | `shapes`, `limits` | 4.4, 6.4 |
 | `contexts`, `self_notes`, `private_notes`, `different_key_for_one_recipient`, `all_zero_x25519_key_well_wrapped`, `inner_checks`, `self_note_with_control_character`, `self_note_with_password_and_bad_text`, `repeated_random`, `writer_check` | 8 |
 | `sender_proof`: for each note the chain, the tag, the promise and what is shown, with the setting on and off, with several recipients, and the attempts to get around it | 7.8, 8.5, 8.7, 9.6 |
+| `pair_notes`: setup notes and notes under their key, as signed transactions; what is refused; which key a writer uses (`place` is [block, place in the block] or null while waiting, `before` the number of transactions between the setup note and the new note, or null if it is no ancestor); the steps from a coin back to the card, without which a writer uses no key; and who such a note is from | 8.5, 8.10, 8.11, 9.6 |
 | `card_replaced_by_hand`: places are [block, place in the block], or null while waiting | 8.7 |
 | `chain`: signed transactions, forward and backward walks. Two rows show the known limit of 1.3, and two what happens when a writer breaks the rule of 4.2 | 9 |
 | `sizes` | 10 |
 
 `random` (the `fresh` of 8.11) and the salts are fixed stand-ins for random bytes; `nonce` and `eseeds` are computed
-from them. Passwords use small Argon2 costs that a reader accepts and a writer never uses. Missing: stage 2 (8.10), a merkle
+from them. Passwords use small Argon2 costs that a reader accepts and a writer never uses. Missing: a merkle
 proof, and dropping stored results when the chain source changes (9.3).
 
 ## 13. Requirements of the security review, and where they are met
@@ -1384,7 +1503,7 @@ proof, and dropping stored results when the chain source changes (9.3).
 | Requirement | Where | How |
 |---|---|---|
 | R1 A card can be replaced only by its owner | 7.3, 7.6 | **Met for the receive key, the proof key and the mailbox:** a commitment over all later ones, and the first record on the chain that opens it. **Not met for the name:** someone with the spending key can put the card the owner has just shown on the chain first, under another name; the stored name of a contact therefore never changes by itself. They can also stop the replacement. The promise of 7.8 is not in the commitment; it can be added by anyone who writes on the chain and never removed without asking the contact. Any other card is a stranger's and is asked about |
-| R2a The change, and with it the identity, never passes to a payee | 1.3, 4.2, 4.4, 4.6, 6.3, 9.3, 9.7 | **Met for everything the app makes, and for every payment without a text:** only a step passes the chain on, an end record has no change, any other confirmed and signed spend breaks the chain. **Not met** when another wallet with the same phrase spends the newest coin with a text and the payee stands right before it. Decided by the product owner; private notes stay unreadable to that payee, and with the sender proof (7.8, on by default) that payee cannot write private notes as the owner |
+| R2a The change, and with it the identity, never passes to a payee | 1.3, 4.2, 4.4, 4.6, 6.3, 9.3, 9.7 | **Met for everything the app makes, and for every payment without a text:** only a step passes the chain on, an end record has no change, any other confirmed and signed spend breaks the chain. **Not met** when another wallet with the same phrase spends the newest coin with a text and the payee stands right before it. Decided by the product owner; private notes stay unreadable to that payee, and with the sender proof (7.8, on by default) that payee cannot write private notes as the owner, unless it also has the `P` of a setup note (8.10) |
 | R2b The backward walk enters only through the change output | 9.4, 4.2 | output index compared; a hint only. Its start is right only if the writer kept the rule of 4.2; a reader cannot check that |
 | R2c A server cannot invent steps | 9.2, 9.3, 9.5 | **Met for a server without keys,** for steps, breaks and ends: ids hashed, the signature on the spending input checked, SIGHASH_ALL only, only a confirmed spender decides. **Not met** for false claims of confirmation: it can show a replaced transaction the owner did sign, unless the reader validates block headers. It can always hide things |
 | R2d Proven only when confirmed | 9.3 | definition, with reorganisations |
@@ -1393,7 +1512,7 @@ proof, and dropping stored results when the chain source changes (9.3).
 | R4 Short code of at least 8 words from the card's hash | 7.5 | 8 words, 88 bits |
 | R5 An offline card cannot name a foreign notebook; `sender_card` is the hash | 7.2, 7.7, 6.2 | card hash in the own chain (46 or 156 vB), bound to its transaction by `origin` |
 | R6 Context: kind with password bit, network, length-prefixed scripts, fixed-width index; password block in the aad; all salts; aad of kind 05; AEAD of the wrap | 8.1, 8.6, 2.2, 8.10 | field table, tag table |
-| R7 Pair key bound to the setup note's outpoint and the card hash | 8.10 | **Designed, not built and not reviewed:** both go into `P`; stage 2, without vectors |
+| R7 Pair key bound to the setup note's outpoint and the two cards | 8.10 | **Met for the outpoint and the mailbox:** both sides put them into `S` and `check` themselves. The recipient's keys go into `P`, which only the writer can check. Not to the card hash: it changes with the name, the promise and each new record, and a recipient may not know its own |
 | R8 Card keys checked; X-Wing revision and vectors pinned | 7.4, 8.9, 12 | FIPS 203 7.2, small-order points, revision 11 |
 | R9 Different texts for recipients of one note | 8.8 | commitment to the final key |
-| R10 A leaked `P` opens a whole direction | 8.10 | **Not solved, only stated and limited** to the time up to the next renewal; stage 2. Version 01 has no `P` |
+| R10 A leaked `P` opens a whole direction | 8.10 | **Not solved for reading, only limited** by a new key once a year, which helps if only `P` or the setup note leaked, not a phrase. **Met for writing:** a note under `P` shows as the sender's only if it is also proven on the sender's chain |

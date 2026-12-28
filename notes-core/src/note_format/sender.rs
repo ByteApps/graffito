@@ -114,6 +114,19 @@ pub struct Sender {
     claimed: Option<CardHash>,
 }
 
+/// The tag of the first note under whose key a note is (8.10). Not a [`Sender`]: here the
+/// tag alone never says who the note is from. Only
+/// [`super::pair_note::ReceivedPairNote::sender`] makes one.
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::sender::{PairSender, Sender};
+/// fn as_sender(sender: PairSender) -> Sender {
+///     sender
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairSender(pub(super) Sender);
+
 /// What the reader shows (9.6). The hash is that of a [`KnownCard`]. Only
 /// [`Self::FromCard`] and [`Self::FromChain`] say who a note is from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,12 +242,26 @@ impl Sender {
         contact: &PlacedCard,
         walk: &Walk<'_>,
     ) -> Result<ShownSender, BuildError> {
+        if let (Tag::Right, Some(card)) = (self.tag, self.named) {
+            // Also an error for a walk that is not one from `contact`.
+            return taken_over(contact, walk).map(|_| ShownSender::FromCard(card));
+        }
+        self.shown_by_chain(note, contact, walk)
+    }
+
+    /// The rows of 9.6 behind the first one. A right tag is worth no more here than one
+    /// that cannot be checked.
+    fn shown_by_chain(
+        &self,
+        note: &Txid,
+        contact: &PlacedCard,
+        walk: &Walk<'_>,
+    ) -> Result<ShownSender, BuildError> {
         // A proven walk ends at the note, so the last card taken over on it counts there.
         let taken = taken_over(contact, walk)?;
         let promised = taken.last().unwrap_or(contact).card.has_promise();
         let proven = walk.end().proves(note);
         Ok(match (self.tag, self.named) {
-            (Tag::Right, Some(card)) => ShownSender::FromCard(card),
             (Tag::None | Tag::CardNotKnown, _) if proven && !promised => {
                 let on_chain = walk.cards();
                 let is_there = |card: &CardHash| on_chain.contains(card);
@@ -246,5 +273,35 @@ impl Sender {
             (_, Some(card)) => ShownSender::SaysItIsFrom(card),
             (_, None) => ShownSender::Unknown,
         })
+    }
+}
+
+impl PairSender {
+    pub fn tag(&self) -> Tag {
+        self.0.tag
+    }
+
+    /// The table of 9.6 for a note under a pair key. The arguments are those of
+    /// [`Sender::shown`]: the transaction of THIS note, not of the first one, and a walk to
+    /// it. For a card that was replaced by hand, `contact` is the old card.
+    ///
+    /// A right tag counts only together with the chain. Whoever has the key can write notes
+    /// under it, so the note has to be proven from the very card that the first note
+    /// names: `contact`, or one that a reader takes over on the way. A mere hash on the walk
+    /// is not enough, since everybody can record any hash on a chain of their own.
+    pub fn shown(
+        &self,
+        note: &Txid,
+        contact: &PlacedCard,
+        walk: &Walk<'_>,
+    ) -> Result<ShownSender, BuildError> {
+        if let (Tag::Right, Some(card)) = (self.0.tag, self.0.named) {
+            let taken = taken_over(contact, walk)?;
+            let mut held = core::iter::once(contact).chain(&taken);
+            if walk.end().proves(note) && held.any(|c| c.card.hash(&c.origin) == card) {
+                return Ok(ShownSender::FromCard(card));
+            }
+        }
+        self.0.shown_by_chain(note, contact, walk)
     }
 }

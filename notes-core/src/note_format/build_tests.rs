@@ -274,7 +274,7 @@ fn vectors_of_sizes() {
         assert_eq!(data.len(), number_of(row, "outputs"), "{what}");
         built += 1;
     }
-    assert_eq!(built, 21);
+    assert_eq!(built, 23);
 }
 
 /// The newest coin of an open chain, through the real choice.

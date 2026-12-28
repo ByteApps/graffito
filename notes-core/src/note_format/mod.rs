@@ -11,6 +11,7 @@
 //! - [`contact_note`]: the private note to contacts: the key of its sender, sealing
 //!   and opening (3.2, 8.6, 8.7).
 //! - [`inner`]: what stands inside one, and the tags of the sender proof (8.5).
+//! - [`pair_note`]: the note under a pair key, and which key a writer may use (8.10).
 //! - [`sender`]: who a received one is from (8.7, 9.6).
 //!
 //! - [`parse`]: a transaction from its bytes, also one of another wallet.
@@ -48,6 +49,7 @@ pub mod inner;
 mod kdf;
 pub mod output;
 pub mod own_cards;
+pub mod pair_note;
 pub mod parse;
 mod password;
 mod paths;
@@ -202,6 +204,8 @@ mod chain_tests;
 mod contact_note_tests;
 #[cfg(test)]
 mod contact_tests;
+#[cfg(test)]
+mod pair_note_tests;
 #[cfg(test)]
 mod self_note_tests;
 #[cfg(test)]

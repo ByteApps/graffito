@@ -13,10 +13,11 @@ use super::coins::{
     all_different, find, largest_first, none_continues, payment_chain, Cards, Coin, Facts,
     FirstInput, LastInput, OpenChain, PaymentChain,
 };
-use super::contact_note::{seal_contact_note, SentNoteKey};
+use super::contact_note::{seal_contact_note, seal_setup_note, SentNoteKey};
 use super::inner::SenderCard;
 use super::output::{public_note, read_output, record_note, DataOutput};
 use super::own_cards::OwnCard;
+use super::pair_note::{seal_pair_note, UsablePairKey};
 use super::parse::{split_outpoint, Outpoint, ParsedTx};
 use super::read::Note;
 use super::record::{Kind, Trailer, END_RECORD, PAYMENT_RECORD};
@@ -456,6 +457,49 @@ impl Draft {
             script_pubkey: card.mailbox_script(),
         };
         Ok(Self::new(first, to.iter().map(pay).collect(), data))
+    }
+
+    /// As [`Self::contact_note`], to one person, and with the key for later notes to that
+    /// person in it: a setup note (8.10). For when [`super::pair_note::usable_pair_key`]
+    /// has none. There is none with a password: that is a [`Self::contact_note`], which
+    /// brings no key.
+    pub fn setup_note(
+        first: FirstInput,
+        key: &SentNoteKey,
+        (to, sats): (&Card, u64),
+        from: &SenderCard<'_>,
+        text: &str,
+    ) -> Result<Self, BuildError> {
+        let record =
+            seal_setup_note(key, &first.coin.outpoint, to, from, text).map_err(BuildError::Seal)?;
+        Self::to_one(first, to.mailbox_script(), sats, &record)
+    }
+
+    /// Seals a private note under the pair key of an earlier note, for the same person,
+    /// and pays the same mailbox (8.10). Input 0 is the one that the key was chosen for.
+    pub fn pair_note(
+        pair: &UsablePairKey<'_>,
+        key: &SentNoteKey,
+        sats: u64,
+        text: &str,
+        password: Option<(&str, PwCost)>,
+    ) -> Result<Self, BuildError> {
+        let record = seal_pair_note(pair, key, text, password).map_err(BuildError::Seal)?;
+        Self::to_one(pair.first(), pair.recipient().to_vec(), sats, &record)
+    }
+
+    fn to_one(
+        first: FirstInput,
+        script_pubkey: Vec<u8>,
+        value: u64,
+        record: &[u8],
+    ) -> Result<Self, BuildError> {
+        let data = record_note(record).map_err(BuildError::Text)?;
+        let to = TxOut {
+            value,
+            script_pubkey,
+        };
+        Ok(Self::new(first, vec![to], data))
     }
 
     /// The hash of the own card, in a transaction of its own. Its origin is the

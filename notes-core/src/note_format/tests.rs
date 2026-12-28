@@ -59,7 +59,7 @@ pub(super) fn verdict(note: &Note) -> &'static str {
         Note::CardHash(_) => "card-hash",
         Note::UncheckedCard(_) => "card",
         Note::SelfNote { .. } => "private-self-note",
-        Note::ContactNote { .. } => "private-note",
+        Note::ContactNote { .. } | Note::PairNote { .. } => "private-note",
         Note::End => "end",
         Note::Payment => "payment-that-keeps-the-chain",
     }
@@ -950,7 +950,9 @@ fn a_payment_that_keeps_the_chain_is_three_bytes() {
 
 #[test]
 fn every_kind_byte_is_known_or_refused() {
-    let known = [0x01, 0x81, 0x02, 0x82, 0x03, 0x04, 0x06, 0x07, 0x08];
+    let known = [
+        0x01, 0x81, 0x02, 0x82, 0x03, 0x04, 0x05, 0x85, 0x06, 0x07, 0x08,
+    ];
     for byte in 0..=0xff {
         let kind = Kind::from_byte(byte);
         assert_eq!(kind.is_some(), known.contains(&byte), "{byte:02X}");
