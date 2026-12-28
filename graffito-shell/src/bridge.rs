@@ -167,6 +167,11 @@ mod tests {
             Action::Compose(ComposeAction::PqPassphraseChanged("pass".into())),
             Action::ImportKey(ImportKeyAction::ImportConfirm("xprv".into())),
             Action::Quiz(QuizAction::QuizSubmit("word".into())),
+            Action::Ui(UiAction::ImportQuestionAccept(crate::ImportQuestion::ReplaceKey)),
+            Action::Ui(UiAction::ImportQuestionCancel),
+            Action::Onboarding(crate::OnboardingAction::DoorCreateDiceMixed),
+            Action::Dice(crate::DiceAction::DiceUseOnly),
+            Action::Dice(crate::DiceAction::DiceUseMixed),
         ] {
             rt(&a);
         }

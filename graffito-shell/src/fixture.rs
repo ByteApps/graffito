@@ -68,6 +68,7 @@ pub const MODALS: &[&str] = &[
     "modal-toast",
     "modal-splash",
     "modal-onboarding-replace-confirm",
+    "modal-import-question",
 ];
 
 /// Extra screen-state fixtures: a named state of a route that the plain
@@ -182,6 +183,18 @@ pub const VARIANTS: &[&str] = &[
     "compose-self-unread",
     "compose-self-lost",
     "quantum-keys-lost",
+    // The dice screen (2026-12-27): with the device's randomness mixed in,
+    // before the first roll and after 12; the dice only, after 46 rolls, and
+    // after 99 with the warning about a repeat or a run.
+    "dice-mixed-empty",
+    "dice-mixed",
+    "dice-only",
+    "dice-only-pattern",
+    // An import stopped at the question about repeated words, and at the one
+    // about the saved key that follows it (`modal-import-question` is the
+    // published example).
+    "import-question-repeated",
+    "import-question-replace",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -208,7 +221,7 @@ const NAMES: &[&str] = &[
     "modal-confirm-remove-address", "modal-dice-clear-confirm", "modal-pq-backup-confirm",
     "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
     "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
-    "modal-splash", "modal-onboarding-replace-confirm", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
+    "modal-splash", "modal-onboarding-replace-confirm", "modal-import-question", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
@@ -224,6 +237,8 @@ const NAMES: &[&str] = &[
     "onboarding-busy",
     "compose-self-ready", "compose-self-off", "compose-self-checking", "compose-self-unread", "compose-self-lost",
     "quantum-keys-lost",
+    "dice-mixed-empty", "dice-mixed", "dice-only", "dice-only-pattern",
+    "import-question-repeated", "import-question-replace",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -284,6 +299,9 @@ pub fn open_modals(v: &Views) -> Vec<Modal> {
     if v.onboarding.pending_create_words > 0 {
         out.push(Modal::OnboardingReplaceConfirm);
     }
+    if u.import_question != crate::ImportQuestion::None {
+        out.push(Modal::ImportQuestion);
+    }
     out
 }
 
@@ -309,6 +327,47 @@ pub fn fixture(name: &str) -> Option<Views> {
         return Some(v);
     }
     modal(name)
+}
+
+/// The dice screen after `count` rolls, for 24 words, with the device's
+/// randomness mixed in.
+fn dice_mixed(v: &mut Views, count: i32) {
+    v.ui.screen = Route::Dice;
+    v.ui.new_word_count = 24;
+    v.ui.dice_count = count;
+    v.dice.dice_mode = crate::DiceMode::Mixed;
+    v.dice.dice_needed = 0;
+    v.dice.dice_goal = 99;
+    v.dice.dice_missing = 0;
+    v.dice.dice_ready = true;
+}
+
+/// The same with the dice only. The fingerprint is made up.
+fn dice_only(v: &mut Views, count: i32) {
+    v.ui.screen = Route::Dice;
+    v.ui.new_word_count = 24;
+    v.ui.dice_count = count;
+    v.ui.dice_hash = "9f2c41d7a0b83e5c61f4d2a7b9083ce1".into();
+    v.dice.dice_hash2 = "4a7e10c5d83b92f6a1e0c47d5b2983fa".into();
+    v.dice.dice_mode = crate::DiceMode::DiceOnly;
+    v.dice.dice_needed = 99;
+    v.dice.dice_goal = 99;
+    v.dice.dice_missing = (99 - count).max(0);
+    v.dice.dice_ready = count >= 99;
+}
+
+/// Three words over and over; not a valid phrase (its checksum is wrong).
+const REPEATED_WORDS: &str = "zebra ocean zebra ladder ocean zebra ladder zebra ocean zebra ladder zebra";
+
+/// The import screen with `words` typed and stopped at `question`.
+fn import_question(v: &mut Views, words: &str, question: crate::ImportQuestion) {
+    v.ui.screen = Route::ImportKey;
+    v.import_key.import_text = words.into();
+    v.import_key.import_feedback = "12-word recovery phrase · OK — opens your notebooks".into();
+    v.import_key.import_feedback_ok = true;
+    v.import_key.import_ready = true;
+    v.import_key.import_feedback_kind = crate::ImportFeedbackKind::Valid("12-word recovery phrase".into());
+    v.ui.import_question = question;
 }
 
 /// The screen-state variants after `terms-accept` (see [`VARIANTS`]).
@@ -505,6 +564,26 @@ fn variant(name: &str) -> Option<Views> {
             v.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_LOST_REMOVE.into();
             v.quantum_keys.pq_import_error_kind = QuantumMessageKind::KeyState;
             v.quantum_keys.pq_key_state = QuantumKeyState::Lost;
+        }
+        "dice-mixed-empty" => dice_mixed(&mut v, 0),
+        "dice-mixed" => dice_mixed(&mut v, 12),
+        "dice-only" => dice_only(&mut v, 46),
+        "dice-only-pattern" => {
+            dice_only(&mut v, 99);
+            v.dice.dice_warning = crate::copy::DICE_PATTERN.into();
+            v.dice.dice_warning_kind = crate::DiceWarningKind::Pattern;
+        }
+        "import-question-repeated" => {
+            import_question(&mut v, REPEATED_WORDS, crate::ImportQuestion::RepeatedWords);
+            v.ui.import_question_title = crate::copy::IMPORT_REPEATED_TITLE.into();
+            v.ui.import_question_text = crate::copy::IMPORT_REPEATED_TEXT.into();
+        }
+        "import-question-replace" => {
+            import_question(&mut v, REPEATED_WORDS, crate::ImportQuestion::ReplaceKey);
+            v.onboarding.saved_key_present = true;
+            v.onboarding.set_create_replaces_saved(true);
+            v.ui.import_question_title = v.onboarding.create_replace_title.clone();
+            v.ui.import_question_text = v.onboarding.create_replace_warning.clone();
         }
         "funding-wallets-empty" => {
             v.ui.screen = Route::FundingWallets;
@@ -1430,6 +1509,13 @@ fn modal(name: &str) -> Option<Views> {
             v.onboarding.set_create_replaces_saved(true);
             // The create door the user tapped (24 words); the dialog is open.
             v.onboarding.pending_create_words = 24;
+        }
+        "modal-import-question" => {
+            // The first BIP-39 test vector.
+            let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+            import_question(&mut v, words, crate::ImportQuestion::PublishedPhrase);
+            v.ui.import_question_title = crate::copy::IMPORT_PUBLISHED_TITLE.into();
+            v.ui.import_question_text = crate::copy::IMPORT_PUBLISHED_TEXT.into();
         }
         "modal-reset-confirm" => {
             screen(&mut v, Route::Settings);

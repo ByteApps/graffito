@@ -96,6 +96,20 @@ pub const IMPORT_FILE_UNREADABLE: &str = "Couldn't read that file.";
 /// had; nothing scanned is written into it.
 pub const IMPORT_SCAN_UNREADABLE: &str = "That QR code doesn't hold a key.";
 
+/// The dice screen, dice only: one number comes up too often.
+pub const DICE_ONE_NUMBER: &str = "One number is coming up more than 30% of the time — if that's a real die, keep rolling.";
+
+/// The dice screen, dice only: the rolls hold a repeat or a run.
+pub const DICE_PATTERN: &str = "Your rolls contain a repeat or a run. Real dice sometimes do this. If you tapped without rolling, start over.";
+
+/// The question before an import of a published example phrase.
+pub const IMPORT_PUBLISHED_TITLE: &str = "This phrase is public";
+pub const IMPORT_PUBLISHED_TEXT: &str = "It is a published example. Anyone can read its notes and take its funds, usually within seconds.";
+
+/// The question before an import of a phrase with many repeated words.
+pub const IMPORT_REPEATED_TITLE: &str = "Many repeated words";
+pub const IMPORT_REPEATED_TEXT: &str = "A phrase made by an app rarely repeats words this often. If you made it up or someone gave it to you, do not use it.";
+
 /// `ui.status` when the key store has no key for the open wallet.
 pub const UNLOCK_NO_KEY: &str = "Could not unlock: no saved key was found.";
 
@@ -124,6 +138,10 @@ pub const SAVED_KEY_UNUSABLE: &str =
 /// Any other place that opens a wallet, notebook or account from a key, when
 /// that fails. The error may hold key text, so nobody gets it.
 pub const KEY_NOT_OPENED: &str = "Your key could not be opened. Try again.";
+
+/// Speed up of a transaction that several notebooks signed, when the key is an
+/// account public key.
+pub const WATCH_ONLY_NO_SPEED_UP: &str = "Your key is watch-only, so it can't speed up this transaction.";
 
 /// Settings, when the open key does not fit the network that was chosen.
 pub const NETWORK_NOT_CHANGED: &str = "Your key can't be used on that network, so the network was not changed.";

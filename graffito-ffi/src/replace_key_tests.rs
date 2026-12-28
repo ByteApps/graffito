@@ -17,6 +17,7 @@ fn launch(f: &Fixture, can_ask: bool) -> Arc<GraffitoApp> {
         network: Some("testnet4".into()),
         block_screenshots_default: false,
         can_ask_to_unlock: can_ask,
+        asks_import_questions: false,
     };
     start_app(config, f.host.clone(), RealOpts { offline: true, cancel_boot_unlock: true, ..Default::default() }).expect("launch")
 }

@@ -89,6 +89,8 @@ impl State {
             UiAction::OpenQrZoom(target) => self.on_open_qr_zoom(target),
             UiAction::SetPublicKeyRowExpanded(i, e) => self.on_set_public_key_row_expanded(i, e),
             UiAction::SetCanAskToUnlock(can) => self.on_set_can_ask_to_unlock(can),
+            // No question is raised yet.
+            UiAction::ImportQuestionAccept(_) | UiAction::ImportQuestionCancel => {}
             // Hand-wired in `run()`; see the header.
             UiAction::SyncBusyToast
             | UiAction::CancelScan
@@ -356,6 +358,8 @@ impl State {
             OnboardingAction::DoorCreateWithSalt(a0) => {
                 self.welcome_create("door-create-with-salt", |s| s.on_door_create_with_salt(a0));
             }
+            // No client sends it yet.
+            OnboardingAction::DoorCreateDiceMixed => println!("cb: door=create source=dice-mixed ignored"),
             OnboardingAction::KeyLostAcknowledgeReplace | OnboardingAction::CreateAcknowledgeReplace => {
                 self.on_create_acknowledge_replace()
             }
@@ -368,6 +372,8 @@ impl State {
         match a {
             DiceAction::DiceUndo => self.on_dice_undo(),
             DiceAction::DiceContinue => self.on_dice_continue(),
+            // No client sends them yet.
+            DiceAction::DiceUseOnly | DiceAction::DiceUseMixed => {}
         }
     }
 
@@ -573,8 +579,7 @@ mod select_tab_tests {
             "run this test with the env switch unset: the stub alone must be hermetic"
         );
         let mut st = stub();
-        let dir = std::env::temp_dir().join(format!("graffito-hermetic-keychain-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::app::test_dir::test_dir("hermetic-keychain");
         st.data_dir = dir.clone(); // reset-identity saves config; keep it out of the cwd
         assert!(graffito_platform::memory_keychain_forced());
         // Handlers that reach keychain:: (settings entry, node handlers, reset).

@@ -20,11 +20,7 @@ fn words() -> Read {
 /// The real boot path (no key store, no network) on `config`; `None`: a fresh
 /// install.
 fn boot_with(config: Option<serde_json::Value>, can_ask: bool) -> State {
-    static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = DIRS.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("graffito-ask-to-unlock-tests-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("ask-to-unlock-tests");
     if let Some(config) = config {
         std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
     }
