@@ -288,13 +288,33 @@ pub struct NeverUsed {
     network: Network,
     number: u32,
     account: String,
+    /// No chain was asked: only for a phrase without any notebook.
+    first: bool,
 }
 
 impl NeverUsed {
     /// The caller states that this app made the phrase just now, on this device, and that
-    /// nobody typed or restored it. Any other phrase is searched with [`find_notebooks`].
+    /// nobody typed or restored it. Only for notebook 0, the first one. For any other phrase and
+    /// every further notebook there is [`find_notebooks`].
     pub fn phrase_just_made(notebook: &Notebook) -> Result<Self, Error> {
+        if notebook.number() != 0 {
+            return Err(Error::Store("a further notebook comes from a search".into()));
+        }
+        Self::of(notebook, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn as_if_searched(notebook: &Notebook) -> Self {
+        Self::of(notebook, false).unwrap()
+    }
+
+    pub(crate) fn is_first(&self) -> bool {
+        self.first
+    }
+
+    fn of(notebook: &Notebook, first: bool) -> Result<Self, Error> {
         Ok(NeverUsed {
+            first,
             network: notebook.network(),
             number: notebook.number(),
             account: notebook.account_tag()?,
@@ -327,6 +347,7 @@ impl FoundNotebooks {
     pub fn never_used(&self, number: u32) -> Option<NeverUsed> {
         let (scan, _) = self.0.iter().find(|(scan, _)| scan.number == number)?;
         (!scan.has_history()).then(|| NeverUsed {
+            first: false,
             network: scan.network,
             number,
             account: scan.account.clone(),

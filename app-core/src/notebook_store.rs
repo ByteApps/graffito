@@ -57,8 +57,8 @@
 //!   spends the same coins again. So only one of the two can ever get into a block, and
 //!   nobody is paid twice;
 //! - what turned out not to get into a block is in [`Book::lost`], from the same write that takes
-//!   it out of the journal, until the person has seen it ([`Book::told`]). Other things can be
-//!   sent meanwhile, and the screen warns;
+//!   it out of the journal. Nothing else is sent until the person has seen it ([`Book::told`]);
+//! - what never gets an answer can be given up by the person ([`Book::give_up`]);
 //! - what was sent is not sent again from here: the journal has it without its signatures.
 //!
 //! **What this does not prevent.** A transaction can wait at other servers while the one that
@@ -80,7 +80,7 @@ use std::time::{Duration, Instant};
 
 use bitcoin::hashes::{hash160, Hash};
 use notes_core::note_format::card::CardHash;
-use notes_core::note_format::card_record::{CardRecord, SavedCardsError, WrittenCards, SAVED_CARDS_VERSION};
+use notes_core::note_format::card_record::{CardRecord, Present, SavedCardsError, WrittenCards, SAVED_CARDS_VERSION};
 use notes_core::note_format::own_cards::{AfterRestore, OwnCard, OwnCards};
 use notes_core::note_format::parse::{split_outpoint, ParsedTx, Txid};
 use notes_core::note_format::signed::Signed;
@@ -112,7 +112,17 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const BOOK_MARK: &str = "graffito-book ";
 const BOOK_KIND: &str = "nbk-book";
 
-/// Why nothing was done.
+/// The transactions of [`StoreError::NotShown`]. `Debug` shows how many.
+#[derive(Clone, PartialEq, Eq)]
+pub struct NotShown(pub Vec<Txid>);
+
+impl core::fmt::Debug for NotShown {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "NotShown({})", self.0.len())
+    }
+}
+
+/// Why something was not done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
     /// The disk refused, or did not answer.
@@ -126,6 +136,11 @@ pub enum StoreError {
     /// It is not sure whether an earlier transaction of this notebook was sent
     /// ([`Book::not_sure`]). Nothing else is sent before that is known.
     Waits,
+    /// The person has not been told yet what was lost ([`Book::lost`], [`Book::told`]).
+    TellFirst,
+    /// From [`Book::answer`]: these had an [`Answer::Never`] or [`Answer::CoinNeverMade`] whose
+    /// bytes do not show it. All other answers ARE applied and saved.
+    NotShown(NotShown),
     /// The caller mixed something up.
     Refused(&'static str),
     /// From the address book.
@@ -141,6 +156,8 @@ impl core::fmt::Display for StoreError {
             StoreError::Changed => f.write_str("the notebook file was changed meanwhile"),
             StoreError::Waits => f.write_str("it is not known whether an earlier transaction was sent"),
             StoreError::Refused(why) => f.write_str(why),
+            StoreError::TellFirst => f.write_str("first see which earlier transactions may not have been sent"),
+            StoreError::NotShown(_) => f.write_str("the server gave no proof of what it says"),
             StoreError::Addresses(e) => write!(f, "{e}"),
         }
     }
@@ -444,6 +461,9 @@ impl Files {
         if !never_used.is_for(notebook).map_err(StoreError::Addresses)? {
             return Err(StoreError::Refused("another notebook was searched"));
         }
+        if never_used.is_first() && !index.notebooks.is_empty() {
+            return Err(StoreError::Refused("a further notebook comes from a search"));
+        }
         let book = self.slot("nbk-book", Some(number));
         if index.notebooks.iter().any(|row| row.number == number) || self.has_left(number)? {
             return Err(StoreError::Refused("this notebook exists already"));
@@ -462,6 +482,7 @@ impl Files {
             addresses: AddressBook::new(notebook).map_err(StoreError::Addresses)?,
             cards: WrittenCards::new(self.network),
             carriers: BTreeMap::new(),
+            cards_to_find: false,
             proof: Proof::On,
             journal: Vec::new(),
             lost: Vec::new(),
@@ -498,6 +519,7 @@ impl Files {
                 notebook: notebook.clone(),
                 state,
                 known: BTreeSet::new(),
+                seen: BTreeSet::new(),
             })),
         })
     }
@@ -649,6 +671,7 @@ impl Restoring {
             addresses: scan.new_address_book(&self.notebook).map_err(StoreError::Addresses)?,
             cards,
             carriers,
+            cards_to_find: false,
             proof: Proof::OnAskOnce,
             journal: Vec::new(),
             lost: Vec::new(),
@@ -812,8 +835,8 @@ fn rivals(a: &ParsedTx, b: &ParsedTx) -> bool {
 pub struct Lost {
     pub entry: Entry,
     pub why: WhyLost,
-    /// The final transaction that ended it.
-    by: Txid,
+    /// The final transaction that ended it. `None` if it was given up.
+    by: Option<Txid>,
     /// For [`WhyLost::BuiltOnLost`]: the one whose output it spends.
     parent: Option<Txid>,
 }
@@ -830,8 +853,13 @@ pub enum WhyLost {
     /// Another transaction spends one of its coins, with this many confirmations, as the server
     /// says.
     CoinSpent { confirmations: u32 },
+    /// The transaction that should have made one of its coins has lost that place to another one,
+    /// with this many confirmations, as the server says.
+    CoinNeverMade { confirmations: u32 },
     /// It spends an output of one that is lost or was replaced.
     BuiltOnLost,
+    /// The person gave it up ([`Book::give_up`]). Nothing says that it cannot arrive.
+    GivenUp,
 }
 
 /// What the server says of a transaction of the journal.
@@ -855,6 +883,18 @@ pub enum Answer {
         coin_from: Vec<u8>,
         confirmations: u32,
     },
+    /// One of its coins does not exist: ANOTHER transaction, that is in a block, spends a coin of
+    /// the one that should have made it. For a payment to this notebook that the sender
+    /// replaced. One step back only, and only for coins whose signature [`Signed`] can check;
+    /// for the rest there is [`Book::give_up`].
+    CoinNeverMade {
+        /// The bytes of the one that should have made the coin. Its id is in the coin.
+        made_by: Vec<u8>,
+        /// As in [`Self::Never`], for a coin that `made_by` spends.
+        spender: Vec<u8>,
+        coin_from: Vec<u8>,
+        confirmations: u32,
+    },
 }
 
 /// Where the change of a transaction goes, for [`Book::save_send`].
@@ -863,7 +903,7 @@ pub enum Change {
     /// To an address from [`Book::reserve`]. If a payment turned out to have no change, the
     /// address is free again.
     Reserved(Reservation),
-    /// To the address of the transaction in the journal that this one replaces.
+    /// To the address of the transaction that this one replaces, in the journal or lost.
     AsBefore(u32),
     /// An end has none.
     None,
@@ -896,6 +936,8 @@ pub struct Book {
     /// Which transactions of the journal the server has. Not saved: it is asked again at
     /// every start.
     known: BTreeSet<Txid>,
+    /// Which the server has had at any time since the book was opened.
+    seen: BTreeSet<Txid>,
 }
 
 #[derive(Clone)]
@@ -904,6 +946,9 @@ struct State {
     cards: WrittenCards,
     /// The transaction that carries each card.
     carriers: Carriers,
+    /// The list was dropped, and is empty and not known until it is made from the chain. A new
+    /// card alone would hide that older ones are missing, so it is not added meanwhile.
+    cards_to_find: bool,
     proof: Proof,
     /// The latest at the end.
     journal: Vec<Entry>,
@@ -920,6 +965,7 @@ impl Book {
             notebook: keys.notebook().clone(),
             state,
             known: BTreeSet::new(),
+            seen: BTreeSet::new(),
         };
         book.save(keys, book.state.clone())?;
         Ok(book)
@@ -956,6 +1002,12 @@ impl Book {
         &self.state.cards
     }
 
+    /// Whether the list of own cards was dropped and has to be made with
+    /// [`Self::cards_from_chain`].
+    pub fn cards_to_find(&self) -> bool {
+        self.state.cards_to_find
+    }
+
     /// The transaction that carries an own card, by [`Card::hash`](notes_core::note_format::card::Card::hash).
     pub fn carrier(&self, card: &CardHash) -> Option<&Txid> {
         self.state.carriers.get(card)
@@ -980,7 +1032,8 @@ impl Book {
         &self.state.lost
     }
 
-    /// The person has seen that these were lost. From here on nobody asks for them any more.
+    /// The person has seen that these were lost AND that each may still arrive. From here on
+    /// nobody asks for them any more.
     pub fn told(&mut self, keys: &NotebookKeys, seen: &[Txid]) -> Result<(), StoreError> {
         if !self.state.lost.iter().any(|lost| seen.contains(&lost.entry.txid())) {
             return Ok(());
@@ -991,10 +1044,46 @@ impl Book {
         })
     }
 
+    /// The person gives up one of the journal that no answer settles. It goes to [`Self::lost`]
+    /// with all other versions of it, and with all that is built on them; they come back from there
+    /// if the server has them after all. Refused if the server has had one of them since the
+    /// book was opened.
+    pub fn give_up(&mut self, keys: &NotebookKeys, id: Txid) -> Result<(), StoreError> {
+        let mut state = self.state.clone();
+        let Some(at) = state.journal.iter().position(|entry| entry.txid() == id) else {
+            return Err(StoreError::Refused("not in the journal"));
+        };
+        let up = |entry| Lost { entry, why: WhyLost::GivenUp, by: None, parent: None };
+        let mut gone = vec![up(state.journal.remove(at))];
+        while let Some(at) = state.journal.iter().position(|e| gone.iter().any(|g| rivals(&g.entry.tx, &e.tx))) {
+            gone.push(up(state.journal.remove(at)));
+        }
+        let parent = |e: &Entry| gone.iter().map(|g| g.entry.txid()).find(|id| spends_from(&e.tx, id));
+        let mut built = Vec::new();
+        while let Some((at, parent)) = state.journal.iter().enumerate().find_map(|(at, e)| {
+            let on = built.iter().map(|l: &Lost| l.entry.txid()).find(|id| spends_from(&e.tx, id));
+            Some((at, parent(e).or(on)?))
+        }) {
+            let entry = state.journal.remove(at);
+            built.push(Lost { entry, why: WhyLost::BuiltOnLost, by: None, parent: Some(parent) });
+        }
+        gone.extend(built);
+        if gone.iter().any(|lost| self.seen.contains(&lost.entry.txid())) {
+            return Err(StoreError::Refused("the server has had it"));
+        }
+        if gone.iter().any(|lost| state.card_in(&lost.entry).is_some()) {
+            state.forget_cards();
+        }
+        state.lost.extend(gone);
+        self.save(keys, state)?;
+        self.known.retain(|id| self.state.journal.iter().any(|entry| entry.txid() == *id));
+        Ok(())
+    }
+
     /// Which transactions the server is asked about for [`Self::answer`]: the journal, what was
     /// lost, and what ended that.
     pub fn to_ask(&self) -> BTreeSet<Txid> {
-        let lost = self.state.lost.iter().flat_map(|lost| [lost.entry.txid(), lost.by]);
+        let lost = self.state.lost.iter().flat_map(|lost| [Some(lost.entry.txid()), lost.by]).flatten();
         self.state.journal.iter().map(Entry::txid).chain(lost).collect()
     }
 
@@ -1036,13 +1125,27 @@ impl Book {
         })
     }
 
-    /// Makes the list of own cards again from the chain, as after a restore: while the newest
-    /// one is not known, and when a transaction with a card can never get into a block. The
-    /// proof setting stays.
+    /// Makes the list of own cards again from the chain, as after a restore: for
+    /// [`Self::cards_to_find`]. The proof setting stays.
+    ///
+    /// [`StoreError::Waits`] if an entry of the journal has a card that is not in `found`, and
+    /// the server has nothing else that takes its place: the list would miss it.
     pub fn cards_from_chain(&mut self, keys: &NotebookKeys, found: &AfterRestore) -> Result<(), StoreError> {
         let (cards, carriers) = cards_of(&self.notebook, found)?;
+        let network = self.notebook.network();
+        let record = |entry: &Entry| CardRecord::of(&entry.tx, network).map(|record| record.hash());
+        let is_found = |hash: CardHash| found.cards().iter().any(|(record, _)| record.hash() == hash);
+        let is_there = |entry: &Entry| self.known.contains(&entry.txid()) || record(entry).is_some_and(is_found);
+        let journal = &self.state.journal;
+        let missed = |entry: &Entry| {
+            let other = |e: &Entry| e.txid() != entry.txid() && rivals(&e.tx, &entry.tx) && is_there(e);
+            record(entry).is_some_and(|hash| !is_found(hash)) && !journal.iter().any(other)
+        };
+        if journal.iter().any(missed) {
+            return Err(StoreError::Waits);
+        }
         self.change(keys, |state| {
-            (state.cards, state.carriers) = (cards, carriers);
+            (state.cards, state.carriers, state.cards_to_find) = (cards, carriers, false);
             Ok(())
         })
     }
@@ -1072,13 +1175,16 @@ impl Book {
     ///
     /// `card` is the own card whose record the transaction has, `None` if it has none. If it
     /// takes the place of one with an own card and does not have that card itself, the list of
-    /// own cards is not known until [`Self::cards_from_chain`].
+    /// own cards is dropped until [`Self::cards_from_chain`], and this card is not in it either.
     /// Addresses of another notebook of this person that it pays are marked by the next scan
     /// of that one.
     ///
     /// [`StoreError::Waits`] while there is something in [`Self::not_sure`], unless this
     /// transaction takes its place. What takes the place of an entry spends a coin of it and of
     /// each of its rivals, so that only one of all of them can be in a block.
+    ///
+    /// [`StoreError::TellFirst`] while there is something in [`Self::lost`], unless this
+    /// transaction takes the place of one there with all its versions, or is that one.
     ///
     /// This is the only way to the bytes. This compiles:
     ///
@@ -1144,9 +1250,14 @@ impl Book {
             (Some(record), Some(card))
                 if card.card().hash(record.origin()) == record.hash() && is_ours(&self.notebook, card) =>
             {
-                let added = next.cards.add(card, record.origin());
-                added.map_err(|_| StoreError::Refused("a card of another network"))?;
-                next.carriers.insert(record.hash(), tx.txid());
+                if card.card().network() != self.notebook.network() {
+                    return Err(StoreError::Refused("a card of another network"));
+                }
+                if !next.cards_to_find {
+                    let added = next.cards.add(card, record.origin());
+                    added.map_err(|_| StoreError::Refused("a card of another network"))?;
+                    next.carriers.insert(record.hash(), tx.txid());
+                }
             }
             _ => return Err(StoreError::Refused("not the card of this transaction")),
         }
@@ -1185,6 +1296,15 @@ impl Book {
         if theirs.into_iter().any(|entry| !rivals(&entry.tx, tx)) {
             return Err(StoreError::Refused("this could be paid beside what it replaces"));
         }
+        // Beside one that was lost nothing goes before the person knows of it. What takes the
+        // place of one takes that of its other versions too.
+        let lost = &self.state.lost;
+        let instead: Vec<_> = lost.iter().filter(|lost| rivals(&lost.entry.tx, tx)).collect();
+        let version = |l: &Lost| instead.iter().any(|i| rivals(&i.entry.tx, &l.entry.tx));
+        let beside = lost.iter().any(|l| version(l) && !rivals(&l.entry.tx, tx));
+        if !lost.is_empty() && (instead.is_empty() || beside) {
+            return Err(StoreError::TellFirst);
+        }
         let mut open = self.not_sure().peekable();
         if open.peek().is_some() && !open.any(|entry| rivals(&entry.tx, tx)) {
             return Err(StoreError::Waits);
@@ -1201,8 +1321,8 @@ impl Book {
         change: Change,
     ) -> Result<Option<u32>, StoreError> {
         let before = |index| {
-            let mut journal = self.state.journal.iter();
-            journal.any(|entry| entry.change == Some(index) && rivals(&entry.tx, tx))
+            let lost = self.state.lost.iter().map(|lost| &lost.entry);
+            self.state.journal.iter().chain(lost).any(|entry| entry.change == Some(index) && rivals(&entry.tx, tx))
         };
         let output = facts.outputs().iter().find(|output| output.role == Role::Change);
         let index = match change {
@@ -1231,9 +1351,10 @@ impl Book {
     /// What the server says of the transactions of [`Self::to_ask`], at every start and after
     /// each send. One that is in a block is known. A block can still be replaced, so only from
     /// [`FINAL`] confirmations on it leaves the journal, and with it its rivals and what spends
-    /// their outputs. The same number is needed for [`Answer::Never`], whose bytes are checked
-    /// here: they spend a coin of the entry, with a right signature. Refused if they do not;
-    /// with fewer confirmations nothing changes, and it is asked again later.
+    /// their outputs. The same number is needed for [`Answer::Never`] and
+    /// [`Answer::CoinNeverMade`], whose bytes are checked here, with the signature. With fewer
+    /// confirmations nothing changes, and it is asked again later. If the bytes do not show it,
+    /// the result is [`StoreError::NotShown`], AFTER all other answers were applied and saved.
     ///
     /// What will not be in a block and has nothing in its place goes to [`Self::lost`] in the
     /// same write. If one of these had an own card, the newest card is not known until
@@ -1243,8 +1364,8 @@ impl Book {
     /// [`Answer::InBlock`]) goes back into the journal, with the lost ones whose outputs it
     /// spends, and is treated as every other one there. It stays lost, and nothing changes:
     ///
-    /// - until the same `answers` say that the final transaction that ended it is not final any
-    ///   more. Both cannot be true, and the final one counts;
+    /// - until the same `answers` say that the final transaction that ended it, if one did, is not
+    ///   final any more. Both cannot be true, and the final one counts;
     /// - if it is in no final block and what it spends from is not here any more. Nothing could
     ///   ever settle it, and the notebook would wait for it for ever.
     ///
@@ -1252,6 +1373,12 @@ impl Book {
     /// spender that was really signed and never got into a block. It cannot make up a spender.
     pub fn answer(&mut self, keys: &NotebookKeys, answers: &[(Txid, Answer)]) -> Result<(), StoreError> {
         let (mut next, mut known) = (self.state.clone(), self.known.clone());
+        for (id, answer) in answers {
+            if matches!(answer, Answer::Waiting | Answer::InBlock { confirmations: 1.. }) {
+                self.seen.insert(*id);
+            }
+        }
+        let mut not_shown = Vec::new();
         next.take_back(answers);
         for (id, answer) in answers {
             let Some(at) = next.journal.iter().position(|entry| entry.txid() == *id) else {
@@ -1267,12 +1394,23 @@ impl Book {
                 Answer::InBlock { confirmations: 0 } => {}
                 Answer::InBlock { .. } => drop(known.insert(*id)),
                 Answer::Never { spender, coin_from, confirmations } => {
-                    let by = takes_a_coin(spender, coin_from, &next.journal[at].tx)
-                        .ok_or(StoreError::Refused("this does not spend a coin of the transaction"))?;
-                    if *confirmations >= FINAL {
-                        let entry = next.journal.remove(at);
-                        let why = WhyLost::CoinSpent { confirmations: *confirmations };
-                        next.never(vec![Lost { entry, why, by, parent: None }], None);
+                    let by = takes_a_coin(spender, coin_from, &next.journal[at].tx);
+                    let why = WhyLost::CoinSpent { confirmations: *confirmations };
+                    match by {
+                        None => not_shown.push(*id),
+                        Some(by) if *confirmations >= FINAL => next.ended(at, why, by),
+                        Some(_) => {}
+                    }
+                }
+                Answer::CoinNeverMade { made_by, spender, coin_from, confirmations } => {
+                    let maker = ParsedTx::parse(made_by).ok();
+                    let maker = maker.filter(|maker| spends_from(&next.journal[at].tx, &maker.txid()));
+                    let by = maker.and_then(|maker| takes_a_coin(spender, coin_from, &maker));
+                    let why = WhyLost::CoinNeverMade { confirmations: *confirmations };
+                    match by.filter(|by| by != id) {
+                        None => not_shown.push(*id),
+                        Some(by) if *confirmations >= FINAL => next.ended(at, why, by),
+                        Some(_) => {}
                     }
                 }
             }
@@ -1282,7 +1420,7 @@ impl Book {
         }
         known.retain(|id| self.state.journal.iter().any(|entry| entry.txid() == *id));
         self.known = known;
-        Ok(())
+        if not_shown.is_empty() { Ok(()) } else { Err(StoreError::NotShown(NotShown(not_shown))) }
     }
 }
 
@@ -1310,6 +1448,7 @@ impl State {
     fn forget_cards(&mut self) {
         self.cards = WrittenCards::before_restore(self.cards.network());
         self.carriers.clear();
+        self.cards_to_find = true;
     }
 
     /// What is in the journal and what was lost.
@@ -1324,10 +1463,12 @@ impl State {
         let not_final = |answer: &Answer| match answer {
             Answer::NotKnown | Answer::Waiting => true,
             Answer::InBlock { confirmations } => (1..FINAL).contains(confirmations),
-            Answer::NoAnswer | Answer::Never { .. } => false,
+            Answer::NoAnswer | Answer::Never { .. } | Answer::CoinNeverMade { .. } => false,
         };
         let is_final = |answer: &Answer| matches!(answer, Answer::InBlock { confirmations } if *confirmations >= FINAL);
-        let open = |lost: &Lost| said(lost.by).any(not_final) && !said(lost.by).any(is_final);
+        let open = |lost: &Lost| {
+            lost.by.is_none_or(|by| said(by).any(not_final) && !said(by).any(is_final))
+        };
 
         let mut back = BTreeSet::new();
         for lost in self.lost.iter().filter(|lost| open(lost)) {
@@ -1355,6 +1496,16 @@ impl State {
                 back.insert(id);
             }
         }
+        // The other versions of one that was given up are as open as it is.
+        loop {
+            let is_back = |lost: &Lost| back.contains(&lost.entry.txid());
+            let version = |lost: &&Lost| {
+                let mut there = self.lost.iter().filter(|other| is_back(other));
+                lost.why == WhyLost::GivenUp && !is_back(lost) && there.any(|o| rivals(&o.entry.tx, &lost.entry.tx))
+            };
+            let Some(id) = self.lost.iter().find(version).map(|lost| lost.entry.txid()) else { break };
+            back.insert(id);
+        }
         let (found, lost): (Vec<_>, _) =
             std::mem::take(&mut self.lost).into_iter().partition(|lost| back.contains(&lost.entry.txid()));
         self.lost = lost;
@@ -1367,17 +1518,29 @@ impl State {
         }
     }
 
+    /// The entry at `at` can never be made, because `by` is final.
+    fn ended(&mut self, at: usize, why: WhyLost, by: Txid) {
+        let entry = self.journal.remove(at);
+        self.never(vec![Lost { entry, why, by: Some(by), parent: None }], None);
+    }
+
     fn in_block(&mut self, at: usize, confirmations: u32) -> Result<(), StoreError> {
         let made = self.journal.remove(at);
         if let Some(index) = made.change {
             self.addresses.mark_used(CHANGE, index, true).map_err(StoreError::Addresses)?;
         }
+        let record = CardRecord::of(&made.tx, self.cards.network());
+        if record.is_some_and(|record| !self.carriers.contains_key(&record.hash())) {
+            self.forget_cards();
+        }
         self.carried_by(&made);
+        // What the person gave up has this in its place now.
+        self.lost.retain(|lost| lost.by.is_some() || !rivals(&lost.entry.tx, &made.tx));
         let (dead, rest): (Vec<_>, _) =
             std::mem::take(&mut self.journal).into_iter().partition(|e| rivals(&e.tx, &made.tx));
         self.journal = rest;
         let why = WhyLost::CoinSpent { confirmations };
-        let ended = |entry| Lost { entry, why, by: made.txid(), parent: None };
+        let ended = |entry| Lost { entry, why, by: Some(made.txid()), parent: None };
         self.never(dead.into_iter().map(ended).collect(), Some(&made));
         Ok(())
     }
@@ -1428,6 +1591,7 @@ impl State {
             addresses: value(self.addresses.to_json().map_err(StoreError::Addresses)?)?,
             cards: value(self.cards.to_json())?,
             carriers: carriers.collect::<Result<_, _>>()?,
+            cards_to_find: self.cards_to_find,
             proof: self.proof,
             journal: self.journal.iter().map(Entry::to_saved).collect(),
             lost: self
@@ -1436,7 +1600,7 @@ impl State {
                 .map(|lost| SavedLost {
                     entry: lost.entry.to_saved(),
                     why: lost.why,
-                    by: txid_hex(&lost.by),
+                    by: lost.by.as_ref().map(txid_hex),
                     parent: lost.parent.as_ref().map(txid_hex),
                 })
                 .collect(),
@@ -1481,6 +1645,10 @@ impl State {
             carriers.insert(card.card().card().hash(card.origin()), txid_from_hex(carrier).map_err(no)?);
         }
 
+        let cards_to_find = saved.cards_to_find;
+        if cards_to_find && !matches!(cards.present(), Present::NotKnown) {
+            return Err(Bad::Unreadable);
+        }
         let mut seen = BTreeSet::new();
         let mut entry = |saved| {
             let entry = Entry::from_saved(saved).ok_or(Bad::Unreadable)?;
@@ -1489,8 +1657,8 @@ impl State {
         let journal = saved.journal.into_iter().map(&mut entry).collect::<Result<_, Bad>>()?;
         let mut lost = Vec::new();
         for SavedLost { entry: saved, why, by, parent } in saved.lost {
-            let parent = parent.as_deref().map(txid_from_hex).transpose().map_err(no)?;
-            lost.push(Lost { entry: entry(saved)?, why, by: txid_from_hex(&by).map_err(no)?, parent });
+            let id = |text: Option<String>| text.as_deref().map(txid_from_hex).transpose().map_err(no);
+            lost.push(Lost { entry: entry(saved)?, why, by: id(by)?, parent: id(parent)? });
         }
         let mut marks = BTreeMap::new();
         for m in saved.marks {
@@ -1508,7 +1676,7 @@ impl State {
                 return Err(Bad::Unreadable);
             }
         }
-        Ok(State { addresses, cards, carriers, proof: saved.proof, journal, lost, marks })
+        Ok(State { addresses, cards, carriers, cards_to_find, proof: saved.proof, journal, lost, marks })
     }
 }
 
@@ -1523,6 +1691,7 @@ struct SavedBook {
     cards: serde_json::Value,
     /// For each of the cards, in their order.
     carriers: Vec<String>,
+    cards_to_find: bool,
     proof: Proof,
     journal: Vec<SavedEntry>,
     lost: Vec<SavedLost>,
@@ -1544,7 +1713,8 @@ struct SavedEntry {
 struct SavedLost {
     entry: SavedEntry,
     why: WhyLost,
-    by: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    by: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     parent: Option<String>,
 }

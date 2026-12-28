@@ -180,7 +180,10 @@ fn new_book(dir: &Dir) -> Book {
 }
 
 fn unused(keys: &NotebookKeys) -> NeverUsed {
-    NeverUsed::phrase_just_made(keys.notebook()).unwrap()
+    match keys.notebook().number() {
+        0 => NeverUsed::phrase_just_made(keys.notebook()).unwrap(),
+        _ => NeverUsed::as_if_searched(keys.notebook()),
+    }
 }
 
 fn open(dir: &Dir) -> Opened {
@@ -1168,7 +1171,7 @@ fn a_send_that_can_never_be_made_is_given_back() {
         ("no transaction", &vec![1, 2], &coin_from),
     ] {
         let result = book.answer(keys(), &never(spender, coin_from, 100));
-        assert!(matches!(result, Err(StoreError::Refused(_))), "{what}");
+        assert_eq!(result, Err(StoreError::NotShown(NotShown(vec![id(&first)]))), "{what}");
     }
     book.answer(keys(), &never(&other, &coin_from, FINAL - 1)).unwrap();
     assert!(book.lost().is_empty());
@@ -1252,11 +1255,10 @@ fn what_was_lost_survives_a_stop_until_the_person_was_told() {
         assert!(book.lost().iter().all(inputs));
         assert_eq!(book.to_ask(), [id(&c.first), id(&c.child), c.other].into());
 
-        // Something else can be sent. That tells nobody.
+        // Nothing else is sent before the person knows of each.
         let (r, change) = reserved(&mut book);
         let beside = c.world.moved(1, r.index, 2);
-        book.save_send(keys(), &beside, change, None).unwrap();
-        assert_eq!(lost(&good(&c.dir)), both);
+        assert_eq!(book.save_send(keys(), &beside, change, None).unwrap_err(), StoreError::TellFirst);
 
         // A stop while it is written that the person was told.
         fail_at(1, fault);
@@ -1266,7 +1268,12 @@ fn what_was_lost_survives_a_stop_until_the_person_was_told() {
         assert_eq!(lost(&book).contains(&id(&c.first)), !saved);
         book.told(keys(), &[id(&c.first), [7; 32]]).unwrap();
         assert_eq!(lost(&good(&c.dir)), [id(&c.child)].into());
-        assert_eq!(journal(&good(&c.dir)), [id(&beside)].into());
+        let (r, change) = reserved(&mut book);
+        let beside = c.world.moved(1, r.index, 2);
+        assert_eq!(book.save_send(keys(), &beside, change, None).unwrap_err(), StoreError::TellFirst);
+        book.told(keys(), &[id(&c.child)]).unwrap();
+        book.save_send(keys(), &beside, change, None).unwrap();
+        assert_eq!((journal(&good(&c.dir)), lost(&good(&c.dir))), ([id(&beside)].into(), BTreeSet::new()));
     }
 }
 
@@ -1302,12 +1309,7 @@ fn a_lost_send_that_arrives_after_all_is_in_the_journal_again() {
             book.answer(keys(), &[(first, there.clone()), (c.other, rival.clone())]).unwrap();
             assert_eq!((journal(&book), lost(&book)), ([first].into(), [child].into()));
             assert!(unsure(&book).is_empty());
-            // Nobody is paid twice: it is waited for again after the next start.
-            let mut book = good(&c.dir);
-            assert_eq!(unsure(&book), [first]);
-            let (r, change) = reserved(&mut book);
-            let beside = c.world.moved(1, r.index, 2);
-            assert_eq!(book.save_send(keys(), &beside, change, None).unwrap_err(), StoreError::Waits);
+            assert_eq!(unsure(&good(&c.dir)), [first]);
             // And it can be lost again.
             book.answer(keys(), &[(first, c.never.clone())]).unwrap();
             assert_eq!((journal(&book), lost(&book)), (BTreeSet::new(), both.clone()));
@@ -1317,6 +1319,11 @@ fn a_lost_send_that_arrives_after_all_is_in_the_journal_again() {
             let mut book = good(&c.dir);
             book.answer(keys(), &[(child, there.clone()), (c.other, rival)]).unwrap();
             assert_eq!((journal(&book), lost(&book)), (both.clone(), BTreeSet::new()));
+            // Nobody is paid twice: it is waited for again after the next start.
+            let mut book = good(&c.dir);
+            let (r, change) = reserved(&mut book);
+            let beside = c.world.moved(1, r.index, 2);
+            assert_eq!(book.save_send(keys(), &beside, change, None).unwrap_err(), StoreError::Waits);
         }
     }
     // In a final block it is done.
@@ -1368,6 +1375,248 @@ fn a_lost_card_that_arrives_after_all_makes_the_newest_one_unknown() {
     assert!(matches!(book.cards().present(), Present::NoCard(_)));
     book.answer(keys(), &[(id(&c.first), Answer::Waiting), (c.other, Answer::NotKnown)]).unwrap();
     assert!(matches!(good(&c.dir).cards().present(), Present::NotKnown));
+}
+
+/// Somebody pays the notebook, the payment is in no block, and the notebook spends it
+/// `steps` transactions later. Gives that send and the payment. Coin 1 has nothing to do with them.
+fn on_a_strangers_payment(dir: &Dir, steps: u32) -> (World, Facts, Vec<u8>) {
+    let mut world = World::new(&[60_000, 50_000]);
+    let mut paid = Vec::new();
+    let mut coin = 0;
+    for step in 0..steps {
+        let payment = world.paid(&[coin], script(RECEIVE, 5 + 2 * step), 40_000 - 5_000 * u64::from(step), 8 + step, 2);
+        let sent = ToSend(payment.bytes_to_send().unwrap().to_vec());
+        world.put(&sent, None);
+        let tx = ParsedTx::parse(&sent.0).unwrap();
+        let at = tx.outputs().iter().position(|o| o.script_pubkey == script(RECEIVE, 5 + 2 * step)).unwrap();
+        let (outpoint, sats) = (tx.outpoint(at).unwrap(), tx.outputs()[at].value);
+        world.coins.push(Coin { outpoint, sats, place: Place { chain: 0, index: 5 + 2 * step }, confirmed: false });
+        coin = world.coins.len() - 1;
+        if step == 0 {
+            paid = sent.0;
+        }
+    }
+    let mut book = new_book(dir);
+    let (r, change) = reserved(&mut book);
+    let ours = world.moved(coin, r.index, 2);
+    book.save_send(keys(), &ours, change, None).unwrap();
+    (world, ours, paid)
+}
+
+/// Sends coin 1, which has nothing to do with the others.
+fn send_beside(book: &mut Book, world: &World) -> Result<(), StoreError> {
+    let (r, change) = reserved(book);
+    let sent = book.save_send(keys(), &world.moved(1, r.index, 2), change, None).map(drop);
+    if sent.is_err() {
+        book.release(keys(), r).unwrap();
+    }
+    sent
+}
+
+/// The sender of a payment that we spent replaces it. The coin never exists, so nothing ever
+/// spends it, and the answer that the notebook waits for never comes.
+#[test]
+fn a_send_from_a_payment_that_the_sender_replaced_does_not_block_the_notebook() {
+    let dir = Dir::new();
+    let (world, ours, paid) = on_a_strangers_payment(&dir, 1);
+    let funding = world.txs[0].0.clone();
+    let instead = world.moved(0, 12, 9);
+    let spender = instead.bytes_to_send().unwrap().to_vec();
+    let ours_raw = ours.bytes_to_send().unwrap().to_vec();
+    let beside = world.moved(1, 12, 9).bytes_to_send().unwrap().to_vec();
+    let mut book = good(&dir);
+    for _ in 0..3 {
+        book.answer(keys(), &[(id(&ours), Answer::NotKnown)]).unwrap();
+        assert_eq!(send_beside(&mut book, &world), Err(StoreError::Waits));
+    }
+    let gone = |made_by: &[u8], spender: &[u8], coin_from: &[u8], confirmations| {
+        let [made_by, spender, coin_from] = [made_by, spender, coin_from].map(<[u8]>::to_vec);
+        [(id(&ours), Answer::CoinNeverMade { made_by, spender, coin_from, confirmations })]
+    };
+    let mut unsigned: bitcoin::Transaction = bitcoin::consensus::deserialize(&spender).unwrap();
+    unsigned.input[0].witness.clear();
+    let unsigned = bitcoin::consensus::serialize(&unsigned);
+    for (what, answer) in [
+        ("not what our coin is from", gone(&beside, &spender, &funding, FINAL)),
+        ("our own transaction", gone(&ours_raw, &spender, &paid, FINAL)),
+        ("the payment itself", gone(&paid, &paid, &funding, FINAL)),
+        ("another coin", gone(&paid, &beside, &funding, FINAL)),
+        ("no signature", gone(&paid, &unsigned, &funding, FINAL)),
+        ("a coin of another transaction", gone(&paid, &spender, &paid, FINAL)),
+        ("no transaction", gone(&[1], &spender, &funding, FINAL)),
+    ] {
+        assert_eq!(book.answer(keys(), &answer), Err(StoreError::NotShown(NotShown(vec![id(&ours)]))), "{what}");
+        assert_eq!(good(&dir).journal().len(), 1, "{what}");
+    }
+    book.answer(keys(), &gone(&paid, &spender, &funding, FINAL - 1)).unwrap();
+    assert_eq!(good(&dir).journal().len(), 1);
+
+    book.answer(keys(), &gone(&paid, &spender, &funding, FINAL)).unwrap();
+    let mut book = good(&dir);
+    assert_eq!(book.lost()[0].why, WhyLost::CoinNeverMade { confirmations: FINAL });
+    assert_eq!(book.to_ask(), [id(&ours), id(&instead)].into());
+    assert_eq!(send_beside(&mut book, &world), Err(StoreError::TellFirst));
+    book.told(keys(), &[id(&ours)]).unwrap();
+    send_beside(&mut book, &world).unwrap();
+}
+
+/// Two steps back there is no evidence, and a server may have none at all: the person decides.
+#[test]
+fn a_send_that_no_answer_settles_can_be_given_up() {
+    let dir = Dir::new();
+    let (mut world, ours, paid) = on_a_strangers_payment(&dir, 2);
+    let (made_by, coin_from) = (paid, world.txs[0].0.clone());
+    let spender = world.moved(0, 12, 9).bytes_to_send().unwrap().to_vec();
+    let deep = Answer::CoinNeverMade { made_by, spender, coin_from, confirmations: FINAL };
+    let mut book = good(&dir);
+    assert!(matches!(book.answer(keys(), &[(id(&ours), deep)]), Err(StoreError::NotShown(_))));
+    assert_eq!(send_beside(&mut book, &world), Err(StoreError::Waits));
+
+    // Another version of it, and one that spends its change.
+    let index = book.journal()[0].change_index().unwrap();
+    let coin = world.coins.len() - 1;
+    let again = world.moved(coin, index, 9);
+    let sent = book.save_send(keys(), &again, Change::AsBefore(index), None).unwrap();
+    world.put(&sent, None);
+    let tx = ParsedTx::parse(&sent.0).unwrap();
+    let place = Place { chain: 1, index };
+    world.coins.push(Coin { outpoint: tx.outpoint(0).unwrap(), sats: tx.outputs()[0].value, place, confirmed: false });
+    let (r, change) = reserved(&mut book);
+    book.answer(keys(), &[(id(&again), Answer::Waiting)]).unwrap();
+    let child = world.moved(coin + 1, r.index, 2);
+    book.save_send(keys(), &child, change, None).unwrap();
+    let all = BTreeSet::from([id(&ours), id(&again), id(&child)]);
+
+    // The server has had one of them, and whoever has that can send it on.
+    for answer in [Answer::Waiting, Answer::NotKnown, Answer::NoAnswer] {
+        book.answer(keys(), &[(id(&again), answer)]).unwrap();
+        for one in [&ours, &again] {
+            assert_eq!(book.give_up(keys(), id(one)), Err(StoreError::Refused("the server has had it")));
+        }
+    }
+    assert!(matches!(book.give_up(keys(), [7; 32]), Err(StoreError::Refused(_))));
+    let mut book = good(&dir);
+    fail_at(1, Fault::Before);
+    assert_eq!(book.give_up(keys(), id(&ours)), Err(BROKEN));
+    heal();
+    assert_eq!((journal(&book), lost(&book)), (all.clone(), BTreeSet::new()));
+    book.give_up(keys(), id(&ours)).unwrap();
+
+    let mut book = good(&dir);
+    assert_eq!((journal(&book), lost(&book), book.to_ask()), (BTreeSet::new(), all.clone(), all.clone()));
+    let why: BTreeMap<_, _> = book.lost().iter().map(|lost| (lost.entry.txid(), lost.why)).collect();
+    let (up, built) = (WhyLost::GivenUp, WhyLost::BuiltOnLost);
+    assert_eq!(why, [(id(&ours), up), (id(&again), up), (id(&child), built)].into());
+    let given_up = std::fs::read(dir.at(BOOK)).unwrap();
+    assert_eq!(send_beside(&mut book, &world), Err(StoreError::TellFirst));
+    book.told(keys(), &all.iter().copied().collect::<Vec<_>>()).unwrap();
+    send_beside(&mut book, &world).unwrap();
+
+    // It is there after all, and with it every version, or a later one would take the place of one.
+    let versions = BTreeSet::from([id(&ours), id(&again)]);
+    for (there, answer, in_journal, still_lost) in [
+        (&again, Answer::Waiting, versions, [id(&child)].into()),
+        (&child, Answer::InBlock { confirmations: 1 }, all, BTreeSet::new()),
+        (&again, DEEP, BTreeSet::new(), [id(&child)].into()),
+        (&ours, DEEP, BTreeSet::new(), [id(&child)].into()),
+    ] {
+        std::fs::write(dir.at(BOOK), &given_up).unwrap();
+        let mut book = good(&dir);
+        book.answer(keys(), &[(id(there), answer)]).unwrap();
+        let book = good(&dir);
+        assert_eq!((journal(&book), lost(&book)), (in_journal, still_lost));
+    }
+}
+
+/// The card of a send that was given up can be the newest one or not.
+#[test]
+fn giving_up_a_card_makes_the_list_unknown() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let card = own().card(0, "Ana", true).unwrap();
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let facts = world.card(&card, r.index);
+    book.save_send(keys(), &facts, change, Some(&card)).unwrap();
+    assert_eq!(book.cards_from_chain(keys(), &world.restored()), Err(StoreError::Waits));
+    book.give_up(keys(), id(&facts)).unwrap();
+    assert!(good(&dir).cards_to_find() && matches!(book.cards().present(), Present::NotKnown));
+    book.cards_from_chain(keys(), &world.restored()).unwrap();
+    assert!(matches!(good(&dir).cards().present(), Present::NoCard(_)));
+}
+
+/// A spends coins 0 and 1, B in its place 1 and 2. What takes the place of a lost one goes
+/// before the person was told, but not beside another version of it.
+#[test]
+fn what_takes_the_place_of_a_lost_send_need_not_wait() {
+    let dir = Dir::new();
+    let world = World::new(&[20_000, 20_000, 20_000, 20_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let same = Change::AsBefore(r.index);
+    let a = world.paid(&[0, 1], stranger(), 5_000, r.index, 2);
+    book.save_send(keys(), &a, change, None).unwrap();
+    let b = world.paid(&[1, 2], stranger(), 5_000, r.index, 3);
+    book.save_send(keys(), &b, same, None).unwrap();
+    book.give_up(keys(), id(&a)).unwrap();
+    assert_eq!(lost(&book), [id(&a), id(&b)].into());
+    let before = std::fs::read(dir.at(BOOK)).unwrap();
+    for (coins, result) in [
+        (&[3][..], Err(StoreError::TellFirst)),
+        (&[2], Err(StoreError::TellFirst)),
+        (&[0], Err(StoreError::TellFirst)),
+        (&[1], Ok(())),
+        (&[0, 2], Ok(())),
+    ] {
+        std::fs::write(dir.at(BOOK), &before).unwrap();
+        let mut book = good(&dir);
+        let next = world.paid(coins, stranger(), 5_000, r.index, 4);
+        // An address of a lost one can be used again only by what takes its place.
+        let change = if coins == [3] { reserved(&mut book).1 } else { same };
+        let next = if let Change::Reserved(r) = change { world.paid(coins, stranger(), 5_000, r.index, 4) } else { next };
+        assert_eq!(book.save_send(keys(), &next, change, None).map(drop), result, "{coins:?}");
+    }
+    // The same one again.
+    std::fs::write(dir.at(BOOK), &before).unwrap();
+    let mut book = good(&dir);
+    assert_eq!(book.save_send(keys(), &b, same, None).map(drop), Ok(()));
+    assert_eq!((journal(&book), lost(&book)), ([id(&b)].into(), [id(&a)].into()));
+}
+
+/// One answer that shows nothing costs the others nothing, and is not passed over.
+#[test]
+fn a_bad_answer_does_not_stop_the_good_ones() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000, 50_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let first = world.moved(0, r.index, 2);
+    book.save_send(keys(), &first, change, None).unwrap();
+    book.answer(keys(), &[(id(&first), Answer::Waiting)]).unwrap();
+    let (r, change) = reserved(&mut book);
+    let second = world.moved(1, r.index, 2);
+    book.save_send(keys(), &second, change, None).unwrap();
+    let bad = Answer::Never { spender: vec![1], coin_from: vec![2], confirmations: FINAL };
+    let expected = StoreError::NotShown(NotShown(vec![id(&first)]));
+    assert_eq!(book.answer(keys(), &[(id(&first), bad), (id(&second), DEEP)]), Err(expected.clone()));
+    assert_eq!(journal(&good(&dir)), [id(&first)].into());
+    assert_eq!(format!("{expected:?}"), "NotShown(NotShown(1))");
+}
+
+/// Without a search there is only the first notebook of a phrase that was just made.
+#[test]
+fn a_further_notebook_comes_from_a_search() {
+    let next = keys_of(PHRASE, NET, 1);
+    assert!(NeverUsed::phrase_just_made(next.notebook()).is_err());
+    let dir = Dir::new();
+    let files = dir.files();
+    let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
+    let mut index = Index::default();
+    files.new_notebook(&next, &mut slot, &mut index, unused(&next), "").unwrap();
+    let made = files.new_notebook(keys(), &mut slot, &mut index, unused(keys()), "");
+    assert_eq!(made.err(), Some(StoreError::Refused("a further notebook comes from a search")));
+    let searched = NeverUsed::as_if_searched(keys().notebook());
+    files.new_notebook(keys(), &mut slot, &mut index, searched, "").unwrap();
 }
 
 /// A block can be replaced, and a server can lie: a young block says that the server has it,
@@ -1464,6 +1713,101 @@ fn a_card_follows_the_transaction_that_carries_it() {
             assert!(matches!(good(&dir).cards().present(), Present::NoCard(_)));
         }
     }
+}
+
+fn numbered(number: u8) -> OwnCard {
+    own().card(number, "Ana", true).unwrap()
+}
+
+/// Card 0 in a final block, and card 1 that waits and is replaced by `other`: gives those two.
+fn replaced_card(dir: &Dir, world: &mut World, other: Option<&OwnCard>) -> [Facts; 2] {
+    let mut book = new_book(dir);
+    let send = |book: &mut Book, world: &World, card: &OwnCard| {
+        let (r, change) = reserved(book);
+        let facts = world.card(card, r.index);
+        let sent = book.save_send(keys(), &facts, change, Some(card)).unwrap();
+        let spent = ParsedTx::parse(&sent.0).unwrap().inputs()[0].spends;
+        let coin = world.coins.iter().position(|coin| coin.outpoint == spent).unwrap();
+        (facts, sent, coin, r.index)
+    };
+    let (older, sent, coin, _) = send(&mut book, world, &numbered(0));
+    world.put(&sent, Some(101));
+    world.coins.remove(coin);
+    book.answer(keys(), &[(id(&older), DEEP)]).unwrap();
+    let (first, _, coin, index) = send(&mut book, world, &numbered(1));
+    let second = other.map_or_else(|| world.moved(coin, index, 9), |card| world.card(card, index));
+    book.save_send(keys(), &second, Change::AsBefore(index), other).unwrap();
+    world.coins.remove(coin);
+    [first, second]
+}
+
+fn listed(book: &Book) -> Vec<u8> {
+    book.cards().cards().map(|card| card.card().card().number()).collect()
+}
+
+/// The list never counts as known with an older card missing, whichever of the two arrives.
+#[test]
+fn a_card_replaced_by_another_one_loses_no_older_card() {
+    for arrives in [0, 1] {
+        let dir = Dir::new();
+        let mut world = World::new(&[60_000, 50_000]);
+        let sent = replaced_card(&dir, &mut world, Some(&numbered(2)));
+        let mut book = good(&dir);
+        assert!(matches!(book.cards().present(), Present::NotKnown) && book.cards_to_find());
+        assert_eq!(book.journal().len(), 2);
+
+        // The server shows neither: a list without them is not taken.
+        assert_eq!(book.cards_from_chain(keys(), &world.restored()), Err(StoreError::Waits));
+        assert!(good(&dir).cards_to_find());
+
+        // It shows the other one, and then this one is in a block.
+        let sent = sent.map(|facts| ToSend(facts.bytes_to_send().unwrap().to_vec()));
+        let mut before = world.clone();
+        before.put(&sent[1 - arrives], None);
+        book.cards_from_chain(keys(), &before.restored()).unwrap();
+        assert_eq!((listed(&good(&dir)), good(&dir).cards_to_find()), (vec![0, 2 - arrives as u8], false));
+        let made = ParsedTx::parse(&sent[arrives].0).unwrap().txid();
+        book.answer(keys(), &[(made, DEEP)]).unwrap();
+        let mut book = good(&dir);
+        assert!(book.journal().is_empty() && book.cards_to_find());
+        assert!(matches!(book.cards().present(), Present::NotKnown));
+
+        world.put(&sent[arrives], Some(102));
+        book.cards_from_chain(keys(), &world.restored()).unwrap();
+        assert_eq!((listed(&good(&dir)), good(&dir).cards_to_find()), (vec![0, 1 + arrives as u8], false));
+    }
+}
+
+/// A new card does not make a list whole that was given up.
+#[test]
+fn a_new_card_does_not_end_the_search_for_the_others() {
+    let dir = Dir::new();
+    let mut world = World::new(&[60_000, 50_000, 40_000]);
+    let [_, second] = replaced_card(&dir, &mut world, None);
+    let mut book = good(&dir);
+    book.answer(keys(), &[(id(&second), DEEP)]).unwrap();
+    let (r, change) = reserved(&mut book);
+    let facts = world.card(&numbered(2), r.index);
+    let sent = book.save_send(keys(), &facts, change, Some(&numbered(2))).unwrap();
+    assert!(good(&dir).cards_to_find() && matches!(book.cards().present(), Present::NotKnown));
+    world.put(&sent, None);
+    book.cards_from_chain(keys(), &world.restored()).unwrap();
+    assert_eq!((listed(&good(&dir)), good(&dir).cards_to_find()), (vec![0, 2], false));
+}
+
+/// The list was made while the server did not show a card, and that one arrives.
+#[test]
+fn a_card_that_the_list_from_the_chain_missed_makes_it_unknown() {
+    let dir = Dir::new();
+    let mut world = World::new(&[60_000, 50_000]);
+    let [first, second] = replaced_card(&dir, &mut world, None);
+    let mut book = good(&dir);
+    // What replaced it is there, so the list without it is right for now.
+    book.answer(keys(), &[(id(&second), Answer::Waiting)]).unwrap();
+    book.cards_from_chain(keys(), &world.restored()).unwrap();
+    assert_eq!((listed(&good(&dir)), good(&dir).cards_to_find()), (vec![0], false));
+    book.answer(keys(), &[(id(&first), DEEP)]).unwrap();
+    assert!(good(&dir).cards_to_find() && matches!(book.cards().present(), Present::NotKnown));
 }
 
 #[test]
