@@ -213,9 +213,26 @@ class LeavingTheAppRealModeTest {
         assertEquals("$what: the key was still in memory, ${since(from)}", 0, asked(from))
     }
 
-    /** The system back, from a notebook to the list. */
+    /**
+     * The system back, from a notebook to the list. It is pressed on the activity that is resumed now, once its screen
+     * handles back: [activity] may have been replaced since the last look (a return on a turned screen makes two), and
+     * back on a replaced one finds no handler and closes the task. Look and press are one step on the main thread.
+     */
     private fun back() {
-        inst.runOnMainSync { activity.onBackPressedDispatcher.onBackPressed() }
+        poll("a resumed activity that handles back") {
+            var pressed = false
+            inst.runOnMainSync {
+                val now = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull { it.onBackPressedDispatcher.hasEnabledCallbacks() }
+                if (now != null) {
+                    activity = now
+                    model = now.model
+                    now.onBackPressedDispatcher.onBackPressed()
+                    pressed = true
+                }
+            }
+            pressed
+        }
     }
 
     private fun openSettings() {
