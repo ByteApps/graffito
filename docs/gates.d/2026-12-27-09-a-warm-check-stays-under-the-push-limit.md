@@ -1,0 +1,1 @@
+- A warm host check stays well under the five minutes after which the pre-push hook gives up: three pushes of one branch were refused after a full pass (1426 s cold, then 317 s and 354 s warm on a busy Mac). Gate: `scripts/host-check.sh` runs the cargo steps and the script steps side by side, so a new self-test adds nothing to the time as long as its lane is the shorter one.
