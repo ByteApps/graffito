@@ -17,8 +17,6 @@ const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon a
 /// Account-level public key only: a watch-only wallet.
 const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// What the backend says from now on, on Android.
 fn report(level: SecurityLevel) {
     REPORTED_KEY_PROTECTION.with(|c| c.set(Some((level, level == Software, false))));
@@ -27,12 +25,7 @@ fn report(level: SecurityLevel) {
 fn stub() -> State {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    st.data_dir = std::env::temp_dir().join(format!(
-        "graffito-key-storage-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&st.data_dir).unwrap();
+    st.data_dir = test_dir("key-storage");
     st.node_urls.insert("regtest".into(), "http://127.0.0.1:1".into());
     st
 }

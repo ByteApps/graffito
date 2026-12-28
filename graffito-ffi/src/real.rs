@@ -58,6 +58,14 @@ pub struct AppConfig {
     /// runs is told with `UiAction::SetCanAskToUnlock`.
     #[uniffi(default = false)]
     pub can_ask_to_unlock: bool,
+    /// Whether the import screen shows `UiView::import_question` and answers it.
+    /// Then an import of a published example phrase, or of one with many
+    /// repeated words, stops at that question, and so does one over a saved key
+    /// (`ImportQuestion::ReplaceKey`, after the first). `false` (the default)
+    /// for a screen that does not know the question: it could not answer, so
+    /// none is raised and an import goes on as before.
+    #[uniffi(default = false)]
+    pub asks_import_questions: bool,
 }
 
 /// Services only the native UI layer can provide, implemented in Swift and

@@ -18,14 +18,8 @@ const PASSWORDS: [&str; 11] = [
     "Qzq://Wxw", "Qzq@Wxw:Jkj",
 ];
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 pub(super) fn fresh_dir() -> PathBuf {
-    let n = DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("graffito-node-url-tests-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    test_dir("node-url-tests")
 }
 
 fn boot_net(dir: &std::path::Path, net: &str, save: bool) -> State {

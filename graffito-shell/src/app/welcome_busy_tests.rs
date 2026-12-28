@@ -26,20 +26,13 @@ use app_core::notes_core::Network;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const STALE: &str = "a status from before";
 
 fn stub() -> State {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    let dir = std::env::temp_dir().join(format!(
-        "graffito-welcome-busy-tests-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("welcome-busy-tests");
     st.data_dir = dir;
     st.view.ui.screen = Route::Onboarding;
     st.view.backup_words.entropy_salt = "my own randomness".into();
@@ -91,6 +84,7 @@ fn doors() -> Vec<(&'static str, Action, Route)> {
         ("door-create", O::DoorCreate(24).into(), Route::EntropySource),
         ("door-create-device", O::DoorCreateDevice(24).into(), Route::BackupWords),
         ("door-create-dice", O::DoorCreateDice(24).into(), Route::Dice),
+        ("door-create-dice-mixed", O::DoorCreateDiceMixed.into(), Route::Dice),
         ("door-create-with-salt", O::DoorCreateWithSalt(24).into(), Route::BackupWords),
     ]
 }

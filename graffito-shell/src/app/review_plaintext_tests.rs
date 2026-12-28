@@ -13,20 +13,13 @@ use std::sync::Arc;
 const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const SECRET_TEXT: &str = "meet at the north gate, 7pm";
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// A keyed regtest notebook with one confirmed 200,000-sat coin and a node
 /// URL set (never contacted: compose builds and signs offline, and the
 /// broadcast worker thread's result is never applied here).
 pub(super) fn funded() -> State {
     let host = Arc::new(TestHost::new());
     let mut st = State::stub(host, Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    let dir = std::env::temp_dir().join(format!(
-        "graffito-review-plaintext-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir("review-plaintext");
     st.data_dir = dir;
     st.activate(ABANDON, false).expect("activate in-memory");
     let (account, index) = (st.account, st.nb_index);

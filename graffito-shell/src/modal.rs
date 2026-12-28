@@ -24,11 +24,13 @@ pub enum Modal {
     Splash,
     /// The "Replace wallet?" confirmation a create door opens while a create would replace a saved wallet.
     OnboardingReplaceConfirm,
+    /// The question an import has stopped at (`UiView::import_question`).
+    ImportQuestion,
 }
 
 impl Modal {
     /// Every modal, in the order `ui/app.slint` stacks them.
-    pub const ALL: [Modal; 17] = [
+    pub const ALL: [Modal; 18] = [
         Modal::Scanning,
         Modal::FundRename,
         Modal::RenameAddress,
@@ -46,6 +48,7 @@ impl Modal {
         Modal::Toast,
         Modal::Splash,
         Modal::OnboardingReplaceConfirm,
+        Modal::ImportQuestion,
     ];
 
     /// The fixture that opens exactly this modal.
@@ -68,6 +71,7 @@ impl Modal {
             Modal::Toast => "modal-toast",
             Modal::Splash => "modal-splash",
             Modal::OnboardingReplaceConfirm => "modal-onboarding-replace-confirm",
+            Modal::ImportQuestion => "modal-import-question",
         }
     }
 

@@ -814,18 +814,17 @@ pub fn run() {
                 // Reassemble an animated account UR across frames (a hardware
                 // wallet's crypto-account export can span several QR frames); a
                 // single non-UR descriptor/xpub QR completes on the first frame.
-                let mut dec = app_core::ur::UrDecoder::new();
-                let mut parts: Vec<String> = Vec::new();
+                let mut dec = app_core::ur::UrDecoder::for_accounts();
                 let mut single: Option<zeroize::Zeroizing<String>> = None;
                 let done = camera::capture_frames(45, &cancel, preview, |payload| {
                     let s = String::from_utf8_lossy(payload);
                     let t = s.trim();
                     if is_ur(t) {
-                        let complete = dec.receive(t).unwrap_or(false);
-                        parts.push(t.to_string());
+                        // A frame that is refused changes nothing.
+                        let _ = dec.receive(t);
                         let p = dec.progress();
                         post_via(&pweak, move |s| s.view.modals.scan_progress = p);
-                        complete
+                        dec.is_complete()
                     } else {
                         single = Some(t.to_string().into());
                         true
@@ -834,8 +833,7 @@ pub fn run() {
                 let result: Option<Result<zeroize::Zeroizing<String>, String>> = match done {
                     Ok(true) => match single {
                         Some(d) => Some(Ok(d)),           // non-UR descriptor
-                        None if !parts.is_empty() => Some(Err(parts.join(" "))), // UR frames
-                        None => None,
+                        None => dec.whole().map(Err), // UR frames
                     },
                     _ => None,
                 };

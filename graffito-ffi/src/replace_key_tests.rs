@@ -12,11 +12,16 @@ struct Phone {
 }
 
 fn launch(f: &Fixture, can_ask: bool) -> Arc<GraffitoApp> {
+    launch_with(f, can_ask, false)
+}
+
+fn launch_with(f: &Fixture, can_ask: bool, asks_import_questions: bool) -> Arc<GraffitoApp> {
     let config = AppConfig {
         data_dir: f.dir.to_string_lossy().into_owned(),
         network: Some("testnet4".into()),
         block_screenshots_default: false,
         can_ask_to_unlock: can_ask,
+        asks_import_questions,
     };
     start_app(config, f.host.clone(), RealOpts { offline: true, cancel_boot_unlock: true, ..Default::default() }).expect("launch")
 }
@@ -24,6 +29,10 @@ fn launch(f: &Fixture, can_ask: bool) -> Arc<GraffitoApp> {
 impl Phone {
     /// Welcome after a cancelled unlock of the saved [`TEST_WORDS`].
     fn at_the_door(can_ask: bool) -> Phone {
+        Phone::at_the_door_with(can_ask, false)
+    }
+
+    fn at_the_door_with(can_ask: bool, asks_import_questions: bool) -> Phone {
         let f = Fixture::start(false, false);
         f.wait("terms", |a| a.route() == Route::Terms);
         f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
@@ -31,7 +40,7 @@ impl Phone {
         f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportConfirm(Secret::from(TEST_WORDS))));
         f.wait("notebooks", |a| a.route() == Route::Notebooks);
         f.app.shutdown();
-        let p = Phone { app: launch(&f, can_ask), f };
+        let p = Phone { app: launch_with(&f, can_ask, asks_import_questions), f };
         p.until("the door", |a| on_welcome(a) && a.onboarding().saved_key_present && !a.onboarding().welcome_busy);
         p
     }
@@ -288,5 +297,35 @@ fn a_saved_quantum_key_changes_only_after_the_check() {
     p.until("removed", |a| a.ui().pq_import_fp.is_empty());
     assert!(mem_quantum().is_none() && p.checks() == before + 4);
     p.kept("the wallet's own key");
+    p.end();
+}
+
+/// A client that says it shows the import questions gets them in order, and the
+/// check after both. The one above, which does not say so, never sees one.
+#[test]
+fn the_import_questions_come_before_the_check() {
+    let p = Phone::at_the_door_with(true, true);
+    p.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
+    p.until("import", |a| a.route() == Route::ImportKey);
+    let asks = |q: ImportQuestion| p.until("the question", |a| a.ui().import_question == q);
+    let yes = |q: ImportQuestion| p.app.dispatch(Action::Ui(UiAction::ImportQuestionAccept(q)));
+    p.import(OTHER_WORDS);
+    asks(ImportQuestion::PublishedPhrase);
+    assert_eq!(p.app.open_modals(), vec![Modal::ImportQuestion]);
+    p.app.dispatch(Action::Ui(UiAction::NavBack));
+    asks(ImportQuestion::None);
+    assert_eq!(p.app.route(), Route::ImportKey);
+    p.import(OTHER_WORDS);
+    asks(ImportQuestion::PublishedPhrase);
+    yes(ImportQuestion::PublishedPhrase);
+    yes(ImportQuestion::PublishedPhrase); // a double tap
+    asks(ImportQuestion::ReplaceKey);
+    p.settled();
+    p.kept("two questions, one answer");
+    assert_eq!((p.checks(), p.app.ui().import_question), (0, ImportQuestion::ReplaceKey));
+    p.answers(true);
+    yes(ImportQuestion::ReplaceKey);
+    p.until("the new wallet", |a| a.route() == Route::Notebooks);
+    assert_eq!((mem_load_key().as_deref() == Some(OTHER_WORDS), p.checks()), (true, 1));
     p.end();
 }
