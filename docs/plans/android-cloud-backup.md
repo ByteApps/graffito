@@ -39,9 +39,9 @@ review.
   (section 9, question 13). U6
   rewrites that comment, and adds the same comment to
   `android/native/app/src/main/AndroidManifest.xml`, which has none today.
-- **Owner questions.** The owner decided on 2026-12-20 on all 19
-  questions (section 9): among them, the record holds no network or account
-  index (question 6), U5 is not built (question 7), and one entry is
+- **Owner questions.** The owner decided questions 1 to 19 on 2026-12-20,
+  and question 20 and the gate rule on 2026-12-28 (section 9). Among them,
+  the record holds no network or account index (question 6), U5 is not built (question 7), and one entry is
   accepted with the key reviewer's changes (question 16). On question 18
   (an explicit off whose clear had not reached Google when the phone lost
   its key), the owner decided to **suspend the clear** (the plan's
@@ -56,14 +56,15 @@ review.
 - **Open at merge** (the plan merges as DESIGNED with these open):
   1. **The U0 gating unknowns** (section 8): four of the seven are still
      open and need a phone. Section 7 has the reset plan that settles them.
-  2. **For the owner:** the proposal to narrow the gate rule (section 8),
-     and what a false end-to-end encryption check now does (section 9,
-     questions 5 and 20).
+     U3b waits for them, and turning the feature on for testers waits for
+     all but the restored flag. U1 and U3a do not wait.
   The account-index and network questions of round 11 were answered on
   2026-12-20 (D7 revised: the user supplies both on restore), and KR1 was
-  approved (D8). Nothing but U0 gates U1's format freeze.
-- **What happens next.** The two phone resets of section 7. U1's format
-  freeze waits only on U0's results (the gate rule, section 8). The restore
+  approved (D8).
+- **What happens next.** U1, U2 and U3a can be built and merged with the
+  feature off, and the two phone resets of section 7 can run beside them
+  (the gate rule, section 8). The format freezes when the feature is first
+  turned on for testers. The restore
   screen of step 4a needs design review in U3a.
 - **What the key is.** The keychain item holds the key *material* string that
   `app_core::identity::parse_key_material` accepts: a recovery phrase, an
@@ -233,7 +234,7 @@ proposal for the key reviewer:
   turning it on asks before replacing, and the restore id check compares the
   exact stored bytes. **Mnemonics and hex keys are normalized** (round 13,
   tightened in round 14 by the key review; settled now because it changes
-  the id rule and must precede U1's freeze):
+  the id rule and must precede the freeze):
   - **One shared normalizer.** A recovery phrase is split on whitespace,
     joined with single ASCII spaces and lowercased: the **same function**
     `parse_mnemonic` applies today (`app-core/src/identity.rs`, about line
@@ -273,6 +274,7 @@ The backup fields in `config.json`, all non-secret:
 | `key_backup_cleared_here: Option<String>` | The id for which this install stored a tombstone (the clear resolved) or read one back while clearing that id; it picks the "removed" copy (section 6, round 10) |
 | `key_backup_suspended_off: Option<String>` | The id of the lost key whose explicit off was suspended (question 18) when a key-lost reset unbound it (round 11: decided from disk plus the reset's C1 result); consumed by the next bind save, including the unlock bind, which binds that id with intent off and drops it for any other id; a reset that removes a binding overwrites it with the suspended id or with nothing, and one with nothing bound keeps it; an import's deliberate turn-on wins over it (KR1) (D6, question 19, round 10, section 3) |
 | `key_backup_unsettled: Option<(Write \| Clear, id or token)>` | Set, with the target id or token, in the save before any store is dispatched, and in the saves listed in section 3; cleared only when a read shows an entry on which no rule would store (C4 of round 7, R1 of round 8, section 3) |
+| `key_backup_ask: Option<String>` | The id of a key created or imported while the check was not ready, whose owner did not touch the switch and has not been asked yet (question 20; section 3, "The one question") |
 
 - **Bound in one save.** `key_backup_id` and `key_cloud_backup` are only
   ever written together, in one `config.json` save. Whenever the id
@@ -304,7 +306,7 @@ The backup fields in `config.json`, all non-secret:
     computes the new id and binds it ("Verified at every unlock", below).
   - **Create or import** (`activate(.., persist = true)`): pre-store save,
     store the key in the Keystore, then save the new id with the switch's
-    value (section 3, "At save"). Today `activate`
+    value (section 3, "At save"), and set or drop `key_backup_ask`. Today `activate`
     stores the key before saving config (`graffito-shell/src/app/mod.rs`,
     about line 1715); the bind save is new and comes after it.
   - **Restore from backup** (section 4, step 5): the same, binding intent
@@ -313,7 +315,8 @@ The backup fields in `config.json`, all non-secret:
     **missing**, not off as "At save" would (shown as off, the "copy from
     before" state, so no clear of any kind runs without a user choice;
     round 10, section 3), except for an id held
-    in `key_backup_suspended_off`, which binds off (D6, question 19).
+    in `key_backup_suspended_off`, which binds off (D6, question 19). It
+    always drops `key_backup_ask`.
   - **Reset** ("Use a different key…", section 3): one save adds the id to
     `key_backup_removed` and unbinds; then the Keystore entry is deleted.
     The reset is the only save that unbinds without binding.
@@ -322,7 +325,7 @@ The backup fields in `config.json`, all non-secret:
 - **The pending bind is the whole payload** (R4 of round 8). The id, the
   intent, any change to `key_backup_removed`, the consumption of
   `key_backup_replacing` and of `key_backup_suspended_off` (D6),
-  `key_backup_unsettled`, and on a restore the network and account chosen on the restore screen (section 4,
+  `key_backup_unsettled`, `key_backup_ask`, and on a restore the network and account chosen on the restore screen (section 4,
   step 4a, round 12) enter memory together
   and reach disk together: in the bind save, and in any `save_config` that
   carries the pending bind, including `activate`'s mid-activation saves
@@ -361,7 +364,7 @@ The backup fields in `config.json`, all non-secret:
   `let _ = std::fs::write(..)` (`graffito-shell/src/app/mod.rs`, about lines
   1494-1496): not atomic, errors discarded. A separate writer for the new
   fields would be erased by the next settings change. So:
-  - the eight fields go **into `config_payload()`** and are loaded with the
+  - the nine fields go **into `config_payload()`** and are loaded with the
     rest of the config;
   - `save_config` itself switches to `app_core::secret_file::write_atomic`
     and **returns its result**. Existing callers that ignore it keep today's
@@ -370,8 +373,8 @@ The backup fields in `config.json`, all non-secret:
   - `key_cloud_backup` is written only when it is `Some`, and an absent
     field loads as `None`. Every save other than a bind or a user choice
     carries the in-memory values through unchanged;
-  - a round-trip test saves the eight fields, changes an unrelated setting
-    and saves again, and asserts all eight survive, and that a missing
+  - a round-trip test saves the nine fields, changes an unrelated setting
+    and saves again, and asserts all nine survive, and that a missing
     intent stays absent, not `false`.
 - **Only Block Store changes them.** New values are written only when
   `cloud_backup_kind()` is `BlockStore`. **Every other kind carries the
@@ -380,7 +383,8 @@ The backup fields in `config.json`, all non-secret:
   kind, that loads a `config.json` holding them writes them back as they
   were, so turning the feature back on finds the removed list, the marker
   and the rest intact. A kind that loaded none writes none.
-- This is a U1 format decision and part of the frozen surface.
+- This is a U1 format decision and part of the surface that freezes at the
+  switch-on.
 
 **`key_backup_removed` keeps its ids.** An id is never dropped when its
 clear lands, because a store that timed out in an earlier process can land
@@ -527,14 +531,15 @@ record does not come near and which also fits the reference page's older
 figure. A test builds the longest accepted input of each kind and
 asserts the record fits.
 
-**This format freezes when it ships.** The key name, the prefix, the record
+**This format freezes when the feature is first turned on for testers.**
+Until then no record exists anywhere and it can still change (section 8). The key name, the prefix, the record
 layout, the tombstone bytes, the id rule and the foreign-token rule become a
 frozen invariant, because restores depend on them, and they get golden
 vectors. **Any later change to the format must change the prefix line**
 (C5 of round 7), so that an older build sees a newer record as foreign and
 never overwrites it. Question 6 is decided (D7 revised: no network or
 account index in the record; the user supplies them on restore), so the
-freeze waits only on U0's results.
+freeze waits only on U0's results, all but the restored flag.
 
 **Not stored** (question 6, D7 revised 2026-12-20): the network and the
 account index (the user supplies both on restore, section 4 step 4a), the
@@ -582,9 +587,8 @@ A wrap only helps if its key is something Google never sees:
   to keep, and forgetting it loses the backup. It breaks the owner's "back it
   up right away", and it is only as strong as the passphrase.
 
-So v1 stores the material without our own wrap (open question 3 keeps this
-open). If U0 shows that a lockless sync uploads the key, that changes the
-security claim, and the gate rule in section 8 stops U1 and U3 until the
+So v1 stores the material without our own wrap (question 3, decided). If U0 shows that a lockless sync uploads the key, that changes the
+security claim, and the gate rule in section 8 keeps the feature off until the
 owner decides.
 
 ## 3. Gating
@@ -803,8 +807,9 @@ it** (F2 of round 9, D6). Since round 11 the only save that unbinds
 without binding is the reset's (section 2: create, import and restore no
 longer unbind before the store). Whether the off is suspended is decided
 from **what is on disk plus a C1 load result** (round 11; `onboarding.key_lost`
-is memory-only, so there is no persisted flag to read, and no ninth field
-is added): the bound intent on disk is off, and the reset is a key-lost
+is memory-only, so there is no persisted flag to read, and no field is
+added for it): the bound intent on disk is off, `key_backup_ask` does not
+name that id, and the reset is a key-lost
 reset, which reset step 1 establishes from the session's key-lost state or
 its own silent C1 load (`AliasMissing` or `Invalidated`; a `Failed` load
 stops the reset, R5). That reset save writes the id into `key_backup_suspended_off` and drops
@@ -998,7 +1003,7 @@ on. Nothing bounds that window: the app may go unopened for weeks, be
 uninstalled, or the phone may be restored and the app never opened.
 
 - Whether that sync uploads the key without E2EE is UNVERIFIED. It is
-  reset 2 of U0 (section 7) and gates U1 and U3.
+  reset 2 of U0 (section 7); U3b and the switch-on wait for it (section 8).
 - The same question stands for a record that stays in Block Store while the
   result is `NotReady` (just restored, or backup set up again).
 - **No background job.** A periodic job that probes and tombstones was
@@ -1030,7 +1035,8 @@ Rules:
   key saved while backup is unavailable (`NotReady` too) records off; it is
   never written later without the user turning it on. The page says why the
   switch is off, and if the user locks and unlocks the phone while on it,
-  the switch turns on (below). **Except** (round 11): when a key
+  the switch turns on (below). If the result was `NotReady`, the app asks
+  once later ("The one question", below). **Except** (round 11): when a key
   record for that same id may already be in the entry (an **import** of a
   key whose record the last read found, or an import while the entry's
   state is unknown; a create makes a new key and cannot have one), a save
@@ -1068,7 +1074,8 @@ Rules:
   11, because a key-lost boot offers only the phrase import and no reset
   has filled the field; it extends question 19 to import, **approved by the
   owner on 2026-12-20**, D8). The disk-binding case covers both key-lost reasons,
-  `AliasMissing` and `Invalidated` (round 13):
+  `AliasMissing` and `Invalidated` (round 13). It does not apply while
+  `key_backup_ask` is X: nobody turned that off ("The one question", below):
   - an untouched import switch yields to the field: the bind save binds X
     with intent off and sets `Clear`;
   - a switch the user deliberately turned on (`touched`, on) wins: X binds
@@ -1214,7 +1221,8 @@ next Welcome. **Order and precedence** (F6 of round 6):
    bumps the backup queue's generation, so a queued job re-checks before it
    acts.
 2. **One save** adds the id to `key_backup_removed`, removes
-   `key_backup_id` and the intent, removes `key_backup_written_here`, and
+   `key_backup_id` and the intent, removes `key_backup_written_here` and
+   `key_backup_ask`, and
    sets `key_backup_unsettled` to `Clear` (C4). **While key-lost** it lists
    nothing and sets no `Clear` (C2), and drops any marker for the lost id
    (the unbind rule below); it still removes the id and the intent. If it
@@ -1328,6 +1336,76 @@ backup back on (which removes the id from the list, "a write wins").
   proposal for design review: "Graffito couldn't check for a saved key in
   Google backup. A new key may replace one there." (proposal)
 
+### The one question, for a key made before the check was ready
+
+A new phone often answers `NotReady` while its owner makes the first key, so
+that key records backup off. The owner of the phone never chose that.
+**Decided on 2026-12-28 (question 20):** the app asks once, when backup
+becomes possible.
+
+**What is saved.** `key_backup_ask` holds the id of the key to ask about.
+
+- **Set** only in the bind save of a create or an import, when the result at
+  that moment is `NotReady`, `touched` is false, and the key was not turned
+  off by hand before (an import that binds off by KR1 sets nothing).
+- An import that records missing under `NotReady` (its record may already be
+  in the entry) sets it too.
+- **Dropped** by a restore's bind, by a bind or an unlock bind of any other
+  id, by a reset, and by every choice on the switch or "Keep Google backup
+  off", each in the save it makes anyway.
+- A watch-only key is asked like any other, because it is offered the switch
+  (question 8).
+- **While it names a key, that key's off is not the user's choice.** So a
+  re-import of the same key does not count as "turned off earlier" (KR1's
+  disk-binding case): it follows the usual rule and shows no such note, and a
+  key-lost reset does not write the id into `key_backup_suspended_off`.
+- A create or import that dies between the Keystore store and the bind leaves
+  the field unset, so that key is never asked about. The switch is in
+  Settings.
+
+**When it is shown.** The shell sets `show_cloud_backup_ask` only when all of
+this holds:
+
+- the notebooks list is the screen, with no other dialog open and no unlock
+  or person check waiting;
+- the key was unlocked in this process, its binding is verified, and
+  `key_backup_ask` is its id;
+- the latest probe of this process says `Available`. It is the ordinary probe
+  (boot after `BOOT_DEFERRED_DELAY`, or resume). The question starts none of
+  its own, so nothing is added to the launch path;
+- it was not shown before in this process, unless it was taken down without an
+  answer (below).
+
+If the app locks or the list is left by something other than an answer, the
+dialog is taken down and nothing is saved; it can come back when the
+conditions hold again.
+
+**The answers.** Each counts as asked, and the key is never asked about again.
+
+- **Back up** runs the switch's own path: the same check that the person is
+  there when the key is not in memory, the same save (intent on, the `Write`
+  marker, and `key_backup_ask` dropped, in one save), then the same write
+  with its fresh check, and the replace confirm if the entry holds another
+  key. If the person check is cancelled, a save drops the field, backup stays
+  off, and the unlock's own message shows.
+- **No thanks**, Back, and a tap outside the dialog are one answer: a save drops
+  the field. The intent stays as it was, off or missing, so nothing is
+  cleared.
+
+**What a crash or a failed save leaves.**
+
+- Before the answer's save: the question is still open and is asked again in a
+  later process. Nothing was stored.
+- After the save for "Back up" and before the store: intent on and the
+  marker are on disk, so the next process stores the record by the ordinary
+  reconcile rule, once the key is unlocked and the result is `Available`. It
+  does not ask again.
+- A failed save of "Back up" shows the turn-on failure, and one of "No thanks"
+  shows nothing. Either way the question is not repeated in this process, but
+  a later one may ask again, because the disk still says it was not asked.
+- A store that fails follows the ordinary rule for a failed first write
+  (intent off, the turn-on failure message). The question does not come back.
+
 ### Durable state and memory (round 7)
 
 **A different key's backup is never left live with nothing shown** (C3).
@@ -1345,8 +1423,8 @@ key. (copy proposed, for design review)
 token**. It is set in the save that precedes **any** store being dispatched,
 so a crash after dispatch is never forgotten:
 
-- user-started stores: a create, import or restore bind with the switch on
-  (`Write`; not a restore bound under `NotReady`, which stores nothing yet:
+- user-started stores: a create, import or restore bind with the switch on,
+  or "Back up" on the one question (`Write`; not a restore bound under `NotReady`, which stores nothing yet:
   the reconcile sets the marker when it does); the intent-off save of a switch-off (`Clear`);
   `KeepCloudBackupOff`'s save (`Clear`); the confirm of "Remove it" for a
   different key (`Clear`, with that id or token); the reset save (`Clear`,
@@ -1451,8 +1529,8 @@ enters memory only after the Keystore store has succeeded, and every later
 successful `save_config` carries it, which is the same-process retry
 (section 4, step 5). The pending bind is **the whole payload** (R4 of round
 8): the id, the intent, the change to `key_backup_removed`, the consumption
-of `key_backup_replacing` and of `key_backup_suspended_off`, and `key_backup_unsettled`
-enter memory as one
+of `key_backup_replacing` and of `key_backup_suspended_off`,
+`key_backup_unsettled` and `key_backup_ask` enter memory as one
 value and every save that carries it writes all of them; no save writes
 part of it.
 
@@ -1799,7 +1877,9 @@ Keychain; Android: Block Store".
     key's or a foreign record, not listed and not bound, and the phone is
     not key-lost; it shows the "different key" text and the "Remove it"
     button (C3 of round 7);
-  - `show_remove_other_cloud_backup: bool`, the confirm for that button.
+  - `show_remove_other_cloud_backup: bool`, the confirm for that button;
+  - `show_cloud_backup_ask: bool`, the one question on the notebooks list
+    (question 20; section 3).
 - **`OnboardingView`, at the end:**
   - `saved_key_from_backup: bool`;
   - `saved_key_note: String`;
@@ -1814,6 +1894,9 @@ Keychain; Android: Block Store".
   - `ConfirmReplaceCloudBackup`;
   - `RemoveOtherCloudBackup` and `ConfirmRemoveOtherCloudBackup` (C3 of
     round 7);
+  - `AnswerCloudBackupAsk(bool)`: true runs the path of
+    `SetIcloudBackup(true)`, its person check included; false is "No thanks",
+    and `NavBack` and a tap outside send the same;
   - `KeepCloudBackupOff`, which saves the intent off while the switch is
     disabled (or in the copy-from-before state, section 4, step 5), bumps
     the generation and queues a clear (section 3).
@@ -1833,7 +1916,7 @@ Keychain; Android: Block Store".
   - `backup-words-google-not-ready`, `import-google-not-ready`,
     `settings-google-off-not-ready` (intent off) and
     `settings-google-on-not-ready` (intent on, the state right after a
-    restore) (**proposal**, below)
+    restore)
   - `settings-google-kept-off-no-lock`
   - `settings-google-copy-from-before` (intent missing, a key record for
     this id)
@@ -1852,12 +1935,14 @@ Keychain; Android: Block Store".
   - `welcome-saved-key-backup-no-lock` (with the "Set screen lock" button)
   - `welcome-saved-key-backup-damaged`
   - `modal-replace-google-backup`
+  - `modal-ask-google-backup` (over the notebooks list; checked at the
+    largest font)
   - `modal-replace-saved-key-backup-no-lock` (checked at the largest font:
     the body must not scroll)
 - Bindings, `interface.txt`, `ids.txt` and the fixture snapshots are
   regenerated in the same PR.
-- **"Not ready yet" is a state of its own (proposal, for the owner and
-  design review).** It needs a sentence and fixtures, and **no new field**:
+- **"Not ready yet" is a state of its own** (question 20; the wording is for
+  design review). It needs a sentence and fixtures, and **no new field**:
   - `icloud_enabled` false, `icloud_backup` false (the switch is off and
     disabled), `cloud_backup_removing` false, `cloud_backup_can_set_lock`
     false;
@@ -2073,6 +2158,15 @@ no Play services, and check failed (N7).
 
 ### Other dialogs
 
+- **The one question** (section 3; the decision is question 20, the wording is for
+  design review):
+  - Title: "Back up your key to your Google Account?"
+  - Body: "Your key will go with this phone's Google backup, locked with your
+    screen lock. Your recovery phrase or key backup stays your main backup,
+    so keep it safe. You can change this in Settings at any time."
+  - Buttons: "Back up" and "No thanks".
+  - The words "locked with your screen lock" stand or fall with the on note
+    above (reset 1).
 - **Create or import while only a backup exists:** the guard warning
   becomes "Your backup holds a saved key. A new key replaces it in this
   phone's backup too. After that, this phone can only bring the old key back
@@ -2121,7 +2215,7 @@ calls or after a simulated restart, so tests can drive late landings.
   - the key record's bytes, the tombstone's bytes and the backup id, one per
     material kind;
   - built from the repo's existing test vectors, never a real key;
-  - these freeze the format.
+  - these freeze the format once the feature is turned on for testers.
 - **Round trip:** write, read, parse, same material, same id. The id does
   not change with the network or the account.
 - **Negative controls**, each refused by name (damaged, no material):
@@ -2292,6 +2386,33 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     missing entry already counts as cleared.
   - `touched` does not outlive the save.
   - The Settings switch follows the persisted intent when a reason clears.
+- **The one question (question 20):**
+  - Set by a create and by an import under `NotReady` with the switch
+    untouched, a watch-only import included; not set under `Available`,
+    `NoScreenLock`, `NoPlayServices` or `Unknown`, with `touched`, by a
+    restore, or by a KR1 import that binds off.
+  - Shown on the notebooks list once the key is unlocked and the latest probe
+    says `Available`, in either order; not before the unlock, not on another screen, not over another
+    dialog or a waiting unlock (it follows when that closes), not under
+    `NotReady`, and not for a field that names another id. No probe is made
+    for it (counted).
+  - Back up, No thanks, `NavBack` and a cancelled person check each drop the
+    field; after a restart and a new `Available` nothing shows. Creating
+    another key under `NotReady` asks once for that key.
+  - Back up ends in the same config and the same single `storeBytes` as a
+    tap on the Settings switch, and opens the replace confirm over another
+    key's record. No thanks makes no `storeBytes` call (counted), also with the
+    intent missing and a record for this id.
+  - A choice on the switch in Settings or "Keep Google backup off" before the
+    question was shown drops it.
+  - With the field set for X and the key then lost, a re-import of X with the
+    switch untouched does not bind off by KR1 and shows no "turned off
+    earlier" note; a key-lost reset leaves `key_backup_suspended_off` empty.
+  - Locking the app while it is open takes it down with no save, and it
+    shows again after the unlock.
+  - Killed before the answer's save: asked again. Killed between the save
+    and the store: not asked, and the next process stores the record once.
+    A failed save of either answer: not repeated in this process.
 - **Reconcile:** every row of section 3's table has a test. Intent off with
   a local key tombstones this id on each probe until it holds. Intent
   missing with a key record for this id makes no call. `KeepCloudBackupOff`
@@ -2316,8 +2437,8 @@ bound** (N5 of round 6), so zero never just means "no id yet".
   An unrelated save never writes `key_cloud_backup` when it is missing.
 - **R2:** an Apple-kind save leaves the backup fields absent when none
   were loaded. **Round 13:** a non-Block-Store kind that loads a
-  `config.json` with all eight fields, then makes an unrelated save,
-  writes all eight back unchanged (field by field), and changes none.
+  `config.json` with all nine fields, then makes an unrelated save,
+  writes all nine back unchanged (field by field), and changes none.
 - **Acknowledged removals (R3, F2):** two resets in a row (X, then Y)
   leave both ids listed; neither is offered at Welcome; both records are
   tombstoned. A listed id survives a failed clear and a restart, is honoured
@@ -2451,7 +2572,7 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     while `key_backup_suspended_off` is X; KR1).
   - **R4, the pending bind payload:** a kill at each of `activate`'s
     mid-activation saves leaves either the whole payload (id, intent, list
-    change, `replacing` consumed, `key_backup_suspended_off` consumed, marker) on disk
+    change, `replacing` consumed, `key_backup_suspended_off` consumed, marker, `key_backup_ask`) on disk
     or none of it.
   - **R5, a transient load failure during reset:** a `Failed` load (not
     `AliasMissing` or `Invalidated`) stops the reset with an error; no save,
@@ -2589,7 +2710,7 @@ on CI's x86_64 image).
 - Compose screens are tested from the fixtures above, at the largest font
   too.
 
-### U0: the spike (before U1 and U3)
+### U0: the spike (before U3b and the switch-on)
 
 The emulator legs and one cloud restore are done; the results are in
 section 1. The two phone resets below settle the rest of the gate rule.
@@ -2733,7 +2854,7 @@ nothing (section 1).
   4. Open Graffito before locking the phone: expect "Continue with saved
      key" and the same key, with the switch showing "not ready yet".
   5. Lock the phone and unlock it with the PIN: expect the switch to turn on
-     and the record to be stored again.
+     and the record to be stored again, and no question on the notebooks list.
 - **D2, device-to-device.** The same check, through the cable or wireless
   restore. Include a target phone with no lock: expect the no-lock Welcome,
   and the backup untouched.
@@ -2753,8 +2874,12 @@ flag is turned on for testers.
 ## 8. Rollout, gates and risks
 
 **The gate rule.** An unknown that would change the stored format or the
-security claim blocks U1 and U3 until U0 has measured it and the owner has
-decided. There are seven such unknowns. **Three are settled, four are open:**
+security claim blocks **turning the feature on for testers** until U0 has
+measured it and the owner has decided. U1 and U3a may be built and merged
+before that, with the feature off. U3b waits for the two resets, because its
+clear and pause rules follow from the answers. The switch-on waits for every
+unknown but the restored flag, on which only the text of a risk depends.
+(The owner decided on 2026-12-28.) There are seven such unknowns. **Three are settled, four are open:**
 
 | Unknown | Status |
 | --- | --- |
@@ -2766,11 +2891,10 @@ decided. There are seven such unknowns. **Three are settled, four are open:**
 | Whether a timed-out store can land late, and how late (leg 12) | **Settled**, on an emulator: yes, with no fixed limit. The timed window is gone; section 3 uses order instead |
 | Whether a tombstone stored with the flag false removes the cloud copy at the next sync. The reference says so [R], but every removal string and the "off" claim rest on it | **Open** (reset 1, and D5) |
 
-**PROPOSAL, owner to decide: narrow the gate rule.** The rule above stands
-until then. While the `block-store` feature is off there are zero Block
-Store calls, so no record exists anywhere and the format can still change;
-it freezes when the feature is first turned on for testers. For each open
-unknown, U1 can be built so that either answer is fine:
+**Why U1 and U3a need not wait.** While the `block-store` feature is off there
+are zero Block Store calls, so no record exists anywhere and the format can
+still change; it freezes at the switch-on. For each open unknown, U1 is
+built so that either answer is fine:
 
 | Open unknown | How U1 is built | What still waits |
 | --- | --- | --- |
@@ -2779,22 +2903,18 @@ unknown, U1 can be built so that either answer is fine:
 | Restored flag | Nothing: the app always stores again after a restore | Nothing; only the text of a risk depends on it |
 | Tombstone and the cloud copy | The clear is one function; the tombstone's flag, or `deleteBytes`, is one place in it | **The switch-on**, and the removal texts |
 
-The narrower rule would read: "An unknown that would change the stored
-format or the security claim blocks **turning the feature on for testers**
-until U0 has measured it and the owner has decided. U1 and U3a may be built
-and merged before that, with the feature off. U3b waits, because its clear
-and pause rules follow from the answers." The cost: if an answer is bad,
-part of that work is changed or dropped.
+The accepted cost: if an answer is bad, part of that work is changed or
+dropped.
 
 **Rollout:**
 
-1. U0's two resets (section 7) finish it. U1's format freeze waits only on U0's results under the
-   gate rule; question 6 is decided (D7 revised).
-2. U1 to U4 build with the `block-store` feature off. In that state there
-   are zero Block Store calls.
+1. U1, U2 and U3a are built and merged with the `block-store` feature off. In
+   that state there are zero Block Store calls. U0's two resets (section 7)
+   can run at the same time.
+2. After the resets, U3b and then U4, still with the feature off.
 3. D1 to D6 pass.
 4. The privacy and support pages are updated.
-5. Only then is the feature turned on for testers.
+5. Only then is the feature turned on for testers, and the format freezes.
 
 `CLASSIFY_VERSION` is unchanged.
 
@@ -2861,20 +2981,21 @@ raised in round 9 and decided the same day (D6: a restore of an id whose
 explicit off was suspended binds off). Its extension to an import of the
 same key (KR1) was approved on 2026-12-20 (D8). Round 11 raised the account
 index and the network on restore; the owner answered on 2026-12-20 (D7
-revised): the user supplies both on a restore screen. **Open:** question 20,
-and the proposal to narrow the gate rule (section 8).
+revised): the user supplies both on a restore screen. Question 20 came from
+U0's measurements; the owner decided it on 2026-12-28, together with the
+narrower gate rule (question 21). No question is open.
 
 1. **`allowBackup="false"`.** If Block Store needs app backup allowed, do we
    turn it on with every file excluded, or drop the feature? **Decided (the
    owner decided on 2026-12-20, the plan's default):** `allowBackup` stays
-   false; if U0 legs 2 and 8 show Block Store needs it, U1 and U3 stop under
-   the gate rule. MEASURED: a cloud restore does not need it (one restore);
+   false; if Block Store needs it, the feature stays off under the gate rule.
+   MEASURED: a cloud restore does not need it (one restore);
    device-to-device is open.
 2. **The lock-removal window.** Ship accepting it, add the periodic
    background tombstone check (narrows, doesn't close), add an optional
    passphrase wrap, or wait for U0's lock legs? **Partly decided**: the plan's
    stated course, waiting for U0's lock legs under the gate rule (section
-   8), stands. **Background check decided (the owner decided on
+   8), stands for U3b and the switch-on. **Background check decided (the owner decided on
    2026-12-20, the plan's default):** not built.
 3. **A passphrase wrap at all.** **Decided:** not in v1, as proposed.
 4. **Default on.** **Decided:** on by default where E2EE is available, as on
@@ -3022,37 +3143,44 @@ and the proposal to narrow the gate rule (section 8).
     definitive loss of end-to-end encryption, and the plan counted "lock
     set, check false" as one. Measured, that is also what a healthy phone
     answers right after a restore, so clearing then would remove the backup
-    that was just used. The plan now treats it as "not ready yet": no write,
-    no clear, and a restored key binds with backup on (section 3). **For the
-    owner to confirm.** The cost: when the user turns the phone's backup off
-    or removes the account, the app leaves the copy in place until the user
-    turns the switch off. **A second point for the owner:** a key created or
-    imported under `NotReady` still records backup off (decision 4: on by
-    default only where the check is true), so on a newly set up phone backup
-    stays off unless the user locks and unlocks the phone on that page or
-    turns it on later in Settings.
+    that was just used. **Decided (the owner decided on 2026-12-28):**
+    - It is "not ready yet": no write, no clear, and a restored key binds
+      with backup on (section 3). **The accepted cost:** when the user turns
+      the phone's backup off or removes the account, the app leaves the copy
+      in place until the user turns the switch off.
+    - A key created or imported in that state still records backup off
+      (decision 4: on by default only where the check is true), **but the app
+      asks once** when the check turns true: "Back up your key to your Google
+      Account?" Yes, no and closing the dialog all count as asked. A restored
+      key, and one whose backup was turned off by hand, are never asked about
+      (section 3, "The one question").
+21. **The gate rule.** Must U1 and U3 wait for every unknown of U0?
+    **Decided (the owner decided on 2026-12-28, as proposed):** no. U1 and
+    U3a may be built and merged with the feature off; U3b waits for the two
+    resets; turning the feature on for testers waits for all but the restored
+    flag (section 8). The cost, that a bad answer changes or drops part of
+    that work, is accepted.
 
 ## 10. Work split
 
 | Unit | What | Who implements, who reviews |
 | --- | --- | --- |
-| U0 | The spike in section 7: isolated entry names, test vectors only, dev package locally and an internal-track build for restores, cleans up by name. Results recorded here as MEASURED. Emulator legs and one cloud restore done; the two resets of section 7 are left. **Gates U1 and U3.** | `key-crypto-implementer` (device legs by the maintainer); `key-crypto-reviewer` |
-| U1 | `graffito-platform`: Block Store backend behind the `block-store` feature, the one-entry record format, backup id, the one-store write and clear with read-back, the held-Task rule, `peek`, stamps, the backup fields (eight, with `key_backup_cleared_here` and `key_backup_suspended_off`), the alias-first checked `delete_secret` with a missing alias counted as success (rounds 10 and 11), `presence_gate` and `cloud_backup_read_verified`, the `ack_replace` refusal, golden vectors, the in-memory backend, the `mem_keychain_env` extension, the "lands later" mode and the three round-7 modes of the in-memory backend, the foreign token, exact read-backs. The Kotlin `BlockStoreBridge` (bytes only; `peek` returns no material), the Gradle property, the `nativeInit` registration. | **Key and crypto unit**: `key-crypto-implementer`, reviewed by `key-crypto-reviewer` |
+| U0 | The spike in section 7: isolated entry names, test vectors only, dev package locally and an internal-track build for restores, cleans up by name. Results recorded here as MEASURED. Emulator legs and one cloud restore done; the two resets of section 7 are left. **Gates U3b and the switch-on.** | `key-crypto-implementer` (device legs by the maintainer); `key-crypto-reviewer` |
+| U1 | `graffito-platform`: Block Store backend behind the `block-store` feature, the one-entry record format, backup id, the one-store write and clear with read-back, the held-Task rule, `peek`, stamps, the backup fields (nine, with `key_backup_cleared_here`, `key_backup_suspended_off` and `key_backup_ask`), the alias-first checked `delete_secret` with a missing alias counted as success (rounds 10 and 11), `presence_gate` and `cloud_backup_read_verified`, the `ack_replace` refusal, golden vectors, the in-memory backend, the `mem_keychain_env` extension, the "lands later" mode and the three round-7 modes of the in-memory backend, the foreign token, exact read-backs. The Kotlin `BlockStoreBridge` (bytes only; `peek` returns no material), the Gradle property, the `nativeInit` registration. | **Key and crypto unit**: `key-crypto-implementer`, reviewed by `key-crypto-reviewer` |
 | U2 | Contract PR: the fields, actions, copy constants and fixtures of section 5; bindings; one `native-ui-contracts.d/` file. | Usual implementer; code review |
-| U3a | Shell read path: the presence gate on the tap worker, the queued verified read, persisting off the returned source, the pre-store-save, store, bind order and the restore screen's network and account (D7 revised; it reads `app-core` identity parsing, a key path, so U3a stays a key and crypto unit) and the bind check at every unlock, the cached stamps at the boot-stamp site (both platforms) and in `activate_restored` (Block Store kind; Apple keeps its direct `is_synced` read there), the restore's bind, the "copy from before" state, listed ids never offered, the no-lock and damaged Welcome states, the create guard waiting for a fresh stamp. | **Key and crypto unit** |
-| U3b | Shell write, clear and pause policy: the backup queue and generation counter, one-store writes and clears, the reconcile rule (usable local key, verified binding), the pause rule (never on key-lost), `ack_replace`, the post-restore check and `key_backup_written_here`, `key_backup_unsettled`, `key_backup_replacing`, `key_backup_suspended_off`, `key_backup_cleared_here` and the "removed" copy and the "different key" state, the usable-key decrypt check, the key-lost rules (C2), the memory-after-save rule, the reset order and `key_backup_removed`, the replace confirm saving intent on first, the removing and removed states, persisted intent (missing means off; a create saved while unavailable records off, an import whose record may exist records missing; a failed write records off only for a first write with no prior record, else missing, round 11), `touched` on the pre-save pages only, `KeepCloudBackupOff`. | **Key and crypto unit** |
-| U4 | Android Compose: the switch on both pages and in Settings (`SwitchRow` with `enabled`, dimming the headline and switch only, the warning icon while removing), the InfoHint text, the two TextButtons under the row, Welcome's note and its no-lock and damaged states, the replace dialog, the snackbars, resume dispatch, the largest-font light and dark check and the no-layout-shift check, **and the DESIGN.md edits** (Words row, lines 17, 80, 86). | `design-implementer`; `design-reviewer` on a native-verify run |
+| U3a | Shell read path: the presence gate on the tap worker, the queued verified read, persisting off the returned source, the pre-store-save, store, bind order and the restore screen's network and account (D7 revised; it reads `app-core` identity parsing, a key path, so U3a stays a key and crypto unit) and the bind check at every unlock, the cached stamps at the boot-stamp site (both platforms) and in `activate_restored` (Block Store kind; Apple keeps its direct `is_synced` read there), the restore's bind, setting and dropping `key_backup_ask` in the binds, the "copy from before" state, listed ids never offered, the no-lock and damaged Welcome states, the create guard waiting for a fresh stamp. | **Key and crypto unit** |
+| U3b | Shell write, clear and pause policy: the backup queue and generation counter, one-store writes and clears, the reconcile rule (usable local key, verified binding), the pause rule (never on key-lost), `ack_replace`, the post-restore check and `key_backup_written_here`, `key_backup_unsettled`, `key_backup_replacing`, `key_backup_suspended_off`, `key_backup_cleared_here` and the "removed" copy and the "different key" state, the usable-key decrypt check, the key-lost rules (C2), the memory-after-save rule, the reset order and `key_backup_removed`, the replace confirm saving intent on first, the removing and removed states, persisted intent (missing means off; a create saved while unavailable records off, an import whose record may exist records missing; a failed write records off only for a first write with no prior record, else missing, round 11), `touched` on the pre-save pages only, `KeepCloudBackupOff`, the one question (when it shows, its answers). | **Key and crypto unit** |
+| U4 | Android Compose: the switch on both pages and in Settings (`SwitchRow` with `enabled`, dimming the headline and switch only, the warning icon while removing), the InfoHint text, the two TextButtons under the row, Welcome's note and its no-lock and damaged states, the replace dialog, the one question's dialog, the snackbars, resume dispatch, the largest-font light and dark check and the no-layout-shift check, **and the DESIGN.md edits** (Words row, lines 17, 80, 86). | `design-implementer`; `design-reviewer` on a native-verify run |
 | U5 | Key-lost recovery from backup (verify, delete the alias and check the result, then store and bind). **Not built**: the owner decided on 2026-12-20 (question 7) not to build it now. | **Key and crypto unit** |
 | U6 | Docs: privacy and support pages, the THIRD-PARTY entry, the contracts doc note on the reused names, and the `allowBackup` comments in both manifests (rewrite the play one's "no cloud backup of any kind" paragraph; add the same comment to the native one, which has none) (question 13 confirmed 2026-12-20). | Usual implementer |
 | U7 | Device checks D1 to D6 on the internal track. | Maintainer |
 
 Order:
 
-1. U0 comes first; its two phone resets are left.
-2. U2 can start alongside it.
-3. U1, and its format freeze, wait only for U0's results under the gate
-   rule.
-4. U3a and U3b need U1 and U2.
+1. U1 and U2 can start now, beside U0's two phone resets.
+2. U3a needs U1 and U2, not the resets.
+3. U3b needs U3a and the results of both resets.
+4. The format freezes at the switch-on, not when U1 merges.
 5. U4 needs U2, and U3 for the real-mode walk-through.
 6. U7 gates the feature flag.
 
