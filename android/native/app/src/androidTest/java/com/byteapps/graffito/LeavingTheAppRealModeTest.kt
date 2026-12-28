@@ -183,6 +183,7 @@ class LeavingTheAppRealModeTest {
     private fun confirmImport() {
         rule.waitUntil(WAIT_MS) { !rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled) }
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         assertTrue("the import saved the key", RealEnv.blob.exists())
     }
@@ -212,9 +213,26 @@ class LeavingTheAppRealModeTest {
         assertEquals("$what: the key was still in memory, ${since(from)}", 0, asked(from))
     }
 
-    /** The system back, from a notebook to the list. */
+    /**
+     * The system back, from a notebook to the list. It is pressed on the activity that is resumed now, once its screen
+     * handles back: [activity] may have been replaced since the last look (a return on a turned screen makes two), and
+     * back on a replaced one finds no handler and closes the task. Look and press are one step on the main thread.
+     */
     private fun back() {
-        inst.runOnMainSync { activity.onBackPressedDispatcher.onBackPressed() }
+        poll("a resumed activity that handles back") {
+            var pressed = false
+            inst.runOnMainSync {
+                val now = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull { it.onBackPressedDispatcher.hasEnabledCallbacks() }
+                if (now != null) {
+                    activity = now
+                    model = now.model
+                    now.onBackPressedDispatcher.onBackPressed()
+                    pressed = true
+                }
+            }
+            pressed
+        }
     }
 
     private fun openSettings() {
@@ -400,7 +418,8 @@ class LeavingTheAppRealModeTest {
         rotateAwayFrom(was)
         comeBack()
         takeResumed(not = oldActivity)
-        assertTrue("the return turned it", activity.resources.configuration.orientation != was)
+        // The first activity after the return can still have the home screen's side up; the turned one replaces it.
+        poll("the return turned it") { takeResumed(not = oldActivity); activity.resources.configuration.orientation != was }
         assertSame("on the same session", oldModel, model)
         openNotebookAskingOnce("after the rotation while stopped")
         assertEquals("no second leaving was reported", emptyList<String>(), since(from).filter { it.startsWith("away ") })

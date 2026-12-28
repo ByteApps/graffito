@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import com.byteapps.graffito.AndroidPlatformHost.AuthWords
 import java.io.File
+import androidx.compose.ui.test.onNodeWithText
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -116,6 +117,7 @@ class ReplaceKeyRealModeTest {
         tap(Ids.DOOR_IMPORT)
         type(old)
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         assertEquals("nothing was saved, so nothing was asked", 0, asked(from))
         assertTrue("the old key is saved", savedIs(old))
@@ -133,6 +135,19 @@ class ReplaceKeyRealModeTest {
     private fun question(tag: String) {
         tap(tag)
         rule.waitUntil(WAIT_MS) { count(Ids.KEY_LOST_CONFIRM) == 1 }
+        rule.waitForIdle()
+    }
+
+    /** The shell's replace question for an import. */
+    private fun importQuestion() {
+        tap(Ids.IMPORT_CONFIRM)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_IMPORT_QUESTION) == 1 }
+        rule.waitForIdle()
+    }
+
+    private fun cancelImportQuestion() {
+        tap(Ids.IMPORT_QUESTION_CANCEL)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_IMPORT_QUESTION) == 0 }
         rule.waitForIdle()
     }
 
@@ -168,6 +183,27 @@ class ReplaceKeyRealModeTest {
 
     // ---- import ------------------------------------------------------------------------------------------------
 
+    /** A published phrase over a saved key: two questions, the phrase's first, each once. */
+    @Test fun aPublishedPhraseOverASavedKeyIsAskedAboutAndThenTheReplace() {
+        val (blob, _) = saveOldKey()
+        welcomeWithASavedKey()
+        model.host.authenticateStub = true
+        tap(Ids.DOOR_IMPORT)
+        type(RealEnv.WAVE4_MNEMONIC)
+        val from = mark()
+        tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_IMPORT_QUESTION) == 1 }
+        rule.onNodeWithText("Replace key").assertIsDisplayed()
+        assertOldKeyStays("the first answer alone", blob)
+        assertEquals("nobody is asked to unlock before the second answer", 0, asked(from))
+        tap(Ids.IMPORT_QUESTION_ACCEPT)
+        waitRoute(Route.NOTEBOOKS)
+        assertEquals("asked once", 1, asked(from))
+        assertEquals(0, count(Ids.MODAL_IMPORT_QUESTION))
+        assertTrue("the new key is saved", savedIs(RealEnv.WAVE4_MNEMONIC))
+    }
+
     @Test fun anImportOverASavedKeyNeedsTheQuestionAndThenThePrompt() {
         val (blob, address) = saveOldKey()
         welcomeWithASavedKey()
@@ -176,9 +212,9 @@ class ReplaceKeyRealModeTest {
 
         // Cancelled at the question.
         var from = mark()
-        question(Ids.IMPORT_CONFIRM)
+        importQuestion()
         assertOldKeyStays("the question", blob)
-        cancelQuestion()
+        cancelImportQuestion()
         assertFalse("a cancelled question is no answer: ${since(from)}", since(from).any { it.startsWith("create acknowledge-replace") })
         assertEquals("and asks for nobody", 0, asked(from))
         assertEquals(Route.IMPORT_KEY, model.app.route())
@@ -187,8 +223,8 @@ class ReplaceKeyRealModeTest {
 
         // Answered, and the prompt refused.
         from = mark()
-        question(Ids.IMPORT_CONFIRM)
-        tap(Ids.KEY_LOST_CONFIRM_CREATE)
+        importQuestion()
+        tap(Ids.IMPORT_QUESTION_ACCEPT)
         rule.waitUntil(WAIT_MS) { since(from).contains("person not-confirmed") }
         assertEquals(replaceWords, model.host.lastAuthWords)
         assertEquals("asked once", 1, asked(from))
@@ -200,13 +236,13 @@ class ReplaceKeyRealModeTest {
         // Again: the question comes back, and this time the prompt is passed.
         model.host.authenticateStub = true
         from = mark()
-        question(Ids.IMPORT_CONFIRM)
+        importQuestion()
         assertEquals("the earlier answer does not count", 0, asked(from))
         assertOldKeyStays("the second question", blob)
-        tap(Ids.KEY_LOST_CONFIRM_CREATE)
+        tap(Ids.IMPORT_QUESTION_ACCEPT)
         waitRoute(Route.NOTEBOOKS)
         val order = since(from).filter { it.startsWith("create acknowledge-replace saved") || it.startsWith("person ") || it.startsWith("import ") }
-        assertEquals(listOf("create acknowledge-replace saved-wallet", "person ask=ReplaceKey", "person ok", "import ok"), order)
+        assertEquals(listOf("import question", "import question yes", "create acknowledge-replace saved-wallet", "person ask=ReplaceKey", "person ok", "import ok"), order)
         assertNewKey(new, address)
     }
 
@@ -222,9 +258,9 @@ class ReplaceKeyRealModeTest {
         val from = mark()
         tap(Ids.DOOR_IMPORT)
         type(new)
-        question(Ids.IMPORT_CONFIRM)
+        importQuestion()
         assertOldKeyStays("the question", blob)
-        tap(Ids.KEY_LOST_CONFIRM_CREATE)
+        tap(Ids.IMPORT_QUESTION_ACCEPT)
         waitRoute(Route.NOTEBOOKS)
         assertEquals("nobody was asked", 0, asked(from))
         assertNull(model.host.lastAuthWords)
@@ -246,13 +282,13 @@ class ReplaceKeyRealModeTest {
         val from = mark()
         tap(Ids.KEY_LOST_RESTORE)
         type(new)
-        question(Ids.IMPORT_CONFIRM)
-        cancelQuestion()
+        importQuestion()
+        cancelImportQuestion()
         assertTrue("the text is kept", fieldText() == new)
         assertArrayEquals("the file is untouched", blob, RealEnv.blob.readBytes())
         assertFalse("and no key was made for it", Ks.store().containsAlias(alias))
-        question(Ids.IMPORT_CONFIRM)
-        tap(Ids.KEY_LOST_CONFIRM_CREATE)
+        importQuestion()
+        tap(Ids.IMPORT_QUESTION_ACCEPT)
         waitRoute(Route.NOTEBOOKS)
         assertTrue("the question was answered: ${since(from)}", since(from).contains("key-lost acknowledge-replace"))
         assertEquals("no prompt", 0, asked(from))

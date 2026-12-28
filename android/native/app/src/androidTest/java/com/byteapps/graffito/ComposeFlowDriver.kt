@@ -94,7 +94,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         fun byText(t: String) = rule.onAllNodesWithTag(id).filterToOne(hasText(t, substring = true))
         return when (id) {
             // The direct create paths live under "More options": open the menu first when it is closed.
-            "onboarding.create-12", "onboarding.create-18", "onboarding.create-dice", "onboarding.own-randomness" -> {
+            "onboarding.create-12", "onboarding.create-18", "onboarding.own-randomness" -> {
                 if (rule.onAllNodesWithTag(Ids.MORE_OPTIONS_MENU).fetchSemanticsNodes().isEmpty()) rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
                 rule.onNodeWithTag(id)
             }
@@ -157,7 +157,11 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         tapDiag(id, n)
         n.performClick()
         idle()
+        // A real import of the public phrase stops at the shell's question first; private keys do not.
+        if (real && id == "import-key.import-confirm" && publishedPhraseTyped()) rule.useItAnyway(WAIT_MS)
     }
+
+    private fun publishedPhraseTyped(): Boolean = vm().app.importKey().importText.reveal().trim() == RealEnv.ABANDON
 
     /**
      * `performClick` is a touch injection at the node's centre, and `waitForIdle` only covers Compose: the soft

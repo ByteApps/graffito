@@ -21,6 +21,11 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -124,7 +129,24 @@ class WaveOneScreensTest {
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorImport)))
         rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
         rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).assertIsDisplayed()
-        for (t in listOf("Create with 12 words", "Create with 18 words", "Create with dice rolls…", "Add your own randomness…")) rule.onNodeWithText(t).assertIsDisplayed()
+        for (t in listOf(
+            "Create with 12 words", "Create with 18 words", "12 and 18 words are safe today. 24 leaves more margin.",
+            "Add your own randomness…", "It can only add to this phone’s randomness.",
+        )) rule.onNodeWithText(t, useUnmergedTree = true).assertIsDisplayed()
+        // A caption wider than a menu can be was cut at its right edge.
+        val dp = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        val widest = rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).fetchSemanticsNode().boundsInWindow.width / dp
+        assertTrue("the menu is as wide as Material allows at most: $widest", widest <= 280.5f)
+        // On the screen: the menu is a window of its own, so its place in that window says nothing.
+        val menu = rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).fetchSemanticsNode()
+        val left = menu.positionOnScreen.x
+        val right = left + menu.size.width
+        val at = IntArray(2)
+        var windowWidth = 0
+        scenario!!.onActivity { it.window.decorView.run { getLocationOnScreen(at); windowWidth = width } }
+        val gaps = (left - at[0]) / dp to (at[0] + windowWidth - right) / dp
+        assertTrue("the menu keeps 8 dp to both edges of the window: $gaps", gaps.first >= 8f && gaps.second >= 8f)
+        assertEquals("without a saved key the dice are a door, not a menu item", 1, count(Ids.DOOR_CREATE_DICE_MIXED))
         scenario!!.close()
         // A create runs once and then waits for the screen to change (a fixture never changes it), so each
         // path gets a fresh launch and must dispatch exactly one action.
@@ -132,7 +154,7 @@ class WaveOneScreensTest {
             ({ tap(Ids.DOOR_CREATE_DEVICE) } to Action.Onboarding(OnboardingAction.DoorCreateDevice(24))),
             ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.onNodeWithTag(Ids.CREATE_12).settledClick(rule) } to Action.Onboarding(OnboardingAction.DoorCreateDevice(12))),
             ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.onNodeWithTag(Ids.CREATE_18).settledClick(rule) } to Action.Onboarding(OnboardingAction.DoorCreateDevice(18))),
-            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.onNodeWithTag(Ids.CREATE_DICE).settledClick(rule) } to Action.Onboarding(OnboardingAction.DoorCreateDice(24))),
+            ({ tap(Ids.DOOR_CREATE_DICE_MIXED) } to Action.Onboarding(OnboardingAction.DoorCreateDiceMixed)),
         )
         for ((go, want) in paths) {
             launch("onboarding", Route.ONBOARDING)
@@ -165,6 +187,62 @@ class WaveOneScreensTest {
         assertTrue("continue, create, import in that order", saved < create && create < import)
         tap(Ids.RESTORE_SAVED_KEY)
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.RestoreSavedKey)))
+    }
+
+    @Test fun withASavedKeyTheDiceComeFirstUnderMoreOptions() {
+        launch("onboarding-saved-key", Route.ONBOARDING)
+        assertEquals("no dice door beside the saved key", 0, count(Ids.DOOR_CREATE_DICE_MIXED))
+        model.app.clearDispatched()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        val dice = rule.onNodeWithTag(Ids.DOOR_CREATE_DICE_MIXED).fetchSemanticsNode().boundsInRoot.top
+        assertTrue("first in the menu", dice < rule.onNodeWithTag(Ids.CREATE_12).fetchSemanticsNode().boundsInRoot.top)
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DICE_MIXED).settledClick(rule)
+        rule.onNodeWithTag(Ids.KEY_LOST_CONFIRM_CREATE).settledClick(rule)
+        waitDispatched(listOf(Action.Onboarding(OnboardingAction.CreateAcknowledgeReplace), Action.Onboarding(OnboardingAction.DoorCreateDiceMixed)))
+    }
+
+    @Test fun diceMixedSaysSoShowsNoFingerprintAndTheSwitchRowSendsDiceOnly() {
+        launch("dice-mixed", Route.DICE)
+        rule.onNodeWithText("Mixed with this phone’s randomness. Few or odd rolls cannot weaken the key. At 99 the dice alone would be enough.").assertIsDisplayed()
+        rule.onNodeWithText("Create key").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.DICE_CONTINUE).assertIsEnabled()
+        assertEquals(0, count(Ids.DICE_FINGERPRINT))
+        assertEquals(0, count(Ids.DICE_WARNING))
+        rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).performScrollTo().assertIsOff()
+        // The words are part of the switch: a tap on them flips it.
+        rule.onNode(hasText("Dice only") and hasTestTag(Ids.DICE_ONLY_SWITCH)).assertExists()
+        model.app.clearDispatched()
+        rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).performTouchInput { click(centerLeft + androidx.compose.ui.geometry.Offset(24f, 0f)) }
+        waitDispatched(listOf(Action.Dice(DiceAction.DICE_USE_ONLY)))
+    }
+
+    @Test fun diceOnlyWarnsBesideTheButtonAndNeverBlocks() {
+        launch("dice-only-pattern", Route.DICE)
+        rule.onNodeWithTag(Ids.DICE_WARNING).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.DICE_CONTINUE).assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithTag(Ids.DICE_FINGERPRINT).assertExists()
+        rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).performScrollTo().assertIsOn()
+        model.app.clearDispatched()
+        rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).settledClick(rule)
+        waitDispatched(listOf(Action.Dice(DiceAction.DICE_USE_MIXED)))
+    }
+
+    @Test fun diceOnlyShortOfTheMinimumSaysHowManyMore() {
+        launch("dice-only", Route.DICE)
+        val missing = model.views.value!!.dice.diceMissing
+        rule.onNodeWithText("$missing more rolls needed").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.DICE_CONTINUE).assertIsNotEnabled()
+    }
+
+    /** The count's room is reserved, and the warning is in the bar: nothing above the faces grows. */
+    @Test fun theNumberKeysStayPutInEveryState() {
+        val tops = listOf("dice-mixed-empty", "dice-mixed", "dice-only", "dice-only-pattern").map { name ->
+            launch(name, Route.DICE)
+            val top = rule.onNodeWithTag(Ids.diceFace(1)).fetchSemanticsNode().boundsInRoot.top
+            scenario!!.close()
+            name to top
+        }
+        assertEquals("$tops", 1, tops.map { it.second }.distinct().size)
     }
 
     /**
