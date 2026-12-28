@@ -131,14 +131,21 @@ Workflow: `.github/workflows/ci.yml`. (The key-review gate is its own workflow, 
 | Job | What it proves | What it does not |
 | --- | --- | --- |
 | Core crates (Linux) | `notes-core`, `graffito-core`, `graffito-shell` (also with `uniffi`), `graffito-flows` and `app-core` tests pass, plus the Core RPC conformance test. | Anything that links the keychain or the Slint app. |
-| Changed paths | Decides which of the app jobs the PR needs. | Nothing by itself. |
-| Mac app (build + tests) | The Slint app builds and its tests pass, including `graffito-shell --features app` and `graffito-ffi` (including the contract test). | Signing, Keychain with a signed build, device behaviour. |
-| iOS app (build) | The Slint app compiles for iOS. | That it runs. |
+| Changed paths | Decides which of the app jobs the run needs. | Nothing by itself. |
+| Mac app (build + tests); only for `main` | The Slint app builds and its tests pass, including `graffito-shell --features app` and `graffito-ffi` (including the contract test). | Signing, Keychain with a signed build, device behaviour. |
+| iOS app (build); only for `main` | The Slint app compiles for iOS. | That it runs. |
 | Android app (build) | The Slint app builds for Android. | That it runs. |
-| Native Android dependencies | Every Gradle plugin and dependency downloads, once per run; the 4 shards get them from this job as an artifact kept for 1 day (after that, re-run all jobs, not only the failed ones). | Anything about the app beyond that both APKs compile. |
-| Native Android tests (4 shards) | The Compose UI against the real and fixture shell on an emulator, with a test count floor per run. Shard 0 also runs the JVM unit tests (`app/src/test`), with a floor of their own. | Real devices, the Apple UI, mainnet. |
-| Native Android app | The APK builds and the shard results are complete and balanced. Skipped, with the Android jobs, when a PR changes only docs/, plans/ or top-level *.md files. | Release signing. |
+| Native Android dependencies | Every Gradle plugin and dependency downloads, once per run; the shards get them from this job as an artifact kept for 1 day (after that, re-run all jobs, not only the failed ones). | Anything about the app beyond that both APKs compile. |
+| Native Android tests (6 shards) | The Compose UI against the real and fixture shell on an emulator, with a test count floor per run. Shard 0 also runs the JVM unit tests (`app/src/test`), with a floor of their own. | Real devices, the Apple UI, mainnet. |
+| Native Android app | The APK builds and every test class reported a result. On a PR into `native-ui` whose emulator tests are left to the queue (below) it proves nothing and says so in its log. Skipped, with the Android jobs, when a PR changes only docs/, plans/ or top-level *.md files. | Release signing. |
 | Re-run Apple jobs after a runner shortage | Retries Apple jobs when the runner pool, not the code, failed them. | Code quality. |
+
+While the port is Android first, GitHub builds no Mac or iOS app for a PR or a merge queue run whose base is not `main`: those two jobs and the re-run job skip (they are not required checks). A PR into `main` runs them by changed path; the merge queue on `main`, a push to `main` and a manual run always do. For work into `native-ui`, `scripts/host-check.sh` on a Mac takes their place:
+
+- It runs: the `graffito` library tests plus `qr_roundtrip` and `type_scale_contract` (which also links the Mac app), and every test of `graffito-shell` (with `app`), `graffito-ffi` and `graffito-platform`.
+- Nothing runs before the merge: the five UI files in `tests/` (`ui_harness_click`, `ui_harness_spike`, `ui_measure_header`, `ui_measure_settings`, `ui_reset_modal_fits`) and one library test, `layer_controls_show_for_every_payer_and_open_their_sheet`, which need `SLINT_EMIT_DEBUG_INFO=1`; the Slint app for iPhone; and all of it on a clean machine with the newest stable Rust. Run `SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito` by hand after a change to `src/` or `ui/`. The cutover PR into `main` runs all of these.
+
+**Emulator tests left to the merge queue.** On a PR into `native-ui` the dependency job and the shards run unless every changed file is on a short list: the core crates (`app-core/`, `notes-core/`, `graffito-core/`), docs, the old Slint app, the SwiftUI app, `graffito-flows/` and the scripts that no Android job runs. The list, with its reasons, is in the `changes` job; a path that is not on it runs the tests. The merge queue always runs all of them, so a failure there takes the PR out of the queue. For a core change that alters what the app shows, run the affected classes with `scripts/native-verify.sh` first (docs/TESTING.md). A merge that goes around the queue goes around these tests.
 
 What CI never covers: the SwiftUI app on a simulator (run `scripts/native-verify.sh`, see `docs/native-verify.md`), real hardware, and anything that needs a signed build.
 

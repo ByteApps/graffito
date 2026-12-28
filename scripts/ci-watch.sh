@@ -329,12 +329,12 @@ case "$args" in
     esac ;;
   "run view"*"--json jobs"*)
     code_job="$(job 11 'Core crates (Linux)' failure '[{"name":"Set up job","conclusion":"success"},{"name":"Core tests","conclusion":"failure"}]')"
-    to_job="$(job 14 'Native Android tests (shard 1 of 4)' cancelled '[{"name":"Instrumentation tests (API 36, x86_64, Google APIs)","conclusion":"cancelled"}]')"
+    to_job="$(job 14 'Native Android tests (shard 1 of 6)' cancelled '[{"name":"Instrumentation tests (API 36, x86_64, Google APIs)","conclusion":"cancelled"}]')"
     case "$FAKE" in
       code|dispatch|annfail) j="$code_job" ;;
       infra|flakyann) j="$(job 12 'iOS app (build)' cancelled '[]')" ;;
       shutdown) j="$(job 16 'Mac app (build + tests)' failure '[]')" ;;
-      superseded) j="$(job 13 'Native Android tests (shard 2 of 4)' cancelled '[]')" ;;
+      superseded) j="$(job 13 'Native Android tests (shard 2 of 6)' cancelled '[]')" ;;
       timeout|cancelledtimeout|biglog) j="$to_job" ;;
       failfast) j="$code_job,$(job 17 'Android app (build)' cancelled '[]')" ;;
       cancelledcode) j="$code_job" ;;

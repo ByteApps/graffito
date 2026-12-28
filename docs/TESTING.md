@@ -30,8 +30,8 @@ Times are only given where measured. "Warm" means a warm `target/`.
 | Regtest end to end | `scripts/regtest-e2e.sh` | The full pipeline against a real node | below |
 
 `host-check.sh` runs these steps, in order: the shell, ffi and platform
-tests; the shell `app` feature tests; the root crate lib tests; the flow
-tests; the bridge `--check`; the lints and the
+tests; the shell `app` feature tests; the root crate lib tests with
+`qr_roundtrip` and `type_scale_contract`; the flow tests; the bridge `--check`; the lints and the
 scripts' self-tests; the contract change-log check. Its TMPDIR is a folder of
 its own that is removed at the end, with whatever a failed test left there. It
 fails if fewer Rust tests pass than its floor (`PASS_FLOOR` in the script).
@@ -79,8 +79,9 @@ Regenerate snapshots only on purpose, then read the diff:
   asynchronous delivery polls with a deadline (`heard_soon`); only a "was not
   delivered" check reads once.
 
-This crate links the keychain, so it does not build on Linux. CI tests it on
-the Mac job.
+This crate links the keychain, so it does not build on Linux.
+`scripts/host-check.sh` tests it on a Mac; CI's Mac job does too, but only for
+work into `main` (docs/REVIEW.md section 5).
 
 ### graffito-platform
 
@@ -96,8 +97,8 @@ source text and fail on a forbidden pattern (for example
 `graffito-shell/src/app` can break these without touching the root crate, so
 run this command for any such change.
 
-The UI harness needs `SLINT_EMIT_DEBUG_INFO=1` or it skips itself. CI and
-`native-verify.sh` set it:
+The UI harness needs `SLINT_EMIT_DEBUG_INFO=1` or it skips itself. CI's Mac job (only for work
+into `main`) and `native-verify.sh` set it, `host-check.sh` does not:
 
     SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito
 
@@ -222,13 +223,18 @@ Run the whole suite, or a subset by class name:
 - Logs and screenshots: the run directory under
   `${TMPDIR:-/tmp}/graffito-verify/<run id>` (`logs/`, `shots/android/`,
   `summary.txt`). The device log is kept there too.
-- Time: one emulator ran the whole suite (about 250 tests) in about 44 minutes. CI's 4 shards finish in about 20 minutes wall clock.
-- In CI the suite runs as 4 shards, each on its own runner, emulator and
+- Time: one emulator ran the whole suite (about 250 tests) in about 44 minutes. CI's 4 shards took 33 to 44 minutes each on 2026-12-28 (run 52320159541), 22 to 29 of them in tests; 6 shards plan about 17.5 minutes of tests each.
+- In CI the suite runs as 6 shards (the matrix list in `ci.yml` is the one
+  place that sets the number; the script reads it), each on its own runner, emulator and
   node. `scripts/android-test-shard.py` assigns whole classes by measured
   seconds (`--plan` prints the assignment, `--timings` refreshes the
   numbers, `--check` verifies that every class reported). The required check
   fails unless every class reported. When the slowest shard is more than
   about 5 minutes over the others, refresh the timings.
+- A PR into `native-ui` that changes only paths on the list in `ci.yml`'s
+  `changes` job (the core crates, for example) leaves the emulator tests to the
+  merge queue. The required check is then green and says that they did not run;
+  `scripts/ci-watch.sh` reports such a run as success (docs/REVIEW.md section 5).
 - A new test class must be picked up by the shard plan; run
   `python3 scripts/android-test-shard.py --plan` and check it appears.
 

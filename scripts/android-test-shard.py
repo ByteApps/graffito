@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Split the native Android instrumentation suite into CI shards, by class.
 
-    android-test-shard.py --shards 4 --index 0      # this shard's classes, comma-separated FQCNs
-    android-test-shard.py --shards 4 --plan         # every shard with its classes and weight
+    android-test-shard.py --index 0      # this shard's classes, comma-separated FQCNs
+    android-test-shard.py --plan         # every shard with its classes and weight
     android-test-shard.py --check DIR               # every class has results under DIR (JUnit XML)
     android-test-shard.py --self-test
+
+The number of shards is the length of the `shard: [...]` matrix list in
+.github/workflows/ci.yml, its one place; --shards N tries another number.
 
 Whole classes go to one shard, never single methods: the runner's own numShards
 hashes methods, which would split a class's shared state (the real-node classes
@@ -22,70 +25,71 @@ import xml.etree.ElementTree as ET
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_DIR = os.path.join(ROOT, "android/native/app/src/androidTest/java/com/byteapps/graffito")
 PACKAGE = "com.byteapps.graffito"
+WORKFLOW = os.path.join(ROOT, ".github/workflows/ci.yml")
 
-# Seconds per class on CI (API 36 x86_64 emulator), from PR #246's run (2026-12-27).
+# Seconds per class on CI (API 36 x86_64 emulator), from PR #256's merge queue run 52320159541 (2026-12-28).
 # The plan refuses to run when this covers less than MIN_MEASURED of the classes.
 MIN_MEASURED = 0.8
 MEASURED = {
-    "AskToUnlockRealModeTest": 46,
-    "AuthPromptTest": 19,
-    "CameraPreviewDisposeTest": 13,
-    "EraseRealModeTest": 83,
+    "AskToUnlockRealModeTest": 50,
+    "AuthPromptTest": 26,
+    "CameraPreviewDisposeTest": 10,
+    "EraseRealModeTest": 82,
     "FlowSpecTest": 1,
-    "GateSelfTest": 50,
+    "GateSelfTest": 40,
     "IdentifiersTest": 1,
     "ImportReplaceScreensTest": 33,
-    "KeyboardFlagsTest": 56,
-    "KeyboardInsetsTest": 54,
+    "KeyboardFlagsTest": 43,
+    "KeyboardInsetsTest": 72,
     "KeystoreFaultClassifierTest": 1,
-    "KeystoreKeyLostTest": 16,
+    "KeystoreKeyLostTest": 15,
     "KeystoreLevelRealModeTest": 16,
-    "KeystoreLevelTest": 53,
-    "LargeFontSenderSheetTest": 10,
-    "LeavingTheAppRealModeTest": 237,
-    "NativeFlowTest": 9,
-    "NativeScreensTest": 28,
-    "OnboardingRealModeTest": 48,
-    "OnboardingScreenshotsTest": 722,
-    "PayFromRealModeTest": 91,
+    "KeystoreLevelTest": 54,
+    "LargeFontSenderSheetTest": 18,
+    "LeavingTheAppRealModeTest": 308,
+    "NativeFlowTest": 14,
+    "NativeScreensTest": 43,
+    "OnboardingRealModeTest": 49,
+    "OnboardingScreenshotsTest": 717,
+    "PayFromRealModeTest": 94,
     "ReadPathScreensTest": 37,
     "RealEnvSafetyTest": 1,
-    "RealModeFlowTest": 53,
-    "RealModeNativeFlowTest": 69,
-    "ReplaceKeyRealModeTest": 165,
-    "ReviewRoundOneTest": 22,
-    "ReviewRoundTwoTest": 2,
-    "SavedWalletCreateGuardTest": 19,
-    "ScannerScreensTest": 92,
-    "ScannerWindowTest": 20,
-    "ScreenshotSettingRealModeTest": 13,
-    "ScreenshotSettingTest": 49,
-    "ScreenshotsTest": 27,
+    "RealModeFlowTest": 70,
+    "RealModeNativeFlowTest": 85,
+    "ReplaceKeyRealModeTest": 126,
+    "ReviewRoundOneTest": 38,
+    "ReviewRoundTwoTest": 3,
+    "SavedWalletCreateGuardTest": 26,
+    "ScannerScreensTest": 141,
+    "ScannerWindowTest": 28,
+    "ScreenshotSettingRealModeTest": 18,
+    "ScreenshotSettingTest": 71,
+    "ScreenshotsTest": 28,
     "SecretRedactionTest": 1,
     "ShellContractSmokeTest": 1,
     "StorageTest": 1,
     "TermsAcceptModeTest": 2,
-    "WaveFiveARealModeTest": 40,
-    "WaveFiveAScreensTest": 88,
-    "WaveFiveAScreenshotsTest": 215,
-    "WaveFiveBRealModeTest": 32,
-    "WaveFiveBScreensTest": 46,
-    "WaveFiveBScreenshotsTest": 158,
-    "WaveFourRealModeTest": 32,
-    "WaveFourScreensTest": 316,
-    "WaveFourScreenshotsTest": 646,
-    "WaveOneScreensTest": 112,
-    "WaveSixRealModeTest": 114,
-    "WaveSixScreensTest": 82,
-    "WaveSixScreenshotsTest": 229,
-    "WaveThreeRealModeTest": 79,
-    "WaveThreeScreensTest": 296,
-    "WaveThreeScreenshotsTest": 413,
-    "WaveTwoPendingNoteTest": 78,
-    "WaveTwoReviewRoundTest": 47,
-    "WaveTwoScreensTest": 89,
-    "WaveTwoScreenshotsTest": 374,
-    "WelcomeBusyTest": 20,
+    "WaveFiveARealModeTest": 52,
+    "WaveFiveAScreensTest": 112,
+    "WaveFiveAScreenshotsTest": 234,
+    "WaveFiveBRealModeTest": 43,
+    "WaveFiveBScreensTest": 66,
+    "WaveFiveBScreenshotsTest": 157,
+    "WaveFourRealModeTest": 42,
+    "WaveFourScreensTest": 448,
+    "WaveFourScreenshotsTest": 641,
+    "WaveOneScreensTest": 157,
+    "WaveSixRealModeTest": 116,
+    "WaveSixScreensTest": 80,
+    "WaveSixScreenshotsTest": 249,
+    "WaveThreeRealModeTest": 84,
+    "WaveThreeScreensTest": 315,
+    "WaveThreeScreenshotsTest": 454,
+    "WaveTwoPendingNoteTest": 80,
+    "WaveTwoReviewRoundTest": 58,
+    "WaveTwoScreensTest": 116,
+    "WaveTwoScreenshotsTest": 404,
+    "WelcomeBusyTest": 25,
 }
 
 
@@ -108,6 +112,22 @@ def classes(test_dir=TEST_DIR):
             weight = 5 * tests
         out.append((name, weight))
     return out
+
+
+def matrix_shards(text):
+    """How many shards the workflow's one `shard: [0, 1, ...]` matrix list starts."""
+    lists = re.findall(r"^\s*shard: \[([\d, ]+)\]", text, re.M)
+    if len(lists) != 1:
+        raise SystemExit(f"::error::expected one 'shard: [...]' matrix list in ci.yml, found {len(lists)}")
+    got = [int(x) for x in lists[0].split(",")]
+    if got != list(range(len(got))):
+        raise SystemExit(f"::error::the shard matrix must count 0, 1, 2, ... without gaps, got {got}")
+    return len(got)
+
+
+def workflow_shards():
+    with open(WORKFLOW, encoding="utf-8") as f:
+        return matrix_shards(f.read())
 
 
 def plan(shards, entries):
@@ -159,16 +179,26 @@ def self_test():
             f.write('<testsuite><testcase classname="%s.A" name="t"/><testcase classname="%s.B" name="t"/></testsuite>' % (PACKAGE, PACKAGE))
         assert check(d, [("A", 1), ("B", 1)]) == 0
         assert check(d, [("A", 1), ("B", 1), ("C", 1)], annotate=False) == 1  # a class with no results fails
+    assert matrix_shards("      matrix:\n        shard: [0, 1, 2]\n") == 3
+    for bad in ("", "shard: [0, 2]\n", "shard: [1, 2]\n", "shard: [0]\nshard: [0, 1]\n"):
+        try:
+            matrix_shards(bad)
+        except SystemExit:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
     real = classes()
     assert real, "found no test classes"
     assert len({n for n, _ in real}) == len(real)
-    print(f"self-test ok ({len(real)} classes in the suite)")
+    shards = workflow_shards()
+    planned = sorted(n for _, ns in plan(shards, real) for n in ns)
+    assert planned == sorted(n for n, _ in real)  # the real plan: every class exactly once
+    print(f"self-test ok ({len(real)} classes in the suite, {shards} shards)")
     return 0
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--shards", type=int, default=4)
+    ap.add_argument("--shards", type=int, help="default: the matrix list in ci.yml")
     ap.add_argument("--index", type=int)
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--check")
@@ -195,12 +225,15 @@ def main():
     missing = [n for n in names if n not in MEASURED]
     if missing:
         print(f"::warning::not in MEASURED (estimated): {' '.join(missing)}", file=sys.stderr)
-    bins = plan(a.shards, entries)
+    shards = a.shards if a.shards is not None else workflow_shards()
+    if shards < 1:
+        ap.error("--shards must be at least 1")
+    bins = plan(shards, entries)
     if a.plan:
         for i, (w, ns) in enumerate(bins):
             print(f"shard {i}: weight {w}, {len(ns)} classes: {' '.join(sorted(ns))}")
         return 0
-    if a.index is None or not 0 <= a.index < a.shards:
+    if a.index is None or not 0 <= a.index < shards:
         ap.error("--index must be in 0..shards-1")
     print(",".join(f"{PACKAGE}.{n}" for n in sorted(bins[a.index][1])))
     return 0
