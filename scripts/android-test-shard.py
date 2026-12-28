@@ -93,6 +93,12 @@ MEASURED = {
 }
 
 
+def strangers(name, src):
+    """The top-level classes with a @Test in `name`.kt that are not `name`: no shard would start them."""
+    parts = re.split(r"(?m)^(?:[a-z]+ )*class (\w+)", src)
+    return [c for c, body in zip(parts[1::2], parts[2::2]) if c != name and re.search(r"@Test\b", body)]
+
+
 def classes(test_dir=TEST_DIR):
     """(simple name, weight) for every file that declares a @Test."""
     out = []
@@ -102,6 +108,8 @@ def classes(test_dir=TEST_DIR):
         if not tests:
             continue
         name = os.path.splitext(os.path.basename(path))[0]
+        if strangers(name, src):
+            raise SystemExit(f"::error::{name}.kt: give {', '.join(strangers(name, src))} a file of its own, or it never runs")
         if name in MEASURED:
             weight = MEASURED[name]
         elif "Screenshots" in name:
@@ -186,6 +194,9 @@ def self_test():
         except SystemExit:
             continue
         raise AssertionError(f"accepted {bad!r}")
+    one = "class A {\n    @Test fun a() {}\n    class In {}\n}\n"
+    assert strangers("A", one + "class Helper {}\n") == []
+    assert strangers("A", one + "internal class B {\n    @Test fun b() {}\n}\n") == ["B"]  # was never run (2026-12-28)
     real = classes()
     assert real, "found no test classes"
     assert len({n for n, _ in real}) == len(real)

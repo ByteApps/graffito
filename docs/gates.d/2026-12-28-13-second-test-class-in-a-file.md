@@ -1,0 +1,1 @@
+- 2026-12-28: `TermsAcceptScreenshotsTest` shared a file with another test class and never ran in CI: the shards start one class per file name, and the check that every class reported used the same list. `scripts/android-test-shard.py` now fails on a second top-level class with a `@Test` in a file.
