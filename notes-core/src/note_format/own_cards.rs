@@ -148,12 +148,13 @@ impl OwnCard {
     }
 }
 
-/// Whether private notes carry the sender proof, after a restore (7.8).
+/// Whether private notes carry the sender proof, after a restore (7.8). Never off without
+/// a question: whoever holds the spending key can record the owner's public card without
+/// the promise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromiseSetting {
-    /// Also without any own card record: it is the default.
+    /// An own card has the promise, or there is no own card record: on is the default.
     On,
-    Off,
     /// The owner is asked. The answer set beforehand is on, the safe one.
     Ask,
 }
@@ -258,30 +259,23 @@ impl OwnCards {
                 names.push(name);
             }
         }
-        let (mut on, mut unknown) = (false, false);
+        let (mut promised, mut own_record) = (false, false);
         let mut cards = Vec::with_capacity(records.len());
         for record in records.iter() {
             let own = match &record.recorded {
-                Recorded::Card(card) => {
-                    // Its bit counts whoever made it: on is the safe answer.
-                    on |= card.has_promise();
-                    self.recognise(card)
-                }
-                Recorded::Hash(hash) => {
-                    let found = self.find(hash, &record.origin, &names);
-                    on |= found.as_ref().is_some_and(|own| own.0.has_promise());
-                    unknown |= found.is_none();
-                    found
-                }
+                Recorded::Card(card) => self.recognise(card),
+                Recorded::Hash(hash) => self.find(hash, &record.origin, &names),
             };
+            promised |= own.as_ref().is_some_and(|own| own.0.has_promise());
+            // A whole card of another phrase is not an own record (7.6). A hash that
+            // fits none may be of an own card whose name is not known.
+            own_record |= own.is_some() || matches!(record.recorded, Recorded::Hash(_));
             cards.push((record.clone(), own));
         }
-        let promise = match (on, unknown) {
-            (true, _) => PromiseSetting::On,
-            (false, true) => PromiseSetting::Ask,
-            // The default: nothing on the chain says that the owner turned it off.
-            (false, false) if records.is_empty() => PromiseSetting::On,
-            (false, false) => PromiseSetting::Off,
+        let promise = if promised || !own_record {
+            PromiseSetting::On
+        } else {
+            PromiseSetting::Ask
         };
         AfterRestore {
             network: self.network,

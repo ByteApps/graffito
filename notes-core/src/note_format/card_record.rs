@@ -99,11 +99,11 @@ impl core::ops::Deref for OwnCardRecords {
 /// Each one is signed at input 0, the coin of the notebook. A source needs no key to make up
 /// a transaction that spends an own coin, and could put a card record at the end of the
 /// list with it. That holds for one said to be in a block too: only that word is trusted
-/// (9.5), not that the owner signed. One that does not pass 9.2 is left out. If the
-/// transaction before it is missing it is not left out: then there is no list.
+/// (9.5), not that the owner signed. One that does not pass 9.2 is left out, and here the
+/// record of one that was checked at another input: that does not make it an own one (4.4).
+/// If the transaction before it is missing it is not left out: then there is no list.
 ///
-/// [`BuildError::MissingTransaction`] if it cannot be told whether one is own, and
-/// [`BuildError::NotThatTransaction`] for one that is signed at another input.
+/// [`BuildError::MissingTransaction`] if it cannot be told whether one is own.
 ///
 /// ```
 /// use notes_core::note_format::{card_record::*, coins::Facts, contact::Standing, signed::Signed};
@@ -125,12 +125,13 @@ pub fn own_card_records<'t>(
     let (mut own, mut waiting) = (Vec::new(), BTreeMap::new());
     let mut waiting_own = BTreeMap::new();
     for (signed, standing) in txs {
-        if signed.input() != 0 {
-            return Err(BuildError::NotThatTransaction);
-        }
         let tx = signed.tx();
         if standing == Standing::Waiting {
+            // It may stand between two own ones that wait, whatever input was checked.
             waiting.insert(tx.txid(), tx);
+        }
+        if signed.input() != 0 {
+            continue;
         }
         if let Some(record) = CardRecord::of(tx, facts.cards_written.network) {
             if facts.is_own_transaction(tx)? {

@@ -1003,15 +1003,22 @@ def find_card(cards, h, origin, names):
     return None
 
 
+def of_the_phrase(cards, published):
+    """7.6, after a restore: the cards of kind 03 records that count, those whose first 1,302 bytes the phrase gives."""
+    return [c for c in published if any(c[:NAME] == x[:NAME] for x in cards.values())]
+
+
 def published_names(cards, published):
-    """7.8: the names in the own kind 03 records. A card counts only if the phrase gives its first 1,302 bytes (7.6)."""
-    return [c[NAME + 1:].decode() for c in published if any(c[:NAME] == x[:NAME] for x in cards.values())]
+    """7.8: the names in the own kind 03 records."""
+    return [c[NAME + 1:].decode() for c in of_the_phrase(cards, published)]
 
 
-def proof_setting(found, published=()):
-    """7.8: the setting after a restore, by what find_card gave for each kind 06 record, and the cards of kind 03.
-    Without any own card record it is on, the default."""
-    return "on" if not (found or published) or any(f and f[2] for f in found) or any(map(promises, published)) else "ask, on is preset" if None in found else "off"
+def proof_setting(found, own=()):
+    """7.8: the setting after a restore, by what find_card gave for each kind 06 record, and the cards of_the_phrase of kind
+    03. Without any own card record it is on, the default. It is never off: a card without the promise may be recorded by
+    anybody with the spending key."""
+    promised = any(f and f[2] for f in found) or any(map(promises, own))
+    return "on" if promised or not (found or own) else "ask, on is preset"
 
 
 def not_written_here(view, scripts, net, written):  # 7.6
@@ -2123,6 +2130,7 @@ def build():
     # Own card-hash records after a restore: which card is it, and with the promise (7.8)
     o0, o1 = origin, outpoint(t0.txid, 0)
     plain0, plain1, plain2 = (card(a, g, com[g + 1], "") for g in range(3))
+    foreign = card(thief, 0, com[1], "Ana")
     v["card_hash_after_restore"] = {"notebook": "keys[0]", "rows": []}
     for n, recs, typed, *published in (
             ("card 0 as kind 03 without the promise, then its hash with it", [(with_promise(card0), o1)], None, card0),
@@ -2131,14 +2139,17 @@ def build():
             ("card 1, no name", [(plain0, o0), (plain1, o1)], None),
             ("a name nobody typed", [(card0, o0)], None), ("the name typed", [(card0, o0)], "Ana"),
             ("the name typed, the promise", [(with_promise(card0), o0)], "Ana"), ("another name typed", [(with_promise(card0), o0)], "Anna"),
-            ("only the first fits", [(plain0, o0), (with_promise(card0), o1)], None)):
+            ("only the first fits", [(plain0, o0), (with_promise(card0), o1)], None),
+            ("card 0 as kind 03 without the promise", [], None, card0),
+            ("a card of another phrase as kind 03", [], None, foreign),
+            ("a card of another phrase with the promise as kind 03, and a hash", [(plain0, o0)], None, with_promise(foreign))):
         counted = {g: (plain0, plain1, plain2)[g] for g in range(len(recs) + len(published), -1, -1)}
         found = [find_card(counted, card_hash(cd, o), o, ["", *published_names(counted, published)] + [typed] * (typed is not None))
                  for cd, o in recs]
         v["card_hash_after_restore"]["rows"].append({
             "what": n, "records": [{"card_hash": card_hash(cd, o).hex(), "origin": o.hex()} for cd, o in recs], "typed_name": typed,
-            "own_cards_of_kind_03": [c.hex() for c in published],
-            "found": [f and {"card": f[0], "name": f[1], "promise": f[2]} for f in found], "setting": proof_setting(found, published)})
+            "cards_of_kind_03": [{"card": c.hex(), "own": c in of_the_phrase(counted, published)} for c in published],
+            "found": [f and {"card": f[0], "name": f[1], "promise": f[2]} for f in found], "setting": proof_setting(found, of_the_phrase(counted, published))})
     assert proof_setting([]) == "on"  # no own card record at all: the default
     assert find_card({0: plain0}, card_hash(plain0, o0), o1, [""]) is None  # another transaction's origin does not fit
 

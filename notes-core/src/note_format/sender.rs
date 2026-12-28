@@ -217,7 +217,8 @@ impl Sender {
     }
 
     /// The table of 9.6. `note` is the transaction of this note; a proof of another one
-    /// counts as none. `walk` is the one from `contact`, a card of the contact, to it.
+    /// counts as none. `walk` is the one from `contact` to it: pass the card that the walk
+    /// started from, not the one held now, which may be a later one taken over on the way.
     ///
     /// Whether the promise is in force at the note (7.8) and which cards are on the chain
     /// come from the walk, so they are those of the contact it proves.

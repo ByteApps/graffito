@@ -819,16 +819,18 @@ asked and compares a new short code. Until then that contact sees "sender cannot
 So the proof protects a contact from the moment its card has the promise. It is a precaution, not a repair.
 
 After a restore from the phrase the setting is on if any own card record has bit 7, whichever is the newest: contacts may
-hold that promise, and a tag that nobody asked for costs 19 bytes and harms nothing. The owner can turn it off again as
-above. A kind 03 record shows the bit. **Every own kind 06 record is tested,** also when there are kind 03 records: for
+hold that promise, and a tag that nobody asked for costs 19 bytes and harms nothing. **A restore never turns it off:**
+whoever holds the spending key can record the owner's public card without the bit, so such a record does not say what the
+owner chose. An owner who had turned it off is asked once, and can turn it off again as above. A kind 03 record counts
+only if its card is one of the phrase (7.6), and shows the bit. **Every own kind 06 record is tested,** also when there are kind 03 records: for
 each counted card number (3.3) the app builds the card from the phrase, once with bit 7 clear and once with it set,
 computes `card_hash` with the `origin` of that record, and compares. It does so with an empty name, with each name in an
 own kind 03 record (7.6), and, if the owner types the name the card had, with that one. It MAY test all 256 numbers
 instead, whose cards 7.3 makes in any case; then a record that a server hides does not change the count.
 
-- A kind 03 record has bit 7, or a kind 06 record fits a card with it: the setting is on.
-- There is no own card record at all: the setting is on, the default.
-- There is one, no kind 03 record has the bit, and every kind 06 record fits a card without it: the setting is off.
+- An own kind 03 record has bit 7, or a kind 06 record fits a card with it: the setting is on.
+- There is no own kind 03 record and no kind 06 record at all: the setting is on, the default. A kind 03 record with a
+  card of another phrase changes nothing.
 - Otherwise the app asks the owner. The answer set beforehand is **on**, the safe one.
 
 If nothing fits, the app does not know which card the old record stands for, and cannot name it as `sender_card`. It then

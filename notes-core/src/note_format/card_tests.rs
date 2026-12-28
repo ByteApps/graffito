@@ -572,13 +572,15 @@ fn vectors_of_the_card_hash_after_a_restore() {
     assert_eq!(group["notebook"], "keys[0]");
     let mut seen = Vec::new();
     for row in rows(group, "rows") {
-        let whole = row["own_cards_of_kind_03"].as_array().unwrap().iter();
-        let whole = whole.map(|c| CardRecord {
-            recorded: Recorded::Card(check(&hex::decode(c.as_str().unwrap()).unwrap()).unwrap()),
+        // Each may be empty.
+        let list = |name: &str| row[name].as_array().unwrap();
+        let cards = list("cards_of_kind_03");
+        let whole = cards.iter().map(|c| CardRecord {
+            recorded: Recorded::Card(check(&bytes_of(c, "card")).unwrap()),
             origin: origin(3),
             carrier: [3; 32],
         });
-        let hashes = rows(row, "records").iter().map(|r| CardRecord {
+        let hashes = list("records").iter().map(|r| CardRecord {
             recorded: Recorded::Hash(bytes_of(r, "card_hash").try_into().unwrap()),
             origin: bytes_of(r, "origin").try_into().unwrap(),
             carrier: [6; 32],
@@ -586,9 +588,11 @@ fn vectors_of_the_card_hash_after_a_restore() {
         let records = OwnCardRecords(whole.chain(hashes).collect());
         let got_all = cards_of(0).after_restore(&records, row["typed_name"].as_str());
 
-        let found = rows(row, "found");
+        let found = list("found");
         let (kind_03, kind_06) = got_all.cards().split_at(records.len() - found.len());
-        assert!(kind_03.iter().all(|(_, own)| own.is_some()));
+        for ((_, own), want) in kind_03.iter().zip(cards) {
+            assert_eq!(want["own"], own.is_some(), "{}", row["what"]);
+        }
         for ((record, got), want) in kind_06.iter().zip(found) {
             let Some(own) = got else {
                 assert!(want.is_null(), "{}", row["what"]);
@@ -600,22 +604,20 @@ fn vectors_of_the_card_hash_after_a_restore() {
             // Now the app can name it, and it goes into the list.
             assert!(WrittenCards::restored(&got_all).wrote(record));
         }
-        let newest = got_all.cards().last().unwrap();
-        let newest = newest.1.clone().map(|own| (own, *newest.0.origin()));
+        // A whole card of another phrase is passed over.
+        let mut own = got_all.cards().iter().rev();
+        let newest = own.find(|(r, own)| own.is_some() || matches!(r.recorded, Recorded::Hash(_)));
+        let newest = newest.and_then(|(r, own)| Some((own.clone()?, *r.origin())));
         assert_eq!(named(&WrittenCards::restored(&got_all)), newest);
         let setting = match got_all.promise {
             PromiseSetting::On => "on",
-            PromiseSetting::Off => "off",
             PromiseSetting::Ask => "ask, on is preset",
         };
         assert_eq!(setting, text_of(row, "setting"), "{}", row["what"]);
         seen.push(setting);
     }
     let count = |want| seen.iter().filter(|s| **s == want).count();
-    assert_eq!(
-        (count("on"), count("off"), count("ask, on is preset")),
-        (4, 3, 3)
-    );
+    assert_eq!((count("on"), count("ask, on is preset")), (5, 8));
 }
 
 /// 7.8 lets the search go over all 256 numbers, so a record that a server hides does
@@ -641,14 +643,14 @@ fn the_search_after_a_restore_finds_every_number() {
     }
     let nothing = cards_of(0).after_restore(&OwnCardRecords(vec![]), None);
     assert_eq!(nothing.promise, PromiseSetting::On, "the default");
-    // An own card without the promise says that the owner turned it off.
+    // Anybody with the spending key can record the card without the promise.
     let without = record(&a_card(0, "", false), 1, 1);
-    let off = cards_of(0).after_restore(&OwnCardRecords(vec![without]), None);
-    assert_eq!(off.promise, PromiseSetting::Off);
+    let asked = cards_of(0).after_restore(&OwnCardRecords(vec![without]), None);
+    assert_eq!(asked.promise, PromiseSetting::Ask);
 }
 
 /// A kind 03 record of somebody with the spending key: not one of ours, its name is
-/// not tried, but its promise turns the setting on.
+/// not tried, and it changes nothing about the setting, with the promise or without.
 #[test]
 fn a_foreign_card_among_the_own_records_is_not_ours() {
     let foreign = |promise| CardRecord {
@@ -661,16 +663,20 @@ fn a_foreign_card_among_the_own_records_is_not_ours() {
         origin: origin(2),
         carrier: [2; 32],
     };
-    let got = cards_of(0).after_restore(&OwnCardRecords(vec![foreign(false), ours]), None);
-    assert_eq!(
-        (found_in(&got), got.promise),
-        (vec![None, None], PromiseSetting::Ask)
-    );
-    let got = cards_of(0).after_restore(&OwnCardRecords(vec![foreign(true)]), None);
-    assert_eq!(
-        (found_in(&got), got.promise),
-        (vec![None], PromiseSetting::On)
-    );
+    for promise in [false, true] {
+        let both = OwnCardRecords(vec![foreign(promise), ours.clone()]);
+        let got = cards_of(0).after_restore(&both, None);
+        assert_eq!(
+            (found_in(&got), got.promise),
+            (vec![None, None], PromiseSetting::Ask)
+        );
+        let alone = OwnCardRecords(vec![foreign(promise)]);
+        let got = cards_of(0).after_restore(&alone, None);
+        assert_eq!(
+            (found_in(&got), got.promise),
+            (vec![None], PromiseSetting::On)
+        );
+    }
 }
 
 /// The cards that the vectors restored notes were sealed to come in this order.

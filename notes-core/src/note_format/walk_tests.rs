@@ -20,7 +20,6 @@ use super::record::{Trailer, END_RECORD, PAYMENT_RECORD};
 use super::signed::*;
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
 use super::walk::*;
-use super::BuildError;
 use crate::address::p2wpkh_script_pubkey;
 use crate::keys::hash160;
 use crate::tx::{Transaction, TxOut, Utxo};
@@ -1770,9 +1769,10 @@ fn an_own_record_is_signed_by_the_notebook() {
             index: 1,
         },
     ] {
-        let refused = own_card_records([(&elsewhere, at)], &facts);
-        assert_eq!(refused, Err(BuildError::NotThatTransaction));
-        let list = own_card_records([(&good, at)], &facts).unwrap();
+        let made_up = own_card_records([(&elsewhere, at)], &facts).unwrap();
+        assert!(made_up.is_empty());
+        // The others stay in the list.
+        let list = own_card_records([(&elsewhere, at), (&good, at)], &facts).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(*list[0].carrier(), good.tx().txid());
     }
