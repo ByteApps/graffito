@@ -8,9 +8,11 @@ apple/GraffitoTests/* test suites that drive the UI with fixtures and assert on 
 apple/GraffitoUITests/* test suites that drive the UI with fixtures and assert on key screens; they implement no key handling.
 uitests/* test suites that drive the UI with fixtures and assert on key screens; they implement no key handling.
 app-core/examples/* developer CLI and funding tools, not shipped in any app.
+app-core/src/notebook_scan_tests.rs tests of the notebook chain scan that sign fixture transactions with a made-up seed; the scan itself reads public data only.
 app-core/tests/chain_contract.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 app-core/tests/common/mod.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 app-core/tests/core_rpc_conformance.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
+app-core/tests/electrum_conformance.rs read-only tests against a real Electrum server; the one account in it is the published BIP-84 example, by its public key only.
 app-core/tests/common/tls_server.rs local https server for tests; it signs its own test certificates with two fixed seeds that protect nothing.
 app-core/tests/http_client.rs tests of the HTTP client against local servers, with a made-up node login; the code that sends the login is listed.
 app-core/tests/smoke.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
