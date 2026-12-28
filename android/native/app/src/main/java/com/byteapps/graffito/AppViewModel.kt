@@ -183,7 +183,7 @@ class AppViewModel(private val application: Application, private val options: St
             while (true) {
                 try {
                     val app = GraffitoApp.newReal(
-                        AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }, blockScreenshotsDefault, canAskToUnlock = canAsk), host,
+                        AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }, blockScreenshotsDefault, canAskToUnlock = canAsk, asksImportQuestions = true), host,
                     )
                     attachIfCurrent(app, gen)
                     return@launch

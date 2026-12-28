@@ -3,8 +3,15 @@ package com.byteapps.graffito.ui.screens
 import com.byteapps.graffito.ui.successColor
 import com.byteapps.graffito.ui.MainButton
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -101,10 +108,11 @@ import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_shell.AccountItem
 import uniffi.graffito_shell.AccountPickerView
 import uniffi.graffito_shell.BackupWordsView
+import uniffi.graffito_shell.DiceMode
 import uniffi.graffito_shell.DiceView
+import uniffi.graffito_shell.ImportQuestion
 import uniffi.graffito_shell.ImportFeedbackKind
 import uniffi.graffito_shell.ImportKeyView
-import uniffi.graffito_shell.OnboardingView
 import uniffi.graffito_shell.QuizView
 import uniffi.graffito_shell.Route
 
@@ -143,19 +151,38 @@ private fun DieFace(n: Int, modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
-/** A hash in fixed groups of four, wrapped between groups only (never an orphan character). */
+/** How many groups of a hash go in a row: all eight where they fit, else four, so no row is left with an odd rest. */
+internal fun hashGroupsPerRow(width: Int, group: Int, gap: Int): Int = if (8 * group + 7 * gap <= width) 8 else 4
+
+/** A hash in fixed groups of four, wrapped between groups only (never an orphan character); see [hashGroupsPerRow]. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HashGroups(hash: String, modifier: Modifier = Modifier) {
-    val groups = hash.chunked(4)
-    FlowRow(
-        modifier.clearAndSetSemantics { text = AnnotatedString(hash) },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (g in groups) Text(g, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 1, softWrap = false)
+    val style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+    // Any four digits: the font is monospaced, and the measurer's cache must not hold a part of the hash.
+    val group = rememberTextMeasurer().measure("0000", style, maxLines = 1, softWrap = false).size.width
+    BoxWithConstraints(modifier.clearAndSetSemantics { text = AnnotatedString(hash) }) {
+        val perRow = hashGroupsPerRow(constraints.maxWidth, group, with(LocalDensity.current) { 8.dp.roundToPx() })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = perRow) {
+            for (g in hash.chunked(4)) Text(g, style = style, maxLines = 1, softWrap = false)
+        }
     }
 }
 
+/** "1 roll", "2 rolls". */
+internal fun rollsText(n: Int): String = if (n == 1) "1 roll" else "$n rolls"
+
+/** "1 more roll needed", "2 more rolls needed". */
+internal fun moreRollsText(n: Int): String = if (n == 1) "1 more roll needed" else "$n more rolls needed"
+
+/**
+ * The dice. Two modes, the shell's (`view.diceMode`): mixed with the device's randomness (no minimum, no
+ * fingerprint: the rolls alone do not recover the key), or "Dice only" (a minimum, and the fingerprint to check
+ * by hand). The count's title and text say which, and the switch under the faces changes it, keeping the rolls.
+ * The room for the count's text is that of its longest wording ([DiceStatus]), so the faces stay put while rolling.
+ * On a short window or with large text only the current mode's wordings are reserved: there the switch may move the
+ * faces, and a roll or a warning still may not. On a short window the pinned bar's text stops growing at 1.3x.
+ */
 @Composable
 fun DiceScreen(
     view: DiceView,
@@ -168,67 +195,63 @@ fun DiceScreen(
     onStartOver: () -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
+    /** The "Dice only" switch: `DiceAction.DiceUseOnly` / `DiceUseMixed`. */
+    onDiceOnly: (Boolean) -> Unit,
     /** Changes when the shell publishes a status (an error): a create tap is possible again. */
     status: String = "",
 ) {
     val once = rememberActionGuard(ViewSection.DICE)
+    val only = view.diceMode == DiceMode.DICE_ONLY
+    val short = LocalConfiguration.current.screenHeightDp < SHORT_SCREEN_DP
     ScreenScaffold(
         Route.DICE, "Roll the dice", onBack, compact = true,
         bottomBar = {
             PinnedBar {
-                MainButton(
-                    onClick = { once.run(onContinue) }, enabled = view.diceReady && !once.busy,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.DICE_CONTINUE),
-                ) { Text("Create key from these rolls", textAlign = TextAlign.Center) }
+                val d = LocalDensity.current
+                val scale = if (short) minOf(d.fontScale, 1.3f) else d.fontScale
+                androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides Density(d.density, scale)) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // It warns, and never blocks: the button below stays as the count allows.
+                        if (only && view.diceWarning.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+                                Text(
+                                    view.diceWarning, Modifier.testTag(Ids.DICE_WARNING).semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        if (only && !view.diceReady) {
+                            Text(
+                                moreRollsText(view.diceMissing), Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        MainButton(
+                            onClick = { once.run(onContinue) }, enabled = view.diceReady && !once.busy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.DICE_CONTINUE),
+                        ) { Text(if (only) "Create key from these rolls" else "Create key", textAlign = TextAlign.Center) }
+                    }
+                }
             }
         },
     ) { pad ->
         ScreenColumn(pad, ime = false) {
-            Text("Roll a real die, then tap the number you rolled.", style = MaterialTheme.typography.bodyLarge)
-            val needed = view.diceNeeded
-            val line = when {
-                view.diceReady -> "$count rolls · Enough for $wordCount words"
-                else -> "$count of $needed · ${(needed - count).coerceAtLeast(0)} more needed"
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // No green check over uneven rolls: the shell only warns, so the warning below must not be contradicted.
-                if (view.diceReady && view.diceWarning.isEmpty()) Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = successColor)
-                Text(
-                    line, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.testTag(Ids.DICE_COUNT),
-                )
-            }
-            if (view.diceWarning.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
-                    Text(view.diceWarning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Fingerprint of your rolls (SHA-256)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    // The hash is a verification aid, not prose: its text stops growing at 1.3x so two lines stay two lines.
+            Column(verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 12.dp)) {
+                Text("Roll a real die, then tap the number you rolled.", style = MaterialTheme.typography.bodyLarge)
+                DiceStatus(view, count, wordCount, reserveBothModes = !short && LocalDensity.current.fontScale < 1.3f)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Last rolls", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val d = LocalDensity.current
                     androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides Density(d.density, minOf(d.fontScale, 1.3f))) {
-                        val h1 = hash.reveal()
-                        val h2 = view.diceHash2.reveal()
-                        if (h1.isEmpty() && h2.isEmpty()) {
-                            Text("No rolls yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            HashGroups(h1, Modifier.fillMaxWidth())
-                            if (h2.isNotEmpty()) HashGroups(h2, Modifier.fillMaxWidth())
-                        }
+                        Text(
+                            recentRolls, Modifier.weight(1f), textAlign = TextAlign.End, maxLines = 1,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                        )
                     }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Last rolls", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val d = LocalDensity.current
-                androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides Density(d.density, minOf(d.fontScale, 1.3f))) {
-                    Text(
-                        recentRolls, Modifier.weight(1f), textAlign = TextAlign.End, maxLines = 1,
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                    )
                 }
             }
             for (row in listOf(listOf(1, 2, 3), listOf(4, 5, 6))) {
@@ -244,11 +267,93 @@ fun DiceScreen(
                     modifier = Modifier.heightIn(min = 48.dp).testTag(if (count > 5) Ids.OPEN_DICE_CLEAR_CONFIRM else Ids.DICE_CLEAR),
                 ) { Text("Start over") }
             }
-            Text(
-                "Check it yourself: put the same digits through any SHA-256 tool. The result is the number above, and that number is your key.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            HorizontalDivider()
+            // The whole row is the switch: one target, read out as one control.
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = only, role = Role.Switch, onValueChange = onDiceOnly)
+                    .testTag(Ids.DICE_ONLY_SWITCH),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Dice only", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Leaves out this phone’s randomness, so you can check the result by hand.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = only, onCheckedChange = null)
+            }
+            if (only) {
+                OutlinedCard(Modifier.fillMaxWidth().testTag(Ids.DICE_FINGERPRINT)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Fingerprint of your rolls (SHA-256)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // The hash is a verification aid, not prose: its text stops growing at 1.3x so two lines stay two lines.
+                        val d = LocalDensity.current
+                        androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides Density(d.density, minOf(d.fontScale, 1.3f))) {
+                            val h1 = hash.reveal()
+                            val h2 = view.diceHash2.reveal()
+                            if (h1.isEmpty() && h2.isEmpty()) {
+                                Text("No rolls yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                HashGroups(h1, Modifier.fillMaxWidth())
+                                if (h2.isNotEmpty()) HashGroups(h2, Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Check it yourself: put the same digits through any SHA-256 tool. The result is this number, and that number is your key.",
+                    Modifier.padding(bottom = 16.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+    }
+}
+
+/** One wording of the dice count: a title, a line under it, and the mark of a met minimum. */
+private class DiceLine(val title: String, val text: String = "", val check: Boolean = false)
+
+/**
+ * The count and what it means in the current mode. Under it, unseen (and unread), lie the longest wordings it can
+ * have, so the height does not change over the faces below. They are fixed: none depends on the count, or the room
+ * itself would change with a roll. With [reserveBothModes] false, only the current mode's.
+ */
+@Composable
+private fun DiceStatus(view: DiceView, count: Int, wordCount: Int, reserveBothModes: Boolean) {
+    val goal = view.diceGoal
+    val only = view.diceMode == DiceMode.DICE_ONLY
+    fun enough(n: Int) = "${rollsText(n)} · Enough for $wordCount words"
+    val emptyText = "The key uses this phone’s randomness. Each roll adds to it."
+    val mixedText = "Mixed with this phone’s randomness. Few or odd rolls cannot weaken the key. At $goal the dice alone would be enough."
+    val tally = "$count of $goal rolls"
+    val current = when {
+        // No green check over uneven rolls: the shell only warns, so its warning must not be contradicted.
+        only -> if (view.diceReady) DiceLine(enough(count), check = view.diceWarning.isEmpty()) else DiceLine(tally)
+        // Never a check here: the count is not what makes this key good.
+        count == 0 -> DiceLine("No rolls yet", emptyText)
+        else -> DiceLine(if (count >= goal) enough(count) else tally, mixedText)
+    }
+    // As wide as three digits get.
+    val longest = enough(888)
+    val reserved = buildList {
+        if (!only || reserveBothModes) { add(DiceLine("No rolls yet", emptyText)); add(DiceLine(longest, mixedText)) }
+        if (only || reserveBothModes) add(DiceLine(longest, check = true))
+    }
+    Box(Modifier.fillMaxWidth()) {
+        for (line in reserved) DiceLineText(line, Modifier.alpha(0f).clearAndSetSemantics { })
+        DiceLineText(current, titleModifier = Modifier.testTag(Ids.DICE_COUNT))
+    }
+}
+
+@Composable
+private fun DiceLineText(line: DiceLine, modifier: Modifier = Modifier, titleModifier: Modifier = Modifier) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (line.check) Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = successColor)
+            Text(line.title, titleModifier, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        }
+        if (line.text.isNotEmpty()) Text(line.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -260,7 +365,7 @@ fun DiceClearConfirmDialog(rolls: Int, onConfirm: () -> Unit, onKeep: () -> Unit
         properties = secureDialogProperties(),
         modifier = Modifier.testTag(Ids.MODAL_DICE_CLEAR_CONFIRM),
         title = { Text("Start over?") },
-        text = { Text("This clears all $rolls rolls. You can't undo this.") },
+        text = { Text("This clears all ${rollsText(rolls)}. You can't undo this.") },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.DICE_CLEAR)) {
                 Text("Start over", color = MaterialTheme.colorScheme.error)
@@ -473,40 +578,39 @@ fun applySuggestion(text: String, suggestion: String): String {
 }
 
 /**
- * While a saved wallet would be written over (`onboarding.createReplacesSaved`), Import first asks, with the dialog the
- * create doors use; Cancel leaves everything as it is. The answer goes to the shell before the import does, and the
- * shell then shows the system prompt ([lockCheckUp]) unless the saved key is lost or the phone has no screen lock.
+ * Import sends the text at once. The shell stops it where it has a question ([question]: a published or repetitive
+ * phrase, then a saved key that would be replaced), and this screen shows it. Cancel leaves the text where it is.
  */
 @Composable
 fun ImportKeyScreen(
     view: ImportKeyView,
-    onboarding: OnboardingView,
+    /** The shell's question about the import that was sent (`ui.importQuestion`), with its words. */
+    question: ImportQuestion,
+    questionTitle: String,
+    questionText: String,
     /** A screen lock check is up (`AndroidPlatformHost.checking`): the import is waiting for its answer. */
     lockCheckUp: Boolean,
     onText: (String) -> Long,
     onPaste: () -> Unit,
     onScan: () -> Unit,
     onFile: () -> Unit,
-    /** The question was answered: `OnboardingAction.CreateAcknowledgeReplace`. */
-    onAcknowledgeReplace: () -> Unit,
+    /** `UiAction.ImportQuestionAccept` with the question answered. */
+    onAccept: (ImportQuestion) -> Unit,
+    /** `UiAction.ImportQuestionCancel`. */
+    onCancel: () -> Unit,
     onConfirm: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val field = rememberShellField(view.importText.reveal(), ViewSection.IMPORT_KEY, onText)
     // Confirm activates the key and then leaves the screen: a second tap before that must not run it again.
     val guard = rememberActionGuard(ViewSection.IMPORT_KEY)
-    // The question is up. Only that: the text stays in its field until it is sent.
-    var asking by remember { mutableStateOf(false) }
+    // A question is an answer to Import that no section carries: the button is free again for after it.
+    LaunchedEffect(question) { if (question != ImportQuestion.NONE) guard.release() }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val confirm = {
-        // Before the boot check has answered, the shell does not take an answer; it refuses the import and says why.
-        if (onboarding.createReplacesSaved && !onboarding.createGuardPending) {
-            // Closes the keyboard, for the dialog and for the line that may follow it.
-            focus.clearFocus()
-            asking = true
-        } else {
-            guard.run { onConfirm(field.text) }
-        }
+        // Closes the keyboard, for a question and for the line that may follow the import.
+        focus.clearFocus()
+        guard.run { onConfirm(field.text) }
     }
     val kind = view.importFeedbackKind
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -572,14 +676,54 @@ fun ImportKeyScreen(
             }
         }
     }
-    if (asking) {
-        ReplaceKeyDialog(
-            title = onboarding.createReplaceTitle,
-            warning = onboarding.createReplaceWarning,
-            onConfirm = { asking = false; guard.run { onAcknowledgeReplace(); onConfirm(field.text) } },
-            onCancel = { asking = false },
-        )
+    if (question != ImportQuestion.NONE) {
+        // A window of its own for each question: TalkBack announces a window's title when it opens, not when it changes.
+        androidx.compose.runtime.key(question) {
+            ImportQuestionDialog(question, questionTitle, questionText, onAccept = { guard.run { onAccept(question) } }, onCancel = onCancel)
+        }
     }
+}
+
+/** How long a question is up before its yes can be tapped. */
+private const val QUESTION_PAUSE_MS = 500L
+
+/**
+ * The shell's question before an import. One question can follow another in the same place, with its yes where the
+ * last one was: the yes waits [QUESTION_PAUSE_MS], so the second half of a double tap does not answer what nobody
+ * has read. Cancel never waits. For a published phrase Cancel is the button that stands out and
+ * "Use it anyway" is in the error colour; for a saved key it is the replace question of Welcome.
+ */
+@Composable
+private fun ImportQuestionDialog(question: ImportQuestion, title: String, text: String, onAccept: () -> Unit, onCancel: () -> Unit) {
+    val published = question == ImportQuestion.PUBLISHED_PHRASE
+    val replace = question == ImportQuestion.REPLACE_KEY
+    var ready by remember(question) { mutableStateOf(false) }
+    LaunchedEffect(question) { kotlinx.coroutines.delay(QUESTION_PAUSE_MS); ready = true }
+    val accept: @Composable () -> Unit = {
+        TextButton(onClick = onAccept, enabled = ready, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.IMPORT_QUESTION_ACCEPT)) {
+            // Its own colour also while it waits: half a second of grey would only flicker.
+            Text(
+                if (replace) "Replace key" else "Use it anyway",
+                color = if (published || replace) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+    val cancel: @Composable () -> Unit = {
+        val modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.IMPORT_QUESTION_CANCEL)
+        if (published) FilledTonalButton(onClick = onCancel, modifier = modifier) { Text("Cancel") }
+        else TextButton(onClick = onCancel, modifier = modifier) { Text("Cancel") }
+    }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        properties = secureDialogProperties(),
+        modifier = Modifier.testTag(Ids.MODAL_IMPORT_QUESTION),
+        icon = if (replace) null else ({ Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) }),
+        // Under an icon Material centres the title's box, not the lines of a title that wraps.
+        title = { Text(title, textAlign = if (replace) null else TextAlign.Center) },
+        text = { Text(text, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = if (published) cancel else accept,
+        dismissButton = if (published) accept else cancel,
+    )
 }
 
 /** The 24 dp leading glyph of a list row, in the secondary colour. */

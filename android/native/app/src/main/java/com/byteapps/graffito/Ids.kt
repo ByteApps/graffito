@@ -33,13 +33,13 @@ object Ids {
     const val STATUS = "ui.status"
     const val DOOR_CREATE_DEVICE = "onboarding.door-create-device"
     const val DOOR_CREATE_DICE = "onboarding.door-create-dice"
+    const val DOOR_CREATE_DICE_MIXED = "onboarding.door-create-dice-mixed"
     const val DOOR_CREATE_WITH_SALT = "onboarding.door-create-with-salt"
     const val MORE_OPTIONS = "onboarding.more-options"
     const val WELCOME_PROGRESS = "onboarding.progress"
     const val MORE_OPTIONS_MENU = "onboarding.more-options-menu"
     const val CREATE_12 = "onboarding.create-12"
     const val CREATE_18 = "onboarding.create-18"
-    const val CREATE_DICE = "onboarding.create-dice"
     const val OWN_RANDOMNESS = "onboarding.own-randomness"
     const val RANDOMNESS_FIELD = "onboarding.randomness-field"
     const val SAVED_KEY_NOTICE = "onboarding.saved-key-notice"
@@ -56,6 +56,10 @@ object Ids {
 
     // Dice.
     const val DICE_COUNT = "dice.count"
+    /** The "Dice only" row, switch and words together. */
+    const val DICE_ONLY_SWITCH = "dice.only-switch"
+    const val DICE_FINGERPRINT = "dice.fingerprint"
+    const val DICE_WARNING = "dice.warning"
     const val DICE_UNDO = "dice.dice-undo"
     const val DICE_CONTINUE = "dice.dice-continue"
     const val DICE_CLEAR = "ui.dice-clear"
@@ -93,6 +97,10 @@ object Ids {
 
     // Modals.
     const val MODAL_DICE_CLEAR_CONFIRM = "modal.dice-clear-confirm"
+    /** The shell's question before an import, and its two answers. */
+    const val MODAL_IMPORT_QUESTION = "modal.import-question"
+    const val IMPORT_QUESTION_ACCEPT = "ui.import-question-accept"
+    const val IMPORT_QUESTION_CANCEL = "ui.import-question-cancel"
     const val MODAL_TOAST = "modal.toast"
     const val MODAL_TOAST_TEXT = "modal.toast.text"
 
@@ -344,15 +352,15 @@ object Ids {
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
-        DOOR_CREATE_DEVICE, DOOR_CREATE_DICE, DOOR_CREATE_WITH_SALT, MORE_OPTIONS, MORE_OPTIONS_MENU, CREATE_12, CREATE_18, CREATE_DICE,
+        DOOR_CREATE_DEVICE, DOOR_CREATE_DICE, DOOR_CREATE_WITH_SALT, MORE_OPTIONS, MORE_OPTIONS_MENU, CREATE_12, CREATE_18, DOOR_CREATE_DICE_MIXED,
         OWN_RANDOMNESS, RANDOMNESS_FIELD, SAVED_KEY_NOTICE, KEY_LOST_CARD, KEY_LOST_RESTORE, KEY_LOST_CREATE, KEY_LOST_CONFIRM,
         KEY_LOST_CONFIRM_CREATE, ENTROPY_DEVICE_ROW, ENTROPY_DICE_ROW, QUIZ_WORD_1, QUIZ_WORD_2, QUIZ_WORD_3,
         IMPORT_FEEDBACK, ACCOUNTS_SHOW_MORE, ACCOUNT_NAME_FIELD,
         DOOR_CREATE, DOOR_IMPORT, RESTORE_SAVED_KEY, STATUS, PICK_ENTROPY_SOURCE,
-        DICE_COUNT, DICE_UNDO, DICE_CONTINUE, DICE_CLEAR, OPEN_DICE_CLEAR_CONFIRM,
+        DICE_COUNT, DICE_ONLY_SWITCH, DICE_FINGERPRINT, DICE_WARNING, DICE_UNDO, DICE_CONTINUE, DICE_CLEAR, OPEN_DICE_CLEAR_CONFIRM,
         BACKUP_WORDS, BACKUP_CONTINUE, REGENERATE_WORDS, COPY_TEXT, QUIZ_PROMPT, QUIZ_ANSWER, QUIZ_SUBMIT,
         IMPORT_FIELD, IMPORT_CONFIRM, IMPORT_PASTE, IMPORT_SCAN, IMPORT_FILE, ACCOUNTS_PAGE,
-        MODAL_DICE_CLEAR_CONFIRM, MODAL_TOAST, MODAL_TOAST_TEXT,
+        MODAL_DICE_CLEAR_CONFIRM, MODAL_IMPORT_QUESTION, IMPORT_QUESTION_ACCEPT, IMPORT_QUESTION_CANCEL, MODAL_TOAST, MODAL_TOAST_TEXT,
         OPEN_NOTEBOOK, CREATE_NOTEBOOK, NB_RENAME_START, NB_ARCHIVE, OPEN_ACTIVITY, REFRESH, REFRESH_NOTEBOOKS, SYNC_BUSY_TOAST,
         HOME_NOTEBOOK_TITLE, HOME_ADDRESS, HOME_BALANCE, COMPOSE_OPEN, OPEN_NOTE, OPEN_NOTE_WEB_URL, TOGGLE_SENDER, FROM_CHIP, SHOW_ONLY_SENDERS, PUBLISHED_NOTICE,
         NOTE_DETAIL, NOTE_STATUS, NOTE_TXID, NOTE_REPLY, NOTE_REPLY_ALL, NOTE_OPEN_WEB, NOTE_PASSPHRASE, NOTE_UNLOCK,

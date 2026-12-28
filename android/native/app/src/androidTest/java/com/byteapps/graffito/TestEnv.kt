@@ -159,15 +159,27 @@ object TestEnv {
 
     /** Put the value back, or delete the key if it was unset. */
     fun restoreSetting(namespace: String, key: String, value: String?) {
+        if (key == "font_scale") wantedFontScale = null
         if (value == null) shell("settings delete $namespace $key") else shell("settings put $namespace $key $value")
     }
 
+    /** The font scale the test asked for last; the setting itself can lose it, see [renotifyFontScale]. */
+    @Volatile private var wantedFontScale: Float? = null
+
+    /** The one way a test sets the font scale; [restoreSetting] puts the old one back. */
+    fun setFontScale(scale: Float) {
+        wantedFontScale = scale
+        shell("settings put system font_scale $scale")
+    }
+
     /**
-     * Write the font scale again, by way of another value: the system can store a change and never apply it (CI, #175:
-     * 1.0 then 2.0 within a second, and only the 1.0 arrived), and writing the value it already holds notifies nobody.
+     * Write the wanted font scale again, by way of another value. The system applies a change late, and then stores
+     * what it applied: with 1.0 and 2.0 written within about a second, it stored 1.0 over the 2.0 (CI, #175 and #244).
+     * So the scale is the one the test asked for, not the one the setting holds. And writing the value it already
+     * holds notifies nobody.
      */
     fun renotifyFontScale() {
-        val scale = getSetting("system", "font_scale") ?: return
+        val scale = wantedFontScale?.toString() ?: getSetting("system", "font_scale") ?: return
         shell("settings put system font_scale ${if (scale.toFloatOrNull() == 1.0f) "1.15" else "1.0"}")
         Thread.sleep(1_500)
         shell("settings put system font_scale $scale")

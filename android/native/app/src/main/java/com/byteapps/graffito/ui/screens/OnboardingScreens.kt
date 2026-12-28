@@ -5,6 +5,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,10 +17,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
 import uniffi.graffito_ffi.ViewSection
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +39,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.input.ImeAction
@@ -72,7 +78,7 @@ class WelcomeCallbacks(
     val onImport: () -> Unit,
     /** Device randomness, [words] words, straight to the recovery phrase. */
     val onCreateDevice: (words: Int) -> Unit,
-    /** The dice sequence for [words] words. */
+    /** The dice sequence for [words] words, from the rolls only. */
     val onCreateDice: (words: Int) -> Unit,
     /** Device randomness mixed with the text sent through `ViewInput::EntropySalt` first. */
     val onCreateWithSalt: (words: Int) -> Unit,
@@ -83,17 +89,28 @@ class WelcomeCallbacks(
      * create while `view.createReplacesSaved` without it, so it is sent BEFORE the create (actions are applied in order).
      */
     val onAcknowledgeReplace: () -> Unit = {},
+    /**
+     * "Create with dice": `OnboardingAction.DoorCreateDiceMixed`, a 24-word key from the rolls mixed with the
+     * device's randomness.
+     */
+    val onCreateDiceMixed: () -> Unit,
 )
 
 private const val PROGRESS_DELAY_MS = 400L
 
+/** A caption in the menu wraps here: a Material menu is at most 280 dp wide, with 12 dp at each side. */
+private val MENU_TEXT_DP = 256.dp
+
+/** A window lower than this is short: Welcome and the dice screen take less room around what matters. */
+internal const val SHORT_SCREEN_DP = 700
+
 /**
  * The welcome page (the approved mockup): the app mark, name and tagline at
  * the top; at the bottom the primary action ("Continue with saved key" when
- * the shell found a key, else "Create a new key"), the other door(s), and a
- * "More options" menu (12 or 18 words, dice, your own randomness). The page
- * scrolls, so nothing is clipped at the largest font. It is the root: back
- * leaves the app.
+ * the shell found a key, else "Create a new key"), the other door(s) ("Create
+ * with dice" on a phone with no key), and a "More options" menu (dice when a key
+ * is saved, 12 or 18 words, your own randomness). The page scrolls, so nothing
+ * is clipped at the largest font. It is the root: back leaves the app.
  *
  * While the shell reports the saved wallet's key as lost (`view.keyLost`, persistent until a new key is saved), the
  * key-lost card replaces the doors: "Restore from backup" (the import flow) is primary.
@@ -141,29 +158,38 @@ fun OnboardingScreen(
         }
     }
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.ONBOARDING))) {
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        // The bottom inset is the bar's: its surface runs under the navigation bar.
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             val minHeight = maxHeight
+            // A short window (360 x 640): a smaller mark close under the top, so the doors fit.
+            val short = LocalConfiguration.current.screenHeightDp < SHORT_SCREEN_DP
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight).padding(horizontal = screenMargin(), vertical = 24.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Spacer(Modifier.height(48.dp))
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = screenMargin()).padding(top = if (short) 16.dp else 24.dp, bottom = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!short) Spacer(Modifier.height(48.dp))
                     Box(
-                        Modifier.size(96.dp).clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                        Modifier.size(if (short) 64.dp else 96.dp).clip(RoundedCornerShape(if (short) 20.dp else 32.dp)).background(MaterialTheme.colorScheme.primaryContainer)
                             .clearAndSetSemantics { },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Create, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(48.dp))
+                        Icon(Icons.Filled.Create, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(if (short) 32.dp else 48.dp))
                     }
                     Text("Graffito", style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
                     Text(
                         "Write notes that live on Bitcoin.", style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(24.dp))
                 }
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                PinnedBar {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                     StatusLine(status)
                     if (busy && showProgress) {
                         Row(
@@ -194,16 +220,25 @@ fun OnboardingScreen(
                         OutlinedButton(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     } else {
                         MainButton(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                        OutlinedButton(onClick = { guardCreate { callbacks.onCreateDiceMixed() } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DICE_MIXED)) { Text("Create with dice") }
                     }
                     if (!view.keyLost) {
                         OutlinedButton(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
                     }
-                    Box {
+                    // As wide as the buttons: the menu opens at their leading edge, not at the button's, where it met the window's edge.
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(onClick = { menu = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.MORE_OPTIONS)) {
                             Text("More options")
                             Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.padding(start = 4.dp))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.testTag(Ids.MORE_OPTIONS_MENU)) {
+                            // With a saved (or lost) key the dice have no door of their own: they come first here.
+                            if (view.keyLost || view.savedKeyPresent) {
+                                DropdownMenuItem(
+                                    text = { Text("Create with dice") }, modifier = Modifier.testTag(Ids.DOOR_CREATE_DICE_MIXED),
+                                    enabled = !busy, onClick = { menu = false; guardCreate { callbacks.onCreateDiceMixed() } },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Create with 12 words") }, modifier = Modifier.testTag(Ids.CREATE_12),
                                 enabled = !busy, onClick = { menu = false; guardCreate { callbacks.onCreateDevice(12) } },
@@ -212,15 +247,27 @@ fun OnboardingScreen(
                                 text = { Text("Create with 18 words") }, modifier = Modifier.testTag(Ids.CREATE_18),
                                 enabled = !busy, onClick = { menu = false; guardCreate { callbacks.onCreateDevice(18) } },
                             )
-                            DropdownMenuItem(
-                                text = { Text("Create with dice rolls…") }, modifier = Modifier.testTag(Ids.CREATE_DICE),
-                                enabled = !busy, onClick = { menu = false; guardCreate { callbacks.onCreateDice(24) } },
+                            Text(
+                                "12 and 18 words are safe today. 24 leaves more margin.",
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).widthIn(max = MENU_TEXT_DP),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            HorizontalDivider()
                             DropdownMenuItem(
-                                text = { Text("Add your own randomness…") }, modifier = Modifier.testTag(Ids.OWN_RANDOMNESS),
+                                text = {
+                                    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Add your own randomness…")
+                                        Text(
+                                            "It can only add to this phone’s randomness.", Modifier.widthIn(max = MENU_TEXT_DP),
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag(Ids.OWN_RANDOMNESS),
                                 enabled = !busy, onClick = { menu = false; callbacks.onOpenRandomness(); randomness = true },
                             )
                         }
+                    }
                     }
                 }
             }
@@ -299,7 +346,7 @@ private fun RandomnessDialog(salt: ShellFieldState, onCancel: () -> Unit, onCrea
             com.byteapps.graffito.ui.ExcludeFromAutofill()
             Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Type anything: random words, dice rolls, keyboard mashing. It's mixed with this phone's own randomness, so it can only make your key stronger.",
+                    "Type anything: random words, keyboard mashing. It can only add to this phone’s randomness.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 ShellTextField(
@@ -331,6 +378,8 @@ class ActionGuard internal constructor(
     private val now: () -> Pair<Long, String>,
 ) {
     val busy: Boolean get() = busyState.value
+    /** The shell answered with something the sections do not carry (the import's question): the control is free again. */
+    fun release() { busyState.value = false }
     fun run(action: () -> Unit) {
         if (busyState.value) return
         sentAt.value = now(); busyState.value = true

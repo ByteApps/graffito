@@ -50,7 +50,7 @@ class LargeFontSenderSheetTest {
     private fun launchAt(scale: Float) {
         previousFontScale = TestEnv.getSetting("system", "font_scale")
         saved = true
-        TestEnv.shell("settings put system font_scale $scale")
+        TestEnv.setFontScale(scale)
         scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent("home-only-filter")).also { s -> s.onActivity { model = it.model } }  // bare-launch-ok: waits on model.ready, not a tag
         rule.waitUntil(10_000) { model.ready.value }
         var got = 0f
@@ -76,7 +76,7 @@ class LargeFontSenderSheetTest {
     @Test fun theChipsOfTheComposeSheetsKeepAGapWhenTheyWrap() {
         previousFontScale = TestEnv.getSetting("system", "font_scale")
         saved = true
-        TestEnv.shell("settings put system font_scale 2.0")
+        TestEnv.setFontScale(2.0f)
         val v = GraffitoApp.newFixture("compose").let { ScreenViews.of(it).also { _ -> it.close() } }
         fun sheet(kind: String) = v.copy(compose = v.compose.copy(sheetKind = kind, cardOpen = false, composeSending = false, pqPassphraseEnabled = true))
         val views = mutableStateOf(sheet("fee"))
