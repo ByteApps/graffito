@@ -14,10 +14,14 @@
 //!    `empty_mailboxes` or `join_before_end` is asked for the next. Until all joins
 //!    are in blocks, `end` answers `BuildError::NotInABlock`.
 //! 3. `mark_sent` with the id of the reservation for the change, and `mark_used` for
-//!    every other address of the notebook that is paid (also for the change of a
-//!    replacement, which has no reservation of its own). Then save the book. Only
-//!    then hand the bytes to the network. If a payment turned out to have no change,
+//!    every other address of the notebook that is paid. Then save the book. Only then
+//!    hand the bytes to the network. If a payment turned out to have no change,
 //!    `release_change` with that id instead of `mark_sent`.
+//!    A replacement has no reservation of its own: if that of the transaction it
+//!    replaces is still pending, `mark_sent` with that id, otherwise `mark_used` for
+//!    the change; never `release_change` before that. If it has no change and the old
+//!    reservation is settled, there is nothing to release; one still pending is
+//!    released only when nobody can broadcast the old transaction any more.
 //!
 //! Nothing here looks at the book, so a step left out is not noticed.
 
