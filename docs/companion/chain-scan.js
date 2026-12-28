@@ -68,6 +68,13 @@ const VIEWER_CACHE_VERSION = 2;
 
 const P2TR_RE = /^(bc|tb|bcrt)1p/;
 
+// An address as typed or from a link, the way servers write it: a segwit one
+// may come in capitals (as in a QR code), a legacy one keeps its case.
+function readAddress(text) {
+  const address = (text || "").trim();
+  return /^(BC|TB|BCRT)1[0-9A-Z]+$/.test(address) ? address.toLowerCase() : address;
+}
+
 const shortAddr = (a) => (a && a.length > 17 ? `${a.slice(0, 8)}…${a.slice(-6)}` : a || "unknown");
 // A note id is a full txid (64 hex chars) — truncate for display the same
 // way the old fixed-8-hex note id used to render.

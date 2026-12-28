@@ -273,7 +273,7 @@ function log(el, msg, cls) {
 
   const q = new URLSearchParams(location.search);
   const netParam = q.get("network");
-  const addr = (q.get("address") || "").trim();
+  const addr = readAddress(q.get("address"));
   mineAddresses = (q.get("mine") || "").split(",").map((a) => a.trim()).filter(Boolean);
   if (netParam && API[netParam]) {
     if (document.querySelector(`#network option[value="${netParam}"]`)) {
@@ -295,7 +295,7 @@ $("network").addEventListener("change", () => {
 
 /* -------------------------------------------- scan chain → notes */
 async function loadNotes() {
-  const address = $("address").value.trim();
+  const address = readAddress($("address").value);
   const logEl = $("viewLog");
   logEl.textContent = "";
   $("notes").textContent = "";
