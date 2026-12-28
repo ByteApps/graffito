@@ -2635,17 +2635,26 @@ fn a_real_node_searches_for_notebooks_once_and_names_places() {
         let master = Xpriv::new_master(bitcoin::Network::Regtest, &seed).unwrap();
         let path = [84, 1, number].map(|i| ChildNumber::from_hardened_idx(i).unwrap());
         let account = Xpub::from_priv(&secp, &master.derive_priv(&secp, &path).unwrap());
-        Notebook::from_account_xpub(&account, Some(master.fingerprint(&secp)), Network::Regtest).unwrap()
+        let notebook = Notebook::from_account_xpub(&account, Some(master.fingerprint(&secp)), Network::Regtest);
+        (notebook.unwrap(), account.to_string())
     };
 
-    let (used, fresh) = (notebook(0), notebook(random_account()));
+    let ((used, used_xpub), (fresh, fresh_xpub)) = (notebook(0), notebook(random_account()));
+    // A node whose newest block is old says after a start that it is still loading, and then
+    // names nobody as "not spent".
+    if node.rpc(None, "getblockchaininfo", serde_json::json!([]))["initialblockdownload"] == true {
+        node.generate(1, &node.fresh_addr("testwallet"));
+    }
     let (client, proxy) = new_client();
     let began = Instant::now();
     client.register_notebooks(&[&used, &fresh], 0).expect("both are searched for");
     assert_eq!(calls(&proxy, "importdescriptors"), 1);
     eprintln!("two notebooks registered in {:?}", began.elapsed());
-    let ends: Vec<u32> = watch_wallet_descriptors(&node).into_iter().map(|(_, end)| end).collect();
-    assert!(ends.len() >= 4 && ends.iter().all(|end| *end >= 530), "{ends:?}");
+    // Only these two: the other tests share the wallet.
+    let ours = |desc: &str| desc.contains(&used_xpub) || desc.contains(&fresh_xpub);
+    let watched = watch_wallet_descriptors(&node).into_iter().filter(|(desc, _)| ours(desc));
+    let ends: Vec<u32> = watched.map(|(_, end)| end).collect();
+    assert!(ends.len() == 4 && ends.iter().all(|end| *end >= 530), "{ends:?}");
 
     // Core has widened the range by its keypool, and refuses the first one now. The
     // account is imported again if the mark is missing, says failed, or is about an
