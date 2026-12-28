@@ -10,10 +10,12 @@ use notes_core::bip32::Xprv;
 use notes_core::note_format::build::{
     empty_mailboxes, end, pay_to_notebook, payment, Draft, FeeRate, Payment,
 };
+use notes_core::note_format::card_record::WrittenCards;
 use notes_core::note_format::coins::{
     end_input, note_input, replacement_input, Cards, EndInput, Facts, FirstInput, NoteInput,
     OpenChain,
 };
+use notes_core::note_format::own_cards::OwnCards;
 use notes_core::note_format::parse::ParsedTx;
 use notes_core::note_format::read::Note;
 use notes_core::note_format::self_note::{open_self_note, SelfNoteKey};
@@ -99,7 +101,7 @@ impl World {
         ask(&Facts {
             transaction: &find,
             is_own: &own,
-            cards_written: &[],
+            cards_written: &WrittenCards::new(NET),
             checked: &[],
             not_allowed: &[],
         })
@@ -194,7 +196,10 @@ fn a_whole_chain_is_written_signed_and_read() {
     };
 
     let i = next();
-    let draft = Draft::card_hash(world.first(OpenChain::None), &[5; 1_303]).unwrap();
+    let seed = notes_core::bip39::mnemonic_to_seed(PHRASE, "");
+    let cards_of = OwnCards::from_master(&Xprv::from_seed(&seed).unwrap(), NET, 0).unwrap();
+    let card = cards_of.card(0, "Ana", false).unwrap();
+    let draft = Draft::card_hash(world.first(OpenChain::None), &card).unwrap();
     let tx = draft
         .build(&world.coins, cards, script(1, i), rate(2), 0)
         .unwrap();

@@ -5,10 +5,8 @@
 //! missing is an error, never a guess.
 
 use super::build::{can_empty, FeeRate};
-use super::kdf::tagged_hash;
+use super::card_record::WrittenCards;
 use super::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
-use super::read::Note;
-use super::record::Trailer;
 use super::shape::{classify, passes_on_to, Class};
 use super::BuildError;
 
@@ -68,9 +66,8 @@ pub struct Facts<'a> {
     pub transaction: &'a dyn Fn(&Txid) -> Option<&'a ParsedTx>,
     /// Whether a script is an address of the notebook, of either chain.
     pub is_own: &'a dyn Fn(&[u8]) -> bool,
-    /// The hashes of the cards this app made and recorded itself (7.6). Only cards
-    /// that pass 7.4: the walk back takes a card for good when its hash is here.
-    pub cards_written: &'a [[u8; 32]],
+    /// The cards this app made and recorded itself (7.6).
+    pub cards_written: &'a WrittenCards,
     /// Steps for which an earlier walk ended well.
     pub checked: &'a [Txid],
     /// Steps for which one ended badly: their change is [`AsInput0::NotAllowed`].
@@ -89,30 +86,10 @@ impl<'a> Facts<'a> {
     }
 
     /// Whether input 0 spends a coin of the notebook (4.4).
-    fn is_own_transaction(&self, tx: &ParsedTx) -> Result<bool, BuildError> {
+    pub(super) fn is_own_transaction(&self, tx: &ParsedTx) -> Result<bool, BuildError> {
         let spent = &tx.inputs()[0].spends;
         let output = self.fetch(spent)?.output_at(spent);
         Ok(output.is_some_and(|o| (self.is_own)(&o.script_pubkey)))
-    }
-
-    fn wrote_the_card_of(&self, tx: &ParsedTx) -> bool {
-        // A card is not checked here (7.4): one whose hash is in the list is the card
-        // this app made, byte for byte, and that one passed.
-        let hash = match classify(tx) {
-            Class::Step { note, .. } => match note {
-                Note::CardHash(hash) => hash,
-                Note::Public {
-                    trailer: Some(Trailer::CardHash(hash)),
-                    ..
-                } => hash,
-                Note::UncheckedCard(card) => {
-                    tagged_hash("card-hash", &[&card, &tx.inputs()[0].spends])
-                }
-                _ => return false,
-            },
-            _ => return false,
-        };
-        self.cards_written.contains(&hash)
     }
 }
 
@@ -155,7 +132,8 @@ pub fn as_input_0(
             return Ok(AsInput0::NotAllowed);
         }
         answer = AsInput0::Continues;
-        if facts.checked.contains(&made_by.txid()) || facts.wrote_the_card_of(made_by) {
+        if facts.checked.contains(&made_by.txid()) || facts.cards_written.wrote_the_card_of(made_by)
+        {
             return Ok(answer);
         }
         at = made_by.inputs()[0].spends;
@@ -267,9 +245,10 @@ impl FirstInput {
 /// may be a coin of a mailbox. That is why no note takes it. This compiles:
 ///
 /// ```
-/// use notes_core::note_format::{build::Draft, coins::FirstInput};
-/// fn note(first: FirstInput) {
-///     let _ = Draft::card_hash(first, &[]);
+/// use notes_core::note_format::{build::Draft, coins::FirstInput, own_cards::OwnCard};
+/// fn note(first: FirstInput, card: &OwnCard) {
+///     let _ = Draft::card_hash(first, card);
+///     let _ = Draft::card(first, card);
 ///     let _ = Draft::public(first, vec![], "Hi", None);
 /// }
 /// ```
@@ -277,9 +256,16 @@ impl FirstInput {
 /// and this does not:
 ///
 /// ```compile_fail,E0308
-/// use notes_core::note_format::{build::Draft, coins::LastInput};
-/// fn note(first: LastInput) {
-///     let _ = Draft::card_hash(first, &[]);
+/// use notes_core::note_format::{build::Draft, coins::LastInput, own_cards::OwnCard};
+/// fn note(first: LastInput, card: &OwnCard) {
+///     let _ = Draft::card_hash(first, card);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::{build::Draft, coins::LastInput, own_cards::OwnCard};
+/// fn note(first: LastInput, card: &OwnCard) {
+///     let _ = Draft::card(first, card);
 /// }
 /// ```
 ///

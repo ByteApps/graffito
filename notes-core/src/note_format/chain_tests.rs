@@ -6,6 +6,9 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::build::{Draft, FeeRate};
+use super::card::CardError;
+use super::card_record::WrittenCards;
+use super::card_tests::check;
 use super::coins::*;
 use super::parse::{outpoint, split_outpoint, Outpoint, ParsedTx, Txid};
 use super::shape::{classify, passes_on_to, shape, Class, Shape};
@@ -15,6 +18,7 @@ use crate::address::p2wpkh_script_pubkey;
 use crate::bip32::{Xprv, HARDENED};
 use crate::keys::hash160;
 use crate::tx::{write_varint, TxOut};
+use crate::Network;
 
 // --- helpers ---
 
@@ -63,20 +67,20 @@ pub(super) fn script_at(chain: u32, index: u32) -> Vec<u8> {
 }
 
 /// The addresses that the vectors take for the notebook's own.
-struct Mine(HashMap<Vec<u8>, Place>);
+pub(super) struct Mine(HashMap<Vec<u8>, Place>);
 
 impl Mine {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let places = (0..2).flat_map(|chain| (0..21).map(move |index| Place { chain, index }));
         Mine(places.map(|p| (script_at(p.chain, p.index), p)).collect())
     }
 
-    fn has(&self, script: &[u8]) -> bool {
+    pub(super) fn has(&self, script: &[u8]) -> bool {
         self.0.contains_key(script)
     }
 }
 
-struct Pool(HashMap<Txid, ParsedTx>);
+pub(super) struct Pool(HashMap<Txid, ParsedTx>);
 
 impl Pool {
     fn of(raws: impl IntoIterator<Item = Vec<u8>>) -> Self {
@@ -85,7 +89,7 @@ impl Pool {
     }
 
     /// Every transaction of the groups that the rows without their own are about.
-    fn of_the_chain(all: &Value) -> Self {
+    pub(super) fn of_the_chain(all: &Value) -> Self {
         let named = [&all["chain"], &all["two_open_chains"]];
         let mut raws: Vec<Vec<u8>> = named
             .iter()
@@ -97,7 +101,7 @@ impl Pool {
         Self::of(raws)
     }
 
-    fn get(&self, txid: &Txid) -> Option<&ParsedTx> {
+    pub(super) fn get(&self, txid: &Txid) -> Option<&ParsedTx> {
         self.0.get(txid)
     }
 }
@@ -119,6 +123,10 @@ fn list<const N: usize>(row: &Value, field: &str) -> Vec<[u8; N]> {
                 .unwrap()
         })
         .collect()
+}
+
+pub(super) fn no_cards() -> WrittenCards {
+    WrittenCards::new(Network::Regtest)
 }
 
 fn rate() -> FeeRate {
@@ -244,10 +252,8 @@ fn as_input_0_of(row: &Value, pool: &Pool, mine: &Mine) -> &'static str {
     let steps = row.get("at_most_steps").map_or(STEPS_BACK, |n| {
         usize::try_from(n.as_u64().unwrap()).unwrap()
     });
-    let (written, checked) = (
-        list(row, "card_hashes_written"),
-        list(row, "checked_before"),
-    );
+    let written = WrittenCards::for_test(Network::Regtest, list(row, "card_hashes_written"));
+    let checked = list(row, "checked_before");
     let facts = Facts {
         transaction: &|id| pool.get(id),
         is_own: &|script| mine.has(script),
@@ -292,10 +298,9 @@ fn vectors_of_the_coin_as_input_0() {
 
 /// Which card records end the walk back (7.6), from the last field of the group.
 ///
-/// The two rows with a card that is cut short DIFFER: the group says
-/// "not-checked", this code "continues". Their hash is in the list although the
-/// card does not pass 7.4, against what [`Facts::cards_written`] asks for. The
-/// change that brings the checks of 7.4 has to make them agree.
+/// The list holds the hash of every row's bytes, as in `check.py`, also of a card
+/// that is cut short. No caller can put that one there; the walk back refuses the
+/// record all the same, because it does not count.
 #[test]
 fn vectors_of_card_records_that_end_the_walk_back() {
     let (all, mine) = (vectors(), Mine::new());
@@ -310,7 +315,7 @@ fn vectors_of_card_records_that_end_the_walk_back() {
         let facts = Facts {
             transaction: &|id| (*id == tx.txid()).then_some(&tx).or_else(|| shared.get(id)),
             is_own: &|script| mine.has(script),
-            cards_written: &[hash],
+            cards_written: &WrittenCards::for_test(Network::Regtest, vec![hash]),
             checked: &[],
             not_allowed: &[],
         };
@@ -321,18 +326,14 @@ fn vectors_of_card_records_that_end_the_walk_back() {
         };
         let want = text_of(&row["owner"], "walk_back_ends_here");
         if what.ends_with("cut after the first 1,302 bytes") {
-            assert_eq!((got, want), ("continues", "not-checked"), "{what}");
-            seen.push("cut");
-            continue;
+            let cut = check(&bytes_of(row, "card"));
+            assert_eq!(cut, Err(CardError::Length), "{what}");
         }
         assert_eq!(got, want, "{what}");
         seen.push(got);
     }
     let count = |want| seen.iter().filter(|s| **s == want).count();
-    assert_eq!(
-        (count("cut"), count("continues"), count("not-checked")),
-        (2, 6, 8)
-    );
+    assert_eq!((count("continues"), count("not-checked")), (6, 10));
 }
 
 /// The coins of a row, each with the place its script has in the notebook. One
@@ -381,7 +382,7 @@ fn vectors_of_the_first_coin_of_a_chain() {
     let facts = Facts {
         transaction: &|id| pool.get(id),
         is_own: &|script| mine.has(script),
-        cards_written: &[],
+        cards_written: &no_cards(),
         checked: &[],
         not_allowed: &[],
     };
@@ -554,7 +555,7 @@ fn a_long_chain_is_walked_in_parts() {
         let facts = Facts {
             transaction: &|id| pool.get(id),
             is_own: &|script| own.iter().any(|s| s == script),
-            cards_written: &[],
+            cards_written: &no_cards(),
             checked: &[],
             not_allowed: &[],
         };
@@ -643,7 +644,7 @@ fn a_kept_answer_does_not_make_a_foreign_step_an_own_one() {
         let facts = Facts {
             transaction: &|id| find(id),
             is_own: &owns,
-            cards_written: &[],
+            cards_written: &no_cards(),
             checked,
             not_allowed,
         };
@@ -682,7 +683,7 @@ fn a_replacement_starts_from_a_coin_that_a_note_may_start_from() {
     let facts = Facts {
         transaction: &|id| all.into_iter().find(|t| t.txid() == *id),
         is_own: &|script| own.iter().any(|s| s == script),
-        cards_written: &[],
+        cards_written: &no_cards(),
         checked: &[],
         not_allowed: &[],
     };
@@ -753,7 +754,7 @@ fn facts_that_do_not_fit_stop_the_choice() {
     let facts = Facts {
         transaction: &find,
         is_own: &|script| own.iter().any(|s| s == script),
-        cards_written: &[],
+        cards_written: &no_cards(),
         checked: &[],
         not_allowed: &[],
     };
@@ -906,7 +907,7 @@ fn hostile_transactions_get_an_answer() {
             let facts = Facts {
                 transaction: &|_| Some(&tx),
                 is_own: &|_| true,
-                cards_written: &[],
+                cards_written: &no_cards(),
                 checked: &[],
                 not_allowed: &[],
             };

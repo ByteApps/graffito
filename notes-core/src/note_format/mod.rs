@@ -15,6 +15,15 @@
 //! - [`build`]: unsigned transactions, and the check of the signed one (4.1,
 //!   4.6, 6.3).
 //!
+//! - [`xwing`]: the key pair behind a card (3.2, 8.9). Sealing to one is not here
+//!   yet.
+//! - [`card`]: the contact card, its checks, hash and card code (7.1 to 7.5).
+//! - [`own_cards`]: the 256 cards of a notebook from the phrase (3.1, 3.2, 7.3),
+//!   and which of them a restored notebook has recorded (3.3, 7.8).
+//! - [`card_record`]: which card records count (7.6), and those the app wrote.
+//! - [`contact`]: when a contact's card is replaced, and the promise (7.6, 7.8).
+//! - [`hand_over`]: pointer, card file and card link (7.7).
+//!
 //! Not here: the proof that a note belongs to a contact's chain (9.3), and
 //! which of two open chains of a notebook goes on (9.7).
 //!
@@ -22,16 +31,23 @@
 //! reading are of input that passed the limit of [`MAX_PAYLOAD_BYTES`].
 
 pub mod build;
+pub mod card;
+pub mod card_record;
 pub mod coins;
+pub mod contact;
+pub mod hand_over;
 mod kdf;
 pub mod output;
+pub mod own_cards;
 pub mod parse;
 mod password;
+mod paths;
 pub mod read;
 pub mod record;
 pub mod self_note;
 pub mod shape;
 pub mod text;
+pub mod xwing;
 
 /// The most payload bytes a writer puts into one data output (4.5).
 pub const MAX_OUTPUT_BYTES: usize = 80;
@@ -161,7 +177,11 @@ impl std::error::Error for BuildError {}
 #[cfg(test)]
 mod build_tests;
 #[cfg(test)]
+mod card_tests;
+#[cfg(test)]
 mod chain_tests;
+#[cfg(test)]
+mod contact_tests;
 #[cfg(test)]
 mod self_note_tests;
 #[cfg(test)]

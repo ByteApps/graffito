@@ -12,11 +12,11 @@ use super::coins::{
     all_different, find, largest_first, payment_chain, Cards, Coin, Facts, FirstInput, LastInput,
     OpenChain, PaymentChain,
 };
-use super::kdf::tagged_hash;
 use super::output::{public_note, read_output, record_note, DataOutput};
+use super::own_cards::OwnCard;
 use super::parse::{split_outpoint, Outpoint, ParsedTx};
 use super::read::Note;
-use super::record::{Trailer, END_RECORD, PAYMENT_RECORD};
+use super::record::{Kind, Trailer, END_RECORD, PAYMENT_RECORD};
 use super::self_note::{seal_self_note, SelfNoteKey};
 use super::shape::{classify, is_p2wpkh, shape, Class, Shape};
 use super::{BuildError, MAX_OUTPUT_BYTES, MAX_SCRIPT_BYTES};
@@ -413,13 +413,22 @@ impl Draft {
         Ok(Self::new(first, Vec::new(), data))
     }
 
-    /// The hash of the own card, in a transaction of its own. `card` is the bytes of
-    /// the card (7.1), without an origin: that is the outpoint of `first` (7.2), so it
-    /// is taken from there. The card is not checked here (7.4).
-    pub fn card_hash(first: FirstInput, card: &[u8]) -> Result<Self, BuildError> {
-        let hash = tagged_hash("card-hash", &[card, &first.coin.outpoint]);
-        let record = Trailer::CardHash(hash).to_bytes();
-        let data = record_note(&record).map_err(BuildError::Text)?;
+    /// The hash of the own card, in a transaction of its own. Its origin is the
+    /// outpoint of `first` (7.2). The caller adds the card to its
+    /// [`super::card_record::WrittenCards`], with that origin.
+    pub fn card_hash(first: FirstInput, card: &OwnCard) -> Result<Self, BuildError> {
+        let hash = card.card().hash(&first.coin.outpoint);
+        Self::alone(first, &Trailer::CardHash(hash).to_bytes())
+    }
+
+    /// The own card itself, for everybody to read. Else as [`Self::card_hash`].
+    pub fn card(first: FirstInput, card: &OwnCard) -> Result<Self, BuildError> {
+        let record = [&Kind::Card.header()[..], card.card().as_bytes()].concat();
+        Self::alone(first, &record)
+    }
+
+    fn alone(first: FirstInput, record: &[u8]) -> Result<Self, BuildError> {
+        let data = record_note(record).map_err(BuildError::Text)?;
         Ok(Self::new(first, Vec::new(), data))
     }
 

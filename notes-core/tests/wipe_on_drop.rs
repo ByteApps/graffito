@@ -3,7 +3,9 @@
 
 use notes_core::bip32::Xprv;
 use notes_core::bundle::Identity;
+use notes_core::note_format::own_cards::{CardKeys, OwnCards, ProofKey};
 use notes_core::note_format::self_note::{PrivateText, SelfNoteKey};
+use notes_core::note_format::xwing::XWingKey;
 use notes_core::seeds::SpendingKey;
 use notes_core::tx::MixedInput;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -17,6 +19,11 @@ fn key_types_wipe_on_drop() {
     wipes::<Xprv>();
     wipes::<SelfNoteKey>();
     wipes::<PrivateText>();
+    wipes::<XWingKey>();
+    wipes::<ProofKey>();
+    wipes::<CardKeys>();
+    // Not a private key, but the cards that are not published yet.
+    wipes::<OwnCards>();
 }
 
 /// The wipe covers the signing key and the note key.
@@ -42,6 +49,8 @@ fn cipher_signing_key_and_hash_state_wipe_on_drop() {
     wipes::<ml_kem::DecapsulationKey<ml_kem::MlKem768>>();
     wipes::<ml_kem::DecapsulationKey<ml_kem::MlKem1024>>();
     wipes::<ripemd::Ripemd160>();
+    // The seed of an X-Wing key goes through it.
+    wipes::<shake::Shake256>();
 }
 
 /// HMAC (seed and key derivation) does not name the trait itself. It

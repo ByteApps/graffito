@@ -4,6 +4,7 @@ use super::*;
 use crate::identity::parse_key_material;
 use bitcoin::bip32::Xpriv;
 use bitcoin::secp256k1::Secp256k1;
+use notes_core::note_format::own_cards::OwnCards;
 use serde_json::{json, Value};
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -342,8 +343,16 @@ fn payment_before_a_card_as_in_the_vectors() {
     for row in single {
         let used: Vec<u32> = serde_json::from_value(row["used_receive_indexes"].clone()).unwrap();
         let want = row["pay_index"].as_u64().map_or(CardGap::Ready, |i| CardGap::PayFirst(i as u32));
-        assert_eq!(book_with(&used, &[]).gap_before_card(row["card"].as_u64().unwrap() as u8), Ok(want), "{row}");
+        let (mut b, card) = (book_with(&used, &[]), row["card"].as_u64().unwrap() as u8);
+        assert_eq!(b.gap_before_card(card), Ok(want), "{row}");
+        if let CardGap::PayFirst(i) = want {
+            b.mark_used(RECEIVE, i, true).unwrap();
+        }
+        let reached = b.gap_before_card(card) == Ok(CardGap::Ready);
+        assert_eq!(row["scan_reaches_mailbox"], reached, "{row}");
     }
+    // Asserted for each card below.
+    assert_eq!(v["idle_cards_1_to_255"]["every_mailbox_reached"], true);
 
     let (mut b, mut paid) = (book(), Vec::new());
     assert_eq!(b.gap_before_card(0), Ok(CardGap::Ready));
@@ -751,4 +760,21 @@ fn a_state_of_another_notebook_is_refused() {
     let on = |net| Notebook::from_key(&parse_key_material(PHRASE, net).unwrap(), net, 0).unwrap();
     let testnet = AddressBook::new(&on(Network::Testnet4)).unwrap().to_json().unwrap();
     assert!(message(AddressBook::from_json(&testnet, &on(Network::Signet))).contains("another notebook"));
+}
+
+/// The mailbox that a card names is the address that the notebook watches, for all
+/// 256 cards: the two crates derive it each in their own way.
+#[test]
+fn the_mailboxes_in_the_cards_are_those_of_the_notebook() {
+    let seed = [7; 32];
+    let master = notes_core::bip32::Xprv::from_seed(&seed).unwrap();
+    for (net, number) in [(Network::Mainnet, 0), (Network::Testnet4, 2)] {
+        let key = KeyMaterial::Xprv(Xpriv::new_master(btc_network(net), &seed).unwrap());
+        let n = Notebook::from_key(&key, net, number).unwrap();
+        let cards = OwnCards::from_master(&master, net, number).unwrap();
+        for g in 0..=255 {
+            let card = cards.card(g, "", false).unwrap();
+            assert_eq!(card.card().mailbox_script(), n.mailbox(g).unwrap().spk, "card {g}");
+        }
+    }
 }

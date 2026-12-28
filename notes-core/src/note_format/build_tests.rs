@@ -1,12 +1,16 @@
 //! Building transactions, and reading back what was built.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use serde_json::Value;
 
 use super::build::*;
-use super::chain_tests::{coin_key, script_at, words};
+use super::card_record::WrittenCards;
+use super::card_tests::a_card;
+use super::chain_tests::{coin_key, no_cards, script_at, words};
 use super::coins::*;
+use super::own_cards::OwnCard;
 use super::parse::{outpoint, Outpoint, ParsedTx, Txid};
 use super::read::Note;
 use super::record::Trailer;
@@ -80,10 +84,11 @@ fn start_of(sats: u64) -> (Result<NoteInput, BuildError>, Result<EndInput, Build
 }
 
 fn facts<'a>(transaction: &'a dyn Fn(&Txid) -> Option<&'a ParsedTx>) -> Facts<'a> {
+    static NONE: OnceLock<WrittenCards> = OnceLock::new();
     Facts {
         transaction,
         is_own: &|_| true,
-        cards_written: &[],
+        cards_written: NONE.get_or_init(no_cards),
         checked: &[],
         not_allowed: &[],
     }
@@ -139,7 +144,7 @@ fn a_key() -> SelfNoteKey {
 // --- vectors ---
 
 /// Size and fee of every row, built as a transaction where this branch can
-/// write it. The rest are records of contacts and cards: there the size is
+/// write it. The rest are private notes to contacts: there the size is
 /// checked with stand-in bytes behind a text.
 #[test]
 fn vectors_of_sizes() {
@@ -177,7 +182,13 @@ fn vectors_of_sizes() {
                     .unwrap()
             }
             "Card-hash record, own transaction; also the promise of 7.8" => {
-                let draft = Draft::card_hash(start, &[5; 1_303]).unwrap();
+                let draft = Draft::card_hash(start, &a_card(0, "", false)).unwrap();
+                draft
+                    .build(&[], Cards::Next(0), change(), rate(2), LOCK_TIME)
+                    .unwrap()
+            }
+            "Card on chain (name of 10 bytes)" => {
+                let draft = Draft::card(start, &a_card(0, &text(10), false)).unwrap();
                 draft
                     .build(&[], Cards::Next(0), change(), rate(2), LOCK_TIME)
                     .unwrap()
@@ -588,7 +599,7 @@ fn a_self_note_opens_with_the_input_it_was_built_with() {
 #[test]
 fn a_card_hash_an_end_and_moved_coins_come_back() {
     let start = first(9_000);
-    let draft = Draft::card_hash(start, &[5; 1_303]).unwrap();
+    let draft = Draft::card_hash(start, &a_card(0, "", false)).unwrap();
     let tx = draft
         .build(&[], Cards::Next(0), p2wpkh(9), rate(3), LOCK_TIME)
         .unwrap();
@@ -596,10 +607,7 @@ fn a_card_hash_an_end_and_moved_coins_come_back() {
     assert_eq!(
         class,
         Class::Step {
-            note: Note::CardHash(super::kdf::tagged_hash(
-                "card-hash",
-                &[&[5; 1_303], &start.coin().outpoint]
-            )),
+            note: Note::CardHash(a_card(0, "", false).card().hash(&start.coin().outpoint)),
             change: 0
         }
     );
@@ -1041,7 +1049,7 @@ fn a_card_hash_is_that_of_the_card_and_input_0() {
         outpoint: bytes_of(row, "origin").try_into().unwrap(),
         ..coin(0, 9_000, 0, 1)
     };
-    let hash_from = |origin, card: &[u8]| {
+    let hash_from = |origin, card: &OwnCard| {
         let draft = Draft::card_hash(FirstInput::for_test(origin, false), card).unwrap();
         let tx = draft
             .build(&[], Cards::Next(0), p2wpkh(9), rate(2), LOCK_TIME)
@@ -1054,11 +1062,12 @@ fn a_card_hash_is_that_of_the_card_and_input_0() {
             other => panic!("{other:?}"),
         }
     };
-    let card = bytes_of(row, "card");
+    let card = a_card(0, "Ana", false);
+    assert_eq!(card.card().as_bytes(), bytes_of(row, "card"));
     let want = bytes_of(row, "card_hash");
     assert_eq!(hash_from(origin, &card), want);
     assert_ne!(hash_from(coin(1, 9_000, 0, 1), &card), want);
-    assert_ne!(hash_from(origin, &card[1..]), want);
+    assert_ne!(hash_from(origin, &a_card(0, "Ana", true)), want);
 }
 
 /// A caller that says "no open chain" is held against the coins (9.7).
