@@ -1,11 +1,13 @@
 //! Card and card-hash records on the chain: which ones count (7.6), and the list
 //! of those this app wrote.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::card::{Card, CardError, CardHash};
 use super::coins::Facts;
 use super::contact::Standing;
 use super::own_cards::{AfterRestore, OwnCard};
-use super::parse::{Outpoint, ParsedTx, Txid};
+use super::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use super::read::Note;
 use super::record::Trailer;
 use super::shape::{classify, Class};
@@ -90,24 +92,83 @@ impl core::ops::Deref for OwnCardRecords {
 
 /// The card records of the notebook's own chain (3.3). Every own transaction of the
 /// account is asked for, of ended and broken chains too, each with where it stands: that
-/// gives the order (9.7), whatever the order of `txs`. Only those that wait stay in the
-/// order given, which MUST be that of the chain.
+/// gives the order (9.7), whatever the order of `txs`. Those that wait come last, in the
+/// order of [`waiting_order`].
 /// [`BuildError::MissingTransaction`] if it cannot be told whether one is own.
 pub fn own_card_records<'t>(
     txs: impl IntoIterator<Item = (&'t ParsedTx, Standing)>,
     facts: &Facts<'_>,
 ) -> Result<OwnCardRecords, BuildError> {
-    let mut own = Vec::new();
+    let (mut own, mut waiting) = (Vec::new(), BTreeMap::new());
+    let mut waiting_own = BTreeMap::new();
     for (tx, standing) in txs {
+        if standing == Standing::Waiting {
+            waiting.insert(tx.txid(), tx);
+        }
         if let Some(record) = CardRecord::of(tx, facts.cards_written.network) {
             if facts.is_own_transaction(tx)? {
-                own.push((standing, record));
+                match standing {
+                    Standing::InBlock { .. } => own.push((standing, record)),
+                    Standing::Waiting => {
+                        waiting_own.insert(tx.txid(), record);
+                    }
+                }
             }
         }
     }
     own.sort_by_key(|(standing, _)| *standing);
-    let records = own.into_iter().map(|(_, record)| record);
-    Ok(OwnCardRecords(records.collect()))
+    let mut records: Vec<_> = own.into_iter().map(|(_, record)| record).collect();
+    records.extend(waiting_order(&waiting, waiting_own));
+    Ok(OwnCardRecords(records))
+}
+
+/// The own card records that wait, the latest last. One whose transaction spends an output
+/// of another one comes after it, also through waiting transactions between them; without
+/// that the larger id is the later one (9.7).
+///
+/// The list is made from its end: of the records that no other one left has to come after,
+/// the one with the largest id is the last. So the last of all is also the later one of
+/// two chains by 9.7, which holds the last record of the one against that of the other.
+fn waiting_order(
+    waiting: &BTreeMap<Txid, &ParsedTx>,
+    mut records: BTreeMap<Txid, CardRecord>,
+) -> Vec<CardRecord> {
+    let parents = |tx: &ParsedTx| -> Vec<Txid> {
+        let spent = tx.inputs().iter().map(|i| split_outpoint(&i.spends).0);
+        spent.filter(|id| waiting.contains_key(id)).collect()
+    };
+    // How many inputs of waiting transactions that are not placed yet spend from each.
+    let mut spent_by: BTreeMap<Txid, usize> = waiting.keys().map(|id| (*id, 0)).collect();
+    for id in waiting.values().flat_map(|tx| parents(tx)) {
+        *spent_by.entry(id).or_default() += 1;
+    }
+    // Those that nothing left spends from. One without a record is in nobody's way.
+    let (mut free, mut free_records) = (Vec::new(), BTreeSet::new());
+    let is_free = spent_by.iter().filter(|(_, n)| **n == 0);
+    let mut now_free: Vec<Txid> = is_free.map(|(id, _)| *id).collect();
+    let mut placed = Vec::new();
+    loop {
+        for id in now_free.drain(..) {
+            if records.contains_key(&id) {
+                free_records.insert(id);
+            } else {
+                free.push(id);
+            }
+        }
+        let Some(id) = free.pop().or_else(|| free_records.pop_last()) else {
+            break;
+        };
+        placed.extend(records.remove(&id));
+        for parent in waiting.get(&id).map(|tx| parents(tx)).unwrap_or_default() {
+            let left = spent_by.entry(parent).or_default();
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                now_free.push(parent);
+            }
+        }
+    }
+    placed.reverse();
+    placed
 }
 
 /// The cards that this app made and recorded itself (7.6). Only an [`OwnCard`] gets

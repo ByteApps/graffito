@@ -27,8 +27,11 @@
 //! - [`contact`]: when a contact's card is replaced, and the promise (7.6, 7.8).
 //! - [`hand_over`]: pointer, card file and card link (7.7).
 //!
-//! Not here: the proof that a note belongs to a contact's chain (9.3), and
-//! which of two open chains of a notebook goes on (9.7).
+//! - [`signed`]: whether a transaction is signed where it spends a coin (9.2).
+//! - [`walk`]: the proof that a note belongs to a contact's chain (9.3).
+//! - [`hint`]: the way back from a note of an unknown sender to a card (9.4).
+//!
+//! Not here: which of two open chains of a notebook goes on (9.7).
 //!
 //! Every function takes any bytes and never panics. The only copies made while
 //! reading are of input that passed the limit of [`MAX_PAYLOAD_BYTES`].
@@ -40,6 +43,7 @@ pub mod coins;
 pub mod contact;
 pub mod contact_note;
 pub mod hand_over;
+pub mod hint;
 pub mod inner;
 mod kdf;
 pub mod output;
@@ -53,7 +57,9 @@ mod sealing;
 pub mod self_note;
 pub mod sender;
 pub mod shape;
+pub mod signed;
 pub mod text;
+pub mod walk;
 pub mod xwing;
 
 /// The most payload bytes a writer puts into one data output (4.5).
@@ -200,3 +206,5 @@ mod contact_tests;
 mod self_note_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walk_tests;

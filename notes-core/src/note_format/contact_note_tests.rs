@@ -12,7 +12,7 @@ use super::card::{Card, UncheckedCard, HEAD_LEN, MIN_CARD_LEN, PROOF_KEY_AT, REC
 use super::card_record::{Present, WrittenCards};
 use super::card_tests::{a_card, cards_of, master, noise};
 use super::coins::{Cards, Coin, Facts, FirstInput, Place};
-use super::contact::{PlacedCard, Standing, WalkEnd};
+use super::contact::{PlacedCard, Standing};
 use super::contact_note::*;
 use super::inner::*;
 use super::own_cards::{numbers_to_try, AllCardKeys, CardKeys, OwnCard, ProofKey};
@@ -24,11 +24,15 @@ use super::sealing::{body_key, commitment, context, Draws};
 use super::self_note::{open_self_note, OpenError as SelfNoteError, SealError, SelfNoteKey};
 use super::sender::*;
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
+use super::walk::WalkEnd;
 use super::xwing::{encaps, EncapsSeed, SharedSecret, XWingKey, CIPHERTEXT_LEN, RECEIVE_KEY_LEN};
 use super::{BuildError, WriteError, MAX_PAYLOAD_BYTES};
 use crate::crypt::{open_aad, seal_with_nonce_aad};
 use crate::pq::PwCost;
 use crate::Network;
+
+/// The transaction that [`WalkEnd::proven_for_test`] proves.
+const NOTE: [u8; 32] = [0; 32];
 
 // --- helpers ---
 
@@ -750,12 +754,17 @@ fn vectors_of_the_sender_proof() {
         let sender = got.sender(card_keys(C), &known, standing).unwrap();
         assert_eq!(tag_word(sender.tag()), text_of(row, "tag"), "{what}");
         let chain = match text_of(row, "chain") {
-            "proven" => WalkEnd::Proven,
+            "proven" => WalkEnd::proven_for_test(),
             "chain-broken" => WalkEnd::ChainBroken,
             "not-proven" => WalkEnd::NotProven,
             other => panic!("{other}"),
         };
-        let shown = sender.shown(chain, row["promise_in_force"].as_bool().unwrap(), &[]);
+        let shown = sender.shown(
+            &NOTE,
+            chain,
+            row["promise_in_force"].as_bool().unwrap(),
+            &[],
+        );
         let shown = match shown {
             ShownSender::FromCard(_) => "from the contact whose card is named",
             ShownSender::FromChain { .. } => "from the contact of the chain",
@@ -1153,10 +1162,11 @@ fn an_unproven_sender_never_looks_proven() {
         .unwrap();
 
     let ends = [
-        WalkEnd::Proven,
+        WalkEnd::proven_for_test(),
         WalkEnd::WaitingForConfirmation,
         WalkEnd::NotChecked,
         WalkEnd::NotProven,
+        WalkEnd::SourceContradictsItself,
         WalkEnd::ChainBroken,
         WalkEnd::ChainEnded,
     ];
@@ -1199,13 +1209,17 @@ fn an_unproven_sender_never_looks_proven() {
         assert_eq!(sender.tag(), tag);
         for end in ends {
             for promised in [false, true] {
-                let shown = sender.shown(end, promised, &[]);
+                // The proof of another note is none for this one.
+                let elsewhere = sender.shown(&[1; 32], end, promised, &[]);
+                let unproven = sender.shown(&NOTE, WalkEnd::NotProven, promised, &[]);
+                assert_eq!(elsewhere, unproven);
+                let shown = sender.shown(&NOTE, end, promised, &[]);
                 if tag == Tag::Right {
                     assert_eq!(shown, ShownSender::FromCard(known.hash));
                     continue;
                 }
                 assert!(!matches!(shown, ShownSender::FromCard(_)));
-                let by_the_chain = end == WalkEnd::Proven && !promised && tag != Tag::Wrong;
+                let by_the_chain = end.is_proven() && !promised && tag != Tag::Wrong;
                 assert_eq!(
                     matches!(shown, ShownSender::FromChain { .. }),
                     by_the_chain,
@@ -1301,7 +1315,9 @@ fn a_card_that_is_not_on_the_chain_gets_a_warning() {
         // Also for a card of another contact.
         for known in [&[][..], &[KnownCard::in_use(&placed(&ana))]] {
             let sender = got.sender(card_keys(B), known, Standing::Waiting);
-            let shown = sender.unwrap().shown(WalkEnd::Proven, false, on_chain);
+            let shown = sender
+                .unwrap()
+                .shown(&NOTE, WalkEnd::proven_for_test(), false, on_chain);
             let names_another_card = warned;
             assert_eq!(shown, ShownSender::FromChain { names_another_card });
         }

@@ -3,10 +3,12 @@
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::card::CardHash;
-use super::contact::{tag_still_counts, PlacedCard, Standing, WalkEnd};
+use super::contact::{tag_still_counts, PlacedCard, Standing};
 use super::inner::{Content, RecipientKeys, Tagged};
 use super::own_cards::{AllCardKeys, CardKeys};
+use super::parse::Txid;
 use super::sealing::same;
+use super::walk::WalkEnd;
 use super::xwing::{RECEIVE_KEY_LEN, X25519_LEN};
 
 /// The own card that opened a note: only its number and its public keys. Those are
@@ -213,17 +215,19 @@ impl Sender {
         self.tag
     }
 
-    /// The table of 9.6. `chain` is how the walk from the card of a contact to this note
+    /// The table of 9.6. `note` is the transaction of this note; a proof of another one
+    /// counts as none. `chain` is how the walk from the card of a contact to this note
     /// ended, and `promised` whether the promise of that contact is in force at it (7.8).
     /// `cards_on_chain` are the hashes of the card records that count on that walk, the
-    /// card it starts from included.
+    /// card it starts from included: [`super::walk::Walk::cards`].
     pub fn shown(
         &self,
+        note: &Txid,
         chain: WalkEnd,
         promised: bool,
         cards_on_chain: &[CardHash],
     ) -> ShownSender {
-        let proven = chain == WalkEnd::Proven;
+        let proven = chain.proves(note);
         match (self.tag, self.named) {
             (Tag::Right, Some(card)) => ShownSender::FromCard(card),
             (Tag::None | Tag::CardNotKnown, _) if proven && !promised => {

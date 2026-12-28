@@ -1,8 +1,8 @@
 //! A contact's card and how it is replaced, the promise, and handing a card over:
 //! the vectors that decide them, and edge cases made by hand.
 //!
-//! The forward walk (9.3) is not written yet. [`Chain::walk`] stands in for it: it
-//! follows the change from step to step and believes the signatures and the blocks.
+//! The vectors go through the forward walk (9.3) with their signatures. The chains made
+//! by hand are not signed, so their walks are [`Walk::for_test`].
 
 use std::sync::OnceLock;
 
@@ -15,19 +15,28 @@ use super::chain_tests::{raw_tx, script_at, Mine, Pool};
 use super::coins::Facts;
 use super::contact::*;
 use super::hand_over::*;
+use super::hint::Hint;
 use super::output::record_note;
 use super::parse::{Outpoint, ParsedTx, Txid};
 use super::record::{Kind, Trailer};
-use super::shape::passes_on_to;
 use super::tests::{bytes_of, rows, text_of, vectors};
+use super::walk::{Checked, Walk, WalkEnd};
+use super::walk_tests::Source;
 use super::BuildError;
 use crate::Network;
 
 // --- helpers ---
 
-fn txs(row: &Value, field: &str) -> Vec<ParsedTx> {
+fn raws(row: &Value, field: &str) -> Vec<Vec<u8>> {
     let raws = rows(row, field).iter();
-    raws.map(|t| ParsedTx::parse(&hex::decode(t.as_str().unwrap()).unwrap()).unwrap())
+    raws.map(|t| hex::decode(t.as_str().unwrap()).unwrap())
+        .collect()
+}
+
+fn txs(row: &Value, field: &str) -> Vec<ParsedTx> {
+    let raws = raws(row, field);
+    raws.iter()
+        .map(|raw| ParsedTx::parse(raw).unwrap())
         .collect()
 }
 
@@ -37,32 +46,19 @@ fn id(row: &Value, field: &str) -> [u8; 32] {
 
 /// Transactions, the last `waiting` of them in no block.
 struct Chain {
-    txs: Vec<ParsedTx>,
+    raws: Vec<Vec<u8>>,
     waiting: usize,
 }
 
 impl Chain {
-    fn walk(&self, held: &PlacedCard, target: &Txid) -> Walk<'_> {
-        let blocks = &self.txs[..self.txs.len() - self.waiting];
-        let mut steps: Vec<&ParsedTx> = Vec::new();
-        let mut next = blocks.iter().find(|tx| held.check_carrier(tx).is_ok());
-        while let Some(tx) = next {
-            steps.push(tx);
-            if tx.txid() == *target {
-                return Walk::for_test(steps, WalkEnd::Proven);
-            }
-            let Some(change) = passes_on_to(tx) else {
-                return Walk::for_test(steps, WalkEnd::ChainEnded);
-            };
-            next = blocks.iter().find(|tx| tx.inputs()[0].spends == change);
-        }
-        let end = match steps.last().and_then(|tx| passes_on_to(tx)) {
-            Some(change) if self.txs.iter().any(|tx| tx.inputs()[0].spends == change) => {
-                WalkEnd::WaitingForConfirmation
-            }
-            _ => WalkEnd::NotProven,
-        };
-        Walk::for_test(steps, end)
+    fn walk(&self, held: &PlacedCard, target: &Txid) -> Checked {
+        let blocks = &self.raws[..self.raws.len() - self.waiting];
+        Source::of(&self.raws, blocks).walk(held, target)
+    }
+
+    fn txs(&self) -> Vec<ParsedTx> {
+        let read = |raw: &Vec<u8>| ParsedTx::parse(raw).unwrap();
+        self.raws.iter().map(read).collect()
     }
 }
 
@@ -144,16 +140,16 @@ fn vectors_of_card_replacement() {
     let mut seen = Vec::new();
     for row in rows(group, "rows") {
         let what = text_of(row, "what");
-        let more = txs(row, "transactions");
+        let more = raws(row, "transactions");
         let waiting = if row["confirmed"] == true {
             0
         } else {
             more.len()
         };
-        let mut chain = txs(group, "chain_before");
+        let mut chain = raws(group, "chain_before");
         chain.extend(more);
         let chain = Chain {
-            txs: chain,
+            raws: chain,
             waiting,
         };
         let new = PlacedCard {
@@ -161,7 +157,11 @@ fn vectors_of_card_replacement() {
             origin: bytes_of(row, "origin").try_into().unwrap(),
             carrier: id(row, "carrier"),
         };
-        let got = word(replacement(&held, &new, &chain.walk(&held, &new.carrier)));
+        let got = word(replacement(
+            &held,
+            &new,
+            &chain.walk(&held, &new.carrier).walk(),
+        ));
         assert_eq!(got, text_of(row, "result"), "{what}");
         assert_eq!(row["contact_has_the_new_card"], got == "replaced", "{what}");
         // No answer of this module has a name in it.
@@ -186,19 +186,21 @@ fn vectors_of_the_promise() {
     for row in rows(&all, "promise") {
         let what = text_of(row, "what");
         let chain = Chain {
-            txs: txs(row, "transactions"),
+            raws: raws(row, "transactions"),
             waiting: 0,
         };
+        let steps = chain.txs();
         let held = check(&bytes_of(row, "card_before")).unwrap();
-        let held = placed(held, &chain.txs[1]);
-        let walk = chain.walk(&held, &chain.txs.last().unwrap().txid());
+        let held = placed(held, &steps[1]);
+        let checked = chain.walk(&held, &steps.last().unwrap().txid());
         assert_eq!(text_of(row, "walk"), "proven");
-        let taken = taken_over(&held, &walk).unwrap();
+        assert!(checked.end().is_proven(), "{what}");
+        let taken = taken_over(&held, &checked.walk()).unwrap();
         let after = taken.last().unwrap_or(&held);
         assert_eq!(after.card.as_bytes(), bytes_of(row, "card_after"), "{what}");
         assert_eq!(row["promise"], after.card.has_promise(), "{what}");
         // The place goes with the card, so the next walk starts there.
-        let carrier = chain.txs.iter().find(|tx| tx.txid() == after.carrier);
+        let carrier = steps.iter().find(|tx| tx.txid() == after.carrier);
         after.check_carrier(carrier.unwrap()).unwrap();
         seen.push((after.card.number(), after.card.has_promise()));
     }
@@ -206,8 +208,7 @@ fn vectors_of_the_promise() {
     assert!(seen.contains(&(0, false)) && seen.contains(&(1, true)));
 }
 
-/// Every field of every row but the proof of the walk itself (9.3), for the contact
-/// and for the owner. The last field of `owner` is held in `chain_tests.rs`.
+/// Every field of every row, for the contact and for the owner. The last field of `owner` is held in `chain_tests.rs`.
 #[test]
 fn vectors_of_card_records_that_count() {
     let (all, mine) = (vectors(), Mine::new());
@@ -222,17 +223,19 @@ fn vectors_of_card_records_that_count() {
         let (what, contact, owner) = (text_of(row, "what"), &row["contact"], &row["owner"]);
         let read = |field| ParsedTx::parse(&bytes_of(row, field)).unwrap();
         let (tx, behind) = (read("transaction"), read("transaction_of_card_1_behind"));
-        let mut all_txs = before.clone();
-        all_txs.extend([tx.clone(), behind.clone()]);
+        let mut all_raws = raws(&all["card_replacement"], "chain_before");
+        all_raws.extend(["transaction", "transaction_of_card_1_behind"].map(|f| bytes_of(row, f)));
         let chain = Chain {
-            txs: all_txs,
+            raws: all_raws,
             waiting: 0,
         };
         let record = CardRecord::of(&tx, network);
 
         // The contact.
-        let walk = chain.walk(&held, &tx.txid());
+        let checked = chain.walk(&held, &tx.txid());
         assert_eq!(text_of(contact, "walk_from_card_0"), "proven");
+        assert!(checked.end().is_proven(), "{what}");
+        let walk = checked.walk();
         let taken = taken_over(&held, &walk).unwrap();
         let after = &taken.last().unwrap_or(&held).card;
         let promise = if after.has_promise() {
@@ -252,7 +255,7 @@ fn vectors_of_card_records_that_count() {
                 };
                 let got = word(replacement(&held, &new, &walk));
                 assert_eq!(got, text_of(contact, "handed_over"), "{what}");
-                let starts = new.check_carrier(&tx).is_ok();
+                let starts = chain.walk(&new, &tx.txid()).end().is_proven();
                 let want = text_of(contact, "walk_from_this_card") == "proven";
                 assert_eq!(starts, want, "{what}");
             }
@@ -264,7 +267,11 @@ fn vectors_of_card_records_that_count() {
             }
         }
         let next = placed(card(1, "Ana", false), &behind);
-        let got = word(replacement(&held, &next, &chain.walk(&held, &next.carrier)));
+        let got = word(replacement(
+            &held,
+            &next,
+            &chain.walk(&held, &next.carrier).walk(),
+        ));
         assert_eq!(got, text_of(contact, "card_1_right_behind"), "{what}");
 
         // The owner, who wrote card 0 only.
@@ -277,7 +284,7 @@ fn vectors_of_card_records_that_count() {
             checked: &[],
             not_allowed: &[],
         };
-        let own = own_card_records(in_blocks(&chain.txs), &facts).unwrap();
+        let own = own_card_records(in_blocks(&chain.txs()), &facts).unwrap();
         let ours = |r: &&CardRecord| *r.carrier() == tx.txid();
         assert_eq!(owner["counted"], own.iter().any(|r| ours(&r)), "{what}");
         let reported = own.iter().filter(ours).any(|r| !written.wrote(r));
@@ -285,10 +292,15 @@ fn vectors_of_card_records_that_count() {
         assert!(own.iter().any(|r| written.wrote(r)), "card 0 is ours");
 
         // 9.4 stops at the first record that counts; t1 before it has none.
-        let stops = if record.is_some() {
-            "this one"
-        } else {
+        let source = Source::of(&chain.raws, &[]);
+        let Hint::Found(found) = source.back(&tx) else {
+            panic!("{what}")
+        };
+        assert_eq!(*found.carrier() == tx.txid(), record.is_some(), "{what}");
+        let stops = if *found.carrier() == held.carrier {
             "card 0"
+        } else {
+            "this one"
         };
         assert_eq!(stops, text_of(row, "backward"), "{what}");
         assert_eq!(CardRecord::of(&before[2], network), None);
@@ -394,7 +406,7 @@ fn a_walk_of_something_else_is_an_error() {
     let new = placed(card(1, "Ana", false), &steps[1]);
     let answer = |steps: Vec<&ParsedTx>, end| replacement(&held, &new, &Walk::for_test(steps, end));
     let [t0, t1, t2] = [&steps[0], &steps[1], &steps[2]];
-    let proven = WalkEnd::Proven;
+    let proven = WalkEnd::proven_for_test();
     assert_eq!(answer(vec![t0, t1], proven), Ok(Replacement::Replace));
     let wrong = Err(BuildError::NotThatTransaction);
     for path in [vec![], vec![t1], vec![t0], vec![t1, t2], vec![t0, t1, t2]] {
@@ -410,6 +422,7 @@ fn a_walk_of_something_else_is_an_error() {
         ),
         (WalkEnd::NotChecked, Replacement::NotChecked),
         (WalkEnd::NotProven, Replacement::Stranger),
+        (WalkEnd::SourceContradictsItself, Replacement::Stranger),
         (WalkEnd::ChainBroken, Replacement::Stranger),
         (WalkEnd::ChainEnded, Replacement::Stranger),
     ] {
@@ -490,7 +503,7 @@ fn replacement_and_taken_over_never_disagree() {
         let steps = chain_of(&records);
         let held = placed(first.clone(), &steps[0]);
         let new = placed(card.clone(), &steps[3]);
-        let walk = Walk::for_test(steps.iter().collect(), WalkEnd::Proven);
+        let walk = Walk::for_test(steps.iter().collect(), WalkEnd::proven_for_test());
         let taken = taken_over(&held, &walk).unwrap();
         let mut before = taken.iter().rev().filter(|c| c.carrier != new.carrier);
         let now = before.next().unwrap_or(&held);
@@ -537,7 +550,7 @@ fn a_hash_of_the_card_before_a_new_name_blocks() {
         let held = placed(first.clone(), &steps[0]);
         let ana = placed(renamed.clone(), &steps[1]);
         let new = placed(next.clone(), &steps[3]);
-        let walk = Walk::for_test(steps.iter().collect(), WalkEnd::Proven);
+        let walk = Walk::for_test(steps.iter().collect(), WalkEnd::proven_for_test());
         assert_eq!(replacement(&held, &new, &walk), Ok(want));
         let taken = taken_over(&held, &walk).unwrap();
         assert_eq!(taken[0], ana);
