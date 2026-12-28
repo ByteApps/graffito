@@ -2646,6 +2646,39 @@ fn a_real_node_searches_for_notebooks_once_and_names_places() {
     let ends: Vec<u32> = watch_wallet_descriptors(&node).into_iter().map(|(_, end)| end).collect();
     assert!(ends.len() >= 4 && ends.iter().all(|end| *end >= 530), "{ends:?}");
 
+    // Core has widened the range by its keypool, and refuses the first one now. The
+    // account is imported again if the mark is missing, says failed, or is about an
+    // import that the node did not get; not if only the answer to it was lost.
+    let first_address = fresh.address(0, 0).unwrap().address;
+    let mark = || {
+        let info = node.rpc(Some(&watch_wallet()), "getaddressinfo", serde_json::json!([first_address]));
+        info["labels"][0].as_str().unwrap().split(':').map(str::to_string).collect::<Vec<_>>()
+    };
+    let done = mark();
+    assert_eq!((done[0].as_str(), done[1].as_str()), ("graffito-search", "done"));
+    let changed = |state: &str, at: usize, value: &str| {
+        let mut mark = mark();
+        mark[1] = state.into();
+        mark[at] = value.into();
+        mark.join(":")
+    };
+    let (stamp, begun) = (mark()[5].clone(), 1);
+    let cases: [(&str, &dyn Fn() -> String, u32); 4] = [
+        ("missing", &String::new, 1),
+        ("failed", &|| changed("begun", 4, "0"), 1),
+        ("not received", &|| changed("begun", 5, &stamp), 1),
+        ("answer lost", &|| changed("begun", begun, "begun"), 0),
+    ];
+    for (name, label, imports) in cases {
+        node.rpc(Some(&watch_wallet()), "setlabel", serde_json::json!([first_address, label()]));
+        let (client, proxy) = new_client();
+        client.register_notebooks(&[&used, &fresh], 0).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(calls(&proxy, "importdescriptors"), imports, "{name}");
+        assert_eq!(mark()[1], "done", "{name}");
+        eprintln!("mark {name}: {imports} imports, registered");
+    }
+    assert_eq!(mark()[2], "999", "the range as the node has it");
+
     // What the app does at the next start: nothing is searched again.
     let (client, proxy) = new_client();
     client.register_notebooks(&[&fresh, &used], 0).expect("already searched for");

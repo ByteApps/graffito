@@ -474,8 +474,11 @@ impl<T: Transport> ChainClient<T> {
     }
 
     /// Who spent each of these coins: one answer per coin, in the order asked. A spender
-    /// is given only if its bytes have the id it was named by and spend the coin; who
-    /// signed it is not looked at. An error, also about one coin, answers none of them:
+    /// is given only if its bytes have the id it was named by and spend the coin; that
+    /// a real one is the server's word. **The signature is not checked:** the id does not
+    /// cover the witness, so a server can invent a spender with a junk witness. The caller
+    /// checks the signature (`Signed::check_spend`) before the answer counts for
+    /// docs/NOTE-FORMAT.md 9.3. An error, also about one coin, answers none of them:
     /// no connection, or a server that names a wrong transaction.
     ///
     /// Esplora and Electrum answer for every coin whose transaction they have. Electrum
