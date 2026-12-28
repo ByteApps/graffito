@@ -643,6 +643,8 @@ KEY_NAMES_RS = (
     "from_bip86", "entropy_to_indices", "entropy_to_mnemonic", "mnemonic_to_seed", "Xprv", "to_xprv", "derive_hardened",
     "derive_path", "seed_mnemonic", "seed_master", "derive_leaf", "derive_spending_leaf", "taproot_tweak_seckey",
     "MlKemSecret",
+    # notes_core::note_format::self_note
+    "SelfNoteKey", "seal_self_note", "open_self_note", "PrivateText",
     # the bip39 and bitcoin crates' own types
     "Mnemonic", "Xpriv",
 )
