@@ -44,12 +44,14 @@ use std::time::Duration;
 
 use bitcoin::Address;
 use serde::{Deserialize, Serialize};
+use notes_core::note_format::parse::{split_outpoint, Outpoint, Txid};
 use sha2::{Digest, Sha256};
 
 use crate::Error;
 
 use super::core_rpc::colons_only_in_ipv6;
 use super::esplora_shape;
+use super::places::{self, contradiction, tx_from_hex, txid_from_hex, txid_hex, BlockPlace, RawTx, Spender, TxPlace};
 use super::transport::Transport;
 
 /// Connect timeout for a fresh Electrum TCP stream.
@@ -62,6 +64,10 @@ const RW_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most request lines in a group ([`ElectrumTransport::call_together`]).
 const MOST_LINES: usize = 20;
+
+/// The most transactions of a script that are looked at for the one that spends a coin.
+/// Anybody can add to them by paying the script.
+const MOST_CANDIDATES: usize = 200;
 
 /// One JSON-RPC call's outcome, kept distinct from [`Error`] so
 /// [`ElectrumTransport::transaction_get`] can pattern-match on the RPC
@@ -153,6 +159,26 @@ fn tx_result_of(txid: &str, outcome: ElectrumOutcome) -> Result<serde_json::Valu
         }
         other => result_of(other),
     }
+}
+
+/// `None` if the server answered with an error: it did not say. No answer stays an error.
+fn told(outcome: ElectrumOutcome) -> Result<Option<serde_json::Value>, Error> {
+    match outcome {
+        ElectrumOutcome::RpcError { .. } => Ok(None),
+        other => result_of(other).map(Some),
+    }
+}
+
+/// Whether a `listunspent` result has this output.
+fn lists_unspent(unspent: &serde_json::Value, txid: &str, vout: u32) -> Result<bool, Error> {
+    let bad = || no_result("blockchain.scripthash.listunspent");
+    let mut found = false;
+    for coin in unspent.as_array().ok_or_else(bad)? {
+        let made_by = coin.get("tx_hash").and_then(|v| v.as_str()).ok_or_else(bad)?;
+        let index = coin.get("tx_pos").and_then(|v| v.as_u64()).ok_or_else(bad)?;
+        found |= made_by == txid && index == u64::from(vout);
+    }
+    Ok(found)
 }
 
 /// An answer that is not what the method gives. Never read as "nothing there": a
@@ -401,6 +427,125 @@ impl ElectrumTransport {
             answers.insert(at, outcome_of(&answer));
         }
         Ok(answers.into_values().collect())
+    }
+
+    /// The outcome of each request, in the order asked, in groups. After a group that is
+    /// too late the rest goes one by one, as in [`Self::answer_group`].
+    fn call_many(&self, requests: Vec<(&str, serde_json::Value)>) -> Result<Vec<ElectrumOutcome>, Error> {
+        self.request_count.fetch_add(requests.len() as u32, Ordering::Relaxed);
+        let mut outcomes = Vec::new();
+        let mut alone = false;
+        for group in requests.chunks(MOST_LINES) {
+            if !alone {
+                match self.call_together(group.to_vec()) {
+                    Ok(answers) => {
+                        outcomes.extend(answers);
+                        continue;
+                    }
+                    Err(NoAnswer::TooLate(_)) => alone = true,
+                    Err(NoAnswer::Failed(m)) => return Err(Error::Transport(m)),
+                }
+            }
+            for (method, params) in group {
+                match self.call_raw(method, params.clone()) {
+                    ElectrumOutcome::Transport(m) => return Err(Error::Transport(m)),
+                    answer => outcomes.push(answer),
+                }
+            }
+        }
+        Ok(outcomes)
+    }
+
+    /// The transactions with these ids; `None` for one that the server lacks.
+    fn raw_txs(&self, txids: &[Txid]) -> Result<Vec<Option<RawTx>>, Error> {
+        let ask = |id: &Txid| ("blockchain.transaction.get", serde_json::json!([txid_hex(id), false]));
+        let outcomes = self.call_many(txids.iter().map(ask).collect())?;
+        let read = |(id, outcome): (&Txid, ElectrumOutcome)| match outcome {
+            ElectrumOutcome::RpcError { code: Some(2), .. } => Ok(None),
+            other => tx_from_hex(id, &hex_text(result_of(other)?)?).map(Some),
+        };
+        txids.iter().zip(outcomes).map(read).collect()
+    }
+
+    /// The transaction in the history of a script that spends `coin`, which the server
+    /// does not list as unspent. `seen` has the transactions that this question has
+    /// fetched so far: several coins can have the same script.
+    fn spender_in(
+        &self,
+        history: &serde_json::Value,
+        coin: &Outpoint,
+        seen: &mut BTreeMap<Txid, Option<RawTx>>,
+    ) -> Result<Spender, Error> {
+        let made_by = txid_hex(&split_outpoint(coin).0);
+        let entries = history_entries(history)?;
+        let made_at = entries.iter().find(|(id, _)| *id == made_by).map_or(0, |(_, height)| *height);
+        // In a block before that of the coin nothing can spend it.
+        let later = entries.iter().filter(|(id, height)| *id != made_by && (*height <= 0 || *height >= made_at));
+        let later = later.map(|(id, _)| txid_from_hex(id)).collect::<Result<Vec<_>, _>>()?;
+        if later.len() > MOST_CANDIDATES {
+            return Ok(Spender::NotKnown);
+        }
+        for group in later.chunks(MOST_LINES) {
+            let missing: Vec<Txid> = group.iter().filter(|id| !seen.contains_key(*id)).copied().collect();
+            seen.extend(missing.iter().copied().zip(self.raw_txs(&missing)?));
+            for txid in group {
+                if let Some((raw, _)) = seen[txid].as_ref().filter(|(_, tx)| places::spends(tx, coin)) {
+                    return Ok(Spender::Transaction { txid: *txid, raw: raw.clone() });
+                }
+            }
+        }
+        Ok(Spender::NotKnown)
+    }
+
+    /// One try of [`Transport::tx_places`]: `None` where the answers do not fit together,
+    /// as they do when a block arrives between them.
+    fn places_once(&self, txids: &[Txid]) -> Result<Vec<Option<TxPlace>>, Error> {
+        let ask = |id: &Txid| ("blockchain.transaction.get", serde_json::json!([txid_hex(id), true]));
+        let outcomes = self.call_many(txids.iter().map(ask).collect())?;
+        let tip = self.tip_height()?;
+        let mut found = vec![Some(TxPlace::NotKnown); txids.len()];
+        let mut in_blocks = Vec::new();
+        let mut requests = Vec::new();
+        for (at, (txid, outcome)) in txids.iter().zip(outcomes).enumerate() {
+            let Some(tx) = told(outcome)? else {
+                continue;
+            };
+            let bad = || no_result("blockchain.transaction.get");
+            tx_from_hex(txid, tx.get("hex").and_then(|v| v.as_str()).ok_or_else(bad)?)?;
+            let confirmations = tx.get("confirmations").and_then(|v| v.as_u64()).unwrap_or(0);
+            let Some(hash) = tx.get("blockhash").and_then(|v| v.as_str()).filter(|_| confirmations > 0) else {
+                found[at] = Some(TxPlace::Waiting);
+                continue;
+            };
+            let height = (tip + 1).checked_sub(confirmations).and_then(|h| u32::try_from(h).ok());
+            let Some(height) = height else {
+                found[at] = None;
+                continue;
+            };
+            in_blocks.push((at, height, txid_from_hex(hash)?));
+            requests.push(("blockchain.block.header", serde_json::json!([height])));
+            requests.push(("blockchain.transaction.get_merkle", serde_json::json!([txid_hex(txid), height])));
+        }
+        let mut outcomes = self.call_many(requests)?.into_iter();
+        let mut next = || outcomes.next().expect("one outcome per request");
+        for (at, height, hash) in in_blocks {
+            let (header, proof) = (told(next())?, told(next())?);
+            let header = header.and_then(|h| hex::decode(h.as_str()?).ok());
+            let Some(header) = header.filter(|h| places::header_hash(h) == hash) else {
+                found[at] = None;
+                continue;
+            };
+            let position = match proof {
+                Some(proof) => {
+                    let proof = serde_json::from_value(proof);
+                    let proof = proof.map_err(|_| no_result("blockchain.transaction.get_merkle"))?;
+                    Some(places::proven_position(&txids[at], height, &header, &proof)?)
+                }
+                None => None,
+            };
+            found[at] = Some(TxPlace::InBlock(BlockPlace { height, hash, position }));
+        }
+        Ok(found)
     }
 
     /// The texts of a group of paths, as [`Transport::get_text`] gives them.
@@ -743,11 +888,13 @@ impl ElectrumTransport {
 /// address.
 fn scripthash_for_address(address: &str) -> Option<String> {
     let addr = Address::from_str(address.trim()).ok()?.assume_checked();
-    let script = addr.script_pubkey();
-    let digest = Sha256::digest(script.as_bytes());
-    let mut bytes: Vec<u8> = digest.to_vec();
+    Some(scripthash(addr.script_pubkey().as_bytes()))
+}
+
+fn scripthash(script: &[u8]) -> String {
+    let mut bytes: Vec<u8> = Sha256::digest(script).to_vec();
     bytes.reverse();
-    Some(hex::encode(bytes))
+    hex::encode(bytes)
 }
 
 impl Transport for ElectrumTransport {
@@ -828,6 +975,48 @@ impl Transport for ElectrumTransport {
         }
         texts.extend(self.answer_group(&group, &mut alone)?);
         Ok(texts)
+    }
+
+    /// The script of a coin is in the transaction that made it. Whether the coin is
+    /// unspent, and what else its script is in, then takes one more round trip. "Nobody"
+    /// is only what the server lists as unspent.
+    fn spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
+        let made_by: Vec<Txid> = coins.iter().map(|coin| split_outpoint(coin).0).collect();
+        let made = self.raw_txs(&made_by)?;
+        let script = |(coin, tx): (&Outpoint, &Option<RawTx>)| {
+            tx.as_ref().and_then(|(_, tx)| tx.output_at(coin)).map(|output| scripthash(&output.script_pubkey))
+        };
+        let scripts: Vec<Option<String>> = coins.iter().zip(&made).map(script).collect();
+        let ask = |script: &String| {
+            let params = serde_json::json!([script]);
+            [("blockchain.scripthash.listunspent", params.clone()), ("blockchain.scripthash.get_history", params)]
+        };
+        let mut seen = BTreeMap::new();
+        let mut outcomes = self.call_many(scripts.iter().flatten().flat_map(ask).collect())?.into_iter();
+        let mut found = Vec::new();
+        for (coin, script) in coins.iter().zip(&scripts) {
+            if script.is_none() {
+                found.push(Spender::NotKnown);
+                continue;
+            }
+            let mut next = || told(outcomes.next().expect("one outcome per request"));
+            let (unspent, history) = (next()?, next()?);
+            let (made_by, vout) = split_outpoint(coin);
+            found.push(match (unspent, history) {
+                (Some(unspent), _) if lists_unspent(&unspent, &txid_hex(&made_by), vout)? => Spender::Nobody,
+                (_, Some(history)) => self.spender_in(&history, coin, &mut seen)?,
+                _ => Spender::NotKnown,
+            });
+        }
+        Ok(found)
+    }
+
+    fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
+        let mut found = self.places_once(txids)?;
+        if found.contains(&None) {
+            found = self.places_once(txids)?;
+        }
+        found.into_iter().map(|place| place.ok_or_else(contradiction)).collect()
     }
 
     fn post_text(&self, path: &str, body: String) -> Result<String, Error> {
@@ -1988,5 +2177,244 @@ mod tests {
         let failed = t.get_texts(&stats_paths(10..40));
         assert!(matches!(&failed, Err(Error::Transport(m)) if m.contains("closed")), "{failed:?}");
         assert_eq!(*groups.lock().unwrap(), [true]);
+    }
+
+    // ---- who spent a coin, and the place of a transaction ----
+
+    use super::super::places::tests::{block_of, made, script, strangers, Made};
+    use notes_core::Network;
+    use serde_json::json;
+
+    /// What a made-up server has: transactions with their heights (0: waiting), each in
+    /// the history of the scripts named with it, and the outputs it lists as unspent.
+    #[derive(Clone, Default)]
+    struct Indexed {
+        txs: Vec<(Made, i64)>,
+        histories: HashMap<String, Vec<(String, i64)>>,
+        unspent: Vec<(String, String, u32)>,
+        errors: Vec<&'static str>,
+        tip: i64,
+    }
+
+    impl Indexed {
+        fn add(&mut self, tx: &Made, height: i64, scripts: &[&[u8]]) {
+            self.txs.push((tx.clone(), height));
+            for script in scripts {
+                self.histories.entry(scripthash(script)).or_default().push((tx.id.clone(), height));
+            }
+        }
+        fn unspent(&mut self, script: &[u8], tx: &Made, vout: u32) {
+            self.unspent.push((scripthash(script), tx.id.clone(), vout));
+        }
+        /// The block at this height: header and proofs, in the order of `txs`.
+        fn block(&self, height: i64) -> (Vec<u8>, Vec<(String, serde_json::Value)>) {
+            let txs: Vec<Made> = self.txs.iter().filter(|(_, h)| *h == height).map(|(t, _)| t.clone()).collect();
+            let (header, proofs) = block_of(&txs, height as u32);
+            (header, txs.into_iter().map(|t| t.id).zip(proofs).collect())
+        }
+        fn answer(&self, method: &str, params: &serde_json::Value) -> Result<serde_json::Value, (i64, String)> {
+            if self.errors.contains(&method) {
+                return Err((1, "no".into()));
+            }
+            let asked = params[0].as_str().unwrap_or("");
+            match method {
+                "blockchain.transaction.get" => {
+                    let found = self.txs.iter().find(|(t, _)| t.id == asked);
+                    let (tx, height) = found.ok_or((2, "No such mempool or blockchain transaction".into()))?;
+                    if params[1] == false {
+                        return Ok(json!(tx.hex));
+                    }
+                    if *height <= 0 {
+                        return Ok(json!({"hex": tx.hex}));
+                    }
+                    let block = txid_hex(&places::header_hash(&self.block(*height).0));
+                    Ok(json!({"hex": tx.hex, "blockhash": block, "confirmations": self.tip - height + 1}))
+                }
+                "blockchain.scripthash.get_history" => {
+                    let list = self.histories.get(asked).cloned().unwrap_or_default();
+                    Ok(list.into_iter().map(|(id, h)| json!({"tx_hash": id, "height": h})).collect())
+                }
+                "blockchain.scripthash.listunspent" => {
+                    let mine = self.unspent.iter().filter(|(script, ..)| script == asked);
+                    Ok(mine.map(|(_, id, vout)| json!({"tx_hash": id, "tx_pos": vout, "height": 1, "value": 1000})).collect())
+                }
+                "blockchain.headers.subscribe" => Ok(json!({"height": self.tip, "hex": ""})),
+                "blockchain.block.header" => Ok(json!(hex::encode(self.block(params[0].as_i64().unwrap()).0))),
+                "blockchain.transaction.get_merkle" => {
+                    let proofs = self.block(params[1].as_i64().unwrap()).1;
+                    Ok(proofs.into_iter().find(|(id, _)| id == asked).ok_or((1, "not in the block".to_string()))?.1)
+                }
+                other => panic!("not expected: {other}"),
+            }
+        }
+        fn serve(self) -> (ChainClient<AnyTransport>, MockElectrumServer) {
+            let server = MockElectrumServer::start(move |method, params| self.answer(method, params));
+            let transport = AnyTransport::new(&format!("electrum+{}", server.url()), None).unwrap();
+            (ChainClient::new(transport, Network::Regtest), server)
+        }
+    }
+
+    /// A transaction with two coins, and one that spends the second.
+    fn two_coins() -> (Made, Made, Indexed) {
+        let coins = made(&strangers(1)[0].coin(0), &[&script(1), &script(2)]);
+        let spender = made(&coins.coin(1), &[&script(3)]);
+        let mut chain = Indexed { tip: 50, ..Indexed::default() };
+        chain.add(&coins, 10, &[&script(1), &script(2)]);
+        chain.unspent(&script(1), &coins, 0);
+        (coins, spender, chain)
+    }
+
+    fn named(tx: &Made) -> Spender {
+        Spender::Transaction { txid: tx.txid, raw: tx.raw() }
+    }
+
+    #[test]
+    fn who_spent_a_coin_comes_from_the_history_of_its_script() {
+        for height in [0, -1, 10, 12] {
+            let (coins, spender, mut chain) = two_coins();
+            // Other payments to the script come first.
+            for other in &strangers(30)[1..] {
+                chain.add(other, 11, &[&script(2)]);
+            }
+            chain.add(&spender, height, &[&script(2), &script(3)]);
+            let (client, server) = chain.serve();
+            let lacking = strangers(40).remove(39);
+            let asked = [coins.coin(1), coins.coin(0), lacking.coin(0), coins.coin(2)];
+            let found = client.who_spent(&asked).unwrap();
+            assert_eq!(found, [named(&spender), Spender::Nobody, Spender::NotKnown, Spender::NotKnown]);
+            // The coins, their scripts, and two groups of candidates.
+            assert_eq!(server.connections.lock().unwrap().len(), 4);
+            assert_eq!(client.who_spent(&[]).unwrap(), []);
+            // A second coin of the script asks for no transaction again.
+            server.connections.lock().unwrap().clear();
+            assert_eq!(client.who_spent(&[coins.coin(1), coins.coin(1)]).unwrap(), [named(&spender), named(&spender)]);
+            assert_eq!(server.connections.lock().unwrap().len(), 4);
+        }
+    }
+
+    #[test]
+    fn electrum_never_says_nobody_when_it_could_not_tell() {
+        // Neither listed as unspent, nor is there a spender.
+        let (coins, spender, chain) = two_coins();
+        assert_eq!(chain.serve().0.who_spent(&[coins.coin(1)]).unwrap(), [Spender::NotKnown]);
+        for refused in ["blockchain.scripthash.get_history", "blockchain.scripthash.listunspent"] {
+            let (_, _, mut chain) = two_coins();
+            chain.errors.push(refused);
+            assert_eq!(chain.serve().0.who_spent(&[coins.coin(1)]).unwrap(), [Spender::NotKnown], "{refused}");
+        }
+        // The other output of the same script is the one that is unspent.
+        let (_, _, mut chain) = two_coins();
+        chain.unspent(&script(2), &coins, 0);
+        chain.unspent(&script(2), &spender, 1);
+        assert_eq!(chain.serve().0.who_spent(&[coins.coin(1)]).unwrap(), [Spender::NotKnown]);
+        // More transactions than are looked at, the spender the last one.
+        for (others, expected) in [(199, named(&spender)), (200, Spender::NotKnown)] {
+            let (_, _, mut chain) = two_coins();
+            for other in &strangers(others + 1)[1..] {
+                chain.add(other, 11, &[&script(2)]);
+            }
+            chain.add(&spender, 12, &[&script(2)]);
+            assert_eq!(chain.serve().0.who_spent(&[coins.coin(1)]).unwrap(), [expected]);
+        }
+    }
+
+    #[test]
+    fn a_malformed_or_wrong_electrum_answer_about_a_spender_is_an_error() {
+        let (coins, spender, chain) = two_coins();
+        let ask = |method: &'static str, answer: serde_json::Value| {
+            let mut chain = chain.clone();
+            chain.add(&spender, 12, &[&script(2)]);
+            let server = MockElectrumServer::start(move |m, p| if m == method { Ok(answer.clone()) } else { chain.answer(m, p) });
+            let transport = AnyTransport::new(&format!("electrum+{}", server.url()), None).unwrap();
+            ChainClient::new(transport, Network::Regtest).who_spent(&[coins.coin(1)])
+        };
+        for answer in [json!(null), json!({}), json!([{}]), json!([{"tx_hash": coins.id}])] {
+            for method in ["blockchain.scripthash.listunspent", "blockchain.scripthash.get_history"] {
+                assert!(matches!(ask(method, answer.clone()), Err(Error::Json(_))), "{method} {answer}");
+            }
+        }
+        // Other bytes than those of the id, for the coin and for a candidate.
+        assert!(ask("blockchain.transaction.get", json!(spender.hex)).is_err());
+        assert!(ask("blockchain.transaction.get", json!(coins.hex)).is_err());
+        assert!(ask("blockchain.transaction.get", json!(null)).is_err());
+        let dead = AnyTransport::new("electrum+tcp://127.0.0.1:1", None).unwrap();
+        let dead = ChainClient::new(dead, Network::Regtest).who_spent(&[coins.coin(1)]);
+        assert!(matches!(dead, Err(Error::Transport(_))));
+    }
+
+    #[test]
+    fn electrum_gives_the_block_and_the_position() {
+        let mut chain = Indexed { tip: 50, ..Indexed::default() };
+        let txs = strangers(7);
+        for tx in &txs[..5] {
+            chain.add(tx, 20, &[]);
+        }
+        chain.add(&txs[5], 0, &[]);
+        let hash = places::header_hash(&chain.block(20).0);
+        let ids: Vec<Txid> = txs.iter().map(|t| t.txid).collect();
+        let at = |position| TxPlace::InBlock(BlockPlace { height: 20, hash, position });
+        let mut expected: Vec<TxPlace> = (0..5).map(|n| at(Some(n))).collect();
+        expected.extend([TxPlace::Waiting, TxPlace::NotKnown]);
+        let (client, server) = chain.clone().serve();
+        assert_eq!(client.tx_places(&ids).unwrap(), expected);
+        // The transactions, the tip, and one group of headers and proofs.
+        assert_eq!(server.connections.lock().unwrap().len(), 3);
+        // A server without proofs.
+        chain.errors.push("blockchain.transaction.get_merkle");
+        assert_eq!(chain.serve().0.tx_places(&ids[..1]).unwrap(), [at(None)]);
+    }
+
+    #[test]
+    fn a_block_that_arrives_between_two_answers_is_asked_about_again() {
+        let mut chain = Indexed { tip: 50, ..Indexed::default() };
+        let tx = strangers(1).remove(0);
+        chain.add(&tx, 20, &[]);
+        let hash = places::header_hash(&chain.block(20).0);
+        for (wrong_tips, ends_well) in [(1, true), (2, false)] {
+            let chain = chain.clone();
+            let tips = std::sync::atomic::AtomicU32::new(0);
+            let server = MockElectrumServer::start(move |method, params| {
+                if method == "blockchain.headers.subscribe" && tips.fetch_add(1, Ordering::Relaxed) < wrong_tips {
+                    return Ok(json!({"height": 51}));
+                }
+                match (method, params[0].as_i64()) {
+                    ("blockchain.block.header", Some(21)) => Ok(json!("00".repeat(80))),
+                    ("blockchain.transaction.get_merkle", _) if params[1] == 21 => Err((1, "not in the block".into())),
+                    _ => chain.answer(method, params),
+                }
+            });
+            let client = ChainClient::new(ElectrumTransport::new(&server.url()).unwrap(), Network::Regtest);
+            let found = client.tx_places(&[tx.txid]);
+            if ends_well {
+                assert_eq!(found.unwrap(), [TxPlace::InBlock(BlockPlace { height: 20, hash, position: Some(0) })]);
+            } else {
+                assert!(matches!(found, Err(Error::Json(_))));
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_whose_proof_or_transaction_is_another_one_is_an_error() {
+        let mut chain = Indexed { tip: 50, ..Indexed::default() };
+        let txs = strangers(3);
+        for tx in &txs {
+            chain.add(tx, 20, &[]);
+        }
+        let wrong_proof = chain.block(20).1[1].1.clone();
+        let wrong_tx = json!({"hex": txs[1].hex, "confirmations": 31});
+        let odd = [
+            ("blockchain.transaction.get_merkle", wrong_proof),
+            ("blockchain.transaction.get_merkle", json!({})),
+            ("blockchain.transaction.get", wrong_tx),
+            ("blockchain.transaction.get", json!(null)),
+            ("blockchain.headers.subscribe", json!({})),
+        ];
+        for (method, answer) in odd {
+            let chain = chain.clone();
+            let shown = format!("{method} {answer}");
+            let server = MockElectrumServer::start(move |m, p| if m == method { Ok(answer.clone()) } else { chain.answer(m, p) });
+            let client = ChainClient::new(ElectrumTransport::new(&server.url()).unwrap(), Network::Regtest);
+            assert!(client.tx_places(&[txs[0].txid]).is_err(), "{shown}");
+        }
     }
 }

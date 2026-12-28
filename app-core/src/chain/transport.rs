@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use notes_core::note_format::parse::{Outpoint, Txid};
 use zeroize::Zeroizing;
 
 use crate::Error;
@@ -9,6 +10,7 @@ use crate::Error;
 use super::core_rpc::{userinfo_end, CoreRpcTransport};
 use super::electrum::ElectrumTransport;
 use super::http_client::{http_client, is_loopback_base};
+use super::places::{self, Spender, TxPlace};
 
 pub trait Transport {
     fn get_text(&self, path: &str) -> Result<String, Error>;
@@ -19,6 +21,19 @@ pub trait Transport {
     /// things at once overrides this; the texts stay the same.
     fn get_texts(&self, paths: &[String]) -> Result<Vec<String>, Error> {
         paths.iter().map(|path| self.get_text(path)).collect()
+    }
+
+    /// Who spent each of these coins, one answer per coin and in that order. Not
+    /// checked: [`super::ChainClient::who_spent`] is the way to ask. A backend that has
+    /// no Esplora paths for it overrides this.
+    fn spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
+        places::esplora_spenders(self, coins)
+    }
+
+    /// Where each of these transactions is, likewise: see
+    /// [`super::ChainClient::tx_places`].
+    fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
+        places::esplora_places(self, txids)
     }
 
     /// Count of `get_text`/`post_text` calls made through this transport
@@ -345,6 +360,20 @@ impl Transport for AnyTransport {
             AnyTransport::Esplora(t) => t.get_texts(paths),
             AnyTransport::Core(t) => t.get_texts(paths),
             AnyTransport::Electrum(t) => t.get_texts(paths),
+        }
+    }
+    fn spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
+        match self {
+            AnyTransport::Esplora(t) => t.spenders(coins),
+            AnyTransport::Core(t) => t.spenders(coins),
+            AnyTransport::Electrum(t) => t.spenders(coins),
+        }
+    }
+    fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
+        match self {
+            AnyTransport::Esplora(t) => t.tx_places(txids),
+            AnyTransport::Core(t) => t.tx_places(txids),
+            AnyTransport::Electrum(t) => t.tx_places(txids),
         }
     }
     fn post_text(&self, path: &str, body: String) -> Result<String, Error> {
