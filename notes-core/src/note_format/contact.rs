@@ -87,37 +87,54 @@ impl PlacedCard {
 }
 
 /// Whether `new` takes the place of `held` (7.6). `walk` goes from the carrier of
-/// `held` to that of `new`.
+/// `held` to that of `new`. What stands before `new` is taken over first, as in
+/// [`taken_over`], and `new` is judged from the last card taken, so the two agree.
+///
+/// THE CALLER COMPARES FIRST: a `new` that equals `held`, or a card of
+/// [`taken_over`] on this walk, is one it holds already. Here that is no next card,
+/// so the answer would be [`Replacement::Stranger`].
 pub fn replacement(
     held: &PlacedCard,
     new: &PlacedCard,
     walk: &Walk<'_>,
 ) -> Result<Replacement, BuildError> {
-    if !new.card.follows(&held.card) {
-        return Ok(Replacement::Stranger);
-    }
-    match walk.end {
-        WalkEnd::Proven => {}
-        WalkEnd::WaitingForConfirmation => return Ok(Replacement::WaitingForConfirmation),
-        WalkEnd::NotChecked => return Ok(Replacement::NotChecked),
+    let unproven = match walk.end {
+        WalkEnd::Proven => None,
+        WalkEnd::WaitingForConfirmation => Some(Replacement::WaitingForConfirmation),
+        WalkEnd::NotChecked => Some(Replacement::NotChecked),
         WalkEnd::NotProven | WalkEnd::ChainBroken | WalkEnd::ChainEnded => {
             return Ok(Replacement::Stranger)
         }
+    };
+    if unproven.is_some() && walk.steps.is_empty() {
+        let may = new.card.follows(&held.card);
+        return Ok(unproven.filter(|_| may).unwrap_or(Replacement::Stranger));
     }
     let records = walk.records(held)?;
-    if walk.steps.last().map(|tx| tx.txid()) != Some(new.carrier) {
-        return Err(BuildError::NotThatTransaction);
-    }
-    Ok(if takes_the_place(held, new, &records) {
+    let before = match unproven {
+        Some(_) => &records[..],
+        None if walk.steps.last().map(|tx| tx.txid()) != Some(new.carrier) => {
+            return Err(BuildError::NotThatTransaction)
+        }
+        None => &records[..records.len() - 1],
+    };
+    let (taken, from) = follow(held, before);
+    let now = taken.last().unwrap_or(held);
+    Ok(if !new.card.follows(&now.card) {
+        Replacement::Stranger
+    } else if let Some(no_answer) = unproven {
+        no_answer
+    } else if takes_the_place(now, new, &records[from..]) {
         Replacement::Replace
     } else {
         Replacement::Stranger
     })
 }
 
-/// Conditions 3 to 5 of 7.6 for a card that opens the commitment. `records` are
-/// those of the proven steps, from the carrier of `held` to the transaction that has
-/// to carry `new`.
+/// Conditions 3 to 5 of 7.6 for a card that opens the commitment. `held` is the last
+/// card taken over, and `records` are those of the proven steps from its carrier to
+/// the transaction that has to carry `new`. None between them brings the promise, or
+/// it would have been taken over.
 fn takes_the_place(held: &PlacedCard, new: &PlacedCard, records: &[Option<CardRecord>]) -> bool {
     let Some((Some(last), before)) = records.split_last() else {
         return false;
@@ -125,9 +142,8 @@ fn takes_the_place(held: &PlacedCard, new: &PlacedCard, records: &[Option<CardRe
     if !new.is(last) {
         return false;
     }
-    let mut promised = held.card.has_promise();
+    let promised = held.card.has_promise();
     for record in before.iter().skip(1).flatten() {
-        promised |= with_the_promise(&held.card, record).is_some();
         match &record.recorded {
             // The held card recorded again takes no place.
             Recorded::Hash(hash) => {
@@ -170,11 +186,17 @@ fn with_the_promise(held: &Card, record: &CardRecord) -> Option<Card> {
 ///
 /// It takes what `walk` has proven, however it ended.
 pub fn taken_over(held: &PlacedCard, walk: &Walk<'_>) -> Result<Vec<PlacedCard>, BuildError> {
-    let mut taken: Vec<PlacedCard> = Vec::new();
     if walk.steps.is_empty() {
-        return Ok(taken);
+        return Ok(Vec::new());
     }
-    let records = walk.records(held)?;
+    Ok(follow(held, &walk.records(held)?).0)
+}
+
+/// The one rule behind [`replacement`] and [`taken_over`]: the cards taken over on
+/// `records`, and the place in them of the card held then. The first record is that
+/// of `held`.
+fn follow(held: &PlacedCard, records: &[Option<CardRecord>]) -> (Vec<PlacedCard>, usize) {
+    let mut taken: Vec<PlacedCard> = Vec::new();
     // Where the card stands that is held now.
     let mut from = 0;
     for (at, record) in records.iter().enumerate().skip(1) {
@@ -197,7 +219,7 @@ pub fn taken_over(held: &PlacedCard, walk: &Walk<'_>) -> Result<Vec<PlacedCard>,
             from = at;
         }
     }
-    Ok(taken)
+    (taken, from)
 }
 
 /// Where a transaction stands, in the order of 9.7: the lower block, in one block the

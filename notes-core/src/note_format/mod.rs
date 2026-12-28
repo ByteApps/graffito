@@ -136,6 +136,8 @@ pub enum BuildError {
     NotReplaceable,
     /// The text or the record cannot be written.
     Text(WriteError),
+    /// A card hash was given without its card.
+    CardHashWithoutCard,
     /// The note was not sealed.
     Seal(self_note::SealError),
     /// The finished transaction is not what was asked for. It must not go out.
@@ -163,6 +165,7 @@ impl core::fmt::Display for BuildError {
             BuildError::NotEnoughMoney => "not enough money",
             BuildError::TooLarge => "too large for one transaction",
             BuildError::NotReplaceable => "the fee of this transaction cannot be raised",
+            BuildError::CardHashWithoutCard => "the card itself is needed for its hash",
             BuildError::Text(e) => return e.fmt(f),
             BuildError::Seal(e) => return e.fmt(f),
             BuildError::Differs(what) => {

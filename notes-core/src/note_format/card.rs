@@ -131,6 +131,8 @@ impl UncheckedCard {
         if !ml_kem_half_ok(card.receive_key()) {
             return Err(CardError::MlKemKey);
         }
+        // Checks 4 and 5 go key by key here, not check by check as in 7.4. That changes
+        // which key an error names, never whether the card is refused.
         if !x25519_key_ok(x25519_half(card.receive_key())) {
             return Err(CardError::X25519Key);
         }

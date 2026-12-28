@@ -17,7 +17,7 @@ use super::own_cards::*;
 use super::parse::{outpoint, Outpoint, ParsedTx};
 use super::paths::{note_keys, CARD_KEYS, PROOF_KEYS};
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
-use super::xwing::{x25519_key_ok, XWingKey};
+use super::xwing::{x25519_key_ok, XWingKey, RECEIVE_KEY_LEN};
 use crate::bip32::{Xprv, HARDENED};
 use crate::Network;
 
@@ -80,6 +80,12 @@ pub(super) fn noise(seed: u64, len: usize) -> Vec<u8> {
     out
 }
 
+fn receive_key(key: &XWingKey) -> [u8; RECEIVE_KEY_LEN] {
+    let mut out = [0; RECEIVE_KEY_LEN];
+    key.write_public_key(&mut out);
+    out
+}
+
 // --- keys ---
 
 /// Appendix C of draft-connolly-cfrg-xwing-kem-11: seed, SHA-256 of the public key.
@@ -101,7 +107,7 @@ fn x_wing_public_keys_of_the_draft() {
         ),
     ] {
         let key = XWingKey::from_seed(&hex::decode(seed).unwrap().try_into().unwrap());
-        assert_eq!(hex::encode(Sha256::digest(key.public_key())), public);
+        assert_eq!(hex::encode(Sha256::digest(receive_key(&key))), public);
     }
 }
 
@@ -123,7 +129,7 @@ fn vectors_of_card_keys() {
         for (g, want) in by_number(row, "card_seeds") {
             let keys = CardKeys::from_master(&master, network, notebook, g).unwrap();
             assert_eq!(keys.receive.seed[..], want);
-            let public = Sha256::digest(keys.receive.public_key()).to_vec();
+            let public = Sha256::digest(receive_key(&keys.receive)).to_vec();
             assert_eq!(public, by_number(row, "card_public_key_sha256")[&g]);
         }
         // The copy key belongs to sealing, which is not here yet; its path and its
@@ -167,7 +173,9 @@ fn vectors_of_proof_keys() {
             let keys = CardKeys::from_master(&master, Network::Regtest, 0, g).unwrap();
             assert_eq!(keys.proof.secret[..], want);
             let public = &by_number(row, "proof_keys")[&g];
-            assert_eq!(keys.proof.public_key()[..], public[..]);
+            let mut written = [0; 32];
+            keys.proof.write_public_key(&mut written);
+            assert_eq!(written[..], public[..]);
             let card = cards_of(n).card(g, "", false).unwrap();
             assert_eq!(card.card().proof_key()[..], public[..]);
         }

@@ -11,7 +11,7 @@ use super::card_record::{CardRecord, Recorded};
 use super::kdf::kdf;
 use super::parse::Outpoint;
 use super::paths::{network_byte, note_keys, receive_chain, CARD_KEYS, PROOF_KEYS};
-use super::xwing::{x25519_public, XWingKey};
+use super::xwing::{write_x25519_public, XWingKey};
 use crate::bip32::Xprv;
 use crate::keys::hash160;
 use crate::{Error, Network};
@@ -41,9 +41,9 @@ pub struct ProofKey {
 }
 
 impl ProofKey {
-    /// `proof(g)`, the key in the card.
-    pub fn public_key(&self) -> [u8; 32] {
-        x25519_public(&self.secret)
+    /// Writes `proof(g)`, the key in the card. As [`XWingKey::write_public_key`].
+    pub fn write_public_key(&self, out: &mut [u8; 32]) {
+        write_x25519_public(&self.secret, out);
     }
 }
 
@@ -153,9 +153,15 @@ impl OwnCards {
             let mailbox = mailboxes.derive_normal(2 * u32::from(number))?;
             let head = &mut own.heads[usize::from(number)];
             head[..MAILBOX_AT].copy_from_slice(&[network_byte(network), number]);
-            head[MAILBOX_AT..RECEIVE_KEY_AT].copy_from_slice(&hash160(&mailbox.pubkey()?));
-            head[RECEIVE_KEY_AT..PROOF_KEY_AT].copy_from_slice(&keys.receive.public_key());
-            head[PROOF_KEY_AT..NEXT_AT].copy_from_slice(&keys.proof.public_key());
+            let mailbox = Zeroizing::new(mailbox.pubkey()?);
+            let mailbox = Zeroizing::new(hash160(&*mailbox));
+            head[MAILBOX_AT..RECEIVE_KEY_AT].copy_from_slice(&*mailbox);
+            let receive = &mut head[RECEIVE_KEY_AT..PROOF_KEY_AT];
+            let receive = receive.try_into().expect("the length of the key");
+            keys.receive.write_public_key(receive);
+            let proof = &mut head[PROOF_KEY_AT..NEXT_AT];
+            let proof = proof.try_into().expect("the length of the key");
+            keys.proof.write_public_key(proof);
             head[NEXT_AT..].copy_from_slice(&*next);
             *next = commitment(head);
         }

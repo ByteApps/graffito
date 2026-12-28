@@ -67,20 +67,19 @@ impl XWingKey {
         Expanded { ml_kem, x25519 }
     }
 
-    /// The public key: that of ML-KEM-768, then that of X25519.
-    pub fn public_key(&self) -> [u8; RECEIVE_KEY_LEN] {
+    /// Writes the public key: that of ML-KEM-768, then that of X25519. Into a place of
+    /// the caller, because the key of a card that is not published is sensitive (7.3).
+    pub fn write_public_key(&self, out: &mut [u8; RECEIVE_KEY_LEN]) {
         let key = self.expand();
-        let mut out = [0; RECEIVE_KEY_LEN];
         let (ml_kem, x25519) = out.split_at_mut(ML_KEM_LEN);
-        ml_kem.copy_from_slice(&key.ml_kem.encapsulation_key().to_bytes());
-        x25519.copy_from_slice(&x25519_public(&key.x25519));
-        out
+        ml_kem.copy_from_slice(&Zeroizing::new(key.ml_kem.encapsulation_key().to_bytes())[..]);
+        write_x25519_public(&key.x25519, x25519.try_into().expect("32 bytes are left"));
     }
 }
 
-/// X25519(secret, 9).
-pub(super) fn x25519_public(secret: &[u8; X25519_LEN]) -> [u8; X25519_LEN] {
-    x25519(*secret, X25519_BASEPOINT_BYTES)
+/// Writes X25519(secret, 9).
+pub(super) fn write_x25519_public(secret: &[u8; X25519_LEN], out: &mut [u8; X25519_LEN]) {
+    out.copy_from_slice(&*Zeroizing::new(x25519(*secret, X25519_BASEPOINT_BYTES)));
 }
 
 /// The key check of FIPS 203, section 7.2, on the ML-KEM half (7.4, check 3).

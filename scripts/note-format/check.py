@@ -723,29 +723,52 @@ def walk(*args):
 
 
 def replace_card(view, contact, new, net):  # 7.6
-    """(result, contact). A card is (bytes, origin, carrier txid); a contact is a card and the stored name."""
-    old = contact["card"]
-    if not opens_commitment(old[0], new[0], net):
+    """(result, contact). A card is (bytes, origin, carrier txid); a contact is a card and the stored name. The new card is
+    held against the last card taken over before it, so this never differs from contact_at."""
+    result, path = walk_path(view, *contact["card"], new[2])
+    now, start = follow(contact, path[:-1] if result == "proven" else path, net)
+    if not opens_commitment(now["card"][0], new[0], net):
         return "stranger", contact
-    result, path = walk_path(view, *old, new[2])
     if result in ("waiting-for-confirmation", "not-checked"):
         return result, contact
-    last, promised = path[-1] if path else None, promises(old[0])
-    if (result != "proven" or last.inputs[0][0] != new[1] or
-            card_record(last, net) not in (b"\xff\x01\x03" + new[0], b"\xff\x01\x06" + card_hash(new[0], new[1]))):
+    if result != "proven" or not takes_place(now["card"][0], new, path[start:], net):
         return "stranger", contact
+    return "replaced", {"card": new, "name": contact["name"]}
+
+
+def takes_place(old, new, path, net):
+    """7.6, conditions 3 to 5, for a card that opens the commitment. path: from the last record taken over to the new card."""
+    if not carries(path[-1], *new[:2], net):
+        return False
     for tx in path[1:-1]:
         rec = card_record(tx, net)  # one that cannot be read takes no place
-        promised = promised or adds_promise(old[0], tx, net)
-        if rec[:3] == b"\xff\x01\x06" and rec[3:] in (card_hash(with_promise(old[0], x), tx.inputs[0][0]) for x in (0, 1)):
-            continue  # the card the reader holds, recorded again, with the promise or without
-        if rec[:3] == b"\xff\x01\x03" and promised and not promises(rec[3:]):
+        if rec[:3] == b"\xff\x01\x06" and rec[3:] in (card_hash(with_promise(old, x), tx.inputs[0][0]) for x in (0, 1)):
+            continue  # the card the reader holds, recorded again
+        if rec[:3] == b"\xff\x01\x03" and promises(old) and not promises(rec[3:]):
             continue  # it could not be accepted (condition 5), so it takes no place
-        if rec[:3] == b"\xff\x01\x06" or rec[:3] == b"\xff\x01\x03" and opens_commitment(old[0], rec[3:], net):
-            return "stranger", contact  # the place of the successor is taken, or may be
-    if promised and not promises(new[0]):
-        return "stranger", contact  # the promise never goes away without a question (7.8)
-    return "replaced", {"card": new, "name": contact["name"]}
+        if rec[:3] == b"\xff\x01\x06" or rec[:3] == b"\xff\x01\x03" and opens_commitment(old, rec[3:], net):
+            return False  # the place of the successor is taken, or may be
+    return promises(new[0]) or not promises(old)  # the promise never goes away without a question (7.8)
+
+
+def carries(tx, card, origin, net):  # 7.6, condition 3; 7.7
+    """tx spends origin first, and its record is the card itself or its hash."""
+    return tx.inputs[0][0] == origin and card_record(tx, net) in (
+        b"\xff\x01\x03" + card, b"\xff\x01\x06" + card_hash(card, origin))
+
+
+def follow(contact, path, net):
+    """7.6, 7.8: what a reader takes over on proven steps: (the contact after them, the place of its card in path)."""
+    start = 0
+    for i, tx in enumerate(path[1:], 1):
+        rec, card = card_record(tx, net), contact["card"][0]
+        new = (rec[3:], tx.inputs[0][0], tx.txid)
+        if adds_promise(card, tx, net):
+            new = (new[0] if rec[2] == CARD else with_promise(card), *new[1:])
+        elif rec[:3] != b"\xff\x01\x03" or not opens_commitment(card, new[0], net) or not takes_place(card, new, path[start:i + 1], net):
+            continue
+        contact, start = {"card": new, "name": contact["name"]}, i
+    return contact, start
 
 
 def adds_promise(card, tx, net):
@@ -758,14 +781,7 @@ def adds_promise(card, tx, net):
 def contact_at(view, contact, target, net):
     """7.8: (verdict of 9.3, the contact as it is at target). The reader takes over what it meets on the way."""
     result, path = walk_path(view, *contact["card"], target)
-    for tx in path[1:]:
-        rec, card = card_record(tx, net), contact["card"][0]
-        if adds_promise(card, tx, net):
-            card = rec[3:] if rec[2] == CARD else with_promise(card)
-            contact = {"card": (card, tx.inputs[0][0], tx.txid), "name": contact["name"]}
-        elif rec[:3] == b"\xff\x01\x03":
-            contact = replace_card(view, contact, (rec[3:], tx.inputs[0][0], tx.txid), net)[1]
-    return result, contact
+    return result, follow(contact, path, net)[0]
 
 
 def is_own(view, scripts, tx):
@@ -1636,6 +1652,17 @@ def build():
     promise0, _ = hashed(t1, 1, with_promise(card0))
     after_promise, after_promise_card = full(promise0, 2, card1)
     after_promise2, after_promise2_card = full(promise0, 2, with_promise(card1))
+    # The card is held against the last one taken over: the same card with the promise, under another name, or the next card
+    bea0, bea1 = with_promise(card(a, 0, com[1], "Bea")), with_promise(card1)
+    bea_whole, _ = full(t1, 1, bea0)
+    bea_again, _ = hashed(bea_whole, 2, bea0)
+    after_bea, after_bea_card = hashed(bea_again, 3, bea1)
+    unknown, _ = hashed(t1, 1, eve)
+    promise_late, _ = hashed(unknown, 2, with_promise(card0))
+    after_late, after_late_card = hashed(promise_late, 3, bea1)
+    unknown_late, _ = hashed(promise0, 2, eve)
+    after_unknown, after_unknown_card = full(unknown_late, 3, bea1)
+    second, second_card = full(real, 2, card(a, 2, com[3], "Ana"))
     c_fund = Tx([[bytes(36), SEQUENCE]], [(50_000, thief.script(0, 1))])
     elsewhere = spend(c_fund, thief.coin_key(0, 1), [(49_000, thief.script(1, 0)),
                                                                   *map(ret, split_record(b"\xff\x01\x03" + card1, 80))],
@@ -1652,7 +1679,14 @@ def build():
             ("card 1 now with the promise", [promised1], True, promised1_card),
             ("card 1 without the promise, behind the promise for card 0", [promise0, after_promise], True, after_promise_card),
             ("card 1 with the promise, behind the promise for card 0", [promise0, after_promise2], True, after_promise2_card),
-            ("card 1 on another notebook's chain", [c_fund, elsewhere], True, (card1, elsewhere.inputs[0][0], elsewhere.txid))]
+            ("card 1 on another notebook's chain", [c_fund, elsewhere], True, (card1, elsewhere.inputs[0][0], elsewhere.txid)),
+            ("card 1 behind card 0 with the promise and another name, and the hash of that card", [bea_whole, bea_again, after_bea],
+             True, after_bea_card),
+            ("card 1 behind a hash the reader cannot open and then the promise for card 0", [unknown, promise_late, after_late],
+             True, after_late_card),
+            ("card 1 behind the promise for card 0 and then a hash the reader cannot open", [promise0, unknown_late, after_unknown],
+             True, after_unknown_card),
+            ("card 2 behind card 1, which the reader takes over first", [real, second], True, second_card)]
     v["card_replacement"] = {"contact": {"card": "card.card", "origin": origin.hex(), "carrier": t0.txid.hex(),
                                          "name": contact["name"]},
                              "chain_before": [t.raw().hex() for t in base], "rows": []}
@@ -2094,7 +2128,10 @@ def build():
     v["card_shared"] = {"card_file": file.hex(),
                         "card_link": "graffito:card/f/" + base64.urlsafe_b64encode(file).decode().rstrip("="),
                         "pointer_for_txid": t0.txid.hex(),
-                        "pointer": "graffito:card/" + bech32m("gcard", bytes([REGTEST]) + t0.txid)}
+                        "pointer": "graffito:card/" + bech32m("gcard", bytes([REGTEST]) + t0.txid),
+                        "file_of_a_card_on_the_chain": {
+                            "card_file": (b"GFC1" + b"".join(real_card)).hex(), "transaction": real.raw().hex(),
+                            "accepted": carries(real, *real_card[:2], REGTEST)}}
     v["sizes"] = costs()
     return v
 

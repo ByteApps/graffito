@@ -194,7 +194,11 @@ fn vectors_of_sizes() {
                     .unwrap()
             }
             "Card-hash record or card pointer behind a public note, added" => {
-                let with = public(vec![], 80, Some(Trailer::CardHash([5; 32])));
+                let card = a_card(0, "", false);
+                let with = Draft::public_with_card(start, vec![], &text(80), &card).unwrap();
+                let with = with
+                    .build(&[], Cards::Next(0), change(), rate(2), LOCK_TIME)
+                    .unwrap();
                 let added = with.vsize() - public(vec![], 80, None).vsize();
                 assert_eq!(added, number_of(row, "vbytes") as u64);
                 assert_eq!(rate(2).fee(added), number_of(row, "fee_sats_at_2") as u64);
@@ -524,9 +528,11 @@ fn every_public_note_comes_back() {
         pay(p2pkh, 546),
         pay(p2wpkh(1), 294),
     ];
+    let card = a_card(0, "Ana", false);
+    let hash = card.card().hash(&first(900_000).coin().outpoint);
     let trailers = [
         None,
-        Some(Trailer::CardHash([5; 32])),
+        Some(Trailer::CardHash(hash)),
         Some(Trailer::CardPointer([6; 32])),
     ];
     let change = script_at(1, 4);
@@ -538,7 +544,14 @@ fn every_public_note_comes_back() {
     ] {
         for to in [&people[..0], &people] {
             for trailer in trailers {
-                let draft = Draft::public(first(900_000), to.to_vec(), text, trailer).unwrap();
+                let (start, people) = (first(900_000), to.to_vec());
+                let draft = match trailer {
+                    Some(Trailer::CardHash(_)) => {
+                        Draft::public_with_card(start, people, text, &card)
+                    }
+                    _ => Draft::public(start, people, text, trailer),
+                };
+                let draft = draft.unwrap();
                 let fee_rate = FeeRate::per_kvb(1_234).unwrap();
                 let tx = draft
                     .build(&[], Cards::Next(0), change.clone(), fee_rate, LOCK_TIME)
@@ -1068,6 +1081,34 @@ fn a_card_hash_is_that_of_the_card_and_input_0() {
     assert_eq!(hash_from(origin, &card), want);
     assert_ne!(hash_from(coin(1, 9_000, 0, 1), &card), want);
     assert_ne!(hash_from(origin, &a_card(0, "Ana", true)), want);
+}
+
+/// Behind a text the origin is input 0 as well, and a hash without its card is not
+/// taken (7.2).
+#[test]
+fn a_card_hash_behind_a_text_is_made_from_the_card() {
+    let (start, card) = (first(9_000), a_card(0, "Ana", true));
+    let draft = Draft::public_with_card(start, vec![], "Hi", &card).unwrap();
+    let tx = draft
+        .build(&[], Cards::Next(0), p2wpkh(9), rate(2), LOCK_TIME)
+        .unwrap();
+    let hash = card.card().hash(&start.coin().outpoint);
+    let want = Note::Public {
+        text: "Hi".into(),
+        trailer: Some(Trailer::CardHash(hash)),
+    };
+    let class = classify(&finish(&tx, rate(2)));
+    assert_eq!(
+        class,
+        Class::Step {
+            note: want,
+            change: 0
+        }
+    );
+    let refused = Draft::public(start, vec![], "Hi", Some(Trailer::CardHash(hash)));
+    assert_eq!(refused.err(), Some(BuildError::CardHashWithoutCard));
+    let pointer = Some(Trailer::CardPointer([5; 32]));
+    assert!(Draft::public(start, vec![], "Hi", pointer).is_ok());
 }
 
 /// A caller that says "no open chain" is held against the coins (9.7).

@@ -388,14 +388,31 @@ struct Replaced {
 }
 
 impl Draft {
-    /// Public text, to nobody or to recipients.
+    /// Public text, to nobody or to recipients. A card hash as `trailer` is refused:
+    /// only [`Self::public_with_card`] knows its origin.
     pub fn public(
         first: FirstInput,
         recipients: Vec<TxOut>,
         text: &str,
         trailer: Option<Trailer>,
     ) -> Result<Self, BuildError> {
+        if matches!(trailer, Some(Trailer::CardHash(_))) {
+            return Err(BuildError::CardHashWithoutCard);
+        }
         let data = public_note(text, trailer).map_err(BuildError::Text)?;
+        Ok(Self::new(first, recipients, data))
+    }
+
+    /// Public text with the hash of the own card behind it. Else as
+    /// [`Self::card_hash`].
+    pub fn public_with_card(
+        first: FirstInput,
+        recipients: Vec<TxOut>,
+        text: &str,
+        card: &OwnCard,
+    ) -> Result<Self, BuildError> {
+        let hash = Trailer::CardHash(card.card().hash(&first.coin.outpoint));
+        let data = public_note(text, Some(hash)).map_err(BuildError::Text)?;
         Ok(Self::new(first, recipients, data))
     }
 

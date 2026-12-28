@@ -7,7 +7,7 @@
 use serde_json::Value;
 
 use super::card::{Card, CardError};
-use super::card_record::{own_card_records, CardRecord, WrittenCards};
+use super::card_record::{own_card_records, CardRecord, Recorded, WrittenCards};
 use super::card_tests::{a_card, cards_of, check, noise};
 use super::chain_tests::{raw_tx, script_at, Mine, Pool};
 use super::coins::Facts;
@@ -166,7 +166,7 @@ fn vectors_of_card_replacement() {
             count("stranger"),
             count("waiting-for-confirmation")
         ),
-        (7, 5, 1)
+        (10, 6, 1)
     );
 }
 
@@ -394,7 +394,8 @@ fn a_walk_of_something_else_is_an_error() {
         (WalkEnd::ChainBroken, Replacement::Stranger),
         (WalkEnd::ChainEnded, Replacement::Stranger),
     ] {
-        assert_eq!(answer(vec![t0, t1], end), Ok(want));
+        assert_eq!(answer(vec![t0], end), Ok(want));
+        assert_eq!(answer(vec![], end), Ok(want));
     }
 }
 
@@ -428,6 +429,75 @@ fn a_reader_follows_several_cards_and_keeps_them_all() {
     assert_eq!(taken_over(&held, &none), Ok(vec![]));
 }
 
+/// One rule for both answers: on every chain of three more records, a next card is
+/// replaced exactly when it is taken over at the same place. What is never accepted:
+/// other keys, a card without a promise that was in force, and one behind a hash
+/// since the last card taken that is not of that card.
+#[test]
+fn replacement_and_taken_over_never_disagree() {
+    let first = card(0, "", false);
+    let foreign = cards_of(1).card(1, "Ana", true).unwrap().card().clone();
+    // The card, and whether it stands there itself or by its hash.
+    let kinds = [
+        (card(0, "", true), false),
+        (card(0, "Ana", true), true),
+        (card(0, "Ana", true), false),
+        (card(1, "Eve", false), false),
+        (card(1, "Ana", false), true),
+        (card(1, "Ana", true), true),
+        (card(2, "Ana", true), true),
+        (foreign.clone(), true),
+    ];
+    type Make = Box<dyn Fn(&Outpoint) -> Vec<u8>>;
+    let make = |(card, itself): &(Card, bool)| -> Make {
+        match itself {
+            true => Box::new(whole(card.clone())),
+            false => Box::new(hashed(card.clone())),
+        }
+    };
+    let made: Vec<_> = kinds.iter().map(make).collect();
+    let start = hashed(first.clone());
+    let (mut replaced, mut refused) = (0, 0);
+    // The last two kinds only come last, and card 0 never does.
+    let codes = (0..6).flat_map(|a| (0..6).flat_map(move |b| (4..8).map(move |c| [a, b, c])));
+    for picked in codes {
+        let card = &kinds[picked[2]].0;
+        let mut records: Vec<Record<'_>> = vec![&start];
+        records.extend(picked.iter().map(|k| &*made[*k] as Record<'_>));
+        let steps = chain_of(&records);
+        let held = placed(first.clone(), &steps[0]);
+        let new = placed(card.clone(), &steps[3]);
+        let walk = Walk::for_test(steps.iter().collect(), WalkEnd::Proven);
+        let taken = taken_over(&held, &walk).unwrap();
+        let mut before = taken.iter().rev().filter(|c| c.carrier != new.carrier);
+        let now = before.next().unwrap_or(&held);
+
+        let answer = replacement(&held, &new, &walk).unwrap() == Replacement::Replace;
+        let next = taken.last() == Some(&new) && new.card.number() != now.card.number();
+        assert_eq!(answer, next, "{picked:?}");
+        if !answer {
+            refused += 1;
+            continue;
+        }
+        assert!(
+            new.card.follows(&now.card) && new.card != foreign,
+            "{picked:?}"
+        );
+        assert!(
+            new.card.has_promise() || !now.card.has_promise(),
+            "{picked:?}"
+        );
+        let at = steps.iter().position(|tx| tx.txid() == now.carrier);
+        for k in &picked[at.unwrap()..2] {
+            let (card, itself) = &kinds[*k];
+            let same = card.with_promise(true) == now.card.with_promise(true);
+            assert!(*itself || same, "{picked:?}");
+        }
+        replaced += 1;
+    }
+    assert!(replaced > 10 && refused > 100, "{replaced} {refused}");
+}
+
 // --- handing over ---
 
 #[test]
@@ -436,7 +506,7 @@ fn vectors_of_a_card_that_is_handed_over() {
     let row = &all["card_shared"];
     let held = the_contact(&all);
     let network = Network::Regtest;
-    assert_eq!(row.as_object().unwrap().len(), 4);
+    assert_eq!(row.as_object().unwrap().len(), 5);
 
     assert_eq!(held.to_file(), bytes_of(row, "card_file"));
     assert_eq!(held.to_link(), text_of(row, "card_link"));
@@ -458,6 +528,15 @@ fn vectors_of_a_card_that_is_handed_over() {
     );
     // Behind this one is a hash, so there is no card to take.
     assert_eq!(pointer.card_in(t0), Err(HandOverError::NotRecorded));
+
+    // A file may also name a transaction that carries the card itself.
+    let row = &row["file_of_a_card_on_the_chain"];
+    let file = PlacedCard::from_file(&bytes_of(row, "card_file"), network).unwrap();
+    let tx = ParsedTx::parse(&bytes_of(row, "transaction")).unwrap();
+    let whole = CardRecord::of(&tx, network).unwrap();
+    assert!(matches!(whole.recorded(), Recorded::Card(_)));
+    assert_eq!(row["accepted"], file.check_carrier(&tx).is_ok());
+    assert_eq!(row["accepted"], true);
 }
 
 #[test]

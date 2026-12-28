@@ -663,8 +663,10 @@ A reader that holds card `g` accepts a new card without asking only if **all** o
 2. `H("next-card", first 1,302 bytes of the new card)` equals `next` of the old card. The card *opens the commitment*.
 3. The transaction that carries the new card (kind 03), or its hash (kind 06), is **proven** to lie on the chain of the old
    card (9.3).
-4. It is the **first** card or card-hash record after the old card's transaction on that walk that opens the commitment. The
-   reader looks at every such record in between:
+4. It is the **first** card or card-hash record after the old card's transaction on that walk that opens the commitment.
+   *The old card* is the last one the reader took over on the way, by this section or by 7.8, and *its transaction* is
+   that record: the reader first takes over everything before the new card, in order, and then judges the new card from
+   there, in all five conditions. The reader looks at every such record in between:
    - kind 03 that does not open the commitment: skipped;
    - kind 03 that opens it, but has no promise while one is in force (condition 5): skipped, since it could not be accepted;
    - any other kind 03 that opens it: the place is taken, the new card is refused here;
@@ -738,8 +740,8 @@ card link = "graffito:card/f/" || base64url(card file), without padding
 ```
 
 The card file goes as a file, a link (about 1,860 characters) or an animated QR code. The reader checks 7.4, computes
-`card_hash`, and looks at the transaction: its input 0 spends `origin`, and it carries exactly this hash in a record that
-counts by 7.6. If the transaction is there and this does not hold, the reader refuses the file. Until it has looked, a new contact's card is usable for writing (a card that replaces another one waits for 7.6), but nothing from its
+`card_hash`, and looks at the transaction: its input 0 spends `origin`, and it carries exactly this hash (kind 06), or this
+card itself (kind 03), in a record that counts by 7.6. If the transaction is there and this does not hold, the reader refuses the file. Until it has looked, a new contact's card is usable for writing (a card that replaces another one waits for 7.6), but nothing from its
 chain counts as proven. The txid is only a place to look; it is not in the hash.
 
 "Free" means free apart from this record: 46 vB behind a public note, 156 vB as a transaction of its own; 92 or 312 sats
