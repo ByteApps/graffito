@@ -15,11 +15,12 @@ use super::coins::Facts;
 use super::contact::{replacement, taken_over, PlacedCard, Replacement, Standing};
 use super::hint::*;
 use super::output::data_script;
-use super::parse::{outpoint, Outpoint, ParsedTx, Txid};
+use super::parse::{outpoint, split_outpoint, Outpoint, ParsedTx, Txid};
 use super::record::{Trailer, END_RECORD, PAYMENT_RECORD};
 use super::signed::*;
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
 use super::walk::*;
+use super::BuildError;
 use crate::address::p2wpkh_script_pubkey;
 use crate::keys::hash160;
 use crate::tx::{Transaction, TxOut, Utxo};
@@ -1667,7 +1668,14 @@ fn own_records_that_wait_have_one_order() {
             height: 9,
             index: 0,
         };
-        let all = known.iter().enumerate().map(|(at, tx)| {
+        let signed: Vec<Signed> = known[..given.len() + in_block.len()]
+            .iter()
+            .map(|tx| {
+                let (spent, _) = split_outpoint(&tx.inputs()[0].spends);
+                Signed::at(tx.clone(), 0, (facts.transaction)(&spent).unwrap()).unwrap()
+            })
+            .collect();
+        let all = signed.iter().enumerate().map(|(at, tx)| {
             let waits = at < given.len();
             (tx, if waits { Standing::Waiting } else { block })
         });
@@ -1675,9 +1683,9 @@ fn own_records_that_wait_have_one_order() {
         let back = own_card_records(all.rev().collect::<Vec<_>>(), &facts).unwrap();
         assert_eq!(forth, back, "whatever the order they are given in");
         let twice = own_card_records(
-            known[..given.len()]
+            signed[..given.len()]
                 .iter()
-                .chain(&known[..given.len()])
+                .chain(&signed[..given.len()])
                 .map(|tx| (tx, Standing::Waiting)),
             &facts,
         )
@@ -1728,4 +1736,44 @@ fn own_records_that_wait_have_one_order() {
         assert_eq!(got, [id(first), id(&next)]);
     }
     assert!(against > 5 && along > 5, "{against} {along}");
+}
+
+/// A source needs no key to make up a transaction with a card record that spends an own
+/// coin. It does not get into the list: it is no [`Signed`], and one that is signed only
+/// at a later input, by somebody else, is refused there.
+#[test]
+fn an_own_record_is_signed_by_the_notebook() {
+    let (own, theirs) = (top_up(1, 1), top_up(2, 2));
+    let from = [coin(&own, 0, 1), coin(&theirs, 0, 2)];
+    let hash = a_card(3, "", false).card().hash(&from[0].at);
+    let record = Trailer::CardHash(hash).to_bytes();
+    let real = signed(&from, &[(9_000, script(1)), data(&record)]);
+    let made_up = with_witness(&real, 0, &[]);
+    let known = [&own, &theirs].map(|raw| ParsedTx::parse(raw).unwrap());
+    let written = WrittenCards::new(Network::Regtest);
+    let facts = Facts {
+        transaction: &|id| known.iter().find(|tx| tx.txid() == *id),
+        is_own: &|s| s == script(1),
+        cards_written: &written,
+        checked: &[],
+        not_allowed: &[],
+    };
+    let check = |raw: &[u8], at: usize| Signed::check(&id(raw), raw, at, &known[at]);
+    assert_eq!(check(&made_up, 0), Err(NotSigned::Witness));
+    let elsewhere = check(&made_up, 1).unwrap();
+    assert_eq!(elsewhere.tx().inputs()[0].spends, from[0].at);
+    let good = check(&real, 0).unwrap();
+    for at in [
+        Standing::Waiting,
+        Standing::InBlock {
+            height: 3,
+            index: 1,
+        },
+    ] {
+        let refused = own_card_records([(&elsewhere, at)], &facts);
+        assert_eq!(refused, Err(BuildError::NotThatTransaction));
+        let list = own_card_records([(&good, at)], &facts).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(*list[0].carrier(), good.tx().txid());
+    }
 }

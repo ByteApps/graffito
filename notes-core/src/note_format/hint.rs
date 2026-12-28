@@ -33,12 +33,21 @@ pub enum Hint {
 }
 
 /// The nearest card record before a note. Nothing about it is proven, and it is no
-/// [`super::walk::WalkEnd`], which is what says who a note is from:
+/// [`super::walk::Walk`], which is what says who a note is from. This compiles:
+///
+/// ```
+/// use notes_core::note_format::{contact::PlacedCard, sender::Sender, walk::Walk};
+/// fn shown(sender: &Sender, card: &PlacedCard, walk: &Walk) {
+///     let _ = sender.shown(&[7; 32], card, walk);
+/// }
+/// ```
+///
+/// and this does not:
 ///
 /// ```compile_fail,E0308
-/// use notes_core::note_format::{hint::Candidate, sender::{Sender, ShownSender}};
-/// fn shown(sender: &Sender, found: Candidate) -> ShownSender {
-///     sender.shown(&[7; 32], found, false, &[])
+/// use notes_core::note_format::{contact::PlacedCard, hint::Candidate, sender::Sender};
+/// fn shown(sender: &Sender, card: &PlacedCard, found: &Candidate) {
+///     let _ = sender.shown(&[7; 32], card, found);
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]

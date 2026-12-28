@@ -17,8 +17,9 @@ use super::contact::*;
 use super::hand_over::*;
 use super::hint::Hint;
 use super::output::record_note;
-use super::parse::{Outpoint, ParsedTx, Txid};
+use super::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use super::record::{Kind, Trailer};
+use super::signed::Signed;
 use super::tests::{bytes_of, rows, text_of, vectors};
 use super::walk::{Checked, Walk, WalkEnd};
 use super::walk_tests::Source;
@@ -284,7 +285,9 @@ fn vectors_of_card_records_that_count() {
             checked: &[],
             not_allowed: &[],
         };
-        let own = own_card_records(in_blocks(&chain.txs()), &facts).unwrap();
+        let signed = signed_ones(&chain.txs(), facts.transaction);
+        assert_eq!(signed.len(), chain.raws.len() - 1, "all but the top-up");
+        let own = own_card_records(in_blocks(&signed), &facts).unwrap();
         let ours = |r: &&CardRecord| *r.carrier() == tx.txid();
         assert_eq!(owner["counted"], own.iter().any(|r| ours(&r)), "{what}");
         let reported = own.iter().filter(ours).any(|r| !written.wrote(r));
@@ -312,8 +315,20 @@ fn vectors_of_card_records_that_count() {
     assert_eq!((counted, rows(group, "rows").len()), (6, 16));
 }
 
+/// Those of `txs` that are signed at input 0. `before` has the ones they spend from.
+fn signed_ones<'a>(
+    txs: &[ParsedTx],
+    before: impl Fn(&Txid) -> Option<&'a ParsedTx>,
+) -> Vec<Signed> {
+    let check = |tx: &ParsedTx| {
+        let (spent, _) = split_outpoint(&tx.inputs()[0].spends);
+        Signed::at(tx.clone(), 0, before(&spent)?).ok()
+    };
+    txs.iter().filter_map(check).collect()
+}
+
 /// Each transaction in the block after the one before it.
-fn in_blocks(txs: &[ParsedTx]) -> impl DoubleEndedIterator<Item = (&ParsedTx, Standing)> {
+fn in_blocks(txs: &[Signed]) -> impl DoubleEndedIterator<Item = (&Signed, Standing)> {
     txs.iter().enumerate().map(|(at, tx)| {
         let height = at as u32;
         (tx, Standing::InBlock { height, index: 0 })
@@ -346,8 +361,10 @@ fn vectors_of_own_card_records() {
         not_allowed: &[],
     };
     // The order comes from the blocks, not from the list.
-    let own = own_card_records(in_blocks(&given).rev(), &facts).unwrap();
-    assert_eq!(own, own_card_records(in_blocks(&given), &facts).unwrap());
+    let signed = signed_ones(&given, facts.transaction);
+    assert_eq!(signed.len(), given.len() - 2, "all but the two top-ups");
+    let own = own_card_records(in_blocks(&signed).rev(), &facts).unwrap();
+    assert_eq!(own, own_card_records(in_blocks(&signed), &facts).unwrap());
     let texts = |field| -> Vec<&str> {
         let list = rows(group, field).iter();
         list.map(|t| t.as_str().unwrap()).collect()
@@ -360,8 +377,9 @@ fn vectors_of_own_card_records() {
     );
     // The last one is B's, with a copy of the hash. It counts for a reader of B's
     // chain, and who made it cannot be told without the transaction before it.
-    let copied = &given[6];
-    assert!(CardRecord::of(copied, Network::Regtest).is_some());
+    let copied = signed.last().unwrap();
+    assert_eq!(copied.tx(), &given[6]);
+    assert!(CardRecord::of(copied.tx(), Network::Regtest).is_some());
     let nothing = Facts {
         transaction: &|_| None,
         ..facts

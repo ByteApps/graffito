@@ -11,6 +11,7 @@ use super::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use super::read::Note;
 use super::record::Trailer;
 use super::shape::{classify, Class};
+use super::signed::Signed;
 use super::BuildError;
 use crate::Network;
 
@@ -94,14 +95,40 @@ impl core::ops::Deref for OwnCardRecords {
 /// account is asked for, of ended and broken chains too, each with where it stands: that
 /// gives the order (9.7), whatever the order of `txs`. Those that wait come last, in the
 /// order of [`waiting_order`].
-/// [`BuildError::MissingTransaction`] if it cannot be told whether one is own.
+///
+/// Each one is signed at input 0, the coin of the notebook. A source needs no key to make up
+/// a transaction that spends an own coin, and could put a card record at the end of the
+/// list with it. That holds for one said to be in a block too: only that word is trusted
+/// (9.5), not that the owner signed. One that does not pass 9.2 is left out. If the
+/// transaction before it is missing it is not left out: then there is no list.
+///
+/// [`BuildError::MissingTransaction`] if it cannot be told whether one is own, and
+/// [`BuildError::NotThatTransaction`] for one that is signed at another input.
+///
+/// ```
+/// use notes_core::note_format::{card_record::*, coins::Facts, contact::Standing, signed::Signed};
+/// fn list(tx: &Signed, facts: &Facts) {
+///     let _ = own_card_records([(tx, Standing::Waiting)], facts);
+/// }
+/// ```
+///
+/// ```compile_fail,E0271
+/// use notes_core::note_format::{card_record::*, coins::Facts, contact::Standing, parse::ParsedTx};
+/// fn list(tx: &ParsedTx, facts: &Facts) {
+///     let _ = own_card_records([(tx, Standing::Waiting)], facts);
+/// }
+/// ```
 pub fn own_card_records<'t>(
-    txs: impl IntoIterator<Item = (&'t ParsedTx, Standing)>,
+    txs: impl IntoIterator<Item = (&'t Signed, Standing)>,
     facts: &Facts<'_>,
 ) -> Result<OwnCardRecords, BuildError> {
     let (mut own, mut waiting) = (Vec::new(), BTreeMap::new());
     let mut waiting_own = BTreeMap::new();
-    for (tx, standing) in txs {
+    for (signed, standing) in txs {
+        if signed.input() != 0 {
+            return Err(BuildError::NotThatTransaction);
+        }
+        let tx = signed.tx();
         if standing == Standing::Waiting {
             waiting.insert(tx.txid(), tx);
         }

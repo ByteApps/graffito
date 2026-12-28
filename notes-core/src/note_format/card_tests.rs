@@ -640,7 +640,11 @@ fn the_search_after_a_restore_finds_every_number() {
         assert_eq!(found_in(&none), [None]);
     }
     let nothing = cards_of(0).after_restore(&OwnCardRecords(vec![]), None);
-    assert_eq!(nothing.promise, PromiseSetting::Off);
+    assert_eq!(nothing.promise, PromiseSetting::On, "the default");
+    // An own card without the promise says that the owner turned it off.
+    let without = record(&a_card(0, "", false), 1, 1);
+    let off = cards_of(0).after_restore(&OwnCardRecords(vec![without]), None);
+    assert_eq!(off.promise, PromiseSetting::Off);
 }
 
 /// A kind 03 record of somebody with the spending key: not one of ours, its name is

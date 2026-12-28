@@ -3,13 +3,14 @@
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::card::CardHash;
-use super::contact::{tag_still_counts, PlacedCard, Standing};
+use super::contact::{tag_still_counts, taken_over, PlacedCard, Standing};
 use super::inner::{Content, RecipientKeys, Tagged};
 use super::own_cards::{AllCardKeys, CardKeys};
 use super::parse::Txid;
 use super::sealing::same;
-use super::walk::WalkEnd;
+use super::walk::Walk;
 use super::xwing::{RECEIVE_KEY_LEN, X25519_LEN};
+use super::BuildError;
 
 /// The own card that opened a note: only its number and its public keys. Those are
 /// sensitive as long as the card is not published (7.3).
@@ -216,22 +217,26 @@ impl Sender {
     }
 
     /// The table of 9.6. `note` is the transaction of this note; a proof of another one
-    /// counts as none. `chain` is how the walk from the card of a contact to this note
-    /// ended, and `promised` whether the promise of that contact is in force at it (7.8).
-    /// `cards_on_chain` are the hashes of the card records that count on that walk, the
-    /// card it starts from included: [`super::walk::Walk::cards`].
+    /// counts as none. `walk` is the one from `contact`, a card of the contact, to it.
+    ///
+    /// Whether the promise is in force at the note (7.8) and which cards are on the chain
+    /// come from the walk, so they are those of the contact it proves.
+    /// [`BuildError::NotThatTransaction`] if the walk is not one from `contact`.
     pub fn shown(
         &self,
         note: &Txid,
-        chain: WalkEnd,
-        promised: bool,
-        cards_on_chain: &[CardHash],
-    ) -> ShownSender {
-        let proven = chain.proves(note);
-        match (self.tag, self.named) {
+        contact: &PlacedCard,
+        walk: &Walk<'_>,
+    ) -> Result<ShownSender, BuildError> {
+        // A proven walk ends at the note, so the last card taken over on it counts there.
+        let taken = taken_over(contact, walk)?;
+        let promised = taken.last().unwrap_or(contact).card.has_promise();
+        let proven = walk.end().proves(note);
+        Ok(match (self.tag, self.named) {
             (Tag::Right, Some(card)) => ShownSender::FromCard(card),
             (Tag::None | Tag::CardNotKnown, _) if proven && !promised => {
-                let is_there = |card: &CardHash| cards_on_chain.contains(card);
+                let on_chain = walk.cards();
+                let is_there = |card: &CardHash| on_chain.contains(card);
                 ShownSender::FromChain {
                     names_another_card: self.claimed.is_some_and(|card| !is_there(&card)),
                 }
@@ -239,6 +244,6 @@ impl Sender {
             _ if proven => ShownSender::OnChainNotChecked,
             (_, Some(card)) => ShownSender::SaysItIsFrom(card),
             (_, None) => ShownSender::Unknown,
-        }
+        })
     }
 }

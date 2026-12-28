@@ -151,6 +151,7 @@ impl OwnCard {
 /// Whether private notes carry the sender proof, after a restore (7.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromiseSetting {
+    /// Also without any own card record: it is the default.
     On,
     Off,
     /// The owner is asked. The answer set beforehand is on, the safe one.
@@ -278,6 +279,8 @@ impl OwnCards {
         let promise = match (on, unknown) {
             (true, _) => PromiseSetting::On,
             (false, true) => PromiseSetting::Ask,
+            // The default: nothing on the chain says that the owner turned it off.
+            (false, false) if records.is_empty() => PromiseSetting::On,
             (false, false) => PromiseSetting::Off,
         };
         AfterRestore {

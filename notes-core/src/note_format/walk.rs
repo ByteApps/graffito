@@ -112,7 +112,17 @@ impl Step {
 }
 
 /// A forward walk (9.3) from the carrier of a card. Only [`Checked::walk`] gives one, so
-/// every step in it is signed, in a block, and spends the change of the one before.
+/// every step in it is signed, in a block, and spends the change of the one before. This
+/// compiles:
+///
+/// ```
+/// use notes_core::note_format::walk::{Checked, Walk};
+/// fn walked(checked: &Checked) -> Walk<'_> {
+///     checked.walk()
+/// }
+/// ```
+///
+/// and this does not:
 ///
 /// ```compile_fail,E0451
 /// use notes_core::note_format::walk::{Walk, WalkEnd};
@@ -139,12 +149,36 @@ impl Walk<'_> {
         }
     }
 
+    /// From `held` over steps with these records to the transaction with the id 0, which has
+    /// none: the one of [`WalkEnd::proven_for_test`].
+    #[cfg(test)]
+    pub(super) fn over_for_test(held: &PlacedCard, records: &[CardRecord], end: WalkEnd) -> Self {
+        let first = CardRecord {
+            recorded: super::card_record::Recorded::Hash(held.card.hash(&held.origin)),
+            origin: held.origin,
+            carrier: held.carrier,
+        };
+        let records = core::iter::once(&first).chain(records);
+        let step = |record: &CardRecord| Step {
+            txid: record.carrier,
+            record: Some(record.clone()),
+        };
+        let note = Step {
+            txid: [0; 32],
+            record: None,
+        };
+        Walk {
+            steps: records.map(step).chain([note]).collect(),
+            end,
+        }
+    }
+
     pub fn end(&self) -> WalkEnd {
         self.end
     }
 
-    /// The hashes of the card records on it, for [`super::sender::Sender::shown`].
-    pub fn cards(&self) -> Vec<CardHash> {
+    /// The hashes of the card records on it, that of the card it starts from included.
+    pub(super) fn cards(&self) -> Vec<CardHash> {
         let records = self.steps.iter().filter_map(|step| step.record.as_ref());
         records.map(CardRecord::hash).collect()
     }

@@ -9,7 +9,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::build::{Draft, FeeRate, MIN_CHANGE};
 use super::card::{Card, UncheckedCard, HEAD_LEN, MIN_CARD_LEN, PROOF_KEY_AT, RECEIVE_KEY_AT};
-use super::card_record::{Present, WrittenCards};
+use super::card_record::{CardRecord, Present, Recorded, WrittenCards};
 use super::card_tests::{a_card, cards_of, master, noise};
 use super::coins::{Cards, Coin, Facts, FirstInput, Place};
 use super::contact::{PlacedCard, Standing};
@@ -24,7 +24,7 @@ use super::sealing::{body_key, commitment, context, Draws};
 use super::self_note::{open_self_note, OpenError as SelfNoteError, SealError, SelfNoteKey};
 use super::sender::*;
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
-use super::walk::WalkEnd;
+use super::walk::{Walk, WalkEnd};
 use super::xwing::{encaps, EncapsSeed, SharedSecret, XWingKey, CIPHERTEXT_LEN, RECEIVE_KEY_LEN};
 use super::{BuildError, WriteError, MAX_PAYLOAD_BYTES};
 use crate::crypt::{open_aad, seal_with_nonce_aad};
@@ -715,7 +715,7 @@ fn vectors_of_the_sender_proof() {
     let (key, proof) = (sent_key(A), proof_key(A, 0));
     let cases = rows(group, "rows");
     assert_eq!(cases.len(), 26);
-    let (mut right, mut made_again) = (0, 0);
+    let (mut right, mut made_again, mut later) = (0, 0, 0);
     for row in cases {
         let what = text_of(row, "what");
         let to = hexes(row, "recipient_scripts");
@@ -753,19 +753,26 @@ fn vectors_of_the_sender_proof() {
         };
         let sender = got.sender(card_keys(C), &known, standing).unwrap();
         assert_eq!(tag_word(sender.tag()), text_of(row, "tag"), "{what}");
-        let chain = match text_of(row, "chain") {
+        let end = match text_of(row, "chain") {
             "proven" => WalkEnd::proven_for_test(),
             "chain-broken" => WalkEnd::ChainBroken,
             "not-proven" => WalkEnd::NotProven,
             other => panic!("{other}"),
         };
-        let shown = sender.shown(
-            &NOTE,
-            chain,
-            row["promise_in_force"].as_bool().unwrap(),
-            &[],
+        // Cards and places as in the rows: the promise stands on the chain already, or it
+        // comes on the way, and the walk takes it over.
+        let promised = row["promise_in_force"].as_bool().unwrap();
+        let comes_later = matches!(
+            what,
+            "the contact had the card without the promise, which was added before the note"
+                | "the same, the tag left out and the older card named"
         );
-        let shown = match shown {
+        let held = placed(&a_card(0, "Ana", promised && !comes_later));
+        let again = recorded(&a_card(0, "Ana", true));
+        let more = if comes_later { &[again][..] } else { &[] };
+        later += usize::from(comes_later);
+        let walk = Walk::over_for_test(&held, more, end);
+        let shown = match sender.shown(&NOTE, &held, &walk).unwrap() {
             ShownSender::FromCard(_) => "from the contact whose card is named",
             ShownSender::FromChain { .. } => "from the contact of the chain",
             ShownSender::OnChainNotChecked => "on the contact's chain, sender cannot be checked",
@@ -813,7 +820,7 @@ fn vectors_of_the_sender_proof() {
             made_again += 1;
         }
     }
-    assert_eq!((right, made_again), (7, 4));
+    assert_eq!((right, made_again, later), (7, 4, 2));
 
     // The recipient can make the same tag, so it shows nothing to anybody else.
     let row = &cases[1];
@@ -1102,6 +1109,15 @@ fn placed(own: &OwnCard) -> PlacedCard {
     }
 }
 
+/// Its hash, recorded again further on the chain.
+fn recorded(own: &OwnCard) -> CardRecord {
+    CardRecord {
+        recorded: Recorded::Hash(own.card().hash(&[8; 36])),
+        origin: [8; 36],
+        carrier: [8; 32],
+    }
+}
+
 /// The promise and the proof go together, and the proof key is that of the card.
 #[test]
 fn the_sender_proof_is_made_when_the_card_promises_it_and_only_then() {
@@ -1209,11 +1225,14 @@ fn an_unproven_sender_never_looks_proven() {
         assert_eq!(sender.tag(), tag);
         for end in ends {
             for promised in [false, true] {
+                let held = placed(&a_card(0, "Ana", promised));
+                let shown = |note, end| {
+                    let walk = Walk::over_for_test(&held, &[], end);
+                    sender.shown(note, &held, &walk).unwrap()
+                };
                 // The proof of another note is none for this one.
-                let elsewhere = sender.shown(&[1; 32], end, promised, &[]);
-                let unproven = sender.shown(&NOTE, WalkEnd::NotProven, promised, &[]);
-                assert_eq!(elsewhere, unproven);
-                let shown = sender.shown(&NOTE, end, promised, &[]);
+                assert_eq!(shown(&[1; 32], end), shown(&NOTE, WalkEnd::NotProven));
+                let shown = shown(&NOTE, end);
                 if tag == Tag::Right {
                     assert_eq!(shown, ShownSender::FromCard(known.hash));
                     continue;
@@ -1299,28 +1318,62 @@ fn the_sender_is_checked_with_the_card_that_opened_the_note() {
 /// (9.6): with a warning. Naming none is no reason for one.
 #[test]
 fn a_card_that_is_not_on_the_chain_gets_a_warning() {
-    let ana = a_card(0, "Ana", false);
+    let (ana, bo) = (a_card(0, "Ana", false), cards_of(1).card(0, "Bo", false));
+    let (ana_there, bo_there) = (placed(&ana), placed(&bo.unwrap()));
     let named = naming(&ana, Introduce::No, None).ok().unwrap();
-    let hash = ana.card().hash(&origin());
-    let other = [8; 32];
-    for (from, on_chain, warned) in [
-        (&named, &[][..], true),
-        (&named, &[other], true),
-        (&named, &[other, hash], false),
-        (&nobody(), &[other], false),
-        (&nobody(), &[], false),
+    let again = CardRecord {
+        recorded: Recorded::Hash(ana.card().hash(&origin())),
+        ..recorded(&ana)
+    };
+    for (from, held, more, warned) in [
+        (&named, &bo_there, &[][..], true),
+        (&named, &bo_there, &[again], false),
+        (&named, &ana_there, &[], false),
+        (&nobody(), &bo_there, &[], false),
     ] {
         let note = sealed(&[&card(B, 0)], from, "x", None);
         let got = open_as(B, &note, None).ok().unwrap();
+        let walk = Walk::over_for_test(held, more, WalkEnd::proven_for_test());
         // Also for a card of another contact.
-        for known in [&[][..], &[KnownCard::in_use(&placed(&ana))]] {
-            let sender = got.sender(card_keys(B), known, Standing::Waiting);
-            let shown = sender
-                .unwrap()
-                .shown(&NOTE, WalkEnd::proven_for_test(), false, on_chain);
+        for known in [&[][..], &[KnownCard::in_use(&ana_there)]] {
+            let sender = got.sender(card_keys(B), known, Standing::Waiting).unwrap();
             let names_another_card = warned;
-            assert_eq!(shown, ShownSender::FromChain { names_another_card });
+            assert_eq!(
+                sender.shown(&NOTE, held, &walk),
+                Ok(ShownSender::FromChain { names_another_card })
+            );
         }
+    }
+}
+
+/// The walk, the promise and the cards are those of one contact: a walk from another card
+/// is an error, however it ended, and a promise met on the way is in force.
+#[test]
+fn the_chain_of_one_contact_does_not_serve_another_one() {
+    let (ana, eve) = (a_card(0, "Ana", false), a_card(0, "Eve", false));
+    let (with, without) = (a_card(0, "Ana", true), placed(&ana));
+    let note = sealed(&[&card(B, 0)], &nobody(), "x", None);
+    let got = open_as(B, &note, None).ok().unwrap();
+    let sender = got.sender(card_keys(B), &[], Standing::Waiting).unwrap();
+    let proven = WalkEnd::proven_for_test();
+    let mut elsewhere = without.clone();
+    elsewhere.origin = [9; 36];
+    let mut other_carrier = without.clone();
+    other_carrier.carrier = [9; 32];
+    for end in [proven, WalkEnd::ChainBroken] {
+        let walk = Walk::over_for_test(&without, &[], end);
+        for other in [&placed(&eve), &placed(&with), &elsewhere, &other_carrier] {
+            let got = sender.shown(&NOTE, other, &walk);
+            assert_eq!(got, Err(BuildError::NotThatTransaction));
+        }
+    }
+    let names_another_card = false;
+    for (again, want) in [
+        (&ana, ShownSender::FromChain { names_another_card }),
+        (&with, ShownSender::OnChainNotChecked),
+    ] {
+        let walk = Walk::over_for_test(&without, &[recorded(again)], proven);
+        assert_eq!(sender.shown(&NOTE, &without, &walk), Ok(want));
     }
 }
 

@@ -1009,8 +1009,9 @@ def published_names(cards, published):
 
 
 def proof_setting(found, published=()):
-    """7.8: the setting after a restore, by what find_card gave for each kind 06 record, and the cards of kind 03."""
-    return "on" if any(f and f[2] for f in found) or any(map(promises, published)) else "ask, on is preset" if None in found else "off"
+    """7.8: the setting after a restore, by what find_card gave for each kind 06 record, and the cards of kind 03.
+    Without any own card record it is on, the default."""
+    return "on" if not (found or published) or any(f and f[2] for f in found) or any(map(promises, published)) else "ask, on is preset" if None in found else "off"
 
 
 def not_written_here(view, scripts, net, written):  # 7.6
@@ -2138,6 +2139,7 @@ def build():
             "what": n, "records": [{"card_hash": card_hash(cd, o).hex(), "origin": o.hex()} for cd, o in recs], "typed_name": typed,
             "own_cards_of_kind_03": [c.hex() for c in published],
             "found": [f and {"card": f[0], "name": f[1], "promise": f[2]} for f in found], "setting": proof_setting(found, published)})
+    assert proof_setting([]) == "on"  # no own card record at all: the default
     assert find_card({0: plain0}, card_hash(plain0, o0), o1, [""]) is None  # another transaction's origin does not fit
 
     # Card records in a layout that cannot be read (6.1, 6.4) count for nobody (7.6, 7.8, 9.3, 9.4); the last ones do.

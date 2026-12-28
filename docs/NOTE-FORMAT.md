@@ -211,7 +211,8 @@ history in at least one of every two neighbours, each notebook is found.
 
 The notebook's **own chain** is, for this count and wherever the owner's app looks at its own records, all own transactions
 (4.4) of the account together that are steps (4.2), of every chain, also the broken and ended ones. Card numbers run on
-over all of them and never start again. The count is only a shortcut: a server may have left out a record, and someone
+over all of them and never start again. Each of them passes 9.2 for input 0, also one that is said to be in a block: a source
+without keys could otherwise add a record of its own. The count is only a shortcut: a server may have left out a record, and someone
 with the spending key may have added some.
 
 Not on the chain, so not restored: names of notebooks and contacts, drafts, cards of other people that were never put on
