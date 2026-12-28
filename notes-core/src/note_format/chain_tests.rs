@@ -340,6 +340,7 @@ fn vectors_of_card_records_that_end_the_walk_back() {
 /// coin of the group is not at an own address; it counts as an ordinary one.
 fn coins_of(row: &Value, pool: &Pool, mine: &Mine) -> Vec<Coin> {
     let coins = row["coins"].as_array().unwrap().iter();
+    let waiting = list::<36>(row, "waiting");
     coins
         .map(|c| {
             let outpoint: Outpoint = hex::decode(c[1].as_str().unwrap())
@@ -356,7 +357,7 @@ fn coins_of(row: &Value, pool: &Pool, mine: &Mine) -> Vec<Coin> {
                     chain: 1,
                     index: 99,
                 }),
-                confirmed: true,
+                confirmed: !waiting.contains(&outpoint),
             }
         })
         .collect()
@@ -378,22 +379,133 @@ pub(super) fn words(answer: Result<NoteInput, BuildError>) -> (&'static str, Opt
 #[test]
 fn vectors_of_the_first_coin_of_a_chain() {
     let (all, mine) = (vectors(), Mine::new());
-    let pool = Pool::of_the_chain(&all);
-    let facts = Facts {
-        transaction: &|id| pool.get(id),
-        is_own: &|script| mine.has(script),
-        cards_written: &no_cards(),
-        checked: &[],
-        not_allowed: &[],
-    };
+    let of_the_chain = Pool::of_the_chain(&all);
+    let none = no_cards();
+    let mut warned = 0;
     for row in rows(&all, "first_coin_of_a_chain") {
-        let mut coins = coins_of(row, &pool, &mine);
+        let own = row.get("transactions").map(|_| pool_of(row));
+        let pool = own.as_ref().unwrap_or(&of_the_chain);
+        let facts = Facts {
+            transaction: &|id| pool.get(id),
+            is_own: &|script| mine.has(script),
+            cards_written: &none,
+            checked: &[],
+            not_allowed: &[],
+        };
+        let warns = row.get("waits_on_somebody_else") == Some(&Value::Bool(true));
+        warned += usize::from(warns);
+        let mut coins = coins_of(row, pool, &mine);
         let want = row["coin"].as_str().map(|_| a_coin(row, "coin"));
         for _ in 0..2 {
             let got = note_input(OpenChain::None, &coins, Cards::Next(1), rate(), &facts);
             assert_eq!(words(got), (text_of(row, "result"), want), "{row}");
+            if let Ok(NoteInput::Use(first)) = got {
+                assert_eq!(first.waits_on_others(), warns, "{row}");
+            }
             coins.reverse(); // the order of the list does not matter
         }
+    }
+    assert_eq!(warned, 1);
+}
+
+fn pool_of(row: &Value) -> Pool {
+    let raws = rows(row, "transactions").iter();
+    Pool::of(raws.map(|t| hex::decode(t.as_str().unwrap()).unwrap()))
+}
+
+#[test]
+fn vectors_of_the_first_coin_of_an_end() {
+    let (all, mine) = (vectors(), Mine::new());
+    let group = rows(&all, "first_coin_of_an_end");
+    assert_eq!(group.len(), 2);
+    for row in group {
+        let pool = pool_of(row);
+        let facts = Facts {
+            transaction: &|id| pool.get(id),
+            is_own: &|script| mine.has(script),
+            cards_written: &no_cards(),
+            checked: &[],
+            not_allowed: &[],
+        };
+        let coins = coins_of(row, &pool, &mine);
+        let (none, cards) = (OpenChain::None, Cards::Next(1));
+        // A note cannot start from the mailbox.
+        let note = note_input(none, &coins, cards, rate(), &facts).unwrap();
+        assert_eq!(note, NoteInput::PayToNotebookFirst(coins[0]));
+        assert_eq!(text_of(row, "result"), "write");
+        let Ok(EndInput::Use(first)) = end_input(none, &coins, cards, rate(), &facts) else {
+            panic!("{row}")
+        };
+        assert_eq!(first.coin().outpoint, a_coin(row, "coin"), "{row}");
+        assert!(!first.waits_on_others());
+        // The other coin goes along if it is in a block, and stays if a stranger can
+        // still replace it.
+        let ended = super::build::end(first, &coins, vec![], script_at(0, 1), rate(), 0, &facts);
+        let ended = ended.unwrap();
+        let inputs = ended.transaction.inputs().iter().map(|c| c.outpoint);
+        let spent: Vec<_> = inputs.collect();
+        if coins[0].confirmed {
+            assert_eq!(spent, list::<36>(row, "spent_at_2_sats_per_vbyte"));
+            assert_eq!(ended.stays, number_of(row, "stays") as u64);
+        } else {
+            assert_eq!(spent, [first.coin().outpoint]);
+            assert_eq!(ended.stays, coins[0].sats);
+        }
+        // Without the mailbox the coin has to be paid to the notebook.
+        let end = end_input(none, &coins[..1], cards, rate(), &facts);
+        assert_eq!(end, Ok(EndInput::PayToNotebookFirst(coins[0])));
+    }
+}
+
+#[test]
+fn vectors_of_an_end_with_waiting_coins() {
+    let (all, mine) = (vectors(), Mine::new());
+    let group = rows(&all, "end_with_waiting_coins");
+    assert_eq!(group.len(), 4);
+    for row in group {
+        let pool = pool_of(row);
+        let coin = |value: &Value, confirmed| {
+            let outpoint = hex::decode(value[1].as_str().unwrap()).unwrap();
+            let outpoint: Outpoint = outpoint.try_into().unwrap();
+            let tx = pool.get(&split_outpoint(&outpoint).0).unwrap();
+            let output = tx.output_at(&outpoint).unwrap();
+            let sats = value[0].as_u64().unwrap();
+            assert_eq!(output.value, sats);
+            let place = mine.0[&output.script_pubkey];
+            Coin {
+                outpoint,
+                sats,
+                place,
+                confirmed,
+            }
+        };
+        let newest = coin(&row["newest"], true);
+        let mut coins = vec![newest];
+        coins.extend(rows(row, "waiting").iter().map(|c| coin(c, false)));
+        let first = LastInput::for_test(newest, true);
+        let to = script_at(0, 1);
+        let facts = Facts {
+            transaction: &|id| pool.get(id),
+            is_own: &|script| mine.has(script),
+            cards_written: &no_cards(),
+            checked: &[],
+            not_allowed: &[],
+        };
+        let fee_rate = FeeRate::per_vb(number_of(row, "sats_per_vbyte") as u64).unwrap();
+        let got = super::build::end(first, &coins, vec![], to, fee_rate, 0, &facts);
+        if text_of(row, "result") == "wait" {
+            assert!(matches!(got, Err(BuildError::NotInABlock(_))), "{row}");
+            continue;
+        }
+        let got = got.unwrap();
+        let spent: Vec<_> = got
+            .transaction
+            .inputs()
+            .iter()
+            .map(|c| c.outpoint)
+            .collect();
+        assert_eq!(spent, list::<36>(row, "spent"), "{row}");
+        assert_eq!(got.stays, number_of(row, "stays") as u64, "{row}");
     }
 }
 

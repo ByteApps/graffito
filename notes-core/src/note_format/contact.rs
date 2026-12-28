@@ -90,6 +90,9 @@ impl PlacedCard {
 /// `held` to that of `new`. What stands before `new` is taken over first, as in
 /// [`taken_over`], and `new` is judged from the last card taken, so the two agree.
 ///
+/// `held` MUST be the latest card the reader has, not one it held before: judged from
+/// an older card, a promise taken over since could go away again.
+///
 /// THE CALLER COMPARES FIRST: a `new` that equals `held`, or a card of
 /// [`taken_over`] on this walk, is one it holds already. Here that is no next card,
 /// so the answer would be [`Replacement::Stranger`].

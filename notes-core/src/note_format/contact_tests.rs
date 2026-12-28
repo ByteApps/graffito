@@ -487,6 +487,8 @@ fn replacement_and_taken_over_never_disagree() {
 
         let answer = replacement(&held, &new, &walk).unwrap() == Replacement::Replace;
         let next = taken.last() == Some(&new) && new.card.number() != now.card.number();
+        // This compares two callers of one function, `follow`: a mistake in it shows in
+        // both. The independent check is the vectors, which check.py makes.
         assert_eq!(answer, next, "{picked:?}");
         let keeps = new.card.has_promise() || !now.card.has_promise();
         let at = steps.iter().position(|tx| tx.txid() == now.carrier);
