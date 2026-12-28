@@ -13,9 +13,11 @@
 //!    with an address of its own: these steps are done for one, then
 //!    `empty_mailboxes` or `join_before_end` is asked for the next. Until all joins
 //!    are in blocks, `end` answers `BuildError::NotInABlock`.
-//! 3. `mark_used` for every address of the notebook that is paid, then save the
-//!    book. Only then hand the bytes to the network. If a payment turned out to
-//!    have no change, `release_change` instead.
+//! 3. `mark_sent` with the id of the reservation for the change, and `mark_used` for
+//!    every other address of the notebook that is paid (also for the change of a
+//!    replacement, which has no reservation of its own). Then save the book. Only
+//!    then hand the bytes to the network. If a payment turned out to have no change,
+//!    `release_change` with that id instead of `mark_sent`.
 //!
 //! Nothing here looks at the book, so a step left out is not noticed.
 
