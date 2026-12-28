@@ -453,7 +453,7 @@ mod tests {
         assert!(out.iter().all(|t| t["status"]["confirmed"].as_bool().unwrap()));
 
         let out_all = paginate_txs(items, None, false);
-        assert_eq!(out_all.len(), 30.min(50));
+        assert_eq!(out_all.len(), 30);
     }
 
     #[test]

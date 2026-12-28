@@ -706,7 +706,7 @@ impl CoreRpcTransport {
         // Any other character could end the host early (`host?x:1`), and the
         // request would go to another port or host. A zone is refused by the
         // URL parser of the request.
-        if !is_host_name(&host) && !(host.contains(':') && colons_only_in_ipv6(&host)) {
+        if !(is_host_name(&host) || host.contains(':') && colons_only_in_ipv6(&host)) {
             return Err(Error::Http("bitcoind+ URL: invalid host".into()));
         }
         // The validated parts again, as `rpc_url` puts them together.
@@ -2348,6 +2348,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::type_complexity)] // the type of one table of cases
     fn split_url_userinfo_rule_table() {
         // (url, what is left, credential)
         let cases: &[(&str, &str, Option<(&str, &str)>)] = &[
@@ -2387,6 +2388,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::type_complexity)] // the type of one table of cases
     fn split_saved_url_userinfo_keeps_the_host_it_connected_to() {
         let cases: &[(&str, &str, Option<(&str, &str)>)] = &[
             ("bitcoind+http://host:8332/wallet/a@b", "bitcoind+http://host:8332", None),

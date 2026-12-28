@@ -2,7 +2,10 @@ package com.byteapps.graffito
 
 import android.app.Activity
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.os.SystemClock
+import android.view.Display
+import android.view.Surface
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -414,16 +417,43 @@ class LeavingTheAppRealModeTest {
         val (oldActivity, oldModel) = activity to model
         val was = activity.resources.configuration.orientation
         assertFalse("the key is dropped", leave("home before a rotation"))
-        val from = mark()
+        var from = mark()
         rotateAwayFrom(was)
         comeBack()
-        takeResumed(not = oldActivity)
-        // The first activity after the return can still have the home screen's side up; the turned one replaces it.
-        poll("the return turned it") { takeResumed(not = oldActivity); activity.resources.configuration.orientation != was }
+        repeat(2) {
+            if (returnTurned(oldActivity, was)) return@repeat
+            TestEnv.record("the emulator's display did not turn with the return, once more")
+            leave("home, the display had not turned")
+            from = mark()
+            comeBack()
+        }
+        poll("the return turned it, display at ${displayRotation()}") {
+            takeResumed(not = oldActivity)
+            activity.resources.configuration.orientation != was
+        }
         assertSame("on the same session", oldModel, model)
         openNotebookAskingOnce("after the rotation while stopped")
         assertEquals("no second leaving was reported", emptyList<String>(), since(from).filter { it.startsWith("away ") })
         assertFalse("and the next Home drops the key again", leave("home after a rotation while stopped"))
+    }
+
+    private fun displayRotation(): Int =
+        inst.targetContext.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).rotation
+
+    /**
+     * False when the display itself is upright again some seconds after the return, with the turned rotation set: the
+     * emulator's miss, not the app's (CI, #250: a turned activity, then an upright one 0.6 s later, then nothing for
+     * 20 s). The first activity after the return can still have the home screen's side up; the turned one replaces it.
+     */
+    private fun returnTurned(old: Activity, was: Int): Boolean {
+        val upright = if (was == Configuration.ORIENTATION_PORTRAIT) Surface.ROTATION_0 else Surface.ROTATION_90
+        val end = SystemClock.elapsedRealtime() + 6_000
+        while (SystemClock.elapsedRealtime() < end) {
+            takeResumed()
+            if (activity !== old && activity.resources.configuration.orientation != was) return true
+            Thread.sleep(50)
+        }
+        return displayRotation() != upright
     }
 
     private fun rotateAwayFrom(orientation: Int) {

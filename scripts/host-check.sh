@@ -54,6 +54,7 @@ cargo_steps=(
   "cargo test -p graffito-shell --features app --lib"
   "cargo test -p graffito --lib"
   "cargo test -p graffito-flows"
+  "cargo clippy --locked -p app-core --all-targets -- -D warnings"
   "scripts/build-bridge.sh --android --apple --contract --check"
 )
 script_steps=(
