@@ -20,6 +20,7 @@ let stateVariantFixtures: Set<String> = [
     "onboarding-busy",
     "compose-self-ready", "compose-self-off", "compose-self-checking", "compose-self-unread", "compose-self-lost",
     "quantum-keys-lost",
+    "import-question-repeated", "import-question-replace", "dice-mixed-empty", "dice-mixed", "dice-only", "dice-only-pattern",
 ]
 
 /// The fixtures that are one per route (the 28 screens).

@@ -13,17 +13,10 @@ const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon a
 const OTHER: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
 
-static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 fn stub() -> State {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-    st.data_dir = std::env::temp_dir().join(format!(
-        "graffito-seed-cell-tests-{}-{}",
-        std::process::id(),
-        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&st.data_dir).unwrap();
+    st.data_dir = test_dir("seed-cell-tests");
     st.view.ui.screen = Route::Onboarding;
     st
 }

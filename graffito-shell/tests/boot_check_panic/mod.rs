@@ -1,6 +1,9 @@
 //! Shared body of the two boot-check panic tests (one driver per process,
 //! so one test binary per boot branch).
 
+#[path = "../common/test_dir.rs"]
+mod test_dir;
+
 use graffito_shell::app::boot::BootOptions;
 use graffito_shell::app::driver::{Driver, DriverOptions};
 use graffito_shell::app::{keychain, KEYCHAIN_ACCOUNT};
@@ -8,6 +11,7 @@ use graffito_shell::{Action, OnboardingAction, Route, TermsAction, TestHost, Vie
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use test_dir::test_dir;
 
 /// The BIP-39 test vector: throwaway, never a real wallet.
 const SAVED: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -32,9 +36,7 @@ pub fn a_panicked_boot_check_fails_closed(auto_unlock: bool, tag: &str) -> Arc<V
     assert!(graffito_shell::app::test_keychain::memory_keychain_forced(), "the memory keychain must be active");
     std::env::remove_var("APP_KEY");
     std::env::remove_var("APP_DATA_DIR");
-    let dir = std::env::temp_dir().join(format!("graffito-boot-panic-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = test_dir(&format!("boot-panic-{tag}"));
     if auto_unlock {
         std::fs::write(dir.join("config.json"), r#"{"auto_unlock": true}"#).unwrap();
     }

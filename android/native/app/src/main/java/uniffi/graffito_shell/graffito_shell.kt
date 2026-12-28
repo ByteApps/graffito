@@ -2559,24 +2559,47 @@ public object FfiConverterTypeContactsView: FfiConverterRustBuffer<ContactsView>
  */
 data class DiceView (
     /**
-     * `in`.
+     * `in`. The fewest rolls a key needs: 0 while the mode is `Mixed`.
      */
     var `diceNeeded`: kotlin.Int
     , 
     /**
-     * `in`.
+     * `in`. Second half of the fingerprint of the rolls (the first is
+     * `UiView::dice_hash`). Both are empty while the mode is `Mixed`.
      */
     var `diceHash2`: Secret
     , 
     /**
-     * `in`.
+     * `in`. A key can be made now. Always true while the mode is `Mixed`.
      */
     var `diceReady`: kotlin.Boolean
     , 
     /**
-     * `in`.
+     * `in`. The one warning to show, or empty.
      */
     var `diceWarning`: kotlin.String
+    , 
+    /**
+     * `in`. What the key is made of. Native-only, like the three below.
+     */
+    var `diceMode`: DiceMode
+    , 
+    /**
+     * `in`. The rolls at which the dice alone would be enough for this many
+     * words (99 for 24), in both modes: the "of 99" of the count.
+     */
+    var `diceGoal`: kotlin.Int
+    , 
+    /**
+     * `in`. How many rolls are still missing before a key can be made: 0
+     * while `dice_ready`.
+     */
+    var `diceMissing`: kotlin.Int
+    , 
+    /**
+     * `in`. What `dice_warning` is about.
+     */
+    var `diceWarningKind`: DiceWarningKind
     
 ){
     
@@ -2597,6 +2620,10 @@ public object FfiConverterTypeDiceView: FfiConverterRustBuffer<DiceView> {
             FfiConverterTypeSecret.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeDiceMode.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterTypeDiceWarningKind.read(buf),
         )
     }
 
@@ -2604,7 +2631,11 @@ public object FfiConverterTypeDiceView: FfiConverterRustBuffer<DiceView> {
             FfiConverterInt.allocationSize(value.`diceNeeded`) +
             FfiConverterTypeSecret.allocationSize(value.`diceHash2`) +
             FfiConverterBoolean.allocationSize(value.`diceReady`) +
-            FfiConverterString.allocationSize(value.`diceWarning`)
+            FfiConverterString.allocationSize(value.`diceWarning`) +
+            FfiConverterTypeDiceMode.allocationSize(value.`diceMode`) +
+            FfiConverterInt.allocationSize(value.`diceGoal`) +
+            FfiConverterInt.allocationSize(value.`diceMissing`) +
+            FfiConverterTypeDiceWarningKind.allocationSize(value.`diceWarningKind`)
     )
 
     override fun write(value: DiceView, buf: ByteBuffer) {
@@ -2612,6 +2643,10 @@ public object FfiConverterTypeDiceView: FfiConverterRustBuffer<DiceView> {
             FfiConverterTypeSecret.write(value.`diceHash2`, buf)
             FfiConverterBoolean.write(value.`diceReady`, buf)
             FfiConverterString.write(value.`diceWarning`, buf)
+            FfiConverterTypeDiceMode.write(value.`diceMode`, buf)
+            FfiConverterInt.write(value.`diceGoal`, buf)
+            FfiConverterInt.write(value.`diceMissing`, buf)
+            FfiConverterTypeDiceWarningKind.write(value.`diceWarningKind`, buf)
     }
 }
 
@@ -6169,6 +6204,24 @@ data class UiView (
      * the status is cleared or replaced. Native screens show "Change fee".
      */
     var `statusFeeTooLow`: kotlin.Boolean
+    , 
+    /**
+     * `in`. Native-only: the question an import has stopped at, over the
+     * import screen (`Modal::ImportQuestion`). Raised only for a front end
+     * that said it asks (`AppConfig::asks_import_questions`). Answered with
+     * `UiAction::ImportQuestionAccept` or `ImportQuestionCancel`.
+     */
+    var `importQuestion`: ImportQuestion
+    , 
+    /**
+     * `in`. Its title.
+     */
+    var `importQuestionTitle`: kotlin.String
+    , 
+    /**
+     * `in`. Its text.
+     */
+    var `importQuestionText`: kotlin.String
     
 ){
     
@@ -6294,6 +6347,9 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.read(buf),
             FfiConverterTypeQrMatrix.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterTypeImportQuestion.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -6406,7 +6462,10 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.allocationSize(value.`qrZoomTitle`) +
             FfiConverterString.allocationSize(value.`qrZoomValue`) +
             FfiConverterTypeQrMatrix.allocationSize(value.`qrZoomQr`) +
-            FfiConverterBoolean.allocationSize(value.`statusFeeTooLow`)
+            FfiConverterBoolean.allocationSize(value.`statusFeeTooLow`) +
+            FfiConverterTypeImportQuestion.allocationSize(value.`importQuestion`) +
+            FfiConverterString.allocationSize(value.`importQuestionTitle`) +
+            FfiConverterString.allocationSize(value.`importQuestionText`)
     )
 
     override fun write(value: UiView, buf: ByteBuffer) {
@@ -6519,6 +6578,9 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.write(value.`qrZoomValue`, buf)
             FfiConverterTypeQrMatrix.write(value.`qrZoomQr`, buf)
             FfiConverterBoolean.write(value.`statusFeeTooLow`, buf)
+            FfiConverterTypeImportQuestion.write(value.`importQuestion`, buf)
+            FfiConverterString.write(value.`importQuestionTitle`, buf)
+            FfiConverterString.write(value.`importQuestionText`, buf)
     }
 }
 
@@ -8488,7 +8550,16 @@ enum class DiceAction {
     /**
      * Slint callback `dice-continue`.
      */
-    DICE_CONTINUE;
+    DICE_CONTINUE,
+    /**
+     * The "Dice only" switch on: leave the device's randomness out. The rolls
+     * stay. Native-only.
+     */
+    DICE_USE_ONLY,
+    /**
+     * The same switch off: mix it in. The rolls stay. Native-only.
+     */
+    DICE_USE_MIXED;
 
     
 
@@ -8510,6 +8581,99 @@ public object FfiConverterTypeDiceAction: FfiConverterRustBuffer<DiceAction> {
     override fun allocationSize(value: DiceAction) = 4UL
 
     override fun write(value: DiceAction, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a key from the dice screen is made of (`DiceView::dice_mode`).
+ */
+
+enum class DiceMode {
+    
+    /**
+     * The rolls alone: at least `dice_needed` of them, and the result can be
+     * checked by hand. The default, so a client that never asks for the other
+     * mode shows texts that are true.
+     */
+    DICE_ONLY,
+    /**
+     * The device's randomness with the rolls mixed in: any number of rolls,
+     * none included.
+     */
+    MIXED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDiceMode: FfiConverterRustBuffer<DiceMode> {
+    override fun read(buf: ByteBuffer) = try {
+        DiceMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: DiceMode) = 4UL
+
+    override fun write(value: DiceMode, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What `DiceView::dice_warning` is about, its typed twin.
+ */
+
+enum class DiceWarningKind {
+    
+    /**
+     * Nothing to say, and always so while the mode is `Mixed`.
+     */
+    NONE,
+    /**
+     * One number makes up more than 30% of the rolls.
+     */
+    ONE_NUMBER,
+    /**
+     * The rolls hold a repeat or a run.
+     */
+    PATTERN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDiceWarningKind: FfiConverterRustBuffer<DiceWarningKind> {
+    override fun read(buf: ByteBuffer) = try {
+        DiceWarningKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: DiceWarningKind) = 4UL
+
+    override fun write(value: DiceWarningKind, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -9368,6 +9532,57 @@ public object FfiConverterTypeImportKeyAction : FfiConverterRustBuffer<ImportKey
 
 
 /**
+ * The question an import waits for (`UiView::import_question`).
+ */
+
+enum class ImportQuestion {
+    
+    /**
+     * None is open.
+     */
+    NONE,
+    /**
+     * The phrase is a published example.
+     */
+    PUBLISHED_PHRASE,
+    /**
+     * Many words of the phrase are repeats.
+     */
+    REPEATED_WORDS,
+    /**
+     * "Replace the saved key?". Always after the other two.
+     */
+    REPLACE_KEY;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeImportQuestion: FfiConverterRustBuffer<ImportQuestion> {
+    override fun read(buf: ByteBuffer) = try {
+        ImportQuestion.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ImportQuestion) = 4UL
+
+    override fun write(value: ImportQuestion, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Callbacks of the Slint `ImportSignedPsbt` global.
  */
 
@@ -9437,7 +9652,11 @@ enum class Modal {
     /**
      * The "Replace wallet?" confirmation a create door opens while a create would replace a saved wallet.
      */
-    ONBOARDING_REPLACE_CONFIRM;
+    ONBOARDING_REPLACE_CONFIRM,
+    /**
+     * The question an import has stopped at (`UiView::import_question`).
+     */
+    IMPORT_QUESTION;
 
     
 
@@ -10152,6 +10371,16 @@ sealed class OnboardingAction {
     object CreateAcknowledgeReplace : OnboardingAction()
     
     
+    /**
+     * Native Welcome "Create with dice": the dice screen for a 24-word key,
+     * with the device's randomness mixed in (`DiceMode::Mixed`). System back
+     * returns to Welcome. The same guards as the other creates.
+     * `DoorCreateDice` and `PickEntropySource("dice")` open the same screen
+     * with the dice only. Native-only.
+     */
+    object DoorCreateDiceMixed : OnboardingAction()
+    
+    
 
     
 
@@ -10184,6 +10413,7 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
                 )
             7 -> OnboardingAction.KeyLostAcknowledgeReplace
             8 -> OnboardingAction.CreateAcknowledgeReplace
+            9 -> OnboardingAction.DoorCreateDiceMixed
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -10241,6 +10471,12 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
                 4UL
             )
         }
+        is OnboardingAction.DoorCreateDiceMixed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: OnboardingAction, buf: ByteBuffer) {
@@ -10279,6 +10515,10 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
             }
             is OnboardingAction.CreateAcknowledgeReplace -> {
                 buf.putInt(8)
+                Unit
+            }
+            is OnboardingAction.DoorCreateDiceMixed -> {
+                buf.putInt(9)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -12716,6 +12956,28 @@ sealed class UiAction {
         companion object
     }
     
+    /**
+     * Yes to the question an import has stopped at ("Use it anyway", "Replace
+     * key"). It carries the question it answers and does nothing when another
+     * one, or none, is open, so a second tap never answers the next question.
+     * For `ReplaceKey` it includes `CreateAcknowledgeReplace`. Native-only.
+     */
+    data class ImportQuestionAccept(
+        val v1: uniffi.graffito_shell.ImportQuestion) : UiAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * No to it: nothing is imported, the typed text stays. System back does the
+     * same. Native-only.
+     */
+    object ImportQuestionCancel : UiAction()
+    
+    
 
     
 
@@ -12828,6 +13090,10 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             52 -> UiAction.SetCanAskToUnlock(
                 FfiConverterBoolean.read(buf),
                 )
+            53 -> UiAction.ImportQuestionAccept(
+                FfiConverterTypeImportQuestion.read(buf),
+                )
+            54 -> UiAction.ImportQuestionCancel
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -13170,6 +13436,19 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 + FfiConverterBoolean.allocationSize(value.v1)
             )
         }
+        is UiAction.ImportQuestionAccept -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeImportQuestion.allocationSize(value.v1)
+            )
+        }
+        is UiAction.ImportQuestionCancel -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -13405,6 +13684,15 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             is UiAction.SetCanAskToUnlock -> {
                 buf.putInt(52)
                 FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is UiAction.ImportQuestionAccept -> {
+                buf.putInt(53)
+                FfiConverterTypeImportQuestion.write(value.v1, buf)
+                Unit
+            }
+            is UiAction.ImportQuestionCancel -> {
+                buf.putInt(54)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
