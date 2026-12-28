@@ -238,19 +238,34 @@ impl SentPairNote {
     }
 }
 
-/// An opened note under a pair key, with the first note that brought the key.
+/// An opened note under a pair key.
+///
+/// It does not give out the first note that brought the key: the sender of that one would
+/// count by its tag alone (9.6). This compiles:
+///
+/// ```
+/// use notes_core::note_format::pair_note::ReceivedPairNote;
+/// fn text<'a>(note: &'a ReceivedPairNote<'_>) -> &'a str {
+///     note.text()
+/// }
+/// ```
+///
+/// and this does not:
+///
+/// ```compile_fail,E0616
+/// use notes_core::note_format::pair_note::{ReceivedPairNote, ReceivedSetup};
+/// fn first<'a>(note: &'a ReceivedPairNote<'_>) -> &'a ReceivedSetup {
+///     note.setup
+/// }
+/// ```
 pub struct ReceivedPairNote<'s> {
     text: PrivateText,
-    setup: &'s ReceivedSetup,
+    pub(super) setup: &'s ReceivedSetup,
 }
 
-impl<'s> ReceivedPairNote<'s> {
+impl ReceivedPairNote<'_> {
     pub fn text(&self) -> &str {
         self.text.as_str()
-    }
-
-    pub fn setup(&self) -> &'s ReceivedSetup {
-        self.setup
     }
 
     /// What the tag of the first note says, judged at the place of THIS note: `standing` is

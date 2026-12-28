@@ -7994,6 +7994,11 @@
      "walk_from": "the named card",
      "place": 2,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "tagged note"
+     ],
      "steps": [
       "tagged card",
       "tagged setup",
@@ -8019,6 +8024,10 @@
      "walk_from": "the named card",
      "place": null,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup"
+     ],
      "steps": [
       "tagged card",
       "tagged setup"
@@ -8043,6 +8052,13 @@
      "walk_from": "the named card",
      "place": 4,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "tagged text",
+      "tagged promise recorded",
+      "tagged note after the promise"
+     ],
      "steps": [
       "tagged card",
       "tagged setup",
@@ -8070,6 +8086,12 @@
      "walk_from": "the named card",
      "place": 3,
      "card_taken_by_hand_at": 2,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "start",
+      "tagged note"
+     ],
      "steps": [
       "tagged card",
       "tagged setup",
@@ -8095,6 +8117,12 @@
      "walk_from": "the named card",
      "place": 2,
      "card_taken_by_hand_at": 3,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "tagged note",
+      "start"
+     ],
      "steps": [
       "tagged card",
       "tagged setup",
@@ -8121,6 +8149,12 @@
      "walk_from": "the named card",
      "place": 3,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "tagged second setup",
+      "tagged note under the second key"
+     ],
      "steps": [
       "tagged card",
       "tagged setup",
@@ -8147,6 +8181,11 @@
      "walk_from": "the named card",
      "place": 2,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "tagged key in other hands"
+     ],
      "steps": [
       "tagged card",
       "tagged setup"
@@ -8172,6 +8211,13 @@
      "walk_from": "the named card",
      "place": 4,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "tagged second setup",
+      "tagged note under the second key",
+      "tagged key in other hands"
+     ],
      "steps": [
       "tagged card",
       "tagged setup",
@@ -8198,6 +8244,13 @@
      "walk_from": "the named card",
      "place": 4,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "chain of C, card",
+      "chain of C, hash of the tagged card",
+      "chain of C, note under the tagged key"
+     ],
      "steps": [
       "tagged card",
       "tagged setup"
@@ -8222,6 +8275,13 @@
      "walk_from": "the card of C",
      "place": 4,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "tagged card",
+      "tagged setup",
+      "chain of C, card",
+      "chain of C, hash of the tagged card",
+      "chain of C, note under the tagged key"
+     ],
      "steps": [
       "chain of C, card",
       "chain of C, hash of the tagged card",
@@ -8247,6 +8307,11 @@
      "walk_from": "the named card",
      "place": 2,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "untagged note"
+     ],
      "steps": [
       "untagged card",
       "untagged setup",
@@ -8272,6 +8337,10 @@
      "walk_from": "the named card",
      "place": null,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup"
+     ],
      "steps": [
       "untagged card",
       "untagged setup"
@@ -8296,6 +8365,13 @@
      "walk_from": "the named card",
      "place": 4,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "untagged text",
+      "untagged promise recorded",
+      "untagged note after the promise"
+     ],
      "steps": [
       "untagged card",
       "untagged setup",
@@ -8323,6 +8399,12 @@
      "walk_from": "the named card",
      "place": 3,
      "card_taken_by_hand_at": 2,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "start",
+      "untagged note"
+     ],
      "steps": [
       "untagged card",
       "untagged setup",
@@ -8348,6 +8430,12 @@
      "walk_from": "the named card",
      "place": 2,
      "card_taken_by_hand_at": 3,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "untagged note",
+      "start"
+     ],
      "steps": [
       "untagged card",
       "untagged setup",
@@ -8374,6 +8462,12 @@
      "walk_from": "the named card",
      "place": 3,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "untagged second setup",
+      "untagged note under the second key"
+     ],
      "steps": [
       "untagged card",
       "untagged setup",
@@ -8400,6 +8494,11 @@
      "walk_from": "the named card",
      "place": 2,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "untagged key in other hands"
+     ],
      "steps": [
       "untagged card",
       "untagged setup"
@@ -8425,6 +8524,13 @@
      "walk_from": "the named card",
      "place": 4,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "untagged second setup",
+      "untagged note under the second key",
+      "untagged key in other hands"
+     ],
      "steps": [
       "untagged card",
       "untagged setup",
@@ -8451,6 +8557,13 @@
      "walk_from": "the named card",
      "place": 4,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "chain of C, card",
+      "chain of C, hash of the untagged card",
+      "chain of C, note under the untagged key"
+     ],
      "steps": [
       "untagged card",
       "untagged setup"
@@ -8475,6 +8588,13 @@
      "walk_from": "the card of C",
      "place": 4,
      "card_taken_by_hand_at": null,
+     "in_blocks": [
+      "untagged card",
+      "untagged setup",
+      "chain of C, card",
+      "chain of C, hash of the untagged card",
+      "chain of C, note under the untagged key"
+     ],
      "steps": [
       "chain of C, card",
       "chain of C, hash of the untagged card",

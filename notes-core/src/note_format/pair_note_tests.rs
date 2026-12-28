@@ -25,6 +25,7 @@ use super::sender::{KnownCard, ShownSender, Tag};
 use super::shape::{classify, Class};
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
 use super::walk::{Walk, WalkEnd};
+use super::walk_tests::{word as walk_word, Source};
 use super::{BuildError, WriteError, MAX_PAYLOAD_BYTES};
 use crate::pq::PwCost;
 use crate::Network;
@@ -293,7 +294,7 @@ fn vectors_of_notes_under_a_pair_key() {
             .ok()
             .unwrap();
         assert_eq!(got.text(), text_of(row, "text"));
-        assert!(core::ptr::eq(got.setup(), &list[1]));
+        assert!(core::ptr::eq(got.setup, &list[1]));
 
         let pw = note.record[2] == 0x85;
         let end = 3 + 19 * usize::from(pw) + 8;
@@ -507,7 +508,7 @@ fn vectors_of_repeated_random_bytes_and_two_setup_notes() {
             let list = keys();
             let got = open_received_pair_note(&note, &list, None).ok().unwrap();
             let with = &list[number_of(row, "opened_with")];
-            assert!(core::ptr::eq(got.setup(), with));
+            assert!(core::ptr::eq(got.setup, with));
             assert_eq!(opened(&note, &turned, None).unwrap(), text_of(row, "text"));
             got.text().to_owned()
         })
@@ -610,7 +611,7 @@ fn vectors_of_who_a_note_under_a_key_is_from() {
         let note = SealedPairNote::of(&tx(text_of(row, "transaction"))).unwrap();
         let got = open_received_pair_note(&note, &list, None).ok().unwrap();
         let with = &list[number_of(row, "opened_with")];
-        assert!(core::ptr::eq(got.setup(), with), "{what}");
+        assert!(core::ptr::eq(got.setup, with), "{what}");
 
         let place = |field: &str| row[field].as_u64().map(|n| block(100, n as u32));
         let known = [
@@ -630,24 +631,28 @@ fn vectors_of_who_a_note_under_a_key_is_from() {
         };
         assert_eq!(tag, text_of(row, "tag"), "{what}");
 
-        let steps: Vec<ParsedTx> = rows(row, "steps")
-            .iter()
-            .map(|name| tx(name.as_str().unwrap()))
-            .collect();
-        let chain = text_of(row, "chain");
-        let end = match chain {
-            "proven" => WalkEnd::proven_for_test(),
-            "not-proven" => WalkEnd::NotProven,
-            "waiting-for-confirmation" => WalkEnd::WaitingForConfirmation,
-            other => panic!("{other}"),
-        };
-        let walk = Walk::for_test(steps.iter().collect(), end);
         let held = match text_of(row, "walk_from") {
             "the named card" => &named,
             "the card of C" => &card_of_c,
             other => panic!("{other}"),
         };
-        let shown = match sender.shown(&NOTE, held, &walk).unwrap() {
+        // The real walk, over a source that knows what is in blocks and this note.
+        let raw = |name: &Value| bytes_of(&all["transactions"], name.as_str().unwrap());
+        let in_blocks: Vec<Vec<u8>> = rows(row, "in_blocks").iter().map(raw).collect();
+        let mut raws = vec![
+            bytes_of(&all["transactions"], "start"),
+            raw(&row["transaction"]),
+        ];
+        raws.extend_from_slice(&in_blocks);
+        let id = tx(text_of(row, "transaction")).txid();
+        let checked = Source::of(&raws, &in_blocks).walk(held, &id);
+        let walk = checked.walk();
+        let chain = text_of(row, "chain");
+        assert_eq!(walk_word(checked.end()), chain, "{what}");
+        let last = rows(row, "steps").last().unwrap().as_str().unwrap();
+        assert_eq!(walk.last(), Some(&tx(last).txid()), "{what}");
+
+        let shown = match sender.shown(&id, held, &walk).unwrap() {
             ShownSender::FromCard(card) => {
                 assert_eq!(card, known[0].hash);
                 "from the contact whose card is named"
@@ -670,7 +675,7 @@ fn vectors_of_who_a_note_under_a_key_is_from() {
         // Whoever only has the key never shows as the contact who is named.
         if what.contains("somebody else") {
             assert!(!matches!(
-                sender.shown(&NOTE, held, &walk),
+                sender.shown(&id, held, &walk),
                 Ok(ShownSender::FromCard(_))
             ));
         }
@@ -906,6 +911,7 @@ fn a_later_note_is_cheap_and_opens_again() {
         let known = [KnownCard::in_use(&held)];
         let sender = got.sender(card_keys(B), &known, Standing::Waiting).unwrap();
         assert_eq!(sender.tag(), Tag::Right);
+        // Made by hand: these transactions are not signed, so no real walk proves them.
         let end = WalkEnd::proven_for_test();
         let walk = Walk::for_test(vec![&card_tx, &setup, &later], end);
         let shown = sender.shown(&NOTE, &held, &walk).unwrap();

@@ -1116,7 +1116,9 @@ Why this is so:
    paid, the number `g` of the own card that opened it, and its sender result (8.7, step 7). It never drops one because of
    its age. It MUST NOT keep one from a transaction of its own (4.4) for notes that come in.
 3. For a note that comes in, it takes only the `P` whose setup note paid **the same script**. For each it computes `check`
-   and compares in constant time. If none fits: could not be opened, and no password is asked for.
+   and compares in constant time. If none fits: could not be opened, and no password is asked for. The first one that fits
+   is used, and no other is tried after it. Making another `P` whose `check` fits too costs about 2^64 tries for each note,
+   and only makes that note unreadable.
 4. With a password, Argon2 runs now. A wrong tag of the AEAD is wrong password, or without a password cannot read. The
    body has to begin with `00` and the text to pass 5.2; otherwise cannot read.
 5. A note that could not be opened is tried again whenever a new `P` arrives: it can come before its setup note.
@@ -1166,8 +1168,9 @@ walk is not finished, or when the source leaves something out. The first two pas
 has opened the setup note, and whoever got `P` in another way.
 
 - They **can read every note under this `P`,** earlier and later ones. For a note with a password they still need the
-  password, but they can try guesses as fast as Argon2 lets them. A new setup note ends this: notes under a new `P` are
-  closed to them.
+  password, but they can try guesses as fast as Argon2 lets them. A new setup note closes the later notes to
+  somebody who has only the old `P` or the old setup note. It does not help against whoever has the phrase of one of the
+  two sides: that person opens the new setup note as well.
 - They **can write a note under this `P`** to the same mailbox, in a transaction of their own, and the contact can open it.
   **It does not show as from the sender,** also when the setup note has a right tag, and also after the renewal: it is not on
   the sender's chain, so the reader sees "Says it is from … The sender cannot be checked".
@@ -1180,8 +1183,8 @@ has opened the setup note, and whoever got `P` in another way.
   a note that is there; or put their own `P` in the place of this one.
 
 The app has to tell the user, in plain words: "Later notes to this contact are cheaper because they reuse one key from your
-first note. If that key or that first note is ever opened by someone else, they can read all notes to this contact until
-the key is renewed."
+first note. If someone else gets that key or opens that first note, they can read all notes to this contact until the key is
+renewed. Renewing does not help if they have your recovery phrase or your contact's."
 
 **What an observer sees:** `FF 01 05` says that an earlier note to the same mailbox carried a key. How often a key is renewed
 can be seen too. **Post-quantum:** a later note uses only symmetric functions, so it is as safe as the X-Wing ciphertext of
@@ -1512,4 +1515,4 @@ proof, and dropping stored results when the chain source changes (9.3).
 | R7 Pair key bound to the setup note's outpoint and the two cards | 8.10 | **Met for the outpoint and the mailbox:** both sides put them into `S` and `check` themselves. The recipient's keys go into `P`, which only the writer can check. Not to the card hash: it changes with the name, the promise and each new record, and a recipient may not know its own |
 | R8 Card keys checked; X-Wing revision and vectors pinned | 7.4, 8.9, 12 | FIPS 203 7.2, small-order points, revision 11 |
 | R9 Different texts for recipients of one note | 8.8 | commitment to the final key |
-| R10 A leaked `P` opens a whole direction | 8.10 | **Not solved for reading, only limited** by a new key once a year. **Met for writing:** a note under `P` shows as the sender's only if it is also proven on the sender's chain |
+| R10 A leaked `P` opens a whole direction | 8.10 | **Not solved for reading, only limited** by a new key once a year, which helps if only `P` or the setup note leaked, not a phrase. **Met for writing:** a note under `P` shows as the sender's only if it is also proven on the sender's chain |

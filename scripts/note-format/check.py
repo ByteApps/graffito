@@ -2551,7 +2551,8 @@ def pair_vectors(a, b, c, recipient, card0, card_c, det, block, password):  # 8.
                 "named_card": {"promise": promises(cd1), "origin": origin1.hex(), "transaction": names[t0.txid]},
                 "walk_from": "the named card" if held == held_a else "the card of C",
                 "place": view.confirmed.get(target.txid), "card_taken_by_hand_at": next((view.confirmed[x] for x in by_hand.values()), None),
-                "steps": [names[x.txid] for x in steps], "chain": got, "tag": tag, "promise": promises(contact["card"][0]),
+                "in_blocks": [names[x.txid] for x in path], "steps": [names[x.txid] for x in steps], "chain": got, "tag": tag,
+                "promise": promises(contact["card"][0]),
                 "shown": shown(got, tag, promises(contact["card"][0]), True, hash_a in on_the_way)})
     return v
 
