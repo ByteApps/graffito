@@ -384,6 +384,7 @@ fn no_other_field_holds_the_seed() {
         ("key_state.rs", "pending_mnemonic"), // a new phrase before it is confirmed
         ("key_state.rs", "pq_passphrase_generated"),
         ("mod.rs", "text"), // a note's text
+        ("person.rs", "text"), // an import stopped at a question
         ("screens/settings.rs", "creds"),
         ("seed_cell.rs", "text"),
     ];
@@ -398,7 +399,7 @@ fn no_other_field_holds_the_seed() {
             let mut in_struct = false;
             for line in std::fs::read_to_string(root.join(dir).join(&name)).unwrap().lines() {
                 let code = line.split("//").next().unwrap().trim();
-                let head = code.split(['{', '(']).next().unwrap();
+                let head = code.trim_start_matches("pub(in crate::app) ").split(['{', '(']).next().unwrap();
                 if code.ends_with('{') && (head.contains("struct ") || head.contains("enum ")) {
                     in_struct = true;
                 } else if line.starts_with('}') {

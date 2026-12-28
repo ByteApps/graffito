@@ -100,6 +100,7 @@ class WaveFiveARealModeTest {
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveFiveARealModeTest", RealEnv.WAVE5A_MNEMONIC))
         rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         tap(Ids.TAB_SETTINGS)
         waitRoute(Route.SETTINGS)

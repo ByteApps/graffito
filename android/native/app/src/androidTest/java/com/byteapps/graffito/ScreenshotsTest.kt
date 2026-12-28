@@ -64,7 +64,7 @@ class ScreenshotsTest {
         saveSettings()
         scenario?.close()
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
-        TestEnv.shell("settings put system font_scale $scale")
+        TestEnv.setFontScale(scale)
         // Wait until the screen is up AND the activity's configuration has the
         // requested night mode and font scale, then read them (after the wait).
         scenario = launchMainAwaiting(rule, TestEnv.intent(fixture), Ids.screen(route), "fixture '$fixture'",

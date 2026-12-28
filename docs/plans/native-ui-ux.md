@@ -90,7 +90,7 @@ A = accepted, M = accepted with a change, R = rejected, D = deferred.
 
 | # | Proposal | Verdict | Decision |
 |---|---|---|---|
-| 1 | One welcome with two choices | A | "Create my key" (24 words, this device's randomness) and "I already have a key". A key found saved on the device is offered above both. "More options" under Create holds 12 and 18 words and dice rolls; the dice screen itself is unchanged, including the live hash |
+| 1 | One welcome with two choices | A | "Create a new key" (24 words, this device's randomness) and "I already have a key". A key found saved on the device is offered above both. "More options" under Create holds 12 and 18 words. Dice are a door of their own, "Create with dice", on a phone with no key, and the first item under "More options" when a key is saved or lost (2026-12-27; `docs/DESIGN.md` has the current dice screen) |
 | 2 | Fold terms into the welcome page | R | The disclaimer stays its own first page with its own "I understand and accept". It is a legal acknowledgement; a checkbox would weaken it for one saved tap |
 | 3 | Import | M | One field that takes anything, with Paste, Scan and File beside it and the existing live format detection saying what was recognised. The format list leaves the headline and becomes help text |
 | 4 | Land in the notebook when there is only one | A | The notebook list is one step back, and is the landing screen as soon as there are two |

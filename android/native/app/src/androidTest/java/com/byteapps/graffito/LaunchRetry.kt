@@ -119,8 +119,8 @@ private fun waitOrMiss(rule: ComposeTestRule, timeoutMs: Long, cond: () -> Boole
  * the scenario is closed and the device woken and unlocked, as in [launchMainAwaiting]. After the last miss the failure
  * names every attempt's reason. Only for a launch a relaunch cannot change.
  *
- * After a config miss the font scale is written again ([TestEnv.renotifyFontScale]): a relaunch alone cannot help when
- * the system stored the setting but never applied it.
+ * After a config miss the font scale the test asked for is written again ([TestEnv.renotifyFontScale]): a relaunch
+ * alone cannot help when the system never applied it, or stored an older one over it.
  *
  * Worst case, with the defaults: every attempt waits 10 s + 30 s (the caller's [readyTimeoutMs] is never cut on a retry:
  * a slow animation needs it, #110), so about 3 x 40 = 120 s plus the launches' own pause timeouts. The instrumentation run has no per-test timeout

@@ -94,6 +94,7 @@ class SavedWalletCreateGuardTest {
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.ABANDON)
         rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.IMPORT_CONFIRM)
+        rule.useItAnyway()
         waitRoute(Route.NOTEBOOKS)
         val config = File(dataDir, "config.json")
         assertTrue("auto-unlock is opted in: ${config.readText()}", config.readText().contains("\"auto_unlock\":true"))

@@ -513,6 +513,7 @@ fun GraffitoContent(
                         onCreateDevice = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateDevice(it))) },
                         onCreateDice = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateDice(it))) },
                         onCreateWithSalt = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateWithSalt(it))) },
+                        onCreateDiceMixed = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateDiceMixed)) },
                         onOpenRandomness = { reread(ViewSection.BACKUP_WORDS) },
                         onAcknowledgeReplace = { dispatch(Action.Onboarding(OnboardingAction.CreateAcknowledgeReplace)) },
                     ),
@@ -536,6 +537,7 @@ fun GraffitoContent(
                     },
                     onContinue = { dispatch(Action.Dice(DiceAction.DICE_CONTINUE)) },
                     onBack = back,
+                    onDiceOnly = { dispatch(Action.Dice(if (it) DiceAction.DICE_USE_ONLY else DiceAction.DICE_USE_MIXED)) },
                     status = ui.status,
                 )
                 Route.BACKUP_WORDS -> BackupWordsScreen(
@@ -550,7 +552,7 @@ fun GraffitoContent(
                     onBack = back,
                 )
                 Route.IMPORT_KEY -> ImportKeyScreen(
-                    views.importKey, views.onboarding, lockCheckUp,
+                    views.importKey, ui.importQuestion, ui.importQuestionTitle, ui.importQuestionText, lockCheckUp,
                     onText = {
                         // The field's text, then the live-detection action, in order.
                         val n = input(ViewInput.ImportText(RedactedSecret(it)))
@@ -561,7 +563,8 @@ fun GraffitoContent(
                     // Opens the capture-proof scanner; Rust decodes the key and puts it in the field like a paste.
                     onScan = { dispatch(Action.ImportKey(ImportKeyAction.ImportScan)) },
                     onFile = { dispatch(Action.ImportKey(ImportKeyAction.ImportFile)) },
-                    onAcknowledgeReplace = { dispatch(Action.Onboarding(OnboardingAction.CreateAcknowledgeReplace)) },
+                    onAccept = { dispatch(Action.Ui(UiAction.ImportQuestionAccept(it))) },
+                    onCancel = { dispatch(Action.Ui(UiAction.ImportQuestionCancel)) },
                     onConfirm = { dispatch(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(it)))) },
                     onBack = back,
                 )

@@ -381,7 +381,8 @@ pub fn on_door_import(&mut self) {
         println!("cb: door=import");
         // Opens freely: the question comes with Confirm.
         self.forget_replace_consent();
-        self.keys.dice_rolls = Zeroizing::new(String::new());
+        self.close_import_question();
+        self.wipe_dice();
         self.view.backup_words.entropy_salt = "".into();
         self.view.import_key.import_notice = "".into();
         // The text is kept when the door is reopened, so readiness and the
@@ -405,7 +406,7 @@ pub fn on_door_create(&mut self, words: i32) {
         println!("cb: door=create words={words}");
         self.view.backup_words.entropy_salt = "".into();
         self.new_word_count = words as usize;
-        self.keys.dice_rolls = Zeroizing::new(String::new());
+        self.wipe_dice();
         self.view.ui.new_word_count = words;
         self.view.backup_words.seed_from_dice = false;
         self.view.ui.return_screen = Route::Home;
@@ -425,7 +426,7 @@ fn begin_direct_create(&mut self, words: i32, keep_dice: bool) -> bool {
         // length (the old dice door's intent); a different length, another
         // door, an explicit clear or a finished create wipes them.
         if !(keep_dice && self.new_word_count == words as usize) {
-            self.keys.dice_rolls = Zeroizing::new(String::new());
+            self.wipe_dice();
         }
         self.new_word_count = words as usize;
         self.view.ui.new_word_count = words;
@@ -460,8 +461,25 @@ pub fn on_door_create_device(&mut self, words: i32) {
 
 /// `OnboardingAction::DoorCreateDice`: Welcome straight to the dice screen.
 /// System back from it returns to Welcome (`ui.return_screen = Onboarding`
-/// is the marker `back_step` reads).
+/// is the marker `back_step` reads). The dice only, always: a client that
+/// sends this one tells the user that the device adds nothing.
 pub fn on_door_create_dice(&mut self, words: i32) {
+        self.open_dice(words, crate::DiceMode::DiceOnly);
+    }
+
+/// `OnboardingAction::DoorCreateDiceMixed`: the same for 24 words, with the
+/// device's randomness mixed in. Rolls kept from a way back to Welcome keep the
+/// mode they were made in.
+pub fn on_door_create_dice_mixed(&mut self) {
+        let mode = if self.keys.dice_rolls.is_empty() || self.new_word_count != 24 {
+            crate::DiceMode::Mixed
+        } else {
+            self.view.dice.dice_mode
+        };
+        self.open_dice(24, mode);
+    }
+
+fn open_dice(&mut self, words: i32, mode: crate::DiceMode) {
         if self.create_refused_or_checking() {
             return;
         }
@@ -471,7 +489,8 @@ pub fn on_door_create_dice(&mut self, words: i32) {
         if !self.begin_direct_create(words, true) {
             return;
         }
-        println!("cb: door=create words={words} source=dice");
+        println!("cb: door=create words={words} source=dice mode={mode:?}");
+        self.view.dice.dice_mode = mode;
         self.view.backup_words.entropy_salt = "".into();
         self.view.backup_words.seed_from_dice = true;
         self.update_dice_ui();

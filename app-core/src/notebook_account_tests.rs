@@ -69,6 +69,12 @@ fn release(b: &mut AddressBook, index: u32) {
     b.release_change(id).unwrap();
 }
 
+/// The transaction with this change index is handed to the network.
+fn send(b: &mut AddressBook, index: u32) {
+    let id = b.pending_change().find(|r| r.index == index).expect("pending").id;
+    b.mark_sent(id).unwrap();
+}
+
 fn message<T>(r: Result<T, Error>) -> String {
     r.err().expect("an error").to_string()
 }
@@ -216,8 +222,8 @@ fn a_change_index_is_reserved_released_and_never_given_twice() {
     release(&mut b, 1);
     assert_eq!([reserve(&mut b), reserve(&mut b)], [Ok(1), Ok(3)]);
 
-    // Broadcast: used for good.
-    b.mark_used(CHANGE, 0, false).unwrap();
+    // Broadcast: used.
+    send(&mut b, 0);
     assert_eq!(pending(&b), [1, 2, 3]);
     assert!(b.release_change(0).is_err());
     assert!(b.release_change(9).is_err());
@@ -246,8 +252,8 @@ fn a_late_second_release_does_not_free_the_index_of_a_newer_transaction() {
     assert_eq!(b.pending_change().collect::<Vec<_>>(), [new]);
     assert_eq!(b.next_change(), Ok(1));
 
-    // Settled by index; the id is worth nothing afterwards.
-    b.mark_used(CHANGE, new.index, false).unwrap();
+    // Once it is settled the id is worth nothing.
+    b.mark_sent(new.id).unwrap();
     assert!(b.release_change(new.id).is_err());
     assert_eq!((b.pending_change().count(), b.next_change()), (0, Ok(1)));
 }
@@ -302,7 +308,7 @@ fn no_change_address_beyond_what_a_restore_finds() {
     assert!(message(reserve(&mut b)).contains("wait for a confirmation"));
     assert_eq!(b.pending_change().count(), 20, "a refusal reserves nothing");
     // Broadcast is not enough, confirmed is.
-    b.mark_used(CHANGE, 0, false).unwrap();
+    send(&mut b, 0);
     assert!(reserve(&mut b).is_err());
     b.mark_used(CHANGE, 0, true).unwrap();
     assert_eq!(reserve(&mut b), Ok(20));
@@ -453,7 +459,7 @@ fn a_payment_that_is_gone_is_not_waited_for() {
     let mut b = reloaded(&b);
     assert_eq!(b.gap_before_card(10), Ok(CardGap::PayFirst(18)));
     assert!(b.is_used(RECEIVE, 1));
-    assert_eq!(b.next_top_up(), Ok(3), "never given again");
+    assert_eq!(b.next_top_up(), Ok(3), "not given again while another is free");
 
     // Seen again, it counts again.
     b.mark_used(RECEIVE, 1, false).unwrap();
@@ -503,7 +509,7 @@ fn only_an_unconfirmed_use_can_be_gone_and_it_stays_used() {
     }
     assert_eq!(b, before);
 
-    b.mark_used(CHANGE, r.index, false).unwrap();
+    b.mark_sent(r.id).unwrap();
     b.mark_gone(CHANGE, r.index).unwrap();
     assert!(b.release_change(r.id).is_err());
     assert_eq!(reloaded(&b).next_change(), Ok(r.index + 1));
@@ -511,9 +517,247 @@ fn only_an_unconfirmed_use_can_be_gone_and_it_stays_used() {
     // Gone does not count as confirmed: 20 past nothing is still the end.
     let mut b = book();
     while b.reserve_change().is_ok() {}
-    b.mark_used(CHANGE, 0, false).unwrap();
-    b.mark_gone(CHANGE, 0).unwrap();
+    send(&mut b, 19);
+    b.mark_gone(CHANGE, 19).unwrap();
+    assert_eq!(reserve(&mut b), Ok(19));
     assert!(b.next_change().is_err());
+}
+
+// --- an index that is given again ---
+
+fn pay_and_lose(b: &mut AddressBook, chain: usize, index: u32) {
+    b.mark_used(chain, index, false).unwrap();
+    b.mark_gone(chain, index).unwrap();
+}
+
+/// A stranger pays each top-up address that is shown, and replaces the payment.
+#[test]
+fn payments_that_are_gone_do_not_end_the_top_ups() {
+    let mut b = book();
+    while b.reserve_change().is_ok() {} // the other chain does not matter
+    for i in (1..20).step_by(2) {
+        assert_eq!((b.next_top_up(), b.is_used(RECEIVE, i)), (Ok(i), false));
+        pay_and_lose(&mut b, RECEIVE, i);
+    }
+    pay_and_lose(&mut b, RECEIVE, 0); // a mailbox is no top-up address
+    let mut b = reloaded(&b);
+    assert_eq!((b.next_top_up(), b.is_used(RECEIVE, 1)), (Ok(1), true), "the caller sees it was given before");
+    pay_and_lose(&mut b, RECEIVE, 1);
+    assert_eq!(b.next_top_up(), Ok(1), "as often as it takes");
+
+    // Paid, or the older payment is back: waited for, and the next one is given.
+    b.mark_used(RECEIVE, 1, false).unwrap();
+    assert_eq!(b.next_top_up(), Ok(3));
+    let mut waiting = b.clone();
+    // Confirmed: a new address is within reach and comes first, the old ones rest.
+    b.mark_used(RECEIVE, 1, true).unwrap();
+    assert_eq!((b.next_top_up(), b.is_used(RECEIVE, 21)), (Ok(21), false));
+    b.mark_used(RECEIVE, 21, false).unwrap();
+    assert_eq!(b.next_top_up(), Ok(3), "never the confirmed 1");
+
+    // Every one waits: the gone mailbox is not given in their place.
+    for i in (3..20).step_by(2) {
+        waiting.mark_used(RECEIVE, i, false).unwrap();
+    }
+    assert!(message(waiting.next_top_up()).contains("wait for a confirmation"));
+    // Nor one that is gone out of reach.
+    pay_and_lose(&mut waiting, RECEIVE, 21);
+    assert!(waiting.next_top_up().is_err());
+}
+
+/// 20 own notes with a low fee are dropped by the network together.
+#[test]
+fn payments_that_are_gone_do_not_end_the_change() {
+    let mut b = book();
+    for i in 0..20 {
+        assert_eq!(reserve(&mut b), Ok(i));
+        send(&mut b, i);
+    }
+    assert!(b.next_change().is_err(), "waiting ones are not given again");
+    for i in 0..20 {
+        b.mark_gone(CHANGE, i).unwrap();
+    }
+    pay_and_lose(&mut b, CHANGE, 20); // out of reach
+    let mut b = reloaded(&b);
+    for i in 0..20 {
+        assert_eq!((b.next_change(), b.is_used(CHANGE, i)), (Ok(i), true));
+        assert_eq!(reserve(&mut b), Ok(i), "never one that is reserved");
+        b = reloaded(&b);
+    }
+    assert!(message(reserve(&mut b)).contains("wait for a confirmation"));
+    assert_eq!(b.pending_change().count(), 20);
+
+    // Dropped before it was broadcast: gone as before, not free.
+    release(&mut b, 7);
+    assert!(b.is_used(CHANGE, 7));
+    assert_eq!(b.next_change(), Ok(7));
+    // Confirmed: 27 is the end now, and what is free comes first.
+    b.mark_used(CHANGE, 7, true).unwrap();
+    assert_eq!((b.next_change(), b.is_used(CHANGE, 21)), (Ok(21), false));
+}
+
+/// The same again, round after round, with each broadcast marked as documented.
+#[test]
+fn change_that_is_lost_again_and_again_is_given_again() {
+    let mut b = book();
+    for round in 0..3 {
+        for i in 0..20 {
+            let r = b.reserve_change().unwrap();
+            assert_eq!(r.index, i, "round {round}");
+            b.mark_sent(r.id).unwrap();
+            assert!(b.mark_sent(r.id).is_err() && b.release_change(r.id).is_err());
+        }
+        assert_eq!((b.pending_change().count(), b.next_change().is_err()), (0, true), "all wait");
+        for i in 0..20 {
+            b.mark_gone(CHANGE, i).unwrap();
+        }
+        b = reloaded(&b);
+    }
+    // Marked by address only: the start-up rule settles what is left over.
+    for _ in 0..20 {
+        let r = b.reserve_change().unwrap();
+        b.mark_used(CHANGE, r.index, false).unwrap();
+        b.mark_gone(CHANGE, r.index).unwrap();
+    }
+    assert_eq!(b.pending_change().count(), 20);
+    b.settle_pending(|_| Settle::Dropped).unwrap();
+    assert_eq!(b.next_change(), Ok(0));
+}
+
+/// Another device with the same phrase pays the address that our own transaction has
+/// reserved, and that payment goes away while ours is still with a signer.
+#[test]
+fn a_payment_of_another_device_does_not_take_the_reservation() {
+    let mut b = book();
+    let ours = b.reserve_change().unwrap();
+    for i in 1..20 {
+        pay_and_lose(&mut b, CHANGE, i);
+    }
+    // Seen by address, or by a scan.
+    let (mut seen, _) = restore(&notebook(), [&[], &[]]);
+    seen.answers[CHANGE].insert(0, History::Unconfirmed);
+    for i in 0..=u8::MAX {
+        seen.answers[RECEIVE].entry(mailbox_index(i)).or_insert(History::None);
+    }
+    seen.answers[CHANGE].insert(20, History::None);
+    let mut scanned = b.clone();
+    seen.update(&mut scanned).unwrap();
+    b.mark_used(CHANGE, 0, false).unwrap();
+    assert_eq!(scanned, b);
+
+    let mut b = reloaded(&b);
+    assert_eq!(b.pending_change().collect::<Vec<_>>(), [ours]);
+    b.mark_gone(CHANGE, 0).unwrap();
+    let mut b = reloaded(&b);
+    for i in 1..20 {
+        assert_eq!(reserve(&mut b), Ok(i), "never 0: our transaction has it");
+    }
+    assert!(b.next_change().is_err());
+    // Ours is sent after all, or dropped: only then can 0 be given again.
+    let mut sent = b.clone();
+    sent.mark_sent(ours.id).unwrap();
+    assert!(sent.next_change().is_err(), "it waits");
+    b.release_change(ours.id).unwrap();
+    assert_eq!(b.next_change(), Ok(0));
+}
+
+/// The older payment comes back while a newer transaction has the index.
+#[test]
+fn a_payment_that_comes_back_does_not_take_the_reservation() {
+    let mut b = book();
+    let old = b.reserve_change().unwrap();
+    b.mark_sent(old.id).unwrap();
+    for i in 0..20 {
+        pay_and_lose(&mut b, CHANGE, i);
+    }
+    let new = b.reserve_change().unwrap();
+    assert_eq!((new.index, new.id != old.id), (old.index, true));
+    let start = b.clone();
+
+    // Seen twice, then gone again: the newer transaction may still be broadcast.
+    for _ in 0..2 {
+        b.mark_used(CHANGE, 0, false).unwrap();
+        assert_eq!(b.pending_change().collect::<Vec<_>>(), [new]);
+        assert_eq!(b.next_change(), Ok(1));
+        b = reloaded(&b);
+    }
+    let back = b.clone();
+    b.mark_gone(CHANGE, 0).unwrap();
+    assert_eq!((reloaded(&b), b.next_change()), (start.clone(), Ok(1)));
+
+    // The newer one is dropped while the older one waits: the index waits.
+    let mut b = back.clone();
+    assert!(b.release_change(old.id).is_err());
+    b.release_change(new.id).unwrap();
+    assert_eq!(b.next_change(), Ok(1));
+    b.mark_gone(CHANGE, 0).unwrap();
+    assert_eq!(b.next_change(), Ok(0));
+
+    // The newer one is broadcast: settled by its id, with and without the older one.
+    for mut b in [start, back.clone()] {
+        b.settle_pending(|r| if r == new { Settle::Used { confirmed: false } } else { Settle::Keep }).unwrap();
+        assert_eq!((b.pending_change().count(), b.next_change()), (0, Ok(1)));
+        assert!(b.release_change(new.id).is_err());
+        b.mark_gone(CHANGE, 0).unwrap();
+        let third = b.reserve_change().unwrap();
+        assert_eq!(third.index, 0);
+        assert!(b.release_change(new.id).is_err(), "a late release frees no newer transaction");
+        assert_eq!(b.pending_change().collect::<Vec<_>>(), [third]);
+    }
+
+}
+
+/// The older payment confirms while the newer transaction is with a signer: it can
+/// still be sent, or be dropped.
+#[test]
+fn a_confirmed_payment_does_not_take_the_reservation() {
+    let mut b = book();
+    let old = b.reserve_change().unwrap();
+    b.mark_sent(old.id).unwrap();
+    for i in 0..20 {
+        pay_and_lose(&mut b, CHANGE, i);
+    }
+    let new = b.reserve_change().unwrap();
+    assert_eq!(new.index, 0);
+    b.mark_used(CHANGE, 0, true).unwrap();
+    let b = reloaded(&b);
+    assert_eq!(b.pending_change().collect::<Vec<_>>(), [new]);
+
+    type End = fn(&mut AddressBook, u64) -> Result<(), Error>;
+    let ends: [End; 5] = [
+        |b, id| b.mark_sent(id),
+        |b, id| b.release_change(id),
+        |b, _| b.settle_pending(|_| Settle::Used { confirmed: false }),
+        |b, _| b.settle_pending(|_| Settle::Used { confirmed: true }),
+        |b, _| b.settle_pending(|_| Settle::Dropped),
+    ];
+    for end in ends {
+        let mut b = b.clone();
+        end(&mut b, new.id).unwrap();
+        b.mark_gone(CHANGE, 0).unwrap();
+        let mut b = reloaded(&b);
+        assert_eq!((b.pending_change().count(), b.used[CHANGE].get(&0)), (0, Some(&Use::Confirmed)));
+        assert_eq!([reserve(&mut b), reserve(&mut b)], [Ok(20), Ok(1)], "never the confirmed 0");
+    }
+}
+
+/// "Wait for a confirmation" ends: one payment confirms, or one goes away.
+#[test]
+fn the_refusal_ends_when_one_payment_confirms_or_goes() {
+    let mut b = book();
+    for i in 0..20 {
+        b.mark_used(RECEIVE, i, false).unwrap();
+        b.mark_used(CHANGE, i, false).unwrap();
+    }
+    let next = |b: &AddressBook| [b.next_top_up().ok(), b.next_change().ok()];
+    assert_eq!(next(&b), [None, None]);
+    let mut gone = b.clone();
+    for chain in [RECEIVE, CHANGE] {
+        b.mark_used(chain, 5, true).unwrap();
+        gone.mark_gone(chain, 5).unwrap();
+    }
+    assert_eq!(next(&b), [Some(21), Some(20)]);
+    assert_eq!(next(&gone), [Some(5), Some(5)]);
 }
 
 // --- restore ---
@@ -599,11 +843,11 @@ fn a_scan_adds_to_a_book_and_takes_nothing_away() {
     for _ in 0..3 {
         b.reserve_change().unwrap();
     }
-    b.mark_used(CHANGE, 0, false).unwrap(); // broadcast, and the server does not know it yet
+    send(&mut b, 0); // broadcast, and the server does not know it yet
     let (scan, _) = restore(&n, [&[0], &[1]]);
     scan.update(&mut b).unwrap();
     assert!(b.is_used(CHANGE, 0) && b.is_used(CHANGE, 1));
-    assert_eq!(pending(&b), [2]);
+    assert_eq!(pending(&b), [1, 2], "a payment that is found settles no reservation");
     assert_eq!(b.next_change(), Ok(3));
 
     let other = Notebook::from_key(&phrase(), Network::Mainnet, 1).unwrap();
@@ -720,7 +964,7 @@ fn an_unreadable_state_is_an_error_and_never_an_empty_book() {
         ("version", json!("1")),
         ("change_pending", json!([3])), // no id
         ("change_pending", json!([{"index": 3}])),
-        ("change_pending", json!([{"id": 1, "index": 1}])), // used as well
+        ("change_pending", json!([{"id": 1, "index": 21}])), // out of reach: 0 is the last confirmed one
         ("change_pending", json!([{"id": 0, "index": 3}, {"id": 1, "index": 3}])), // an index twice
         ("change_pending", json!([{"id": 1, "index": 3}, {"id": 1, "index": 4}])), // an id twice
         ("change_pending", json!([{"id": 2, "index": 3}])), // an id not given yet
