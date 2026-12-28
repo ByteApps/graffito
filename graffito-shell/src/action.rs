@@ -159,6 +159,26 @@ pub enum UiAction {
     /// No to it: nothing is imported, the typed text stays. System back does the
     /// same. Native-only.
     ImportQuestionCancel,
+    /// The app is in front again: look at the cloud backup afresh. Native-only,
+    /// like the six below (Android). All seven do nothing until the cloud backup
+    /// is built.
+    RefreshCloudBackup,
+    /// Yes to "Replace the key in Google backup?"
+    /// (`UiView::show_replace_cloud_backup`).
+    ConfirmReplaceCloudBackup,
+    /// "Remove it", for another key's copy (`UiView::cloud_backup_other_key`).
+    RemoveOtherCloudBackup,
+    /// Yes to its question (`UiView::show_remove_other_cloud_backup`).
+    ConfirmRemoveOtherCloudBackup,
+    /// The answer to `UiView::show_cloud_backup_ask`. System back and a tap
+    /// outside send `Dismissed`.
+    AnswerCloudBackupAsk(crate::items::CloudBackupAskAnswer),
+    /// "Keep Google backup off" (`UiView::cloud_backup_can_keep_off`).
+    KeepCloudBackupOff,
+    /// No to `UiView::show_replace_cloud_backup` or
+    /// `UiView::show_remove_other_cloud_backup`, whichever is open. System back
+    /// does the same.
+    CancelCloudBackupQuestion,
 }
 
 /// Callbacks of the Slint `Modals` global.

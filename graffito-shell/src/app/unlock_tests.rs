@@ -579,6 +579,59 @@ fn notebook_sends_scans_and_public_screens_ask_nothing() {
     assert_eq!(include_str!("unlock.rs").matches("unlock_for_tap(").count(), 1);
 }
 
+/// The cloud backup's two answers that will save the key ask for it, like the
+/// switch; the ones that remove a copy, look or close do not. None of them does
+/// anything yet, asked or not.
+#[test]
+fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
+    const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
+    for (a, asks) in [
+        (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::BackUp), true),
+        (UiAction::ConfirmReplaceCloudBackup, true),
+        (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::NoThanks), false),
+        (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::Dismissed), false),
+        (UiAction::RefreshCloudBackup, false),
+        (UiAction::RemoveOtherCloudBackup, false),
+        (UiAction::ConfirmRemoveOtherCloudBackup, false),
+        (UiAction::KeepCloudBackupOff, false),
+        (UiAction::CancelCloudBackupQuestion, false),
+    ] {
+        let mut app = App::locked(on(funded(), Route::Settings));
+        let before = app.st.view.clone();
+        app.tap(a.clone());
+        assert_eq!((app.asked(), app.st.keys.pending_unlock.is_some()), (asks as usize, asks), "{a:?}");
+        if asks {
+            app.answer(key(ABANDON));
+            assert!(app.st.has_material() && app.st.keys.pending_unlock.is_none(), "{a:?}");
+        }
+        assert_eq!((app.asked(), &app.st.view.ui), (asks as usize, &before.ui), "{a:?}");
+
+        let mut st = on(funded(), Route::Settings);
+        st.activate(TPUB, false).unwrap();
+        assert!(!needs_seed(&a.clone().into(), &st), "{a:?}: watch-only");
+        st.forget_wallet();
+        assert!(!needs_seed(&a.clone().into(), &st), "{a:?}: no wallet");
+    }
+}
+
+/// System back over a cloud backup dialog is that dialog's No. It stays on the
+/// screen and asks for no key.
+#[test]
+fn back_over_a_cloud_backup_dialog_stays_on_the_screen() {
+    let dialogs: [(Route, fn(&mut UiView)); 3] = [
+        (Route::Notebooks, |u| u.show_cloud_backup_ask = true),
+        (Route::Settings, |u| u.show_replace_cloud_backup = true),
+        (Route::Settings, |u| u.show_remove_other_cloud_backup = true),
+    ];
+    for (i, (screen, open)) in dialogs.into_iter().enumerate() {
+        let mut app = App::locked(on(funded(), screen));
+        open(&mut app.st.view.ui);
+        assert!(app.st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}), "{i}: not handled");
+        app.effects();
+        assert_eq!((app.st.view.ui.screen, app.asked()), (screen, 0), "{i}");
+    }
+}
+
 /// Speed up asks only for a transaction signed by several notebooks.
 #[test]
 fn speed_up_asks_only_for_other_notebooks_keys() {

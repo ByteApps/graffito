@@ -311,6 +311,10 @@ record OnboardingView
   pending_create_words: i32
   welcome_answers: u64
   welcome_busy: bool
+  saved_key_from_backup: bool
+  saved_key_note: String
+  saved_key_blocked_reason: String
+  saved_key_damaged: bool
 record PayFromView
   coin_strategy: i32
   spending_summary: String
@@ -576,6 +580,17 @@ record UiView
   import_question: ImportQuestion
   import_question_title: String
   import_question_text: String
+  cloud_backup_label: String
+  cloud_backup_note: String
+  cloud_backup_info: String
+  cloud_backup_removing: bool
+  cloud_backup_can_set_lock: bool
+  cloud_backup_can_keep_off: bool
+  show_replace_cloud_backup: bool
+  cloud_backup_other_key: bool
+  show_remove_other_cloud_backup: bool
+  show_cloud_backup_ask: bool
+  cloud_backup_ask_body: String
 enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)
@@ -624,6 +639,10 @@ enum BackupWordsAction
 enum ChangeAction
   ChangeScan
   ChangePick(String)
+enum CloudBackupAskAnswer
+  BackUp
+  NoThanks
+  Dismissed
 enum CoinsAction
   SpendingScanDeep
   ConsolidateWalletOpen
@@ -965,6 +984,13 @@ enum UiAction
   SetCanAskToUnlock(bool)
   ImportQuestionAccept(ImportQuestion)
   ImportQuestionCancel
+  RefreshCloudBackup
+  ConfirmReplaceCloudBackup
+  RemoveOtherCloudBackup
+  ConfirmRemoveOtherCloudBackup
+  AnswerCloudBackupAsk(CloudBackupAskAnswer)
+  KeepCloudBackupOff
+  CancelCloudBackupQuestion
 enum ViewInput
   Screen(Route)
   Status(String)

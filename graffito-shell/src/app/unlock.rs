@@ -58,7 +58,9 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
     match a {
         Action::Notebooks(NotebooksAction::OpenNotebook(_))
         | Action::Settings(SettingsAction::OpenAccountPicker)
-        | Action::Ui(UiAction::SetIcloudBackup(_)) => true,
+        // The last two save the key like the switch (docs/plans/android-cloud-backup.md, section 3).
+        | Action::Ui(UiAction::SetIcloudBackup(_) | UiAction::ConfirmReplaceCloudBackup
+            | UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::BackUp)) => true,
         Action::Settings(SettingsAction::SetNetwork(n)) =>
             Network::from_str_opt(n).is_some_and(|n| n != st.network) && app_key_env().is_none(),
         Action::Settings(SettingsAction::RevealPublic) => app_key_env().is_none(),
@@ -111,7 +113,11 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | UiAction::BackLogged(..) | UiAction::SecureScreenChanged(_) | UiAction::SelectTab(_) | UiAction::OpenResetConfirm
             | UiAction::OpenPqExportPrivateConfirm | UiAction::OpenDiceClearConfirm | UiAction::OpenPqBackupConfirm
             | UiAction::OpenQrZoom(_) | UiAction::SetPublicKeyRowExpanded(..)
-            | UiAction::SetCanAskToUnlock(_) | UiAction::ImportQuestionAccept(_) | UiAction::ImportQuestionCancel)
+            | UiAction::SetCanAskToUnlock(_) | UiAction::ImportQuestionAccept(_) | UiAction::ImportQuestionCancel
+            // A copy is removed, or nothing is stored: neither takes the key.
+            | UiAction::RefreshCloudBackup | UiAction::RemoveOtherCloudBackup | UiAction::ConfirmRemoveOtherCloudBackup
+            | UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::NoThanks | CloudBackupAskAnswer::Dismissed)
+            | UiAction::KeepCloudBackupOff | UiAction::CancelCloudBackupQuestion)
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)

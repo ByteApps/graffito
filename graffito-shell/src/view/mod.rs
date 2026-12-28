@@ -90,7 +90,8 @@ pub struct UiView {
     pub safe_top: f32,
     /// `in`.
     pub safe_bottom: f32,
-    /// `in-out`.
+    /// `in-out`. Apple: iCloud Keychain; Android: Block Store (as `icloud_enabled` and
+    /// `UiAction::SetIcloudBackup`, whose names are kept).
     pub icloud_backup: bool,
     /// `in`.
     pub icloud_enabled: bool,
@@ -299,6 +300,36 @@ pub struct UiView {
     pub import_question_title: String,
     /// `in`. Its text.
     pub import_question_text: String,
+    /// `in`. The cloud backup switch's label. Empty: not offered.
+    pub cloud_backup_label: String,
+    /// `in`. The switch's supporting text.
+    pub cloud_backup_note: String,
+    /// `in`. The detail of Settings' info hint for the row; empty on the first-run
+    /// pages. When it is non-empty the row has no supporting text.
+    pub cloud_backup_info: String,
+    /// `in`. True while the switch is off and disabled because a missing screen lock
+    /// cleared the copy and the choice is still on. The row shows a warning icon.
+    pub cloud_backup_removing: bool,
+    /// `in`. True only when the switch is disabled for a missing screen lock: Settings
+    /// shows "Set screen lock".
+    pub cloud_backup_can_set_lock: bool,
+    /// `in`. True while Settings shows "Keep Google backup off"
+    /// (`UiAction::KeepCloudBackupOff`).
+    pub cloud_backup_can_keep_off: bool,
+    /// `in`. The "Replace the key in Google backup?" dialog is open
+    /// (`UiAction::ConfirmReplaceCloudBackup`, `CancelCloudBackupQuestion`).
+    pub show_replace_cloud_backup: bool,
+    /// `in`. The backup holds another key's record: Settings shows that text and
+    /// "Remove it" (`UiAction::RemoveOtherCloudBackup`).
+    pub cloud_backup_other_key: bool,
+    /// `in`. The confirmation of "Remove it" is open
+    /// (`UiAction::ConfirmRemoveOtherCloudBackup`, `CancelCloudBackupQuestion`).
+    pub show_remove_other_cloud_backup: bool,
+    /// `in`. The one question about the backup, over the notebooks list
+    /// (`UiAction::AnswerCloudBackupAsk`).
+    pub show_cloud_backup_ask: bool,
+    /// `in`. Its body, fixed while the dialog is open.
+    pub cloud_backup_ask_body: String,
 }
 
 impl Default for UiView {
@@ -416,6 +447,17 @@ impl Default for UiView {
             import_question: Default::default(),
             import_question_title: Default::default(),
             import_question_text: Default::default(),
+            cloud_backup_label: Default::default(),
+            cloud_backup_note: Default::default(),
+            cloud_backup_info: Default::default(),
+            cloud_backup_removing: Default::default(),
+            cloud_backup_can_set_lock: Default::default(),
+            cloud_backup_can_keep_off: Default::default(),
+            show_replace_cloud_backup: Default::default(),
+            cloud_backup_other_key: Default::default(),
+            show_remove_other_cloud_backup: Default::default(),
+            show_cloud_backup_ask: Default::default(),
+            cloud_backup_ask_body: Default::default(),
         }
     }
 }

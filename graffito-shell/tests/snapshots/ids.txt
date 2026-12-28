@@ -323,13 +323,17 @@ terms.accept-terms
 ui.account-cancel
 ui.act-explorer
 ui.act-retry
+ui.answer-cloud-backup-ask
 ui.apply-pending
 ui.back-logged
+ui.cancel-cloud-backup-question
 ui.cancel-remove
 ui.cancel-rename
 ui.cancel-scan
 ui.compose-changed
 ui.confirm-cancel
+ui.confirm-remove-other-cloud-backup
+ui.confirm-replace-cloud-backup
 ui.consolidate-open
 ui.contact-pq-remove
 ui.contact-pq-set
@@ -343,6 +347,7 @@ ui.funding-import-ur
 ui.go-home
 ui.import-question-accept
 ui.import-question-cancel
+ui.keep-cloud-backup-off
 ui.nav-back
 ui.nb-rename-cancel
 ui.notes-load-more
@@ -361,8 +366,10 @@ ui.psbt-broadcast
 ui.psbt-copy
 ui.psbt-loaded
 ui.refresh
+ui.refresh-cloud-backup
 ui.refresh-coins
 ui.refresh-notebooks
+ui.remove-other-cloud-backup
 ui.reveal-hide
 ui.secure-screen-changed
 ui.select-tab

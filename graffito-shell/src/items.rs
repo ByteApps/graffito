@@ -396,3 +396,15 @@ pub enum ImportFeedbackKind {
     /// is false; show it in a neutral colour, not as an error.
     Incomplete(String),
 }
+
+/// The answer to the one question about the cloud backup on the notebooks list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum CloudBackupAskAnswer {
+    /// The "Back up" button.
+    BackUp,
+    /// The "No thanks" button.
+    NoThanks,
+    /// Back, or a tap outside the dialog.
+    Dismissed,
+}
