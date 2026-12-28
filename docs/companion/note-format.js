@@ -521,7 +521,9 @@ const NoteFormat = (function () {
     const pays = script === null
       ? server.vout.some((o) => o.scriptpubkey_address === address)
       : tx.vout.some((o) => o.scriptpubkey.toLowerCase() === script);
-    return pays || server.vin.some((i) => !!i.prevout && i.prevout.scriptpubkey_address === address);
+    // A segwit address may be written in capitals, as in a QR code; servers use small letters.
+    const written = script === null ? address : address.toLowerCase();
+    return pays || server.vin.some((i) => !!i.prevout && i.prevout.scriptpubkey_address === written);
   }
 
   /* ----------------------------------------------------------- the page */
@@ -630,14 +632,14 @@ const NoteFormat = (function () {
     "chain-ended": "As the server says, the notebook was closed here.",
     "chain-broken": "As the server says, the notebook does not continue past here.",
     "waiting-for-confirmation": "The next step is not in a block yet.",
-    "not-proven": "The chain cannot be followed: the server's answers do not lead on from here.",
+    "not-proven": "This notebook cannot be followed: the server's answers do not lead on from here.",
     "source-contradicts": "The server's answers do not fit together.",
   };
   // walk: what follow() returns.
   function walkSentence(walk) {
     const words = walk.end !== "not-checked" ? WALK_END[walk.end]
       : walk.why === "limit" ? `Stopped after ${walk.limit} steps.`
-      : walk.why === "spenders" ? "Stopped: the server named too many spends to check."
+      : walk.why === "spenders" ? "Stopped: the server's answer was too long to check."
       : "The server did not answer.";
     return `${words} This page does not check signatures or blocks.`;
   }

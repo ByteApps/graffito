@@ -326,7 +326,7 @@ async function main() {
   crowd.spenders = async () => Array.from({ length: 101 }, (_, i) => i.toString(16).padStart(64, "0"));
   got = await follow(crowd);
   eq([got.end, got.why], ["not-checked", "spenders"], "too many spenders");
-  eq(NF.walkSentence(got), "Stopped: the server named too many spends to check." + last, "words: spenders");
+  eq(NF.walkSentence(got), "Stopped: the server's answer was too long to check." + last, "words: spenders");
   for (const [end, words] of [["server-says", "As the server says, this is the latest step so far."],
     ["chain-broken", "As the server says, the notebook does not continue past here."]]) {
     eq(NF.walkSentence({ end }), words + last, end);
@@ -354,6 +354,7 @@ async function main() {
   eq(NF.atAddress(paying, server("x", null), P2WPKH, 0), true, "pays, by the bytes");
   eq(NF.atAddress({ vout: [CHANGE] }, server("x", P2WPKH), P2WPKH, 0), false, "the server's word for an output is not taken");
   eq(NF.atAddress({ vout: [CHANGE] }, server(P2WPKH, null), P2WPKH, 0), true, "spends from it");
+  eq(NF.atAddress({ vout: [CHANGE] }, server(P2WPKH, null), P2WPKH.toUpperCase(), 0), true, "spends from it, written in capitals");
   eq(NF.atAddress({ vout: [CHANGE] }, server("x", "1Legacy"), "1Legacy", 0), true, "no segwit address: the server's outputs");
   eq(NF.atAddress({ vout: [CHANGE] }, server("x", "y"), "1Legacy", 0), false, "somebody else's");
 
@@ -498,7 +499,7 @@ async function main() {
   eq(vm.runInContext(`sentPill({ received: false })`, ctx), "sent from this address", "a saved record without `sent`");
 
   // A run that tested nothing fails.
-  const FLOOR = 319;
+  const FLOOR = 320;
   assert.ok(checks >= FLOOR, `${checks} checks, floor ${FLOOR}`);
   console.log(`NOTE FORMAT TESTS PASSED: ${checks} checks (floor ${FLOOR})`);
 }

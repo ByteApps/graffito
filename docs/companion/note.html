@@ -150,7 +150,8 @@ function log(el, msg, cls) {
     }
     if (!address) return log(logEl, "This is an older note: it needs &address=… in the link.", "err");
     const note = await fetchNote(base, noteId, address, mineAddresses, notebookAddresses, tx);
-    if (!note) {
+    const at = (o) => !!o && o.scriptpubkey_address === address;
+    if (!note || !(tx.vout.some(at) || tx.vin.some((i) => at(i.prevout)))) {
       return log(logEl, `Tx ${noteId} is not a Graffito entry at this address ` +
         `(not found, doesn't touch the address, or has no valid PNTE header).`, "err");
     }

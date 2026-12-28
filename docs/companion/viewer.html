@@ -411,8 +411,9 @@ function render(notes, address, network) {
 // One button that follows a notebook's chain forward from this note.
 function followControl(txid, network) {
   const box = document.createElement("div");
-  box.setAttribute("role", "status");
   const result = document.createElement("div");
+  const said = document.createElement("div");
+  said.setAttribute("role", "status");
   const button = document.createElement("button");
   button.className = "secondary follow";
   const label = (text, spoken) => {
@@ -422,12 +423,13 @@ function followControl(txid, network) {
   };
   const about = `from note ${txid.slice(0, 8)}`;
   label("Follow this notebook from here", `Follow this notebook ${about}`);
-  box.append(result, button);
+  box.append(result, said, button);
   button.addEventListener("click", async () => {
     button.disabled = true;
     label("Following…");
     box.setAttribute("aria-busy", "true");
     result.textContent = "";
+    said.textContent = "";
     const walk = await NoteFormat.follow(NoteFormat.esploraSource(API[network].base), txid,
       { network: NoteFormat.NETWORKS[network] });
     let focus = null;
@@ -444,7 +446,7 @@ function followControl(txid, network) {
     const line = document.createElement("p");
     line.className = "sub";
     line.textContent = NoteFormat.walkSentence(walk);
-    result.appendChild(line);
+    said.appendChild(line);
     focus = focus || line;
     focus.tabIndex = -1;
     box.setAttribute("aria-busy", "false");
