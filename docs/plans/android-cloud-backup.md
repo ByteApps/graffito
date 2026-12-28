@@ -1,6 +1,6 @@
 # Android: cloud backup of the key through Block Store
 
-Status: DESIGNED, not built (2026-12-19; revised after fourteen rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). U0 is partly done: three of the seven gating unknowns are settled, four are open (section 8). Goal: Android gets the
+Status: DESIGNED, not built (2026-12-19; revised after fourteen rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). U0 is partly done: three of the eight gating unknowns are settled, five are open (section 8). Goal: Android gets the
 equivalent of Apple's "Back up to iCloud" switch, using Google's Block
 Store (part of Google Play services). It is offered only where Block Store
 reports end-to-end encryption, and is not offered anywhere else (owner's
@@ -54,7 +54,7 @@ review.
   the record holds **only the key material**, as on iOS; the user supplies
   the network and account on a short restore screen (section 4, step 4a).
 - **Open at merge** (the plan merges as DESIGNED with these open):
-  1. **The U0 gating unknowns** (section 8): four of the seven are still
+  1. **The U0 gating unknowns** (section 8): five of the eight are still
      open and need a phone. Section 7 has the reset plan that settles them.
      U3b waits for them, and turning the feature on for testers waits for
      all but the restored flag. U1 and U3a do not wait.
@@ -105,7 +105,7 @@ more: one phone, one restore per case, two emulator images.
 | E36 | 2026-12-25, emulator, API 36, Play services 25.26, no Google Account, test app installed over USB, `allowBackup="false"` |
 | E34 | 2026-12-25, emulator, API 34, Play services 23.18, same app, a shorter set |
 | E36-A | 2026-12-26, emulator, API 36, Play services 26.49, test Google Account with backup turned on. The E2EE check worked; Block Store's uploads were rejected, so it says nothing about restores |
-| P-USB | 2026-12-26, Pixel 11 Pro XL, Android 17: two test apps installed over USB, one with `allowBackup="false"`, one with true. Block Store logged their upload as accepted; the phone was reset and restored from the cloud with the old PIN |
+| P-USB | 2026-12-26, Pixel 11 Pro XL, Android 17: two test apps installed over USB, whose packages were not on Google Play, one with `allowBackup="false"`, one with true. Block Store logged their upload as accepted; the phone was reset and restored from the cloud with the old PIN |
 | P-PLAY | 2026-12-28, the same phone: a test app installed by Google Play (internal testing track), `allowBackup="false"` confirmed in the uploaded bundle. It stored a value with the cloud flag; the phone was reset and restored from the cloud with the old PIN; Play reinstalled the app by itself |
 
 ### API surface
@@ -122,7 +122,7 @@ more: one phone, one restore per case, two emulator images.
 | **One store is all-or-nothing when a process dies.** Play services killed during a store: 159 failed calls left the old value 153 times and the new one 6 times. The app killed 0 to 6 ms after the call: 120 runs, old or new every time. Never a mix, never a truncated record. | MEASURED (emulator only) | E36 |
 | **A confirmed store can still be lost by a crash of the whole phone.** A crash about a second after a store that had resolved and read back right brought the old value back, whole, 3 times of 3; a store made 8 s earlier survived 3 of 3. | MEASURED (emulator only; the gap was not timed exactly) | E36 |
 | Stores land in call order: the last of 2 or 10 unawaited stores was the final value 300 times of 300. A read can overtake a store that has not resolved. | MEASURED (emulator only) | E36 |
-| **A store sent by an app that then died can land later, with no fixed limit.** Queued in a frozen Play services, it lands when Play services runs again, so the delay is the length of the stall (seen after 60 s). A store sent by the new process was the final value in all 50 rounds. | MEASURED (emulator only) | E36 |
+| **A store sent by an app that then died can land later, with no fixed limit.** Queued in a frozen Play services, it lands when Play services runs again, so the delay is the length of the stall (seen after 60 s). With the new process's store queued behind the old one, the new one was the final value in 25 of 25 rounds. (Another 25 rounds sent the new store after the old one had landed and could not have shown a wrong order.) With Play services disabled instead of frozen, there is one run, in which the old store was not seen to land. | MEASURED (emulator only) | E36 |
 | **A Task may never resolve while Play services is disabled**: pending after 120 s. Called while disabled and re-enabled after 40 s, a store was still pending at 100 s and resolved when the same process read the entry (one run). | MEASURED (emulator only) | E36 |
 | Call times: store median 3.9 ms, at most 14; read median 2.5 ms, at most 12.1 (200 calls). The first call after a Play services restart took 0.7 to 1.1 s. | MEASURED (emulator only) | E36 |
 | Delete: `deleteBytes(DeleteBytesRequest)` with `setKeys` or `setDeleteAll(true)` returns `Task<Boolean>`, true if anything was deleted. | SOURCED | [R] |
@@ -166,9 +166,9 @@ more: one phone, one restore per case, two emulator images.
 | Same-device uninstall and reinstall: "If the user enables Backup services ... Block Store data is persisted across an app uninstall and reinstall." **Uninstalling does not delete the entry** while backup is on: it survived 2 of 2 with backup on and was gone 2 of 2 with backup off (E34: 1 of 1 each). | SOURCED; MEASURED (emulator only) | [G]; E36, E34 |
 | Restore Credentials is different: uninstalling deletes its key, and it transfers whatever `allowBackup` says. These are Restore Credentials statements; they are not to be read as Block Store's. | SOURCED for [RC] only | [RC], [P] |
 | **`allowBackup="false"`, as Graffito sets it, does not stop a cloud restore**: the value came back on a phone that was reset, for an app installed by Play. A reinstall keeps the entry too, with backup on (emulator). Device-to-device with `allowBackup="false"` was not tried. | MEASURED (one cloud restore, one phone); device-to-device UNVERIFIED | P-PLAY; E36, E34 (reinstall) |
-| **An app installed over USB gets nothing back from a cloud restore**, although Block Store logged its upload as accepted: both test apps, `allowBackup` false and true, came back empty. So a sideloaded build cannot test a restore, and an accepted upload does not prove that one will work. | MEASURED (one restore) | P-USB |
+| **An app installed over USB, whose package is not on Play, gets nothing back from a cloud restore**, although Block Store logged its upload as accepted: both test apps, `allowBackup` false and true, came back empty. Which of the two matters is not known; a USB install of a package that is on Play was not tried. So we test restores only with a build that Play installed, and an accepted upload does not prove that one will work. | MEASURED (one restore) | P-USB |
 | Whether an entry restored onto a new phone keeps its cloud flag there, so that the new phone backs it up again without a fresh store. | UNVERIFIED; reset 2, section 7 | — |
-| Whether the restore needs the old phone's lock. The old PIN was asked for and entered in both restores. What a wrong or a skipped PIN brings back was not tried. | Partly MEASURED | P-USB, P-PLAY |
+| Whether the restore needs the old phone's lock. One restore asked for the old PIN and returned the value (P-PLAY). In the other the old PIN was entered too, but nothing came back, so it says nothing about the lock (P-USB). What a wrong or a skipped PIN brings back was not tried. | Partly MEASURED | P-USB, P-PLAY |
 | Play services may clear the data "on certain user actions, like user clearing app storage (among others)". Clearing the app's storage removed the entry, with backup on or off. | SOURCED; MEASURED (emulator only) | [R]; E36 (both), E34 (backup on) |
 | Whether turning off backup on one phone removes copies held in an *older* phone's backup set. The doc says "this device's bytes", which suggests backups are per source device. | UNVERIFIED | [G] |
 
@@ -178,7 +178,7 @@ more: one phone, one restore per case, two emulator images.
 | --- | --- | --- |
 | Google Play services on the device. Data is tied to the package name and signing certificate. | SOURCED | [G] |
 | A Google Account: device-to-device needs it transferred; cloud restore needs the same account as the backup. | SOURCED | [F] |
-| Testing a cloud restore needs the app "submitted to the Play Store". The internal testing track is enough. | SOURCED; MEASURED | [G]; P-USB, P-PLAY |
+| Testing a cloud restore needs the app "submitted to the Play Store". The internal testing track is enough (one restore). That it is needed is the source's word: the USB apps that got nothing back were also not on Play. | SOURCED; the track MEASURED | [G]; P-USB, P-PLAY |
 | Minimum Play services APK version. | UNVERIFIED (not in the release notes or the reference) | — |
 | Block Store is now marked legacy: "For new sign-in restoration integrations, use Restore Credentials with Credential Manager instead of Block Store." Restore Credentials holds a system-managed WebAuthn key that the app's server checks; it cannot hold arbitrary bytes, so it cannot replace Block Store here. | SOURCED | [G], [RC] |
 | Play's "Zero-Tap Sign-In" requirement from April 2027 covers apps with user sign-in. Graffito has no accounts, so it does not apply. | SOURCED (scope), INFERRED (that we are out of scope) | [P] |
@@ -435,11 +435,12 @@ app process, with no presence check.
   - once per process, after `BOOT_DEFERRED_DELAY`;
   - as the read-back after a mutation, and after a store that returned an
     error (R1 of round 8);
-  - at every probe while `key_backup_unsettled` is set (C4); while the
-    clear is suspended on a key-lost phone, one read per process is
-    enough, since nothing is stored then (round 9);
+  - at every probe while `key_backup_unsettled` is set (C4); while no rule
+    allows a store (a clear suspended on a key-lost phone, `NotReady`, another
+    key's record), one read per process is enough (round 9; section 3,
+    durable state);
   - at every probe while the last read in this process did not confirm the
-    desired state;
+    desired state and a rule allows a store;
   - at Welcome, on each resume, until a saved key is found;
   - when the result turns to `NoScreenLock` while the intent is on (the
     pause rule needs to know whether a record is there).
@@ -447,7 +448,8 @@ app process, with no presence check.
   **The once-per-process read is never skipped** because
   `key_backup_written_here`, `key_backup_cleared_here` or an empty marker
   says all is well: a store that resolved and read back right can still be
-  lost if the phone crashes within about a second (section 1). Those fields
+  lost if the phone crashes soon after (lost at about 1 s, kept at 8 s,
+  section 1). Those fields
   then say more than Block Store holds. A crash ends the process, so the
   next one's read sees the old value and the reconcile stores again.
   **An entry read never waits for the E2EE check** and does not depend on
@@ -555,7 +557,7 @@ Who can read the backed-up key:
 | | iCloud Keychain, ADP off | iCloud Keychain, ADP on | Block Store with E2EE |
 | --- | --- | --- | --- |
 | Server operator | No: passwords in iCloud Keychain are end-to-end encrypted even under standard protection [A1] | No [A1] | No, by Google's design and statement [B], INFERRED to cover Block Store |
-| What unlocks the cloud copy | Apple Account, its second factor, and a device passcode or the iCloud security code, checked by hardware security modules with 10 tries [A2] | Same, plus the recovery contact or recovery key [A1] | Google Account sign-in on a new phone, plus (by [B]) the **old phone's** screen-lock PIN, pattern or password, checked by Google's data-centre chip with limited tries. Both restores measured asked for the old PIN; what a wrong or skipped one brings back is open (section 7) |
+| What unlocks the cloud copy | Apple Account, its second factor, and a device passcode or the iCloud security code, checked by hardware security modules with 10 tries [A2] | Same, plus the recovery contact or recovery key [A1] | Google Account sign-in on a new phone, plus (by [B]) the **old phone's** screen-lock PIN, pattern or password, checked by Google's data-centre chip with limited tries. The one restore that returned a value asked for the old PIN; what a wrong or skipped one brings back is open (section 7) |
 | Weakest likely link | The device passcode | The device passcode | The old phone's screen lock, often 4 to 6 digits, behind the try limit |
 | Key on this phone | Keychain item | Keychain item | Our Keystore-wrapped blob, **plus a second copy in Play services' private storage** [G] |
 | The encryption gate | Keychain sync is always end-to-end encrypted | Same | **One boolean** (`isEndToEndEncryptionAvailable`) from Google's closed-source Play services, which updates itself outside our releases. We trust its answer and cannot inspect it |
@@ -790,10 +792,10 @@ phone's local key. Its inputs:
 | yes (disk binding) | on | `NoScreenLock` (definitive) | no key record for this id (the pause rule below) |
 | yes | on | `NotReady` | untouched: no write and no clear; retried next probe |
 | any | any | `Unknown` or `NoPlayServices` | untouched; retried next probe |
-| blob present and usable | off | answered | no key record for this id, retried each probe until it holds (an explicit off is the user's choice, so it may run before an unlock, on the disk binding; "usable" is the same silent C1 decrypt as the pause rule, round 10) |
+| blob present and usable | off, and `key_backup_ask` does not name this id | answered | no key record for this id, retried each probe until it holds (an explicit off is the user's choice, so it may run before an unlock, on the disk binding; "usable" is the same silent C1 decrypt as the pause rule, round 10) |
 | blob present, not usable (key-lost or a failed load) | off | any | untouched: an explicit off whose clear never landed is **suspended** while the key cannot be read, because the record may now be the only readable copy and is kept as the way back (question 18, the owner decided on 2026-12-20: suspend the clear, the recommendation). It resumes when the key can be read again; a key-lost reset does not drop it: the reset save moves the id into `key_backup_suspended_off` (since round 11 a create or import no longer unbinds before its store; its bind save of another id ends the off), and a later restore of that id binds intent off, so the clear lands once the local copy is safe (D6, question 19); a new key does not list it (R3 of round 8; section 3, "What key-lost pauses") |
 | yes, binding not yet verified in this process | on | `Available` | untouched until the unlock verifies the binding (a write needs the material) |
-| blob present | missing, or unbound | any | untouched: no write and **no clear** |
+| blob present | missing, unbound, or off while `key_backup_ask` names this id (nobody has chosen yet: "The one question") | any | untouched: no write and **no clear** |
 | no blob; or blob not usable | on or missing (any, with no blob) | answered | untouched (B1; F1 of round 6 for key-lost) |
 
 **What key-lost pauses** (question 18). While the phone is key-lost, every
@@ -1005,7 +1007,8 @@ uninstalled, or the phone may be restored and the app never opened.
 - Whether that sync uploads the key without E2EE is UNVERIFIED. It is
   reset 2 of U0 (section 7); U3b and the switch-on wait for it (section 8).
 - The same question stands for a record that stays in Block Store while the
-  result is `NotReady` (just restored, or backup set up again).
+  result is `NotReady`: the normal state after every restore until the first
+  lock and unlock (reset 2, step 0).
 - **No background job.** A periodic job that probes and tombstones was
   considered; the owner decided on 2026-12-20 not to build it (question 2).
   The window is narrowed only by the app's own probes.
@@ -1092,7 +1095,7 @@ Rules:
 - **One rule for the Settings switch: it shows on exactly when the bound,
   verified intent is on AND the entry is a key record for that id.** Under
   `NotReady` it shows off and disabled even then, with the "not ready yet"
-  text, which says that the copy already there is unchanged (section 5).
+  text, which says that Graffito leaves the copy there as it is (section 5).
   - A write whose `storeBytes` call returns a Play services error sets the
     intent off, but only for a first write with no prior record for this id
     (the last read found none); over an existing same-id record, or when
@@ -1355,8 +1358,13 @@ becomes possible.
   off", each in the save it makes anyway.
 - A watch-only key is asked like any other, because it is offered the switch
   (question 8).
-- **While it names a key, that key's off is not the user's choice.** So a
-  re-import of the same key does not count as "turned off earlier" (KR1's
+- **While it names a key, that key's off is not the user's choice**, and every
+  rule treats it as missing: the off row stores no tombstone, a damaged record
+  is left alone, no `Clear` marker is set for that id, and Settings shows
+  "copy from before", never "removing", if a record for it is there. An entry
+  that lands late after an import under `NotReady` therefore survives until
+  the user has answered. A
+  re-import of the same key also does not count as "turned off earlier" (KR1's
   disk-binding case): it follows the usual rule and shows no such note, and a
   key-lost reset does not write the id into `key_backup_suspended_off`.
 - A create or import that dies between the Keystore store and the bind leaves
@@ -1386,11 +1394,17 @@ conditions hold again.
   there when the key is not in memory, the same save (intent on, the `Write`
   marker, and `key_backup_ask` dropped, in one save), then the same write
   with its fresh check, and the replace confirm if the entry holds another
-  key. If the person check is cancelled, a save drops the field, backup stays
-  off, and the unlock's own message shows.
-- **No thanks**, Back, and a tap outside the dialog are one answer: a save drops
-  the field. The intent stays as it was, off or missing, so nothing is
-  cleared.
+  key. If the person check is cancelled, a save drops the field and records
+  the intent **missing**, not off: backup stays off, a copy that is there is
+  not cleared after a "yes", and the unlock's own message shows. (Missing
+  instead of off is a proposal for the key reviewer.)
+- **No thanks**, Back, and a tap outside the dialog are one answer: an
+  **explicit off, the same as turning the switch off**. One save drops the
+  field and binds the intent off, with the `Clear` marker if a record for this
+  key may be there. A key record for this id that is in the entry by then is
+  **cleared**, as with the switch; with no record, nothing is stored. The
+  dialog says so when the last read found one (section 6). (That Back and a
+  tap outside clear a copy too is a proposal for the key reviewer.)
 
 **What a crash or a failed save leaves.**
 
@@ -1478,9 +1492,11 @@ replaces the timed window of round 9):
 
 - A process that started with a marker on disk clears it only by a
   confirming read made after **a store of its own**, sent in this process,
-  has resolved. That store went into the queue after the dead process's, so
-  the old one has landed before it, or never will. Measured in 50 of 50
-  rounds on an emulator, not across a Play services that was disabled.
+  has resolved **OK**. An error or status 20 does not count, whatever the read
+  then shows. That store went into the queue after the dead process's, so
+  the old one has landed before it, or never will. Measured in 25 of 25
+  rounds on an emulator with a frozen Play services. For a disabled one there
+  is a single run, in which no late landing was seen.
 - If the entry already looks right, the process still makes that one store
   of the desired record: the key record again with intent on and
   `Available`, or the tombstone, **also over a missing entry**. It passes
@@ -1489,12 +1505,15 @@ replaces the timed window of round 9):
   one case where a missing entry is stored over, and it needs a marker on
   disk, so an upgrader still makes no store.
 - Where no rule allows a store (another key's record that the user has not
-  acknowledged, a suspended clear, `NotReady` with intent on), the marker
-  stays and the entry is read as "While it is set" says.
+  acknowledged, a suspended clear, `NotReady` with intent on, a missing
+  intent), the marker stays and the entry is read **once per process**, not at
+  every probe.
 - This **belongs to the process** (F3 of round 9): overwriting the marker
   in that process, for the same id or another, does not end it.
 - A store that lands later still is repaired at the next entry read
-  (section 8).
+  (section 8). **Until the next process's read, "was removed" or a switch shown
+  on can be wrong**, after such a landing and after a crash of the phone
+  (section 2, "Fewer reads").
 
 **While it is set:**
 
@@ -1502,8 +1521,9 @@ replaces the timed window of round 9):
   the clear is suspended on a key-lost phone, when one read per process is
   enough, also with an inherited marker: nothing is stored then, and the
   marker stays for the process that can act. The same holds for a `Write`
-  marker under `NotReady`, which can last (backup turned off): one read per
-  process, not one per resume;
+  marker under `NotReady`, which can last (backup turned off), and for every
+  other inherited marker where no rule allows a store: one read per process,
+  not one per resume;
 - no string claims "removed" or "never backed up": with `Clear` for this
   key's id, Welcome and Settings show "removing" (also while the result is
   `Unknown`); with `Clear` naming another id or token, no string says
@@ -1868,8 +1888,9 @@ Keychain; Android: Block Store".
     missing screen lock; it shows Settings' "Set screen lock" button;
   - `cloud_backup_can_keep_off: bool`, true while the switch is disabled for
     any reason and the persisted intent is on, and also while the intent is
-    missing and the entry is a key record for this key's id (a restore
-    whose bind did not land, section 4, step 5); it shows "Keep
+    missing, or off while `key_backup_ask` names this id, and the entry is a
+    key record for this key's id (a restore whose bind did not land, section
+    4, step 5; or the one question not answered yet); it shows "Keep
     Google backup off". It is false in the not-yet-checked state: no buttons
     while the text reads "Checking Google backup…";
   - `show_replace_cloud_backup: bool`;
@@ -1879,7 +1900,9 @@ Keychain; Android: Block Store".
     button (C3 of round 7);
   - `show_remove_other_cloud_backup: bool`, the confirm for that button;
   - `show_cloud_backup_ask: bool`, the one question on the notebooks list
-    (question 20; section 3).
+    (question 20; section 3);
+  - `cloud_backup_ask_body: String`, its body, which depends on whether a copy
+    is already there (section 6).
 - **`OnboardingView`, at the end:**
   - `saved_key_from_backup: bool`;
   - `saved_key_note: String`;
@@ -1896,7 +1919,8 @@ Keychain; Android: Block Store".
     round 7);
   - `AnswerCloudBackupAsk(bool)`: true runs the path of
     `SetIcloudBackup(true)`, its person check included; false is "No thanks",
-    and `NavBack` and a tap outside send the same;
+    the path of `SetIcloudBackup(false)`, and `NavBack` and a tap outside
+    send the same;
   - `KeepCloudBackupOff`, which saves the intent off while the switch is
     disabled (or in the copy-from-before state, section 4, step 5), bumps
     the generation and queues a clear (section 3).
@@ -1935,8 +1959,8 @@ Keychain; Android: Block Store".
   - `welcome-saved-key-backup-no-lock` (with the "Set screen lock" button)
   - `welcome-saved-key-backup-damaged`
   - `modal-replace-google-backup`
-  - `modal-ask-google-backup` (over the notebooks list; checked at the
-    largest font)
+  - `modal-ask-google-backup` and `modal-ask-google-backup-copy-there` (over
+    the notebooks list; checked at the largest font)
   - `modal-replace-saved-key-backup-no-lock` (checked at the largest font:
     the body must not scroll)
 - Bindings, `interface.txt`, `ids.txt` and the fixture snapshots are
@@ -1953,8 +1977,9 @@ Keychain; Android: Block Store".
     isn't ready yet. Lock this phone, then unlock it with your PIN, pattern
     or password. If this message stays, check that backup is on in the
     phone's settings."** When the last read found a key record for this
-    key's id (the case right after a restore), Settings adds: **"Your key's
-    copy there is unchanged."**
+    key's id (the case right after a restore), Settings adds: **"Graffito
+    leaves your key's copy there as it is."** (It does not know what Google
+    did with the copy.)
   - It takes the place of any other text while the result is `NotReady`,
     except "removing", "removed", "different key" and the key-lost card. It
     does replace "saving" (a `Write` marker left by an earlier process),
@@ -2080,15 +2105,15 @@ The switch is labelled **Back up to your Google Account**.
 | On | Settings, InfoHint text (`cloud_backup_note`) | Saved at this phone's next Google backup. Graffito can't see when that happens. |
 | On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. |
 | Off, never backed up (no key record for this id, neither `key_backup_written_here` nor `key_backup_cleared_here` is this id, and nothing unsettled; never shown while a cloud copy may persist until the next sync, round 10) | first-run pages and Settings | Your key stays only on this phone. Keep your recovery phrase or key backup safe. |
-| Off, removing (intent off and the key record for this id not yet replaced, or `key_backup_unsettled` is `Clear` for this key's id, including while the result is `Unknown`; never while the clear is suspended on a key-lost phone. Settings strings key on the marker's id: a `Clear` naming another id or token never says "your key's copy", round 9; its wording is for design review) | Settings | Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes. (new, for design review) |
+| Off, removing (intent off, `key_backup_ask` not naming this id, and the key record for this id not yet replaced, or `key_backup_unsettled` is `Clear` for this key's id, including while the result is `Unknown`; never while the clear is suspended on a key-lost phone. Settings strings key on the marker's id: a `Clear` naming another id or token never says "your key's copy", round 9; its wording is for design review) | Settings | Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes. (new, for design review) |
 | Off, removed (intent off and nothing unsettled, and this install stored or read back a tombstone for this id: `key_backup_cleared_here` is this id, or the tombstone read back with exact bytes while `key_backup_written_here` is this id; round 10) | Settings | Your key's copy was removed from this phone's Google backup. The copy online goes the next time this phone backs up. Keep your recovery phrase or key backup safe. (revised, for design review) |
 | Different key in the backup (`cloud_backup_other_key`) | Settings | This phone's Google backup holds a different key. Remove it only if you still have that key's recovery phrase or key backup. (new in round 7, for design review) |
 | Saving (`key_backup_unsettled` is `Write`) | Settings | Saving your key to this phone's Google backup… (new in round 7, for design review) |
-| Off, a copy from before (intent missing, a key record for this id) | Settings | This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it. (new, for design review) |
+| Off, a copy from before (intent missing, or off while `key_backup_ask` names this id; a key record for this id) | Settings | This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it. (new, for design review) |
 | No screen lock (intent off, or pre-save) | first-run pages | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password now, or turn it on later in Settings. |
 | No screen lock (intent off) | Settings | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key. |
-| Not ready yet: lock present, check says no (any intent, or pre-save) | all three | Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that backup is on in the phone's settings. (In Settings, with a key record for this id, then: Your key's copy there is unchanged.) (new, for design review; section 5) |
-| Intent on, Play services missing | Settings | Graffito can't reach Google backup: Google Play services is missing, turned off or out of date on this phone. Your key's copy there is unchanged. |
+| Not ready yet: lock present, check says no (any intent, or pre-save) | all three | Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that backup is on in the phone's settings. (In Settings, with a key record for this id, then: Graffito leaves your key's copy there as it is.) (new, for design review; section 5) |
+| Intent on, Play services missing | Settings | Graffito can't reach Google backup: Google Play services is missing, turned off or out of date on this phone. Graffito leaves your key's copy there as it is. |
 | No Play services (intent off, or pre-save) | all three | Google backup is off: it needs Google Play services, which is missing, turned off or out of date on this phone. |
 | Check failed (only after a probe has actually failed) | first-run pages | Couldn't check Google backup. You can turn it on later in Settings. |
 | Check failed (only after a probe has actually failed) | Settings only | Couldn't check Google backup. Graffito checks again when you reopen it. |
@@ -2101,10 +2126,21 @@ The switch is labelled **Back up to your Google Account**.
 ### Notes on the copy
 
 - **The on note names only what the sources support.** D1 checks the "this
-  phone's screen lock" part: both restores so far asked for the old PIN, but
-  a wrong or skipped one was not tried. If a restore works without the old
+  phone's screen lock" part: the one restore that returned a value asked for
+  the old PIN, but a wrong or skipped one was not tried. If a restore works without the old
   lock, or a changed lock changes which one is asked for (section 7, reset
   1), the note changes before ship.
+- **"Locked with your screen lock" is not measured.** It rests on the API's
+  word and on reset 2. If reset 2 goes wrong and the owner still ships, these
+  texts take the place of the ones above:
+  - On, first-run pages: "Your key goes with this phone's Google backup. To get
+    it back on a new phone you'll need the same Google Account and this
+    phone's screen lock."
+  - The one question: "Your key will go with this phone's Google backup. Your
+    recovery phrase or key backup stays your main backup, so keep it safe. You
+    can change this in Settings at any time."
+  - "And this phone's screen lock", here and in the InfoHint detail, rests on
+    reset 1 and D1 instead (the note above).
 - **The Off rows are told apart by facts, not history** (F4 of round 6).
   "Never backed up", "removing" and "removed" come from the record read by
   the last probe and `key_backup_written_here` (section 2). No string says a
@@ -2165,8 +2201,10 @@ no Play services, and check failed (N7).
     screen lock. Your recovery phrase or key backup stays your main backup,
     so keep it safe. You can change this in Settings at any time."
   - Buttons: "Back up" and "No thanks".
-  - The words "locked with your screen lock" stand or fall with the on note
-    above (reset 1).
+  - When the last read found a key record for this key (a late landing), the
+    body ends with: "No thanks removes the copy that is already there."
+  - The words "locked with your screen lock" stand or fall with the on note.
+    The notes on the copy above have the body without them.
 - **Create or import while only a backup exists:** the guard warning
   becomes "Your backup holds a saved key. A new key replaces it in this
   phone's backup too. After that, this phone can only bring the old key back
@@ -2241,8 +2279,8 @@ calls or after a simulated restart, so tests can drive late landings.
     write that lands after the new process's first read is replaced by the
     tombstone, both with a usable local key and intent off, and with no
     local key and the id in `key_backup_removed`; the marker is cleared only
-    by a confirming read made after a store of the new process has resolved
-    (section 3, durable state), also when the entry was missing at the first
+    by a confirming read made after a store of the new process has resolved OK
+    (an error and status 20 leave it set, tested with each) (section 3, durable state), also when the entry was missing at the first
     read, and no passing of time clears it;
   - a tombstone that lands after a restart, with intent on and `Available`,
     is overwritten by the new process's own store;
@@ -2401,8 +2439,16 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     another key under `NotReady` asks once for that key.
   - Back up ends in the same config and the same single `storeBytes` as a
     tap on the Settings switch, and opens the replace confirm over another
-    key's record. No thanks makes no `storeBytes` call (counted), also with the
-    intent missing and a record for this id.
+    key's record. No thanks makes no `storeBytes` call over a missing entry
+    and exactly one, the tombstone, over a record for this id (counted), from
+    a stored off and from a missing intent alike. A cancelled person check
+    leaves the intent missing and the record in place (counted).
+  - **Nothing is cleared before the answer:** an import under `NotReady` with
+    no record found, then a record for that id lands: boot, resume and unlock
+    probes, under every answered result, make zero `storeBytes` calls
+    (counted, after asserting that the id is bound and the field names it),
+    and Settings never says "removing". The control: with the field empty and
+    the intent off, the same probe stores one tombstone.
   - A choice on the switch in Settings or "Keep Google backup off" before the
     question was shown drops it.
   - With the field set for X and the key then lost, a re-import of X with the
@@ -2452,7 +2498,7 @@ bound** (N5 of round 6), so zero never just means "no id yet".
   anywhere lists nothing and leaves the backup.
 - **R4:** the Settings switch is on only for a bound, verified intent on
   and a key record for this id, and never under `NotReady`, where the text
-  says the copy is unchanged when there is one. A refused write sets intent off and opens
+  says that Graffito leaves the copy as it is when there is one. A refused write sets intent off and opens
   the replace confirm. Reconcile on a matching record makes no `storeBytes`
   call (counted).
 - **No buttons while checking:** `cloud_backup_can_keep_off` is false while
@@ -2601,7 +2647,8 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     the tombstone although the entry is missing, and only a confirming read
     after that store resolved clears the marker. A's write, landing before
     B's store, is replaced by it. With another key's unacknowledged record
-    in the entry, B stores nothing and the marker stays.
+    in the entry, B stores nothing, the marker stays, and B reads the entry
+    once (counted over several resumes).
   - **D6 / F2, a suspended off survives the reset:** sequence A (a
     suspended off for X, key-lost set mid-session through reveal-private,
     the real reset confirm, the real "Continue with saved key") ends with X
@@ -2706,7 +2753,7 @@ on CI's x86_64 image).
   `Available` comes from the in-memory backend.
 - The first calls after a boot may return `FEATURE_NOT_SUPPORTED`; the tests
   wait for that to pass, with a limit.
-- **No restore can be tested in CI or with a sideloaded build** (section 1).
+- **No restore is tested in CI or with a sideloaded build** (section 1).
 - Compose screens are tested from the fixtures above, at the largest font
   too.
 
@@ -2733,7 +2780,7 @@ section 1. The two phone resets below settle the rest of the gate rule.
 
 - Emulator and local legs: `com.byteapps.graffito.dev`, debug-signed.
 - **Restore legs need an app that Google Play installed.** Apps installed
-  over USB got nothing back (section 1). They ship as a throwaway build on
+  over USB, not known to Play, got nothing back (section 1). They ship as a throwaway build on
   the internal testing track of `com.byteapps.graffito`, which the
   maintainer uploads. Block Store ties data to the package and signing key
   [G]; the owner accepted this (question 12).
@@ -2753,7 +2800,8 @@ section 1. The two phone resets below settle the rest of the gate rule.
 | 4 | The same for an app that was uninstalled before the lock was removed | Open; gates nothing more than leg 3 does |
 | 5 | Lock change: which PIN does the restore ask for, and does the copy survive? | Open: reset 1 |
 | 6 | Does a restored entry keep its cloud flag? | Open: reset 2 |
-| 7 | The old lock at restore, with a wrong one first | Partly MEASURED: the old PIN was asked for and worked twice. The wrong one: reset 1 |
+| 6a | Is a record with the flag on uploaded while the check is false? | Open: reset 2, step 0 |
+| 7 | The old lock at restore, with a wrong one first | Partly MEASURED: the old PIN was asked for and the value came back, once (P-PLAY). A wrong one: reset 1 |
 | 8 | Cloud and device-to-device restore with `allowBackup="false"` | Cloud: MEASURED (P-PLAY, one restore). Device-to-device: open, needs a second phone (D2) |
 | 9 | A lockless middle phone: device-to-device onto a phone with no lock, Back up now there, cloud restore onto a third | Open, needs more phones; recorded only |
 | 10 | Removal across backup sets: turn backup off on phone B after a restore; does phone A's set still hold the key? | Open, needs a second phone; recorded only, section 6's wording stays limited either way |
@@ -2763,7 +2811,7 @@ section 1. The two phone resets below settle the rest of the gate rule.
 | 13 | `getBytes()`: the same array or a copy? | MEASURED (E36, E34): the same array |
 | 14 | The local key after a lock removal; `getKey` and `deleteEntry` for a missing alias and for an invalidated key | Partly MEASURED (E36, E34): for a missing alias `containsAlias` is false, `getKey` returns null and `deleteEntry` returns normally, also twice. The invalidated key, and all of it on a phone, are open; no reset needed |
 
-**The reset plan.** Two resets of one phone settle the four open unknowns
+**The reset plan.** Two resets of one phone settle the five open unknowns
 of the gate rule; one more is needed only where a table says so. The
 maintainer does the resets, on a phone that holds no real key. The test
 build, installed by Play, writes several entries under their own names, each
@@ -2785,14 +2833,18 @@ backup is on, the check is true.
    and an unlock with B. Back up now; wait for the line.
 4. Store `after-change` with the flag on. Back up now; wait for the line.
 5. Reset the phone and restore from the cloud. Where it asks for the old
-   lock, enter **A first**, once, then B. Record what is asked, and what is
-   accepted.
+   lock, first enter a PIN that was **never used on this phone**, then A, then
+   B. Record what is asked, what is accepted, and whether the question can be
+   skipped (look for the choice, do not take it). If the phone says how many
+   tries are left, stop at two wrong ones and enter B.
 6. Open the app and record.
 
 | What comes back | What it means |
 | --- | --- |
 | `keep` and `after-change`, with PIN B | A changed PIN is harmless. The design stays |
 | `after-change` but not `keep` | No answer about the `off-` entries: they were as old as `keep`. A changed PIN loses the older copy. The app has to store again after one; it is not told of a change, so it would have to refresh the entry now and then |
+| It takes the PIN never used, and the entries come back | The old lock protects nothing here. The claim falls: the owner decides before anything else |
+| The question can be skipped | Not an answer yet: what a skip brings back needs a restore of its own. The on text stays open until then |
 | It asks for A, or takes A | The copy opens with an older lock. The on text says which lock is needed, so it changes, and the user has to remember the old one |
 | `keep` is there and `off-flag` is empty or the tombstone | The design's clear works beside other entries. The app has only one entry, and there may then be nothing left to upload, so D5 repeats it with the real build before the removal texts are relied on |
 | `off-on` has the new key record | Turning backup off and on again works. If it is empty or a tombstone while `after-change` is there, the app must not count on a later flag bringing an entry back |
@@ -2800,12 +2852,19 @@ backup is on, the check is true.
 | All three `off-` entries come back as old key records | Nothing the app can do removes the cloud copy. No text may say so, and the owner decides whether the feature ships |
 | Nothing at all | No answer about the `off-` entries. The changed PIN is the suspect; repeat steps 1, 2 and 5 without step 3 (one more reset) |
 
-*Reset 2: the restored flag, and a removed lock.* It follows reset 1 on the
-same phone, now with PIN B, after a lock and an unlock, with the check true.
+*Reset 2: a record while the check is false, the restored flag, and a removed
+lock.* It follows reset 1 on the same phone, now with PIN B. Step 0 comes
+right after the restore of reset 1, **before the first lock and unlock**; the
+rest after a lock and an unlock, with the check true.
 
 If reset 1 brought no entry back, the flag question cannot be asked here;
-steps 2 to 6 still answer the lock question.
+step 0 and steps 2 to 6 still answer the other two.
 
+0. Record the entries and the check. If the check is false: store
+   `not-ready` with the flag on, Back up now, and record whether an upload line
+   appears while the check is still false, and its size. Check again after the
+   line. If the check is already true, this step has no answer here; say so.
+   Then lock the phone, unlock it with PIN B, and go on.
 1. Do **not** store `keep` or `after-change` again. Back up now;
    record the line and its size.
 2. Store `fresh` with the flag on. Back up now; wait for the line. (`fresh`
@@ -2822,8 +2881,10 @@ steps 2 to 6 still answer the lock question.
 
 | What comes back | What it means |
 | --- | --- |
-| `fresh`, not `at-removal`, and an old lock was asked for | A phone without a lock uploads nothing new and the old copy stays as it was. The security claim stands |
-| `at-removal`, and an old lock was asked for | It was uploaded after the removal, still under the old lock as far as a restore shows. The owner decides whether the claim stands |
+| Step 0: no upload line while the check was false, and a line in step 1 | In this one run the record waited until the check was true. Nothing speaks against storing with the flag on under `NotReady`. With no line in step 1 either, no backup was made and there is no answer |
+| Step 0: an upload line while the check was false | The record left the phone while the API said it would not be end-to-end encrypted. **This blocks the switch-on.** After every restore the record stays in that state until the first unlock, so the owner decides: accept it with a plain warning, or have the app take the flag off after the restore until the check is true (which does not help before the app is first opened) |
+| `fresh`, not `at-removal`, and an old lock was asked for | A phone without a lock uploads nothing new and the old copy stays as it was. Nothing speaks against the claim; it is one run, and it rests on a prompt, not on a look at what was stored |
+| `at-removal`, and an old lock was asked for | It was uploaded after the removal, still under the old lock as far as a restore shows. Nothing proves the claim wrong or right. The owner decides |
 | `fresh` or `at-removal`, and no lock was asked for | A phone without a lock uploads the key with nothing but the account in front of it. The claim falls: the owner chooses between a passphrase wrap (a new record format), accepting it with a plain warning, and dropping the feature |
 | Nothing | Removing the lock removes the cloud copy, or no backup was made. Safe for the key; no answer about the restored flag |
 | `fresh` and `keep` | A restored entry keeps its flag: the new phone backs it up again even if the app is never opened |
@@ -2842,8 +2903,8 @@ At the end the build deletes its entries by name.
 ### Manual device checks after the build (maintainer, never in CI)
 
 D1, D2, D3 and D5 need the build installed by Google Play, on the phone that
-is backed up and on the one that is restored: a sideloaded build restores
-nothing (section 1).
+is backed up and on the one that is restored: the sideloaded test apps got
+nothing back (section 1).
 
 - **D1, cloud restore of the real build.**
   1. Create a key with backup on, then Settings > Google > Backup > Back up
@@ -2879,7 +2940,7 @@ measured it and the owner has decided. U1 and U3a may be built and merged
 before that, with the feature off. U3b waits for the two resets, because its
 clear and pause rules follow from the answers. The switch-on waits for every
 unknown but the restored flag, on which only the text of a risk depends.
-(The owner decided on 2026-12-28.) There are seven such unknowns. **Three are settled, four are open:**
+(The owner decided on 2026-12-28.) There are eight such unknowns. **Three are settled, five are open:**
 
 | Unknown | Status |
 | --- | --- |
@@ -2887,6 +2948,7 @@ unknown but the restored flag, on which only the text of a risk depends.
 | What happens after the lock is removed | **Open** (reset 2) |
 | What happens after the lock is changed | **Open** (reset 1) |
 | Whether a restored entry keeps its cloud flag | **Open** (reset 2) |
+| Whether a record with the flag on is uploaded while the check is false, the normal state after each restore | **Open** (reset 2, step 0). Blocks the switch-on if it is uploaded without protection |
 | Whether one store is all-or-nothing (leg 11; it bears on the one-entry design) | **Settled**, on an emulator: yes, when a process dies. After a crash of the whole phone the old value can come back, but whole |
 | Whether a timed-out store can land late, and how late (leg 12) | **Settled**, on an emulator: yes, with no fixed limit. The timed window is gone; section 3 uses order instead |
 | Whether a tombstone stored with the flag false removes the cloud copy at the next sync. The reference says so [R], but every removal string and the "off" claim rest on it | **Open** (reset 1, and D5) |
@@ -2900,6 +2962,7 @@ built so that either answer is fine:
 | --- | --- | --- |
 | Lock removed | The record starts with a versioned prefix. A wrapped record would be a new prefix, added before anything is stored | **The switch-on.** The bad answer changes the security claim and may need the wrap. It would add to U1, not undo it, unless the owner then drops the feature |
 | Lock changed | The record and the store do not know about the lock. A refresh, if needed, is one more reason to call the same write | **The switch-on**, for the text that names the lock |
+| Upload while the check is false | U1 stores what it is told, with the flag it is given; a change would be one more store with the flag false after a restore | **The switch-on** |
 | Restored flag | Nothing: the app always stores again after a restore | Nothing; only the text of a risk depends on it |
 | Tombstone and the cloud copy | The clear is one function; the tombstone's flag, or `deleteBytes`, is one place in it | **The switch-on**, and the removal texts |
 
@@ -2924,7 +2987,8 @@ dropped.
   does not say why. The app then neither writes nor clears, so a user who
   never locks and unlocks, or who has backup turned off, has no new copy;
   the text says so. A copy already there stays.
-- **A crash of the phone within about a second of a store** can bring the
+- **A crash of the phone soon after a store** (lost at about 1 s, kept at
+  8 s; nothing between was tried) can bring the
   old entry back although the app has read the new one and said "removed" or
   shown the switch on. The next entry read repairs it (section 2, "Fewer
   reads"); if the app is not opened again, nothing does.
@@ -3230,6 +3294,17 @@ reviewer sees these again with those diffs.
 - **O11 (U3b):** a pending clear can be lost when X is replaced through the
   Welcome guard. Write down the consequence (which record stays, and what
   the user sees) where the guard is specified, and test it.
+- **The store's listener (U1):** the bridge uses a completion listener, not a
+  success listener, so a store that fails or is cancelled also zeroes its array
+  and releases the hold.
+- **The discarded read (U1):** never a second one while an earlier one is still
+  pending, or each probe adds a waiting Task that carries the key.
+- **Zeroing in the Kotlin bridge (U1)** needs an instrumentation test against
+  the real Play services: the in-memory backend cannot show when the array is
+  read.
+- **`getBytes()` returning the same array (U1)** is known from emulators only.
+  Zero the array that was parsed, and do not rely on it reaching the object's
+  own copy on a phone.
 - **O12 (U1/U3):** some section 7 tests cannot fail as written; fix each
   so that reverting its rule turns it red. Drop the `KEY_NOT_FOUND`
   `deleteEntry` test unless a phone shows that error: on both emulators
