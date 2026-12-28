@@ -31,6 +31,8 @@
 # names get the com.byteapps.graffito package; unset runs the full suite; the
 # summary then reads "android PASS 1360s (134 tests, 0 failed)", plus
 # "(subset: N classes)" for a subset; a FULL run fails below 120 tests).
+# NATIVE_VERIFY_BLOCK_STORE=1: the android step builds with the cloud backup, which
+# is off everywhere else, for BlockStoreBridgeTest.
 # The android step first runs the JVM unit tests (app/src/test), subset or not,
 # before the emulator starts; they get their own summary line after android's,
 # "unit-tests PASS 20s (24 tests, 0 failed)", and a failure ends the step.
@@ -517,7 +519,10 @@ step_android() {
   scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh || return 1
   python3 scripts/check-android-ids.py --self-test || return 1
   python3 scripts/check-android-ids.py || return 1
-  scripts/build-bridge.sh --android --test-hooks || return 1
+  # The cloud backup is off in every build; its test turns both halves of it on.
+  local block_lib=() block_app=()
+  if [ "${NATIVE_VERIFY_BLOCK_STORE:-0}" = 1 ]; then block_lib=(--block-store); block_app=(-Pgraffito.blockStore=true); fi
+  scripts/build-bridge.sh --android --test-hooks ${block_lib[@]+"${block_lib[@]}"} || return 1
   rm -f "$OUT/android.subset"
   local rc=0 cls="" c sub=()
   if [ -n "${NATIVE_VERIFY_ANDROID_TESTS:-}" ]; then
@@ -542,7 +547,7 @@ step_android() {
   adb -s "$serial" logcat -c 2>/dev/null || true
   adb -s "$serial" logcat -v threadtime > "$OUT/logs/device-logcat.txt" 2>&1 &
   local logcat_pid=$!
-  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${sub[@]+"${sub[@]}"} ${node_args[@]+"${node_args[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
+  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${block_app[@]+"${block_app[@]}"} ${sub[@]+"${sub[@]}"} ${node_args[@]+"${node_args[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
   kill "$logcat_pid" 2>/dev/null || true
   echo "device log: $OUT/logs/device-logcat.txt ($(grep -c GraffitoCore "$OUT/logs/device-logcat.txt" 2>/dev/null || true) core lines)"
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"

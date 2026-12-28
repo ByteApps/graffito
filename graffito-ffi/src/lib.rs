@@ -297,6 +297,9 @@ pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
                 ndk_context::initialize_android_context(vm.get_raw().cast(), ctx_ptr.cast());
             }
         });
+        // Only looks a class up: no call to Google Play services belongs in here.
+        #[cfg(feature = "block-store")]
+        graffito_platform::keychain::register_block_store_bridge(env);
         let mut dir = || -> jni::errors::Result<String> {
             let f = env.call_method(&context, jni_str!("getFilesDir"), jni_sig!("()Ljava/io/File;"), &[])?.l()?;
             let p = env.call_method(&f, jni_str!("getAbsolutePath"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
@@ -332,6 +335,24 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreFaultClassifierTest_na
     entry(&mut env, |env| {
         let out = graffito_platform::keychain::test_classify_throwable(env, &throwable);
         java_string(env, out)
+    })
+}
+
+/// Test hooks only: `BlockStoreBridgeTest`'s `nativeCalls(String): String`, every
+/// call from Rust to the Kotlin bridge once on a real Block Store: the steps that
+/// went wrong, or `""`. Like the backup itself it runs on a worker thread.
+#[cfg(all(target_os = "android", feature = "test-hooks", feature = "block-store"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_BlockStoreBridgeTest_nativeCalls<'l>(
+    mut env: jni::EnvUnowned<'l>,
+    _class: jni::objects::JClass<'l>,
+    material: jni::objects::JString<'l>,
+) -> jni::sys::jstring {
+    entry(&mut env, |env| {
+        let Ok(material) = java_text(env, &material) else { return std::ptr::null_mut() };
+        // A bare Rust thread, as the backup worker is: it does not see the app's classes itself.
+        let bad = std::thread::spawn(move || graffito_platform::keychain::test_block_store_calls(&material)).join();
+        java_string(env, bad.unwrap_or_else(|_| "panicked".into()))
     })
 }
 

@@ -3,6 +3,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Google Block Store, the cloud backup of the key. OFF: no build sets this property, and without it neither the
+// class that calls Block Store nor Google's library is in the app. `-Pgraffito.blockStore=true` puts them in;
+// the bridge needs its `block-store` feature as well (scripts/build-bridge.sh --block-store). No release variant
+// builds with either (verifyNoTestHooksRelease). Each line of code that names it is pinned in
+// scripts/check-key-review.py (SWITCH_LINES), so switching it on takes a key review.
+val blockStore = providers.gradleProperty("graffito.blockStore").orNull == "true"
+
 android {
     namespace = "com.byteapps.graffito"
     // Compose 1.13 requires compiling against API 37.1; targetSdk stays 36.
@@ -34,6 +41,14 @@ android {
     // The launcher icon: the same resources the Play build and cargo-apk use
     // (assets/icon/android/res, made by scripts/gen-icon-assets.sh), not a copy.
     sourceSets.getByName("main").res.srcDir("../../../assets/icon/android/res")
+
+    // The parts of the backup that need no library are tested in every build: without the property they are
+    // compiled into the unit tests alone.
+    sourceSets.getByName(if (blockStore) "main" else "test").kotlin.srcDir("src/blockStoreCore/java")
+    if (blockStore) {
+        sourceSets.getByName("main").kotlin.srcDir("src/blockStore/java")
+        sourceSets.getByName("androidTest").kotlin.srcDir("src/androidTestBlockStore/java")
+    }
 }
 
 // The androidTest SecretRedactionTest scans the app's own sources for raw
@@ -65,6 +80,9 @@ tasks.configureEach {
 // Gradle would call the tests up to date after a change there. The whole folder: a new test may read another file.
 tasks.withType<Test>().configureEach {
     inputs.dir("../../../graffito-shell/src").withPropertyName("shellSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    // BackupRecordTest: the golden vectors it shares with Rust.
+    inputs.file("../../../graffito-platform/tests/vectors/backup-records.txt").withPropertyName("backupVectors")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 dependencies {
@@ -83,6 +101,11 @@ dependencies {
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.view)
 
+    if (blockStore) {
+        implementation(libs.play.services.auth.blockstore)
+        implementation(libs.play.services.base) // GoogleApiAvailability
+    }
+
     testImplementation(libs.junit)
 
     androidTestImplementation(platform(libs.compose.bom))
@@ -94,18 +117,27 @@ dependencies {
 
 // Release guard: a .so built with graffito-ffi's `test-hooks` feature carries
 // this marker string (scripts/build-bridge.sh --android --test-hooks). Debug
-// and androidTest builds may use such a .so; no release variant may.
+// and androidTest builds may use such a .so; no release variant may. The same
+// for the cloud backup, in the .so or by the property, wherever that is set.
 val verifyNoTestHooksRelease by tasks.registering {
     group = "verification"
-    description = "Fails if a jniLibs .so contains the graffito-ffi test-hooks marker."
+    description = "Fails if a jniLibs .so contains the graffito-ffi test-hooks marker, or with Block Store on."
     val libs = fileTree("src/main/jniLibs") { include("**/*.so") }
     inputs.files(libs)
+    val blockStoreOn = blockStore
+    inputs.property("blockStore", blockStoreOn)
     doLast {
-        val marker = "graffito-ffi:test-hooks=on".toByteArray(Charsets.US_ASCII)
-        val bad = libs.files.filter { f ->
-            val b = f.readBytes()
-            (0..b.size - marker.size).any { i -> marker.indices.all { b[i + it] == marker[it] } }
+        if (blockStoreOn) throw GradleException("Release build refused: the property graffito.blockStore is on.")
+        fun with(text: String): List<File> {
+            val marker = text.toByteArray(Charsets.US_ASCII)
+            return libs.files.filter { f ->
+                val b = f.readBytes()
+                (0..b.size - marker.size).any { i -> marker.indices.all { b[i + it] == marker[it] } }
+            }
         }
+        val blockStoreLibs = with("com/byteapps/graffito/platform/BlockStoreBridge")
+        if (blockStoreLibs.isNotEmpty()) throw GradleException("Release build refused: the .so has the block-store feature.")
+        val bad = with("graffito-ffi:test-hooks=on")
         if (bad.isNotEmpty()) {
             throw GradleException(
                 "Release build refused: ${bad.joinToString { it.name }} was built with the " +
@@ -116,11 +148,11 @@ val verifyNoTestHooksRelease by tasks.registering {
     }
 }
 
-// Every release packaging path depends on the guard.
+// Every release packaging path depends on the guard, and preReleaseBuild, which all of the variant's tasks need.
 tasks.configureEach {
     if (name.contains("Release") &&
         (name.startsWith("merge") || name.startsWith("package") || name.startsWith("assemble") ||
-            name.startsWith("bundle") || name.startsWith("strip"))
+            name.startsWith("bundle") || name.startsWith("strip") || name.startsWith("pre"))
     ) {
         dependsOn(verifyNoTestHooksRelease)
     }

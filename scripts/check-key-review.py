@@ -485,6 +485,8 @@ SWEEP_TERMS = re.compile("|".join([
     r"\.reveal\(",
     # which certificates a TLS client trusts (a node login goes over it)
     r"RootCertStore|webpki_roots|ClientConfig|ServerCertVerifier|danger_accept|\.dangerous\(|platform_verifier",
+    # the cloud backup of the key
+    r"[Bb]lock.?[Ss]tore|[Bb]ackup.?[Rr]ecord",
     # access and storage
     r"[Bb]iometric|LAContext|[Pp]resence|NSFileProtection|[Dd]ata.?[Pp]rotection",
     r"allowBackup|dataExtractionRules|fullBackupContent|keychain-access-groups|isExcludedFromBackup",
@@ -627,6 +629,11 @@ KEY_NAMES_RS = (
     # app_core::identity
     "KeyMaterial", "mnemonic_phrase", "dice_entropy", "mnemonic_from_dice", "mnemonic_from_dice_mixed",
     "dice_has_pattern", "realize", "realize_change",
+    "canonical_key_text",
+    # graffito_platform::keychain, the cloud backup: what takes or gives the key text, clears the copy, asks for the
+    # person, deletes a dead key or holds the ids (its fields are in KEY_CALL_TERMS_RS)
+    "cloud_backup_write", "cloud_backup_read_verified", "read_verified", "key_record", "key_text", "backup_id",
+    "cloud_backup_clear", "presence_gate", "remove_invalidated_key", "BackupFields",
     # app_core::notebook_keys
     "NotebookKeys", "CardsToMake",
     # app_core::phrase_check
@@ -687,6 +694,8 @@ KEY_CALL_TERMS_RS = re.compile("|".join([
     # brace lets a brace in a comment hide the name.
     r"\bpassphrase\s*::\s*(?:generate\b|\*|\{[^;]*?(?:\bgenerate\b|\*|\bself\s+as\b))",
     r"\bpassphrase\s+as\s+\w+\s*[;,}]",
+    # the cloud backup's fields in config.json, in code or as the name of a value
+    r"\bkey_backup_\w+|\bkey_cloud_backup\b",
     r"\b(?:%s)\b" % "|".join(KEY_NAMES_RS),
 ]))
 
@@ -787,6 +796,104 @@ def key_call_lint(root, say=print, generated=GENERATED):
     return bad
 
 
+# The switch of Android's cloud backup of the key, which is off. It is a few lines in build files that are not on the
+# key list as a whole, so those lines are pinned here instead: every line of code that names it, in the file's order.
+# This file is on the list, so whoever changes one of them, or adds one anywhere, needs a key review for the pin.
+SWITCH_TERMS = re.compile(r"(?i:block.?store)|verifyNoTestHooksRelease|--all-features")
+# Its variables in the two shell scripts.
+SWITCH_TERMS_SH = re.compile(SWITCH_TERMS.pattern + r"|\bBLOCK\b|\bblock_(?:lib|app)\b")
+SWITCH_LINES = {
+    "graffito-platform/Cargo.toml": (
+        r'''block-store = []''',
+    ),
+    "graffito-ffi/Cargo.toml": (
+        r'''block-store = ["graffito-platform/block-store"]''',
+    ),
+    "android/native/app/build.gradle.kts": (
+        r'''val blockStore = providers.gradleProperty("graffito.blockStore").orNull == "true"''',
+        r'''sourceSets.getByName(if (blockStore) "main" else "test").kotlin.srcDir("src/blockStoreCore/java")''',
+        r'''if (blockStore) {''',
+        r'''sourceSets.getByName("main").kotlin.srcDir("src/blockStore/java")''',
+        r'''sourceSets.getByName("androidTest").kotlin.srcDir("src/androidTestBlockStore/java")''',
+        r'''if (blockStore) {''',
+        r'''implementation(libs.play.services.auth.blockstore)''',
+        r'''val verifyNoTestHooksRelease by tasks.registering {''',
+        r'''description = "Fails if a jniLibs .so contains the graffito-ffi test-hooks marker, or with Block Store on."''',
+        r'''val blockStoreOn = blockStore''',
+        r'''inputs.property("blockStore", blockStoreOn)''',
+        r'''if (blockStoreOn) throw GradleException("Release build refused: the property graffito.blockStore is on.")''',
+        r'''val blockStoreLibs = with("com/byteapps/graffito/platform/BlockStoreBridge")''',
+        r'''if (blockStoreLibs.isNotEmpty()) throw GradleException("Release build refused: the .so has the block-store feature.")''',
+        r'''dependsOn(verifyNoTestHooksRelease)''',
+    ),
+    "android/native/gradle/libs.versions.toml": (
+        r'''playServicesAuthBlockstore = "16.4.0"''',
+        r'''play-services-auth-blockstore = { module = "com.google.android.gms:play-services-auth-blockstore", version.ref = "playServicesAuthBlockstore" }''',
+    ),
+    "scripts/build-bridge.sh": (
+        r'''DO_APPLE=0; DO_ANDROID=0; CHECK=0; HOOKS=0; CONTRACT=0; BLOCK=0''',
+        r'''--block-store) BLOCK=1 ;;''',
+        r'''if [ $BLOCK = 1 ] && { [ $DO_ANDROID = 0 ] || [ $DO_APPLE = 1 ] || [ "$CHECK$HOOKS" = 00 ]; }; then''',
+        r'''echo "--block-store needs --android alone, with --check or --test-hooks" >&2''',
+        r'''if [ $BLOCK = 1 ]; then FEAT="$FEAT --features block-store"; fi''',
+        r'''if grep -aqF "com/byteapps/graffito/platform/BlockStoreBridge" "$SO"; then HAS=1; else HAS=0; fi''',
+        r'''if [ "$HAS" != "$BLOCK" ]; then''',
+        r'''echo "FAIL: $SO has the Block Store code=$HAS but --block-store=$BLOCK requested" >&2''',
+    ),
+    "scripts/native-verify.sh": (
+        r'''local block_lib=() block_app=()''',
+        r'''if [ "${NATIVE_VERIFY_BLOCK_STORE:-0}" = 1 ]; then block_lib=(--block-store); block_app=(-Pgraffito.blockStore=true); fi''',
+        r'''scripts/build-bridge.sh --android --test-hooks ${block_lib[@]+"${block_lib[@]}"} || return 1''',
+        r'''( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${block_app[@]+"${block_app[@]}"} ${sub[@]+"${sub[@]}"} ${node_args[@]+"${node_args[@]}"} :app:connectedDebugAndroidTest ) || rc=$?''',
+    ),
+    "scripts/host-check.sh": (
+        r'''"cargo test -p graffito-platform --features block-store"''',
+    ),
+}
+
+
+def switch_lines(path, text):
+    """[(line number, stripped line)] of the code in `text` that names the switch. A line that is a comment is
+    skipped; a trailing comment is not."""
+    terms = SWITCH_TERMS_SH if path.endswith(".sh") else SWITCH_TERMS
+    slashes = path.endswith((".kts", ".gradle"))
+    hashes = path.endswith((".sh", ".toml", ".yml", ".yaml", ".properties"))
+    out = []
+    for n, line in enumerate(text.split("\n"), 1):
+        code = _rust_code(line) if slashes else "" if hashes and line.lstrip().startswith("#") else line
+        if terms.search(code):
+            out.append((n, line.strip()))
+    return out
+
+
+def switch_lint(root, say=print, pins=None):
+    """Every tracked file that is neither on the key list, nor a source file (the sweep reads those), nor Markdown:
+    its lines that name the switch are exactly the pinned ones. Returns the number of files that differ."""
+    pins = SWITCH_LINES if pins is None else pins
+    pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
+    out = git(root, "ls-files", "-z", check=False)
+    if out.returncode != 0:
+        raise Fatal("git ls-files failed: %s" % out.stderr.strip())
+    bad = 0
+    for f in out.stdout.split("\0"):
+        if not f or f.endswith(SWEEP_EXTS + (".md",)) or is_key_path(f, pats) or not os.path.isfile(os.path.join(root, f)):
+            continue
+        with open(os.path.join(root, f), "rb") as fh:
+            raw = fh.read()
+        if b"\0" in raw:
+            continue
+        found = switch_lines(f, raw.decode("utf-8", "replace"))
+        want = list(pins.get(f, ()))
+        if [line for _, line in found] == want:
+            continue
+        bad += 1
+        extra = next(((n, line) for i, (n, line) in enumerate(found) if i >= len(want) or line != want[i]), None)
+        say("switch: %s: %s" % (f, "line %d is not pinned here: %s" % extra if extra else "a pinned line is gone"))
+    if bad:
+        say("switch: the cloud backup's switch changed: SWITCH_LINES in scripts/check-key-review.py has to say so, with a key review")
+    return bad
+
+
 def lint_workflow_file(root):
     """Problems with root's .github/workflows/key-review.yml. A missing (deleted, renamed) workflow is a
     problem, never a skip: deleting the file would otherwise remove the gate and still pass --lint."""
@@ -824,6 +931,8 @@ def lint(root, say=print):
         ok = False
     if key_call_lint(root, say=lambda m: say("lint: " + m)) != 0:
         say("lint: list each file above in key-paths.txt and docs/REVIEW.md section 4, or move the call into a listed file")
+        ok = False
+    if switch_lint(root, say=lambda m: say("lint: " + m)) != 0:
         ok = False
     if ok:
         say("lint ok: %d key paths, listed alike in key-paths.txt and docs/REVIEW.md" % len(pats))
@@ -1796,6 +1905,52 @@ def self_test():
             for t, want in (("src/x_test.rs", True), ("src/FooTest.kt", True), ("src/test.rs", True), ("src/contest.rs", False),
                             ("src/testing.rs", False), ("src/latest/a.rs", False), ("graffito-shell/src/app/mod.rs", False)):
                 expect("is_test_source(%s)" % t, is_test_source(t), want)
+
+        @case
+        def switch_cases():
+            real, repo = {}, os.path.dirname(HERE)
+            for f in SWITCH_LINES:
+                with open(os.path.join(repo, f), encoding="utf-8") as fh:
+                    real[f] = fh.read()
+
+            def sl(files, listed="notes-core/\n"):
+                lines = []
+                return switch_lint(sweep_repo(files, listed=listed), say=lines.append), "\n".join(lines)
+
+            expect("switch: the real build files are as pinned", sl(real), (0, ""))
+            for f, pinned in SWITCH_LINES.items():
+                for line in pinned:
+                    gone = "\n".join(l for l in real[f].split("\n") if l.strip() != line)
+                    expect("switch: %s without %r is a problem" % (f, line), sl(dict(real, **{f: gone}))[0], 1)
+            gradle, ffi = "android/native/app/build.gradle.kts", "graffito-ffi/Cargo.toml"
+            for f, old, new in (
+                    (gradle, '.orNull == "true"', '.orNull != "false"'),
+                    (gradle, "if (blockStoreOn) throw", "if (false && blockStoreOn) throw"),
+                    (gradle, "dependsOn(verifyNoTestHooksRelease)", "// dependsOn(verifyNoTestHooksRelease)"),
+                    (ffi, "[features]", '[features]\ndefault = ["block-store"]'),
+                    ("graffito-platform/Cargo.toml", "[features]", '[features]\ndefault = ["block-store"]'),
+                    ("scripts/build-bridge.sh", "CONTRACT=0; BLOCK=0", "CONTRACT=0; BLOCK=1")):
+                changed = real[f].replace(old, new, 1)
+                code, out = sl(dict(real, **{f: changed}))
+                expect("switch: %s with %r is a problem that names the file" % (f, new),
+                       (changed != real[f], code, f in out), (True, 1, True))
+            for f, line in (("android/native/gradle.properties", "graffito.blockStore=true"), ("scripts/play-release.sh", "./gradlew -Pgraffito.blockStore=true x"),
+                            (".cargo/config.toml", 'x = "build --all-features"'), ("graffito-shell/Cargo.toml", 'p = { path = "x", features = ["block-store"] }'),
+                            ("Makefile", "\tcargo build --features block-store")):
+                expect("switch: turned on in %s is a problem" % f, sl(dict(real, **{f: line + "\n"}))[0], 1)
+            expect("switch: a comment, Markdown and a file on the key list pass",
+                   sl({"a.sh": "# block-store\n", "b.md": "block-store\n", "ci/c.yml": "run: --features block-store\n"}, listed="notes-core/\nci/\n")[0], 0)
+
+        @case
+        def backup_call_cases():
+            for name in ("key_backup_id", "key_backup_removed", "key_backup_ask", "key_cloud_backup"):
+                for line in ("    let x = st.%s;" % name, '    config.remove("%s");' % name):
+                    code, out = kc({"graffito-shell/src/app/new.rs": line + "\n"})
+                    expect("key-call: %r is a problem" % line, (code, name in out), (1, True))
+            for line in ("use graffito_shell::app::x::{cloud_backup_clear as c};", "    let ok = presence_gate(p);", "    let f = BackupFields::load(&v);",
+                         "    let id = backup_id(&t);", "    let t = key_text(r);", "    remove_invalidated_key(a)?;"):
+                expect("key-call: %r in an unlisted shell file is a problem" % line, kc({"graffito-shell/src/view/new.rs": line + "\n"})[0], 1)
+                expect("key-call: %r in a listed one passes" % line, kc({"src/a.rs": line + "\n"}, listed="src/a.rs\n")[0], 0)
 
         @case
         def driver_key_call_cases():

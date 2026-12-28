@@ -36,6 +36,8 @@ graffito-platform = { path = "../graffito-platform" }
 # platform crate's test hooks so storage_round_trip works in a release-
 # profile .so. Never enable for a store build.
 test-hooks = ["graffito-platform/ui-test-hooks"]
+# See graffito-platform's feature of this name. OFF in every build.
+block-store = ["graffito-platform/block-store"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.5"

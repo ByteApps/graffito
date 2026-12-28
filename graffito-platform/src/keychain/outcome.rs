@@ -163,6 +163,27 @@ pub fn load_behind_prompt<T>(
     read()
 }
 
+/// Whether a new store needs the key of the saved item deleted first: only when that
+/// key is positively invalidated for good. A key that is gone needs nothing, and
+/// every other answer may leave a key that still opens the item.
+pub fn key_has_to_go(outcome: LoadOutcome) -> bool {
+    outcome == LoadOutcome::KeyLost(LostReason::Invalidated)
+}
+
+/// Delete a saved item: its key first, then the file. A key that could not be
+/// deleted is the error, and the file is not touched. A file that is not there is
+/// deleted already.
+pub fn delete_key_then_file(
+    key: impl FnOnce() -> Result<(), String>,
+    file: impl FnOnce() -> std::io::Result<()>,
+) -> Result<(), String> {
+    key()?;
+    match file() {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("remove blob: {}", e.kind())),
+        _ => Ok(()),
+    }
+}
+
 /// The account CLASS for log lines: `seed` (`identity-key`), `quantum`
 /// (`pq-imported`), `rpc` (`rpc-creds-<network>`), else `other`. Never the
 /// account name itself in a log.
@@ -188,6 +209,42 @@ pub fn key_locked_log_line(account: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key first, checked; the file only after it.
+    #[test]
+    fn a_delete_that_fails_leaves_the_file() {
+        use std::io::{Error, ErrorKind};
+        let deleted = std::cell::Cell::new(false);
+        let file = || {
+            deleted.set(true);
+            Ok(())
+        };
+        assert_eq!(delete_key_then_file(|| Err("no".into()), file), Err("no".into()));
+        assert!(!deleted.get(), "the file went although its key is still there");
+        let key = || {
+            assert!(!deleted.get(), "the file went before its key");
+            Ok(())
+        };
+        assert_eq!(delete_key_then_file(key, file), Ok(()));
+        assert!(deleted.get());
+        assert_eq!(delete_key_then_file(|| Ok(()), || Err(Error::from(ErrorKind::NotFound))), Ok(()));
+        assert!(delete_key_then_file(|| Ok(()), || Err(Error::from(ErrorKind::PermissionDenied))).is_err());
+    }
+
+    /// Every other answer may come from a key that still opens the item.
+    #[test]
+    fn only_an_invalidated_key_is_deleted_before_a_store() {
+        assert!(key_has_to_go(LoadOutcome::KeyLost(LostReason::Invalidated)));
+        for keep in [
+            LoadOutcome::KeyLost(LostReason::AliasMissing),
+            LoadOutcome::NotFound,
+            LoadOutcome::Locked,
+            LoadOutcome::Failed,
+            LoadOutcome::Decrypted,
+        ] {
+            assert!(!key_has_to_go(keep), "{keep:?}");
+        }
+    }
     use KeystoreFault as F;
 
     const FAULTS: [KeystoreFault; 5] = [F::None, F::PermanentlyInvalidated, F::Locked, F::Unrecoverable, F::Other];

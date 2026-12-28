@@ -12,12 +12,20 @@ license = "Apache-2.0"
 # Mirror of the app crate's `ui-test-hooks` (UI automation only, never a
 # store build): keeps the test-only env switches honoured in a non-debug build.
 ui-test-hooks = []
+# Android's cloud backup of the key through Google Block Store
+# (docs/plans/android-cloud-backup.md). OFF in every build: without it no Block
+# Store code is compiled in and `cloud_backup_kind()` is `None` on Android. The
+# app needs the matching Gradle property `graffito.blockStore` too.
+block-store = []
 
 [dependencies]
 app-core = { path = "../app-core" }
 zeroize = "1"
 # The mark of a proven text (`keychain::proof`): the versions app-core uses.
-sha2 = "0.11"
+# "zeroize": the hash state is wiped on drop (the backup id hashes the key).
+sha2 = { version = "0.11", features = ["zeroize"] }
+# The backup fields in config.json (`keychain::BackupFields`).
+serde_json = "1"
 getrandom = "0.2"
 
 [target.'cfg(target_vendor = "apple")'.dependencies]

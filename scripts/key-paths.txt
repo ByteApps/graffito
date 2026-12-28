@@ -134,6 +134,15 @@ graffito-shell/tests/keychain_tests_force_memory.rs
 graffito-shell/tests/launch_keychain_threads.rs
 graffito-platform/tests/mem_keychain_env.rs
 graffito-ffi/tests/driver_test_seams_off.rs
+# The cloud backup of the key in Google Block Store (off): the Kotlin that makes the calls and wipes the
+# arrays, its tests, the golden records, and the test that holds Rust and Kotlin together.
+graffito-platform/tests/block_store_bridge_contract.rs
+graffito-platform/tests/memory_block_store.rs
+graffito-platform/tests/vectors/backup-records.txt
+android/native/app/src/blockStore/
+android/native/app/src/blockStoreCore/
+android/native/app/src/androidTestBlockStore/
+android/native/app/src/test/java/com/byteapps/graffito/platform/
 # The bridge that hands secrets to the native front ends, and the Slint app
 # (load_secret_gated).
 graffito-ffi/src/lib.rs

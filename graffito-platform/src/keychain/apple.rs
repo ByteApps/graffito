@@ -759,6 +759,29 @@ pub fn delete_secret(account: &str) -> Result<(), String> {
     live.and(staged)
 }
 
+/// Only Android can have a saved item whose key is dead but still in the way.
+pub fn remove_invalidated_key(_account: &str) -> Result<bool, String> {
+    Ok(false)
+}
+
+/// The question before the key is read from a cloud backup. The in-memory keychain
+/// has nobody to ask.
+pub(super) fn ask_for_presence(prompt: &str) -> Result<(), String> {
+    crate::trace::call();
+    if mem_keychain_enabled() {
+        return Ok(());
+    }
+    user_presence_check(prompt)
+}
+
+/// For a clear of the cloud backup of this phone's own key: is the saved item the
+/// key with this id? Only the in-memory keychain is opened: the real one may
+/// prompt, and iCloud Keychain needs no such clear.
+pub(super) fn saved_key_has_id(account: &str, id: super::BackupId) -> bool {
+    mem_keychain_enabled()
+        && matches!(load_secret_protected(account, ""), Ok(Some(text)) if super::backup_id(&text) == id)
+}
+
 /// Headless spike: plain-item round-trip (no prompts — automation-safe).
 pub fn spike() -> Result<(), String> {
     let account = "spike-test";
