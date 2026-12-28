@@ -9,9 +9,14 @@
 //! fee tiers, one address's history/utxos/stats, one tx by id, and the
 //! established-absence answer for a txid that cannot exist.
 
-use app_core::chain::{AnyTransport, ChainClient, EsploraTx, Transport, TxLookupStatus};
+use app_core::chain::{AddrStats, AnyTransport, ChainClient, EsploraTx, Transport, TxLookupStatus};
+use app_core::notebook_account::{AddressBook, Notebook};
+use app_core::notebook_scan::{scan_notebook, NotebookScan, NotebookSource, Reach};
 use app_core::notes_core::Network;
+use app_core::Error;
+use std::cell::Cell;
 use std::net::TcpStream;
+use std::str::FromStr;
 use std::time::Duration;
 
 fn server() -> (String, u16) {
@@ -134,4 +139,66 @@ fn electrum_tx_lookup_found_and_established_absence() {
     let absent = "0000000000000000000000000000000000000000000000000000000000000001";
     assert_eq!(client.tx_lookup_status(absent), TxLookupStatus::NotFound);
     eprintln!("electrum_tx_lookup_found_and_established_absence: PASS");
+}
+
+// ---------------------------------------------------------------- notebook scan
+
+/// The published example account of BIP-84, which strangers pay and spend all the
+/// time (290 transactions in December 2026): the scan of docs/NOTE-FORMAT.md 3.3.
+const BIP84_ACCOUNT: &str =
+    "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs";
+
+struct Counted(ChainClient<AnyTransport>, Cell<[usize; 3]>);
+
+impl Counted {
+    fn add(&self, at: usize) {
+        let mut n = self.1.get();
+        n[at] += 1;
+        self.1.set(n);
+    }
+}
+
+impl NotebookSource for Counted {
+    fn stats(&self, address: &str) -> Result<AddrStats, Error> {
+        self.add(0);
+        self.0.stats(address)
+    }
+    fn history(&self, address: &str) -> Result<Vec<EsploraTx>, Error> {
+        self.add(1);
+        self.0.history(address)
+    }
+    fn raw_tx(&self, txid: &str) -> Result<String, Error> {
+        self.add(2);
+        self.0.raw_tx(txid)
+    }
+}
+
+#[test]
+fn a_real_account_is_found_saved_and_refreshed() {
+    let source = Counted(client(), Cell::new([0; 3]));
+
+    let mut bytes = bitcoin::base58::decode_check(BIP84_ACCOUNT).unwrap();
+    bytes[..4].copy_from_slice(&[0x04, 0x88, 0xb2, 0x1e]);
+    let xpub = bitcoin::bip32::Xpub::from_str(&bitcoin::base58::encode_check(&bytes)).unwrap();
+    let notebook = Notebook::from_account_xpub(&xpub, None, Network::Mainnet).unwrap();
+    assert_eq!(notebook.address(0, 0).unwrap().address, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+
+    let began = std::time::Instant::now();
+    let mut book = AddressBook::new(&notebook).unwrap();
+    let all = scan_notebook(&source, &notebook, &mut book, None, Reach::Everything).unwrap();
+    println!("everything: {:?} requests, {} transactions, {:?}", source.1.get(), all.transactions.len(), began.elapsed());
+    assert!(all.transactions.len() >= 10, "the account has a long history");
+    assert!(book.is_used(0, 0));
+
+    let json = all.to_json().unwrap();
+    let read = NotebookScan::from_json(&json, &notebook).unwrap();
+    assert_eq!(read.coins, all.coins);
+    println!("saved: {} bytes, {} coins", json.len(), all.coins.len());
+
+    source.1.set([0; 3]);
+    let began = std::time::Instant::now();
+    let refresh = scan_notebook(&source, &notebook, &mut book, Some(&read), Reach::Refresh { cards: 0 }).unwrap();
+    println!("refresh: {:?} requests, {:?}", source.1.get(), began.elapsed());
+    assert!(refresh.transactions.len() >= all.transactions.values().filter(|t| t.height.is_some()).count());
+    assert!(source.1.get()[0] < 100, "a refresh asks only what can have changed");
 }
