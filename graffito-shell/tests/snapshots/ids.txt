@@ -116,6 +116,7 @@ import-key.suggestion.<n>
 import-signed-psbt.field
 import-signed-psbt.psbt-import-file
 import-signed-psbt.psbt-import-scan
+modal.ask-google-backup
 modal.bump-dialog
 modal.bump-dialog.rate-field
 modal.confirm-remove-address
@@ -133,8 +134,10 @@ modal.pq-imported-private
 modal.pq-imported-private.qr
 modal.pq-replace-confirm
 modal.qr-zoom
+modal.remove-other-google-backup
 modal.rename-address
 modal.rename-address.field
+modal.replace-google-backup
 modal.reset-confirm
 modal.scanning
 modal.scanning.hint

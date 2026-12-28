@@ -1944,7 +1944,9 @@ Keychain; Android: Block Store".
   - `CancelCloudBackupQuestion`, the Cancel of `show_replace_cloud_backup`
     and `show_remove_other_cloud_backup`: it closes whichever is open and
     stores nothing. System back sends it too.
-- **The dialogs are fields of `UiView` only**, with no `Modal` variants.
+- **Each of the three questions is a `Modal` too** (`AskGoogleBackup`,
+  `ReplaceGoogleBackup`, `RemoveOtherGoogleBackup`), as the import question
+  is, so a tap that waits for the unlock is dropped when its dialog closes.
 - **Copy constants** in the shell for every string in section 6. The status
   strings in `on_set_icloud_backup` branch on `cloud_backup_kind()`.
 - **Fixtures:**

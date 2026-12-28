@@ -69,6 +69,9 @@ pub const MODALS: &[&str] = &[
     "modal-splash",
     "modal-onboarding-replace-confirm",
     "modal-import-question",
+    "modal-ask-google-backup",
+    "modal-replace-google-backup",
+    "modal-remove-other-google-backup",
 ];
 
 /// Extra screen-state fixtures: a named state of a route that the plain
@@ -204,7 +207,7 @@ pub const VARIANTS: &[&str] = &[
     "welcome-saved-key-backup-damaged",
     "modal-replace-saved-key-backup-no-lock",
     // The Google backup switch on the recovery phrase, import and Settings pages,
-    // and its three questions (fields of `UiView`, no `Modal`).
+    // and the second body of its question (the first is a modal above).
     "backup-words-google-checking",
     "backup-words-google-on",
     "backup-words-google-no-lock",
@@ -225,9 +228,6 @@ pub const VARIANTS: &[&str] = &[
     "settings-google-removing-no-lock",
     "settings-google-removed",
     "settings-google-different-key",
-    "modal-replace-google-backup",
-    "modal-remove-other-google-backup",
-    "modal-ask-google-backup",
     "modal-ask-google-backup-copy-there",
 ];
 
@@ -255,7 +255,8 @@ const NAMES: &[&str] = &[
     "modal-confirm-remove-address", "modal-dice-clear-confirm", "modal-pq-backup-confirm",
     "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
     "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
-    "modal-splash", "modal-onboarding-replace-confirm", "modal-import-question", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
+    "modal-splash", "modal-onboarding-replace-confirm", "modal-import-question",
+    "modal-ask-google-backup", "modal-replace-google-backup", "modal-remove-other-google-backup", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
@@ -279,7 +280,7 @@ const NAMES: &[&str] = &[
     "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
     "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
     "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
-    "modal-replace-google-backup", "modal-remove-other-google-backup", "modal-ask-google-backup", "modal-ask-google-backup-copy-there",
+    "modal-ask-google-backup-copy-there",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -342,6 +343,15 @@ pub fn open_modals(v: &Views) -> Vec<Modal> {
     }
     if u.import_question != crate::ImportQuestion::None {
         out.push(Modal::ImportQuestion);
+    }
+    if u.show_cloud_backup_ask {
+        out.push(Modal::AskGoogleBackup);
+    }
+    if u.show_replace_cloud_backup {
+        out.push(Modal::ReplaceGoogleBackup);
+    }
+    if u.show_remove_other_cloud_backup {
+        out.push(Modal::RemoveOtherGoogleBackup);
     }
     out
 }

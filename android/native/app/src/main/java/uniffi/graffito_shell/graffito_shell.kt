@@ -9836,7 +9836,19 @@ enum class Modal {
     /**
      * The question an import has stopped at (`UiView::import_question`).
      */
-    IMPORT_QUESTION;
+    IMPORT_QUESTION,
+    /**
+     * The one question about the cloud backup (`UiView::show_cloud_backup_ask`).
+     */
+    ASK_GOOGLE_BACKUP,
+    /**
+     * "Replace the key in Google backup?" (`UiView::show_replace_cloud_backup`).
+     */
+    REPLACE_GOOGLE_BACKUP,
+    /**
+     * The question of "Remove it" (`UiView::show_remove_other_cloud_backup`).
+     */
+    REMOVE_OTHER_GOOGLE_BACKUP;
 
     
 

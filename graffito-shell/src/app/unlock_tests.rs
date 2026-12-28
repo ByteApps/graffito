@@ -614,6 +614,52 @@ fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
     }
 }
 
+/// A tap that waits for the key on a cloud backup dialog goes with the dialog,
+/// also when it is open again before the answer. While it stays open the answer
+/// counts. Nothing closes these dialogs yet, so the test takes the flag down.
+#[test]
+fn a_tap_waiting_on_a_cloud_backup_dialog_is_dropped_when_it_closes() {
+    type Dialog = (Modal, Route, fn(&mut UiView, bool), Action);
+    let dialogs: [Dialog; 3] = [
+        (
+            Modal::AskGoogleBackup,
+            Route::Notebooks,
+            |u, open| u.show_cloud_backup_ask = open,
+            UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::BackUp).into(),
+        ),
+        (
+            Modal::ReplaceGoogleBackup,
+            Route::Settings,
+            |u, open| u.show_replace_cloud_backup = open,
+            UiAction::ConfirmReplaceCloudBackup.into(),
+        ),
+        // Its own answers need no key; any other waiting tap goes too.
+        (
+            Modal::RemoveOtherGoogleBackup,
+            Route::Settings,
+            |u, open| u.show_remove_other_cloud_backup = open,
+            UiAction::SetIcloudBackup(true).into(),
+        ),
+    ];
+    for (modal, screen, show, tap) in dialogs {
+        for closes in [true, false] {
+            let mut app = App::locked(on(funded(), screen));
+            show(&mut app.st.view.ui, true);
+            assert_eq!(super::unlock::dialogs(&app.st.view), vec![modal]);
+            app.tap(tap.clone());
+            assert_eq!((app.asked(), app.status()), (1, copy::UNLOCK_WAITING), "{modal:?}");
+            if closes {
+                show(&mut app.st.view.ui, false);
+                app.effects();
+                assert_eq!(app.status(), copy::UNLOCK_CANCELLED, "{modal:?}");
+                show(&mut app.st.view.ui, true);
+            }
+            app.answer(key(ABANDON));
+            assert_eq!(app.st.has_material(), !closes, "{modal:?}: closes={closes}");
+        }
+    }
+}
+
 /// System back over a cloud backup dialog is that dialog's No. It stays on the
 /// screen and asks for no key.
 #[test]

@@ -10639,6 +10639,18 @@ public enum Modal: Equatable, Hashable {
      * The question an import has stopped at (`UiView::import_question`).
      */
     case importQuestion
+    /**
+     * The one question about the cloud backup (`UiView::show_cloud_backup_ask`).
+     */
+    case askGoogleBackup
+    /**
+     * "Replace the key in Google backup?" (`UiView::show_replace_cloud_backup`).
+     */
+    case replaceGoogleBackup
+    /**
+     * The question of "Remove it" (`UiView::show_remove_other_cloud_backup`).
+     */
+    case removeOtherGoogleBackup
 
 
 
@@ -10695,6 +10707,12 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         case 17: return .onboardingReplaceConfirm
         
         case 18: return .importQuestion
+        
+        case 19: return .askGoogleBackup
+        
+        case 20: return .replaceGoogleBackup
+        
+        case 21: return .removeOtherGoogleBackup
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -10774,6 +10792,18 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         
         case .importQuestion:
             writeInt(&buf, Int32(18))
+        
+        
+        case .askGoogleBackup:
+            writeInt(&buf, Int32(19))
+        
+        
+        case .replaceGoogleBackup:
+            writeInt(&buf, Int32(20))
+        
+        
+        case .removeOtherGoogleBackup:
+            writeInt(&buf, Int32(21))
         
         }
     }
