@@ -11,29 +11,43 @@
 //!
 //! What the CALLER does:
 //!
-//! 1. Make `Meant` from what the compose screen showed when the person tapped Send, not
-//!    from the transaction or its draft.
-//! 2. Call [`read`] with the raw signed bytes, and keep exactly these bytes.
-//! 3. Show the [`Facts`]. Only if [`Facts::may_be_sent`] says yes there is a button to
-//!    send. A problem is an error of the program or of a signer. It is no question to the
-//!    person, and nothing is sent in another form instead (6.4).
-//! 4. Send the bytes of step 2. If they are made again (another fee, another signature),
-//!    start again at step 1: the id does not cover the signatures.
+//! 1. Make [`Meant`] from what the compose screen showed when the person tapped Send, not
+//!    from the transaction or its draft. The one exception is `keeps_chain`, which nobody
+//!    chooses.
+//! 2. Call [`read`] with the raw signed bytes and the [`Unsigned`] they were made from. It
+//!    does not matter who signed: what an external signer sends back goes the same way.
+//! 3. Show the [`Facts`], among them ALWAYS [`Facts::fee`] and [`Facts::leaving`], and for
+//!    an end what `rest_to` gets: nobody meant these amounts, so no problem names them.
+//!    Show the [`Facts::warnings`] too. A problem is an error of the program or of a
+//!    signer. It is no question to the person, and nothing is sent in another form
+//!    instead (6.4).
+//! 4. Send what [`Facts::bytes_to_send`] gives, and nothing else: no other copy of the
+//!    bytes, not those that went into step 2. If the bytes are made again (another fee,
+//!    another signature), start again at step 1: the id does not cover the signatures.
 //!
-//! What the bytes do NOT show, so it is no fact here either:
+//! **An outside payer is refused, on purpose.** 4.1 allows inputs and a change of another
+//! wallet. The builder makes no such transaction, and here every input that is not a coin
+//! of the notebook is a [`Problem::NotOurCoin`].
 //!
-//! - whether a private note brings the recipient a key for later notes (8.10): that stands
-//!   inside the sealed part, and this module takes no key;
-//! - whether a sealed part opens, and what it says. Sealing checks that itself, and
-//!   `Unsigned::check_signed` compares the signed bytes with what was sealed. A change
-//!   after signing is a [`Problem::Signature`].
+//! What the bytes do NOT show:
+//!
+//! - whether a private note brings the recipient a key for later notes (8.10). That stands
+//!   inside the sealed part, and this module takes no key, so it is no fact here;
+//! - whether what stands where a sealed part belongs is sealed. Only the builder knows, so
+//!   [`read`] compares with it: anything else is [`Problem::NotWhatWasBuilt`];
+//! - which coin is the newest of the chain (4.1). An [`Unsigned`] does not prove it either:
+//!   the builder takes the word of its caller for the newest coin and looks only whether it
+//!   lies on an own chain, and `pay_to_notebook` takes any coin. So [`Lookups::chain`] is
+//!   asked again. If no chain is open, the builder has looked that input 0 of a note may
+//!   start one.
 
 use bitcoin::hashes::Hash;
 use bitcoin::secp256k1::{Message, Secp256k1, VerifyOnly};
 use bitcoin::sighash::{EcdsaSighashType, SighashCache};
 use bitcoin::{Address, Amount, CompressedPublicKey, Script, ScriptBuf, Transaction};
+use notes_core::note_format::build::Unsigned;
 use notes_core::note_format::card::{Card, CardHash};
-use notes_core::note_format::coins::{Coin, Place};
+use notes_core::note_format::coins::{Coin, OpenChain, Place};
 use notes_core::note_format::output::{read_output, DataOutput};
 use notes_core::note_format::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use notes_core::note_format::read::{CannotRead, Note};
@@ -72,6 +86,13 @@ pub struct Lookups<'a> {
     pub own: &'a FindOwn<'a>,
     /// The name of the contact who has a script.
     pub contact: &'a dyn Fn(&[u8]) -> Option<String>,
+    /// The newest coin of the notebook's open chain, from
+    /// [`notes_core::note_format::coins::newest_coin`] now, not what the builder was given.
+    /// For a replacement as if the old transaction had not been made.
+    pub chain: OpenChain,
+    /// Whether the notebook has an own card or card-hash record (3.3). Without one nobody
+    /// follows the chain, and a payment may spend its newest coin without a record (4.6).
+    pub has_card: bool,
     /// The height of the newest block. `None`: no warning about the lock time.
     pub tip: Option<u32>,
 }
@@ -105,7 +126,10 @@ pub enum Meant<'a> {
     CardHash(&'a Card),
     /// Without a text. Nobody in `to`: coins move inside the notebook, as in the
     /// emptying step, a join before an end and `pay_to_notebook`.
-    Payment { to: &'a [Paid] },
+    ///
+    /// `keeps_chain`: with the record of kind 08. True exactly if the payment spends the
+    /// newest coin of a chain that a contact may follow (4.6, step 2).
+    Payment { to: &'a [Paid], keeps_chain: bool },
     /// `rest_to` gets what is left. How much that is nobody meant, it is only shown.
     End { to: &'a [Paid], rest_to: &'a [u8] },
 }
@@ -199,7 +223,8 @@ pub struct InputFact {
     pub sats: Option<u64>,
 }
 
-/// `Debug` shows only how long the script is: that of a data output holds the text.
+/// `Debug` shows of the script and the address only how long they are: the script of a data
+/// output holds the text.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OutputFact {
     pub role: Role,
@@ -215,12 +240,13 @@ impl core::fmt::Debug for OutputFact {
             .field("role", &self.role)
             .field("sats", &self.sats)
             .field("script_len", &self.script.len())
-            .field("address", &self.address)
+            .field("address_len", &self.address.as_ref().map(String::len))
             .finish()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `Debug` shows of a name only how long it is.
+#[derive(Clone, PartialEq, Eq)]
 pub enum Role {
     /// How many bytes it carries. `None`: it is malformed.
     Data { bytes: Option<usize> },
@@ -232,6 +258,21 @@ pub enum Role {
     Own { notebook: u32, place: Place },
     /// Nobody knows this address.
     Unknown,
+}
+
+impl core::fmt::Debug for Role {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Role::Data { bytes } => write!(f, "Data({bytes:?} bytes)"),
+            Role::Recipient { name } => {
+                let len = name.as_ref().map(String::len);
+                write!(f, "Recipient(name of {len:?} bytes)")
+            }
+            Role::Change => f.write_str("Change"),
+            Role::Own { notebook, place } => write!(f, "Own({notebook}, {place:?})"),
+            Role::Unknown => f.write_str("Unknown"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,10 +287,15 @@ pub enum LockTime {
 /// Why the transaction must not go out. The numbers count inputs or outputs from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Problem {
+    /// The bytes are not the transaction that was built, or it has another fee. The only
+    /// sign of readable bytes where a sealed part belongs.
+    NotWhatWasBuilt,
     /// The worst one: anyone could read what was meant to be private.
     PublicNotPrivate,
     /// Any other difference between what it is and what was meant.
     OtherKind,
+    /// A payment without its record of kind 08, or with one that was not meant.
+    PaymentRecord,
     CannotSend(CannotSend),
     /// With a password although none was meant, or without the one that was.
     Password,
@@ -281,6 +327,9 @@ pub enum Problem {
     Amount(usize),
     /// The owner of the coin did not sign this transaction with this amount.
     Signature(usize),
+    /// The newest coin of the open chain is not input 0 of a note, a payment with the
+    /// record or an end, or something else spends it. That breaks the chain (4.1, 4.6).
+    NewestCoin,
     /// The outputs have more than the inputs, or more than there can be.
     Amounts,
 }
@@ -295,9 +344,11 @@ pub enum Warning {
     LockedUntilTime(u32),
 }
 
-/// Everything the confirm screen shows. Only [`read`] makes one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Everything the confirm screen shows, and the bytes it was read from. Only [`read`] makes
+/// one, and nothing in it can be changed. `Debug` shows of the bytes only how many.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Facts {
+    raw: Vec<u8>,
     txid: String,
     what: What,
     inputs: Vec<InputFact>,
@@ -310,10 +361,34 @@ pub struct Facts {
     warnings: Vec<Warning>,
 }
 
+impl core::fmt::Debug for Facts {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Facts")
+            .field("raw_len", &self.raw.len())
+            .field("txid", &self.txid)
+            .field("what", &self.what)
+            .field("inputs", &self.inputs)
+            .field("outputs", &self.outputs)
+            .field("fee", &self.fee)
+            .field("leaving", &self.leaving)
+            .field("vsize", &self.vsize)
+            .field("lock_time", &self.lock_time)
+            .field("problems", &self.problems)
+            .field("warnings", &self.warnings)
+            .finish()
+    }
+}
+
 impl Facts {
     /// The one answer to whether the bytes may go to the network.
     pub fn may_be_sent(&self) -> bool {
         self.problems.is_empty()
+    }
+
+    /// The bytes these facts were read from, for the network. `None` if there is a
+    /// problem. Nothing else gives them out.
+    pub fn bytes_to_send(&self) -> Option<&[u8]> {
+        self.may_be_sent().then_some(&self.raw)
     }
 
     /// As explorers show it.
@@ -369,8 +444,24 @@ impl Facts {
 }
 
 /// Reads the raw signed bytes. An error only if they are no transaction that a node would
-/// read; the error holds none of them.
-pub fn read(raw: &[u8], meant: &Meant<'_>, known: &Lookups<'_>) -> Result<Facts, Error> {
+/// read; the error holds none of them. `built` is what was signed.
+pub fn read(
+    raw: &[u8],
+    built: &Unsigned,
+    meant: &Meant<'_>,
+    known: &Lookups<'_>,
+) -> Result<Facts, Error> {
+    facts_of(raw, Some(built), meant, known)
+}
+
+/// `built` is `None` only for the test vectors, which nobody built here: they are never what
+/// was built.
+fn facts_of(
+    raw: &[u8],
+    built: Option<&Unsigned>,
+    meant: &Meant<'_>,
+    known: &Lookups<'_>,
+) -> Result<Facts, Error> {
     let not_one = || Error::Funding("not a transaction".into());
     let tx = ParsedTx::parse(raw).map_err(|_| not_one())?;
     let whole: Transaction = bitcoin::consensus::deserialize(raw).map_err(|_| not_one())?;
@@ -385,6 +476,7 @@ pub fn read(raw: &[u8], meant: &Meant<'_>, known: &Lookups<'_>) -> Result<Facts,
     check_data(&tx, &mut problems);
     let outputs = outputs(&tx, &what, meant, known, &mut problems);
     let inputs = inputs(&tx, &whole, known, &mut problems);
+    check_chain(&tx, &what, &outputs, known, &mut problems);
 
     let amounts: Option<Vec<u64>> = inputs.iter().map(|i| i.sats).collect();
     let paid = sum(outputs.iter().map(|o| o.sats));
@@ -399,9 +491,17 @@ pub fn read(raw: &[u8], meant: &Meant<'_>, known: &Lookups<'_>) -> Result<Facts,
             fee
         }
     };
+    // Its own fee comes from the amounts the builder was given, this one from checked ones.
+    let as_built = |built: &Unsigned| {
+        built.check_signed(raw).is_ok() && fee.is_none_or(|fee| fee == built.fee())
+    };
+    if !built.is_some_and(as_built) {
+        problems.insert(0, Problem::NotWhatWasBuilt);
+    }
     let away = |o: &&OutputFact| !matches!(o.role, Role::Change | Role::Own { .. });
     let away = sum(outputs.iter().filter(away).map(|o| o.sats));
     let mut facts = Facts {
+        raw: raw.to_vec(),
         txid: id.to_string(),
         what,
         inputs,
@@ -441,6 +541,7 @@ fn what(tx: &ParsedTx, meant: &Meant<'_>, known: &Lookups<'_>) -> What {
         Class::NotANote => return What::CannotSend(CannotSend::NotANote),
         Class::Step { note, .. } | Class::End { note } => note,
     };
+    // `ParsedTx::parse` refuses a transaction without inputs.
     let origin = &tx.inputs()[0].spends;
     let hash_of = |hash: CardHash| {
         let card = match meant {
@@ -530,7 +631,15 @@ fn compare_what(what: &What, meant: &Meant<'_>, problems: &mut Vec<Problem>) {
         (What::CardHash(hash), Meant::CardHash(_)) => {
             must(hash.card.is_some(), Problem::CardRecord);
         }
-        (What::Payment { .. }, Meant::Payment { .. }) | (What::End, Meant::End { .. }) => {}
+        (
+            What::Payment { keeps_chain },
+            Meant::Payment {
+                keeps_chain: meant, ..
+            },
+        ) => {
+            must(keeps_chain == meant, Problem::PaymentRecord);
+        }
+        (What::End, Meant::End { .. }) => {}
         _ => must(false, Problem::OtherKind),
     }
 }
@@ -558,6 +667,32 @@ fn check_data(tx: &ParsedTx, problems: &mut Vec<Problem>) {
     }
 }
 
+/// Whether the chain goes on at its newest coin (4.1), or is left alone (4.6).
+fn check_chain(
+    tx: &ParsedTx,
+    what: &What,
+    outputs: &[OutputFact],
+    known: &Lookups<'_>,
+    problems: &mut Vec<Problem>,
+) {
+    let OpenChain::At(newest) = known.chain else {
+        return;
+    };
+    let at = tx.inputs().iter().position(|i| i.spends == newest);
+    let good = match what {
+        What::CannotSend(_) => return,
+        What::Payment { keeps_chain: false } => {
+            // Coins that only move never include it, with a card or without.
+            let pays = outputs.iter().any(|o| o.role != Role::Change);
+            at.is_none() || (pays && !known.has_card)
+        }
+        _ => at == Some(0),
+    };
+    if !good {
+        problems.push(Problem::NewestCoin);
+    }
+}
+
 /// The recipients of a note or the payouts of an end (4.4).
 fn recipients(tx: &ParsedTx) -> &[notes_core::tx::TxOut] {
     match shape(tx) {
@@ -570,7 +705,7 @@ fn recipients(tx: &ParsedTx) -> &[notes_core::tx::TxOut] {
 /// What is to be paid, `None` for the rest of an end.
 fn wanted<'a>(meant: &Meant<'a>) -> Vec<(&'a [u8], Option<u64>)> {
     let (to, rest): (&[Paid], _) = match *meant {
-        Meant::Public { to, .. } | Meant::ToContacts { to, .. } | Meant::Payment { to } => {
+        Meant::Public { to, .. } | Meant::ToContacts { to, .. } | Meant::Payment { to, .. } => {
             (to, None)
         }
         Meant::End { to, rest_to } => (to, Some((rest_to, None))),

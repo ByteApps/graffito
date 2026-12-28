@@ -7,12 +7,11 @@ use std::sync::OnceLock;
 
 use bitcoin::bip32::{ChildNumber, Xpriv, Xpub};
 use notes_core::bip32::Xprv;
-use notes_core::note_format::build::{
-    end, pay_to_notebook, payment, Draft, FeeRate, Payment, Unsigned,
-};
+use notes_core::note_format::build::{end, pay_to_notebook, payment, Draft, FeeRate, Payment};
 use notes_core::note_format::card_record::{Present, WrittenCards};
 use notes_core::note_format::coins::{
-    end_input, note_input, Cards, EndInput, Facts as ChainFacts, FirstInput, NoteInput, OpenChain,
+    end_input, note_input, replacement_input, Cards, EndInput, Facts as ChainFacts, FirstInput,
+    NoteInput,
 };
 use notes_core::note_format::contact::Standing;
 use notes_core::note_format::contact_note::SentNoteKey;
@@ -105,13 +104,20 @@ struct World {
     written: WrittenCards,
     /// What the confirm screen gets for every id, instead of the right one.
     lie: Option<ParsedTx>,
+    chain: OpenChain,
+    has_card: bool,
 }
 
 #[derive(Clone)]
 struct Sent {
     raw: Vec<u8>,
+    /// `None`: a transaction that was not built here.
+    built: Option<Unsigned>,
     change: Option<u32>,
     fee: u64,
+    /// As they were when it was built.
+    chain: OpenChain,
+    has_card: bool,
 }
 
 impl World {
@@ -146,6 +152,8 @@ impl World {
             coins,
             written: WrittenCards::new(NET),
             lie: None,
+            chain: OpenChain::None,
+            has_card: false,
         }
     }
 
@@ -171,7 +179,7 @@ impl World {
     fn build(&self, draft: &Draft, change: u32, fee: u64, lock_time: u32) -> Sent {
         let script = script(CHANGE, change);
         let tx = draft.build(&self.unspent, Cards::Next(0), script, rate(fee), lock_time);
-        signed(&tx.unwrap(), Some(change))
+        self.signed(&tx.unwrap(), Some(change))
     }
 
     /// Puts it into the world. The chain goes on at its change.
@@ -190,7 +198,8 @@ impl World {
         self.unspent.push(coin);
         self.coins.push(coin);
         self.txs.insert(tx.txid(), tx);
-        OpenChain::At(coin.outpoint)
+        self.chain = OpenChain::At(coin.outpoint);
+        self.chain
     }
 
     /// What the confirm screen gets for these bytes.
@@ -211,10 +220,24 @@ impl World {
             transaction: &|id| self.lie.as_ref().or_else(|| self.txs.get(id)),
             own: &|script| own_place(script),
             contact: &|script| contact_name(script),
+            chain: sent.chain,
+            has_card: sent.has_card,
             tip: Some(800_000),
         };
         alter(&mut known);
-        read(&sent.raw, meant, &known).unwrap()
+        facts_of(&sent.raw, sent.built.as_ref(), meant, &known).unwrap()
+    }
+
+    fn signed(&self, tx: &Unsigned, change: Option<u32>) -> Sent {
+        let signed = sign(&notebooks()[0], &phrase(), tx, change.unwrap_or(0)).unwrap();
+        Sent {
+            raw: hex::decode(signed.raw_hex).unwrap(),
+            built: Some(tx.clone()),
+            change,
+            fee: tx.fee(),
+            chain: self.chain,
+            has_card: self.has_card,
+        }
     }
 
     /// Changes the transaction and signs it again, as a wrong builder would make it.
@@ -248,15 +271,6 @@ impl World {
             raw: bitcoin::consensus::serialize(&tx),
             ..sent.clone()
         }
-    }
-}
-
-fn signed(tx: &Unsigned, change: Option<u32>) -> Sent {
-    let signed = sign(&notebooks()[0], &phrase(), tx, change.unwrap_or(0)).unwrap();
-    Sent {
-        raw: hex::decode(signed.raw_hex).unwrap(),
-        change,
-        fee: tx.fee(),
     }
 }
 
@@ -298,6 +312,14 @@ fn contact_name(script: &[u8]) -> Option<String> {
     found.map(|(_, name)| (*name).to_string())
 }
 
+/// The problems of a transaction that is not what was built, without that one.
+fn others(facts: &Facts) -> &[Problem] {
+    let (first, others) = facts.problems().split_first().unwrap();
+    assert_eq!(*first, Problem::NotWhatWasBuilt);
+    assert_eq!(facts.bytes_to_send(), None);
+    others
+}
+
 /// What was meant, owned.
 enum Plan {
     Public(&'static str, Vec<Paid>, Option<MeantBehind<'static>>),
@@ -305,7 +327,7 @@ enum Plan {
     Myself(bool),
     Card,
     CardHash,
-    Payment(Vec<Paid>),
+    Payment(Vec<Paid>, bool),
     End(Vec<Paid>, Vec<u8>),
 }
 
@@ -327,7 +349,10 @@ impl Plan {
             },
             Plan::Card => Meant::Card(card),
             Plan::CardHash => Meant::CardHash(card),
-            Plan::Payment(to) => Meant::Payment { to },
+            Plan::Payment(to, keeps_chain) => Meant::Payment {
+                to,
+                keeps_chain: *keeps_chain,
+            },
             Plan::End(to, rest_to) => Meant::End { to, rest_to },
         }
     }
@@ -449,9 +474,9 @@ fn make_cases() -> (World, Vec<Case>) {
     let moved = pay_to_notebook(world.unspent[0], script(CHANGE, 0), rate(2), 0).unwrap();
     add(
         "coins moved",
-        Plan::Payment(vec![]),
+        Plan::Payment(vec![], false),
         |w| *w == What::Payment { keeps_chain: false },
-        &signed(&moved, Some(0)),
+        &world.signed(&moved, Some(0)),
     );
 
     // With a card, and notes that go on from it.
@@ -464,6 +489,7 @@ fn make_cases() -> (World, Vec<Case>) {
     );
     let chain = world.send(&hash);
     world.written.add(own, &first.coin().outpoint).unwrap();
+    world.has_card = true;
     for (name, sats, what) in [
         (
             "payment",
@@ -489,9 +515,9 @@ fn make_cases() -> (World, Vec<Case>) {
         let tx = world.with_facts(|f| payment(&pay, script(CHANGE, 1), rate(2), 0, f));
         add(
             name,
-            Plan::Payment(vec![paid(stranger(), sats)]),
+            Plan::Payment(vec![paid(stranger(), sats)], sats == 40_000),
             what,
-            &signed(&tx.unwrap(), Some(1)),
+            &world.signed(&tx.unwrap(), Some(1)),
         );
     }
     let last = world.with_facts(|f| end_input(chain, &world.unspent, Cards::Next(0), rate(1), f));
@@ -505,7 +531,7 @@ fn make_cases() -> (World, Vec<Case>) {
         "end",
         Plan::End(vec![bo(1_000)], rest_to),
         |w| *w == What::End,
-        &signed(&ended.unwrap().transaction, None),
+        &world.signed(&ended.unwrap().transaction, None),
     );
 
     let written = world.written.clone();
@@ -587,6 +613,7 @@ fn every_kind_is_read_from_its_bytes_and_may_be_sent() {
         assert_eq!(facts.problems(), [], "{}", case.name);
         assert_eq!(facts.warnings(), [], "{}", case.name);
         assert!(facts.may_be_sent());
+        assert_eq!(facts.bytes_to_send(), Some(&*case.sent.raw));
         assert!((case.what)(facts.what()), "{}: {facts:?}", case.name);
         assert_eq!(facts.fee(), Some(case.sent.fee), "{}", case.name);
 
@@ -609,6 +636,7 @@ fn only_what_was_meant_may_be_sent() {
             let facts = world.read(&bytes.sent, &other.plan.meant());
             let same = bytes.name == other.name;
             assert_eq!(facts.may_be_sent(), same, "{} / {}", bytes.name, other.name);
+            assert_eq!(facts.bytes_to_send().is_some(), same);
             // What it is does not depend on what was meant.
             let kind = |what: &What| core::mem::discriminant(what);
             let own = world.read(&bytes.sent, &bytes.plan.meant());
@@ -698,8 +726,11 @@ fn neither_the_facts_nor_an_error_show_a_text_or_a_password() {
         let shown = format!("{:?}", world.read(&case.sent, &case.plan.meant()));
         // As text, and as the bytes that stand in the data output.
         let card = &people().own.card().as_bytes()[..24];
-        let secret = [TEXT, SEALED, "correct horse"].map(str::as_bytes);
-        for bytes in secret.into_iter().chain([card]) {
+        let secret = [TEXT, SEALED, "correct horse", "Bo from work", "Cy"].map(str::as_bytes);
+        let facts = world.read(&case.sent, &case.plan.meant());
+        let addresses = facts.outputs().iter().flat_map(|o| &o.address);
+        let addresses = addresses.map(String::as_bytes);
+        for bytes in secret.into_iter().chain([card]).chain(addresses) {
             let numbers = format!("{bytes:?}");
             let numbers = numbers.trim_matches(['[', ']']);
             let text = String::from_utf8_lossy(bytes);
@@ -716,11 +747,256 @@ fn neither_the_facts_nor_an_error_show_a_text_or_a_password() {
         transaction: &|_| None,
         own: &|_| None,
         contact: &|_| None,
+        chain: OpenChain::None,
+        has_card: false,
         tip: None,
     };
-    let error = read(TEXT.as_bytes(), &Plan::Myself(false).meant(), &known).unwrap_err();
+    let error = facts_of(TEXT.as_bytes(), None, &Plan::Myself(false).meant(), &known).unwrap_err();
     assert_eq!(error.to_string(), "funding: not a transaction");
     assert_eq!(format!("{error:?}"), "Funding(\"not a transaction\")");
+}
+
+// --- the bytes are what was built ---
+
+/// The payloads of all data outputs joined, changed, and cut again as a writer does.
+fn with_record(tx: &mut Transaction, edit: impl FnOnce(&mut Vec<u8>)) {
+    let is_data = |o: &bitcoin::TxOut| o.script_pubkey.is_op_return();
+    let mut record = Vec::new();
+    for output in tx.output.iter().filter(|o| is_data(o)) {
+        if let DataOutput::Payload(payload) = read_output(output.script_pubkey.as_bytes()) {
+            record.extend_from_slice(payload);
+        }
+    }
+    edit(&mut record);
+    tx.output.retain(|o| !is_data(o));
+    for piece in record.chunks(MAX_OUTPUT_BYTES) {
+        tx.output.push(bitcoin::TxOut {
+            value: Amount::ZERO,
+            script_pubkey: data_script(piece).unwrap().into(),
+        });
+    }
+}
+
+/// Such bytes are a private note by every rule of the reader, and signed.
+#[test]
+fn readable_bytes_in_a_sealed_note_stop_it() {
+    let world = &cases().0;
+    // Header, and for kind 81 the password block of 19 bytes.
+    for (name, head) in [("to myself", 3), ("to myself, password", 22)] {
+        let case = case(name);
+        let instead = world.made_wrong(&case.sent, |tx| {
+            with_record(tx, |record| {
+                let text = SEALED.bytes().cycle();
+                record[head..]
+                    .iter_mut()
+                    .zip(text)
+                    .for_each(|(b, t)| *b = t);
+            });
+        });
+        let behind = world.made_wrong(&case.sent, |tx| {
+            with_record(tx, |record| record.extend_from_slice(SEALED.as_bytes()));
+        });
+        for sent in [instead, behind] {
+            let facts = world.read(&sent, &case.plan.meant());
+            assert!((case.what)(facts.what()), "{name}");
+            assert_eq!(others(&facts), [], "{name}");
+            assert!(!facts.may_be_sent());
+        }
+    }
+}
+
+#[test]
+fn another_transaction_than_the_one_that_was_built_is_not_sent() {
+    let (world, cases) = cases();
+    for (i, case) in cases.iter().enumerate() {
+        let other = &cases[(i + 1) % cases.len()].sent.built;
+        let sent = Sent {
+            built: other.clone(),
+            ..case.sent.clone()
+        };
+        let facts = world.read(&sent, &case.plan.meant());
+        assert_eq!(others(&facts), [], "{}", case.name);
+    }
+    // The change is not named by what was meant, only by what was built.
+    let public = case("public");
+    let less = world.made_wrong(&public.sent, |tx| tx.output[2].value -= Amount::from_sat(9));
+    let facts = world.read(&less, &public.plan.meant());
+    assert_eq!(others(&facts), []);
+    assert_eq!(facts.fee(), Some(public.sent.fee + 9));
+}
+
+/// Built with a wrong amount for its coin, signed by a signer that knows the right one.
+#[test]
+fn a_fee_that_was_not_built_stops_it() {
+    let world = World::new(&[60_000]);
+    let mut wrong = world.clone();
+    wrong.unspent[0].sats -= 1_000;
+    let draft = Draft::public(wrong.first(OpenChain::None), vec![], TEXT, None).unwrap();
+    let to = script(CHANGE, 0);
+    let built = draft.build(&wrong.unspent, Cards::Next(0), to, rate(2), 0);
+    let built = built.unwrap();
+    let unsigned = Sent {
+        raw: built.transaction().serialize_legacy(),
+        change: Some(0),
+        fee: built.fee(),
+        chain: OpenChain::None,
+        has_card: false,
+        built: Some(built),
+    };
+    let sent = world.made_wrong(&unsigned, |_| {});
+    assert!(sent.built.as_ref().unwrap().check_signed(&sent.raw).is_ok());
+    let facts = world.read(&sent, &Plan::Public(TEXT, vec![], None).meant());
+    assert_eq!(others(&facts), []);
+    assert_eq!(facts.fee(), Some(sent.fee + 1_000));
+}
+
+#[test]
+fn the_record_of_a_payment_is_there_exactly_when_it_was_meant() {
+    let world = &cases().0;
+    let (with, without) = (case("payment with the record"), case("payment"));
+    let stripped = world.made_wrong(&with.sent, |tx| drop(tx.output.pop()));
+    let facts = world.read(&stripped, &with.plan.meant());
+    let both = [Problem::PaymentRecord, Problem::NewestCoin];
+    assert_eq!(others(&facts), both);
+    let added = world.made_wrong(&without.sent, |tx| {
+        tx.output.push(bitcoin::TxOut {
+            value: Amount::ZERO,
+            script_pubkey: data_script(&[0xff, 1, 8]).unwrap().into(),
+        });
+    });
+    let facts = world.read(&added, &without.plan.meant());
+    assert_eq!(others(&facts), both);
+
+    // What was built is not what was meant.
+    for case in [with, without] {
+        let Plan::Payment(to, keeps_chain) = &case.plan else {
+            panic!()
+        };
+        let other = Plan::Payment(to.clone(), !keeps_chain);
+        let facts = world.read(&case.sent, &other.meant());
+        assert_eq!(facts.problems(), [Problem::PaymentRecord]);
+    }
+}
+
+#[test]
+fn a_chain_goes_on_at_its_newest_coin_or_is_left_alone() {
+    let (world, cases) = cases();
+    let read = |case: &Case, chain, has_card| {
+        let sent = Sent {
+            chain,
+            has_card,
+            ..case.sent.clone()
+        };
+        world.read(&sent, &case.plan.meant()).problems().to_vec()
+    };
+    let other = OpenChain::At([3; 36]);
+    for case in cases {
+        let tx = ParsedTx::parse(&case.sent.raw).unwrap();
+        let spent = OpenChain::At(tx.inputs()[0].spends);
+        let breaks = vec![Problem::NewestCoin];
+        if matches!(case.name, "payment" | "coins moved") {
+            assert_eq!(read(case, other, true), [], "{}", case.name);
+            assert_eq!(read(case, spent, true), breaks, "{}", case.name);
+            // Nobody follows a chain without a card. Coins still do not move away from it.
+            let moved = case.name == "coins moved";
+            assert_eq!(read(case, spent, false).is_empty(), !moved);
+        } else {
+            assert_eq!(read(case, spent, true), [], "{}", case.name);
+            assert_eq!(read(case, other, true), breaks, "{}", case.name);
+        }
+    }
+}
+
+#[test]
+fn a_transaction_without_inputs_is_not_read() {
+    let body = [&[0][..], &[0; 4]].concat();
+    let (version, segwit) = ([2, 0, 0, 0], [0, 1]);
+    let legacy = [&version[..], &[0], &body].concat();
+    let marked = [&version[..], &segwit, &[0], &body].concat();
+    for raw in [legacy, marked] {
+        assert!(ParsedTx::parse(&raw).is_err());
+    }
+}
+
+// --- what is unusual and right ---
+
+#[test]
+fn honest_transactions_that_look_odd_may_be_sent() {
+    let world = World::new(&[60_000, 20_000]);
+    let first = world.first(OpenChain::None);
+    let to_other = || paid(notebooks()[1].address(RECEIVE, 1).unwrap().spk, 5_000);
+    let own = Role::Own {
+        notebook: 1,
+        place: Place { chain: 0, index: 1 },
+    };
+    let public = |to: Vec<Paid>| {
+        let outs = to.iter().map(out).collect();
+        let draft = Draft::public(first, outs, TEXT, None).unwrap();
+        (world.build(&draft, 0, 2, 0), Plan::Public(TEXT, to, None))
+    };
+
+    // One recipient twice, with one amount and with two.
+    for second in [294, 700] {
+        let (sent, plan) = public(vec![bo(294), bo(second)]);
+        assert_eq!(world.read(&sent, &plan.meant()).problems(), []);
+    }
+
+    // The other notebook, also saved as a contact, in a note and in a payment.
+    let (sent, plan) = public(vec![to_other()]);
+    for named in [false, true] {
+        let facts = world.read_with(&sent, &plan.meant(), |known| {
+            if named {
+                known.contact = &|_| Some("My savings".into());
+            }
+        });
+        assert_eq!(facts.problems(), []);
+        assert_eq!(facts.outputs()[0].role, own);
+        assert_eq!(facts.leaving(), Some(sent.fee));
+    }
+    let to = out(&to_other());
+    let pay = |fee, coins: &[Coin], keep: &[Outpoint]| {
+        let pay = Payment {
+            to: &to,
+            coins,
+            cards: Cards::Next(0),
+            chain: OpenChain::None,
+            has_card: false,
+            keep,
+        };
+        let tx = world.with_facts(|f| payment(&pay, script(CHANGE, 0), rate(fee), 0, f));
+        world.signed(&tx.unwrap(), Some(0))
+    };
+    let paying = Plan::Payment(vec![to_other()], false);
+    let old = pay(2, &world.unspent, &[]);
+    assert_eq!(world.read(&old, &paying.meant()).problems(), []);
+
+    // A payment and a note again, with a higher fee.
+    let kept = ParsedTx::parse(&old.raw).unwrap().inputs()[0].spends;
+    let new = pay(9, &world.unspent, &[kept]);
+    assert!(new.fee > old.fee);
+    assert_eq!(world.read(&new, &paying.meant()).problems(), []);
+    let (old, plan) = public(vec![bo(294)]);
+    let step = ParsedTx::parse(&old.raw).unwrap();
+    let coins = &world.unspent;
+    let again = world.with_facts(|f| replacement_input(&step, coins, Cards::Next(0), f));
+    let draft = Draft::to_replace(&step, again.unwrap(), coins).unwrap();
+    let new = world.build(&draft, 0, 9, 0);
+    assert!(new.fee > old.fee);
+    assert_eq!(world.read(&new, &plan.meant()).problems(), []);
+
+    // An end that pays several, one of them twice and once more with the rest.
+    let payouts = vec![bo(1_000), to_other(), bo(1_000), paid(stranger(), 700)];
+    let outs = payouts.iter().map(out).collect();
+    let asked = world.with_facts(|f| end_input(OpenChain::None, coins, Cards::Next(0), rate(1), f));
+    let Ok(EndInput::Use(last)) = asked else {
+        panic!("{asked:?}")
+    };
+    let rest_to = bo(0).script;
+    let ended = world.with_facts(|f| end(last, coins, outs, rest_to.clone(), rate(2), 0, f));
+    let sent = world.signed(&ended.unwrap().transaction, None);
+    let facts = world.read(&sent, &Plan::End(payouts, rest_to).meant());
+    assert_eq!(facts.problems(), []);
+    assert_eq!(facts.leaving(), Some(80_000 - 5_000));
 }
 
 // --- the content ---
@@ -812,7 +1088,7 @@ fn malformed_and_cut_data_outputs_stop_it() {
     let read = |name: &str, edit: &dyn Fn(&mut Transaction)| {
         let case = case(name);
         let sent = world.made_wrong(&case.sent, |tx| edit(tx));
-        world.read(&sent, &case.plan.meant()).problems().to_vec()
+        others(&world.read(&sent, &case.plan.meant())).to_vec()
     };
     let not_a_note = Problem::CannotSend(CannotSend::NotANote);
 
@@ -966,7 +1242,7 @@ fn the_change_goes_to_the_reserved_address() {
             tx.output[2].script_pubkey = script.into();
         });
         let facts = world.read(&sent, &meant.meant());
-        (facts.outputs()[2].role.clone(), facts.problems().to_vec())
+        (facts.outputs()[2].role.clone(), others(&facts).to_vec())
     };
     let place = Place { chain: 1, index: 3 };
     // An own address that is not the reserved one, in this notebook and in another.
@@ -1106,7 +1382,7 @@ fn a_transaction_that_was_changed_after_signing_does_not_pass() {
         };
         world.read(&sent, &meant).problems().to_vec()
     };
-    let unsigned = [Problem::Signature(0)];
+    let unsigned = [Problem::NotWhatWasBuilt, Problem::Signature(0)];
     assert_eq!(problems(&|_| {}), []);
     assert_eq!(problems(&|tx| tx.input[0].witness.clear()), unsigned);
     assert_eq!(problems(&|tx| tx.input[0].witness.push([1])), unsigned);
@@ -1122,6 +1398,7 @@ fn a_transaction_that_was_changed_after_signing_does_not_pass() {
 fn every_byte_counts() {
     let world = &cases().0;
     let later = case("later note");
+    let built = later.sent.built.as_ref().unwrap();
     let known = Lookups {
         notebook: &notebooks()[0],
         coins: &world.coins,
@@ -1129,10 +1406,13 @@ fn every_byte_counts() {
         transaction: &|id| world.txs.get(id),
         own: &|script| own_place(script),
         contact: &|script| contact_name(script),
+        chain: later.sent.chain,
+        has_card: true,
         tip: None,
     };
-    let goes =
-        |raw: &[u8]| read(raw, &later.plan.meant(), &known).is_ok_and(|facts| facts.may_be_sent());
+    let goes = |raw: &[u8]| {
+        read(raw, built, &later.plan.meant(), &known).is_ok_and(|facts| facts.may_be_sent())
+    };
     let raw = &later.sent.raw;
     assert!(goes(raw));
     for i in 0..raw.len() {
@@ -1156,14 +1436,14 @@ fn amounts_that_cannot_be_and_a_coin_spent_twice() {
     };
     for sats in [60_000, u64::MAX] {
         let facts = read(&|tx| tx.output[2].value = Amount::from_sat(sats));
-        assert_eq!(facts.problems(), [Problem::Amounts]);
+        assert_eq!(others(&facts), [Problem::Amounts]);
         assert_eq!((facts.fee(), facts.leaving()), (None, None));
     }
     let twice = read(&|tx| {
         let again = tx.input[0].clone();
         tx.input.push(again);
     });
-    assert_eq!(twice.problems(), [Problem::CoinTwice(1)]);
+    assert_eq!(others(&twice), [Problem::CoinTwice(1)]);
 }
 
 // --- warnings ---
@@ -1226,8 +1506,11 @@ fn the_vectors_of_the_shape_are_read_as_what_they_are() {
         };
         let sent = Sent {
             raw: bitcoin::consensus::serialize(&tx),
+            built: None,
             change: Some(0),
             fee: 0,
+            chain: OpenChain::None,
+            has_card: false,
         };
         let facts = world.read(&sent, &Plan::Myself(false).meant());
         let verdict = match facts.what() {
@@ -1308,6 +1591,11 @@ impl Vector {
             _ => None,
         };
         let place = change.and_then(|i| self.places.get(&tx.outputs()[i].script_pubkey));
+        // A step goes on at input 0, anything else leaves the chain alone.
+        let chain = match classify(&tx) {
+            Class::Payment => OpenChain::None,
+            _ => OpenChain::At(tx.inputs()[0].spends),
+        };
         let known = Lookups {
             notebook: &self.notebook,
             coins: &self.coins,
@@ -1315,9 +1603,11 @@ impl Vector {
             transaction: &|id| self.txs.get(id),
             own: &|script| Some((&self.notebook, *self.places.get(script)?)),
             contact: &|_| None,
+            chain,
+            has_card: true,
             tip: None,
         };
-        read(&raw, meant, &known)
+        facts_of(&raw, None, meant, &known)
     }
 }
 
@@ -1342,7 +1632,14 @@ fn the_chain_of_the_vectors_is_read_by_the_notebook_that_wrote_it() {
     let good = [
         ("t0 card hash", Meant::CardHash(&card), 1_000),
         ("t1 public note", public("Hello Bo", &to_bo), 706),
-        ("t2 payment", Meant::Payment { to: &to_payee }, 1_000),
+        (
+            "t2 payment",
+            Meant::Payment {
+                to: &to_payee,
+                keeps_chain: true,
+            },
+            1_000,
+        ),
         (
             "t3 private note",
             Meant::ToContacts {
@@ -1361,13 +1658,16 @@ fn the_chain_of_the_vectors_is_read_by_the_notebook_that_wrote_it() {
         ),
         (
             "t1 change paid to A itself, no data",
-            Meant::Payment { to: &[] },
+            Meant::Payment {
+                to: &[],
+                keeps_chain: false,
+            },
             500,
         ),
     ];
     for (name, meant, fee) in &good {
         let facts = ana.read(&txs[*name], meant).unwrap();
-        assert_eq!(facts.problems(), [], "{name}");
+        assert_eq!(others(&facts), [], "{name}");
         assert_eq!(facts.fee(), Some(*fee), "{name}");
     }
     for (name, signed) in [
@@ -1417,7 +1717,7 @@ fn the_pair_notes_of_the_vectors_are_private_notes_to_one_contact() {
         let facts = ana
             .read(raw, &Meant::ToContacts { to: &to, password })
             .unwrap();
-        assert_eq!(facts.problems(), []);
+        assert_eq!(others(&facts), []);
         let what = What::ToContacts {
             recipients: 1,
             password,
