@@ -27,7 +27,7 @@ fn key_types_wipe_on_drop() {
     wipes::<CardKeys>();
     wipes::<AllCardKeys>();
     wipes::<SentNoteKey>();
-    // The text of a private note, and the proof key that checks its sender.
+    // The text of a private note.
     wipes::<Content>();
     wipes::<ReceivedNote>();
     // Not a private key, but the cards that are not published yet.

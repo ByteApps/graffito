@@ -97,18 +97,19 @@ pub(super) fn encaps(
     let ml_kem = Key::<EncapsulationKey<MlKem768>>::try_from(&key[..ML_KEM_LEN]).ok()?;
     let ml_kem = EncapsulationKey::<MlKem768>::new(&ml_kem).ok()?;
     let m = Zeroizing::new(Array(seed.ml_kem));
-    let (ml_kem_ciphertext, ml_kem_secret) = ml_kem.encapsulate_deterministic(&m);
-    let ml_kem_secret = Zeroizing::new(ml_kem_secret);
+    // Both are wiped: the library gives the secret only together with the ciphertext.
+    let ml_kem_out = Zeroizing::new(ml_kem.encapsulate_deterministic(&m));
+    let (ml_kem_ciphertext, ml_kem_secret) = &*ml_kem_out;
 
     let mut ciphertext = [0; CIPHERTEXT_LEN];
     let (first, last) = ciphertext.split_at_mut(ML_KEM_CIPHERTEXT_LEN);
-    first.copy_from_slice(&ml_kem_ciphertext);
+    first.copy_from_slice(ml_kem_ciphertext);
     let last: &mut [u8; X25519_LEN] = last.try_into().expect("32 bytes are left");
     write_x25519_public(&seed.x25519, last);
 
     let x25519_public = x25519_half(key);
     let x25519_secret = x25519_shared(&seed.x25519, x25519_public)?;
-    let shared = combine(&ml_kem_secret, &x25519_secret, last, x25519_public);
+    let shared = combine(ml_kem_secret, &x25519_secret, last, x25519_public);
     Some((shared, ciphertext))
 }
 

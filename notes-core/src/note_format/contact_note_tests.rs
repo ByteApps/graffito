@@ -9,13 +9,14 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::build::{Draft, FeeRate, MIN_CHANGE};
 use super::card::{Card, UncheckedCard, HEAD_LEN, MIN_CARD_LEN, PROOF_KEY_AT, RECEIVE_KEY_AT};
+use super::card_record::WrittenCards;
 use super::card_tests::{a_card, cards_of, master, noise};
-use super::coins::{Cards, Coin, FirstInput, Place};
+use super::coins::{Cards, Coin, Facts, FirstInput, Place};
 use super::contact::{PlacedCard, Standing, WalkEnd};
 use super::contact_note::*;
 use super::inner::*;
-use super::own_cards::{numbers_to_try, AllCardKeys, CardKeys, ProofKey};
-use super::parse::{outpoint, Outpoint};
+use super::own_cards::{numbers_to_try, AllCardKeys, CardKeys, OwnCard, ProofKey};
+use super::parse::{outpoint, Outpoint, ParsedTx};
 use super::password::{Costs, PasswordBlock, ARGON2_RUNS};
 use super::read::{contact_note_parts, CannotRead, MAX_RECIPIENTS};
 use super::record::Kind;
@@ -110,10 +111,38 @@ fn source(fresh: [u8; 32], salt: [u8; 16]) -> impl FnMut(&mut [u8]) -> Result<()
 fn from<'a>(hash: [u8; 32], items: &[u8], proof: Option<&'a ProofKey>) -> SenderCard<'a> {
     SenderCard {
         hash,
-        network: Some(NET),
+        network: NET,
         items: items.to_vec().into(),
         proof,
     }
+}
+
+/// A notebook that has written no card.
+fn nobody() -> SenderCard<'static> {
+    static EMPTY: OnceLock<WrittenCards> = OnceLock::new();
+    let written = EMPTY.get_or_init(|| WrittenCards::new(NET));
+    SenderCard::none(written.present().err().unwrap())
+}
+
+/// Names `card`, written with [`origin`] as the last one.
+fn naming<'a>(
+    card: &OwnCard,
+    introduce: Introduce,
+    proof: Option<&'a ProofKey>,
+) -> Result<SenderCard<'a>, SealError> {
+    let mut written = WrittenCards::new(NET);
+    written.add(card, &origin()).unwrap();
+    let written: &WrittenCards = Box::leak(Box::new(written));
+    SenderCard::named(written.present().unwrap(), introduce, proof)
+}
+
+/// [`open_sent_note`] for a note that is taken for an own one.
+fn open_copy(
+    note: &SealedNote,
+    key: &SentNoteKey,
+    password: Option<&str>,
+) -> Result<Content, OpenError> {
+    open_sent_note(&SentNote(note.clone()), key, password)
 }
 
 fn scripts(to: &[&Card]) -> Vec<Vec<u8>> {
@@ -244,7 +273,7 @@ fn with_inner(note: &SealedNote, key: &SentNoteKey, inner: &[u8]) -> SealedNote 
 fn secrets_of_a_sealing_are_wiped() {
     fn wipes<T: ZeroizeOnDrop>(_: &T) {}
     wipes(&EncapsSeed::for_test(&[1; 64]));
-    wipes(&Receiver::new(0, 0, card_keys(B).of_card(0).unwrap()));
+    wipes(&Receiver::new(0, 0, &card_keys(B).of_card(0).unwrap()));
     wipes(&SharedSecret::new([1; 32]));
     let mut key = sent_key(A);
     key.zeroize();
@@ -394,7 +423,7 @@ fn vectors_of_private_notes() {
         assert_eq!(made, record, "{what}");
         let got = open_as(B, &note, password).ok().unwrap();
         assert_opened(got.content(), &row["opened"]);
-        let copy = open_sent_note(&note, &key, password).ok().unwrap();
+        let copy = open_copy(&note, &key, password).ok().unwrap();
         assert_opened(&copy, &row["opened"]);
 
         for (case, want) in row["refused"].as_object().expect("no refused cases") {
@@ -475,7 +504,7 @@ fn refusal(case: &str, good: &SealedNote, password: Option<&str>) -> &'static st
         }
         "read by the sender, bit in the second byte of the ML-KEM ciphertext" => {
             let note = flipped(good, first + 1);
-            return word(&open_sent_note(&note, &sent_key(A), password));
+            return word(&open_copy(&note, &sent_key(A), password));
         }
         "wrong password" => return word(&open_as(B, good, Some("wrong"))),
         "no password" => return word(&open_as(B, good, None)),
@@ -594,7 +623,7 @@ fn vectors_of_the_writers_check() {
             _ => Err(SealError::Check),
         };
         assert_eq!(check(note, &shared, &inner), want, "{case}");
-        let opens = open_sent_note(note, &key, None).is_ok();
+        let opens = open_copy(note, &key, None).is_ok();
         assert_eq!(Value::from(opens), case["opens_for_the_sender"]);
     }
     assert_eq!(check(&good, &shared[..1], &inner), Err(SealError::Check));
@@ -630,13 +659,13 @@ fn vectors_of_dishonest_senders() {
 fn vectors_of_the_inner_part() {
     let all = vectors();
     let key = sent_key(A);
-    let good = sealed(&[&card(B, 0)], &SenderCard::none(), "x", None);
+    let good = sealed(&[&card(B, 0)], &nobody(), "x", None);
     let cases = rows(&all, "inner_checks");
     assert_eq!(cases.len(), 18);
     for case in cases {
         let what = text_of(case, "what");
         let note = with_inner(&good, &key, &bytes_of(case, "inner"));
-        let (got, copy) = (open_as(B, &note, None), open_sent_note(&note, &key, None));
+        let (got, copy) = (open_as(B, &note, None), open_copy(&note, &key, None));
         assert_eq!(word(&got), text_of(case, "result"), "{what}");
         assert_eq!(why(got), why(copy), "{what}");
         let reason = match what {
@@ -646,7 +675,7 @@ fn vectors_of_the_inner_part() {
             "text with a control character" | "text not UTF-8" => CannotRead::Text,
             _ => CannotRead::Inner,
         };
-        let copy = why(open_sent_note(&note, &key, None));
+        let copy = why(open_copy(&note, &key, None));
         assert_eq!(copy, Some(OpenError::CannotRead(reason)), "{what}");
     }
 }
@@ -712,7 +741,7 @@ fn vectors_of_the_sender_proof() {
             height: last,
             index: 0,
         };
-        let sender = got.sender(&known, standing);
+        let sender = got.sender(card_keys(C), &known, standing).unwrap();
         assert_eq!(tag_word(sender.tag()), text_of(row, "tag"), "{what}");
         let chain = match text_of(row, "chain") {
             "proven" => WalkEnd::Proven,
@@ -720,10 +749,10 @@ fn vectors_of_the_sender_proof() {
             "not-proven" => WalkEnd::NotProven,
             other => panic!("{other}"),
         };
-        let shown = sender.shown(chain, row["promise_in_force"].as_bool().unwrap());
+        let shown = sender.shown(chain, row["promise_in_force"].as_bool().unwrap(), &[]);
         let shown = match shown {
             ShownSender::FromCard(_) => "from the contact whose card is named",
-            ShownSender::FromChain => "from the contact of the chain",
+            ShownSender::FromChain { .. } => "from the contact of the chain",
             ShownSender::OnChainNotChecked => "on the contact's chain, sender cannot be checked",
             ShownSender::SaysItIsFrom(_) => "says it is from the contact, sender cannot be checked",
             ShownSender::Unknown => "unknown sender",
@@ -743,7 +772,7 @@ fn vectors_of_the_sender_proof() {
             let hash = *got.content().claimed_card().unwrap();
             let own = a_card(0, "Ana", true);
             assert_eq!(own.card().hash(&origin()), hash);
-            let named = SenderCard::named(&own, &origin(), Introduce::No, Some(&proof));
+            let named = naming(&own, Introduce::No, Some(&proof));
             let (b, c) = (card(B, 0), card(C, 0));
             let cards = if to.len() == 2 {
                 vec![&b, &c]
@@ -836,7 +865,10 @@ fn vectors_of_notes_received_after_a_restore() {
             proof_key: *card(B, 0).proof_key(),
             taken_instead: None,
         };
-        let tag = got.sender(&[known], Standing::Waiting).tag();
+        let tag = got
+            .sender(card_keys(A), &[known], Standing::Waiting)
+            .unwrap()
+            .tag();
         assert_eq!(tag_word(tag), text_of(row, "tag"));
     }
 }
@@ -847,7 +879,7 @@ fn vectors_of_notes_received_after_a_restore() {
 #[test]
 fn the_card_numbers_are_tried_in_their_order() {
     let (zero, two) = (card(B, 0), card(B, 2));
-    let note = sealed(&[&zero, &two], &SenderCard::none(), "x", None);
+    let note = sealed(&[&zero, &two], &nobody(), "x", None);
     for (records, opened) in [(0, 0), (1, 0), (2, 2), (3, 2)] {
         let got = open_received_note(&note, card_keys(B), records, &|_| true, None);
         assert_eq!(got.ok().unwrap().opened_with_card(), opened, "{records}");
@@ -858,7 +890,7 @@ fn the_card_numbers_are_tried_in_their_order() {
 #[test]
 fn only_my_own_outputs_are_opened() {
     let (b, c) = (card(B, 0), card(C, 0));
-    let note = sealed(&[&c, &b], &SenderCard::none(), "x", None);
+    let note = sealed(&[&c, &b], &nobody(), "x", None);
     let mine = b.mailbox_script();
     let open = |is_mine: &dyn Fn(&[u8]) -> bool| {
         let got = open_with_numbers(&note, card_keys(B), [0], is_mine, None);
@@ -874,7 +906,7 @@ fn only_my_own_outputs_are_opened() {
 #[test]
 fn entries_cannot_change_places() {
     let (b, c) = (card(B, 0), card(C, 0));
-    let mut note = sealed(&[&b, &c], &SenderCard::none(), "x", None);
+    let mut note = sealed(&[&b, &c], &nobody(), "x", None);
     let (one, two) = note.record[4..4 + 2 * ENTRY].split_at_mut(ENTRY);
     one.swap_with_slice(two);
     for of in [B, C] {
@@ -882,7 +914,7 @@ fn entries_cannot_change_places() {
         assert_eq!(why(got), Some(OpenError::NoKeyFits));
     }
     // Only the wraps.
-    let mut note = sealed(&[&b, &c], &SenderCard::none(), "x", None);
+    let mut note = sealed(&[&b, &c], &nobody(), "x", None);
     let (one, two) = note.record[4..4 + 2 * ENTRY].split_at_mut(ENTRY);
     one[CIPHERTEXT_LEN..].swap_with_slice(&mut two[CIPHERTEXT_LEN..]);
     let got = open_with_numbers(&note, card_keys(B), [0], &|_| true, None);
@@ -893,7 +925,7 @@ fn entries_cannot_change_places() {
 #[test]
 fn another_place_does_not_open() {
     let (b, c) = (card(B, 0), card(C, 0));
-    let note = sealed(&[&b, &c], &SenderCard::none(), "x", None);
+    let note = sealed(&[&b, &c], &nobody(), "x", None);
     assert!(open_as(B, &note, None).is_ok());
     let mut turned = note.clone();
     turned.recipients.reverse();
@@ -904,21 +936,21 @@ fn another_place_does_not_open() {
         secret: sent_key(A).secret,
     };
     let body = OpenError::CannotRead(CannotRead::Body);
-    assert_eq!(why(open_sent_note(&note, &key, None)), Some(body));
-    assert_eq!(why(open_sent_note(&note, &sent_key(B), None)), Some(body));
+    assert_eq!(why(open_copy(&note, &key, None)), Some(body));
+    assert_eq!(why(open_copy(&note, &sent_key(B), None)), Some(body));
 
-    let mut bare = sealed(&[&b], &SenderCard::none(), "x", Some("secret"));
+    let mut bare = sealed(&[&b], &nobody(), "x", Some("secret"));
     bare.record[2] = 0x02;
     bare.record.drain(3..22);
     assert_eq!(why(open_as(B, &bare, None)), Some(OpenError::NoKeyFits));
-    assert_eq!(why(open_sent_note(&bare, &sent_key(A), None)), Some(body));
+    assert_eq!(why(open_copy(&bare, &sent_key(A), None)), Some(body));
 }
 
 /// Argon2 runs for a reader whose key fits, with costs that are allowed, and for nobody
 /// else.
 #[test]
 fn argon2_runs_only_when_a_key_fits() {
-    let note = sealed(&[&card(B, 0)], &SenderCard::none(), "x", Some("secret"));
+    let note = sealed(&[&card(B, 0)], &nobody(), "x", Some("secret"));
     let runs = |f: &dyn Fn() -> Option<OpenError>| {
         let before = ARGON2_RUNS.get();
         let got = f();
@@ -936,18 +968,12 @@ fn argon2_runs_only_when_a_key_fits() {
     for none in [None, Some("")] {
         let needed = (Some(OpenError::PasswordNeeded), 0);
         assert_eq!(runs(&|| why(open_as(B, &note, none))), needed);
-        assert_eq!(
-            runs(&|| why(open_sent_note(&note, &sent_key(A), none))),
-            needed
-        );
+        assert_eq!(runs(&|| why(open_copy(&note, &sent_key(A), none))), needed);
     }
     assert_eq!(runs(&|| why(open_as(B, &note, Some("secret")))), (None, 1));
     let wrong = (Some(OpenError::WrongPassword), 1);
     assert_eq!(runs(&|| why(open_as(B, &note, Some("Secret")))), wrong);
-    assert_eq!(
-        runs(&|| why(open_sent_note(&note, &sent_key(A), Some("")))).1,
-        0
-    );
+    assert_eq!(runs(&|| why(open_copy(&note, &sent_key(A), Some("")))).1, 0);
 
     let refused = (Some(OpenError::CannotRead(CannotRead::PasswordCosts)), 0);
     for (at, allowed) in [(19, 1..=16), (20, 10..=18), (21, 1..=1)] {
@@ -955,12 +981,12 @@ fn argon2_runs_only_when_a_key_fits() {
             let mut costly = note.clone();
             costly.record[at] = value;
             assert_eq!(runs(&|| why(open_as(B, &costly, Some("secret")))), refused);
-            let sent = || why(open_sent_note(&costly, &sent_key(A), Some("secret")));
+            let sent = || why(open_copy(&costly, &sent_key(A), Some("secret")));
             assert_eq!(runs(&sent), refused);
         }
     }
     // Without a password in the note nothing is asked for, whatever was typed.
-    let plain = sealed(&[&card(B, 0)], &SenderCard::none(), "x", None);
+    let plain = sealed(&[&card(B, 0)], &nobody(), "x", None);
     assert_eq!(runs(&|| why(open_as(B, &plain, Some("secret")))), (None, 0));
 }
 
@@ -969,7 +995,7 @@ fn argon2_runs_only_when_a_key_fits() {
 fn no_changed_byte_opens() {
     let own = a_card(0, "Ana", true);
     let proof = proof_key(A, 0);
-    let from = SenderCard::named(&own, &origin(), Introduce::No, Some(&proof));
+    let from = naming(&own, Introduce::No, Some(&proof));
     let note = sealed(&[&card(B, 0)], &from.ok().unwrap(), "x", None);
     let commitment = 4 + ENTRY;
     for byte in 0..note.record.len() {
@@ -979,7 +1005,7 @@ fn no_changed_byte_opens() {
         }
         let bad = flipped(&note, byte);
         let got = why(open_as(B, &bad, None)).unwrap_or_else(|| panic!("{byte} opens"));
-        let copy = why(open_sent_note(&bad, &sent_key(A), None));
+        let copy = why(open_copy(&bad, &sent_key(A), None));
         match byte {
             0..=3 => assert!(matches!(got, OpenError::CannotRead(_)), "{byte}"),
             _ if byte < commitment => assert_eq!(got, OpenError::NoKeyFits, "{byte}"),
@@ -991,7 +1017,7 @@ fn no_changed_byte_opens() {
         let mut cut = note.clone();
         cut.record.truncate(len);
         assert!(matches!(
-            why(open_sent_note(&cut, &sent_key(A), None)),
+            why(open_copy(&cut, &sent_key(A), None)),
             Some(OpenError::CannotRead(_))
         ));
     }
@@ -1027,24 +1053,24 @@ fn hostile_bytes_get_an_answer() {
         assert!(got.is_err());
         // Its key always "fits", so a password is asked for, but only with costs in range.
         if record.get(2) == Some(&2) {
-            assert!(open_sent_note(&note, &sent_key(A), None).is_err());
+            assert!(open_copy(&note, &sent_key(A), None).is_err());
         }
     }
     assert_eq!(ARGON2_RUNS.get(), before);
     let mut long = at(&[0xff, 1, 2, 1], INPUT, &to[..1]);
     long.record.resize(MAX_PAYLOAD_BYTES + 1, 0);
-    let got = why(open_sent_note(&long, &sent_key(A), None));
+    let got = why(open_copy(&long, &sent_key(A), None));
     assert_eq!(got, Some(OpenError::CannotRead(CannotRead::TooLong)));
 
     // Any inner part, sealed correctly.
-    let good = sealed(&[&b], &SenderCard::none(), "x", None);
+    let good = sealed(&[&b], &nobody(), "x", None);
     let key = sent_key(A);
     for seed in 0..300 {
         let mut inner = noise(seed, 34 + seed as usize % 90);
         inner[32] = [0, 1, 2, 4][seed as usize % 4];
         inner[33] = 0;
         let note = with_inner(&good, &key, &inner);
-        let got = open_sent_note(&note, &key, None);
+        let got = open_copy(&note, &key, None);
         if let Ok(content) = got {
             assert!(!content.text().is_empty());
         }
@@ -1053,7 +1079,7 @@ fn hostile_bytes_get_an_answer() {
 
 // --- the sender ---
 
-fn placed(own: &super::own_cards::OwnCard) -> PlacedCard {
+fn placed(own: &OwnCard) -> PlacedCard {
     PlacedCard {
         card: own.card().clone(),
         origin: origin(),
@@ -1067,7 +1093,7 @@ fn the_sender_proof_is_made_when_the_card_promises_it_and_only_then() {
     let (off, on) = (a_card(0, "Ana", false), a_card(0, "Ana", true));
     let (right, next, theirs) = (proof_key(A, 0), proof_key(A, 1), proof_key(B, 0));
     let named = |card, proof| {
-        let named = SenderCard::named(card, &origin(), Introduce::No, proof);
+        let named = naming(card, Introduce::No, proof);
         named.map(|_| ()).err()
     };
     assert_eq!(named(&off, None), None);
@@ -1079,18 +1105,20 @@ fn the_sender_proof_is_made_when_the_card_promises_it_and_only_then() {
     assert_eq!(named(&on, Some(&theirs)), refused);
 
     let standing = Standing::Waiting;
-    let without = SenderCard::named(&off, &origin(), Introduce::No, None)
-        .ok()
-        .unwrap();
+    let without = naming(&off, Introduce::No, None).ok().unwrap();
     let note = sealed(&[&card(B, 0)], &without, "x", None);
     let got = open_as(B, &note, None).ok().unwrap();
-    let sender = got.sender(&[KnownCard::in_use(&placed(&off))], standing);
+    let sender = got
+        .sender(card_keys(B), &[KnownCard::in_use(&placed(&off))], standing)
+        .unwrap();
     assert_eq!(sender.tag(), Tag::None);
-    let with = SenderCard::named(&on, &origin(), Introduce::No, Some(&right));
+    let with = naming(&on, Introduce::No, Some(&right));
     let longer = sealed(&[&card(B, 0)], &with.ok().unwrap(), "x", None);
     assert_eq!(longer.record.len(), note.record.len() + 3 + 16);
     let got = open_as(B, &longer, None).ok().unwrap();
-    let sender = got.sender(&[KnownCard::in_use(&placed(&on))], standing);
+    let sender = got
+        .sender(card_keys(B), &[KnownCard::in_use(&placed(&on))], standing)
+        .unwrap();
     assert_eq!(sender.tag(), Tag::Right);
 }
 
@@ -1100,9 +1128,7 @@ fn an_unproven_sender_never_looks_proven() {
     let on = a_card(0, "Ana", true);
     let proof = proof_key(A, 0);
     let known = KnownCard::in_use(&placed(&on));
-    let named = SenderCard::named(&on, &origin(), Introduce::No, Some(&proof))
-        .ok()
-        .unwrap();
+    let named = naming(&on, Introduce::No, Some(&proof)).ok().unwrap();
     let (b, c) = (card(B, 0), card(C, 0));
     let honest = open_as(B, &sealed(&[&b, &c], &named, "x", None), None)
         .ok()
@@ -1116,7 +1142,7 @@ fn an_unproven_sender_never_looks_proven() {
     let bare = open_as(B, &sealed(&[&b, &c], &bare, "x", None), None)
         .ok()
         .unwrap();
-    let nobody = open_as(B, &sealed(&[&b], &SenderCard::none(), "x", None), None)
+    let nobody = open_as(B, &sealed(&[&b], &nobody(), "x", None), None)
         .ok()
         .unwrap();
 
@@ -1138,18 +1164,36 @@ fn an_unproven_sender_never_looks_proven() {
     };
     let at = Standing::Waiting;
     for (sender, tag) in [
-        (honest.sender(&[known], at), Tag::Right),
-        (honest.sender(&[], at), Tag::CardNotKnown),
-        (honest.sender(&[other], at), Tag::Wrong),
-        (honest.sender(&[small], at), Tag::Wrong),
-        (forged.sender(&[known], at), Tag::Wrong),
-        (bare.sender(&[known], at), Tag::None),
-        (nobody.sender(&[known], at), Tag::None),
+        (
+            honest.sender(card_keys(B), &[known], at).unwrap(),
+            Tag::Right,
+        ),
+        (
+            honest.sender(card_keys(B), &[], at).unwrap(),
+            Tag::CardNotKnown,
+        ),
+        (
+            honest.sender(card_keys(B), &[other], at).unwrap(),
+            Tag::Wrong,
+        ),
+        (
+            honest.sender(card_keys(B), &[small], at).unwrap(),
+            Tag::Wrong,
+        ),
+        (
+            forged.sender(card_keys(B), &[known], at).unwrap(),
+            Tag::Wrong,
+        ),
+        (bare.sender(card_keys(B), &[known], at).unwrap(), Tag::None),
+        (
+            nobody.sender(card_keys(B), &[known], at).unwrap(),
+            Tag::None,
+        ),
     ] {
         assert_eq!(sender.tag(), tag);
         for end in ends {
             for promised in [false, true] {
-                let shown = sender.shown(end, promised);
+                let shown = sender.shown(end, promised, &[]);
                 if tag == Tag::Right {
                     assert_eq!(shown, ShownSender::FromCard(known.hash));
                     continue;
@@ -1157,7 +1201,7 @@ fn an_unproven_sender_never_looks_proven() {
                 assert!(!matches!(shown, ShownSender::FromCard(_)));
                 let by_the_chain = end == WalkEnd::Proven && !promised && tag != Tag::Wrong;
                 assert_eq!(
-                    shown == ShownSender::FromChain,
+                    matches!(shown, ShownSender::FromChain { .. }),
                     by_the_chain,
                     "{tag:?} {end:?}"
                 );
@@ -1173,9 +1217,7 @@ fn an_unproven_sender_never_looks_proven() {
 fn a_card_replaced_by_hand_proves_no_later_note() {
     let on = a_card(0, "Ana", true);
     let proof = proof_key(A, 0);
-    let named = SenderCard::named(&on, &origin(), Introduce::No, Some(&proof))
-        .ok()
-        .unwrap();
+    let named = naming(&on, Introduce::No, Some(&proof)).ok().unwrap();
     let got = open_as(B, &sealed(&[&card(B, 0)], &named, "x", None), None)
         .ok()
         .unwrap();
@@ -1186,12 +1228,78 @@ fn a_card_replaced_by_hand_proves_no_later_note() {
         ..in_use
     };
     for known in [&[replaced][..], &[in_use, replaced], &[replaced, in_use]] {
-        assert_eq!(got.sender(known, block(9)).tag(), Tag::Right);
+        assert_eq!(
+            got.sender(card_keys(B), known, block(9)).unwrap().tag(),
+            Tag::Right
+        );
         for later in [block(10), block(11), Standing::Waiting] {
-            assert_eq!(got.sender(known, later).tag(), Tag::CardReplaced);
+            assert_eq!(
+                got.sender(card_keys(B), known, later).unwrap().tag(),
+                Tag::CardReplaced
+            );
         }
     }
-    assert_eq!(got.sender(&[in_use], block(11)).tag(), Tag::Right);
+    assert_eq!(
+        got.sender(card_keys(B), &[in_use], block(11))
+            .unwrap()
+            .tag(),
+        Tag::Right
+    );
+}
+
+/// The opened note keeps no private key. The card is taken by its own number, and the
+/// cards of another notebook give no answer instead of "wrong".
+#[test]
+fn the_sender_is_checked_with_the_card_that_opened_the_note() {
+    let own = a_card(0, "Ana", true);
+    let proof = proof_key(A, 0);
+    let named = naming(&own, Introduce::No, Some(&proof)).ok().unwrap();
+    let known = [KnownCard::in_use(&placed(&own))];
+    let at = Standing::Waiting;
+    for number in [0, 1] {
+        let note = sealed(&[&card(B, number)], &named, "x", None);
+        let got = open_as(B, &note, None).ok().unwrap();
+        // Every field: a new one has to be named here.
+        let Receiver {
+            number: opened_with,
+            index,
+            public: RecipientKeys { receive, proof },
+        } = &got.receiver;
+        assert_eq!((*opened_with, *index), (number, 0));
+        assert_eq!(receive, card(B, number).receive_key());
+        assert_eq!(proof, card(B, number).proof_key());
+        let sender = got.sender(card_keys(B), &known, at).unwrap();
+        assert_eq!(sender.tag(), Tag::Right, "card {number}");
+        let wrong = got.sender(card_keys(C), &known, at);
+        assert_eq!(wrong, Err(OpenError::NoKeyFits));
+    }
+}
+
+/// A note that only the chain shows, and that names a card which is not on that chain
+/// (9.6): with a warning. Naming none is no reason for one.
+#[test]
+fn a_card_that_is_not_on_the_chain_gets_a_warning() {
+    let ana = a_card(0, "Ana", false);
+    let named = naming(&ana, Introduce::No, None).ok().unwrap();
+    let hash = ana.card().hash(&origin());
+    let other = [8; 32];
+    for (from, on_chain, warned) in [
+        (&named, &[][..], true),
+        (&named, &[other], true),
+        (&named, &[other, hash], false),
+        (&nobody(), &[other], false),
+        (&nobody(), &[], false),
+    ] {
+        let note = sealed(&[&card(B, 0)], from, "x", None);
+        let got = open_as(B, &note, None).ok().unwrap();
+        // Also for a card of another contact.
+        for known in [&[][..], &[KnownCard::in_use(&placed(&ana))]] {
+            let sender = got.sender(card_keys(B), known, Standing::Waiting);
+            let shown = sender.unwrap().shown(WalkEnd::Proven, false, on_chain);
+            let names_another_card = warned;
+            assert_eq!(shown, ShownSender::FromChain { names_another_card });
+        }
+    }
 }
 
 /// The card that a note brings along is the one it names, and can be checked further.
@@ -1200,9 +1308,7 @@ fn a_note_brings_the_card_or_its_transaction() {
     let own = a_card(3, "Ana", false);
     let b = card(B, 0);
     let open = |introduce| {
-        let from = SenderCard::named(&own, &origin(), introduce, None)
-            .ok()
-            .unwrap();
+        let from = naming(&own, introduce, None).ok().unwrap();
         open_as(B, &sealed(&[&b], &from, "x", None), None)
             .ok()
             .unwrap()
@@ -1230,7 +1336,7 @@ fn a_note_that_cannot_be_written_draws_no_random_bytes() {
     let refused = |to: &[&Card], text: &str, password: Option<&str>| {
         let asked = |_: &mut [u8]| panic!("random bytes for a refused note");
         let password = password.map(|p| (p, cheap()));
-        let sender = SenderCard::none();
+        let sender = nobody();
         seal_with(&key, &INPUT, to, &sender, text, password, asked).unwrap_err()
     };
     let text = |why| SealError::Text(why);
@@ -1255,7 +1361,7 @@ fn a_note_that_cannot_be_written_draws_no_random_bytes() {
     // 1,277 bytes stand beside the text.
     let long = "x".repeat(MAX_PAYLOAD_BYTES - 1_276);
     assert_eq!(refused(&[&b], &long, None), text(WriteError::TooLong));
-    let fits = sealed(&[&b], &SenderCard::none(), &long[1..], None);
+    let fits = sealed(&[&b], &nobody(), &long[1..], None);
     assert_eq!(fits.record.len(), MAX_PAYLOAD_BYTES);
 
     let mut raw = b.as_bytes().to_vec();
@@ -1266,8 +1372,8 @@ fn a_note_that_cannot_be_written_draws_no_random_bytes() {
         SealError::OtherNetwork
     );
     let foreign = SenderCard {
-        network: Some(Network::Mainnet),
-        ..SenderCard::none()
+        network: Network::Mainnet,
+        ..nobody()
     };
     let got = seal_with(
         &key,
@@ -1286,7 +1392,7 @@ fn a_note_that_cannot_be_written_draws_no_random_bytes() {
 #[test]
 fn a_sealed_note_is_opened_again() {
     let before = ARGON2_RUNS.get();
-    sealed(&[&card(B, 0)], &SenderCard::none(), "x", Some("secret"));
+    sealed(&[&card(B, 0)], &nobody(), "x", Some("secret"));
     assert_eq!(ARGON2_RUNS.get() - before, 2);
 }
 
@@ -1302,7 +1408,7 @@ fn nothing_is_sealed_without_random_bytes() {
                     .then_some(())
                     .ok_or(SealError::NoRandomBytes)
             };
-            let sender = SenderCard::none();
+            let sender = nobody();
             let got = seal_with(&key, &INPUT, &[&b], &sender, "x", password, fill);
             assert_eq!(got.is_ok(), given == needed);
             assert!(got.is_ok() || got == Err(SealError::NoRandomBytes));
@@ -1331,9 +1437,7 @@ fn a_draft_pays_the_mailboxes_and_opens_again() {
     let (key, b, c) = (sent_key(A), card(B, 0), card(C, 0));
     let own = a_card(0, "Ana", true);
     let proof = proof_key(A, 0);
-    let named = SenderCard::named(&own, &origin(), Introduce::No, Some(&proof))
-        .ok()
-        .unwrap();
+    let named = naming(&own, Introduce::No, Some(&proof)).ok().unwrap();
     let to = [(&c, 294), (&b, 5_000)];
     let change = [&[0, 20][..], &[9; 20]].concat();
     let rate = |sats| FeeRate::per_vb(sats).unwrap();
@@ -1342,7 +1446,7 @@ fn a_draft_pays_the_mailboxes_and_opens_again() {
         let draft_of_x = draft("x").unwrap();
         let build = |draft: &Draft, sats| {
             let built = draft.build(&[], Cards::Next(0), change.clone(), rate(sats), 0);
-            super::parse::ParsedTx::parse(&built.unwrap().transaction().serialize_legacy()).unwrap()
+            ParsedTx::parse(&built.unwrap().transaction().serialize_legacy()).unwrap()
         };
         let tx = build(&draft_of_x, 2);
         let paid = |i: usize| (tx.outputs()[i].value, tx.outputs()[i].script_pubkey.clone());
@@ -1355,10 +1459,15 @@ fn a_draft_pays_the_mailboxes_and_opens_again() {
         let got = open_as(B, &note, typed).ok().unwrap();
         assert_eq!(got.content().text(), "x");
         let tag = got
-            .sender(&[KnownCard::in_use(&placed(&own))], Standing::Waiting)
+            .sender(
+                card_keys(B),
+                &[KnownCard::in_use(&placed(&own))],
+                Standing::Waiting,
+            )
+            .unwrap()
             .tag();
         assert_eq!(tag, Tag::Right);
-        assert!(open_sent_note(&note, &key, typed).is_ok());
+        assert!(open_copy(&note, &key, typed).is_ok());
 
         // A higher fee: the same record. Read back from the transaction too.
         let higher = SealedNote::of(&build(&draft_of_x, 9)).unwrap();
@@ -1375,7 +1484,7 @@ fn a_draft_pays_the_mailboxes_and_opens_again() {
         );
     }
 
-    let none = SenderCard::none();
+    let none = nobody();
     let draft =
         |to: &[(&Card, u64)], text: &str| Draft::contact_note(first(), &key, to, &none, text, None);
     let built = |draft: Draft| draft.build(&[], Cards::Next(0), change.clone(), rate(2), 0);
@@ -1394,6 +1503,49 @@ fn a_draft_pays_the_mailboxes_and_opens_again() {
     assert_eq!(draft(&[(&b, 294)], &"x".repeat(97_000)), too_long);
 }
 
+/// A foreign note never gets as far as the password.
+#[test]
+fn only_an_own_note_is_opened_as_a_sent_one() {
+    let (key, b, none) = (sent_key(A), card(B, 0), nobody());
+    let own = [&[0, 20][..], &[9; 20]].concat();
+    let note_from = |first| {
+        let password = Some(("secret", PwCost::Standard));
+        let draft = Draft::contact_note(first, &key, &[(&b, 294)], &none, "x", password);
+        let rate = FeeRate::per_vb(2).unwrap();
+        let built = draft
+            .unwrap()
+            .build(&[], Cards::Next(0), own.clone(), rate, 0);
+        ParsedTx::parse(&built.unwrap().transaction().serialize_legacy()).unwrap()
+    };
+    let before = note_from(first());
+    let mut coin = *first().coin();
+    coin.outpoint = before.outpoint(1).unwrap();
+    coin.sats = before.outputs()[1].value;
+    let tx = note_from(FirstInput::for_test(coin, true));
+
+    let written = WrittenCards::new(NET);
+    let sent = |has_it: bool, is_own: &dyn Fn(&[u8]) -> bool| {
+        let facts = Facts {
+            transaction: &|id| (has_it && *id == before.txid()).then_some(&before),
+            is_own,
+            cards_written: &written,
+            checked: &[],
+            not_allowed: &[],
+        };
+        let runs = ARGON2_RUNS.get();
+        let note = SentNote::of(&tx, &facts)?;
+        let text = note.map(|note| {
+            let copy = open_sent_note(&note, &key, Some("secret")).ok().unwrap();
+            copy.text().to_owned()
+        });
+        Ok((text, ARGON2_RUNS.get() - runs))
+    };
+    assert_eq!(sent(true, &|s| s == own), Ok((Some("x".to_owned()), 1)));
+    assert_eq!(sent(true, &|s| s != own), Ok((None, 0)));
+    let missing = BuildError::MissingTransaction(before.txid());
+    assert_eq!(sent(false, &|_| true), Err(missing));
+}
+
 /// The rows of `sizes` for private notes to contacts.
 #[test]
 fn vectors_of_the_sizes_of_notes_to_contacts() {
@@ -1403,7 +1555,7 @@ fn vectors_of_the_sizes_of_notes_to_contacts() {
     let long_name = a_card(0, "0123456789", false);
     let proof = proof_key(A, 0);
     let named = |card, introduce, proof| {
-        let named = SenderCard::named(card, &origin(), introduce, proof);
+        let named = naming(card, introduce, proof);
         named.ok().unwrap()
     };
     let without = named(&plain, Introduce::No, None);
@@ -1434,7 +1586,7 @@ fn vectors_of_the_sizes_of_notes_to_contacts() {
         assert_eq!(built.vsize(), number_of(row, "vbytes") as u64, "{what}");
         assert_eq!(built.fee(), number_of(row, "fee_sats_at_2") as u64);
         let raw = built.transaction().serialize_legacy();
-        let note = SealedNote::of(&super::parse::ParsedTx::parse(&raw).unwrap()).unwrap();
+        let note = SealedNote::of(&ParsedTx::parse(&raw).unwrap()).unwrap();
         // The last recipient opens it, with the card of that mailbox.
         let last = people as u8 - 1;
         let mailbox = card(B, last).mailbox_script();
@@ -1444,7 +1596,11 @@ fn vectors_of_the_sizes_of_notes_to_contacts() {
         let got = got.ok().unwrap();
         assert_eq!(got.content().text(), text);
         let known = KnownCard::in_use(&placed(&promised));
-        let proven = got.sender(&[known], Standing::Waiting).tag() == Tag::Right;
+        let proven = got
+            .sender(card_keys(B), &[known], Standing::Waiting)
+            .unwrap()
+            .tag()
+            == Tag::Right;
         assert_eq!(proven, what.ends_with("with the sender proof"), "{what}");
         let outputs = built.transaction().outputs;
         let data = outputs

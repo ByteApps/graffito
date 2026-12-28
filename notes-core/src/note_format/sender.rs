@@ -1,26 +1,27 @@
 //! Who a received private note is from (8.7, step 7; 9.6).
 
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::card::CardHash;
 use super::contact::{tag_still_counts, PlacedCard, Standing, WalkEnd};
+use super::contact_note::OpenError;
 use super::inner::{Content, RecipientKeys, Tagged};
-use super::own_cards::{CardKeys, ProofKey};
+use super::own_cards::{AllCardKeys, CardKeys};
 use super::sealing::same;
 use super::xwing::{RECEIVE_KEY_LEN, X25519_LEN};
 
-/// The own card that opened a note, as far as the sender proof needs it.
+/// The own card that opened a note: only its number and its public keys. Those are
+/// sensitive as long as the card is not published (7.3).
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub(super) struct Receiver {
-    number: u8,
+    pub(super) number: u8,
     /// Which recipient this notebook is.
-    index: usize,
-    proof: ProofKey,
-    public: RecipientKeys,
+    pub(super) index: usize,
+    pub(super) public: RecipientKeys,
 }
 
 impl Receiver {
-    pub(super) fn new(number: u8, index: usize, keys: CardKeys) -> Self {
+    pub(super) fn new(number: u8, index: usize, keys: &CardKeys) -> Self {
         let mut public = RecipientKeys {
             receive: [0; RECEIVE_KEY_LEN],
             proof: [0; X25519_LEN],
@@ -30,16 +31,13 @@ impl Receiver {
         Receiver {
             number,
             index,
-            proof: ProofKey {
-                secret: keys.proof.secret,
-            },
             public,
         }
     }
 }
 
-/// An opened received note. Holds the own proof key, so that the sender can be checked
-/// again when a contact gets a new card. Wiped on drop. No `Debug` and no `Clone`.
+/// An opened received note. Holds no private key: [`Self::sender`] makes the one it needs
+/// each time it is asked. Wiped on drop. No `Debug` and no `Clone`.
 ///
 /// ```compile_fail,E0277
 /// fn shown<T: core::fmt::Debug>() {}
@@ -97,6 +95,8 @@ pub enum Tag {
 pub struct Sender {
     tag: Tag,
     named: Option<CardHash>,
+    /// The card that the note names, known or not.
+    claimed: Option<CardHash>,
 }
 
 /// What the reader shows (9.6). The hash is that of a [`KnownCard`]. Only
@@ -107,7 +107,11 @@ pub enum ShownSender {
     FromCard(CardHash),
     /// From the contact on whose chain the note is. Whoever has that chain can write so
     /// (1.3).
-    FromChain,
+    FromChain {
+        /// The note names a card that is not on that chain: shown with a warning, and no
+        /// reply goes to the card it names.
+        names_another_card: bool,
+    },
     /// "Sent from [contact]'s notebook. The sender cannot be checked."
     OnChainNotChecked,
     /// "Says it is from … The sender cannot be checked."
@@ -127,16 +131,25 @@ impl ReceivedNote {
     }
 
     /// Holds the tag against the cards of the contacts. `standing` is that of this note.
+    /// `cards` are those of the notebook that opened it. The card is taken by its number,
+    /// and its secret is wiped before this returns. [`OpenError::NoKeyFits`] if there is a
+    /// tag to check and they are of another notebook.
+    ///
     /// Not final: asked again when a contact gets a card, and when this transaction or
     /// that of a card taken instead changes its place.
-    pub fn sender(&self, known: &[KnownCard], standing: Standing) -> Sender {
+    pub fn sender(
+        &self,
+        cards: &AllCardKeys,
+        known: &[KnownCard],
+        standing: Standing,
+    ) -> Result<Sender, OpenError> {
         let claimed = self.content.claimed_card();
         let is_named = |card: &&KnownCard| Some(&card.hash) == claimed;
         let named = known.iter().find(is_named);
         let tag = match (self.content.tag(self.receiver.index), named) {
             (None, _) => Tag::None,
             (Some(_), None) => Tag::CardNotKnown,
-            (Some(tag), Some(card)) if !self.is_right(tag, card) => Tag::Wrong,
+            (Some(tag), Some(card)) if !self.is_right(cards, tag, card)? => Tag::Wrong,
             _ => {
                 // Two contacts may have the same card: the stricter answer counts.
                 let mut instead = known
@@ -150,22 +163,35 @@ impl ReceivedNote {
                 }
             }
         };
-        Sender {
+        Ok(Sender {
             tag,
             named: named.map(|card| card.hash),
-        }
+            claimed: claimed.copied(),
+        })
     }
 
-    fn is_right(&self, tag: &[u8], sender: &KnownCard) -> bool {
+    fn is_right(
+        &self,
+        cards: &AllCardKeys,
+        tag: &[u8],
+        sender: &KnownCard,
+    ) -> Result<bool, OpenError> {
+        let own = &self.receiver;
+        let keys = cards.of_card(own.number);
+        let CardKeys { proof, .. } = &keys.map_err(|_| OpenError::NoKeyFits)?;
+        let mut public = Zeroizing::new([0; X25519_LEN]);
+        proof.write_public_key(&mut public);
+        if *public != own.public.proof {
+            return Err(OpenError::NoKeyFits);
+        }
         let tagged = Tagged {
             sender_card: &sender.hash,
             ctx: &self.ctx,
             commitment: &self.commitment,
             rest: &self.content.rest(),
         };
-        let own = &self.receiver;
-        let want = tagged.tag(&own.proof, &sender.proof_key, &own.public);
-        want.is_some_and(|want| same(&*want, tag))
+        let want = tagged.tag(proof, &sender.proof_key, &own.public);
+        Ok(want.is_some_and(|want| same(&*want, tag)))
     }
 }
 
@@ -176,11 +202,23 @@ impl Sender {
 
     /// The table of 9.6. `chain` is how the walk from the card of a contact to this note
     /// ended, and `promised` whether the promise of that contact is in force at it (7.8).
-    pub fn shown(&self, chain: WalkEnd, promised: bool) -> ShownSender {
+    /// `cards_on_chain` are the hashes of the card records that count on that walk, the
+    /// card it starts from included.
+    pub fn shown(
+        &self,
+        chain: WalkEnd,
+        promised: bool,
+        cards_on_chain: &[CardHash],
+    ) -> ShownSender {
         let proven = chain == WalkEnd::Proven;
         match (self.tag, self.named) {
             (Tag::Right, Some(card)) => ShownSender::FromCard(card),
-            (Tag::None | Tag::CardNotKnown, _) if proven && !promised => ShownSender::FromChain,
+            (Tag::None | Tag::CardNotKnown, _) if proven && !promised => {
+                let is_there = |card: &CardHash| cards_on_chain.contains(card);
+                ShownSender::FromChain {
+                    names_another_card: self.claimed.is_some_and(|card| !is_there(&card)),
+                }
+            }
             _ if proven => ShownSender::OnChainNotChecked,
             (_, Some(card)) => ShownSender::SaysItIsFrom(card),
             (_, None) => ShownSender::Unknown,

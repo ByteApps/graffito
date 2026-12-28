@@ -1,8 +1,9 @@
 # Note format and sealing
 
-Status: **DRAFT, record version 01, waiting for the key and encryption review. Nothing here is built.** The values become
-frozen when the first note is confirmed on mainnet. From then on a salt, a label, a path or a layout is never changed; a
-change gets a new record version or a new kind.
+Status: **DRAFT, record version 01, waiting for the key and encryption review.** What is built is pure code in
+`notes-core/src/note_format/`, without a network, a store or a screen, and no app calls it yet. The checks and walks of 9.2
+to 9.4 and stage 2 (8.10) are not built. The values become frozen when the first note is confirmed on mainnet. From then on
+a salt, a label, a path or a layout is never changed; a change gets a new record version or a new kind.
 
 This document says how a notebook writes notes into Bitcoin transactions, how private notes are sealed, and what a
 reader checks. Two people who follow it build programs that make the same bytes from the same inputs. The vectors are in
@@ -899,7 +900,10 @@ inner = sender_card (32) || items || 00 || text
 item  = type (1) || length (u16) || value
 ```
 
-`sender_card` is the `card_hash` (7.2) of the sender's present card, or 32 zero bytes.
+`sender_card` is the `card_hash` (7.2) of the sender's present card, or 32 zero bytes if the notebook has not written one.
+A writer whose notebook has a card MUST name the present one. That is the last card or card hash the app has written (7.6),
+also while its transaction waits: the next note of the chain spends its change, so that note is confirmed only after it.
+If the transaction can never get into a block, the card written before it is the present one again.
 
 | Type | Value | When |
 |---|---|---|
@@ -1003,8 +1007,9 @@ A reader keeps the hash and the proof key of every card it ever accepted for a c
 replacement can be checked. If the sender's present card has not reached the reader yet, the result is *card not known*,
 not *wrong tag*.
 
-The sender skips steps 3 and 7 and computes `K` as in 8.6, step 5. It does not get back who the recipient was, only the
-address.
+The sender opens a note as its own only if its transaction is an own one (4.4); otherwise a foreign note with a password
+would make Argon2 run. It skips steps 3 and 7 and computes `K` as in 8.6, step 5. It does not get back who the recipient
+was, only the address.
 
 ### 8.8 One text for all recipients
 
@@ -1035,12 +1040,11 @@ It is not a proof towards others: a recipient cannot show a third person what th
   6.1 leaves it open. Programs differ on this, and the research group has asked for one fixed behaviour in its
   [related hybrid KEM drafts](https://mailarchive.ietf.org/arch/msg/cfrg/v9fEHQj3QTUpdu72AzjyyrY4j2g/). So this document
   fixes it for itself.
-- **Library:** the crate [`x-wing`](https://crates.io/crates/x-wing) 0.1.1 (RustCrypto, 1 October 2026) is maintained and
-  fits: it needs `ml-kem` 0.3, `x25519-dalek` 3, `sha3` 0.12, `shake` 0.1 and `kem` 0.3, and resolves to the versions that
-  are already in `Cargo.lock`. Its README names revision 06 and says that it was never audited. The type to use is
-  `DecapsulationKeyRejectNonContrib`; the plain one accepts an all-zero result. For sealing, the zero check has to be made
-  by us (7.4 covers it). It is not added here; whether to use it or to write the few lines over `ml-kem` and
-  `x25519-dalek` is a decision for the pull request that builds this.
+- **Library: decided, own code.** The app uses its own few lines over `ml-kem` 0.3 and `x25519-dalek` 3
+  (`notes-core/src/note_format/xwing.rs`), not the crate [`x-wing`](https://crates.io/crates/x-wing) 0.1.1 (RustCrypto,
+  1 October 2026): its README says that it was never audited, and the all-zero result, the draw of 8.11 and the wiping of
+  8.12 are ours to get right in any case. What checks the lines: the three test vectors of the draft, and `check.py`, a
+  second implementation, which made the private notes of the vectors here.
 
 ### 8.10 Stage 2, not yet: pair keys (kinds 05 and 85)
 
@@ -1323,7 +1327,7 @@ record.
 |---|---|---|
 | O1 | The third signer of 4.5: its limit was only read in its source, nothing was signed with it. The two others are done: they signed 1, 2, 5, 17 and 35 outputs of 80 bytes and the output of 3 bytes (4.6), all with the sequence number `FFFFFFFD`, in both forms | signer test |
 | O2 | Whether 256 key generations and 256 addresses (7.3), and the search over 256 cards after a restore (3.3), are fast enough on the slowest supported phone. If not, fewer card numbers | measurement |
-| O3 | Library or own code for X-Wing (8.9) | the pull request that builds it |
+| O3 | **Closed:** own code for X-Wing over `ml-kem` and `x25519-dalek`, not the crate `x-wing` (8.9) | decided when it was built |
 | O4 | The name of the setting of 7.8 and its place in the app | design |
 
 ## 12. Test vectors

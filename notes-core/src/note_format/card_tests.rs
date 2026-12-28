@@ -488,6 +488,24 @@ fn only_what_was_added_is_written_by_this_app() {
     assert_eq!(refused, Err(CardError::OtherNetwork));
 }
 
+/// Private notes name the card written last, with its own origin, and no older one.
+#[test]
+fn the_present_card_is_the_last_one_written() {
+    let mut written = WrittenCards::new(Network::Regtest);
+    assert_eq!(written.present().err().unwrap().network(), Network::Regtest);
+    let (ana, eve) = (a_card(1, "Ana", false), a_card(1, "Eve", false));
+    // The third replaces the transaction of the second, the fourth that of the third.
+    for (card, byte) in [(&ana, 1), (&ana, 2), (&eve, 2), (&ana, 2)] {
+        written.add(card, &origin(byte)).unwrap();
+        let present = written.present().unwrap();
+        assert_eq!((present.card(), *present.origin()), (card, origin(byte)));
+    }
+    // One that is refused changes nothing.
+    let mut elsewhere = WrittenCards::new(Network::Signet);
+    elsewhere.add(&ana, &origin(1)).unwrap_err();
+    assert!(elsewhere.present().is_err());
+}
+
 /// All rows: which card is behind each hash, and the setting.
 #[test]
 fn vectors_of_the_card_hash_after_a_restore() {

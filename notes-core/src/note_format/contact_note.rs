@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::card::Card;
+use super::coins::Facts;
 use super::inner::{Content, RecipientKeys, SenderCard, Tagged, TAG_LEN};
 use super::kdf::kdf;
 use super::own_cards::{numbers_to_try, AllCardKeys, CardKeys};
@@ -22,7 +23,7 @@ use super::sender::{ReceivedNote, Receiver};
 use super::shape::{classify, shape, Class, Shape};
 use super::text::clean_text;
 use super::xwing::{encaps, EncapsSeed, SharedSecret, CIPHERTEXT_LEN, RECEIVE_KEY_LEN, X25519_LEN};
-use super::{WriteError, MAX_PAYLOAD_BYTES};
+use super::{BuildError, WriteError, MAX_PAYLOAD_BYTES};
 use crate::bip32::Xprv;
 use crate::crypt::{open_aad, seal_with_nonce_aad, NONCE_LEN};
 use crate::pq::PwCost;
@@ -136,6 +137,38 @@ impl SealedNote {
     }
 }
 
+/// A private note that the notebook itself wrote: input 0 of its transaction spends an own
+/// coin (4.4). Outside this module only [`Self::of`] makes one, so that a foreign note
+/// never makes Argon2 run for [`open_sent_note`].
+///
+/// ```
+/// use notes_core::note_format::contact_note::{open_sent_note, SentNote, SentNoteKey};
+/// fn open(note: &SentNote, key: &SentNoteKey) {
+///     let _ = open_sent_note(note, key, None);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::contact_note::{open_sent_note, SealedNote, SentNoteKey};
+/// fn open(note: &SealedNote, key: &SentNoteKey) {
+///     let _ = open_sent_note(note, key, None);
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentNote(pub(super) SealedNote);
+
+impl SentNote {
+    /// `None` as for [`SealedNote::of`], and for a note of somebody else.
+    /// [`BuildError::MissingTransaction`] if it cannot be told whose it is. That input 0 is
+    /// signed (9.2) is not looked at here.
+    pub fn of(tx: &ParsedTx, facts: &Facts<'_>) -> Result<Option<Self>, BuildError> {
+        let Some(note) = SealedNote::of(tx) else {
+            return Ok(None);
+        };
+        Ok(facts.is_own_transaction(tx)?.then_some(SentNote(note)))
+    }
+}
+
 /// A note that is being opened.
 struct Opening<'a> {
     parts: ContactNoteParts<'a>,
@@ -187,8 +220,10 @@ impl Opening<'_> {
 /// says whether a script is one of the receive addresses of the notebook, not only of
 /// its mailboxes (4.4).
 ///
-/// Up to 256 key pairs are made, so not on the thread that draws the screen. A password
-/// for a note without one is not looked at, and Argon2 runs only when a key fits.
+/// Up to 256 key pairs are made, and each is tried on every own output: up to 256 times
+/// the own outputs decapsulations, 16,384 for a note with 64 of them. There is no cap, so
+/// not on the thread that draws the screen. A password for a note without one is not
+/// looked at, and Argon2 runs only when a key fits.
 pub fn open_received_note(
     note: &SealedNote,
     cards: &AllCardKeys,
@@ -222,7 +257,7 @@ pub(super) fn open_with_numbers(
             let content = opening.open(&k, password)?;
             return Ok(ReceivedNote {
                 content,
-                receiver: Receiver::new(number, index, keys),
+                receiver: Receiver::new(number, index, &keys),
                 ctx: opening.ctx,
                 commitment: *opening.parts.commitment,
             });
@@ -247,11 +282,10 @@ fn fitting(
 /// Opens a note that the notebook itself wrote (8.7, last paragraph). It does not say who
 /// the recipients were, only their addresses.
 ///
-/// Whether the note is an own one says its input 0 (4.4). For any other note, and for one
-/// whose entries are damaged, this is [`OpenError::CannotRead`], or
-/// [`OpenError::WrongPassword`] if the note has one.
+/// With the key of another notebook, and for a note whose entries are damaged, this is
+/// [`OpenError::CannotRead`], or [`OpenError::WrongPassword`] if the note has a password.
 pub fn open_sent_note(
-    note: &SealedNote,
+    SentNote(note): &SentNote,
     key: &SentNoteKey,
     password: Option<&str>,
 ) -> Result<Content, OpenError> {
@@ -333,7 +367,7 @@ pub(super) fn seal_with(
     if password.is_some_and(|(password, _)| password.is_empty()) {
         return Err(SealError::EmptyPassword);
     }
-    let networks = to.iter().map(|card| card.network()).chain(from.network);
+    let networks = to.iter().map(|card| card.network()).chain([from.network]);
     if networks.into_iter().any(|network| network != key.network) {
         return Err(SealError::OtherNetwork);
     }

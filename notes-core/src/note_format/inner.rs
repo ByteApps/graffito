@@ -6,10 +6,11 @@ use core::ops::Range;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::card::CardHash;
+use super::card_record::{NoCard, PresentCard};
 use super::contact::PlacedCard;
 use super::kdf::kdf;
-use super::own_cards::{OwnCard, ProofKey};
-use super::parse::{Outpoint, Txid};
+use super::own_cards::ProofKey;
+use super::parse::Txid;
 use super::read::CannotRead;
 use super::self_note::SealError;
 use super::text::read_text;
@@ -45,45 +46,73 @@ pub enum Introduce {
 /// is refused for a card with the promise, and the other way round. So the setting is
 /// the promise in the card, and it is off for a card that was made without it.
 ///
-/// Only an [`OwnCard`] can be named. This does not compile:
+/// What it names comes from [`super::card_record::WrittenCards::present`] alone. This
+/// compiles:
+///
+/// ```
+/// use notes_core::note_format::{card_record::WrittenCards, inner::{Introduce, SenderCard}};
+/// fn name(written: &WrittenCards) {
+///     let _ = match written.present() {
+///         Ok(card) => SenderCard::named(card, Introduce::No, None),
+///         Err(no_card) => Ok(SenderCard::none(no_card)),
+///     };
+/// }
+/// ```
+///
+/// and these do not: a card picked by the caller, and no card although there is one.
 ///
 /// ```compile_fail,E0308
-/// use notes_core::note_format::{card::Card, inner::{Introduce, SenderCard}};
-/// fn name(card: &Card, origin: &[u8; 36]) {
-///     let _ = SenderCard::named(card, origin, Introduce::No, None);
+/// use notes_core::note_format::{inner::{Introduce, SenderCard}, own_cards::OwnCard};
+/// fn name(card: &OwnCard) {
+///     let _ = SenderCard::named(card, Introduce::No, None);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::{card_record::PresentCard, inner::SenderCard};
+/// fn name(card: PresentCard<'_>) {
+///     let _ = SenderCard::none(card);
+/// }
+/// ```
+///
+/// Nor does a card named before the app wrote the next one:
+///
+/// ```compile_fail,E0502
+/// use notes_core::note_format::{card_record::WrittenCards, inner::{Introduce, SenderCard}};
+/// use notes_core::note_format::own_cards::OwnCard;
+/// fn name(written: &mut WrittenCards, next: &OwnCard, origin: &[u8; 36]) {
+///     let before = SenderCard::named(written.present().unwrap(), Introduce::No, None);
+///     written.add(next, origin).unwrap();
+///     drop(before);
 /// }
 /// ```
 pub struct SenderCard<'a> {
     pub(super) hash: CardHash,
-    /// `None` when no card is named.
-    pub(super) network: Option<Network>,
+    pub(super) network: Network,
     /// Items `01` and `02`.
     pub(super) items: Zeroizing<Vec<u8>>,
     pub(super) proof: Option<&'a ProofKey>,
 }
 
 impl<'a> SenderCard<'a> {
-    /// No card is named: 32 zero bytes. For a notebook that has none. One whose card has
-    /// the promise MUST name it, or its contacts see that the sender cannot be checked.
-    pub fn none() -> Self {
+    /// No card is named: 32 zero bytes. Only for a notebook that has none (8.5).
+    pub fn none(no_card: NoCard<'a>) -> Self {
         SenderCard {
             hash: [0; HASH_LEN],
-            network: None,
+            network: no_card.network(),
             items: Zeroizing::default(),
             proof: None,
         }
     }
 
-    /// `origin` is input 0 of the transaction that carries the card or its hash (7.2).
     /// `proof` is the key of the same card number, for a card with the promise and for
     /// no other: else [`SealError::SenderProof`].
     pub fn named(
-        card: &OwnCard,
-        origin: &Outpoint,
+        present: PresentCard<'a>,
         introduce: Introduce,
         proof: Option<&'a ProofKey>,
     ) -> Result<Self, SealError> {
-        let card = card.card();
+        let (card, origin) = (present.card().card(), present.origin());
         if card.has_promise() != proof.is_some() {
             return Err(SealError::SenderProof);
         }
@@ -108,7 +137,7 @@ impl<'a> SenderCard<'a> {
         };
         Ok(SenderCard {
             hash: card.hash(origin),
-            network: Some(card.network()),
+            network: card.network(),
             items: Zeroizing::new(items),
             proof,
         })
@@ -223,7 +252,8 @@ impl Content {
         core::str::from_utf8(&self.inner[self.text_at..]).expect("the text was checked")
     }
 
-    /// The card the note says it is from. Anybody can write any hash here.
+    /// The card the note says it is from. Anybody can write any hash here, so a reply never
+    /// goes to it unproven (9.6): [`super::sender::Sender::shown`] says who a note is from.
     pub fn claimed_card(&self) -> Option<&CardHash> {
         let hash = self.inner.first_chunk()?;
         (*hash != [0; HASH_LEN]).then_some(hash)

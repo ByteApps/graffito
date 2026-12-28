@@ -751,6 +751,66 @@ fn contract_the_note_format_draws_in_one_place() {
     });
     assert!(files.len() > 20, "the walker saw {} files", files.len());
     assert_eq!(draws_of_the_note_format(&files), ["sealing.rs"]);
+    for (path, text) in &files {
+        let other = other_draws_of_the_note_format(text);
+        assert!(other.is_empty(), "{path} draws by {other:?}");
+    }
+}
+
+/// What a file of the note format takes from `crypt`: only what gets its nonce as an argument.
+/// `seal` and `seal_aad` draw one themselves, inside a file that may do so.
+const FROM_CRYPT: &[&str] = &["open_aad", "seal_with_nonce_aad", "NONCE_LEN"];
+
+/// Every use of `crypt` in `source` beside those of [`FROM_CRYPT`], also by a list, by `*` or
+/// under another name, and every other random source.
+fn other_draws_of_the_note_format(source: &str) -> Vec<String> {
+    let code = shipped(source);
+    let mut found = foreign_draws(source);
+    for (at, _) in code.match_indices("crypt") {
+        let after = &code[at + "crypt".len()..];
+        if code[..at].ends_with(is_word) || after.starts_with(is_word) {
+            continue;
+        }
+        let names = after.trim_start().strip_prefix("::").unwrap_or("").trim_start();
+        let names = match names.strip_prefix('{') {
+            Some(list) => list.split('}').next().unwrap_or(""),
+            None => names.split(|c| !is_word(c)).next().unwrap_or(""),
+        };
+        let mut names: Vec<&str> = names.split(',').map(str::trim).collect();
+        if names.len() > 1 {
+            names.retain(|name| !name.is_empty());
+        }
+        found.extend(names.iter().filter(|name| !FROM_CRYPT.contains(name)).map(|name| format!("crypt::{name}")));
+    }
+    found
+}
+
+#[test]
+fn mutation_a_sealing_that_draws_is_caught_in_the_note_format() {
+    for bad in [
+        "let sealed = crypt::seal(&key, &outpoint, text)?;",
+        "let sealed = crate::crypt::seal_aad(&key, &aad, text)?;",
+        "use crate::crypt::seal;",
+        "use crate::crypt::{open_aad, seal};",
+        "use crate::crypt::{\n    open_aad,\n    seal_aad as seal_it,\n};",
+        "use crate::crypt::*;",
+        "use crate::crypt;",
+        "use crate::crypt as c;",
+        "use crate::{crypt::seal, Network};",
+        "let k = SigningKey::random(&mut OsRng);",
+        "let mut rng = thread_rng();",
+        "let n: u8 = rand::random();",
+    ] {
+        assert!(!other_draws_of_the_note_format(bad).is_empty(), "{bad}");
+    }
+    for good in [
+        "use crate::crypt::{open_aad, seal_with_nonce_aad, NONCE_LEN};",
+        "use crate::crypt::{\n    open_aad,\n    NONCE_LEN,\n};",
+        "let sealed = crate::crypt::seal_with_nonce_aad(&key, &aad, &nonce, text);",
+        "let wrap = bind.seal(secret, &k);",
+    ] {
+        assert_eq!(other_draws_of_the_note_format(good), [""; 0], "{good}");
+    }
 }
 
 #[test]
