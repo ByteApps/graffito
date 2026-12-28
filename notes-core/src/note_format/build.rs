@@ -8,10 +8,13 @@
 //! All inputs are P2WPKH coins of the notebook. An outside payer, whose coins
 //! and change 4.1 allows too, is not built here.
 
+use super::card::Card;
 use super::coins::{
     all_different, find, largest_first, none_continues, payment_chain, Cards, Coin, Facts,
     FirstInput, LastInput, OpenChain, PaymentChain,
 };
+use super::contact_note::{seal_contact_note, SentNoteKey};
+use super::inner::SenderCard;
 use super::output::{public_note, read_output, record_note, DataOutput};
 use super::own_cards::OwnCard;
 use super::parse::{split_outpoint, Outpoint, ParsedTx};
@@ -428,6 +431,31 @@ impl Draft {
             seal_self_note(key, &first.coin.outpoint, text, password).map_err(BuildError::Seal)?;
         let data = record_note(&record).map_err(BuildError::Text)?;
         Ok(Self::new(first, Vec::new(), data))
+    }
+
+    /// Seals a private note for `first` and for the holders of the cards in `to`, and
+    /// pays each of their mailboxes, in the same order. `from` names the own card, with
+    /// the sender proof if that card promises it. If this fails, the text is never sent
+    /// in public instead (6.4).
+    ///
+    /// With a password Argon2 runs twice: the finished record is opened again (8.6).
+    pub fn contact_note(
+        first: FirstInput,
+        key: &SentNoteKey,
+        to: &[(&Card, u64)],
+        from: &SenderCard<'_>,
+        text: &str,
+        password: Option<(&str, PwCost)>,
+    ) -> Result<Self, BuildError> {
+        let cards: Vec<&Card> = to.iter().map(|(card, _)| *card).collect();
+        let record = seal_contact_note(key, &first.coin.outpoint, &cards, from, text, password)
+            .map_err(BuildError::Seal)?;
+        let data = record_note(&record).map_err(BuildError::Text)?;
+        let pay = |(card, sats): &(&Card, u64)| TxOut {
+            value: *sats,
+            script_pubkey: card.mailbox_script(),
+        };
+        Ok(Self::new(first, to.iter().map(pay).collect(), data))
     }
 
     /// The hash of the own card, in a transaction of its own. Its origin is the

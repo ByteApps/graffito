@@ -12,10 +12,10 @@ use super::card::*;
 use super::card_record::{CardRecord, Recorded, WrittenCards};
 use super::chain_tests::script_at;
 use super::coins::{Cards, Coin, FirstInput, Place};
-use super::kdf::kdf;
+use super::contact_note::SentNoteKey;
 use super::own_cards::*;
 use super::parse::{outpoint, Outpoint, ParsedTx};
-use super::paths::{note_keys, CARD_KEYS, PROOF_KEYS};
+use super::paths::{note_keys, CARD_KEYS, COPY_KEY, PROOF_KEYS};
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
 use super::xwing::{x25519_key_ok, XWingKey, RECEIVE_KEY_LEN};
 use crate::bip32::{Xprv, HARDENED};
@@ -23,7 +23,7 @@ use crate::Network;
 
 // --- helpers ---
 
-fn master(all: &Value, key: usize) -> Xprv {
+pub(super) fn master(all: &Value, key: usize) -> Xprv {
     Xprv::from_seed(&bytes_of(&rows(all, "keys")[key], "bip32_seed")).unwrap()
 }
 
@@ -88,29 +88,6 @@ fn receive_key(key: &XWingKey) -> [u8; RECEIVE_KEY_LEN] {
 
 // --- keys ---
 
-/// Appendix C of draft-connolly-cfrg-xwing-kem-11: seed, SHA-256 of the public key.
-/// `scripts/note-format/primitives.py` has the same three.
-#[test]
-fn x_wing_public_keys_of_the_draft() {
-    for (seed, public) in [
-        (
-            "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26",
-            "2e816deebcd76c5c80d0cd2d174478871658e8e2ff42bc9d4a6e486372e856bb",
-        ),
-        (
-            "badfd6dfaac359a5efbb7bcc4b59d538df9a04302e10c8bc1cbf1a0b3a5120ea",
-            "c42ba5f8430d7d2c83739338203819f090e8303ce9c8b02107c272bfa5376916",
-        ),
-        (
-            "ef58538b8d23f87732ea63b02b4fa0f4873360e2841928cd60dd4cee8cc0d4c9",
-            "6b080d6b84f095342092fa7a22423e58bd681397ad0ef00eac92bd254db4fa95",
-        ),
-    ] {
-        let key = XWingKey::from_seed(&hex::decode(seed).unwrap().try_into().unwrap());
-        assert_eq!(hex::encode(Sha256::digest(receive_key(&key))), public);
-    }
-}
-
 #[test]
 fn vectors_of_card_keys() {
     let all = vectors();
@@ -132,12 +109,11 @@ fn vectors_of_card_keys() {
             let public = Sha256::digest(receive_key(&keys.receive)).to_vec();
             assert_eq!(public, by_number(row, "card_public_key_sha256")[&g]);
         }
-        // The copy key belongs to sealing, which is not here yet; its path and its
-        // derivation go through what is.
-        let copy = parent.derive_hardened(2).unwrap().key;
+        let copy = parent.derive_hardened(COPY_KEY).unwrap().key;
         assert_eq!(copy[..], bytes_of(row, "copy_child_key"));
-        let copy = kdf("copy-key", &[&copy], &[b"copy-secret"]);
-        assert_eq!(copy[..], bytes_of(row, "copy_secret"));
+        let copy = SentNoteKey::from_master(&master, network, notebook).unwrap();
+        assert_eq!(copy.secret[..], bytes_of(row, "copy_secret"));
+        assert_eq!(copy.network, network);
         // Every notebook, network and coin number: the mailboxes in the cards.
         let made;
         let own = if n < 3 {

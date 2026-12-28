@@ -48,6 +48,7 @@ impl ProofKey {
 }
 
 /// `m/20561'/1'/net'/n'/0'` and `…/3'`: the parents of all card and proof keys.
+#[derive(ZeroizeOnDrop)]
 struct Parents {
     cards: Xprv,
     proofs: Xprv,
@@ -83,6 +84,38 @@ impl CardKeys {
         number: u8,
     ) -> Result<Self, Error> {
         Parents::of(master, network, notebook)?.keys(number)
+    }
+}
+
+/// The secrets of all cards of a notebook, each made when it is asked for: what opens
+/// received notes (8.7). Wiped on drop. No `Debug` and no `Clone`.
+///
+/// ```compile_fail,E0277
+/// fn shown<T: core::fmt::Debug>() {}
+/// shown::<notes_core::note_format::own_cards::AllCardKeys>();
+/// ```
+#[derive(ZeroizeOnDrop)]
+pub struct AllCardKeys {
+    #[zeroize(skip)]
+    network: Network,
+    parents: Parents,
+}
+
+impl AllCardKeys {
+    /// From the BIP-32 master of the phrase. `notebook` counts from 0.
+    pub fn from_master(master: &Xprv, network: Network, notebook: u32) -> Result<Self, Error> {
+        Ok(AllCardKeys {
+            network,
+            parents: Parents::of(master, network, notebook)?,
+        })
+    }
+
+    pub fn network(&self) -> Network {
+        self.network
+    }
+
+    pub fn of_card(&self, number: u8) -> Result<CardKeys, Error> {
+        self.parents.keys(number)
     }
 }
 

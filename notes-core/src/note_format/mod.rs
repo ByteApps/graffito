@@ -8,6 +8,10 @@
 //!   their own section (6.1 to 6.3).
 //! - [`read`]: what a list of payloads is (5.1, 6.4).
 //! - [`self_note`]: the private self-note: its key, sealing and opening (3, 8).
+//! - [`contact_note`]: the private note to contacts: the key of its sender, sealing
+//!   and opening (3.2, 8.6, 8.7).
+//! - [`inner`]: what stands inside one, and the tags of the sender proof (8.5).
+//! - [`sender`]: who a received one is from (8.7, 9.6).
 //!
 //! - [`parse`]: a transaction from its bytes, also one of another wallet.
 //! - [`shape`]: the shape of a transaction, and what the whole of it is (4.4).
@@ -15,8 +19,7 @@
 //! - [`build`]: unsigned transactions, and the check of the signed one (4.1,
 //!   4.6, 6.3).
 //!
-//! - [`xwing`]: the key pair behind a card (3.2, 8.9). Sealing to one is not here
-//!   yet.
+//! - [`xwing`]: the key pair behind a card, and sealing to one (3.2, 8.9).
 //! - [`card`]: the contact card, its checks, hash and card code (7.1 to 7.5).
 //! - [`own_cards`]: the 256 cards of a notebook from the phrase (3.1, 3.2, 7.3),
 //!   and which of them a restored notebook has recorded (3.3, 7.8).
@@ -35,7 +38,9 @@ pub mod card;
 pub mod card_record;
 pub mod coins;
 pub mod contact;
+pub mod contact_note;
 pub mod hand_over;
+pub mod inner;
 mod kdf;
 pub mod output;
 pub mod own_cards;
@@ -44,7 +49,9 @@ mod password;
 mod paths;
 pub mod read;
 pub mod record;
+mod sealing;
 pub mod self_note;
+pub mod sender;
 pub mod shape;
 pub mod text;
 pub mod xwing;
@@ -185,6 +192,8 @@ mod build_tests;
 mod card_tests;
 #[cfg(test)]
 mod chain_tests;
+#[cfg(test)]
+mod contact_note_tests;
 #[cfg(test)]
 mod contact_tests;
 #[cfg(test)]

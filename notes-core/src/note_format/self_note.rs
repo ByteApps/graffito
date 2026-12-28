@@ -3,11 +3,12 @@
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use super::kdf::{kdf, tagged_hash};
+use super::kdf::kdf;
 use super::password::{Costs, PasswordBlock, PASSWORD_BLOCK_LEN, SALT_LEN};
-use super::paths::{network_byte, note_keys, SELF_NOTE_KEY};
+use super::paths::{note_keys, SELF_NOTE_KEY};
 use super::read::{self_note_head, CannotRead, AEAD_TAG_LEN};
-use super::record::{Kind, HEADER_LEN, MARKER, RECORD_VERSION};
+use super::record::{Kind, HEADER_LEN};
+use super::sealing::{body_key, context, random_bytes, Draws};
 use super::text::{clean_text, read_text};
 use super::{WriteError, MAX_PAYLOAD_BYTES};
 use crate::bip32::Xprv;
@@ -65,6 +66,15 @@ pub enum SealError {
     NoRandomBytes,
     /// Not enough memory for the password.
     OutOfMemory,
+    /// Nobody, more than [`super::read::MAX_RECIPIENTS`], or one mailbox twice.
+    Recipients,
+    /// A card is for another network than the notebook.
+    OtherNetwork,
+    /// The sender's card has the promise (7.8) and no proof key came with it, or the
+    /// other way round, or the proof key is not that of the card.
+    SenderProof,
+    /// The finished record did not open again (8.6, step 10). It must not go out.
+    Check,
 }
 
 impl core::fmt::Display for SealError {
@@ -74,6 +84,10 @@ impl core::fmt::Display for SealError {
             SealError::EmptyPassword => f.write_str("the password is empty"),
             SealError::NoRandomBytes => f.write_str("the system gave no random bytes"),
             SealError::OutOfMemory => f.write_str("not enough memory for the password"),
+            SealError::Recipients => f.write_str("the recipients of a private note do not fit"),
+            SealError::OtherNetwork => f.write_str("a card for another network"),
+            SealError::SenderProof => f.write_str("the sender proof does not fit the card"),
+            SealError::Check => f.write_str("the sealed note could not be opened again"),
         }
     }
 }
@@ -142,16 +156,18 @@ pub fn seal_self_note(
     text: &str,
     password: Option<(&str, PwCost)>,
 ) -> Result<Vec<u8>, SealError> {
-    let password = match password {
-        Some((password, preset)) => {
-            let costs = Costs::of_preset(preset).ok_or(SealError::OutOfMemory)?;
-            Some((password, costs))
-        }
-        None => None,
-    };
-    seal_with(key, first_input, text, password, |bytes| {
-        getrandom::getrandom(bytes).map_err(|_| SealError::NoRandomBytes)
-    })
+    let password = with_costs(password)?;
+    seal_with(key, first_input, text, password, random_bytes)
+}
+
+/// The costs of the preset beside the password.
+pub(super) fn with_costs(
+    password: Option<(&str, PwCost)>,
+) -> Result<Option<(&str, Costs)>, SealError> {
+    let costs = |(password, preset)| Some((password, Costs::of_preset(preset)?));
+    password
+        .map(|p| costs(p).ok_or(SealError::OutOfMemory))
+        .transpose()
 }
 
 /// [`seal_self_note`] with the costs and the source of random bytes as
@@ -190,7 +206,7 @@ pub(super) fn seal_with(
     }
 
     let body_key = body_key(&key.secret, password_key.as_deref(), &ctx);
-    let nonce = draw_nonce(&key.secret, &fresh, &ctx, text.as_bytes());
+    let nonce = Draws::new(&key.secret, &fresh, &ctx, &[], text.as_bytes()).nonce();
     let aad = [&ctx, head.as_slice()].concat();
     let sealed = seal_with_nonce_aad(&body_key, &aad, &nonce, text.as_bytes())
         .map_err(|_| SealError::Text(WriteError::TooLong))?;
@@ -225,47 +241,4 @@ pub fn open_self_note(
         .map_err(|_| OpenError::CannotOpen)?;
     let text = read_text(&plain).ok_or(OpenError::CannotRead(CannotRead::Text))?;
     Ok(PrivateText(text.to_owned()))
-}
-
-/// `ctx` (8.1). `None` if the number of recipients or the length of a script
-/// does not fit its field.
-pub(super) fn context(
-    kind: Kind,
-    network: Network,
-    first_input: &[u8; 36],
-    recipients: &[&[u8]],
-) -> Option<[u8; 32]> {
-    let mut fields = vec![MARKER, RECORD_VERSION, kind.byte(), network_byte(network)];
-    fields.extend_from_slice(first_input);
-    fields.push(recipients.len().try_into().ok()?);
-    for script in recipients {
-        fields.extend_from_slice(&u16::try_from(script.len()).ok()?.to_be_bytes());
-        fields.extend_from_slice(script);
-    }
-    Some(tagged_hash("ctx", &[&fields]))
-}
-
-/// `body_key` (8.3). Without a password `pw_key` is the empty string.
-pub(super) fn body_key(
-    secret: &[u8; 32],
-    password_key: Option<&[u8; 32]>,
-    ctx: &[u8; 32],
-) -> Zeroizing<[u8; 32]> {
-    let password_key = password_key.map_or(&[][..], |k| k);
-    kdf("body", &[secret, password_key], &[b"key", ctx])
-}
-
-/// The nonce of a self-note (8.11). The text is in it, so random bytes that
-/// come twice do not give one key and nonce two texts.
-pub(super) fn draw_nonce(
-    secret: &[u8; 32],
-    fresh: &[u8; 32],
-    ctx: &[u8; 32],
-    text: &[u8],
-) -> [u8; NONCE_LEN] {
-    let what = Zeroizing::new(tagged_hash("draw-for", &[text]));
-    let draw = kdf("draw", &[secret, fresh], &[b"nonce", ctx, &*what]);
-    let mut nonce = [0; NONCE_LEN];
-    nonce.copy_from_slice(&draw[..NONCE_LEN]);
-    nonce
 }

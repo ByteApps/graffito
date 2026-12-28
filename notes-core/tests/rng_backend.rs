@@ -732,6 +732,38 @@ fn contract_shipped_code_draws_only_through_our_one_place() {
     assert!(draws >= 10, "only {draws} draws seen: the scan is broken, or the source has moved");
 }
 
+/// The files of the note format that draw, once for each draw.
+fn draws_of_the_note_format(files: &[(String, String)]) -> Vec<&str> {
+    let mut found = Vec::new();
+    for (path, text) in files {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        found.extend(shipped(text).matches("getrandom::getrandom(").map(|_| name));
+    }
+    found
+}
+
+/// A sealed note needs 32 random bytes and a salt (docs/NOTE-FORMAT.md 8.12). All else, also what
+/// X-Wing takes, is computed from them (8.11), so there is one place that draws.
+#[test]
+fn contract_the_note_format_draws_in_one_place() {
+    let files = collect_files(&repo_root().join("notes-core/src/note_format"), &[], &|path| {
+        has_extension(path, "rs") && !path.to_string_lossy().ends_with("tests.rs")
+    });
+    assert!(files.len() > 20, "the walker saw {} files", files.len());
+    assert_eq!(draws_of_the_note_format(&files), ["sealing.rs"]);
+}
+
+#[test]
+fn mutation_a_second_draw_in_the_note_format_is_caught() {
+    let file = |name: &str, draws: usize| {
+        (format!("notes-core/src/note_format/{name}"), "getrandom::getrandom(&mut b)?;\n".repeat(draws))
+    };
+    let sealing = || file("sealing.rs", 1);
+    assert_eq!(draws_of_the_note_format(&[sealing(), file("xwing.rs", 0)]), ["sealing.rs"]);
+    assert_ne!(draws_of_the_note_format(&[sealing(), file("xwing.rs", 1)]), ["sealing.rs"]);
+    assert_ne!(draws_of_the_note_format(&[file("sealing.rs", 2)]), ["sealing.rs"]);
+}
+
 #[test]
 fn mutation_a_foreign_draw_is_caught() {
     for bad in [

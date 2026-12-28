@@ -7,6 +7,7 @@ use zeroize::Zeroize;
 use super::password::{Costs, PasswordBlock, ARGON2_RUNS};
 use super::read::CannotRead;
 use super::record::Kind;
+use super::sealing::{body_key, context, Draws};
 use super::self_note::*;
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
 use super::{WriteError, MAX_PAYLOAD_BYTES};
@@ -175,7 +176,7 @@ fn vectors_of_self_notes() {
         let body = body_key(&me.secret, password_key.as_deref(), &ctx);
         assert_eq!(*body, array(row, "body_key"));
         let fresh: [u8; 32] = array(row, "random");
-        let nonce = draw_nonce(&me.secret, &fresh, &ctx, text.as_bytes());
+        let nonce = Draws::new(&me.secret, &fresh, &ctx, &[], text.as_bytes()).nonce();
         assert_eq!(nonce, array(row, "nonce"));
 
         // The whole record, both ways.
@@ -386,7 +387,8 @@ fn the_keys_are_hkdf_as_the_format_writes_it() {
     let what = Sha256::digest(b"graffito/r1/draw-for\0text");
     let info = [&b"nonce"[..], &ctx, &what].concat();
     let draw = hkdf_of_the_crate("draw", &[secret, fresh].concat(), &info);
-    assert_eq!(draw_nonce(&secret, &fresh, &ctx, b"text"), draw[..24]);
+    let nonce = Draws::new(&secret, &fresh, &ctx, &[], b"text").nonce();
+    assert_eq!(nonce, draw[..24]);
 }
 
 // --- opening ---
