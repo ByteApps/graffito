@@ -61,8 +61,8 @@ pub struct ReceivedNote {
 pub struct KnownCard {
     pub hash: CardHash,
     pub proof_key: [u8; X25519_LEN],
-    /// If the user replaced it BY HAND: where the transaction of the card taken instead
-    /// stands. `None` for a card in use, and for one replaced without asking.
+    /// The earliest place of all the cards that the user took BY HAND after this one, also if
+    /// this one was replaced without asking before that. `None` if there is no such card.
     pub taken_instead: Option<Standing>,
 }
 

@@ -6,7 +6,8 @@ use crate::pq::PQ_PURPOSE;
 use crate::seeds::coin_type;
 use crate::{Error, Network};
 
-/// Branch `20561'/1'` is the note format. `20561'/0'` has other keys.
+/// Branch `20561'/1'` is the note format. `20561'/0'` has other keys, and `20561'/2'`
+/// is for files that only this app reads (app-core, `notebook_keys.rs`).
 const NOTE_FORMAT_BRANCH: u32 = 1;
 /// The branches under a notebook.
 pub(super) const CARD_KEYS: u32 = 0;

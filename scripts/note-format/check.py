@@ -631,9 +631,15 @@ def still_counts(note, card):
     return note is not None and (card is None or note < card)
 
 
+def card_still_counts(cards, i, note):
+    """8.7, step 7: the same for card i of a contact, in the order in which the cards were taken. The note has to stand before
+    every card after it that was taken by hand, also if card i was replaced without asking before that."""
+    return all(still_counts(note, c["at"]) for c in cards[i + 1:] if c["by_hand"])
+
+
 def replaced_before(view, by_hand, note):
-    """8.7, step 7: the cards that no longer count at this note. by_hand: {old card hash: id of the transaction of the card
-    the user took instead}."""
+    """8.7, step 7: the cards that no longer count at this note. by_hand: {old card hash: id of the transaction of the
+    earliest card that the user took by hand after it}."""
     return {h for h, txid in by_hand.items() if not still_counts(view.confirmed.get(note), view.confirmed.get(txid))}
 
 
@@ -1146,23 +1152,26 @@ def vsize(recipients, payloads, inputs=1, change=1):
 def costs():
     def cuts(n):
         return [bytes(min(MAX_OUTPUT_BYTES, n - i)) for i in range(0, n, MAX_OUTPUT_BYTES)]
-    note = 4 + 32 + 24 + 16 + 33 + 100
+    bare = 4 + 32 + 24 + 16 + 33 + 100
+
+    def note(people):  # with the sender proof, which is on by default (7.8)
+        return bare + 3 + people * (ENTRY + TAG)
     whole_card = NAME + 1 + 10
     rows = [
         ("Public note, 100 characters, no recipient", 0, 100),
         ("The same to one person", 1, 100),
         ("Private self-note, 100 characters", 0, 143),
         ("The same with a password", 0, 162),
-        ("Private note to 1 contact, 100 characters", 1, note + ENTRY),
-        ("The same with a password", 1, note + ENTRY + 19),
-        ("Private note to 2 contacts", 2, note + 2 * ENTRY),
-        ("Private note to 5 contacts", 5, note + 5 * ENTRY),
-        ("Private note to 64 contacts (the limit)", 64, note + 64 * ENTRY),
-        ("Private note to 1 contact, with the sender proof", 1, note + ENTRY + 3 + TAG),
-        ("Private note to 5 contacts, with the sender proof", 5, note + 5 * (ENTRY + TAG) + 3),
-        ("Private note to 64 contacts, with the sender proof", 64, note + 64 * (ENTRY + TAG) + 3),
-        ("Setup note: the first to a contact, with the pair key and the sender proof", 1, note + ENTRY + 3 + 32 + 3 + TAG),
-        ("First private note with the full card inside (name of 10 bytes)", 1, note + ENTRY + 3 + whole_card + 68),
+        ("Private note to 1 contact, 100 characters", 1, note(1)),
+        ("The same with a password", 1, note(1) + 19),
+        ("Private note to 2 contacts", 2, note(2)),
+        ("Private note to 5 contacts", 5, note(5)),
+        ("Private note to 64 contacts (the limit)", 64, note(64)),
+        ("Private note to 1 contact, without the sender proof", 1, bare + ENTRY),
+        ("Private note to 5 contacts, without the sender proof", 5, bare + 5 * ENTRY),
+        ("Private note to 64 contacts, without the sender proof", 64, bare + 64 * ENTRY),
+        ("Setup note: the first to a contact, with the pair key", 1, note(1) + 3 + 32),
+        ("First private note with the full card inside (name of 10 bytes)", 1, note(1) + 3 + whole_card + 68),
         ("Card on chain (name of 10 bytes)", 0, 3 + whole_card),
         ("Card-hash record, own transaction; also the promise of 7.8", 0, 35),
         ("Card-hash record or card pointer behind a public note, added", None, 35),
@@ -2219,6 +2228,15 @@ def build():
         ("the note is in a lower block, at a higher place", [100, 7], [101, 2]), ("the note is in a higher block, at a lower place", [101, 2], [100, 7]),
         ("one block, the note first", [100, 2], [100, 7]), ("one block, the card first", [100, 7], [100, 2]),
         ("the card waits", [100, 7], None), ("the note waits", None, [100, 7]), ("both wait", None, None))]
+    # Five cards of one contact, 0, 2 and 4 taken by hand, and notes with a right tag that name each of them
+    v["cards_before_one_taken_by_hand"] = []
+    for n, places in (("each card later than the one before", [[200, 1], [202, 1], [210, 5], [212, 1], [220, 5]]),
+                      ("card 2 waits, card 4 is in a block", [[200, 1], [202, 1], None, None, [220, 5]]),
+                      ("card 4 is in a lower block than card 2", [[200, 1], [202, 1], [210, 5], [212, 1], [204, 5]])):
+        held = [{"by_hand": i % 2 == 0, "at": at} for i, at in enumerate(places)]
+        v["cards_before_one_taken_by_hand"].append({"what": n, "cards": held, "notes": [
+            {"names": i, "at": at, "tag": "right-tag" if card_still_counts(held, i, at) else "card-replaced"}
+            for i in range(5) for at in ([203, 1], [205, 1], [210, 2], [210, 9], [215, 1], [225, 1], None)]})
 
     # Own card-hash records after a restore: which card is it, and with the promise (7.8)
     o0, o1 = origin, outpoint(t0.txid, 0)

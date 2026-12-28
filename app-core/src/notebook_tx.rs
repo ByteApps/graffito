@@ -4,8 +4,7 @@
 //!
 //! What the CALLER does, in this order:
 //!
-//! 1. [`AddressBook::reserve_change`](crate::notebook_account::AddressBook::reserve_change),
-//!    then save the book. The script of that address is the change of the
+//! 1. [`Book::reserve`](crate::notebook_store::Book::reserve), which saves the book. The script of that address is the change of the
 //!    transaction. For a replacement the address of the old one is used again.
 //! 2. Build, then [`sign`] and [`Signed::read`], which gives the [`Facts`] of the confirm
 //!    screen.
@@ -13,10 +12,10 @@
 //!    with an address of its own: these steps are done for one, then
 //!    `empty_mailboxes` or `join_before_end` is asked for the next. Until all joins
 //!    are in blocks, `end` answers `BuildError::NotInABlock`.
-//! 3. `mark_sent` with the id of the reservation for the change, and `mark_used` for
-//!    every other address of the notebook that is paid. Then save the book. Only then
-//!    hand the bytes of [`Facts::bytes_to_send`] to the network. If a payment turned out to have no change,
-//!    `release_change` with that id instead of `mark_sent`.
+//! 3. [`Book::save_send`](crate::notebook_store::Book::save_send): `mark_sent` with the id of
+//!    the reservation for the change, `mark_used` for every other address of the notebook that
+//!    is paid, and the book is saved. Only then it gives the bytes for the network. If a payment
+//!    turned out to have no change, `release_change` with that id instead of `mark_sent`.
 //!    A replacement has no reservation of its own: if that of the transaction it
 //!    replaces is still pending, `mark_sent` with that id, otherwise `mark_used` for
 //!    the change; never `release_change` before that. If it has no change and the old
@@ -26,7 +25,7 @@
 //!    that replaces it may have one (a higher fee can add coins), the replacement takes
 //!    a reservation of its own as in step 1, settled as for a first transaction.
 //!
-//! Nothing here looks at the book, so a step left out is not noticed.
+//! Nothing here looks at the book.
 
 use bitcoin::hashes::Hash;
 use bitcoin::{Psbt, Txid};
@@ -109,24 +108,15 @@ fn place(coin: &Coin) -> Result<(usize, u32), Error> {
 
 /// A signed transaction that was read again and is what was asked for. It gives its bytes to
 /// nobody but [`crate::notebook_confirm`]: what goes to the network are the bytes that were
-/// checked against what the person meant, from [`Facts::bytes_to_send`]. This compiles:
+/// checked against what the person meant, from
+/// [`Book::save_send`](crate::notebook_store::Book::save_send). This compiles:
 ///
 /// ```
-/// use app_core::chain::{ChainClient, Transport};
-/// use app_core::notebook_confirm::{Lookups, Meant};
+/// use app_core::notebook_confirm::{Facts, Lookups, Meant};
 /// use app_core::notebook_tx::Signed;
 /// use notes_core::note_format::build::Unsigned;
-/// fn send<T: Transport>(
-///     net: &ChainClient<T>,
-///     signed: &Signed,
-///     built: &Unsigned,
-///     meant: &Meant<'_>,
-///     known: &Lookups<'_>,
-/// ) {
-///     let facts = signed.read(built, meant, known).unwrap();
-///     if let Some(bytes) = facts.bytes_to_send() {
-///         let _ = net.broadcast(&hex::encode(bytes));
-///     }
+/// fn check(signed: &Signed, built: &Unsigned, meant: &Meant<'_>, known: &Lookups<'_>) -> Facts {
+///     signed.read(built, meant, known).unwrap()
 /// }
 /// ```
 ///
