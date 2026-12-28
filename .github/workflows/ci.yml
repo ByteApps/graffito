@@ -1,6 +1,7 @@
 # Build and test every pull request: the shared Rust crates on Linux
 # (including the Bitcoin Core RPC suite against a throwaway regtest node), the
-# Mac app (with its in-process UI tests), the iOS app and the Android app.
+# Mac app (with its in-process UI tests), the iOS app and the Android app. Work
+# that goes into native-ui builds no Mac or iOS app (see the `changes` job).
 # GitHub's standard hosted runners only (free for a public repo). Nothing
 # here signs, uploads or needs a secret. Plan: docs/plans/ci-pull-requests.md.
 name: CI
@@ -148,11 +149,15 @@ jobs:
       - name: app-core Core RPC suite against the regtest node
         run: cargo test --locked -p app-core --test core_rpc_conformance -- --test-threads=1
 
-  # Which jobs a change needs. The Mac and iOS jobs build the shared Rust core for Apple, so they run on
-  # any change except one that touches only Android code, Android test scripts or docs (owner's call,
-  # 2026-12-14, while the native port works on Android first). The Android jobs skip only when every changed
-  # file is docs/, plans/ or a top-level *.md. Skipped jobs count as passed. The merge
-  # queue, pushes to main and manual runs always run everything.
+  # Which jobs a change needs. While the native port works on Android first, a pull request or a merge queue
+  # run whose base is not main builds no Mac or iOS app (owner's call, 2026-12-28); scripts/host-check.sh on the
+  # owner's Mac covers most of what they test, docs/REVIEW.md section 5 says what it does not. On a pull request
+  # into main they run on any change except one that touches only Android code, Android test scripts or docs. The
+  # Android jobs skip only when every file a pull request changes is docs/, plans/ or a top-level *.md. Skipped jobs
+  # count as passed. The merge queue on main, pushes to main and manual runs always run everything.
+  # `emulator` is for the native Android dependencies and test shards. A pull request into native-ui leaves them to
+  # the merge queue when every changed file is on the short list in the script (owner's call, 2026-12-28); a file
+  # that is not on it runs them. The merge queue always runs them.
   changes:
     name: Changed paths
     runs-on: ubuntu-latest
@@ -160,6 +165,7 @@ jobs:
     outputs:
       apple: ${{ steps.paths.outputs.apple }}
       android: ${{ steps.paths.outputs.android }}
+      emulator: ${{ steps.paths.outputs.emulator }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -167,9 +173,25 @@ jobs:
       - id: paths
         env:
           EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.base_ref }} # "native-ui"; empty in every other event
+          QUEUE_BASE: ${{ github.event.merge_group.base_ref }} # "refs/heads/native-ui"; empty in every other event
         run: |
           set -euo pipefail
-          if [ "$EVENT" != pull_request ]; then echo "apple=true" >> "$GITHUB_OUTPUT"; echo "android=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: all jobs"; exit 0; fi
+          # An event without a base, or an empty base, counts as main: then the Apple jobs run.
+          case "$EVENT" in
+            pull_request) base="${PR_BASE#refs/heads/}" ;;
+            merge_group) base="${QUEUE_BASE#refs/heads/}" ;;
+            *) base="" ;;
+          esac
+          base="${base:-main}"
+          if [ "$EVENT" != pull_request ]; then
+            if [ "$base" = main ]; then apple=true; else apple=false; fi
+            echo "apple=$apple" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "emulator=true" >> "$GITHUB_OUTPUT"
+            echo "$EVENT, base $base: Android jobs run, Mac and iOS jobs: $apple"
+            exit 0
+          fi
           # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
           # --no-renames: a rename lists BOTH paths, so moving a code file into docs/ cannot read as docs-only.
           git diff --name-only --no-renames HEAD^1 HEAD > changed.txt
@@ -179,11 +201,35 @@ jobs:
           android_relevant="$(grep -vE '^(docs/|plans/|[^/]+\.md$)' changed.txt || [ $? -eq 1 ])"
           if [ -n "$android_relevant" ]; then
             echo "android=true" >> "$GITHUB_OUTPUT"
+            # What a pull request into native-ui may leave to the merge queue. Deny by default: any other path runs
+            # the emulator tests now. Only native-ui: a base without a merge queue would never run them.
+            #   app-core, notes-core, graffito-core  tested by "Core crates (Linux)"; they reach the app only
+            #                                        through graffito-shell and graffito-ffi, which are not listed
+            #   docs, plans, top-level *.md          not built into the app
+            #   src, ui, tests                       the old Slint app and its tests, not in the native app
+            #   apple                                the SwiftUI app
+            #   graffito-flows                       a host test crate (the emulator reads graffito-shell/flows)
+            #   scripts                              only these; no Android job runs them
+            queue_ok='^(app-core/|notes-core/|graffito-core/|docs/|plans/|[^/]+\.md$|src/|ui/|tests/|apple/|graffito-flows/'
+            queue_ok="$queue_ok"'|scripts/(hooks/|note-format/|sdlc-[a-z-]+\.py$|(ci-watch|pr-merge-check|host-check|check-host-tmpdir|check-pre-push-stamp|check-selftest-git-env|key-path-sweep)\.sh$'
+            queue_ok="$queue_ok"'|(check-key-review|check-design-defects)\.py$|key-paths(-not-listed)?\.txt$))'
+            emulator_relevant="$(grep -vE "$queue_ok" changed.txt || [ $? -eq 1 ])"
+            if [ "$base" = native-ui ] && [ -z "$emulator_relevant" ]; then
+              echo "emulator=false" >> "$GITHUB_OUTPUT"
+              echo "Emulator tests: left to the merge queue, every changed file is on the list"
+            else
+              echo "emulator=true" >> "$GITHUB_OUTPUT"
+              echo "Emulator tests run; first files that need them:"; echo "$emulator_relevant" | head -5
+            fi
           else
             echo "android=false" >> "$GITHUB_OUTPUT"
+            echo "emulator=false" >> "$GITHUB_OUTPUT"
             echo "Docs-only change: Android jobs skip (their required checks report as skipped, which counts as passed)"
           fi
-          if [ -n "$apple_relevant" ]; then
+          if [ "$base" != main ]; then
+            echo "apple=false" >> "$GITHUB_OUTPUT"
+            echo "The base is $base, not main: Mac and iOS jobs skip"
+          elif [ -n "$apple_relevant" ]; then
             echo "apple=true" >> "$GITHUB_OUTPUT"
             echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5
           else
@@ -280,8 +326,8 @@ jobs:
           echo "NDK: $ANDROID_NDK_HOME"; echo "android.jar: $ANDROID_JAR"; test -f "$ANDROID_JAR"
           cargo ndk --target arm64-v8a --platform 26 build --locked --lib
 
-  # Downloads every Gradle plugin and dependency once per run and hands them to the four shards below, which used to
-  # download them four times: an HTTP 429 or "was not found" in any shard failed the required check. The actions cache
+  # Downloads every Gradle plugin and dependency once per run and hands them to the shards below, which used to
+  # download them once each: an HTTP 429 or "was not found" in any shard failed the required check. The actions cache
   # cannot do this: a merge-queue run reads only caches written on main, and the repo's 10 GB cache is nearly full.
   #
   # It builds both APKs instead of only resolving: aapt2 is not in any configuration a "resolve everything" task can
@@ -290,7 +336,7 @@ jobs:
   # Not handed over, so still fetched by each shard: the Gradle distribution and Android SDK packages.
   native-android-deps:
     needs: changes
-    if: ${{ !inputs.apple_only && needs.changes.outputs.android == 'true' }}
+    if: ${{ !inputs.apple_only && needs.changes.outputs.emulator == 'true' }}
     name: Native Android dependencies (download once)
     runs-on: ubuntu-latest
     # The download step's 65 min plus set-up, tar and upload (~2 min expected, 10 allowed). Expected: ~5 min in all.
@@ -303,7 +349,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      # Same pin as in the shards. Never writes the actions cache, not even on main: a fifth entry would push others out.
+      # Same pin as in the shards. Never writes the actions cache, not even on main: another entry would push others out.
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
         with:
           cache-read-only: true
@@ -357,15 +403,17 @@ jobs:
   # committed (scripts/build-bridge.sh --android regenerates them), so only
   # the .so is built.
   #
-  # The suite runs as 4 shards, each on its own runner, emulator and regtest
+  # The suite runs as shards, each on its own runner, emulator and regtest
   # node, with whole test classes assigned by scripts/android-test-shard.py
-  # (one emulator ran it in ~44 min; a failure re-ran all of it). The required
-  # check keeps its name: native-android-app below waits for every shard and
-  # checks the combined totals and that every class reported results.
+  # (one emulator ran it in ~44 min; a failure re-ran all of it). The matrix
+  # list below is the one place that says how many shards there are; the script
+  # reads it there. To change it, edit the list (0, 1, 2, ... without gaps).
+  # The required check keeps its name: native-android-app below waits for every
+  # shard and checks the combined totals and that every class reported results.
   native-android-shard:
     needs: [changes, native-android-deps]
-    if: ${{ !inputs.apple_only && needs.changes.outputs.android == 'true' }}
-    name: Native Android tests (shard ${{ matrix.shard }} of 4)
+    if: ${{ !inputs.apple_only && needs.changes.outputs.emulator == 'true' }}
+    name: Native Android tests (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-latest
     # Step limits: Gradle 30 + system image 5 + emulator 60 = 95 min. The UniFFI build has no step limit (only a
     # warm-cache build was measured: 3 min 11 s in run 50615356169, which took ~21.5 min whole); the job limit of 120
@@ -375,7 +423,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch git dependencies over https
@@ -394,7 +442,7 @@ jobs:
           distribution: temurin
           java-version: "21"
       # Pinned to a commit (v4.4.4). PR runs only READ the Gradle dependency cache (the action's default): a PR run's
-      # cache would be scoped to that PR, and four shards per PR writing multi-GB entries would push the shared caches
+      # cache would be scoped to that PR, and every shard of a PR writing multi-GB entries would push the shared caches
       # out of the repo's 10 GB cap. The shared cache every branch reads comes from push runs on main, which holds
       # this workflow after the cutover (HTTP 429 from Maven Central, #141).
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
@@ -557,7 +605,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: This shard's test classes
         run: |
-          classes="$(python3 scripts/android-test-shard.py --shards 4 --index ${{ matrix.shard }})"
+          classes="$(python3 scripts/android-test-shard.py --index ${{ matrix.shard }})"
           test -n "$classes"
           echo "$classes" | tr ',' '\n'
           echo "SHARD_CLASSES=$classes" >> "$GITHUB_ENV"
@@ -635,33 +683,59 @@ jobs:
   native-android-app:
     # A docs-only PR skips the shards and this job, and a skipped required check counts as passed (as with the Apple
     # jobs). If the "changes" job itself failed, run anyway: the shards are then skipped, and "Every shard passed" fails.
-    # Likewise when native-android-deps failed or was cancelled: the shards are skipped, and the first step here fails.
+    # Likewise when native-android-deps failed or was cancelled: the shards are skipped, and the dependency step fails.
+    # When a PR into native-ui leaves the emulator tests to the merge queue, this job passes without them, so that the
+    # PR can enter the queue, and says so. The first step decides that; in every other case, and always in the queue,
+    # the shards must have passed.
     if: ${{ always() && !inputs.apple_only && (needs.changes.outputs.android == 'true' || needs.changes.result != 'success') }}
     needs: [changes, native-android-deps, native-android-shard]
     name: Native Android app (build + instrumentation tests)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Are the emulator tests left to the merge queue?
+        id: tests
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.base_ref }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          EMULATOR: ${{ needs.changes.outputs.emulator }}
+        run: |
+          echo "event $EVENT, base ${PR_BASE:-none}, changes: $CHANGES_RESULT, emulator: ${EMULATOR:-none}"
+          if [ "$EVENT" = pull_request ] && [ "$PR_BASE" = native-ui ] && [ "$CHANGES_RESULT" = success ] && [ "$EMULATOR" = false ]; then
+            echo "where=queue" >> "$GITHUB_OUTPUT"
+            echo "::notice::The emulator tests did NOT run on this pull request. They are left to the merge queue, which runs all of them before the merge."
+          else
+            echo "where=here" >> "$GITHUB_OUTPUT"
+            echo "The emulator tests must have passed in this run; the next steps check it."
+          fi
       - name: The dependency download passed
+        if: ${{ steps.tests.outputs.where != 'queue' }}
         env:
           DEPS_RESULT: ${{ needs.native-android-deps.result }}
         run: |
           echo "native-android-deps: $DEPS_RESULT"
           test "$DEPS_RESULT" = success
       - uses: actions/checkout@v4
+        if: ${{ steps.tests.outputs.where != 'queue' }}
       - uses: actions/download-artifact@v4
+        if: ${{ steps.tests.outputs.where != 'queue' }}
         with:
           pattern: native-android-junit-*
           path: junit
       - name: Every shard passed
+        if: ${{ steps.tests.outputs.where != 'queue' }}
         run: |
           echo "shards: ${{ needs.native-android-shard.result }}"
           test "${{ needs.native-android-shard.result }}" = success
       - name: Shard plan self-test
+        if: ${{ steps.tests.outputs.where != 'queue' }}
         run: python3 scripts/android-test-shard.py --self-test
       - name: Combined totals and floor
+        if: ${{ steps.tests.outputs.where != 'queue' }}
         run: python3 scripts/junit-totals.py junit --floor 120
       - name: Every test class reported results
+        if: ${{ steps.tests.outputs.where != 'queue' }}
         run: python3 scripts/android-test-shard.py --check junit
 
   # GitHub sometimes runs out of its macOS arm64 runners: a Mac or iOS job then waits ~15 min, is
@@ -679,9 +753,11 @@ jobs:
     # Any outcome but success when the Apple jobs were meant to run: a runner shortage came back as "cancelled" on
     # #109 and a list match on ["cancelled","failure"] still skipped this job. The step below re-runs only when the
     # "not acquired by Runner" annotation is there, so a broader condition costs one short job, never a stray re-run.
+    # apple == 'true' holds in every event, not only on pull requests: without it the Apple jobs were skipped (or
+    # `changes` failed), and a skipped job is no reason to start this one.
     if: >-
       always() && github.event_name != 'merge_group' && github.event_name != 'push' &&
-      (github.event_name != 'pull_request' || needs.changes.outputs.apple == 'true') &&
+      needs.changes.outputs.apple == 'true' &&
       (needs.macos-app.result != 'success' || needs.ios-app.result != 'success') &&
       (github.event_name != 'workflow_dispatch' || inputs.attempt < 3) &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

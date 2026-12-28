@@ -2606,7 +2606,8 @@ fn core_rpc_rescan_guard_is_one_probe_per_transport_and_lets_an_idle_wallet_thro
     eprintln!("core_rpc_rescan_guard_is_one_probe_per_transport_and_lets_an_idle_wallet_through: PASS (synthetic)");
 }
 
-/// Reads the chain and pays nothing: two notebooks registered with the node in one
+/// Reads the chain, and pays nothing unless it is a new one without any payment (CI): then
+/// the faucet pays itself. Two notebooks registered with the node in one
 /// import, the second of an account that no other run has, then who spent a coin and
 /// where a transaction is, compared with what the node says in its own words.
 #[test]
@@ -2634,17 +2635,26 @@ fn a_real_node_searches_for_notebooks_once_and_names_places() {
         let master = Xpriv::new_master(bitcoin::Network::Regtest, &seed).unwrap();
         let path = [84, 1, number].map(|i| ChildNumber::from_hardened_idx(i).unwrap());
         let account = Xpub::from_priv(&secp, &master.derive_priv(&secp, &path).unwrap());
-        Notebook::from_account_xpub(&account, Some(master.fingerprint(&secp)), Network::Regtest).unwrap()
+        let notebook = Notebook::from_account_xpub(&account, Some(master.fingerprint(&secp)), Network::Regtest);
+        (notebook.unwrap(), account.to_string())
     };
 
-    let (used, fresh) = (notebook(0), notebook(random_account()));
+    let ((used, used_xpub), (fresh, fresh_xpub)) = (notebook(0), notebook(random_account()));
+    // A node whose newest block is old says after a start that it is still loading, and then
+    // names nobody as "not spent".
+    if node.rpc(None, "getblockchaininfo", serde_json::json!([]))["initialblockdownload"] == true {
+        node.generate(1, &node.fresh_addr("testwallet"));
+    }
     let (client, proxy) = new_client();
     let began = Instant::now();
     client.register_notebooks(&[&used, &fresh], 0).expect("both are searched for");
     assert_eq!(calls(&proxy, "importdescriptors"), 1);
     eprintln!("two notebooks registered in {:?}", began.elapsed());
-    let ends: Vec<u32> = watch_wallet_descriptors(&node).into_iter().map(|(_, end)| end).collect();
-    assert!(ends.len() >= 4 && ends.iter().all(|end| *end >= 530), "{ends:?}");
+    // Only these two: the other tests share the wallet.
+    let ours = |desc: &str| desc.contains(&used_xpub) || desc.contains(&fresh_xpub);
+    let watched = watch_wallet_descriptors(&node).into_iter().filter(|(desc, _)| ours(desc));
+    let ends: Vec<u32> = watched.map(|(_, end)| end).collect();
+    assert!(ends.len() == 4 && ends.iter().all(|end| *end >= 530), "{ends:?}");
 
     // Core has widened the range by its keypool, and refuses the first one now. The
     // account is imported again if the mark is missing, says failed, or is about an
@@ -2714,10 +2724,23 @@ fn a_real_node_searches_for_notebooks_once_and_names_places() {
         bytes.reverse();
         bytes
     };
-    let tip = node.tip_height();
+    let newest = || {
+        let tip = node.tip_height();
+        (tip.saturating_sub(300)..=tip).rev()
+    };
+    let hash_at = |height: u64| node.rpc(None, "getblockhash", serde_json::json!([height]));
+    let has_payment = |height: u64| {
+        let block = node.rpc(None, "getblock", serde_json::json!([hash_at(height), 1]));
+        block["tx"].as_array().unwrap().len() > 1
+    };
+    if !newest().any(has_payment) {
+        let faucet = node.fresh_addr("testwallet");
+        node.rpc(Some("testwallet"), "sendtoaddress", serde_json::json!([faucet, 0.001]));
+        node.generate(1, &faucet);
+    }
     let mut compared = 0;
-    for height in (tip.saturating_sub(300)..=tip).rev() {
-        let hash = node.rpc(None, "getblockhash", serde_json::json!([height]));
+    for height in newest() {
+        let hash = hash_at(height);
         let block = node.rpc(None, "getblock", serde_json::json!([hash, 2]));
         let txs = block["tx"].as_array().unwrap();
         if txs.len() < 2 || compared == 3 {

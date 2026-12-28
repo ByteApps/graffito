@@ -39,6 +39,11 @@
   .note-body { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 6px;
                font:14px ui-monospace, Menlo, monospace; }
   .note-body.enc, .note-body.dim { color:var(--muted); font-style:italic; }
+  .mark { font-size:11px; padding:0 4px; border:1px solid var(--border); border-radius:4px;
+          color:var(--muted); }
+  button.follow { min-height:44px; }
+  h3 { font-size:14px; margin:12px 0 0; }
+  .followed { margin:10px 0; padding-left:12px; border-left:2px solid var(--accent); }
   .note-meta { font-size:12px; color:var(--muted);
                font-family:ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
 </style>
@@ -61,7 +66,7 @@
       </select>
     </div>
     <label>Notes address (from the device's home screen)</label>
-    <input type="text" id="address" placeholder="bc1p… / tb1p… / bcrt1p…" spellcheck="false">
+    <input type="text" id="address" placeholder="bc1q… / bc1p… / tb1q… / tb1p…" spellcheck="false">
     <button id="loadBtn">Load notes</button>
   </section>
 
@@ -79,6 +84,7 @@
   deleted. Nothing here is financial advice.</p>
 </main>
 
+<script src="note-format.js"></script>
 <script src="chain-scan.js"></script>
 <script>
 "use strict";
@@ -114,7 +120,16 @@ function openViewerDb() {
       notes.createIndex("naddr", "naddr", { unique: false });
       db.createObjectStore(IDB_STORE_META, { keyPath: "naddr" });
     };
-    req.onsuccess = () => resolve(req.result);
+    // Another tab holds the older version: do not wait for it. The open goes on
+    // and can succeed later; that database is then closed again.
+    let blocked = false;
+    req.onblocked = () => { blocked = true; reject(new Error("indexedDB held by another tab")); };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      if (blocked) db.close();
+      else resolve(db);
+    };
     req.onerror = () => reject(req.error || new Error("indexedDB open failed"));
   });
 }
@@ -184,7 +199,7 @@ async function scanAddressCached(base, address, db, naddr, prevMeta, cachedRecor
   for (const t of txs) {
     const confirmed = t.status.confirmed;
     if (!forceFull && confirmed && knownConfirmed.has(t.txid)) continue;
-    const r = noteFromTx(t, address, mine, null);
+    const r = noteFromTx(t, address, mine, null, formatNetwork(base));
     txsScanned++;
     if (!r.accepted) { foreign++; continue; }
     if (r.accepted === "own") noteTxs++; else receivedTxs++;
@@ -213,6 +228,8 @@ async function scanAddressCached(base, address, db, naddr, prevMeta, cachedRecor
     receivedTxs: notes.filter((n) => n.received).length,
     txsScanned, foreign, nonPnte,
     cached: true,
+    // Nothing was skipped as already saved, so the counts are of all of it.
+    whole: forceFull || knownConfirmed.size === 0,
   };
 }
 
@@ -256,7 +273,7 @@ function log(el, msg, cls) {
 
   const q = new URLSearchParams(location.search);
   const netParam = q.get("network");
-  const addr = (q.get("address") || "").trim();
+  const addr = readAddress(q.get("address"));
   mineAddresses = (q.get("mine") || "").split(",").map((a) => a.trim()).filter(Boolean);
   if (netParam && API[netParam]) {
     if (document.querySelector(`#network option[value="${netParam}"]`)) {
@@ -278,7 +295,7 @@ $("network").addEventListener("change", () => {
 
 /* -------------------------------------------- scan chain → notes */
 async function loadNotes() {
-  const address = $("address").value.trim();
+  const address = readAddress($("address").value);
   const logEl = $("viewLog");
   logEl.textContent = "";
   $("notes").textContent = "";
@@ -320,9 +337,9 @@ async function loadNotes() {
       if (cachedRecords.length) {
         const cachedNotes = cachedRecords.map((r) => r.note)
           .sort((a, b) => (b.height ?? Number.MAX_SAFE_INTEGER) - (a.height ?? Number.MAX_SAFE_INTEGER));
-        render(cachedNotes, address);
+        render(cachedNotes, address, network);
         const when = meta && meta.updatedAt ? new Date(meta.updatedAt).toLocaleString() : "an earlier load";
-        $("notesHeader").textContent = `${cachedNotes.length} note(s) · cached · updated ${when}`;
+        $("notesHeader").textContent = NoteFormat.countsLine(cachedNotes.length, null);
         log(logEl, `Showing ${cachedNotes.length} note(s) from cache (updated ${when}) — checking for new activity…`);
       } else {
         log(logEl, `Scanning ${address} on ${network}…`);
@@ -344,19 +361,12 @@ async function loadNotes() {
         (n) => log(logEl, `  …paged ${n} more confirmed txs`), mineAddresses, notebookAddresses);
     }
 
-    render(scan.notes, address);
-    const bits = [`${scan.notes.length} note(s)`, `${scan.noteTxs} note tx(s)`];
-    if (scan.receivedTxs) bits.push(`${scan.receivedTxs} received tx(s)`);
-    // scan.cached (scanAddressCached) means txsScanned/foreign/nonPnte
-    // cover only THIS load's freshly-fetched activity, not the full
-    // history — a cached-known confirmed tx is never re-fetched, so
-    // there is nothing to re-count for it. Labeled accordingly so the
-    // line stays honest rather than reusing the "scanned" wording for a
-    // number that no longer means "the whole history".
-    bits.push(scan.cached ? `${scan.txsScanned} new tx(s) checked` : `${scan.txsScanned} txs scanned`);
-    if (scan.foreign) bits.push(`${scan.foreign} unrelated OP_RETURN tx(s) ignored${scan.cached ? " (new)" : ""}`);
-    if (scan.nonPnte) bits.push(`${scan.nonPnte} non-PNTE payload(s) ignored${scan.cached ? " (new)" : ""}`);
-    $("notesHeader").textContent = bits.join(" · ");
+    render(scan.notes, address, network);
+    // A load that skipped saved transactions has not seen every one of them,
+    // so it says nothing about what is not shown.
+    const partial = scan.cached && !scan.whole;
+    $("notesHeader").textContent =
+      NoteFormat.countsLine(scan.notes.length, partial ? null : scan.foreign + scan.nonPnte);
     log(logEl, "Done.", "ok");
     window.__cnViewer = { notes: scan.notes };
   } catch (e) {
@@ -370,7 +380,8 @@ $("loadBtn").addEventListener("click", loadNotes);
 $("address").addEventListener("keydown", (e) => { if (e.key === "Enter") loadNotes(); });
 
 /* ----------------------------------------------------------- render */
-function render(notes, address) {
+// network: the one the load started with, whatever the selector says now.
+function render(notes, address, network) {
   const box = $("notes");
   box.textContent = "";
   if (!notes.length) {
@@ -381,14 +392,71 @@ function render(notes, address) {
     box.appendChild(p);
     return;
   }
-  const explorer = API[net()].explorer;
+  const explorer = API[network].explorer;
   const mineQuery = mineAddresses.length
     ? `&mine=${encodeURIComponent(mineAddresses.join(","))}` : "";
   for (const n of notes) {
-    const href = `note.html?address=${encodeURIComponent(address)}` +
-                 `&network=${net()}&note=${n.noteId}${mineQuery}`;
-    box.appendChild(buildNoteCard(n, explorer, href));
+    // A note of the newer format that only another wallet of the list touches
+    // is not at this address, so its link names none.
+    const at = n.info && n.atAddress === false ? "" : `address=${encodeURIComponent(address)}&`;
+    const href = `note.html?${at}network=${network}&note=${n.noteId}${mineQuery}`;
+    const card = buildNoteCard(n, explorer, href);
+    if (n.info && n.info.change !== null && n.height != null) {
+      card.appendChild(followControl(n.noteId, network));
+    }
+    box.appendChild(card);
   }
+}
+
+// One button that follows a notebook's chain forward from this note.
+function followControl(txid, network) {
+  const box = document.createElement("div");
+  const result = document.createElement("div");
+  const said = document.createElement("div");
+  said.setAttribute("role", "status");
+  const button = document.createElement("button");
+  button.className = "secondary follow";
+  const label = (text, spoken) => {
+    button.textContent = text;
+    if (spoken) button.setAttribute("aria-label", spoken);
+    else button.removeAttribute("aria-label");
+  };
+  const about = `from note ${txid.slice(0, 8)}`;
+  label("Follow this notebook from here", `Follow this notebook ${about}`);
+  box.append(result, said, button);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    label("Following…");
+    box.setAttribute("aria-busy", "true");
+    result.textContent = "";
+    said.textContent = "";
+    const walk = await NoteFormat.follow(NoteFormat.esploraSource(API[network].base), txid,
+      { network: NoteFormat.NETWORKS[network] });
+    let focus = null;
+    if (walk.steps.length > 1) {
+      focus = document.createElement("h3");
+      focus.textContent = "Later in this notebook, oldest first";
+      const list = document.createElement("div");
+      list.className = "followed";
+      for (const step of walk.steps.slice(1)) {
+        list.appendChild(NoteFormat.buildCard(step, API[network].explorer, null));
+      }
+      result.append(focus, list);
+    }
+    const line = document.createElement("p");
+    line.className = "sub";
+    line.textContent = NoteFormat.walkSentence(walk);
+    said.appendChild(line);
+    focus = focus || line;
+    focus.tabIndex = -1;
+    box.setAttribute("aria-busy", "false");
+    if (NoteFormat.walkRetry(walk)) {
+      button.disabled = false;
+      label("Try again", `Try again, follow this notebook ${about}`);
+    } else button.remove();
+    focus.focus();
+  });
+  return box;
 }
 </script>
 </body>
