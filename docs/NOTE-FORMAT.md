@@ -903,7 +903,10 @@ item  = type (1) || length (u16) || value
 `sender_card` is the `card_hash` (7.2) of the sender's present card, or 32 zero bytes if the notebook has not written one.
 A writer whose notebook has a card MUST name the present one. That is the last card or card hash the app has written (7.6),
 also while its transaction waits: the next note of the chain spends its change, so that note is confirmed only after it.
-If the transaction can never get into a block, the card written before it is the present one again.
+If the transaction can never get into a block, the card written before it is the present one again. The other card then
+needs a new record before it is handed out again (7.7), and a contact who got it meanwhile sees "sender cannot be checked"
+until then (7.8). If the app does not know the newest own card (after a restore, 7.8), it names neither an older one nor
+none: it records a card again before it seals a note to contacts.
 
 | Type | Value | When |
 |---|---|---|

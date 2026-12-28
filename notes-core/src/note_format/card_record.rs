@@ -3,7 +3,8 @@
 
 use super::card::{Card, CardError, CardHash};
 use super::coins::Facts;
-use super::own_cards::OwnCard;
+use super::contact::Standing;
+use super::own_cards::{AfterRestore, OwnCard};
 use super::parse::{Outpoint, ParsedTx, Txid};
 use super::read::Note;
 use super::record::Trailer;
@@ -74,22 +75,39 @@ impl CardRecord {
     }
 }
 
-/// The card records of the notebook's own chain (3.3), in the order of `txs`. Every
-/// own transaction of the account is asked for, of ended and broken chains too.
+/// All card records of the notebook's own chain, the oldest first. Only
+/// [`own_card_records`] makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnCardRecords(pub(super) Vec<CardRecord>);
+
+impl core::ops::Deref for OwnCardRecords {
+    type Target = [CardRecord];
+
+    fn deref(&self) -> &[CardRecord] {
+        &self.0
+    }
+}
+
+/// The card records of the notebook's own chain (3.3). Every own transaction of the
+/// account is asked for, of ended and broken chains too, each with where it stands: that
+/// gives the order (9.7), whatever the order of `txs`. Only those that wait stay in the
+/// order given, which MUST be that of the chain.
 /// [`BuildError::MissingTransaction`] if it cannot be told whether one is own.
 pub fn own_card_records<'t>(
-    txs: impl IntoIterator<Item = &'t ParsedTx>,
+    txs: impl IntoIterator<Item = (&'t ParsedTx, Standing)>,
     facts: &Facts<'_>,
-) -> Result<Vec<CardRecord>, BuildError> {
+) -> Result<OwnCardRecords, BuildError> {
     let mut own = Vec::new();
-    for tx in txs {
+    for (tx, standing) in txs {
         if let Some(record) = CardRecord::of(tx, facts.cards_written.network) {
             if facts.is_own_transaction(tx)? {
-                own.push(record);
+                own.push((standing, record));
             }
         }
     }
-    Ok(own)
+    own.sort_by_key(|(standing, _)| *standing);
+    let records = own.into_iter().map(|(_, record)| record);
+    Ok(OwnCardRecords(records.collect()))
 }
 
 /// The cards that this app made and recorded itself (7.6). Only an [`OwnCard`] gets
@@ -113,15 +131,36 @@ pub fn own_card_records<'t>(
 ///
 /// It cannot be read from a file. What to save for each card is its number, name,
 /// promise and origin; [`super::own_cards::OwnCards`] makes the card again, and
-/// [`Self::add`] takes it, in the order they were written. After a restore the cards of
-/// [`super::own_cards::AfterRestore`] go in first, those of the chain that goes on (9.7)
-/// last. A card whose transaction can never get into a block is left out.
+/// [`Self::add`] takes it, in the order they were written. After a restore the list comes
+/// from [`Self::restored`] instead, and again on every start for as long as
+/// [`Self::present`] is [`Present::NotKnown`]: the saved cards do not say that.
 #[derive(Debug, Clone)]
 pub struct WrittenCards {
     network: Network,
     hashes: Vec<CardHash>,
+    newest: Newest,
+}
+
+#[derive(Debug, Clone)]
+enum Newest {
+    /// No card is written.
+    None,
+    /// There is one, or there may be, and it is not known which.
+    NotKnown,
     /// The one added last, with its origin.
-    present: Option<(OwnCard, Outpoint)>,
+    Card(OwnCard, Outpoint),
+}
+
+/// What a private note says of the notebook's own card (8.5).
+#[derive(Debug, Clone, Copy)]
+pub enum Present<'a> {
+    /// It names this one.
+    Card(PresentCard<'a>),
+    /// It names none.
+    NoCard(NoCard<'a>),
+    /// The newest card is not known. Nothing private is sealed to contacts: the app
+    /// records a card again first (7.8).
+    NotKnown,
 }
 
 /// The notebook's present card with its origin, to be named in a private note (8.5).
@@ -144,22 +183,52 @@ impl<'a> PresentCard<'a> {
 
 /// That the notebook has written no card. Made as [`PresentCard`].
 #[derive(Debug, Clone, Copy)]
-pub struct NoCard<'a>(&'a WrittenCards);
+pub struct NoCard<'a> {
+    written: &'a WrittenCards,
+}
 
 impl NoCard<'_> {
     pub fn network(&self) -> Network {
-        self.0.network
+        self.written.network
     }
 }
 
 impl WrittenCards {
-    /// None yet. Also for a notebook that never has a card (3.1).
+    /// None yet. Only for a notebook made on this device, and for one that never has a
+    /// card (3.1). A notebook that comes from a phrase starts with [`Self::before_restore`].
     pub fn new(network: Network) -> Self {
         WrittenCards {
             network,
             hashes: Vec::new(),
-            present: None,
+            newest: Newest::None,
         }
+    }
+
+    /// For the [`Facts`] of [`own_card_records`], until there is an [`AfterRestore`].
+    pub fn before_restore(network: Network) -> Self {
+        WrittenCards {
+            newest: Newest::NotKnown,
+            ..Self::new(network)
+        }
+    }
+
+    /// The own cards that a restore found. A hash that fits none is one the app cannot
+    /// name, so after it [`Self::present`] is [`Present::NotKnown`] until a card is found
+    /// for a later record or added. It is not taken for written here: [`Self::wrote`]
+    /// stays false for it. A card of another phrase is not the notebook's (7.6) and
+    /// changes nothing.
+    pub fn restored(found: &AfterRestore) -> Self {
+        let mut written = Self::new(found.network());
+        for (record, own) in found.cards() {
+            match (own, &record.recorded) {
+                (Some(card), _) => written
+                    .add(card, &record.origin)
+                    .expect("the cards of one notebook"),
+                (None, Recorded::Hash(_)) => written.newest = Newest::NotKnown,
+                (None, Recorded::Card(_)) => {}
+            }
+        }
+        written
     }
 
     /// A hash as the vectors give it, also of what is no card.
@@ -168,13 +237,14 @@ impl WrittenCards {
         WrittenCards {
             network,
             hashes,
-            present: None,
+            newest: Newest::NotKnown,
         }
     }
 
     /// `origin` is input 0 of the transaction that carries the card or its hash.
     /// Before that transaction is handed to the network. The card is the present one from
-    /// then on, also while that transaction waits: later notes spend its change.
+    /// then on, also while that transaction waits: later notes spend its change. If that
+    /// transaction can never get into a block, the list is built again without the card.
     pub fn add(&mut self, card: &OwnCard, origin: &Outpoint) -> Result<(), CardError> {
         if card.card().network() != self.network {
             return Err(CardError::OtherNetwork);
@@ -183,15 +253,16 @@ impl WrittenCards {
         if !self.hashes.contains(&hash) {
             self.hashes.push(hash);
         }
-        self.present = Some((card.clone(), *origin));
+        self.newest = Newest::Card(card.clone(), *origin);
         Ok(())
     }
 
     /// The card that private notes name (8.5): the last one added.
-    pub fn present(&self) -> Result<PresentCard<'_>, NoCard<'_>> {
-        match &self.present {
-            Some((card, origin)) => Ok(PresentCard { card, origin }),
-            None => Err(NoCard(self)),
+    pub fn present(&self) -> Present<'_> {
+        match &self.newest {
+            Newest::Card(card, origin) => Present::Card(PresentCard { card, origin }),
+            Newest::None => Present::NoCard(NoCard { written: self }),
+            Newest::NotKnown => Present::NotKnown,
         }
     }
 

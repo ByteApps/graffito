@@ -50,11 +50,14 @@ pub enum Introduce {
 /// compiles:
 ///
 /// ```
-/// use notes_core::note_format::{card_record::WrittenCards, inner::{Introduce, SenderCard}};
+/// use notes_core::note_format::card_record::{Present, WrittenCards};
+/// use notes_core::note_format::inner::{Introduce, SenderCard};
 /// fn name(written: &WrittenCards) {
 ///     let _ = match written.present() {
-///         Ok(card) => SenderCard::named(card, Introduce::No, None),
-///         Err(no_card) => Ok(SenderCard::none(no_card)),
+///         Present::Card(card) => SenderCard::named(card, Introduce::No, None),
+///         Present::NoCard(no_card) => Ok(SenderCard::none(no_card)),
+///         // Nothing to name, so nothing to seal with.
+///         Present::NotKnown => return,
 ///     };
 /// }
 /// ```
@@ -75,13 +78,23 @@ pub enum Introduce {
 /// }
 /// ```
 ///
+/// Nor does an answer that was not looked at, since the newest card may not be known:
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::{card_record::WrittenCards, inner::SenderCard};
+/// fn name(written: &WrittenCards) {
+///     let _ = SenderCard::none(written.present());
+/// }
+/// ```
+///
 /// Nor does a card named before the app wrote the next one:
 ///
 /// ```compile_fail,E0502
-/// use notes_core::note_format::{card_record::WrittenCards, inner::{Introduce, SenderCard}};
-/// use notes_core::note_format::own_cards::OwnCard;
+/// use notes_core::note_format::card_record::{Present, WrittenCards};
+/// use notes_core::note_format::{inner::{Introduce, SenderCard}, own_cards::OwnCard};
 /// fn name(written: &mut WrittenCards, next: &OwnCard, origin: &[u8; 36]) {
-///     let before = SenderCard::named(written.present().unwrap(), Introduce::No, None);
+///     let Present::Card(card) = written.present() else { return };
+///     let before = SenderCard::named(card, Introduce::No, None);
 ///     written.add(next, origin).unwrap();
 ///     drop(before);
 /// }
@@ -253,7 +266,8 @@ impl Content {
     }
 
     /// The card the note says it is from. Anybody can write any hash here, so a reply never
-    /// goes to it unproven (9.6): [`super::sender::Sender::shown`] says who a note is from.
+    /// goes to it: it goes to the card that the reader holds for the contact, once
+    /// [`super::sender::Sender::shown`] says who the note is from (9.6).
     pub fn claimed_card(&self) -> Option<&CardHash> {
         let hash = self.inner.first_chunk()?;
         (*hash != [0; HASH_LEN]).then_some(hash)

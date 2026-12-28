@@ -4,7 +4,6 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::card::CardHash;
 use super::contact::{tag_still_counts, PlacedCard, Standing, WalkEnd};
-use super::contact_note::OpenError;
 use super::inner::{Content, RecipientKeys, Tagged};
 use super::own_cards::{AllCardKeys, CardKeys};
 use super::sealing::same;
@@ -89,6 +88,19 @@ pub enum Tag {
     Right,
 }
 
+/// The keys given to [`ReceivedNote::sender`] are not those of the notebook that opened
+/// the note. It says nothing about the note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OtherNotebook;
+
+impl core::fmt::Display for OtherNotebook {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("the sender was checked with the keys of another notebook")
+    }
+}
+
+impl std::error::Error for OtherNotebook {}
+
 /// The tag, and the card a contact has that the note names. Only
 /// [`ReceivedNote::sender`] makes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,8 +120,9 @@ pub enum ShownSender {
     /// From the contact on whose chain the note is. Whoever has that chain can write so
     /// (1.3).
     FromChain {
-        /// The note names a card that is not on that chain: shown with a warning, and no
-        /// reply goes to the card it names.
+        /// The note names a card that is not on that chain: shown with a warning. `false`
+        /// is no leave to reply to the named card: a reply always goes to the card that
+        /// the reader holds for the contact, never to the hash in the note.
         names_another_card: bool,
     },
     /// "Sent from [contact]'s notebook. The sender cannot be checked."
@@ -132,8 +145,8 @@ impl ReceivedNote {
 
     /// Holds the tag against the cards of the contacts. `standing` is that of this note.
     /// `cards` are those of the notebook that opened it. The card is taken by its number,
-    /// and its secret is wiped before this returns. [`OpenError::NoKeyFits`] if there is a
-    /// tag to check and they are of another notebook.
+    /// and its secret is wiped before this returns. [`OtherNotebook`] if there is a tag
+    /// to check and they are of another notebook.
     ///
     /// Not final: asked again when a contact gets a card, and when this transaction or
     /// that of a card taken instead changes its place.
@@ -142,7 +155,7 @@ impl ReceivedNote {
         cards: &AllCardKeys,
         known: &[KnownCard],
         standing: Standing,
-    ) -> Result<Sender, OpenError> {
+    ) -> Result<Sender, OtherNotebook> {
         let claimed = self.content.claimed_card();
         let is_named = |card: &&KnownCard| Some(&card.hash) == claimed;
         let named = known.iter().find(is_named);
@@ -175,14 +188,14 @@ impl ReceivedNote {
         cards: &AllCardKeys,
         tag: &[u8],
         sender: &KnownCard,
-    ) -> Result<bool, OpenError> {
+    ) -> Result<bool, OtherNotebook> {
         let own = &self.receiver;
         let keys = cards.of_card(own.number);
-        let CardKeys { proof, .. } = &keys.map_err(|_| OpenError::NoKeyFits)?;
+        let CardKeys { proof, .. } = &keys.map_err(|_| OtherNotebook)?;
         let mut public = Zeroizing::new([0; X25519_LEN]);
         proof.write_public_key(&mut public);
         if *public != own.public.proof {
-            return Err(OpenError::NoKeyFits);
+            return Err(OtherNotebook);
         }
         let tagged = Tagged {
             sender_card: &sender.hash,

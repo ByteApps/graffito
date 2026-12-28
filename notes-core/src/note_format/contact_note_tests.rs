@@ -9,7 +9,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::build::{Draft, FeeRate, MIN_CHANGE};
 use super::card::{Card, UncheckedCard, HEAD_LEN, MIN_CARD_LEN, PROOF_KEY_AT, RECEIVE_KEY_AT};
-use super::card_record::WrittenCards;
+use super::card_record::{Present, WrittenCards};
 use super::card_tests::{a_card, cards_of, master, noise};
 use super::coins::{Cards, Coin, Facts, FirstInput, Place};
 use super::contact::{PlacedCard, Standing, WalkEnd};
@@ -121,7 +121,10 @@ fn from<'a>(hash: [u8; 32], items: &[u8], proof: Option<&'a ProofKey>) -> Sender
 fn nobody() -> SenderCard<'static> {
     static EMPTY: OnceLock<WrittenCards> = OnceLock::new();
     let written = EMPTY.get_or_init(|| WrittenCards::new(NET));
-    SenderCard::none(written.present().err().unwrap())
+    match written.present() {
+        Present::NoCard(no_card) => SenderCard::none(no_card),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// Names `card`, written with [`origin`] as the last one.
@@ -133,7 +136,10 @@ fn naming<'a>(
     let mut written = WrittenCards::new(NET);
     written.add(card, &origin()).unwrap();
     let written: &WrittenCards = Box::leak(Box::new(written));
-    SenderCard::named(written.present().unwrap(), introduce, proof)
+    match written.present() {
+        Present::Card(card) => SenderCard::named(card, introduce, proof),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// [`open_sent_note`] for a note that is taken for an own one.
@@ -1271,7 +1277,7 @@ fn the_sender_is_checked_with_the_card_that_opened_the_note() {
         let sender = got.sender(card_keys(B), &known, at).unwrap();
         assert_eq!(sender.tag(), Tag::Right, "card {number}");
         let wrong = got.sender(card_keys(C), &known, at);
-        assert_eq!(wrong, Err(OpenError::NoKeyFits));
+        assert_eq!(wrong, Err(OtherNotebook));
     }
 }
 

@@ -7,7 +7,7 @@ use super::card::{
     commitment, hash_of_parts, Card, CardError, CardHash, HEAD_LEN, MAILBOX_AT, NEXT_AT,
     PROOF_KEY_AT, RECEIVE_KEY_AT,
 };
-use super::card_record::{CardRecord, Recorded};
+use super::card_record::{CardRecord, OwnCardRecords, Recorded};
 use super::kdf::kdf;
 use super::parse::Outpoint;
 use super::paths::{network_byte, note_keys, receive_chain, CARD_KEYS, PROOF_KEYS};
@@ -160,12 +160,23 @@ pub enum PromiseSetting {
 /// What the phrase says about the own card records on the chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AfterRestore {
-    /// For each record in turn, the own card it stands for. The owner is shown it with
-    /// its name and promise, since somebody with the spending key can record a card
-    /// that is known; then it goes into [`super::card_record::WrittenCards`]. `None`:
-    /// not a card of this phrase, or one with a name that nobody gave.
-    pub cards: Vec<Option<OwnCard>>,
+    network: Network,
+    cards: Vec<(CardRecord, Option<OwnCard>)>,
     pub promise: PromiseSetting,
+}
+
+impl AfterRestore {
+    pub(super) fn network(&self) -> Network {
+        self.network
+    }
+
+    /// Each record in turn, with the own card it stands for. The owner is shown it with
+    /// its name and promise, since somebody with the spending key can record a card
+    /// that is known. `None`: not a card of this phrase, or one with a name that nobody
+    /// gave. All of it goes into [`super::card_record::WrittenCards::restored`].
+    pub fn cards(&self) -> &[(CardRecord, Option<OwnCard>)] {
+        &self.cards
+    }
 }
 
 impl OwnCards {
@@ -233,10 +244,9 @@ impl OwnCards {
         None
     }
 
-    /// Which own cards `records` stand for, after a restore. `records` are all of
-    /// [`super::card_record::own_card_records`]; `typed` is the name the owner says a
-    /// card had.
-    pub fn after_restore(&self, records: &[CardRecord], typed: Option<&str>) -> AfterRestore {
+    /// Which own cards `records` stand for, after a restore. `typed` is
+    /// the name the owner says a card had.
+    pub fn after_restore(&self, records: &OwnCardRecords, typed: Option<&str>) -> AfterRestore {
         let mut names = vec![""];
         let published = records.iter().filter_map(|r| match &r.recorded {
             Recorded::Card(card) if self.recognise(card).is_some() => Some(card.name()),
@@ -249,8 +259,8 @@ impl OwnCards {
         }
         let (mut on, mut unknown) = (false, false);
         let mut cards = Vec::with_capacity(records.len());
-        for record in records {
-            cards.push(match &record.recorded {
+        for record in records.iter() {
+            let own = match &record.recorded {
                 Recorded::Card(card) => {
                     // Its bit counts whoever made it: on is the safe answer.
                     on |= card.has_promise();
@@ -262,14 +272,19 @@ impl OwnCards {
                     unknown |= found.is_none();
                     found
                 }
-            });
+            };
+            cards.push((record.clone(), own));
         }
         let promise = match (on, unknown) {
             (true, _) => PromiseSetting::On,
             (false, true) => PromiseSetting::Ask,
             (false, false) => PromiseSetting::Off,
         };
-        AfterRestore { cards, promise }
+        AfterRestore {
+            network: self.network,
+            cards,
+            promise,
+        }
     }
 }
 

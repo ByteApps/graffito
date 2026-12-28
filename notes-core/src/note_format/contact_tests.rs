@@ -277,7 +277,7 @@ fn vectors_of_card_records_that_count() {
             checked: &[],
             not_allowed: &[],
         };
-        let own = own_card_records(&chain.txs, &facts).unwrap();
+        let own = own_card_records(in_blocks(&chain.txs), &facts).unwrap();
         let ours = |r: &&CardRecord| *r.carrier() == tx.txid();
         assert_eq!(owner["counted"], own.iter().any(|r| ours(&r)), "{what}");
         let reported = own.iter().filter(ours).any(|r| !written.wrote(r));
@@ -298,6 +298,14 @@ fn vectors_of_card_records_that_count() {
         counted += usize::from(record.is_some());
     }
     assert_eq!((counted, rows(group, "rows").len()), (6, 16));
+}
+
+/// Each transaction in the block after the one before it.
+fn in_blocks(txs: &[ParsedTx]) -> impl DoubleEndedIterator<Item = (&ParsedTx, Standing)> {
+    txs.iter().enumerate().map(|(at, tx)| {
+        let height = at as u32;
+        (tx, Standing::InBlock { height, index: 0 })
+    })
 }
 
 #[test]
@@ -325,7 +333,9 @@ fn vectors_of_own_card_records() {
         checked: &[],
         not_allowed: &[],
     };
-    let own = own_card_records(&given, &facts).unwrap();
+    // The order comes from the blocks, not from the list.
+    let own = own_card_records(in_blocks(&given).rev(), &facts).unwrap();
+    assert_eq!(own, own_card_records(in_blocks(&given), &facts).unwrap());
     let texts = |field| -> Vec<&str> {
         let list = rows(group, field).iter();
         list.map(|t| t.as_str().unwrap()).collect()
@@ -345,7 +355,7 @@ fn vectors_of_own_card_records() {
         ..facts
     };
     assert!(matches!(
-        own_card_records([copied], &nothing),
+        own_card_records([(copied, Standing::Waiting)], &nothing),
         Err(BuildError::MissingTransaction(_))
     ));
 }
