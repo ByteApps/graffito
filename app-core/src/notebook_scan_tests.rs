@@ -182,7 +182,7 @@ fn client(chain: &Chain) -> ChainClient<&Chain> {
 
 fn scan(chain: &Chain) -> (NotebookScan, AddressBook) {
     let mut book = AddressBook::new(&notebook()).unwrap();
-    let found = scan_notebook(&client(chain), &notebook(), &mut book, None).unwrap();
+    let found = scan_notebook(&client(chain), &notebook(), &mut book, None, Reach::Everything).unwrap();
     (found, book)
 }
 
@@ -241,7 +241,7 @@ fn notes_are_own_steps_and_only_the_last_change_is_a_coin() {
     let note = of(&found, &txs[1]);
     assert_eq!(note.whose, Whose::Own);
     assert!(matches!(&note.class, Class::Step { note: Note::Public { text, .. }, change: 0 } if text == "one"));
-    assert_eq!((note.height, note.position), (Some(100), None));
+    assert_eq!(note.height, Some(100));
     assert_eq!(note.raw, bitcoin::consensus::serialize(&txs[1]));
     assert_eq!(of(&found, &txs[0]).whose, Whose::Received);
     // The spends lead from the first note to the newest coin.
@@ -250,13 +250,13 @@ fn notes_are_own_steps_and_only_the_last_change_is_a_coin() {
 }
 
 #[test]
-fn a_quiet_refresh_asks_only_the_numbers() {
+fn searching_again_with_the_last_result_asks_only_the_numbers() {
     let txs = three_notes();
     let chain = confirmed(&txs);
     let (first, mut book) = scan(&chain);
     chain.requests();
     let saved = book.clone();
-    let again = scan_notebook(&client(&chain), &notebook(), &mut book, Some(&first)).unwrap();
+    let again = scan_notebook(&client(&chain), &notebook(), &mut book, Some(&first), Reach::Everything).unwrap();
     let paths = chain.requests();
     assert_eq!(paths.len(), 290);
     assert!(paths.iter().all(|p| p.matches('/').count() == 2));
@@ -326,7 +326,8 @@ fn a_waiting_spend_marks_the_coin_and_a_later_refresh_sees_the_block() {
         assert_eq!(of(&first, &out).height, None);
 
         chain.txs[1].1 = Some(101);
-        let after = scan_notebook(&client(&chain), &notebook(), &mut book, Some(&first)).unwrap();
+        let after = scan_notebook(&client(&chain), &notebook(), &mut book, Some(&first), Reach::Refresh { cards: 0 })
+            .unwrap();
         assert!(after.coins.is_empty(), "blind: {blind_stats}");
         assert_eq!(of(&after, &out).height, Some(101));
     }
@@ -354,7 +355,7 @@ fn a_failing_server_ends_the_scan_and_leaves_the_book() {
     for fail_at in [0, 3, 150, total - 1] {
         let mut chain = confirmed(&txs);
         chain.fail_at = Some(fail_at);
-        let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None);
+        let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None, Reach::Everything);
         assert!(matches!(failed, Err(Error::Transport(_))), "request {fail_at}");
         assert_eq!(chain.requests().len(), fail_at + 1);
         assert_eq!(book, saved);
@@ -367,7 +368,7 @@ fn bytes_that_do_not_match_their_id_are_an_error() {
     let mut chain = confirmed(&txs);
     chain.wrong.insert(shown(&txs[2]), txs[1].clone());
     let mut book = AddressBook::new(&notebook()).unwrap();
-    let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None);
+    let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None, Reach::Everything);
     assert!(matches!(failed, Err(Error::Json(_))));
     assert_eq!(book, AddressBook::new(&notebook()).unwrap());
 }
@@ -379,7 +380,7 @@ fn a_history_that_is_missing_or_cut_is_an_error() {
         let mut chain = confirmed(&three_notes());
         chain.shows_only = Some(shows);
         let mut book = AddressBook::new(&notebook()).unwrap();
-        let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None);
+        let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None, Reach::Everything);
         assert!(matches!(failed, Err(Error::Json(_))), "shows {shows}");
     }
 }
@@ -390,7 +391,7 @@ fn a_listed_transaction_that_the_server_lacks_is_its_answer_not_an_outage() {
     let mut chain = confirmed(&txs);
     chain.lacks = Some(shown(&txs[2]));
     let mut book = AddressBook::new(&notebook()).unwrap();
-    let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None);
+    let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None, Reach::Everything);
     assert!(matches!(failed, Err(Error::Http(_))));
 }
 
@@ -401,42 +402,6 @@ fn an_unsigned_transaction_on_an_own_coin_is_not_own() {
     made_up.input[0].witness = Witness::new();
     let (found, _) = scan(&confirmed(&[top_up, made_up.clone()]));
     assert_eq!(of(&found, &made_up).whose, Whose::Other);
-}
-
-/// A source that also says where in its block a transaction stands.
-struct Placed<'a> {
-    client: ChainClient<&'a Chain>,
-    asked: RefCell<Vec<String>>,
-}
-
-impl NotebookSource for Placed<'_> {
-    fn stats(&self, address: &str) -> Result<AddrStats, Error> {
-        self.client.stats(address)
-    }
-    fn history(&self, address: &str) -> Result<Vec<EsploraTx>, Error> {
-        self.client.history(address)
-    }
-    fn raw_tx(&self, txid: &str) -> Result<String, Error> {
-        self.client.raw_tx(txid)
-    }
-    fn position(&self, txid: &str) -> Result<Option<u32>, Error> {
-        self.asked.borrow_mut().push(txid.to_string());
-        Ok(Some(7))
-    }
-}
-
-#[test]
-fn a_position_is_asked_once_for_a_transaction_in_a_block() {
-    let top_up = from_outside(0, vec![pay(mine(RECEIVE, 1), 50_000)]);
-    let out = spend(&top_up, 0, 0, 1, vec![pay(stranger(), 49_000)]);
-    let chain = Chain::of(&[(&top_up, Some(100)), (&out, None)]);
-    let source = Placed { client: client(&chain), asked: RefCell::default() };
-    let mut book = AddressBook::new(&notebook()).unwrap();
-    let first = scan_notebook(&source, &notebook(), &mut book, None).unwrap();
-    let again = scan_notebook(&source, &notebook(), &mut book, Some(&first)).unwrap();
-    assert_eq!(source.asked.into_inner(), [shown(&top_up)]);
-    assert_eq!(of(&again, &top_up).position, Some(7));
-    assert_eq!(of(&again, &out).position, None);
 }
 
 /// A source on which every address has history.
@@ -461,7 +426,7 @@ impl NotebookSource for AllUsed {
 #[test]
 fn a_server_that_calls_every_address_used_does_not_scan_for_ever() {
     let mut book = AddressBook::new(&notebook()).unwrap();
-    let failed = scan_notebook(&AllUsed, &notebook(), &mut book, None);
+    let failed = scan_notebook(&AllUsed, &notebook(), &mut book, None, Reach::Everything);
     assert!(matches!(failed, Err(Error::Json(m)) if m.contains("too many")));
 }
 
@@ -498,4 +463,339 @@ fn a_transaction_between_two_notebooks_is_fetched_once() {
     let found = find_notebooks(&client(&chain), notebook_at).unwrap();
     assert!(found[0].0.has_history() && found[1].0.has_history());
     no_path_twice(&chain.requests());
+}
+
+// ----- refresh -----
+
+fn refresh(chain: &Chain, book: &mut AddressBook, before: &NotebookScan, cards: u16) -> NotebookScan {
+    chain.requests();
+    scan_notebook(&client(chain), &notebook(), book, Some(before), Reach::Refresh { cards }).unwrap()
+}
+
+/// The places a scan asked the numbers of, from its requests.
+fn asked(paths: &[String]) -> BTreeSet<(u32, u32)> {
+    let mut places = HashMap::new();
+    for chain in [RECEIVE, CHANGE] {
+        for index in 0..700 {
+            places.insert(notebook().address(chain, index).unwrap().address, (chain as u32, index));
+        }
+    }
+    let numbers = paths.iter().filter_map(|p| p.strip_prefix("/address/")).filter(|p| !p.contains('/'));
+    numbers.map(|address| places[address]).collect()
+}
+
+/// The coins no transaction spends, also no waiting one.
+fn free(scan: &NotebookScan) -> Vec<(u32, u32, u64)> {
+    let unspent = scan.coins.iter().filter(|c| c.spent_by.is_none());
+    let mut list: Vec<_> = unspent.map(|c| (c.coin.place.chain, c.coin.place.index, c.coin.sats)).collect();
+    list.sort();
+    list
+}
+
+fn every_coin_was_asked(scan: &NotebookScan, asked: &BTreeSet<(u32, u32)>) {
+    for c in &scan.coins {
+        assert!(asked.contains(&(c.coin.place.chain, c.coin.place.index)), "{:?}", c.coin.place);
+    }
+}
+
+/// A top-up and then `count` public notes, each spending the change before.
+fn notes(count: u32) -> Vec<Transaction> {
+    let mut txs = vec![from_outside(0, vec![pay(mine(RECEIVE, 1), 1_000_000)])];
+    for n in 0..count {
+        let (chain, index) = if n == 0 { (0, 1) } else { (1, n - 1) };
+        let change = pay(mine(CHANGE, n), 900_000 - u64::from(n));
+        txs.push(spend(&txs[n as usize], 0, chain, index, vec![change, data(b"note")]));
+    }
+    txs
+}
+
+/// What a refresh of a notebook with nothing new asks: one request each.
+fn quiet(txs: &[Transaction], cards: u16) -> BTreeSet<(u32, u32)> {
+    let chain = confirmed(txs);
+    let (first, mut book) = scan(&chain);
+    let saved = book.clone();
+    let again = refresh(&chain, &mut book, &first, cards);
+    let paths = chain.requests();
+    no_path_twice(&paths);
+    assert_eq!(asked(&paths).len(), paths.len(), "only numbers are asked");
+    assert_eq!(book, saved);
+    same(&again, &first);
+    every_coin_was_asked(&again, &asked(&paths));
+    asked(&paths)
+}
+
+fn same(a: &NotebookScan, b: &NotebookScan) {
+    assert_eq!(a.coins, b.coins);
+    assert_eq!(a.spends, b.spends);
+    let shown = |s: &NotebookScan| {
+        let all = s.transactions.iter();
+        all.map(|(id, t)| (*id, t.raw.clone(), t.height, t.whose, t.class.clone())).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(a), shown(b));
+}
+
+#[test]
+fn a_quiet_refresh_of_three_notes_asks_six_addresses() {
+    let asked = quiet(&three_notes(), 0);
+    assert_eq!(asked, BTreeSet::from([(0, 0), (0, 1), (0, 3), (0, 5), (1, 2), (1, 3)]));
+}
+
+#[test]
+fn a_quiet_refresh_does_not_grow_with_the_number_of_notes() {
+    for count in [10, 100] {
+        let asked = quiet(&notes(count), 2);
+        let expected = [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (1, count - 1), (1, count)];
+        assert_eq!(asked, BTreeSet::from(expected), "{count} notes");
+    }
+}
+
+#[test]
+fn a_refresh_without_a_last_result_looks_at_everything() {
+    let chain = confirmed(&three_notes());
+    let mut book = AddressBook::new(&notebook()).unwrap();
+    let reach = Reach::Refresh { cards: 0 };
+    scan_notebook(&client(&chain), &notebook(), &mut book, None, reach).unwrap();
+    assert_eq!(chain.requests().len(), 290 + 8 + 4);
+}
+
+/// Scans `before`, then adds `new` (waiting) and refreshes.
+fn after(
+    before: &[Transaction],
+    new: &[&Transaction],
+    cards: u16,
+) -> (NotebookScan, AddressBook, BTreeSet<(u32, u32)>) {
+    let mut chain = confirmed(before);
+    let (first, mut book) = scan(&chain);
+    chain.txs.extend(new.iter().map(|t| ((*t).clone(), None)));
+    let found = refresh(&chain, &mut book, &first, cards);
+    let paths = chain.requests();
+    no_path_twice(&paths);
+    let asked = asked(&paths);
+    every_coin_was_asked(&found, &asked);
+    (found, book, asked)
+}
+
+#[test]
+fn a_refresh_finds_a_payment_to_an_old_top_up_address_and_to_the_last_mailbox() {
+    let top_up = from_outside(5, vec![pay(mine(RECEIVE, 1), 700)]);
+    let mailbox = from_outside(6, vec![pay(mine(RECEIVE, mailbox_index(3)), 800)]);
+    let (found, book, _) = after(&three_notes(), &[&top_up, &mailbox], 3);
+    assert_eq!(coins(&found), [(0, 1, 700), (0, 6, 800), (1, 2, 20_000)]);
+    assert!(book.is_used(RECEIVE, 6));
+    assert_eq!(found.history_of(RECEIVE, 6), Some(History::Unconfirmed));
+    assert_eq!(found.history_of(RECEIVE, 400), Some(History::None));
+    assert_eq!(found.history_of(RECEIVE, 900), None);
+}
+
+#[test]
+fn notes_of_another_device_are_found_through_the_coins_they_spent() {
+    let txs = notes(3);
+    let one = spend(&txs[3], 0, 1, 2, vec![pay(mine(CHANGE, 3), 800_000), data(b"elsewhere")]);
+    let two = spend(&one, 0, 1, 3, vec![pay(mine(CHANGE, 4), 700_000), data(b"more")]);
+    let three = spend(&two, 0, 1, 4, vec![pay(mine(CHANGE, 5), 600_000), data(b"and more")]);
+    let (found, book, _) = after(&txs, &[&one], 0);
+    assert_eq!(free(&found), [(1, 3, 800_000)]);
+    assert_eq!(of(&found, &one).whose, Whose::Own);
+    assert!(book.is_used(CHANGE, 3));
+    let (found, book, asked) = after(&txs, &[&one, &two, &three], 0);
+    assert_eq!(free(&found), [(1, 5, 600_000)]);
+    assert_eq!(found.transactions.len(), 7);
+    assert!(book.is_used(CHANGE, 5) && asked.contains(&(1, 4)));
+}
+
+#[test]
+fn a_spend_by_another_device_that_is_confirmed_takes_the_coin() {
+    let txs = three_notes();
+    let gone = spend(&txs[3], 0, 1, 2, vec![pay(stranger(), 19_000)]);
+    let mut chain = confirmed(&txs);
+    let (first, mut book) = scan(&chain);
+    chain.txs.push((gone.clone(), Some(102)));
+    let found = refresh(&chain, &mut book, &first, 0);
+    assert!(found.coins.is_empty());
+    assert_eq!(of(&found, &gone).height, Some(102));
+}
+
+#[test]
+fn a_new_payment_to_a_far_address_that_the_last_result_knows_asks_it() {
+    // Card 200's mailbox was asked by the search for everything, and was empty.
+    // A transaction that spends an own coin and pays it is found by the coin.
+    let txs = three_notes();
+    let far = mailbox_index(200);
+    let to_card = spend(&txs[3], 0, 1, 2, vec![pay(mine(RECEIVE, far), 19_000)]);
+    let (found, _, asked) = after(&txs, &[&to_card], 0);
+    assert_eq!(free(&found), [(0, far, 19_000)]);
+    assert!(asked.contains(&(0, far)));
+}
+
+#[test]
+fn a_payment_from_outside_to_a_far_card_waits_for_a_search_for_everything() {
+    let txs = three_notes();
+    let far = from_outside(7, vec![pay(mine(RECEIVE, mailbox_index(200)), 900)]);
+    let mut chain = confirmed(&txs);
+    let (first, mut book) = scan(&chain);
+    chain.txs.push((far, Some(101)));
+    let quick = refresh(&chain, &mut book, &first, 2);
+    assert_eq!(coins(&quick), [(1, 2, 20_000)]);
+    let full = scan_notebook(&client(&chain), &notebook(), &mut book, Some(&quick), Reach::Everything).unwrap();
+    assert_eq!(coins(&full), [(0, 400, 900), (1, 2, 20_000)]);
+}
+
+#[test]
+fn a_refresh_asks_the_pending_change_indexes() {
+    let txs = three_notes();
+    let chain = confirmed(&txs);
+    let (first, mut book) = scan(&chain);
+    let one = book.reserve_change().unwrap();
+    let two = book.reserve_change().unwrap();
+    let saved = book.clone();
+    refresh(&chain, &mut book, &first, 0);
+    let asked = asked(&chain.requests());
+    assert!([one.index, two.index, two.index + 1].iter().all(|i| asked.contains(&(1, *i))));
+    assert_eq!(book, saved);
+}
+
+#[test]
+fn a_refresh_drops_a_waiting_payment_that_is_gone() {
+    let txs = three_notes();
+    let out = spend(&txs[3], 0, 1, 2, vec![pay(mine(CHANGE, 3), 19_000), data(b"never")]);
+    let mut chain = confirmed(&txs);
+    chain.txs.push((out.clone(), None));
+    let (first, mut book) = scan(&chain);
+    chain.txs.pop();
+    let found = refresh(&chain, &mut book, &first, 0);
+    assert!(!found.transactions.contains_key(&id_of(&out)));
+    assert_eq!(coins(&found), [(1, 2, 20_000)]);
+    assert_eq!(found.coins[0].spent_by, None);
+    assert_eq!(found.history_of(CHANGE, 3), Some(History::None));
+}
+
+#[test]
+fn a_refresh_that_fails_halfway_changes_nothing() {
+    let txs = three_notes();
+    let new = spend(&txs[3], 0, 1, 2, vec![pay(mine(CHANGE, 3), 19_000), data(b"new")]);
+    let mut chain = confirmed(&txs);
+    let (first, mut book) = scan(&chain);
+    chain.txs.push((new, None));
+    refresh(&chain, &mut book.clone(), &first, 0);
+    let total = chain.requests().len();
+    let saved = (book.clone(), first.to_json().unwrap());
+    for fail_at in 0..total {
+        chain.fail_at = Some(fail_at);
+        let reach = Reach::Refresh { cards: 0 };
+        let failed = scan_notebook(&client(&chain), &notebook(), &mut book, Some(&first), reach);
+        assert!(matches!(failed, Err(Error::Transport(_))), "request {fail_at}");
+        chain.requests();
+        assert_eq!((book.clone(), first.to_json().unwrap()), saved);
+    }
+}
+
+#[test]
+fn another_notebooks_book_or_result_is_refused_before_any_request() {
+    let chain = confirmed(&three_notes());
+    let (first, mut book) = scan(&chain);
+    chain.requests();
+    let other = notebook_at(1).unwrap();
+    let mut others = AddressBook::new(&other).unwrap();
+    let reach = Reach::Refresh { cards: 0 };
+    assert!(scan_notebook(&client(&chain), &notebook(), &mut others, Some(&first), reach).is_err());
+    assert!(scan_notebook(&client(&chain), &other, &mut others, Some(&first), reach).is_err());
+    assert!(scan_notebook(&client(&chain), &other, &mut book, None, reach).is_err());
+    assert!(chain.requests().is_empty());
+}
+
+#[test]
+fn a_refresh_asks_an_address_that_would_be_given_again() {
+    // Every index within reach is used and one payment is gone: that address is
+    // the next one shown, and a payment to it has to be seen.
+    for (chain, indexes) in [(RECEIVE, (3..=21).step_by(2)), (CHANGE, (3..=22).step_by(1))] {
+        let txs = three_notes();
+        let mut server = confirmed(&txs);
+        let (first, mut book) = scan(&server);
+        indexes.for_each(|i| book.mark_used(chain, i, false).unwrap());
+        let next = |book: &AddressBook| if chain == RECEIVE { book.next_top_up() } else { book.next_change() };
+        assert!(next(&book).is_err());
+        refresh(&server, &mut book, &first, 0);
+        book.mark_gone(chain, 3).unwrap();
+        assert_eq!(next(&book).unwrap(), 3);
+        server.txs.push((from_outside(8, vec![pay(mine(chain, 3), 500)]), None));
+        let found = refresh(&server, &mut book, &first, 0);
+        assert!(coins(&found).contains(&(chain as u32, 3, 500)), "chain {chain}");
+    }
+}
+
+#[test]
+fn a_refresh_with_every_card_used_asks_every_mailbox() {
+    let chain = confirmed(&three_notes());
+    let (first, mut book) = scan(&chain);
+    refresh(&chain, &mut book, &first, 256);
+    let asked = asked(&chain.requests());
+    assert!((0..=u8::MAX).all(|card| asked.contains(&(0, mailbox_index(card)))));
+}
+
+// ----- save and load -----
+
+#[test]
+fn a_saved_result_loads_equal_and_refreshes_as_cheaply() {
+    let txs = three_notes();
+    let out = spend(&txs[3], 0, 1, 2, vec![pay(stranger(), 19_000)]);
+    let mut chain = confirmed(&txs);
+    chain.txs.push((out, None));
+    let (first, mut book) = scan(&chain);
+    let text = first.to_json().unwrap();
+    let loaded = NotebookScan::from_json(&text, &notebook()).unwrap();
+    same(&loaded, &first);
+    assert_eq!((loaded.number, loaded.to_json().unwrap()), (0, text));
+    assert_eq!(loaded.history_of(CHANGE, 3), Some(History::None));
+    refresh(&chain, &mut book, &first, 0);
+    let unsaved = chain.requests();
+    refresh(&chain, &mut book, &loaded, 0);
+    assert_eq!(chain.requests(), unsaved);
+    // Six numbers, and the history (two requests) of the address that a payment
+    // waits on.
+    assert_eq!(unsaved.len(), 8);
+}
+
+#[test]
+fn a_saved_result_that_is_not_as_written_is_refused() {
+    let (first, _) = scan(&confirmed(&three_notes()));
+    let good: serde_json::Value = serde_json::from_str(&first.to_json().unwrap()).unwrap();
+    let load = |v: &serde_json::Value| NotebookScan::from_json(&v.to_string(), &notebook());
+    assert!(load(&good).is_ok());
+    let used = good["addresses"].as_array().unwrap().iter().position(|a| a["txids"][0].is_string()).unwrap();
+    let damaged = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut v = good.clone();
+        change(&mut v);
+        assert!(load(&v).is_err(), "{v}");
+    };
+    damaged(&|v| v["version"] = 2.into());
+    damaged(&|v| v["network"] = "signet".into());
+    damaged(&|v| v["notebook"] = 1.into());
+    damaged(&|v| v["account"] = "another".into());
+    damaged(&|v| v["transactions"][0]["raw"] = "00".into());
+    damaged(&|v| v["transactions"][0]["raw"] = "no hex".into());
+    damaged(&|v| drop(v["transactions"][0].as_object_mut().unwrap().remove("height")));
+    damaged(&|v| drop(v["transactions"].as_array_mut().unwrap().remove(0)));
+    damaged(&|v| {
+        let again = v["transactions"][0].clone();
+        v["transactions"].as_array_mut().unwrap().push(again);
+    });
+    damaged(&|v| v["addresses"][used]["txids"] = serde_json::json!(["11".repeat(32)]));
+    damaged(&|v| v["addresses"][used]["index"] = 300.into());
+    damaged(&|v| v["addresses"][used]["chain"] = 2.into());
+    damaged(&|v| {
+        let again = v["addresses"][0].clone();
+        v["addresses"].as_array_mut().unwrap().push(again);
+    });
+    // Every transaction loses the addresses that list it.
+    damaged(&|v| {
+        for a in v["addresses"].as_array_mut().unwrap() {
+            a["txids"] = serde_json::json!([]);
+        }
+    });
+    assert!(NotebookScan::from_json("{", &notebook()).is_err());
+    let text = good.to_string();
+    assert!(NotebookScan::from_json(&text, &notebook_at(1).unwrap()).is_err());
+    let newer = text.replace("\"version\":1", "\"version\":2");
+    let message = NotebookScan::from_json(&newer, &notebook()).unwrap_err().to_string();
+    assert!(message.contains("newer version"), "{message}");
 }
