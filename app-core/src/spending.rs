@@ -21,11 +21,11 @@
 //! round-trip.
 
 use bitcoin::bip32::{Fingerprint, Xpriv, Xpub};
-use bitcoin::secp256k1::{PublicKey, Secp256k1, SecretKey};
+use bitcoin::secp256k1::{PublicKey, Secp256k1};
 use notes_core::address::{p2wpkh_address, p2wpkh_script_pubkey};
 use notes_core::keys::hash160;
 use notes_core::Network;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::derive::{btc_network, coin_type, hardened, normal};
 use crate::funding::FundingSource;
@@ -43,14 +43,33 @@ pub fn can_derive_spending(material: &KeyMaterial) -> bool {
     material.is_hierarchical()
 }
 
-fn master_xpriv(material: &KeyMaterial, network: Network) -> Result<Xpriv, Error> {
+/// An extended private key that is wiped on drop: `Xpriv` itself is `Copy` and
+/// has no wipe.
+struct WipedXpriv(Xpriv);
+
+impl WipedXpriv {
+    fn wipe(&mut self) {
+        self.0.private_key.non_secure_erase();
+        let chain_code: &mut [u8] = self.0.chain_code.as_mut();
+        chain_code.zeroize();
+    }
+}
+
+impl Drop for WipedXpriv {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
+fn master_xpriv(material: &KeyMaterial, network: Network) -> Result<WipedXpriv, Error> {
     match material {
         KeyMaterial::Mnemonic(m) => {
             let seed = Zeroizing::new(m.to_seed(""));
             Xpriv::new_master(btc_network(network), seed.as_ref())
+                .map(WipedXpriv)
                 .map_err(|e| Error::Xprv(e.to_string()))
         }
-        KeyMaterial::Xprv(x) if x.depth == 0 => Ok(*x),
+        KeyMaterial::Xprv(x) if x.depth == 0 => Ok(WipedXpriv(*x)),
         _ => Err(Error::Funding(NEEDS_HD.into())),
     }
 }
@@ -65,10 +84,14 @@ pub fn account_xpub(
 ) -> Result<(Xpub, Fingerprint), Error> {
     let secp = Secp256k1::new();
     let master = master_xpriv(material, network)?;
-    let fp = master.fingerprint(&secp);
+    let fp = master.0.fingerprint(&secp);
     let path = [hardened(84), hardened(coin_type(network)), hardened(account)];
-    let acct = master.derive_priv(&secp, &path).map_err(|e| Error::Xprv(e.to_string()))?;
-    Ok((Xpub::from_priv(&secp, &acct), fp))
+    let acct = master
+        .0
+        .derive_priv(&secp, &path)
+        .map(WipedXpriv)
+        .map_err(|e| Error::Xprv(e.to_string()))?;
+    Ok((Xpub::from_priv(&secp, &acct.0), fp))
 }
 
 /// The `wpkh([fp/84'/coin'/account']xpub/<0;1>/*)` descriptor STRING for
@@ -125,10 +148,13 @@ pub fn derive_spending_key(
         normal(chain),
         normal(index),
     ];
-    let leaf = master.derive_priv(&secp, &path).map_err(|e| Error::Xprv(e.to_string()))?;
-    let seckey = Zeroizing::new(leaf.private_key.secret_bytes());
-    let sk = SecretKey::from_slice(seckey.as_ref()).map_err(|_| Error::InvalidKey)?;
-    let pubkey = PublicKey::from_secret_key(&secp, &sk).serialize();
+    let leaf = master
+        .0
+        .derive_priv(&secp, &path)
+        .map(WipedXpriv)
+        .map_err(|e| Error::Xprv(e.to_string()))?;
+    let seckey = Zeroizing::new(leaf.0.private_key.secret_bytes());
+    let pubkey = PublicKey::from_secret_key(&secp, &leaf.0.private_key).serialize();
     let pubkey_hash = hash160(&pubkey);
     Ok(SpendingKey {
         seckey,
@@ -202,6 +228,57 @@ mod tests {
         // m/84'/0'/0'/1/0 — the published change address.
         let c = derive_spending_key(&m, Network::Mainnet, 0, 1, 0).unwrap();
         assert_eq!(c.address, "bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el");
+    }
+
+    #[test]
+    fn a_wiped_key_has_neither_its_private_key_nor_its_chain_code() {
+        assert!(core::mem::needs_drop::<WipedXpriv>());
+        let mut key = master_xpriv(&material(), Network::Mainnet).unwrap();
+        let (private_key, chain_code) = (key.0.private_key, key.0.chain_code);
+        key.wipe();
+        assert_ne!(key.0.private_key, private_key);
+        assert_eq!(key.0.private_key.secret_bytes(), [1; 32], "what the library erases to");
+        assert_ne!(key.0.chain_code, chain_code);
+        assert_eq!(key.0.chain_code.to_bytes(), [0; 32]);
+    }
+
+    /// The leaf keys, from notes-core's own BIP-32, and the private keys that
+    /// BIP-84 publishes. From the phrase and from its master key.
+    #[test]
+    fn leaf_keys_are_those_of_another_derivation() {
+        let KeyMaterial::Mnemonic(phrase) = material() else { panic!("not a phrase") };
+        let seed = phrase.to_seed("");
+        let other = notes_core::bip32::Xprv::from_seed(&seed).unwrap();
+        for network in [Network::Mainnet, Network::Testnet4, Network::Signet, Network::Regtest] {
+            let master = Xpriv::new_master(btc_network(network), &seed).unwrap();
+            for material in [material(), KeyMaterial::Xprv(master)] {
+                for (account, chain, index) in [(0, 0, 0), (0, 0, 1), (0, 1, 0), (3, 1, 77)] {
+                    let coin = u32::from(network != Network::Mainnet);
+                    let account_node = other
+                        .derive_path(&[84, coin, account].map(|n| n | notes_core::bip32::HARDENED))
+                        .unwrap();
+                    let want = account_node.derive_path(&[chain, index]).unwrap();
+                    let got = derive_spending_key(&material, network, account, chain, index).unwrap();
+                    assert_eq!(*got.seckey, want.key);
+                    assert_eq!(got.pubkey, want.pubkey().unwrap());
+                    let hash = hash160(&got.pubkey);
+                    assert_eq!(got.script_pubkey, p2wpkh_script_pubkey(&hash));
+                    assert_eq!(got.address, p2wpkh_address(network, &hash));
+                    let (xpub, fingerprint) = account_xpub(&material, network, account).unwrap();
+                    assert_eq!(xpub.to_string(), account_node.to_xpub(network).unwrap());
+                    assert_eq!(fingerprint.to_string(), other.fingerprint_hex().unwrap());
+                }
+            }
+        }
+        for (chain, index, wif) in [
+            (0, 0, "KyZpNDKnfs94vbrwhJneDi77V6jF64PWPF8x5cdJb8ifgg2DUc9d"),
+            (0, 1, "Kxpf5b8p3qX56DKEe5NqWbNUP9MnqoRFzZwHRtsFqhzuvUJsYZCy"),
+            (1, 0, "KxuoxufJL5csa1Wieb2kp29VNdn92Us8CoaUG3aGtPtcF3AzeXvF"),
+        ] {
+            let got = derive_spending_key(&material(), Network::Mainnet, 0, chain, index).unwrap();
+            let want = bitcoin::PrivateKey::from_wif(wif).unwrap();
+            assert_eq!(*got.seckey, want.inner.secret_bytes());
+        }
     }
 
     #[test]

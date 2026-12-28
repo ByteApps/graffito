@@ -1,14 +1,13 @@
 //! What a list of payloads is (5.1, 6.4), as far as it takes no key and no
 //! look at the chain.
 
+use super::password::{PasswordBlock, PASSWORD_BLOCK_LEN};
 use super::record::{Kind, Trailer, HEADER_LEN, MARKER};
 use super::text::read_text;
 use super::MAX_PAYLOAD_BYTES;
 
-/// `salt 16 || t 1 || m 1 || p 1` (8.2).
-const PASSWORD_BLOCK_LEN: usize = 19;
 const NONCE_LEN: usize = 24;
-const AEAD_TAG_LEN: usize = 16;
+pub(super) const AEAD_TAG_LEN: usize = 16;
 /// `kem_ct (1,120) || wrap (48)` (8.6).
 const ENTRY_LEN: usize = 1_120 + 48;
 const COMMITMENT_LEN: usize = 32;
@@ -70,6 +69,9 @@ pub enum CannotRead {
     WrongRecipients,
     /// The password block asks for costs that are not allowed (8.2).
     PasswordCosts,
+    /// The note was opened, but what is in it is not valid text (5.2).
+    /// [`read_note`] never says this: it takes the key to know.
+    Text,
 }
 
 /// Says what the payloads are, in the order of 6.4.
@@ -150,12 +152,11 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
     }
     match kind {
         Kind::SelfNote { password } => {
-            let head = head_len(&record, password)?;
-            at_least(&record, head + NONCE_LEN + 1 + AEAD_TAG_LEN)?;
+            self_note_head(&record)?;
             Ok(Note::SelfNote { password, record })
         }
         Kind::ContactNote { password } => {
-            let head = head_len(&record, password)?;
+            let (_, head) = head(&record, password)?;
             let count = usize::from(*record.get(head).ok_or(CannotRead::Damaged)?);
             if count != recipients.len() || !all_different(recipients) {
                 return Err(CannotRead::WrongRecipients);
@@ -177,18 +178,37 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
     }
 }
 
-/// The bytes of the header and the password block. Checks the costs, so no
-/// caller can reach Argon2 with others.
-fn head_len(record: &[u8], password: bool) -> Result<usize, CannotRead> {
+/// The kind of a self-note record, its password block and the length of both
+/// with the header, if the record is one that can be opened (6.4). Takes any
+/// bytes, not only those of [`Note::SelfNote`].
+pub(super) fn self_note_head(
+    record: &[u8],
+) -> Result<(Kind, Option<PasswordBlock>, usize), CannotRead> {
+    if record.len() > MAX_PAYLOAD_BYTES {
+        return Err(CannotRead::TooLong);
+    }
+    let kind = Kind::of_record(record)?;
+    let Kind::SelfNote { password } = kind else {
+        return Err(CannotRead::WrongPlace);
+    };
+    let (block, len) = head(record, password)?;
+    at_least(record, len + NONCE_LEN + 1 + AEAD_TAG_LEN)?;
+    Ok((kind, block, len))
+}
+
+/// The password block, and the length of the header with it. Refuses costs
+/// that are not allowed, so no caller can reach Argon2 with them.
+fn head(record: &[u8], password: bool) -> Result<(Option<PasswordBlock>, usize), CannotRead> {
     if !password {
-        return Ok(HEADER_LEN);
+        return Ok((None, HEADER_LEN));
     }
     let end = HEADER_LEN + PASSWORD_BLOCK_LEN;
-    match record.get(end - 3..end) {
-        Some([1..=16, 10..=18, 1]) => Ok(end),
-        Some(_) => Err(CannotRead::PasswordCosts),
-        None => Err(CannotRead::Damaged),
-    }
+    let bytes = record
+        .get(HEADER_LEN..end)
+        .and_then(|b| b.try_into().ok())
+        .ok_or(CannotRead::Damaged)?;
+    let block = PasswordBlock::from_bytes(bytes).ok_or(CannotRead::PasswordCosts)?;
+    Ok((Some(block), end))
 }
 
 fn at_least(record: &[u8], len: usize) -> Result<(), CannotRead> {

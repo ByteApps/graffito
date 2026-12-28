@@ -14,7 +14,7 @@ use crate::decode::decode_transaction;
 
 // --- helpers ---
 
-fn vectors() -> Value {
+pub(super) fn vectors() -> Value {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../docs/note-format-vectors.json"
@@ -23,7 +23,7 @@ fn vectors() -> Value {
 }
 
 /// The rows of a group. A group that is missing or empty fails the test.
-fn rows<'a>(all: &'a Value, group: &str) -> &'a [Value] {
+pub(super) fn rows<'a>(all: &'a Value, group: &str) -> &'a [Value] {
     let rows = all[group]
         .as_array()
         .unwrap_or_else(|| panic!("no group {group}"));
@@ -31,17 +31,17 @@ fn rows<'a>(all: &'a Value, group: &str) -> &'a [Value] {
     rows
 }
 
-fn text_of<'a>(row: &'a Value, field: &str) -> &'a str {
+pub(super) fn text_of<'a>(row: &'a Value, field: &str) -> &'a str {
     row[field]
         .as_str()
         .unwrap_or_else(|| panic!("no text {field} in {row}"))
 }
 
-fn bytes_of(row: &Value, field: &str) -> Vec<u8> {
+pub(super) fn bytes_of(row: &Value, field: &str) -> Vec<u8> {
     hex::decode(text_of(row, field)).unwrap()
 }
 
-fn number_of(row: &Value, field: &str) -> usize {
+pub(super) fn number_of(row: &Value, field: &str) -> usize {
     row[field]
         .as_u64()
         .unwrap_or_else(|| panic!("no number {field} in {row}"))
