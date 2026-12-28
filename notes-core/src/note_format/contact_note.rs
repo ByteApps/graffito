@@ -11,7 +11,7 @@ use super::kdf::kdf;
 use super::own_cards::{numbers_to_try, AllCardKeys, CardKeys};
 use super::parse::{Outpoint, ParsedTx};
 use super::password::{Costs, PasswordBlock, PASSWORD_BLOCK_LEN, SALT_LEN};
-use super::paths::{note_keys, COPY_KEY};
+use super::paths::{network_byte, note_keys, COPY_KEY};
 use super::read::{
     contact_note_parts, CannotRead, ContactNoteParts, Note, AEAD_TAG_LEN, COMMITMENT_LEN,
     MAX_RECIPIENTS, WRAP_LEN,
@@ -51,6 +51,13 @@ impl SentNoteKey {
             network,
             secret: *kdf("copy-key", &[&child.key], &[b"copy-secret"]),
         })
+    }
+
+    /// `P` of a setup note with this input 0 to the holder of `to` (8.10).
+    pub(super) fn pair_key(&self, setup: &Outpoint, to: &Card) -> Zeroizing<[u8; 32]> {
+        let network = [network_byte(self.network)];
+        let info: [&[u8]; 4] = [&network, setup, to.receive_key(), to.proof_key()];
+        kdf("pair-key", &[&self.secret], &info)
     }
 
     /// `K` (8.6, step 5).
@@ -119,6 +126,15 @@ impl SealedNote {
             recipients: recipients.iter().map(|r| r.script_pubkey.clone()).collect(),
             record,
         })
+    }
+
+    pub(super) fn has_password(&self) -> bool {
+        self.record.get(2) == Some(&Kind::ContactNote { password: true }.byte())
+    }
+
+    /// `ctx`, if the record can be read.
+    pub(super) fn context(&self, network: Network) -> Option<[u8; 32]> {
+        self.read(network).ok().map(|opening| opening.ctx)
     }
 
     /// The parts, `ctx` and `kem_hash` (8.7, steps 1 and 2).
@@ -211,7 +227,9 @@ impl Opening<'_> {
         let inner = open_aad(&body_key, &aad, self.parts.sealed)
             .map(Zeroizing::new)
             .map_err(|_| OpenError::CannotRead(CannotRead::Body))?;
-        Content::read(inner, self.network, self.parts.entries.len()).map_err(OpenError::CannotRead)
+        let password = self.parts.block.is_some();
+        Content::read(inner, self.network, self.parts.entries.len(), password)
+            .map_err(OpenError::CannotRead)
     }
 }
 
@@ -349,6 +367,19 @@ pub(super) fn seal_contact_note(
 ) -> Result<Vec<u8>, SealError> {
     let password = with_costs(password)?;
     seal_with(key, first_input, to, from, text, password, random_bytes)
+}
+
+/// [`seal_contact_note`] for one recipient, with the key for later notes to it in item
+/// `03` (8.10).
+pub(super) fn seal_setup_note(
+    key: &SentNoteKey,
+    first_input: &Outpoint,
+    to: &Card,
+    from: &SenderCard<'_>,
+    text: &str,
+) -> Result<Vec<u8>, SealError> {
+    let from = from.with_pair_key(&key.pair_key(first_input, to));
+    seal_contact_note(key, first_input, &[to], &from, text, None)
 }
 
 /// [`seal_contact_note`] with the costs and the source of random bytes as arguments.

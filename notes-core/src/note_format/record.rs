@@ -19,12 +19,19 @@ const PASSWORD: u8 = 0x80;
 /// Header and 32 bytes: a card hash or a card pointer.
 const HASH_RECORD_LEN: usize = HEADER_LEN + 32;
 
-/// The kinds of 6.1 that this version knows. The pair-key note (`05`, `85`)
-/// is not one of them yet, so it cannot be read.
+/// The kinds of 6.1 that this version knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    SelfNote { password: bool },
-    ContactNote { password: bool },
+    SelfNote {
+        password: bool,
+    },
+    ContactNote {
+        password: bool,
+    },
+    /// A note under a pair key (8.10).
+    PairNote {
+        password: bool,
+    },
     Card,
     CardPointer,
     CardHash,
@@ -39,6 +46,8 @@ impl Kind {
             Kind::SelfNote { password: true } => 0x01 | PASSWORD,
             Kind::ContactNote { password: false } => 0x02,
             Kind::ContactNote { password: true } => 0x02 | PASSWORD,
+            Kind::PairNote { password: false } => 0x05,
+            Kind::PairNote { password: true } => 0x05 | PASSWORD,
             Kind::Card => 0x03,
             Kind::CardPointer => 0x04,
             Kind::CardHash => 0x06,
@@ -53,6 +62,8 @@ impl Kind {
             0x81 => Kind::SelfNote { password: true },
             0x02 => Kind::ContactNote { password: false },
             0x82 => Kind::ContactNote { password: true },
+            0x05 => Kind::PairNote { password: false },
+            0x85 => Kind::PairNote { password: true },
             0x03 => Kind::Card,
             0x04 => Kind::CardPointer,
             0x06 => Kind::CardHash,

@@ -152,7 +152,7 @@ fn here() -> ChainSource {
     ChainSource::named("a node, regtest")
 }
 
-fn word(end: WalkEnd) -> &'static str {
+pub(super) fn word(end: WalkEnd) -> &'static str {
     match end {
         WalkEnd::Proven(_) => "proven",
         WalkEnd::WaitingForConfirmation => "waiting-for-confirmation",
