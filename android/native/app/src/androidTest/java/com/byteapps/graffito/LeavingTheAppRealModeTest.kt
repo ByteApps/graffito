@@ -418,6 +418,7 @@ class LeavingTheAppRealModeTest {
         val was = activity.resources.configuration.orientation
         assertFalse("the key is dropped", leave("home before a rotation"))
         var from = mark()
+        homeSettles()
         rotateAwayFrom(was)
         comeBack()
         for (again in 1..2) {
@@ -425,6 +426,8 @@ class LeavingTheAppRealModeTest {
             TestEnv.record("the emulator's display did not turn with the return, once more")
             assertEquals("no second leaving was reported", emptyList<String>(), since(from).filter { it.startsWith("away ") })
             leave("home, the display had not turned")
+            homeSettles()
+            turnAfresh(was)
             from = mark()
             comeBack()
         }
@@ -457,10 +460,30 @@ class LeavingTheAppRealModeTest {
         return displayRotation() != upright
     }
 
+    /**
+     * The animation to the home screen has ended. A return in the middle of it makes the emulator begin the turn, drop it
+     * and leave the display upright for good (CI, #253: three returns, each about half a second after Home).
+     */
+    private fun homeSettles() {
+        try {
+            inst.uiAutomation.waitForIdle(1_000, 10_000)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            TestEnv.record("the home screen was not quiet within 10 s")
+        }
+    }
+
     private fun rotateAwayFrom(orientation: Int) {
         savedRotation = TestEnv.getSetting("system", "accelerometer_rotation") to TestEnv.getSetting("system", "user_rotation")
-        TestEnv.applyRotation("0", if (orientation == Configuration.ORIENTATION_PORTRAIT) "1" else "0")
+        TestEnv.applyRotation("0", turnedFrom(orientation))
     }
+
+    /** The rotation set back and then away again: a dropped turn is not tried again for a setting that stays the same. */
+    private fun turnAfresh(orientation: Int) {
+        TestEnv.applyRotation("0", if (turnedFrom(orientation) == "1") "0" else "1")
+        TestEnv.applyRotation("0", turnedFrom(orientation))
+    }
+
+    private fun turnedFrom(orientation: Int) = if (orientation == Configuration.ORIENTATION_PORTRAIT) "1" else "0"
 
     @Test fun openPrivateKeysAreClosedOnReturn() {
         launchWithSavedKey()

@@ -59,7 +59,7 @@ Contract changes are additive only while screen work is running, and each is its
 
 ## Chain backends
 
-The app reads and broadcasts through one `Transport` seam in `app-core/src/chain/`, and the URL picks the backend. **Esplora** is the default HTTP API. **Bitcoin Core RPC** talks to the user's own node: it takes Esplora-shaped paths and answers from JSON-RPC, using a ranged watch-only descriptor wallet for address history, so the scan and compose code does not change. **Electrum** speaks the Electrum protocol over TCP to a personal server, with no credentials. All HTTP goes through one transport with a request pacer and 429 backoff, and operations queue through `app-core/src/netq.rs`.
+The app reads and broadcasts through one `Transport` seam in `app-core/src/chain/`, and the URL picks the backend. **Esplora** is the default HTTP API. **Bitcoin Core RPC** talks to the user's own node: it takes Esplora-shaped paths and answers from JSON-RPC, using a ranged watch-only descriptor wallet for address history, so the scan and compose code does not change. A notebook is registered there before every scan (`ChainClient::register_notebooks`): one import for all new ones, and an error unless the node has finished its search. **Electrum** speaks the Electrum protocol over TCP to a personal server, with no credentials. All HTTP goes through one transport with a request pacer and 429 backoff, and operations queue through `app-core/src/netq.rs`.
 
 ## Randomness
 

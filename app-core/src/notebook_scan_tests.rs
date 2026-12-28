@@ -92,6 +92,10 @@ fn spend(from: &Transaction, vout: u32, chain: u32, index: u32, output: Vec<TxOu
 struct Chain {
     txs: Vec<(Transaction, Option<u64>)>,
     paths: RefCell<Vec<String>>,
+    /// How many paths each list had.
+    lists: RefCell<Vec<usize>>,
+    /// The answers to the list with this number come one short.
+    short_list: Option<usize>,
     /// The request with this number fails, counted from 0.
     fail_at: Option<usize>,
     /// Bytes served for an id instead of its own.
@@ -109,6 +113,8 @@ struct Chain {
     hides_waiting: Cell<u32>,
     /// A transaction that appears once the numbers of this address were given.
     arrives: Option<(String, Transaction)>,
+    /// A transaction that is gone once the numbers of this address were given.
+    leaves: Option<(String, String)>,
 }
 
 impl Chain {
@@ -122,12 +128,14 @@ impl Chain {
 
     fn known(&self) -> Vec<(&Transaction, Option<u64>)> {
         let mut known: Vec<_> = self.txs.iter().map(|(t, h)| (t, *h)).collect();
-        if let Some((address, tx)) = &self.arrives {
-            let paths = self.paths.borrow();
-            let before = &paths[..paths.len().saturating_sub(1)];
-            if before.contains(&format!("/address/{address}")) {
-                known.push((tx, None));
-            }
+        let paths = self.paths.borrow();
+        let before = &paths[..paths.len().saturating_sub(1)];
+        let given = |address: &str| before.contains(&format!("/address/{address}"));
+        if let Some((_, tx)) = self.arrives.as_ref().filter(|(address, _)| given(address)) {
+            known.push((tx, None));
+        }
+        if let Some((_, gone)) = self.leaves.as_ref().filter(|(address, _)| given(address)) {
+            known.retain(|(t, _)| shown(t) != *gone);
         }
         known
     }
@@ -215,6 +223,16 @@ impl Transport for &Chain {
         .to_string())
     }
 
+    fn get_texts(&self, paths: &[String]) -> Result<Vec<String>, Error> {
+        let number = self.lists.borrow().len();
+        self.lists.borrow_mut().push(paths.len());
+        let mut texts = paths.iter().map(|p| self.get_text(p)).collect::<Result<Vec<_>, _>>()?;
+        if self.short_list == Some(number) {
+            texts.pop();
+        }
+        Ok(texts)
+    }
+
     fn post_text(&self, _: &str, _: String) -> Result<String, Error> {
         panic!("a scan sends nothing")
     }
@@ -268,6 +286,27 @@ fn an_empty_notebook_costs_one_question_per_address_within_the_gap() {
     let paths = chain.requests();
     assert_eq!(paths.len(), 40);
     no_path_twice(&paths);
+    assert_eq!(*chain.lists.borrow(), [40]);
+}
+
+#[test]
+fn addresses_and_transactions_are_asked_in_lists() {
+    let mut chain = confirmed(&three_notes());
+    let (first, mut book) = scan(&chain);
+    // Both chains with the gap; what the answers add to it, with the mailboxes;
+    // the 4 transactions.
+    assert_eq!(chain.lists.take(), [40, 250, 4]);
+    refresh(&chain, &mut book, &first, 0);
+    assert_eq!(chain.lists.take(), [6]);
+    // A list that comes back one short is an error, whichever it is.
+    let saved = book.clone();
+    for short in 0..3 {
+        chain.short_list = Some(short);
+        let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None, Reach::Everything);
+        assert!(matches!(failed, Err(Error::Json(m)) if m.contains("every question")), "list {short}");
+        assert_eq!(chain.lists.take().len(), short + 1);
+        assert_eq!(book, saved);
+    }
 }
 
 #[test]
@@ -450,20 +489,23 @@ fn an_unsigned_transaction_on_an_own_coin_is_not_own() {
 }
 
 /// A source on which every address has history.
-struct AllUsed;
+#[derive(Default)]
+struct AllUsed(Cell<usize>);
 
 impl NotebookSource for AllUsed {
-    fn stats(&self, _: &str) -> Result<AddrStats, Error> {
+    fn stats(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error> {
+        self.0.set(self.0.get() + addresses.len());
         let (chain_tx_count, chain_funded, chain_spent) = (1, 0, 0);
         let (mempool_tx_count, mempool_funded, mempool_spent) = (0, 0, 0);
-        Ok(AddrStats { chain_tx_count, chain_funded, chain_spent, mempool_tx_count, mempool_funded, mempool_spent })
+        let one = AddrStats { chain_tx_count, chain_funded, chain_spent, mempool_tx_count, mempool_funded, mempool_spent };
+        Ok(vec![one; addresses.len()])
     }
     fn history(&self, _: &str) -> Result<Vec<EsploraTx>, Error> {
         let status = serde_json::json!({"confirmed": true, "block_height": 1});
         let tx = serde_json::json!({"txid": "11".repeat(32), "vin": [], "vout": [], "status": status});
         Ok(vec![serde_json::from_value(tx).unwrap()])
     }
-    fn raw_tx(&self, _: &str) -> Result<String, Error> {
+    fn raw_txs(&self, _: &[&str]) -> Result<Vec<String>, Error> {
         panic!("the scan never gets to the transactions")
     }
 }
@@ -471,8 +513,10 @@ impl NotebookSource for AllUsed {
 #[test]
 fn a_server_that_calls_every_address_used_does_not_scan_for_ever() {
     let mut book = AddressBook::new(&notebook()).unwrap();
-    let failed = scan_notebook(&AllUsed, &notebook(), &mut book, None, Reach::Everything);
+    let source = AllUsed::default();
+    let failed = scan_notebook(&source, &notebook(), &mut book, None, Reach::Everything);
     assert!(matches!(failed, Err(Error::Json(m)) if m.contains("too many")));
+    assert!((9_000..=MOST_ADDRESSES).contains(&source.0.get()), "{:?}", source.0);
 }
 
 #[test]
@@ -571,6 +615,10 @@ fn quiet(txs: &[Transaction], cards: u16) -> BTreeSet<(u32, u32)> {
 
 fn same(a: &NotebookScan, b: &NotebookScan) {
     assert_eq!(a.coins, b.coins);
+    let asked = |s: &NotebookScan| {
+        s.addresses.iter().map(|(spk, a)| (spk.clone(), a.place, a.stats.clone(), a.txids.clone())).collect::<Vec<_>>()
+    };
+    assert_eq!(asked(a), asked(b));
     assert_eq!(a.spends, b.spends);
     let shown = |s: &NotebookScan| {
         let all = s.transactions.iter();
@@ -825,6 +873,18 @@ fn a_list_that_leaves_out_a_waiting_spend_of_ours_is_asked_twice_then_refused() 
 }
 
 #[test]
+fn a_waiting_spend_that_is_dropped_between_the_two_answers_is_no_error() {
+    let txs = three_notes();
+    let spent = spend(&txs[3], 0, 1, 2, vec![pay(stranger(), 19_000)]);
+    let mut chain = confirmed(&txs);
+    chain.leaves = Some((notebook().address(CHANGE, 2).unwrap().address, shown(&spent)));
+    chain.txs.push((spent, None));
+    let (found, _) = scan(&chain);
+    assert_eq!(found.transactions.len(), 4);
+    assert_eq!(free(&found), [(1, 2, 20_000)]);
+}
+
+#[test]
 fn a_spend_is_counted_when_the_list_cut_the_payment_that_made_the_coin() {
     let made = from_outside(0, vec![pay(mine(RECEIVE, 1), 50_000)]);
     let spent = spend(&made, 0, 0, 1, vec![pay(stranger(), 49_000)]);
@@ -905,6 +965,78 @@ fn a_saved_result_loads_equal_and_refreshes_as_cheaply() {
 }
 
 #[test]
+fn a_mailbox_that_was_never_used_is_not_in_the_file_and_is_there_again_after_loading() {
+    let mut chain = confirmed(&three_notes());
+    let paid = notebook().mailbox(3).unwrap();
+    chain.txs.push((from_outside(5, vec![pay(paid.spk.clone().into(), 5_000)]), Some(101)));
+    let (first, mut book) = scan(&chain);
+    let text = first.to_json().unwrap();
+    for card in (0..=u8::MAX).filter(|card| *card != 3) {
+        let mailbox = notebook().mailbox(card).unwrap();
+        assert!(!text.contains(&hex::encode(&mailbox.spk)) && !text.contains(&mailbox.address), "card {card}");
+    }
+    assert!(text.contains(&hex::encode(&paid.spk)));
+    // 255 left out, at about 100 bytes and more for each.
+    assert!(text.len() < 15_000, "{}", text.len());
+
+    let loaded = NotebookScan::from_json(&text, &notebook()).unwrap();
+    same(&loaded, &first);
+    let far = notebook().mailbox(200).unwrap();
+    assert_eq!(loaded.place_of(&far.spk), Some(Place { chain: 0, index: 400 }));
+    assert_eq!(loaded.history_of(RECEIVE, 400), Some(History::None));
+
+    // A payment to a far mailbox by a note of ours: both lead to it, with the same
+    // questions.
+    let txs = three_notes();
+    let note = spend(&txs[3], 0, 1, 2, vec![pay(mine(CHANGE, 3), 10_000), pay(far.spk.clone().into(), 9_000)]);
+    chain.txs.push((note, None));
+    chain.requests();
+    let mut other_book = book.clone();
+    let unsaved = refresh(&chain, &mut book, &first, 0);
+    let asked = chain.requests();
+    let saved = refresh(&chain, &mut other_book, &loaded, 0);
+    assert_eq!(chain.requests(), asked);
+    same(&saved, &unsaved);
+    assert_eq!(book, other_book);
+    assert!(coins(&saved).contains(&(0, 400, 9_000)));
+}
+
+#[test]
+fn only_the_mailboxes_that_were_asked_come_back() {
+    // Without any history the scan ends after the gap.
+    let chain = Chain::default();
+    let (empty, mut book) = scan(&chain);
+    let load = |scan: &NotebookScan| NotebookScan::from_json(&scan.to_json().unwrap(), &notebook()).unwrap();
+    same(&load(&empty), &empty);
+    assert_eq!(load(&empty).place_of(&notebook().mailbox(9).unwrap().spk), Some(Place { chain: 0, index: 18 }));
+    assert_eq!(load(&empty).place_of(&notebook().mailbox(10).unwrap().spk), None);
+    let refreshed = refresh(&chain, &mut book, &empty, 12);
+    same(&load(&refreshed), &refreshed);
+    assert!(load(&refreshed).place_of(&notebook().mailbox(12).unwrap().spk).is_some());
+}
+
+#[test]
+fn a_script_leads_to_its_place_and_to_its_notebook() {
+    let (found, _) = scan(&confirmed(&three_notes()));
+    for (chain, index) in [(RECEIVE, 1), (CHANGE, 2), (CHANGE, 22), (RECEIVE, 510)] {
+        let place = Place { chain: chain as u32, index };
+        assert_eq!(found.place_of(mine(chain, index).as_bytes()), Some(place));
+    }
+    let other = notebook_at(1).unwrap().address(RECEIVE, 1).unwrap();
+    for script in [stranger().as_bytes(), &other.spk[..], &[]] {
+        assert_eq!(found.place_of(script), None);
+    }
+    // The form that the check before sending takes.
+    let notebook = notebook();
+    type FindOwn<'a> = dyn Fn(&[u8]) -> Option<(&'a Notebook, Place)> + 'a;
+    fn ask(own: &FindOwn, script: &[u8]) -> Option<Place> {
+        own(script).map(|(_, place)| place)
+    }
+    let own = |script: &[u8]| found.place_of(script).map(|place| (&notebook, place));
+    assert_eq!(ask(&own, mine(CHANGE, 2).as_bytes()), Some(Place { chain: 1, index: 2 }));
+}
+
+#[test]
 fn a_saved_result_that_is_not_as_written_is_refused() {
     let (first, _) = scan(&confirmed(&three_notes()));
     let good: serde_json::Value = serde_json::from_str(&first.to_json().unwrap()).unwrap();
@@ -916,7 +1048,10 @@ fn a_saved_result_that_is_not_as_written_is_refused() {
         change(&mut v);
         assert!(load(&v).is_err(), "{v}");
     };
-    damaged(&|v| v["version"] = 2.into());
+    damaged(&|v| v["version"] = 3.into());
+    damaged(&|v| drop(v.as_object_mut().unwrap().remove("unused_mailboxes")));
+    damaged(&|v| v["unused_mailboxes"][0] = 256.into());
+    damaged(&|v| v["unused_mailboxes"][1] = v["unused_mailboxes"][0].clone());
     damaged(&|v| v["network"] = "signet".into());
     damaged(&|v| v["notebook"] = 1.into());
     damaged(&|v| v["account"] = "another".into());
@@ -944,7 +1079,10 @@ fn a_saved_result_that_is_not_as_written_is_refused() {
     assert!(NotebookScan::from_json("{", &notebook()).is_err());
     let text = good.to_string();
     assert!(NotebookScan::from_json(&text, &notebook_at(1).unwrap()).is_err());
-    let newer = text.replace("\"version\":1", "\"version\":2");
+    let versioned = |v: u32| text.replace("\"version\":2", &format!("\"version\":{v}"));
+    // The version before had the address of every mailbox.
+    assert!(NotebookScan::from_json(&versioned(1), &notebook()).unwrap_err().to_string().contains("cannot be read"));
+    let newer = versioned(3);
     let message = NotebookScan::from_json(&newer, &notebook()).unwrap_err().to_string();
     assert!(message.contains("newer version"), "{message}");
 }

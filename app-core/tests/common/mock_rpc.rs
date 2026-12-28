@@ -39,10 +39,17 @@ pub enum MockResponse {
     /// (a bare 401, no JSON at all). The only case where what the client
     /// must report comes from the STATUS rather than the envelope.
     Status(u16),
+    /// The connection is closed without an answer.
+    Drop,
 }
+
+/// Answers from the params, for a node whose state changes.
+type Script = Arc<dyn Fn(&serde_json::Value) -> MockResponse + Send + Sync>;
 
 #[derive(Default)]
 struct MockState {
+    /// Asked before `responses`.
+    scripts: HashMap<String, Script>,
     responses: HashMap<String, MockResponse>,
     default: Option<MockResponse>,
     calls: Vec<(String, serde_json::Value)>,
@@ -78,6 +85,11 @@ impl MockRpcServer {
     /// method already set overwrite the earlier scripting.
     pub fn set(&self, method: &str, response: MockResponse) {
         self.state.lock().unwrap().responses.insert(method.to_string(), response);
+    }
+
+    /// Like [`Self::set`], with an answer that depends on the params.
+    pub fn script(&self, method: &str, answer: impl Fn(&serde_json::Value) -> MockResponse + Send + Sync + 'static) {
+        self.state.lock().unwrap().scripts.insert(method.to_string(), Arc::new(answer));
     }
 
     /// Response for any method NOT explicitly `set` — defaults to a
@@ -153,14 +165,17 @@ fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<MockState>>) {
 
     let response = {
         let mut s = state.lock().unwrap();
-        s.calls.push((method.clone(), params));
-        s.responses
-            .get(&method)
-            .cloned()
+        s.calls.push((method.clone(), params.clone()));
+        let scripted = s.scripts.get(&method).map(|answer| answer(&params));
+        scripted
+            .or_else(|| s.responses.get(&method).cloned())
             .or_else(|| s.default.clone())
             .unwrap_or(MockResponse::Err { code: -32601, message: format!("mock: no scripted response for {method}") })
     };
 
+    if let MockResponse::Drop = response {
+        return;
+    }
     if let MockResponse::Status(code) = response {
         let reason = if code == 401 { "Unauthorized" } else { "Error" };
         let _ = stream.write_all(
@@ -174,7 +189,7 @@ fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<MockState>>) {
         MockResponse::Err { code, message } => {
             serde_json::json!({"result": null, "error": {"code": code, "message": message}, "id": id})
         }
-        MockResponse::Status(_) => unreachable!("handled above"),
+        MockResponse::Status(_) | MockResponse::Drop => unreachable!("handled above"),
     };
     let body_bytes = serde_json::to_vec(&body_json).unwrap();
     let response_text = format!(

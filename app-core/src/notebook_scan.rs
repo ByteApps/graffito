@@ -17,6 +17,7 @@ use notes_core::note_format::signed::Signed;
 use notes_core::Network;
 use serde::{Deserialize, Serialize};
 
+use crate::chain::places::{txid_from_hex, txid_hex};
 use crate::chain::{AddrStats, ChainClient, EsploraTx, Transport};
 use crate::funding::DerivedAddr;
 use crate::notebook_account::{
@@ -24,30 +25,32 @@ use crate::notebook_account::{
 };
 use crate::Error;
 
-/// The version of the saved result that this code reads and writes.
-pub const SCAN_VERSION: u32 = 1;
+/// The version of the saved result that this code reads and writes. Version 1, which
+/// no released app wrote, had the address of every mailbox and is refused.
+pub const SCAN_VERSION: u32 = 2;
 
 /// A server that reports history on every address would keep a scan going for
 /// ever. No notebook needs this many.
 const MOST_ADDRESSES: usize = 10_000;
 
 /// What a scan asks a chain source. [`ChainClient`] answers all of it for every
-/// backend.
+/// backend. The answers to a list come one for each, in the order asked: a list
+/// goes to the server at once where the backend can do that.
 pub trait NotebookSource {
-    fn stats(&self, address: &str) -> Result<AddrStats, Error>;
+    fn stats(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error>;
     fn history(&self, address: &str) -> Result<Vec<EsploraTx>, Error>;
-    fn raw_tx(&self, txid: &str) -> Result<String, Error>;
+    fn raw_txs(&self, txids: &[&str]) -> Result<Vec<String>, Error>;
 }
 
 impl<T: Transport> NotebookSource for ChainClient<T> {
-    fn stats(&self, address: &str) -> Result<AddrStats, Error> {
-        self.address_stats(address)
+    fn stats(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error> {
+        self.address_stats_many(addresses)
     }
     fn history(&self, address: &str) -> Result<Vec<EsploraTx>, Error> {
         self.full_history(address)
     }
-    fn raw_tx(&self, txid: &str) -> Result<String, Error> {
-        self.fetch_tx_hex(txid)
+    fn raw_txs(&self, txids: &[&str]) -> Result<Vec<String>, Error> {
+        self.fetch_tx_hex_many(txids)
     }
 }
 
@@ -108,12 +111,31 @@ struct Asked {
     txids: BTreeSet<Txid>,
 }
 
+/// The numbers of an address without any history.
+const UNUSED: AddrStats = AddrStats {
+    chain_tx_count: 0,
+    chain_funded: 0,
+    chain_spent: 0,
+    mempool_tx_count: 0,
+    mempool_funded: 0,
+    mempool_spent: 0,
+};
+
+impl Asked {
+    /// The card whose mailbox this is, if the answer was that nothing ever paid it.
+    fn unused_mailbox(&self) -> Option<u8> {
+        let card = u8::try_from(self.place.index / 2).ok()?;
+        let is_mailbox = self.place.chain == RECEIVE as u32 && self.place.index == mailbox_index(card);
+        (is_mailbox && self.stats == UNUSED && self.txids.is_empty()).then_some(card)
+    }
+}
+
 /// What one scan of one notebook found.
 #[derive(Debug, Clone)]
 pub struct NotebookScan {
     pub number: u32,
     network: Network,
-    /// The first receive address: tells which notebook of which phrase this is.
+    /// [`Notebook::account_tag`]: tells which notebook of which phrase this is.
     account: String,
     pub transactions: BTreeMap<Txid, ScannedTx>,
     pub coins: Vec<ScannedCoin>,
@@ -138,7 +160,14 @@ impl NotebookScan {
 
     /// For [`notes_core::note_format::coins::Facts::is_own`].
     pub fn is_own(&self, script: &[u8]) -> bool {
-        self.addresses.contains_key(script)
+        self.place_of(script).is_some()
+    }
+
+    /// Where in the notebook a script is, used or not. `None` for a stranger's, and for
+    /// an address of the notebook that no scan has asked yet: one that the book gave
+    /// since the last scan can be that.
+    pub fn place_of(&self, script: &[u8]) -> Option<Place> {
+        self.addresses.get(script).map(|a| a.place)
     }
 
     /// What the last answer for an address was, or more if a transaction of this
@@ -184,7 +213,7 @@ pub fn scan_notebook(
     // A copy to work on. Reading it back refuses the book of another notebook.
     let mut marked = AddressBook::from_json(&book.to_json()?, notebook)?;
     if let Some(before) = before {
-        if (before.network, &before.account) != (notebook.network(), &account_of(notebook)?) {
+        if (before.network, &before.account) != (notebook.network(), &notebook.account_tag()?) {
             return Err(Error::Store("the last result belongs to another notebook".into()));
         }
     }
@@ -221,10 +250,6 @@ pub fn find_notebooks(
     Ok(found)
 }
 
-fn account_of(notebook: &Notebook) -> Result<String, Error> {
-    Ok(notebook.address(RECEIVE, 0)?.address)
-}
-
 fn history_in(stats: &AddrStats) -> History {
     if stats.chain_tx_count > 0 {
         History::Confirmed
@@ -233,20 +258,6 @@ fn history_in(stats: &AddrStats) -> History {
     } else {
         History::None
     }
-}
-
-/// The id in the order of the bytes, from the hex that servers write.
-fn txid_from_hex(text: &str) -> Result<Txid, Error> {
-    let mut id = [0; 32];
-    hex::decode_to_slice(text, &mut id).map_err(|_| Error::Json("a transaction id that is none".into()))?;
-    id.reverse();
-    Ok(id)
-}
-
-fn txid_hex(id: &Txid) -> String {
-    let mut id = *id;
-    id.reverse();
-    hex::encode(id)
 }
 
 /// One scan while it runs.
@@ -294,9 +305,8 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             if ask.is_empty() {
                 break;
             }
-            for address in ask {
-                let (chain, index) = (address.chain, address.index);
-                restore.answer(chain, index, self.ask(address)?)?;
+            for (chain, index, history) in self.ask(ask)? {
+                restore.answer(chain, index, history)?;
             }
         }
         self.fetch_listed()
@@ -331,9 +341,8 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         let mut near = BTreeMap::new();
         let mut derived = [0, 0];
         while !next.is_empty() {
-            for (chain, index) in std::mem::take(&mut next) {
-                self.ask(self.notebook.address(chain, index)?)?;
-            }
+            let ask = std::mem::take(&mut next).into_iter();
+            self.ask(ask.map(|(chain, index)| self.notebook.address(chain, index)).collect::<Result<_, _>>()?)?;
             self.fetch_listed()?;
             for chain in [RECEIVE, CHANGE] {
                 let used = |a: &&Asked| a.place.chain == chain as u32 && history_in(&a.stats) != History::None;
@@ -366,13 +375,25 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         txids.iter().any(|id| before(id).is_some_and(|t| t.height.is_none()))
     }
 
-    fn ask(&mut self, address: DerivedAddr) -> Result<History, Error> {
-        if self.asked.len() >= MOST_ADDRESSES {
+    /// The numbers of these addresses at once, then the lists of those that need
+    /// one. The answer is each one's chain, index and history.
+    fn ask(&mut self, addresses: Vec<DerivedAddr>) -> Result<Vec<(usize, u32, History)>, Error> {
+        if self.asked.len() + addresses.len() > MOST_ADDRESSES {
             return Err(Error::Json("the server reports history on too many addresses".into()));
         }
+        let names: Vec<&str> = addresses.iter().map(|a| a.address.as_str()).collect();
+        let stats = one_each(self.source.stats(&names)?, &names)?;
+        let mut found = Vec::new();
+        for (address, stats) in addresses.into_iter().zip(stats) {
+            found.push((address.chain, address.index, self.take(address, stats)?));
+        }
+        Ok(found)
+    }
+
+    /// Take the numbers of one address, with its list if there is a new one.
+    fn take(&mut self, address: DerivedAddr, mut stats: AddrStats) -> Result<History, Error> {
         let mut again = false;
-        let (stats, txids) = loop {
-            let stats = self.source.stats(&address.address)?;
+        let txids = loop {
             // A waiting transaction is asked about again even if the numbers are
             // the same: not every backend's numbers move when it is confirmed.
             // So is a list that was cut.
@@ -381,10 +402,10 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
                     old.stats == stats && !self.waits(&old.txids) && lists_all(&old.stats, old.txids.len())
                 });
             if let Some(old) = unchanged {
-                break (stats, old.txids.clone());
+                break old.txids.clone();
             }
             if history_in(&stats) == History::None {
-                break (stats, BTreeSet::new());
+                break BTreeSet::new();
             }
             let list = self.list(&address.address, &stats)?;
             // Servers cut long lists of waiting transactions, which a stranger
@@ -397,13 +418,15 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
                     *known = known.or(height);
                     ids.insert(id);
                 }
-                break (stats, ids);
+                break ids;
             }
             // A transaction can be confirmed or replaced between the two answers.
             if again {
                 return Err(Error::Json("the history of an address leaves out a spend".into()));
             }
             again = true;
+            let name = [address.address.as_str()];
+            stats = one_each(self.source.stats(&name)?, &name)?.remove(0);
         };
         let history = history_in(&stats);
         let place = Place { chain: address.chain as u32, index: address.index };
@@ -435,9 +458,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
 
     /// How much of the address's coins the waiting transactions of a list spend.
     fn listed_spend(&mut self, list: &[(Txid, Option<u64>)], spk: &[u8]) -> Result<u64, Error> {
-        for (id, _) in list {
-            self.hold(id)?;
-        }
+        self.hold(&list.iter().map(|(id, _)| *id).collect())?;
         let mut coins = BTreeMap::new();
         for (id, _) in list.iter().filter(|(_, height)| height.is_none()) {
             for input in self.fetched[id].1.inputs().to_vec() {
@@ -445,7 +466,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
                 // The list can have cut the transaction that made the coin.
                 let key = input.witness.get(1).map(|key| hash160::Hash::hash(key).to_byte_array());
                 if key.is_some_and(|key| spk.ends_with(&key)) {
-                    self.hold(&made_by)?;
+                    self.hold(&BTreeSet::from([made_by]))?;
                 }
                 let coin = self.fetched.get(&made_by).and_then(|(_, tx)| tx.output_at(&input.spends));
                 if let Some(coin) = coin.filter(|coin| coin.script_pubkey == spk) {
@@ -458,24 +479,28 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
 
     /// The bytes of every listed transaction that is not held yet.
     fn fetch_listed(&mut self) -> Result<(), Error> {
-        let listed: BTreeSet<Txid> = self.addresses.values().flat_map(|a| &a.txids).copied().collect();
-        listed.iter().try_for_each(|id| self.hold(id))
+        self.hold(&self.addresses.values().flat_map(|a| &a.txids).copied().collect())
     }
 
-    /// Have the bytes of one transaction. Those of one that was refused as a spend
-    /// are asked for again.
-    fn hold(&mut self, id: &Txid) -> Result<(), Error> {
-        if self.fetched.contains_key(id) {
-            return Ok(());
+    /// Have the bytes of these transactions. Those of one that was refused as a
+    /// spend are asked for again.
+    fn hold(&mut self, ids: &BTreeSet<Txid>) -> Result<(), Error> {
+        let mut missing = Vec::new();
+        for id in ids {
+            if self.fetched.contains_key(id) {
+                continue;
+            }
+            let earlier = self.earlier.iter().map(|(scan, _)| scan);
+            let good = |scan: &&NotebookScan| !scan.refused.iter().any(|(_, by)| by == id);
+            let held = self.before.into_iter().chain(earlier).filter(good).find_map(|scan| scan.transactions.get(id));
+            match held {
+                Some(t) => drop(self.fetched.insert(*id, (t.raw.clone(), t.tx.clone()))),
+                None => missing.push(*id),
+            }
         }
-        let earlier = self.earlier.iter().map(|(scan, _)| scan);
-        let good = |scan: &&NotebookScan| !scan.refused.iter().any(|(_, by)| by == id);
-        let held = self.before.into_iter().chain(earlier).filter(good).find_map(|scan| scan.transactions.get(id));
-        let found = match held {
-            Some(t) => (t.raw.clone(), t.tx.clone()),
-            None => fetch(self.source, id)?,
-        };
-        self.fetched.insert(*id, found);
+        if !missing.is_empty() {
+            self.fetched.extend(fetch(self.source, &missing)?);
+        }
         Ok(())
     }
 
@@ -516,7 +541,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         let mut scan = NotebookScan {
             number: self.notebook.number(),
             network: self.notebook.network(),
-            account: account_of(self.notebook)?,
+            account: self.notebook.account_tag()?,
             transactions,
             coins: Vec::new(),
             addresses: self.addresses,
@@ -539,14 +564,28 @@ fn unread(raw: Vec<u8>, tx: ParsedTx, height: Option<u64>) -> ScannedTx {
     ScannedTx { raw, tx, height, whose: Whose::Other, class }
 }
 
-fn fetch(source: &impl NotebookSource, id: &Txid) -> Result<(Vec<u8>, ParsedTx), Error> {
-    let not_it = || Error::Json("the server's transaction is not the one that was asked for".into());
-    let raw = hex::decode(source.raw_tx(&txid_hex(id))?).map_err(|_| not_it())?;
-    let tx = ParsedTx::parse(&raw).map_err(|_| not_it())?;
-    if tx.txid() != *id {
-        return Err(not_it());
+/// A list with an answer missing or too many says nothing about any of them.
+fn one_each<T>(answers: Vec<T>, asked: &[&str]) -> Result<Vec<T>, Error> {
+    if answers.len() != asked.len() {
+        return Err(Error::Json("the server did not answer every question".into()));
     }
-    Ok((raw, tx))
+    Ok(answers)
+}
+
+fn fetch(source: &impl NotebookSource, ids: &[Txid]) -> Result<BTreeMap<Txid, (Vec<u8>, ParsedTx)>, Error> {
+    let not_it = || Error::Json("the server's transaction is not the one that was asked for".into());
+    let names: Vec<String> = ids.iter().map(txid_hex).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut found = BTreeMap::new();
+    for (id, raw) in ids.iter().zip(one_each(source.raw_txs(&names)?, &names)?) {
+        let raw = hex::decode(raw).map_err(|_| not_it())?;
+        let tx = ParsedTx::parse(&raw).map_err(|_| not_it())?;
+        if tx.txid() != *id {
+            return Err(not_it());
+        }
+        found.insert(*id, (raw, tx));
+    }
+    Ok(found)
 }
 
 /// Coins, spends and whose each transaction is, from the transactions alone.
@@ -632,7 +671,12 @@ struct SavedScan {
     notebook: u32,
     account: String,
     transactions: Vec<SavedTx>,
+    /// All that were asked, but for `unused_mailboxes`.
     addresses: Vec<SavedAddress>,
+    /// The cards whose mailbox was asked and never used, by number and in order. The
+    /// file has neither the address nor the script of such a mailbox: the owner may not
+    /// have published it (docs/NOTE-FORMAT.md 7.3).
+    unused_mailboxes: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -660,9 +704,15 @@ impl NotebookScan {
             .values()
             .map(|t| SavedTx { raw: hex::encode(&t.raw), height: t.height })
             .collect();
-        let addresses = self.addresses.iter().map(|(spk, a)| {
+        let mut addresses = Vec::new();
+        let mut unused_mailboxes = Vec::new();
+        for (spk, a) in &self.addresses {
+            if let Some(card) = a.unused_mailbox() {
+                unused_mailboxes.push(card);
+                continue;
+            }
             let s = &a.stats;
-            SavedAddress {
+            addresses.push(SavedAddress {
                 chain: a.place.chain,
                 index: a.place.index,
                 script: hex::encode(spk),
@@ -675,9 +725,9 @@ impl NotebookScan {
                     s.mempool_spent,
                 ],
                 txids: a.txids.iter().map(txid_hex).collect(),
-            }
-        });
-        let addresses = addresses.collect();
+            });
+        }
+        unused_mailboxes.sort_unstable();
         let saved = SavedScan {
             version: SCAN_VERSION,
             network: self.network.as_str().into(),
@@ -685,6 +735,7 @@ impl NotebookScan {
             account: self.account.clone(),
             transactions,
             addresses,
+            unused_mailboxes,
         };
         serde_json::to_string(&saved).map_err(|_| Error::Store("the notebook's history cannot be saved".into()))
     }
@@ -703,7 +754,7 @@ impl NotebookScan {
             _ => return Err(unreadable()),
         }
         let saved: SavedScan = serde_json::from_value(value).map_err(|_| unreadable())?;
-        let account = account_of(notebook)?;
+        let account = notebook.account_tag()?;
         let (network, number) = (notebook.network(), notebook.number());
         if (saved.network.as_str(), saved.notebook, &saved.account) != (network.as_str(), number, &account) {
             return Err(Error::Store("this saved history belongs to another notebook".into()));
@@ -746,6 +797,13 @@ impl NotebookScan {
             };
             let place = Place { chain: a.chain, index: a.index };
             if addresses.insert(derived.spk, Asked { place, stats, txids }).is_some() {
+                return Err(unreadable());
+            }
+        }
+        for card in saved.unused_mailboxes {
+            let mailbox = notebook.mailbox(card)?;
+            let place = Place { chain: RECEIVE as u32, index: mailbox.index };
+            if addresses.insert(mailbox.spk, Asked { place, stats: UNUSED, txids: BTreeSet::new() }).is_some() {
                 return Err(unreadable());
             }
         }

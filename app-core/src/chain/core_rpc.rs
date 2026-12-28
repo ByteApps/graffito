@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use notes_core::note_format::parse::{split_outpoint, Outpoint, Txid};
 use notes_core::Network;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -12,6 +13,7 @@ use crate::Error;
 
 use super::esplora_shape;
 use super::http_client::node_client;
+use super::places::{contradiction, tx_from_hex, txid_from_hex, txid_hex, BlockPlace, Spender, TxPlace};
 use super::transport::{send_error, Transport};
 
 /// An RPC user name and password taken out of a node URL.
@@ -498,6 +500,56 @@ struct RangedWatch {
     /// `ranged_lookup_or_widen`'s chunked widen, which keeps the two in
     /// lock-step).
     index: HashMap<String, (usize, u32)>,
+    /// From [`CoreRpcTransport::register`]: a wider import is checked and marked too.
+    registered: bool,
+}
+
+/// What the watch wallet says about the search for one registered account, as the label
+/// of the account's first address. The list of descriptors cannot say it: the node keeps
+/// a descriptor also when the search for its transactions failed or was cut short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SearchMark {
+    done: bool,
+    /// The last index of both chains.
+    end: u32,
+    /// Searched from this time on.
+    since: u64,
+    /// When the node was started that searches. 0 for a search that failed, or of which
+    /// it is not certain that the node was asked.
+    node_start: u64,
+}
+
+/// An account to import, for [`CoreRpcTransport::import_and_mark`].
+struct Account {
+    spec: WatchDescriptor,
+    first_address: String,
+    /// Whether the wallet has its addresses already.
+    watched: bool,
+}
+
+impl SearchMark {
+    const NAME: &'static str = "graffito-search";
+
+    fn label(&self) -> String {
+        let state = if self.done { "done" } else { "begun" };
+        format!("{}:{state}:{}:{}:{}", Self::NAME, self.end, self.since, self.node_start)
+    }
+
+    fn read(label: &str) -> Option<Self> {
+        let [name, state, end, since, node_start] = label.split(':').collect::<Vec<_>>().try_into().ok()?;
+        let done = match state {
+            "done" => true,
+            "begun" => false,
+            _ => return None,
+        };
+        let mark = SearchMark {
+            done,
+            end: end.parse().ok()?,
+            since: since.parse().ok()?,
+            node_start: node_start.parse().ok()?,
+        };
+        (name == Self::NAME).then_some(mark)
+    }
 }
 
 /// Structured result of [`CoreRpcTransport::preflight`] (plan §2.2/§2.3/U4)
@@ -546,6 +598,20 @@ enum RpcOutcome {
     BadResponse(String),
     /// The node URL does not parse, so there was no request ([`send_error`]).
     BadAddress(Error),
+}
+
+/// An outcome as the crate-wide [`Error`].
+fn result_of(outcome: RpcOutcome) -> Result<serde_json::Value, Error> {
+    match outcome {
+        RpcOutcome::Ok(v) => Ok(v),
+        RpcOutcome::RpcError { code, message } => Err(Error::Http(format!(
+            "bitcoind{}: {message}",
+            code.map(|c| format!(" [{c}]")).unwrap_or_default()
+        ))),
+        RpcOutcome::Transport(m) => Err(Error::Transport(m)),
+        RpcOutcome::BadResponse(m) => Err(Error::Http(m)),
+        RpcOutcome::BadAddress(e) => Err(e),
+    }
 }
 
 // `btc_to_sats` and `tx_touches` moved to [`esplora_shape`]
@@ -870,16 +936,7 @@ impl CoreRpcTransport {
     /// every route handler below uses except [`Self::getrawtransaction`],
     /// which needs the raw RPC code for the -5 → 404 mapping.
     fn rpc(&self, wallet: Option<&str>, method: &str, params: serde_json::Value) -> Result<serde_json::Value, Error> {
-        match self.call(wallet, method, params) {
-            RpcOutcome::Ok(v) => Ok(v),
-            RpcOutcome::RpcError { code, message } => Err(Error::Http(format!(
-                "bitcoind{}: {message}",
-                code.map(|c| format!(" [{c}]")).unwrap_or_default()
-            ))),
-            RpcOutcome::Transport(m) => Err(Error::Transport(m)),
-            RpcOutcome::BadResponse(m) => Err(Error::Http(m)),
-            RpcOutcome::BadAddress(e) => Err(e),
-        }
+        result_of(self.call(wallet, method, params))
     }
 
     /// U6: sends ONE `importdescriptors` call for `requests` (an array of
@@ -1451,7 +1508,7 @@ impl CoreRpcTransport {
                     requested_end
                 }
             };
-            let mut rw = RangedWatch { spec, source, imported_end: 0, index: HashMap::new() };
+            let mut rw = RangedWatch { spec, source, imported_end: 0, index: HashMap::new(), registered: false };
             Self::populate_index(&mut rw, 0, imported_end);
             rw.imported_end = imported_end;
             configured.push(rw);
@@ -1522,13 +1579,7 @@ impl CoreRpcTransport {
     /// (the highest index already seen as used) and prior history are
     /// untouched, so this is safe to call repeatedly.
     fn import_ranged(&self, spec: &WatchDescriptor, end: u32) -> Result<(), Error> {
-        let bare = spec.descriptor.split('#').next().unwrap_or(&spec.descriptor);
-        let info = self.rpc(None, "getdescriptorinfo", serde_json::json!([bare]))?;
-        let checksum = info
-            .get("checksum")
-            .and_then(|c| c.as_str())
-            .ok_or_else(|| Error::Json("getdescriptorinfo: missing checksum".into()))?;
-        let desc = format!("{bare}#{checksum}");
+        let request = self.import_request(spec, end)?;
         // U6: routed through `Self::import_descriptors` (was a direct
         // `self.rpc` call) so this path — which CAN also trigger a real
         // rescan whenever `spec.timestamp` is 0 or old (an imported seed
@@ -1539,8 +1590,150 @@ impl CoreRpcTransport {
         // which already receives a real caller-supplied birthday whenever
         // one is known (see `WatchDescriptor::timestamp`'s doc comment) —
         // nothing here defaults it to genesis.
-        self.import_descriptors(serde_json::json!([{"desc": desc, "timestamp": spec.timestamp, "range": [0, end]}]))?;
+        self.import_descriptors(serde_json::json!([request]))?;
         Ok(())
+    }
+
+    fn import_request(&self, spec: &WatchDescriptor, end: u32) -> Result<serde_json::Value, Error> {
+        let bare = spec.descriptor.split('#').next().unwrap_or(&spec.descriptor);
+        let info = self.rpc(None, "getdescriptorinfo", serde_json::json!([bare]))?;
+        let checksum = info
+            .get("checksum")
+            .and_then(|c| c.as_str())
+            .ok_or_else(|| Error::Json("getdescriptorinfo: missing checksum".into()))?;
+        Ok(serde_json::json!({"desc": format!("{bare}#{checksum}"), "timestamp": spec.timestamp, "range": [0, end]}))
+    }
+
+    /// Watch these accounts, and `Ok` only once the node has searched its chain for all
+    /// of them: [`super::ChainClient::register_notebooks`]. One import for all that are
+    /// missing, so one search of the chain.
+    ///
+    /// Unlike [`Self::watch_descriptors`] this believes a finished search only if a
+    /// [`SearchMark`] says so. A search whose answer was lost (it can outlast
+    /// [`Self::RESCAN_TIMEOUT`]) counts as finished once the wallet is idle and the node
+    /// was not started again since. The node does not tell a search that somebody stopped
+    /// (`abortrescan`) in that time from a finished one.
+    pub(super) fn register(&self, specs: Vec<WatchDescriptor>) -> Result<(), Error> {
+        if specs.is_empty() {
+            return Ok(());
+        }
+        self.ensure_watch_wallet()?;
+        let mut missing = Vec::new();
+        let mut families = Vec::new();
+        // Asked only if a search is not known to be done.
+        let mut node_start = None;
+        for mut spec in specs {
+            let source = FundingSource::parse(&spec.descriptor, spec.network)?;
+            let first = source.derive(0, 0)?.address;
+            let (watched, mark) = self.search_mark(&first)?;
+            let enough = mark.filter(|m| m.end >= spec.range_end && m.since <= spec.timestamp);
+            if let Some(mark) = mark {
+                spec.range_end = spec.range_end.max(mark.end);
+                spec.timestamp = spec.timestamp.min(mark.since);
+            }
+            if !enough.is_some_and(|m| m.done) {
+                let start = match node_start {
+                    Some(start) => start,
+                    None => {
+                        if self.is_searching()? {
+                            let text = "your node is still searching for transactions, try again shortly";
+                            return Err(Error::Transport(text.into()));
+                        }
+                        *node_start.insert(self.node_start()?)
+                    }
+                };
+                match enough {
+                    // The two clocks of the node are read one after the other.
+                    Some(mark) if mark.node_start.abs_diff(start) <= 5 => {
+                        self.set_mark(&first, SearchMark { done: true, ..mark })?;
+                    }
+                    _ => missing.push(Account { spec: spec.clone(), first_address: first, watched }),
+                }
+            }
+            families.push(RangedWatch {
+                imported_end: spec.range_end,
+                spec,
+                source,
+                index: HashMap::new(),
+                registered: true,
+            });
+        }
+        if let (false, Some(start)) = (missing.is_empty(), node_start) {
+            self.import_and_mark(&missing, start)?;
+        }
+        let mut ranged = self.ranged.lock().expect("ranged-watch mutex poisoned");
+        // Registered before with this client: the newer entry takes the place.
+        ranged.retain(|old| families.iter().all(|new| new.spec.descriptor != old.spec.descriptor));
+        ranged.extend(families);
+        Ok(())
+    }
+
+    /// Import these accounts, and mark them as searched if the node says so for every one.
+    fn import_and_mark(&self, accounts: &[Account], node_start: u64) -> Result<(), Error> {
+        let from_genesis = accounts.iter().any(|a| a.spec.timestamp == 0);
+        let status = self.compute_status()?;
+        if from_genesis && status.pruned && status.prune_height.unwrap_or(0) > 0 {
+            return Err(Error::Http("your node has deleted old blocks, so it cannot search for this notebook".into()));
+        }
+        let mut requests = Vec::new();
+        for Account { spec, .. } in accounts {
+            requests.push(self.import_request(spec, spec.range_end)?);
+        }
+        let mark = |a: &Account, done: bool, node_start: u64| {
+            let mark = SearchMark { done, end: a.spec.range_end, since: a.spec.timestamp, node_start };
+            self.set_mark(&a.first_address, mark)
+        };
+        // If the answer is lost, an account that is watched then and was not before shows
+        // that the node got the import. One that was watched before shows nothing.
+        accounts.iter().try_for_each(|a| mark(a, false, if a.watched { 0 } else { node_start }))?;
+        let imported = match self.import_descriptors(serde_json::Value::Array(requests)) {
+            Err(e @ Error::Transport(_)) => {
+                // The search may go on without us.
+                if self.is_searching() == Ok(true) {
+                    accounts.iter().try_for_each(|a| mark(a, false, node_start))?;
+                }
+                return Err(e);
+            }
+            other => other.and_then(|answer| all_imported(&answer, accounts.len())),
+        };
+        if let Err(e) = imported {
+            accounts.iter().try_for_each(|a| mark(a, false, 0))?;
+            return Err(e);
+        }
+        accounts.iter().try_for_each(|a| mark(a, true, node_start))
+    }
+
+    /// Whether the wallet has the address, and the mark on it.
+    fn search_mark(&self, address: &str) -> Result<(bool, Option<SearchMark>), Error> {
+        let info = self.rpc(Some(&Self::watch_wallet()), "getaddressinfo", serde_json::json!([address]))?;
+        if info.get("ismine").and_then(|v| v.as_bool()) != Some(true) {
+            return Ok((false, None));
+        }
+        let labels = info.get("labels").and_then(|v| v.as_array());
+        Ok((true, labels.into_iter().flatten().find_map(|label| SearchMark::read(label.as_str()?))))
+    }
+
+    fn set_mark(&self, address: &str, mark: SearchMark) -> Result<(), Error> {
+        self.rpc(Some(&Self::watch_wallet()), "setlabel", serde_json::json!([address, mark.label()])).map(drop)
+    }
+
+    /// When the node was started, by its own clock.
+    fn node_start(&self) -> Result<u64, Error> {
+        let up = self.rpc(None, "uptime", serde_json::json!([]))?.as_u64();
+        let now = self.rpc(None, "getnettotals", serde_json::json!([]))?.get("timemillis").and_then(|v| v.as_u64());
+        let start = now.zip(up).and_then(|(now, up)| (now / 1000).checked_sub(up));
+        start.ok_or_else(|| Error::Json("the node does not say when it was started".into()))
+    }
+
+    /// Whether the wallet searches the chain now. `scanning` is false or an object; an
+    /// answer without it does not say.
+    fn is_searching(&self) -> Result<bool, Error> {
+        let info = self.rpc(Some(&Self::watch_wallet()), "getwalletinfo", serde_json::json!([]))?;
+        match info.get("scanning") {
+            Some(serde_json::Value::Bool(false)) => Ok(false),
+            Some(serde_json::Value::Object(_)) => Ok(true),
+            _ => Err(Error::Json("the node does not say whether it searches".into())),
+        }
     }
 
     /// Called from [`Self::ensure_address_watched`] on every query: `false`
@@ -1580,7 +1773,14 @@ impl CoreRpcTransport {
                     }
                 }
                 if chunk.contains_key(address) {
-                    self.import_ranged(&rw.spec, to)?;
+                    if rw.registered {
+                        let first = rw.source.derive(0, 0)?.address;
+                        let wider = WatchDescriptor { range_end: to, ..rw.spec.clone() };
+                        let account = Account { spec: wider, first_address: first, watched: true };
+                        self.import_and_mark(&[account], self.node_start()?)?;
+                    } else {
+                        self.import_ranged(&rw.spec, to)?;
+                    }
                     rw.index.extend(chunk);
                     rw.imported_end = to;
                     return Ok(true);
@@ -1911,7 +2111,153 @@ impl CoreRpcTransport {
 // as `esplora_shape::*`. This module's own tests for them (below) now
 // call through that path too.
 
+/// Whether an `importdescriptors` answer says for each of `asked` requests that it went
+/// well. A failed one is no RPC error: it is an entry with `success` false.
+fn all_imported(answer: &serde_json::Value, asked: usize) -> Result<(), Error> {
+    let results = answer.as_array().filter(|list| list.len() == asked);
+    let results = results.ok_or_else(|| Error::Json("importdescriptors: not one answer for each account".into()))?;
+    for result in results {
+        if result.get("success").and_then(|v| v.as_bool()) != Some(true) {
+            let code = result.get("error").and_then(|e| e.get("code")).and_then(|c| c.as_i64());
+            let code = code.map(|c| format!(" [{c}]")).unwrap_or_default();
+            return Err(Error::Http(format!("bitcoind{code}: the search for a notebook's transactions failed")));
+        }
+    }
+    Ok(())
+}
+
+impl CoreRpcTransport {
+    /// `None` if the node does not have the transaction or cannot find it: RPC code -5.
+    fn known_tx(&self, params: serde_json::Value) -> Result<Option<serde_json::Value>, Error> {
+        match self.call(None, "getrawtransaction", params) {
+            RpcOutcome::RpcError { code: Some(-5), .. } => Ok(None),
+            other => result_of(other).map(Some),
+        }
+    }
+
+    /// The spenders that `gettxspendingprevout` (Core 24) names for coins that are not
+    /// unspent.
+    fn named_spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
+        let output = |coin: &Outpoint| {
+            let (txid, vout) = split_outpoint(coin);
+            serde_json::json!({"txid": txid_hex(&txid), "vout": vout})
+        };
+        let outputs: Vec<serde_json::Value> = coins.iter().map(output).collect();
+        let answer = match self.call(None, "gettxspendingprevout", serde_json::json!([outputs])) {
+            // No such method.
+            RpcOutcome::RpcError { code: Some(-32601), .. } => return Ok(vec![Spender::NotKnown; coins.len()]),
+            other => result_of(other)?,
+        };
+        let entries = answer.as_array().filter(|list| list.len() == coins.len());
+        let entries = entries.ok_or_else(|| Error::Json("gettxspendingprevout: not one answer for each coin".into()))?;
+        let mut found = Vec::new();
+        for (output, entry) in outputs.iter().zip(entries) {
+            if entry.get("txid") != output.get("txid") || entry.get("vout") != output.get("vout") {
+                return Err(Error::Json("gettxspendingprevout: an answer about another coin".into()));
+            }
+            let Some(by) = entry.get("spendingtxid").and_then(|v| v.as_str()) else {
+                found.push(Spender::NotKnown);
+                continue;
+            };
+            let txid = txid_from_hex(by)?;
+            let params = match entry.get("blockhash") {
+                Some(block) => serde_json::json!([by, 0, block]),
+                None => serde_json::json!([by, 0]),
+            };
+            found.push(match self.known_tx(params)? {
+                Some(raw) => Spender::Transaction { txid, raw: tx_from_hex(&txid, raw.as_str().unwrap_or(""))?.0 },
+                None => Spender::NotKnown,
+            });
+        }
+        Ok(found)
+    }
+
+    /// The place of a confirmed transaction of the watched addresses: needs no `txindex`.
+    fn place_in_wallet(&self, txid: &str) -> Result<Option<BlockPlace>, Error> {
+        let tx = match self.call(Some(&Self::watch_wallet()), "gettransaction", serde_json::json!([txid])) {
+            RpcOutcome::RpcError { .. } => return Ok(None),
+            other => result_of(other)?,
+        };
+        if tx.get("txid").and_then(|v| v.as_str()) != Some(txid) {
+            return Err(Error::Json("gettransaction: another transaction".into()));
+        }
+        // 0 is waiting or dropped, less than 0 replaced: the node itself is asked then.
+        if tx.get("confirmations").and_then(|v| v.as_i64()).unwrap_or(0) <= 0 {
+            return Ok(None);
+        }
+        let number = |name: &str| tx.get(name).and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok());
+        let (Some(height), Some(hash)) = (number("blockheight"), tx.get("blockhash").and_then(|v| v.as_str())) else {
+            return Ok(None);
+        };
+        Ok(Some(BlockPlace { height, hash: txid_from_hex(hash)?, position: number("blockindex") }))
+    }
+
+    fn place_of(&self, txid: &Txid, blocks: &mut HashMap<String, serde_json::Value>) -> Result<TxPlace, Error> {
+        let id = txid_hex(txid);
+        if let Some(place) = self.place_in_wallet(&id)? {
+            return Ok(TxPlace::InBlock(place));
+        }
+        let Some(tx) = self.known_tx(serde_json::json!([id, 1]))? else {
+            return Ok(TxPlace::NotKnown);
+        };
+        tx_from_hex(txid, tx.get("hex").and_then(|v| v.as_str()).unwrap_or(""))?;
+        let Some(hash) = tx.get("blockhash").and_then(|v| v.as_str()) else {
+            return Ok(TxPlace::Waiting);
+        };
+        if !blocks.contains_key(hash) {
+            match self.call(None, "getblock", serde_json::json!([hash, 1])) {
+                // Deleted by a pruned node.
+                RpcOutcome::RpcError { .. } => return Ok(TxPlace::NotKnown),
+                other => drop(blocks.insert(hash.into(), result_of(other)?)),
+            }
+        }
+        let block = &blocks[hash];
+        // -1: a block that is not in the best chain (any more).
+        let confirmations = block.get("confirmations").and_then(|v| v.as_i64()).ok_or_else(contradiction)?;
+        if confirmations <= 0 {
+            return Ok(TxPlace::Waiting);
+        }
+        let height = block.get("height").and_then(|v| v.as_u64()).and_then(|h| u32::try_from(h).ok());
+        let txids = block.get("tx").and_then(|v| v.as_array());
+        let position = txids.and_then(|list| list.iter().position(|t| t.as_str() == Some(&id)));
+        let (Some(height), Some(position)) = (height, position.and_then(|p| u32::try_from(p).ok())) else {
+            return Err(contradiction());
+        };
+        Ok(TxPlace::InBlock(BlockPlace { height, hash: txid_from_hex(hash)?, position: Some(position) }))
+    }
+}
+
 impl Transport for CoreRpcTransport {
+    /// "Nobody" is only what is in the node's set of unspent coins, with the waiting
+    /// transactions counted. A coin that is not there was spent or never was.
+    fn spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
+        self.request_count.fetch_add(coins.len() as u32, Ordering::Relaxed);
+        if coins.is_empty() || self.cached_status()?.initial_block_download {
+            return Ok(vec![Spender::NotKnown; coins.len()]);
+        }
+        let mut found = Vec::new();
+        for coin in coins {
+            let (txid, vout) = split_outpoint(coin);
+            let output = self.rpc(None, "gettxout", serde_json::json!([txid_hex(&txid), vout, true]))?;
+            found.push(match output {
+                serde_json::Value::Null => None,
+                serde_json::Value::Object(_) => Some(Spender::Nobody),
+                _ => return Err(Error::Json("gettxout: not an output".into())),
+            });
+        }
+        let gone = coins.iter().zip(&found).filter(|(_, spender)| spender.is_none());
+        let gone: Vec<Outpoint> = gone.map(|(coin, _)| *coin).collect();
+        let named = if gone.is_empty() { Vec::new() } else { self.named_spenders(&gone)? };
+        let mut named = named.into_iter();
+        Ok(found.into_iter().map(|s| s.or_else(|| named.next()).unwrap_or(Spender::NotKnown)).collect())
+    }
+
+    fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
+        self.request_count.fetch_add(txids.len() as u32, Ordering::Relaxed);
+        let mut blocks = HashMap::new();
+        txids.iter().map(|txid| self.place_of(txid, &mut blocks)).collect()
+    }
+
     fn get_text(&self, path: &str) -> Result<String, Error> {
         // stderr-only, debug builds only, path never carries credentials —
         // same discipline as `HttpTransport::get_text`.
@@ -2038,6 +2384,10 @@ impl Transport for CoreRpcTransport {
 #[cfg(test)]
 #[path = "../../tests/common/mock_rpc.rs"]
 mod mock_rpc_shared;
+
+#[cfg(test)]
+#[path = "core_rpc_notebook_tests.rs"]
+mod notebook_tests;
 
 #[cfg(test)]
 mod tests {

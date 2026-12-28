@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bitcoin::bip32::{ChildNumber, Fingerprint, Xpub};
-use miniscript::descriptor::DescriptorPublicKey;
+use miniscript::descriptor::{DescriptorPublicKey, DescriptorXKey};
 use miniscript::Descriptor;
 use notes_core::Network;
 use serde::{Deserialize, Serialize};
@@ -58,8 +58,8 @@ fn check_place(chain: usize, index: u32) -> Result<(), Error> {
 }
 
 /// The receive index of card `g`'s mailbox.
-pub fn mailbox_index(card: u8) -> u32 {
-    2 * u32::from(card)
+pub const fn mailbox_index(card: u8) -> u32 {
+    2 * card as u32
 }
 
 /// The addresses of one notebook. Holds no private key.
@@ -138,21 +138,29 @@ impl Notebook {
 
     /// The account's extended public key, from the descriptor: the one place both
     /// forms of a notebook have it.
-    fn account_key(&self) -> Result<Xpub, Error> {
+    fn account_key(&self) -> Result<DescriptorXKey<Xpub>, Error> {
         if let Descriptor::Wpkh(wpkh) = self.source.definite(RECEIVE, 0)? {
             if let DescriptorPublicKey::XPub(key) = wpkh.into_inner().into_descriptor_public_key() {
-                return Ok(key.xkey);
+                return Ok(key);
             }
         }
         Err(err("a notebook without an account key"))
+    }
+
+    /// Both chains of the account as one descriptor, `wpkh([origin]xpub/<0;1>/*)`, for
+    /// a node that watches them. Public, but whoever has it sees every address.
+    pub(crate) fn descriptor(&self) -> Result<String, Error> {
+        let key = self.account_key()?;
+        let origin = key.origin.map(|(master, path)| format!("[{master}/{path}]")).unwrap_or_default();
+        Ok(format!("wpkh({origin}{}/<0;1>/*)", key.xkey))
     }
 
     /// Tells accounts apart in a saved state: a hash of the account's public key
     /// and chain code. The chain shows neither, so a tag cannot be matched with
     /// addresses seen there. Who has the extended public key can compute it. The
     /// phrase and the read-only form give the same tag; the network is not in it.
-    fn account_tag(&self) -> Result<String, Error> {
-        let key = self.account_key()?;
+    pub(crate) fn account_tag(&self) -> Result<String, Error> {
+        let key = self.account_key()?.xkey;
         let hash = Sha256::new()
             .chain_update(TAG_DOMAIN)
             .chain_update(key.public_key.serialize())
