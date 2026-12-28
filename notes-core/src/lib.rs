@@ -20,6 +20,7 @@ pub mod envelope;
 pub mod export;
 pub mod fold;
 pub mod keys;
+pub mod note_format;
 pub mod pq;
 pub mod psbt;
 pub mod seeds;
