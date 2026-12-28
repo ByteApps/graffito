@@ -33,6 +33,9 @@ app-core/src/notebook_confirm_tests.rs
 # From the phrase to the secrets of one notebook and its 256 cards.
 app-core/src/notebook_keys.rs
 app-core/src/notebook_keys_tests.rs
+# The files of a notebook: the check of the book with a key from the phrase, and the one way to the bytes that are sent.
+app-core/src/notebook_store.rs
+app-core/src/notebook_store_tests.rs
 app-core/src/compose.rs
 app-core/src/confirm.rs
 # Key import, and the PSBT built for signing and validated after it.

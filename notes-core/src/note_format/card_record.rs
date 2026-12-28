@@ -645,6 +645,10 @@ impl WrittenCards {
         Ok(written)
     }
 
+    pub fn network(&self) -> Network {
+        self.network
+    }
+
     /// Whether this app wrote the card of an own record. Any other one is shown to
     /// the owner as "a card you did not make here", with its name if it has one.
     pub fn wrote(&self, record: &CardRecord) -> bool {

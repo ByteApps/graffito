@@ -1,0 +1,1110 @@
+//! Tests of `notebook_store`, on real files, with published test phrases and signed
+//! transactions of a made-up chain.
+
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+use notes_core::note_format::build::{payment, pay_to_notebook, Draft, FeeRate, Payment, Unsigned};
+use notes_core::note_format::card_record::{own_card_records, Present, WrittenCard};
+use notes_core::note_format::coins::{note_input, Cards, Coin, Facts as ChainFacts, NoteInput, OpenChain, Place};
+use notes_core::note_format::contact::Standing;
+use notes_core::note_format::signed::Signed;
+use notes_core::tx::TxOut;
+
+use super::*;
+use crate::chain::{AddrStats, EsploraTx};
+use crate::identity::{index_fp8, parse_key_material, KeyMaterial};
+use crate::notebook_account::RECEIVE;
+use crate::notebook_confirm::{Lookups, Meant, MeantBehind, Paid};
+use crate::notebook_scan::{scan_notebook, NotebookSource, Reach};
+use crate::notebook_tx::sign;
+
+const PHRASE: &str =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const OTHER: &str = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
+const NET: Network = Network::Regtest;
+const TEXT: &str = "Meet me at noon";
+
+// --- a disk that fails ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// Nothing was written.
+    Before,
+    /// Half of the bytes are in the unfinished file.
+    During,
+    /// The new file is in place, and the error comes after that.
+    After,
+}
+
+thread_local! {
+    /// How many writes this thread began.
+    static WRITES: Cell<usize> = const { Cell::new(0) };
+    /// Which of them fails, and how.
+    static FAULT: Cell<Option<(usize, Fault)>> = const { Cell::new(None) };
+}
+
+fn fail_at(write: usize, fault: Fault) {
+    WRITES.set(0);
+    FAULT.set(Some((write, fault)));
+}
+
+fn heal() {
+    FAULT.set(None);
+}
+
+const BROKEN: StoreError = StoreError::Disk(ErrorKind::StorageFull);
+
+/// Called before each write.
+pub(super) fn fault(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    WRITES.set(WRITES.get() + 1);
+    match FAULT.get() {
+        Some((n, Fault::Before)) if n == WRITES.get() => Err(BROKEN),
+        Some((n, Fault::During)) if n == WRITES.get() => {
+            let name = format!("{}.tmp", path.file_name().unwrap().to_str().unwrap());
+            std::fs::write(path.with_file_name(name), &bytes[..bytes.len() / 2]).unwrap();
+            Err(BROKEN)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Called after each rename.
+pub(super) fn fault_after() -> Result<(), StoreError> {
+    match FAULT.get() {
+        Some((n, Fault::After)) if n == WRITES.get() => Err(BROKEN),
+        _ => Ok(()),
+    }
+}
+
+// --- a phrase, its keys and a folder ---
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("graffito-nbk-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Dir(dir)
+    }
+
+    fn files(&self) -> Files {
+        Files::new(&self.0, NET, "73c5da0a", |_| {}).unwrap()
+    }
+
+    fn names(&self) -> Vec<String> {
+        let entries = std::fs::read_dir(&self.0).unwrap();
+        let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const BOOK: &str = "nbk-book-regtest-73c5da0a-0.json";
+const INDEX: &str = "nbk-index-regtest-73c5da0a.json";
+const SCAN: &str = "nbk-scan-regtest-73c5da0a-0.json";
+
+fn material(words: &str) -> KeyMaterial {
+    parse_key_material(words, NET).unwrap()
+}
+
+fn keys_of(words: &str, network: Network, number: u32) -> NotebookKeys {
+    NotebookKeys::from_key(&material(words), network, number).unwrap()
+}
+
+fn keys() -> &'static NotebookKeys {
+    static MADE: OnceLock<NotebookKeys> = OnceLock::new();
+    MADE.get_or_init(|| keys_of(PHRASE, NET, 0))
+}
+
+fn cards_from(words: &str, number: u32) -> OwnCards {
+    let keys = keys_of(words, NET, number);
+    crate::notebook_keys::CardsToMake::of(&material(words), keys.notebook()).unwrap().make().unwrap()
+}
+
+fn own() -> &'static OwnCards {
+    static MADE: OnceLock<OwnCards> = OnceLock::new();
+    MADE.get_or_init(|| cards_from(PHRASE, 0))
+}
+
+fn second() -> &'static OwnCards {
+    static MADE: OnceLock<OwnCards> = OnceLock::new();
+    MADE.get_or_init(|| cards_from(PHRASE, 1))
+}
+
+fn script(chain: usize, index: u32) -> Vec<u8> {
+    keys().notebook().address(chain, index).unwrap().spk
+}
+
+fn stranger() -> Vec<u8> {
+    [&[0, 20][..], &[7; 20]].concat()
+}
+
+fn new_book(dir: &Dir) -> Book {
+    let files = dir.files();
+    let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
+    files.new_notebook(keys(), &mut slot, &mut Index::default(), "Diary").unwrap()
+}
+
+fn open(dir: &Dir) -> Opened {
+    dir.files().open_book(keys(), own()).unwrap()
+}
+
+fn good(dir: &Dir) -> Book {
+    match open(dir) {
+        Opened::Good(book) => *book,
+        Opened::Restore(r) => panic!("{:?}", r.why()),
+        Opened::Newer => panic!("newer"),
+    }
+}
+
+fn restoring(dir: &Dir) -> Restoring {
+    match open(dir) {
+        Opened::Restore(r) => *r,
+        _ => panic!("not a restore"),
+    }
+}
+
+// --- a chain, and transactions of notebook 0 ---
+
+#[derive(Clone, Default)]
+struct World {
+    txs: Vec<(Vec<u8>, ParsedTx, Option<u32>)>,
+    coins: Vec<Coin>,
+}
+
+fn rate(sats: u64) -> FeeRate {
+    FeeRate::per_vb(sats).unwrap()
+}
+
+impl World {
+    /// Somebody pays the top-up addresses 1, 3, 5, …
+    fn new(sats: &[u64]) -> Self {
+        let output = sats.iter().enumerate().map(|(i, sats)| bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(*sats),
+            script_pubkey: script(RECEIVE, 2 * i as u32 + 1).into(),
+        });
+        let funding = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::ONE,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn::default()],
+            output: output.collect(),
+        };
+        let raw = bitcoin::consensus::serialize(&funding);
+        let tx = ParsedTx::parse(&raw).unwrap();
+        let coins = (0..sats.len()).map(|i| Coin {
+            outpoint: tx.outpoint(i).unwrap(),
+            sats: sats[i],
+            place: Place { chain: 0, index: 2 * i as u32 + 1 },
+            confirmed: true,
+        });
+        World { coins: coins.collect(), txs: vec![(raw, tx, Some(100))] }
+    }
+
+    fn put(&mut self, sent: &ToSend, height: Option<u32>) {
+        self.txs.push((sent.0.clone(), ParsedTx::parse(&sent.0).unwrap(), height));
+    }
+
+    fn with_facts<T>(&self, ask: impl FnOnce(&ChainFacts<'_>) -> T) -> T {
+        self.with_cards(&WrittenCards::new(NET), ask)
+    }
+
+    fn with_cards<T>(&self, written: &WrittenCards, ask: impl FnOnce(&ChainFacts<'_>) -> T) -> T {
+        ask(&ChainFacts {
+            transaction: &|id| self.txs.iter().map(|(_, tx, _)| tx).find(|tx| tx.txid() == *id),
+            is_own: &|script| place_of(script).is_some(),
+            cards_written: written,
+            checked: &[],
+            not_allowed: &[],
+        })
+    }
+
+    /// Signs and checks it, as the confirm screen does.
+    fn facts(&self, tx: &Unsigned, meant: &Meant<'_>, change: Option<u32>) -> Facts {
+        let known = Lookups {
+            notebook: keys().notebook(),
+            coins: &self.coins,
+            change_index: change,
+            transaction: &|id| self.txs.iter().map(|(_, tx, _)| tx).find(|tx| tx.txid() == *id),
+            own: &|script| place_of(script).map(|place| (keys().notebook(), place)),
+            contact: &|_| None,
+            chain: OpenChain::None,
+            has_card: false,
+            tip: None,
+        };
+        let signed = sign(keys().notebook(), &material(PHRASE), tx, change.unwrap_or(0)).unwrap();
+        let facts = signed.read(tx, meant, &known).unwrap();
+        assert!(facts.may_be_sent(), "{:?}", facts.problems());
+        facts
+    }
+
+    /// Coin `n` goes to a change address.
+    fn moved(&self, n: usize, change: u32, fee: u64) -> Facts {
+        let tx = pay_to_notebook(self.coins[n], script(CHANGE, change), rate(fee), 0).unwrap();
+        self.facts(&tx, &Meant::Payment { to: &[], keeps_chain: false }, Some(change))
+    }
+
+    /// Pays from the coins with these numbers alone.
+    fn paid(&self, coins: &[usize], to: Vec<u8>, sats: u64, change: u32, fee: u64) -> Facts {
+        let coins: Vec<_> = coins.iter().map(|n| self.coins[*n]).collect();
+        let keep: Vec<_> = coins.iter().map(|c| c.outpoint).collect();
+        let pay = Payment {
+            to: &TxOut { value: sats, script_pubkey: to.clone() },
+            coins: &coins,
+            cards: Cards::Next(0),
+            chain: OpenChain::None,
+            has_card: false,
+            keep: &keep,
+        };
+        let tx = self.with_facts(|f| payment(&pay, script(CHANGE, change), rate(fee), 0, f)).unwrap();
+        self.facts(&tx, &Meant::Payment { to: &[Paid { script: to, sats }], keeps_chain: false }, Some(change))
+    }
+
+    fn draft(&self, make: impl FnOnce(notes_core::note_format::coins::FirstInput) -> Draft, change: u32) -> Unsigned {
+        let asked = self.with_facts(|f| note_input(OpenChain::None, &self.coins, Cards::Next(0), rate(1), f));
+        let Ok(NoteInput::Use(first)) = asked else { panic!("{asked:?}") };
+        make(first).build(&self.coins, Cards::Next(0), script(CHANGE, change), rate(2), 0).unwrap()
+    }
+
+    /// Records the hash of a card.
+    fn card(&self, card: &OwnCard, change: u32) -> Facts {
+        let tx = self.draft(|first| Draft::card_hash(first, card).unwrap(), change);
+        self.facts(&tx, &Meant::CardHash(card.card()), Some(change))
+    }
+
+    fn restored(&self) -> AfterRestore {
+        self.restored_for(own())
+    }
+
+    fn restored_for(&self, own: &OwnCards) -> AfterRestore {
+        let signed = self.txs[1..].iter().filter_map(|(raw, tx, height)| {
+            let (id, _) = split_outpoint(&tx.inputs()[0].spends);
+            let before = self.txs.iter().map(|(_, tx, _)| tx).find(|tx| tx.txid() == id)?;
+            let standing = height.map_or(Standing::Waiting, |height| Standing::InBlock { height, index: 1 });
+            Some((Signed::check(&tx.txid(), raw, 0, before).unwrap(), standing))
+        });
+        let signed: Vec<_> = signed.collect();
+        let written = WrittenCards::before_restore(NET);
+        let list = signed.iter().map(|(tx, standing)| (tx, *standing));
+        let records = self.with_cards(&written, |facts| own_card_records(list, facts));
+        own.after_restore(&records.unwrap(), Some("Ana"))
+    }
+
+    fn scan(&self) -> NotebookScan {
+        let mut book = AddressBook::new(keys().notebook()).unwrap();
+        scan_notebook(self, keys().notebook(), &mut book, None, Reach::Everything).unwrap()
+    }
+
+    fn touches(&self, address: &str) -> Vec<&(Vec<u8>, ParsedTx, Option<u32>)> {
+        let script = address.parse::<bitcoin::Address<_>>().unwrap().assume_checked().script_pubkey().into_bytes();
+        let has = |tx: &ParsedTx| tx.outputs().iter().any(|o| o.script_pubkey == script);
+        let spends = |tx: &ParsedTx| {
+            let from = |i: &notes_core::note_format::parse::ParsedInput| {
+                self.txs.iter().any(|(_, t, _)| t.output_at(&i.spends).is_some_and(|o| o.script_pubkey == script))
+            };
+            tx.inputs().iter().any(from)
+        };
+        self.txs.iter().filter(|(_, tx, _)| has(tx) || spends(tx)).collect()
+    }
+}
+
+impl NotebookSource for World {
+    fn stats(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error> {
+        let count = |address: &str, confirmed: bool| {
+            self.touches(address).iter().filter(|(_, _, h)| h.is_some() == confirmed).count() as u64
+        };
+        let stats = addresses.iter().map(|a| AddrStats {
+            chain_tx_count: count(a, true),
+            chain_funded: 0,
+            chain_spent: 0,
+            mempool_tx_count: count(a, false),
+            mempool_funded: 0,
+            mempool_spent: 0,
+        });
+        Ok(stats.collect())
+    }
+
+    fn history(&self, address: &str) -> Result<Vec<EsploraTx>, Error> {
+        let list = self.touches(address).into_iter().map(|(_, tx, height)| {
+            let status = serde_json::json!({"confirmed": height.is_some(), "block_height": height});
+            let tx = serde_json::json!({"txid": txid_hex(&tx.txid()), "vin": [], "vout": [], "status": status});
+            serde_json::from_value(tx).unwrap()
+        });
+        Ok(list.collect())
+    }
+
+    fn raw_txs(&self, txids: &[&str]) -> Result<Vec<String>, Error> {
+        let raw = |id: &&str| {
+            let found = self.txs.iter().find(|(_, tx, _)| txid_hex(&tx.txid()) == **id);
+            found.map(|(raw, ..)| hex::encode(raw)).ok_or_else(|| Error::Http("404".into()))
+        };
+        txids.iter().map(raw).collect()
+    }
+}
+
+fn place_of(wanted: &[u8]) -> Option<Place> {
+    static MADE: OnceLock<BTreeMap<Vec<u8>, Place>> = OnceLock::new();
+    let known = MADE.get_or_init(|| {
+        let all = (0..2).flat_map(|chain| (0..8).map(move |index| Place { chain, index }));
+        all.map(|p| (script(p.chain as usize, p.index), p)).collect()
+    });
+    known.get(wanted).copied()
+}
+
+fn reserved(book: &mut Book) -> (Reservation, Change) {
+    let r = book.reserve(keys()).unwrap();
+    (r, Change::Reserved(r))
+}
+
+fn id(facts: &Facts) -> Txid {
+    txid_from_hex(facts.txid()).unwrap()
+}
+
+fn unsure(book: &Book) -> Vec<Txid> {
+    book.not_sure().map(Entry::txid).collect()
+}
+
+// --- what is written and read ---
+
+#[test]
+fn everything_in_a_book_comes_back() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let card = own().card(0, "Ana", true).unwrap();
+    let facts = world.card(&card, r.index);
+    let sent = book.save_send(keys(), &facts, change, Some(&card)).unwrap();
+    assert_eq!(Some(&*sent.0), facts.bytes_to_send());
+    let marks = Marks { read: true, hidden: true, verified_by_you: true, sender: Some([4; 32]) };
+    book.set_marks(keys(), [9; 32], marks.clone()).unwrap();
+    book.set_proof(keys(), false).unwrap();
+
+    let again = good(&dir);
+    assert_eq!(again.addresses(), book.addresses());
+    assert!(again.addresses().is_used(CHANGE, r.index));
+    assert!(again.marks(&[9; 32]) == marks && again.marks(&[8; 32]) == Marks::default());
+    assert_eq!((again.proof(), again.proof().is_on()), (Proof::Off, false));
+    let [entry] = again.journal() else { panic!() };
+    assert_eq!((entry.txid(), entry.meant()), (id(&facts), SentAs::CardHash));
+    assert_eq!((entry.change_index(), &entry.raw), (Some(r.index), &sent.0));
+    let origin = *entry.transaction().inputs().first().map(|i| &i.spends).unwrap();
+    let Present::Card(present) = again.cards().present() else { panic!() };
+    assert_eq!((present.card(), present.origin()), (&card, &origin));
+    assert!(matches!(again.cards().cards().next(), Some(WrittenCard::MadeHere(_))));
+    assert_eq!(again.carrier(&card.card().hash(&origin)), Some(&id(&facts)));
+}
+
+#[test]
+fn the_index_and_the_scan_come_back() {
+    let dir = Dir::new();
+    let files = dir.files();
+    drop(new_book(&dir));
+    let Read::Good(mut index, mut slot) = files.read_index().unwrap() else { panic!() };
+    assert!(index.notebooks[0].name == "Diary" && index.notebooks[0].number == 0);
+    index.notebooks[0].balance_sats = 5;
+    files.write_index(&mut slot, &index).unwrap();
+    assert!(matches!(files.read_index().unwrap(), Read::Good(read, _) if read == index));
+
+    let Read::NoneYet(mut slot) = files.read_scan(keys().notebook()).unwrap() else { panic!() };
+    let scan = World::new(&[60_000]).scan();
+    files.write_scan(&mut slot, &scan).unwrap();
+    let Read::Good(read, _) = files.read_scan(keys().notebook()).unwrap() else { panic!() };
+    assert_eq!(read.to_json().unwrap(), scan.to_json().unwrap());
+    assert_eq!(dir.names(), [BOOK, INDEX, SCAN]);
+}
+
+/// Book and scan stay out of the backup, after every write, and their renamed copies too.
+#[test]
+fn only_the_index_is_in_the_backup() {
+    let dir = Dir::new();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let note = seen.clone();
+    let files = Files::new(&dir.0, NET, "73c5da0a", move |path: &Path| {
+        assert!(path.exists());
+        note.lock().unwrap().push(path.file_name().unwrap().to_str().unwrap().to_string());
+    })
+    .unwrap();
+    let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
+    let mut book = files.new_notebook(keys(), &mut slot, &mut Index::default(), "").unwrap();
+    book.reserve(keys()).unwrap();
+    std::fs::write(dir.at(SCAN), "x").unwrap();
+    assert!(matches!(files.read_scan(keys().notebook()).unwrap(), Read::SetAside(_)));
+    assert_eq!(*seen.lock().unwrap(), [BOOK, BOOK, &format!("{SCAN}.aside-1")]);
+}
+
+/// What a person wrote, and what tells whom they paid, is in no error and no `Debug`.
+#[test]
+fn nothing_shows_a_text_or_an_address() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let tx = world.draft(|first| Draft::public(first, vec![], TEXT, None).unwrap(), r.index);
+    let meant = Meant::Public { text: TEXT, to: &[], behind: None::<MeantBehind<'_>> };
+    let facts = world.facts(&tx, &meant, Some(r.index));
+    let sent = book.save_send(keys(), &facts, change, None).unwrap();
+    let len = sent.0.len();
+    assert_eq!(format!("{sent:?}"), format!("ToSend({len} bytes)"));
+    assert_eq!(format!("{:?}", book.journal()[0]), format!("Entry {{ raw_len: {len}, meant: Public }}"));
+
+    let missing = Files::new(&dir.at("secret-folder"), NET, "73c5da0a", |_| {}).unwrap();
+    let mut slot = missing.slot::<Index>("nbk-index", None);
+    let failed = missing.write_index(&mut slot, &Index::default()).unwrap_err();
+    assert_eq!(failed, StoreError::Disk(ErrorKind::NotFound));
+    assert!(!failed.to_string().contains("secret-folder"), "{failed}");
+}
+
+// --- the MAC ---
+
+fn body(dir: &Dir) -> String {
+    let text = std::fs::read_to_string(dir.at(BOOK)).unwrap();
+    text.split_once('\n').unwrap().1.to_string()
+}
+
+/// A book with a restored card 0 and a card 1 made here, whose newest one is known.
+fn with_two_cards(dir: &Dir) {
+    let mut world = World::new(&[60_000, 50_000]);
+    let first = own().card(0, "Ana", true).unwrap();
+    let facts = world.card(&first, 0);
+    world.put(&ToSend(facts.bytes_to_send().unwrap().to_vec()), Some(101));
+    let mut book = restoring(dir).finish(keys(), &world.scan(), &world.restored()).unwrap();
+    let (r, change) = reserved(&mut book);
+    let card = own().card(1, "Ana", true).unwrap();
+    let mut rest = world.clone();
+    rest.coins.retain(|coin| ParsedTx::parse(facts.bytes_to_send().unwrap()).unwrap().inputs()[0].spends != coin.outpoint);
+    let facts = rest.card(&card, r.index);
+    book.save_send(keys(), &facts, change, Some(&card)).unwrap();
+}
+
+/// Each change is one that everything but the MAC accepts: with a new MAC the book is read.
+#[test]
+fn a_book_that_was_changed_goes_the_way_of_a_restore() {
+    let flip = |body: &str| body.replacen("\"made\":\"restored\"", "\"made\":\"here\"", 1);
+    let newest = |body: &str| body.replacen("\"newest\":\"last-card\"", "\"newest\":\"not-known\"", 1);
+    let order = |body: &str| {
+        let mut book: serde_json::Value = serde_json::from_str(body).unwrap();
+        book["cards"]["cards"].as_array_mut().unwrap().reverse();
+        book["carriers"].as_array_mut().unwrap().reverse();
+        book.to_string()
+    };
+    let proof = |body: &str| body.replacen("\"proof\":\"on-ask-once\"", "\"proof\":\"off\"", 1);
+    let journal = |body: &str| {
+        let mut book: serde_json::Value = serde_json::from_str(body).unwrap();
+        book["journal"].as_array_mut().unwrap().clear();
+        book.to_string()
+    };
+    type Change<'a> = (&'a str, &'a dyn Fn(&str) -> String);
+    let changes: [Change<'_>; 5] =
+        [("made", &flip), ("newest", &newest), ("order", &order), ("proof", &proof), ("journal", &journal)];
+    for (what, change) in changes {
+        let dir = Dir::new();
+        with_two_cards(&dir);
+        let before = body(&dir);
+        let after = change(&before);
+        assert_ne!(before, after, "{what}");
+        let whole = std::fs::read(dir.at(BOOK)).unwrap();
+
+        std::fs::write(dir.at(BOOK), frame(keys().book_key(), 1, &after)).unwrap();
+        drop(good(&dir));
+
+        let line = &whole[..whole.len() - before.len()];
+        let forged = [line, after.as_bytes()].concat();
+        std::fs::write(dir.at(BOOK), &forged).unwrap();
+        let found = restoring(&dir);
+        assert_eq!(found.why(), WhyRestore::SetAside, "{what}");
+        assert!(matches!(found.cards().present(), Present::NotKnown), "{what}");
+        let aside = dir.at(&format!("{BOOK}.aside-1"));
+        assert_eq!(std::fs::read(aside).unwrap(), forged);
+        assert!(!dir.at(BOOK).exists());
+        // It is not a new notebook either, now or later.
+        assert_eq!(restoring(&dir).why(), WhyRestore::Missing);
+    }
+}
+
+#[test]
+fn every_byte_of_a_book_counts_and_a_cut_one_is_not_read() {
+    let dir = Dir::new();
+    drop(new_book(&dir));
+    let whole = std::fs::read(dir.at(BOOK)).unwrap();
+    let key = keys().book_key();
+    assert!(open_frame(key, &whole).is_some());
+    for i in 0..whole.len() {
+        let mut other = whole.clone();
+        other[i] ^= 1;
+        assert!(open_frame(key, &other).is_none(), "byte {i}");
+        assert!(open_frame(key, &whole[..i]).is_none(), "cut at {i}");
+    }
+    assert!(open_frame(key, &[&whole[..], b" "].concat()).is_none());
+    std::fs::write(dir.at(BOOK), &whole[..whole.len() - 1]).unwrap();
+    assert_eq!(restoring(&dir).why(), WhyRestore::SetAside);
+}
+
+#[test]
+fn the_book_of_another_notebook_network_or_phrase_is_not_read() {
+    for (words, network, number) in [(PHRASE, NET, 1), (PHRASE, Network::Signet, 0), (OTHER, NET, 0)] {
+        let theirs = keys_of(words, network, number);
+        let dir = Dir::new();
+        let phrase = index_fp8(&material(words), NET).unwrap();
+        let files = Files::new(&dir.0, network, &phrase, |_| {}).unwrap();
+        let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
+        drop(files.new_notebook(&theirs, &mut slot, &mut Index::default(), "").unwrap());
+        let name = format!("nbk-book-{}-{phrase}-{number}.json", network.as_str());
+        std::fs::rename(dir.at(&name), dir.at(BOOK)).unwrap();
+        assert_eq!(restoring(&dir).why(), WhyRestore::SetAside);
+    }
+}
+
+/// A caller that mixes notebooks up gets an error, and the good file keeps its name.
+#[test]
+fn a_mix_up_of_the_caller_costs_no_file() {
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let files = dir.files();
+    let before = std::fs::read(dir.at(BOOK)).unwrap();
+    let (next, other) = (keys_of(PHRASE, NET, 1), keys_of(OTHER, NET, 0));
+    assert!(files.open_book(keys(), second()).is_err());
+    assert!(files.open_book(&other, own()).is_err());
+    assert!(book.reserve(&next).is_err());
+    assert!(book.reserve(&other).is_err());
+    assert!(Files::new(&dir.0, NET, "../../ab", |_| {}).is_err());
+    let mut world = World::new(&[60_000]);
+    let facts = world.card(&second().card(0, "Ana", false).unwrap(), 0);
+    world.put(&ToSend(facts.bytes_to_send().unwrap().to_vec()), None);
+    let theirs = world.restored_for(second());
+    assert!(theirs.cards()[0].1.is_some());
+    assert!(book.cards_from_chain(keys(), &theirs).is_err());
+    assert_eq!(dir.names(), [BOOK, INDEX]);
+    assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), before);
+}
+
+// --- newer versions, and names for what cannot be read ---
+
+#[test]
+fn a_file_of_a_newer_version_is_left_byte_for_byte() {
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let files = dir.files();
+    let key = keys().book_key();
+    let body = body(&dir);
+    let inside = |part: &str| {
+        let mut book: serde_json::Value = serde_json::from_str(&body).unwrap();
+        book[part]["version"] = 99.into();
+        frame(key, 1, &book.to_string())
+    };
+    for newer in [frame(key, 2, "of another form"), inside("addresses"), inside("cards")] {
+        std::fs::write(dir.at(BOOK), &newer).unwrap();
+        assert!(matches!(open(&dir), Opened::Newer));
+        assert_eq!(book.reserve(keys()), Err(StoreError::Changed));
+        let Read::Good(mut index, mut slot) = files.read_index().unwrap() else { panic!() };
+        assert!(files.new_notebook(keys(), &mut slot, &mut index, "").is_err());
+        assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), newer);
+    }
+    // One that only says so is a damaged one.
+    let text = String::from_utf8(frame(key, 1, &body)).unwrap().replacen("book 1 ", "book 2 ", 1);
+    std::fs::write(dir.at(BOOK), text).unwrap();
+    assert_eq!(restoring(&dir).why(), WhyRestore::SetAside);
+
+    let newer = r#"{"version":99,"something":[]}"#;
+    for name in [INDEX, SCAN] {
+        std::fs::write(dir.at(name), newer).unwrap();
+    }
+    assert!(matches!(files.read_index().unwrap(), Read::Newer));
+    assert!(matches!(files.read_scan(keys().notebook()).unwrap(), Read::Newer));
+    for name in [INDEX, SCAN] {
+        assert_eq!(std::fs::read_to_string(dir.at(name)).unwrap(), newer);
+    }
+}
+
+#[test]
+fn files_set_aside_never_replace_each_other() {
+    let dir = Dir::new();
+    let files = dir.files();
+    // Somebody else's file has the second name already.
+    std::fs::write(dir.at(&format!("{INDEX}.aside-2")), "mine").unwrap();
+    for n in 1..=3 {
+        std::fs::write(dir.at(INDEX), format!("damaged {n}")).unwrap();
+        let Read::SetAside(mut slot) = files.read_index().unwrap() else { panic!() };
+        assert!(matches!(files.read_index().unwrap(), Read::NoneYet(_)));
+        // The one after it can be written.
+        files.write_index(&mut slot, &Index::default()).unwrap();
+        std::fs::remove_file(dir.at(INDEX)).unwrap();
+    }
+    let read = |n: u32| std::fs::read_to_string(dir.at(&format!("{INDEX}.aside-{n}"))).unwrap();
+    assert_eq!([1, 2, 3, 4].map(read), ["damaged 1", "mine", "damaged 2", "damaged 3"]);
+    assert_eq!(dir.names().len(), 4);
+}
+
+/// An index of another phrase, and one with a notebook twice, are not taken.
+#[test]
+fn an_index_that_is_not_as_written_is_set_aside() {
+    let dir = Dir::new();
+    drop(new_book(&dir));
+    let text = std::fs::read_to_string(dir.at(INDEX)).unwrap();
+    let row = &text[text.find("[{").unwrap() + 1..text.len() - 2];
+    for wrong in [
+        text.replace("73c5da0a", "73c5da0b"),
+        text.replace("regtest", "mainnet"),
+        text.replace(row, &format!("{row},{row}")),
+        text.replace("\"archived\":false,", ""),
+        text.replacen('{', "{\"more\":1,", 1),
+        text[..text.len() - 1].to_string(),
+    ] {
+        assert_ne!(wrong, text);
+        std::fs::write(dir.at(INDEX), &wrong).unwrap();
+        assert!(matches!(dir.files().read_index().unwrap(), Read::SetAside(_)), "{wrong}");
+    }
+}
+
+/// A disk that does not answer says nothing about the file.
+#[test]
+fn a_disk_error_sets_nothing_aside() {
+    let dir = Dir::new();
+    std::fs::create_dir(dir.at(BOOK)).unwrap();
+    assert!(matches!(dir.files().open_book(keys(), own()), Err(StoreError::Disk(_))));
+    assert_eq!(dir.names(), [BOOK]);
+
+    std::fs::write(dir.at(INDEX), "damaged").unwrap();
+    fail_at(0, Fault::After);
+    let failed = dir.files().read_index();
+    heal();
+    assert!(matches!(failed, Err(BROKEN)));
+    assert_eq!(std::fs::read_to_string(dir.at(&format!("{INDEX}.aside-1"))).unwrap(), "damaged");
+}
+
+// --- two writers ---
+
+#[test]
+fn a_second_writer_reads_again_first() {
+    let dir = Dir::new();
+    let mut one = new_book(&dir);
+    let mut two = good(&dir);
+    let r = one.reserve(keys()).unwrap();
+    let before = std::fs::read(dir.at(BOOK)).unwrap();
+    assert_eq!(two.set_proof(keys(), false), Err(StoreError::Changed));
+    assert_eq!(two.proof(), Proof::On);
+    assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), before);
+    one.release(keys(), r).unwrap();
+
+    // Nor does it bring a file back that somebody deleted.
+    std::fs::remove_file(dir.at(BOOK)).unwrap();
+    assert_eq!(one.set_proof(keys(), false), Err(StoreError::Changed));
+    assert!(!dir.at(BOOK).exists());
+}
+
+#[test]
+fn many_writers_at_once_lose_nothing() {
+    let dir = Dir::new();
+    drop(new_book(&dir));
+    let changed = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for writer in 0..4u8 {
+            let (dir, changed) = (&dir, &changed);
+            scope.spawn(move || {
+                for n in 0..5u8 {
+                    let marks = Marks { read: true, ..Marks::default() };
+                    while let Err(e) = good(dir).set_marks(keys(), [writer * 16 + n; 32], marks.clone()) {
+                        assert_eq!(e, StoreError::Changed);
+                        changed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    let book = good(&dir);
+    let all = (0..4).flat_map(|w| (0..5).map(move |n| [w * 16 + n; 32]));
+    assert!(all.into_iter().all(|note| book.marks(&note).read), "{changed:?} times changed");
+    assert_eq!(dir.names(), [BOOK, INDEX]);
+}
+
+/// A scan that began before the book went on does not take its reservation away.
+#[test]
+fn a_scan_of_an_older_book_is_not_taken() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let mut book = new_book(&dir);
+    let before = book.addresses().clone();
+    let mut after = before.clone();
+    scan_notebook(&world, keys().notebook(), &mut after, None, Reach::Everything).unwrap();
+    let (r, _) = reserved(&mut book);
+    assert_eq!(book.scanned(keys(), &before, after.clone()), Err(StoreError::Changed));
+    book.release(keys(), r).unwrap();
+
+    let before = book.addresses().clone();
+    let mut after = before.clone();
+    scan_notebook(&world, keys().notebook(), &mut after, None, Reach::Everything).unwrap();
+    book.scanned(keys(), &before, after).unwrap();
+    assert!(good(&dir).addresses().is_used(RECEIVE, 1));
+}
+
+// --- new or restored ---
+
+/// The index came back from a backup and the book did not.
+#[test]
+fn a_notebook_without_its_book_is_restored() {
+    let dir = Dir::new();
+    drop(new_book(&dir));
+    std::fs::remove_file(dir.at(BOOK)).unwrap();
+    let files = dir.files();
+    let Read::Good(mut index, mut slot) = files.read_index().unwrap() else { panic!() };
+    let again = files.new_notebook(keys(), &mut slot, &mut index, "Diary");
+    assert!(matches!(again, Err(StoreError::Refused(_))));
+
+    let mut world = World::new(&[60_000]);
+    let card = own().card(0, "Ana", false).unwrap();
+    let facts = world.card(&card, 0);
+    world.put(&ToSend(facts.bytes_to_send().unwrap().to_vec()), None);
+    let found = restoring(&dir);
+    assert_eq!(found.why(), WhyRestore::Missing);
+    assert!(matches!(found.cards().present(), Present::NotKnown));
+    let book = found.finish(keys(), &world.scan(), &world.restored()).unwrap();
+    drop(book);
+
+    let mut book = good(&dir);
+    assert!(book.addresses().is_used(CHANGE, 0) && book.addresses().is_used(RECEIVE, 1));
+    assert_eq!(book.addresses().next_change().unwrap(), 1);
+    let cards: Vec<_> = book.cards().cards().collect();
+    assert!(matches!(cards[..], [WrittenCard::Restored(found)] if *found.card() == card));
+    assert_eq!(book.carrier(&card.card().hash(cards[0].origin())), Some(&id(&facts)));
+    // The proof is on, and stays a question until it is answered.
+    assert!(book.proof() == Proof::OnAskOnce && book.proof().is_on());
+    book.cards_from_chain(keys(), &world.restored()).unwrap();
+    assert_eq!(good(&dir).proof(), Proof::OnAskOnce);
+    book.set_proof(keys(), true).unwrap();
+    assert_eq!(good(&dir).proof(), Proof::On);
+}
+
+#[test]
+fn a_restore_does_not_take_the_scan_or_the_cards_of_another_notebook() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let found = restoring(&dir);
+    let second_book = keys_of(PHRASE, NET, 1);
+    let mut addresses = AddressBook::new(second_book.notebook()).unwrap();
+    let theirs = scan_notebook(&world, second_book.notebook(), &mut addresses, None, Reach::Everything).unwrap();
+    assert!(found.finish(keys(), &theirs, &world.restored()).is_err());
+    assert!(dir.names().is_empty());
+}
+
+// --- sending ---
+
+/// Every write of a whole send fails in every way, and the app starts again. The state is
+/// always one that the rule names, no bytes came out without their entry on the disk, and
+/// nothing is sent beside what may have been sent.
+#[test]
+fn a_stop_at_any_step_of_a_send() {
+    let world = World::new(&[60_000, 50_000]);
+    let card = own().card(0, "Ana", true).unwrap();
+    let facts = world.card(&card, 0);
+    let spent = ParsedTx::parse(facts.bytes_to_send().unwrap()).unwrap().inputs()[0].spends;
+    let left = world.coins.iter().position(|coin| coin.outpoint != spent).unwrap();
+
+    /// How far it came, and whether it had the bytes.
+    fn run(dir: &Dir, facts: &Facts, card: &OwnCard) -> (usize, bool, Result<(), StoreError>) {
+        let mut done = (0, false, Ok(()));
+        let result = (|| {
+            let files = dir.files();
+            let Read::NoneYet(mut slot) = files.read_index()? else { panic!() };
+            let mut book = files.new_notebook(keys(), &mut slot, &mut Index::default(), "")?;
+            done.0 = 1;
+            let r = book.reserve(keys())?;
+            done.0 = 2;
+            let sent = book.save_send(keys(), facts, Change::Reserved(r), Some(card))?;
+            done.0 = 3;
+            done.1 = !sent.into_bytes().is_empty();
+            assert!(book.answer(keys(), &[(id(facts), Answer::InBlock)])?.is_empty());
+            done.0 = 4;
+            Ok(())
+        })();
+        done.2 = result;
+        done
+    }
+
+    heal();
+    WRITES.set(0);
+    assert_eq!(run(&Dir::new(), &facts, &card), (4, true, Ok(())));
+    let writes = WRITES.get();
+    assert_eq!(writes, 5, "the index, and the book four times");
+    let mut seen = BTreeSet::new();
+    for write in 1..=writes {
+        for fault in [Fault::Before, Fault::During, Fault::After] {
+            let dir = Dir::new();
+            fail_at(write, fault);
+            let (step, had_bytes, result) = run(&dir, &facts, &card);
+            heal();
+            let at = format!("write {write}, {fault:?}");
+            assert_eq!(result, Err(BROKEN), "{at}");
+            assert_eq!(step, [0, 0, 1, 2, 3][write - 1], "{at}");
+            assert_eq!(had_bytes, step >= 3, "{at}");
+
+            // The app starts again.
+            assert!(!matches!(dir.files().read_index().unwrap(), Read::SetAside(_) | Read::Newer), "{at}");
+            let mut book = match open(&dir) {
+                Opened::Restore(found) => {
+                    assert!(step == 0 && found.why() == WhyRestore::Missing, "{at}");
+                    seen.insert("restore");
+                    continue;
+                }
+                Opened::Good(book) => *book,
+                Opened::Newer => panic!("{at}"),
+            };
+            assert_eq!(book.addresses().pending_change().count(), 0, "{at}");
+            let entries = book.journal().len();
+            let on_disk = write == 4 && fault == Fault::After || step == 3 && fault != Fault::After;
+            assert_eq!(entries, usize::from(on_disk), "{at}");
+            assert!(entries == 1 || !had_bytes || (write, fault) == (5, Fault::After), "{at}");
+            let recorded = write >= 4 && (on_disk || step == 3);
+            assert_eq!(book.addresses().is_used(CHANGE, 0), recorded, "{at}");
+            assert_eq!(matches!(book.cards().present(), Present::Card(_)), recorded, "{at}");
+            assert_eq!(unsure(&book).len(), entries, "{at}");
+
+            // Another send waits exactly if the first may be out.
+            let r = book.reserve(keys()).unwrap();
+            let other = world.moved(left, r.index, 2);
+            let result = book.save_send(keys(), &other, Change::Reserved(r), None);
+            if entries == 1 {
+                assert_eq!(result.unwrap_err(), StoreError::Waits, "{at}");
+                seen.insert("not sure");
+            } else {
+                result.unwrap();
+                seen.insert(if recorded { "settled" } else { "dropped" });
+            }
+        }
+    }
+    assert_eq!(seen, ["restore", "dropped", "not sure", "settled"].into());
+}
+
+/// After an error the book in memory is the old one. If the disk has the new one, it says so.
+#[test]
+fn a_failed_save_gives_no_bytes_and_changes_nothing() {
+    let world = World::new(&[60_000]);
+    for fault in [Fault::Before, Fault::During, Fault::After] {
+        let dir = Dir::new();
+        let mut book = new_book(&dir);
+        let (r, change) = reserved(&mut book);
+        let (facts, before) = (world.moved(0, r.index, 2), book.addresses().clone());
+        fail_at(1, fault);
+        assert_eq!(book.save_send(keys(), &facts, change, None).unwrap_err(), BROKEN);
+        heal();
+        assert!(book.journal().is_empty() && *book.addresses() == before);
+        let again = book.save_send(keys(), &facts, change, None);
+        assert_eq!(again.err(), (fault == Fault::After).then_some(StoreError::Changed), "{fault:?}");
+        assert_eq!(good(&dir).journal().len(), 1);
+    }
+}
+
+/// The same with an error of the disk itself: the unfinished file cannot be made.
+#[test]
+fn a_disk_that_refuses_the_file_gives_no_bytes() {
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let facts = World::new(&[60_000]).moved(0, r.index, 2);
+    let in_the_way = dir.at(&format!("{BOOK}.tmp"));
+    std::fs::create_dir(&in_the_way).unwrap();
+    let failed = book.save_send(keys(), &facts, change, None);
+    assert!(matches!(failed, Err(StoreError::Disk(_))), "{failed:?}");
+    assert!(good(&dir).journal().is_empty());
+    std::fs::remove_dir(&in_the_way).unwrap();
+    book.save_send(keys(), &facts, change, None).unwrap();
+}
+
+/// Nobody is paid twice: while it is not sure whether the first was sent, only what spends its
+/// coins again is taken, and this is the way out if no answer ever comes.
+#[test]
+fn an_uncertain_send_waits_or_is_built_again_from_the_same_coins() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000, 50_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let first = world.paid(&[0], stranger(), 5_000, r.index, 2);
+    book.save_send(keys(), &first, change, None).unwrap();
+
+    let mut book = good(&dir);
+    assert_eq!(unsure(&book), [id(&first)]);
+    let (r2, change2) = reserved(&mut book);
+    let beside = world.paid(&[1], stranger(), 5_000, r2.index, 2);
+    for answer in [Answer::NoAnswer, Answer::NotKnown] {
+        assert!(book.answer(keys(), &[(id(&first), answer)]).unwrap().is_empty());
+        assert_eq!(book.save_send(keys(), &beside, change2, None).unwrap_err(), StoreError::Waits);
+        assert_eq!(unsure(&book), [id(&first)]);
+    }
+    // "Send again": the same coin, to the same change address.
+    let again = world.paid(&[0], stranger(), 5_000, r.index, 5);
+    book.save_send(keys(), &again, Change::AsBefore(r.index), None).unwrap();
+    assert_eq!(unsure(&book), [id(&first), id(&again)]);
+    assert_eq!(book.save_send(keys(), &beside, change2, None).unwrap_err(), StoreError::Waits);
+    // The server has one of the two, and it does not matter which.
+    for known in [&first, &again] {
+        let mut book = good(&dir);
+        assert!(book.answer(keys(), &[(id(known), Answer::Waiting)]).unwrap().is_empty());
+        assert!(unsure(&book).is_empty());
+        assert_eq!(book.journal().len(), 2);
+        // Nothing of that is saved: the next start asks again.
+        assert_eq!(unsure(&good(&dir)).len(), 2);
+    }
+    let mut book = good(&dir);
+    assert!(book.answer(keys(), &[(id(&first), Answer::InBlock)]).unwrap().is_empty());
+    let (r2, change2) = reserved(&mut book);
+    let beside = world.paid(&[1], stranger(), 5_000, r2.index, 2);
+    book.save_send(keys(), &beside, change2, None).unwrap();
+    assert_eq!(good(&dir).journal().len(), 1);
+}
+
+/// A spends coins 1 and 2, B in its place 2 and 3. A transaction of coin 3 alone would take the
+/// place of B and could be in a block beside A.
+#[test]
+fn what_replaces_a_send_replaces_all_versions_of_it() {
+    let dir = Dir::new();
+    let world = World::new(&[20_000, 20_000, 20_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let a = world.paid(&[0, 1], stranger(), 5_000, r.index, 2);
+    book.save_send(keys(), &a, change, None).unwrap();
+    let same = Change::AsBefore(r.index);
+    let b = world.paid(&[1, 2], stranger(), 5_000, r.index, 3);
+    book.save_send(keys(), &b, same, None).unwrap();
+    let c = world.paid(&[2], stranger(), 5_000, r.index, 4);
+    for answer in [Answer::NoAnswer, Answer::Waiting] {
+        book.answer(keys(), &[(id(&b), answer)]).unwrap();
+        assert!(matches!(book.save_send(keys(), &c, same, None), Err(StoreError::Refused(_))));
+    }
+    let c = world.paid(&[0, 2], stranger(), 5_000, r.index, 4);
+    book.save_send(keys(), &c, same, None).unwrap();
+    // Which of the three the server has is open again.
+    assert_eq!(unsure(&book).len(), 3);
+}
+
+/// A coin of the send was spent by somebody else with the phrase: it can never be built again.
+/// The notebook does not wait for it for ever, and the person is told what was not made.
+#[test]
+fn a_send_that_can_never_be_made_is_given_back() {
+    let dir = Dir::new();
+    let mut world = World::new(&[60_000, 50_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let first = world.paid(&[0], stranger(), 5_000, r.index, 2);
+    let sent = book.save_send(keys(), &first, change, None).unwrap();
+    book.answer(keys(), &[(id(&first), Answer::Waiting)]).unwrap();
+    // A second one spends the change of the first.
+    world.put(&sent, None);
+    let tx = ParsedTx::parse(&sent.0).unwrap();
+    let at = tx.outputs().iter().position(|o| o.script_pubkey == script(CHANGE, r.index)).unwrap();
+    world.coins.push(Coin {
+        outpoint: tx.outpoint(at).unwrap(),
+        sats: tx.outputs()[at].value,
+        place: Place { chain: 1, index: r.index },
+        confirmed: false,
+    });
+    let (r2, change2) = reserved(&mut book);
+    let next = world.moved(2, r2.index, 2);
+    book.save_send(keys(), &next, change2, None).unwrap();
+
+    let mut book = good(&dir);
+    let lost = book.answer(keys(), &[(id(&first), Answer::Never)]).unwrap();
+    let lost: BTreeSet<_> = lost.iter().map(Entry::txid).collect();
+    assert_eq!(lost, [id(&first), id(&next)].into());
+    assert!(good(&dir).journal().is_empty());
+}
+
+/// The version of a send that got into a block ends the others. If that one has the card too,
+/// the card stays; if none has it any more, the newest card is not known.
+#[test]
+fn a_card_follows_the_transaction_that_carries_it() {
+    let world = World::new(&[60_000]);
+    let card = own().card(0, "Ana", true).unwrap();
+    for other_has_it in [true, false] {
+        let dir = Dir::new();
+        let mut book = new_book(&dir);
+        let (r, change) = reserved(&mut book);
+        let first = world.card(&card, r.index);
+        book.save_send(keys(), &first, change, Some(&card)).unwrap();
+        let hash = card.card().hash(book.cards().cards().next().unwrap().origin());
+        let (other, carries) = if other_has_it {
+            let tx = world.draft(|input| Draft::card(input, &card).unwrap(), r.index);
+            (world.facts(&tx, &Meant::Card(card.card()), Some(r.index)), Some(&card))
+        } else {
+            (world.moved(0, r.index, 9), None)
+        };
+        book.save_send(keys(), &other, Change::AsBefore(r.index), carries).unwrap();
+        assert!(book.answer(keys(), &[(id(&other), Answer::InBlock)]).unwrap().is_empty());
+        let mut book = good(&dir);
+        if other_has_it {
+            assert_eq!(book.carrier(&hash), Some(&id(&other)));
+            assert!(matches!(book.cards().present(), Present::Card(_)));
+        } else {
+            assert_eq!(book.carrier(&hash), None);
+            assert!(matches!(book.cards().present(), Present::NotKnown));
+            // Until the chain was asked.
+            book.cards_from_chain(keys(), &world.restored()).unwrap();
+            assert!(matches!(good(&dir).cards().present(), Present::NoCard(_)));
+        }
+    }
+}
+
+#[test]
+fn what_a_send_pays_is_marked_and_what_does_not_fit_is_refused() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000, 20_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let before = std::fs::read(dir.at(BOOK)).unwrap();
+    let card = own().card(0, "Ana", true).unwrap();
+    let (moved, carries) = (world.moved(0, r.index, 2), world.card(&card, r.index));
+    let elsewhere = world.moved(0, 5, 2);
+    let other_name = own().card(0, "Eve", true).unwrap();
+    let not_ours = second().card(0, "Ana", true).unwrap();
+    let theirs = world.card(&not_ours, r.index);
+    let refused = [
+        (&theirs, change, Some(&not_ours)),
+        (&elsewhere, change, None),
+        (&moved, Change::None, None),
+        (&moved, Change::AsBefore(r.index), None),
+        (&moved, Change::Reserved(Reservation { id: 7, ..r }), None),
+        (&moved, change, Some(&card)),
+        (&carries, change, None),
+        (&carries, change, Some(&other_name)),
+    ];
+    for (n, (facts, change, card)) in refused.into_iter().enumerate() {
+        let result = book.save_send(keys(), facts, change, card);
+        assert!(matches!(result, Err(StoreError::Refused(_))), "{n}: {result:?}");
+    }
+    assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), before);
+
+    // An own top-up address that is paid, and no change: the reserved address is free again.
+    let own_address = world.paid(&[1], script(RECEIVE, 3), 19_700, r.index, 2);
+    assert!(own_address.outputs().len() == 1);
+    book.save_send(keys(), &own_address, change, None).unwrap();
+    let book = good(&dir);
+    assert!(book.addresses().is_used(RECEIVE, 3) && !book.addresses().is_used(RECEIVE, 1));
+    assert_eq!(book.addresses().next_change().unwrap(), r.index);
+    assert_eq!(book.journal()[0].change_index(), None);
+}
+
+/// The facts of notebook 0 in the book of notebook 1.
+#[test]
+fn a_book_sends_nothing_of_another_notebook() {
+    let dir = Dir::new();
+    let files = dir.files();
+    let theirs = keys_of(PHRASE, NET, 1);
+    let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
+    let mut book = files.new_notebook(&theirs, &mut slot, &mut Index::default(), "").unwrap();
+    let r = book.reserve(&theirs).unwrap();
+    let facts = World::new(&[60_000]).moved(0, r.index, 2);
+    let result = book.save_send(&theirs, &facts, Change::Reserved(r), None);
+    assert_eq!(result.unwrap_err(), StoreError::Refused("a transaction of another notebook"));
+}

@@ -181,6 +181,25 @@ impl NotebookScan {
         paid.chain([history_in(&asked.stats)]).max()
     }
 
+    /// A new book with every address that this result has as used: for a notebook whose book
+    /// is lost, from a scan with [`Reach::Everything`] made after that.
+    pub(crate) fn new_address_book(&self, notebook: &Notebook) -> Result<AddressBook, Error> {
+        if (self.number, self.network, &self.account)
+            != (notebook.number(), notebook.network(), &notebook.account_tag()?)
+        {
+            return Err(Error::Store("the scan of another notebook".into()));
+        }
+        let mut book = AddressBook::new(notebook)?;
+        for a in self.addresses.values() {
+            let (chain, index) = (a.place.chain as usize, a.place.index);
+            let history = self.history_of(chain, index).unwrap_or(History::None);
+            if history != History::None {
+                book.mark_used(chain, index, history == History::Confirmed)?;
+            }
+        }
+        Ok(book)
+    }
+
     /// The spends of an output of the notebook, as
     /// [`notes_core::note_format::coins::newest_coin`] asks for them. `None`: not
     /// known, for an output of another, and for a coin with a spend that does not

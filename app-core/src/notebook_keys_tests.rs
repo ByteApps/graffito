@@ -264,6 +264,51 @@ fn a_key_without_this_notebook_is_refused() {
     assert!(NotebookKeys::from_key(&phrase, net, 1 << 31).is_err());
 }
 
+/// The key of the book file and the bytes under its MAC, against values from Python's
+/// `hashlib` and `hmac`. A failure here means that no saved book can be read any more: never
+/// change the values.
+#[test]
+fn the_mac_of_a_book_is_frozen() {
+    let phrase = parse_key_material(PHRASE, Network::Regtest).unwrap();
+    let mac = |network, number, version: &str, content: &[u8]| {
+        let keys = NotebookKeys::from_key(&phrase, network, number).unwrap();
+        hex::encode(keys.book_key().mac("nbk-book", version, content))
+    };
+    assert_eq!(
+        mac(Network::Regtest, 0, "1", b"{}"),
+        "a5fde1086c0109b69e186935a648336746b51935f031e209e6fd04e17044cc54"
+    );
+    assert_eq!(
+        mac(Network::Mainnet, 3, "2", b""),
+        "cfa9385318a5a70b46d0fc829d5942f38a4598deaa1bfce9f69e87f3a08bd000"
+    );
+    let keys = NotebookKeys::from_key(&phrase, Network::Regtest, 0).unwrap();
+    let fingerprint = crate::identity::index_fp8(&phrase, Network::Regtest).unwrap();
+    assert_eq!(keys.book_key().phrase(), fingerprint);
+}
+
+/// Every part counts, and a byte cannot move from one part to the next.
+#[test]
+fn a_mac_is_for_one_file_of_one_notebook() {
+    let phrase = parse_key_material(PHRASE, Network::Regtest).unwrap();
+    let keys = NotebookKeys::from_key(&phrase, Network::Regtest, 0).unwrap();
+    let mac = keys.book_key().mac("nbk-book", "1", b"23");
+    assert!(keys.book_key().is_mac(&mac, "nbk-book", "1", b"23"));
+    for (kind, version, content) in [
+        ("nbk-boo", "k1", &b"23"[..]),
+        ("nbk-book", "12", b"3"),
+        ("nbk-book", "1", b"24"),
+        ("nbk-scan", "1", b"23"),
+        ("nbk-book", "2", b"23"),
+    ] {
+        assert!(!keys.book_key().is_mac(&mac, kind, version, content));
+    }
+    for (network, number) in [(Network::Regtest, 1), (Network::Signet, 0)] {
+        let other = NotebookKeys::from_key(&phrase, network, number).unwrap();
+        assert!(!other.book_key().is_mac(&mac, "nbk-book", "1", b"23"));
+    }
+}
+
 /// No limit: it prints what each part takes. `cargo test -p app-core --lib
 /// how_long_the_keys_take -- --nocapture`, with `--release` too.
 #[test]

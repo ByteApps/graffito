@@ -4,22 +4,27 @@
 //! | Value | From | How long |
 //! |---|---|---|
 //! | [`Notebook`]: addresses | the phrase, or [`NotebookKeys::notebook`] | also while locked |
-//! | [`NotebookKeys`]: self-notes, sent notes, cards, proofs | [`NotebookKeys::from_key`], quick | until the lock |
+//! | [`NotebookKeys`]: self-notes, sent notes, cards, proofs, the book's file | [`NotebookKeys::from_key`], quick | until the lock |
 //! | [`OwnCards`]: the 256 cards | [`CardsToMake::of`], then [`CardsToMake::make`] on a worker | until the lock |
 //!
 //! What the CALLER does: it drops [`NotebookKeys`], [`CardsToMake`] and [`OwnCards`] when the
 //! wallet is locked, and drops the cards of a worker that ends only after that. Each is wiped
 //! on drop. None is ever saved: they are made again after the next unlock.
 //!
-//! Nothing is derived here. The paths and the KDF are those of `notes_core::note_format`, and
-//! the account is that of [`crate::notebook_account`].
+//! The paths and the KDF of the notes are those of `notes_core::note_format`, and the account is
+//! that of [`crate::notebook_account`]. Only [`BookKey`] is derived here: it is no part of the
+//! note format, and no other app ever needs it.
 
 use bitcoin::bip32::Xpriv;
-use notes_core::bip32::Xprv;
+use hkdf::hmac::{Hmac, KeyInit, Mac};
+use hkdf::Hkdf;
+use notes_core::bip32::{Xprv, HARDENED};
 use notes_core::note_format::contact_note::SentNoteKey;
 use notes_core::note_format::own_cards::{AllCardKeys, OwnCards};
 use notes_core::note_format::self_note::SelfNoteKey;
+use notes_core::pq::{mlkem_network_id, PQ_PURPOSE};
 use notes_core::Network;
+use sha2::Sha256;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::identity::KeyMaterial;
@@ -47,6 +52,86 @@ fn same_master(key: &Xpriv) -> Xprv {
         child_number: 0,
         chain_code: key.chain_code.to_bytes(),
         key: key.private_key.secret_bytes(),
+    }
+}
+
+/// Branch `20561'/2'`: the files of the notebooks. `0'` is the ML-KEM receive key and `1'` the
+/// note format.
+const FILES_BRANCH: u32 = 2;
+const BOOK_KEY_SALT: &[u8] = b"graffito/notebook-files/v1";
+const BOOK_KEY_INFO: &[u8] = b"book-mac";
+/// The first part of what is under a MAC.
+const BOOK_MAC_DOMAIN: &[u8] = b"graffito/notebook-book-file/v1";
+
+/// The key that authenticates the book file of one notebook ([`crate::notebook_store`]), and
+/// whose it is:
+///
+/// ```text
+/// child = CKDpriv(master, m/20561'/2'/net'/n')     net as in docs/NOTE-FORMAT.md 2.3
+/// key   = HKDF-SHA256(salt = "graffito/notebook-files/v1", ikm = child.key, info = "book-mac")
+/// ```
+///
+/// FROZEN with the first book that is written: with another key every saved book counts as
+/// damaged. Never saved, and wiped on drop. No `Debug`, no `Clone` and no `Serialize`.
+#[derive(ZeroizeOnDrop)]
+pub(crate) struct BookKey {
+    #[zeroize(skip)]
+    network: Network,
+    #[zeroize(skip)]
+    number: u32,
+    /// The fingerprint of the phrase, as [`crate::identity::index_fp8`].
+    #[zeroize(skip)]
+    phrase: String,
+    key: [u8; 32],
+}
+
+impl BookKey {
+    /// `number` was checked by [`Notebook::from_key`].
+    fn from_master(master: &Xprv, network: Network, number: u32) -> Result<Self, Error> {
+        let path = [PQ_PURPOSE, FILES_BRANCH, mlkem_network_id(network), number];
+        let child = master.derive_path(&path.map(|level| level | HARDENED))?;
+        let mut made = BookKey {
+            network,
+            number,
+            phrase: master.fingerprint_hex()?,
+            key: [0; 32],
+        };
+        Hkdf::<Sha256>::new(Some(BOOK_KEY_SALT), &child.key)
+            .expand(BOOK_KEY_INFO, &mut made.key)
+            .expect("32 bytes is a valid HKDF length");
+        Ok(made)
+    }
+
+    pub(crate) fn phrase(&self) -> &str {
+        &self.phrase
+    }
+
+    /// HMAC-SHA256 over the domain, the network, the phrase, the number, the kind of file, its
+    /// version and its content. Each part comes after its length, 8 bytes big-endian.
+    fn over(&self, kind: &str, version: &str, content: &[u8]) -> Hmac<Sha256> {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC takes a key of any length");
+        for part in [
+            BOOK_MAC_DOMAIN,
+            self.network.as_str().as_bytes(),
+            self.phrase.as_bytes(),
+            &self.number.to_be_bytes(),
+            kind.as_bytes(),
+            version.as_bytes(),
+            content,
+        ] {
+            mac.update(&(part.len() as u64).to_be_bytes());
+            mac.update(part);
+        }
+        mac
+    }
+
+    pub(crate) fn mac(&self, kind: &str, version: &str, content: &[u8]) -> [u8; 32] {
+        self.over(kind, version, content).finalize().into_bytes().into()
+    }
+
+    /// In constant time.
+    pub(crate) fn is_mac(&self, given: &[u8; 32], kind: &str, version: &str, content: &[u8]) -> bool {
+        self.over(kind, version, content).verify_slice(given).is_ok()
     }
 }
 
@@ -88,6 +173,7 @@ pub struct NotebookKeys {
     self_notes: SelfNoteKey,
     sent_notes: SentNoteKey,
     cards: AllCardKeys,
+    book: BookKey,
 }
 
 impl NotebookKeys {
@@ -100,7 +186,13 @@ impl NotebookKeys {
             self_notes: SelfNoteKey::from_master(&master, network, number)?,
             sent_notes: SentNoteKey::from_master(&master, network, number)?,
             cards: AllCardKeys::from_master(&master, network, number)?,
+            book: BookKey::from_master(&master, network, number)?,
         })
+    }
+
+    /// Authenticates the notebook's book file.
+    pub(crate) fn book_key(&self) -> &BookKey {
+        &self.book
     }
 
     /// The public part. A copy of it may stay when the wallet is locked.

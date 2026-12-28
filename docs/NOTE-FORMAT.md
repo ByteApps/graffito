@@ -152,8 +152,8 @@ One byte: `00` mainnet, `01` testnet4, `02` signet, `03` regtest. Never renumber
 | Copy key | `m/20561'/1'/net'/n'/2'` | never |
 | Proof key of card `g` | `m/20561'/1'/net'/n'/3'/g'`, `g` = 0..255 | never |
 
-Branch `20561'/0'` belongs to another key and MUST NOT be used for this format. Every level under `20561'` is hardened, so
-an extended public key or a PSBT gives no information about these keys.
+Branches `20561'/0'` and `20561'/2'` belong to other keys and MUST NOT be used for this format. Every level under
+`20561'` is hardened, so an extended public key or a PSBT gives no information about these keys.
 
 **The next free index** is the lowest one, among those the row allows, whose address no transaction has ever paid, waiting
 ones included. So holes are filled, and a top-up address that was shown but never paid is shown again. An index more than
