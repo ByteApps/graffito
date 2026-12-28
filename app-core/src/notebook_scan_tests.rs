@@ -92,6 +92,10 @@ fn spend(from: &Transaction, vout: u32, chain: u32, index: u32, output: Vec<TxOu
 struct Chain {
     txs: Vec<(Transaction, Option<u64>)>,
     paths: RefCell<Vec<String>>,
+    /// How many paths each list had.
+    lists: RefCell<Vec<usize>>,
+    /// The answers to the list with this number come one short.
+    short_list: Option<usize>,
     /// The request with this number fails, counted from 0.
     fail_at: Option<usize>,
     /// Bytes served for an id instead of its own.
@@ -109,6 +113,8 @@ struct Chain {
     hides_waiting: Cell<u32>,
     /// A transaction that appears once the numbers of this address were given.
     arrives: Option<(String, Transaction)>,
+    /// A transaction that is gone once the numbers of this address were given.
+    leaves: Option<(String, String)>,
 }
 
 impl Chain {
@@ -122,12 +128,14 @@ impl Chain {
 
     fn known(&self) -> Vec<(&Transaction, Option<u64>)> {
         let mut known: Vec<_> = self.txs.iter().map(|(t, h)| (t, *h)).collect();
-        if let Some((address, tx)) = &self.arrives {
-            let paths = self.paths.borrow();
-            let before = &paths[..paths.len().saturating_sub(1)];
-            if before.contains(&format!("/address/{address}")) {
-                known.push((tx, None));
-            }
+        let paths = self.paths.borrow();
+        let before = &paths[..paths.len().saturating_sub(1)];
+        let given = |address: &str| before.contains(&format!("/address/{address}"));
+        if let Some((_, tx)) = self.arrives.as_ref().filter(|(address, _)| given(address)) {
+            known.push((tx, None));
+        }
+        if let Some((_, gone)) = self.leaves.as_ref().filter(|(address, _)| given(address)) {
+            known.retain(|(t, _)| shown(t) != *gone);
         }
         known
     }
@@ -215,6 +223,16 @@ impl Transport for &Chain {
         .to_string())
     }
 
+    fn get_texts(&self, paths: &[String]) -> Result<Vec<String>, Error> {
+        let number = self.lists.borrow().len();
+        self.lists.borrow_mut().push(paths.len());
+        let mut texts = paths.iter().map(|p| self.get_text(p)).collect::<Result<Vec<_>, _>>()?;
+        if self.short_list == Some(number) {
+            texts.pop();
+        }
+        Ok(texts)
+    }
+
     fn post_text(&self, _: &str, _: String) -> Result<String, Error> {
         panic!("a scan sends nothing")
     }
@@ -268,6 +286,27 @@ fn an_empty_notebook_costs_one_question_per_address_within_the_gap() {
     let paths = chain.requests();
     assert_eq!(paths.len(), 40);
     no_path_twice(&paths);
+    assert_eq!(*chain.lists.borrow(), [40]);
+}
+
+#[test]
+fn addresses_and_transactions_are_asked_in_lists() {
+    let mut chain = confirmed(&three_notes());
+    let (first, mut book) = scan(&chain);
+    // Both chains with the gap; what the answers add to it, with the mailboxes;
+    // the 4 transactions.
+    assert_eq!(chain.lists.take(), [40, 250, 4]);
+    refresh(&chain, &mut book, &first, 0);
+    assert_eq!(chain.lists.take(), [6]);
+    // A list that comes back one short is an error, whichever it is.
+    let saved = book.clone();
+    for short in 0..3 {
+        chain.short_list = Some(short);
+        let failed = scan_notebook(&client(&chain), &notebook(), &mut book, None, Reach::Everything);
+        assert!(matches!(failed, Err(Error::Json(m)) if m.contains("every question")), "list {short}");
+        assert_eq!(chain.lists.take().len(), short + 1);
+        assert_eq!(book, saved);
+    }
 }
 
 #[test]
@@ -450,20 +489,23 @@ fn an_unsigned_transaction_on_an_own_coin_is_not_own() {
 }
 
 /// A source on which every address has history.
-struct AllUsed;
+#[derive(Default)]
+struct AllUsed(Cell<usize>);
 
 impl NotebookSource for AllUsed {
-    fn stats(&self, _: &str) -> Result<AddrStats, Error> {
+    fn stats(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error> {
+        self.0.set(self.0.get() + addresses.len());
         let (chain_tx_count, chain_funded, chain_spent) = (1, 0, 0);
         let (mempool_tx_count, mempool_funded, mempool_spent) = (0, 0, 0);
-        Ok(AddrStats { chain_tx_count, chain_funded, chain_spent, mempool_tx_count, mempool_funded, mempool_spent })
+        let one = AddrStats { chain_tx_count, chain_funded, chain_spent, mempool_tx_count, mempool_funded, mempool_spent };
+        Ok(vec![one; addresses.len()])
     }
     fn history(&self, _: &str) -> Result<Vec<EsploraTx>, Error> {
         let status = serde_json::json!({"confirmed": true, "block_height": 1});
         let tx = serde_json::json!({"txid": "11".repeat(32), "vin": [], "vout": [], "status": status});
         Ok(vec![serde_json::from_value(tx).unwrap()])
     }
-    fn raw_tx(&self, _: &str) -> Result<String, Error> {
+    fn raw_txs(&self, _: &[&str]) -> Result<Vec<String>, Error> {
         panic!("the scan never gets to the transactions")
     }
 }
@@ -471,8 +513,10 @@ impl NotebookSource for AllUsed {
 #[test]
 fn a_server_that_calls_every_address_used_does_not_scan_for_ever() {
     let mut book = AddressBook::new(&notebook()).unwrap();
-    let failed = scan_notebook(&AllUsed, &notebook(), &mut book, None, Reach::Everything);
+    let source = AllUsed::default();
+    let failed = scan_notebook(&source, &notebook(), &mut book, None, Reach::Everything);
     assert!(matches!(failed, Err(Error::Json(m)) if m.contains("too many")));
+    assert!((9_000..=MOST_ADDRESSES).contains(&source.0.get()), "{:?}", source.0);
 }
 
 #[test]
@@ -822,6 +866,18 @@ fn a_list_that_leaves_out_a_waiting_spend_of_ours_is_asked_twice_then_refused() 
     let failed = scan_notebook(&client(&chain), &notebook(), &mut copy, None, Reach::Everything);
     assert!(matches!(failed, Err(Error::Json(m)) if m.contains("leaves out a spend")));
     assert_eq!(copy, book);
+}
+
+#[test]
+fn a_waiting_spend_that_is_dropped_between_the_two_answers_is_no_error() {
+    let txs = three_notes();
+    let spent = spend(&txs[3], 0, 1, 2, vec![pay(stranger(), 19_000)]);
+    let mut chain = confirmed(&txs);
+    chain.leaves = Some((notebook().address(CHANGE, 2).unwrap().address, shown(&spent)));
+    chain.txs.push((spent, None));
+    let (found, _) = scan(&chain);
+    assert_eq!(found.transactions.len(), 4);
+    assert_eq!(free(&found), [(1, 2, 20_000)]);
 }
 
 #[test]

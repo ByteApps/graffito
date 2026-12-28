@@ -14,8 +14,15 @@ pub trait Transport {
     fn get_text(&self, path: &str) -> Result<String, Error>;
     fn post_text(&self, path: &str, body: String) -> Result<String, Error>;
 
+    /// [`Self::get_text`] for each path: one text per path, in the order asked,
+    /// or the error of the first path that has one. A backend that can ask many
+    /// things at once overrides this; the texts stay the same.
+    fn get_texts(&self, paths: &[String]) -> Result<Vec<String>, Error> {
+        paths.iter().map(|path| self.get_text(path)).collect()
+    }
+
     /// Count of `get_text`/`post_text` calls made through this transport
-    /// instance so far (U7, `plans/PLAN-graffito-history-scaling.md`) — the
+    /// instance so far, each path of a `get_texts` counted (U7, `plans/PLAN-graffito-history-scaling.md`) — the
     /// cheap, always-on counterpart to the `#[cfg(debug_assertions)]`
     /// `cb: http …` trace: a caller (namely `apply_refresh_result`) snapshots
     /// it once per scan and prints it as a NUMBER, so a regression to O(N)
@@ -331,6 +338,13 @@ impl Transport for AnyTransport {
             AnyTransport::Esplora(t) => t.get_text(path),
             AnyTransport::Core(t) => t.get_text(path),
             AnyTransport::Electrum(t) => t.get_text(path),
+        }
+    }
+    fn get_texts(&self, paths: &[String]) -> Result<Vec<String>, Error> {
+        match self {
+            AnyTransport::Esplora(t) => t.get_texts(paths),
+            AnyTransport::Core(t) => t.get_texts(paths),
+            AnyTransport::Electrum(t) => t.get_texts(paths),
         }
     }
     fn post_text(&self, path: &str, body: String) -> Result<String, Error> {

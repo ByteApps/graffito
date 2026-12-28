@@ -151,25 +151,25 @@ const BIP84_ACCOUNT: &str =
 struct Counted(ChainClient<AnyTransport>, Cell<[usize; 3]>);
 
 impl Counted {
-    fn add(&self, at: usize) {
+    fn add(&self, at: usize, count: usize) {
         let mut n = self.1.get();
-        n[at] += 1;
+        n[at] += count;
         self.1.set(n);
     }
 }
 
 impl NotebookSource for Counted {
-    fn stats(&self, address: &str) -> Result<AddrStats, Error> {
-        self.add(0);
-        self.0.stats(address)
+    fn stats(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error> {
+        self.add(0, addresses.len());
+        self.0.stats(addresses)
     }
     fn history(&self, address: &str) -> Result<Vec<EsploraTx>, Error> {
-        self.add(1);
+        self.add(1, 1);
         self.0.history(address)
     }
-    fn raw_tx(&self, txid: &str) -> Result<String, Error> {
-        self.add(2);
-        self.0.raw_tx(txid)
+    fn raw_txs(&self, txids: &[&str]) -> Result<Vec<String>, Error> {
+        self.add(2, txids.len());
+        self.0.raw_txs(txids)
     }
 }
 

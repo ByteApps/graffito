@@ -133,6 +133,26 @@ fn parse_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, Error> {
     serde_json::from_str(text).map_err(|e| Error::Json(e.to_string()))
 }
 
+fn stats_path(address: &str) -> String {
+    format!("/address/{address}")
+}
+
+fn tx_hex_path(txid: &str) -> String {
+    format!("/tx/{txid}/hex")
+}
+
+fn parse_stats(text: &str) -> Result<AddrStats, Error> {
+    let raw: EsploraAddrStats = parse_json(text)?;
+    Ok(AddrStats {
+        chain_tx_count: raw.chain_stats.tx_count,
+        chain_funded: raw.chain_stats.funded_txo_sum,
+        chain_spent: raw.chain_stats.spent_txo_sum,
+        mempool_tx_count: raw.mempool_stats.tx_count,
+        mempool_funded: raw.mempool_stats.funded_txo_sum,
+        mempool_spent: raw.mempool_stats.spent_txo_sum,
+    })
+}
+
 pub struct ChainClient<T: Transport> {
     pub transport: T,
     pub network: Network,
@@ -348,16 +368,13 @@ impl<T: Transport> ChainClient<T> {
     /// scan" fingerprint: a later wiring pass compares this against the
     /// last-persisted value to short-circuit a refresh when nothing moved.
     pub fn address_stats(&self, address: &str) -> Result<AddrStats, Error> {
-        let raw: EsploraAddrStats =
-            parse_json(&self.transport.get_text(&format!("/address/{address}"))?)?;
-        Ok(AddrStats {
-            chain_tx_count: raw.chain_stats.tx_count,
-            chain_funded: raw.chain_stats.funded_txo_sum,
-            chain_spent: raw.chain_stats.spent_txo_sum,
-            mempool_tx_count: raw.mempool_stats.tx_count,
-            mempool_funded: raw.mempool_stats.funded_txo_sum,
-            mempool_spent: raw.mempool_stats.spent_txo_sum,
-        })
+        parse_stats(&self.transport.get_text(&stats_path(address))?)
+    }
+
+    /// [`Self::address_stats`] of each address, in the order asked.
+    pub fn address_stats_many(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error> {
+        let paths: Vec<String> = addresses.iter().map(|a| stats_path(a)).collect();
+        self.transport.get_texts(&paths)?.iter().map(|text| parse_stats(text)).collect()
     }
 
     /// Network-efficiency (build-39): a ONE-request "does this address have
@@ -401,7 +418,13 @@ impl<T: Transport> ChainClient<T> {
 
     /// Raw hex of an on-chain/mempool tx — the keyless rebroadcast source.
     pub fn fetch_tx_hex(&self, txid: &str) -> Result<String, Error> {
-        Ok(self.transport.get_text(&format!("/tx/{txid}/hex"))?.trim().to_string())
+        Ok(self.transport.get_text(&tx_hex_path(txid))?.trim().to_string())
+    }
+
+    /// [`Self::fetch_tx_hex`] of each transaction, in the order asked.
+    pub fn fetch_tx_hex_many(&self, txids: &[&str]) -> Result<Vec<String>, Error> {
+        let paths: Vec<String> = txids.iter().map(|id| tx_hex_path(id)).collect();
+        Ok(self.transport.get_texts(&paths)?.iter().map(|text| text.trim().to_string()).collect())
     }
 
     /// Task #14 (dropped-pending detection): unlike [`Self::fetch_tx_status`]
