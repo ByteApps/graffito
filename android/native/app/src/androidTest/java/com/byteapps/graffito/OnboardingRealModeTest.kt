@@ -8,6 +8,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onAllNodesWithText
+import uniffi.graffito_shell.DiceMode
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performScrollTo
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -125,9 +129,20 @@ class OnboardingRealModeTest {
         assertEquals(18, words())
         backToWelcome()
         // Dice rolls: straight to the dice screen, back is Welcome.
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
-        rule.onNodeWithTag(Ids.CREATE_DICE).settledClick(rule)
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DICE_MIXED).settledClick(rule)
         waitRoute(Route.DICE)
+        // Mixed with the phone's randomness at first: no minimum, no fingerprint. The switch keeps the rolls.
+        assertEquals(DiceMode.MIXED, model.app.dice().diceMode)
+        rule.onNodeWithTag(Ids.diceFace(3)).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { model.app.ui().diceCount == 1 }
+        rule.onNodeWithTag(Ids.DICE_CONTINUE).assertIsEnabled()
+        rule.onNodeWithTag(Ids.DICE_FINGERPRINT).assertDoesNotExist()
+        rule.onNodeWithTag(Ids.DICE_ONLY_SWITCH).performScrollTo().settledClick(rule)
+        rule.waitUntil(WAIT_MS) { model.app.dice().diceMode == DiceMode.DICE_ONLY }
+        rule.waitForIdle()
+        assertEquals("the roll is kept", 1, model.app.ui().diceCount)
+        rule.onNodeWithTag(Ids.DICE_CONTINUE).assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.DICE_FINGERPRINT).assertExists()
         backToWelcome()
         // Own randomness, twice: the second create needs new text (the shell cleared the first).
         for (text in listOf("tulip window 4 2 9", "second round 77 apple")) {

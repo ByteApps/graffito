@@ -182,6 +182,8 @@ pub struct KeyState {
     pub(in crate::app) person_ask: Option<person::PersonAsk>,
     /// That prompt was passed: one permission, for one write or one erase.
     pub(in crate::app) person_pass: Option<person::PersonPass>,
+    /// An import stopped at a question on the import screen, with its text.
+    pub(in crate::app) import_asked: Option<person::ImportAsked>,
     pub(in crate::app) material: SeedCell, // the session's only copy of the seed: avoids re-prompting Touch ID
     pub(in crate::app) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
@@ -706,7 +708,7 @@ impl State {
             fees_fetch_gen: _, fees_failed: _, fees_node: _, fees_no_estimate: _,
             fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
             pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
-            block_screenshots_saved: _, can_ask_to_unlock: _, asks_before_import: _, ask_to_unlock_saved: _, saved_key_present: _, welcome_answers: _,
+            block_screenshots_saved: _, can_ask_to_unlock: _, asks_before_import: _, asks_import_questions: _, ask_to_unlock_saved: _, saved_key_present: _, welcome_answers: _,
             create_replace_ack, boot_check_pending: _, unlock_asked: _, seed_store_failures: _, unlock_unproven: _, welcome_busy: _, new_word_count: _,
             funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
             bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
@@ -741,7 +743,7 @@ impl State {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
             pq_passphrase_generated, pq_imported, material, pending_import, pending_mnemonic,
             dice_rolls, reveal_formats, pq_look, pending_unlock, reveal_asked,
-            person_ask, person_pass,
+            person_ask, person_pass, import_asked,
         } = keys;
         pq_look.set(PqSaved::NotAsked); // drops an answer still on its way
         *pending_unlock = None; // its answer is dropped by `wallet_gen`
@@ -750,13 +752,14 @@ impl State {
             ask.give_up(); // its prompt may still be up
         }
         *person_pass = None;
+        *import_asked = None;
         *create_replace_ack = CreateReplaceAck::None;
         *pq_passphrase_generated = None;
         *pq_imported = None; // the reset deletes its item too
         material.clear(); // in place: every handle to the cell is emptied
         *pending_import = None;
         *pending_mnemonic = None;
-        *dice_rolls = Zeroizing::new(String::new());
+        *dice_rolls = Zeroizing::new(String::new()); // their mode and fingerprint go in `forget_wallet_views`
         *reveal_formats = None;
         *ident = None;
         *store = None;

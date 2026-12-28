@@ -187,6 +187,7 @@ fn a_whole_chain_is_written_signed_and_read() {
     let mut book = AddressBook::new(&notebook()).unwrap();
     let mut next = || {
         let r = book.reserve_change().unwrap();
+        book.mark_sent(r.id).unwrap();
         book.mark_used(CHANGE, r.index, true).unwrap();
         r.index
     };

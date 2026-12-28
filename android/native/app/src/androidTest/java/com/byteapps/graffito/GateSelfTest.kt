@@ -74,7 +74,7 @@ class GateSelfTest {
             changed = true
         }
         scenario?.close(); scenario = null
-        TestEnv.shell("settings put system font_scale 2.0")
+        TestEnv.setFontScale(2.0f)
         // Each attempt is launch -> font scale reaches the activity -> setContent -> the text shows. "No compose
         // hierarchies" and a timeout at any step relaunch (#138 for the scale, a second CI failure for the content).
         // 30 s on the text, not 10: a bottom sheet opens in its own window with an entrance animation, and on CI's
@@ -149,6 +149,22 @@ class GateSelfTest {
         } finally {
             resolver.unregisterContentObserver(observer)
         }
+        assertEquals("2.0", TestEnv.getSetting("system", "font_scale"))
+    }
+
+    /** The system stored an older scale over the wanted one: the retry asks for the wanted one, not for what is stored. */
+    @Test fun aFontScaleTheSystemOverwroteIsAskedForAgain() {
+        showAtLargestFont { Text("Use a different key?") }
+        scenario?.close(); scenario = null
+        TestEnv.shell("settings put system font_scale 1.0")
+        Thread.sleep(1_500)
+        scenario = launchComposeAwaiting(
+            rule, "the font scale that was overwritten",
+            content = { a -> a.setContent { Text("Applied") } },
+            ready = { rule.onAllNodesWithText("Applied").fetchSemanticsNodes().isNotEmpty() },
+            configApplied = { Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f },
+            configTimeoutMs = 3_000,
+        )
         assertEquals("2.0", TestEnv.getSetting("system", "font_scale"))
     }
 

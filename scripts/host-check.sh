@@ -27,7 +27,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # macOS frameworks and fails (seen on the first hooked push, once the bridge
 # build was not cached). Each target picks its own SDK through xcrun.
 unset SDKROOT CPATH LIBRARY_PATH
-PASS_FLOOR=840
+PASS_FLOOR=2700
 LOG="${LOG:-$(mktemp -t graffito-host-check.XXXXXX)}"
 : > "$LOG"
 
@@ -50,6 +50,8 @@ if ! scripts/ensure-disk-space.sh; then echo "host check: FAIL (disk)"; exit 1; 
 # and the scripts, which use one core. In one row a warm check took 354 s on a
 # busy Mac, over the limit of the pre-push hook (2026-12-27).
 cargo_steps=(
+  "cargo test -p notes-core -p graffito-core"
+  "cargo test -p app-core --lib"
   "cargo test -p graffito-platform -p graffito-shell -p graffito-ffi"
   "cargo test -p graffito-shell --features app --lib"
   "cargo test -p graffito --lib"

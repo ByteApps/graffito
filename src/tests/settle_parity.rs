@@ -10,6 +10,7 @@ const DRIVER_ONLY: &[(&str, &str)] = &[
     ("settle_away", "the Slint app never reports the background, so nothing is dropped there"),
     ("settle_pending_unlock", "its seed stays in memory, so no tap waits for one"),
     ("settle_person_ask", "it has no prompt before a key is replaced or removed, so no tap waits for one"),
+    ("settle_import_question", "it does not ask for the questions of an import, so none is ever open"),
 ];
 
 fn source(path: &str) -> String {

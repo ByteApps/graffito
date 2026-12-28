@@ -21,6 +21,7 @@ const KEY_STATE_FIELDS: &[&str] = &[
     "reveal_asked",
     "person_ask",
     "person_pass",
+    "import_asked",
     "pq_passphrase_generated",
     "reveal_formats",
 ];

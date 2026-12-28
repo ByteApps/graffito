@@ -292,6 +292,28 @@ fn vector_of_a_text_with_a_control_character() {
     assert!(plain.iter().any(|b| b.is_ascii_control()));
 }
 
+#[test]
+fn vectors_of_a_bad_text_behind_a_password() {
+    let all = vectors();
+    let me = key(Network::Regtest, array(&all["keys"][0], "self_secret"));
+    let group = rows(&all, "self_note_with_password_and_bad_text");
+    assert_eq!(group.len(), 2);
+    for row in group {
+        let input: [u8; 36] = array(row, "first_input");
+        let record = bytes_of(row, "record");
+        let password = text_of(row, "password");
+
+        let got = open(&me, &input, &record, Some(password));
+        assert_eq!(got, Err(OpenError::CannotRead(CannotRead::Text)), "{row}");
+        assert_eq!(verdict(&record, got), text_of(row, "result"));
+
+        assert_ne!(password, "wrong");
+        let got = open(&me, &input, &record, Some("wrong"));
+        assert_eq!(got, Err(OpenError::CannotOpen), "{row}");
+        assert_eq!(verdict(&record, got), text_of(row, "with_another_password"));
+    }
+}
+
 /// With the right password a bad text is not shown as a wrong password.
 #[test]
 fn a_bad_text_behind_the_right_password_cannot_be_read() {

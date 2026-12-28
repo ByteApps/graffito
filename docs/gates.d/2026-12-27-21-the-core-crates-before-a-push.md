@@ -1,0 +1,1 @@
+- 2026-12-27: Three uploads in a row, each with new tests in the core crates, reported the same 2,001 passed tests: `scripts/host-check.sh` ran nothing of `notes-core`, `graffito-core` and `app-core`, only CI did. It runs them now, and `PASS_FLOOR` stands close to the real number, so a crate that drops out fails the check.

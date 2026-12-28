@@ -52,13 +52,13 @@ class WelcomeBusyTest {
 
     private fun assertMenu(enabled: Boolean) {
         rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
-        assertDoors(listOf(Ids.CREATE_12, Ids.CREATE_18, Ids.CREATE_DICE, Ids.OWN_RANDOMNESS), enabled)
+        assertDoors(listOf(Ids.CREATE_12, Ids.CREATE_18, Ids.OWN_RANDOMNESS), enabled)
     }
 
     @Test fun everyWelcomeDoorFollowsWelcomeBusyAlone() {
         val idle = fixture("onboarding")
         show(busy(idle, true))
-        assertDoors(listOf(Ids.DOOR_CREATE_DEVICE, Ids.DOOR_IMPORT), false)
+        assertDoors(listOf(Ids.DOOR_CREATE_DEVICE, Ids.DOOR_CREATE_DICE_MIXED, Ids.DOOR_IMPORT), false)
         shot("busy")
         rule.onNodeWithTag(Ids.MORE_OPTIONS).assertIsNotEnabled()
         views = busy(idle, false)
