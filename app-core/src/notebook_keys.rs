@@ -1,0 +1,195 @@
+//! What one notebook of the new note format needs from the phrase (docs/NOTE-FORMAT.md 3),
+//! while the wallet is unlocked.
+//!
+//! | Value | From | How long |
+//! |---|---|---|
+//! | [`Notebook`]: addresses | the phrase, or [`NotebookKeys::notebook`] | also while locked |
+//! | [`NotebookKeys`]: self-notes, sent notes, cards, proofs | [`NotebookKeys::from_key`], quick | until the lock |
+//! | [`OwnCards`]: the 256 cards | [`CardsToMake::make`], slow, on a worker | until the lock |
+//!
+//! What the CALLER does: it drops [`NotebookKeys`], [`CardsToMake`] and [`OwnCards`] when the
+//! wallet is locked, and drops the cards of a worker that ends only after that. Each is wiped
+//! on drop. None is ever saved: they are made again after the next unlock.
+//!
+//! Nothing is derived here. The paths and the KDF are those of `notes_core::note_format`, and
+//! the account is that of [`crate::notebook_account`].
+
+use bitcoin::bip32::Xpriv;
+use notes_core::bip32::Xprv;
+use notes_core::note_format::contact_note::SentNoteKey;
+use notes_core::note_format::own_cards::{AllCardKeys, OwnCards};
+use notes_core::note_format::self_note::SelfNoteKey;
+use notes_core::Network;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
+
+use crate::identity::KeyMaterial;
+use crate::notebook_account::{Notebook, RECEIVE};
+use crate::Error;
+
+/// The BIP-32 master of a phrase or a master xprv, as notes-core takes it.
+fn master(material: &KeyMaterial) -> Result<Xprv, Error> {
+    match material {
+        KeyMaterial::Mnemonic(words) => {
+            let seed = Zeroizing::new(words.to_seed(""));
+            Ok(Xprv::from_seed(&*seed)?)
+        }
+        KeyMaterial::Xprv(key) if key.depth == 0 => Ok(same_master(key)),
+        _ => Err(Error::Funding(
+            "only a phrase or its master key has the keys of a notebook".into(),
+        )),
+    }
+}
+
+fn same_master(key: &Xpriv) -> Xprv {
+    Xprv {
+        depth: 0,
+        parent_fingerprint: [0; 4],
+        child_number: 0,
+        chain_code: key.chain_code.to_bytes(),
+        key: key.private_key.secret_bytes(),
+    }
+}
+
+/// The secrets of one notebook but its spending keys, which
+/// [`Notebook::private_key`] derives for one use. Neither the phrase nor its master is kept.
+/// Wiped on drop. No `Debug`, no `Clone` and no `Serialize`.
+///
+/// This compiles:
+///
+/// ```
+/// use app_core::notebook_keys::NotebookKeys;
+/// fn wiped<T: zeroize::ZeroizeOnDrop>() {}
+/// wiped::<NotebookKeys>();
+/// ```
+///
+/// and these do not:
+///
+/// ```compile_fail,E0277
+/// use app_core::notebook_keys::NotebookKeys;
+/// fn shown<T: core::fmt::Debug>() {}
+/// shown::<NotebookKeys>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use app_core::notebook_keys::NotebookKeys;
+/// fn copied<T: Clone>() {}
+/// copied::<NotebookKeys>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use app_core::notebook_keys::NotebookKeys;
+/// fn saved<T: serde::Serialize>() {}
+/// saved::<NotebookKeys>();
+/// ```
+#[derive(ZeroizeOnDrop)]
+pub struct NotebookKeys {
+    #[zeroize(skip)]
+    notebook: Notebook,
+    self_notes: SelfNoteKey,
+    sent_notes: SentNoteKey,
+    cards: AllCardKeys,
+}
+
+impl NotebookKeys {
+    /// Notebook `number` of a phrase or a master xprv. No other key has one of this kind.
+    pub fn from_key(material: &KeyMaterial, network: Network, number: u32) -> Result<Self, Error> {
+        let notebook = Notebook::from_key(material, network, number)?;
+        let master = master(material)?;
+        Ok(NotebookKeys {
+            notebook,
+            self_notes: SelfNoteKey::from_master(&master, network, number)?,
+            sent_notes: SentNoteKey::from_master(&master, network, number)?,
+            cards: AllCardKeys::from_master(&master, network, number)?,
+        })
+    }
+
+    /// The public part. A copy of it may stay when the wallet is locked.
+    pub fn notebook(&self) -> &Notebook {
+        &self.notebook
+    }
+
+    /// Seals and opens the private self-notes.
+    pub fn self_notes(&self) -> &SelfNoteKey {
+        &self.self_notes
+    }
+
+    /// Seals the notes to contacts and opens them again.
+    pub fn sent_notes(&self) -> &SentNoteKey {
+        &self.sent_notes
+    }
+
+    /// The keys of all 256 card numbers: what opens received notes, and with it the proof key
+    /// of each card. Those of one card are made when [`AllCardKeys::of_card`] asks for them.
+    pub fn cards(&self) -> &AllCardKeys {
+        &self.cards
+    }
+}
+
+/// The work that gives the 256 cards of a notebook. On a Mac it took 83 ms, and 1.4 s in a
+/// debug build (2026-12-28); on a phone nobody has measured it. So it goes to a worker. It
+/// holds the master of the phrase, and [`Self::make`] uses it up. Wiped on drop. No `Debug`,
+/// no `Clone` and no `Serialize`.
+///
+/// This compiles:
+///
+/// ```
+/// use app_core::notebook_keys::CardsToMake;
+/// use notes_core::note_format::own_cards::OwnCards;
+/// fn wiped<T: zeroize::ZeroizeOnDrop>() {}
+/// wiped::<CardsToMake>();
+/// fn on_a_worker(work: CardsToMake) -> std::thread::JoinHandle<Option<OwnCards>> {
+///     std::thread::spawn(move || work.make().ok())
+/// }
+/// ```
+///
+/// and these do not:
+///
+/// ```compile_fail,E0277
+/// use app_core::notebook_keys::CardsToMake;
+/// fn shown<T: core::fmt::Debug>() {}
+/// shown::<CardsToMake>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use app_core::notebook_keys::CardsToMake;
+/// fn copied<T: Clone>() {}
+/// copied::<CardsToMake>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// use app_core::notebook_keys::CardsToMake;
+/// fn saved<T: serde::Serialize>() {}
+/// saved::<CardsToMake>();
+/// ```
+#[derive(ZeroizeOnDrop)]
+pub struct CardsToMake {
+    master: Xprv,
+    #[zeroize(skip)]
+    network: Network,
+    number: u32,
+}
+
+impl CardsToMake {
+    /// Refused if `material` is not the key of `notebook`.
+    pub fn of(material: &KeyMaterial, notebook: &Notebook) -> Result<Self, Error> {
+        drop(notebook.private_key(material, RECEIVE, 0)?);
+        Ok(CardsToMake {
+            master: master(material)?,
+            network: notebook.network(),
+            number: notebook.number(),
+        })
+    }
+
+    /// The cards are SENSITIVE until they are published (7.3): see [`OwnCards`].
+    pub fn make(self) -> Result<OwnCards, Error> {
+        Ok(OwnCards::from_master(
+            &self.master,
+            self.network,
+            self.number,
+        )?)
+    }
+}
+
+#[cfg(test)]
+#[path = "notebook_keys_tests.rs"]
+mod tests;

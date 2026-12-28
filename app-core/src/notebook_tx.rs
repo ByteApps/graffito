@@ -7,15 +7,16 @@
 //! 1. [`AddressBook::reserve_change`](crate::notebook_account::AddressBook::reserve_change),
 //!    then save the book. The script of that address is the change of the
 //!    transaction. For a replacement the address of the old one is used again.
-//! 2. Build, then [`sign`]; or [`psbt`] for an external signer, and
-//!    `Unsigned::check_signed` on what comes back.
+//! 2. Build, then [`sign`] and [`Signed::read`]; or [`psbt`] for an external signer, and
+//!    [`notebook_confirm::read`](crate::notebook_confirm::read) on what comes back. Both
+//!    give the [`Facts`] of the confirm screen.
 //!    An emptying step and the joins before an end can be several transactions, each
 //!    with an address of its own: these steps are done for one, then
 //!    `empty_mailboxes` or `join_before_end` is asked for the next. Until all joins
 //!    are in blocks, `end` answers `BuildError::NotInABlock`.
 //! 3. `mark_sent` with the id of the reservation for the change, and `mark_used` for
 //!    every other address of the notebook that is paid. Then save the book. Only then
-//!    hand the bytes to the network. If a payment turned out to have no change,
+//!    hand the bytes of [`Facts::bytes_to_send`] to the network. If a payment turned out to have no change,
 //!    `release_change` with that id instead of `mark_sent`.
 //!    A replacement has no reservation of its own: if that of the transaction it
 //!    replaces is still pending, `mark_sent` with that id, otherwise `mark_used` for
@@ -38,6 +39,7 @@ use notes_core::note_format::parse::{outpoint, split_outpoint};
 use crate::funding::FundingUtxo;
 use crate::identity::KeyMaterial;
 use crate::notebook_account::{Notebook, CHANGE};
+use crate::notebook_confirm::{self, Facts, Lookups, Meant};
 use crate::psbt_build::sign_own_wpkh_inputs;
 use crate::psbt_finalize::finalize_extract;
 use crate::Error;
@@ -102,13 +104,75 @@ fn place(coin: &Coin) -> Result<(usize, u32), Error> {
     Ok((chain, coin.place.index))
 }
 
-/// A signed transaction that was read again and is what was asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A signed transaction that was read again and is what was asked for. It gives its bytes to
+/// nobody but [`crate::notebook_confirm`]: what goes to the network are the bytes that were
+/// checked against what the person meant, from [`Facts::bytes_to_send`]. This compiles:
+///
+/// ```
+/// use app_core::chain::{ChainClient, Transport};
+/// use app_core::notebook_confirm::{Lookups, Meant};
+/// use app_core::notebook_tx::Signed;
+/// use notes_core::note_format::build::Unsigned;
+/// fn send<T: Transport>(
+///     net: &ChainClient<T>,
+///     signed: &Signed,
+///     built: &Unsigned,
+///     meant: &Meant<'_>,
+///     known: &Lookups<'_>,
+/// ) {
+///     let facts = signed.read(built, meant, known).unwrap();
+///     if let Some(bytes) = facts.bytes_to_send() {
+///         let _ = net.broadcast(&hex::encode(bytes));
+///     }
+/// }
+/// ```
+///
+/// and this does not:
+///
+/// ```compile_fail,E0616
+/// use app_core::chain::{ChainClient, Transport};
+/// use app_core::notebook_tx::Signed;
+/// fn send<T: Transport>(net: &ChainClient<T>, signed: &Signed) {
+///     let _ = net.broadcast(&hex::encode(&signed.raw));
+/// }
+/// ```
+///
+/// `Debug` shows of the bytes only how many.
+#[derive(Clone)]
 pub struct Signed {
-    /// What goes to the network, AFTER the book is saved.
-    pub raw_hex: String,
+    raw: Vec<u8>,
+    txid: String,
+}
+
+impl core::fmt::Debug for Signed {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Signed")
+            .field("raw_len", &self.raw.len())
+            .field("txid", &self.txid)
+            .finish()
+    }
+}
+
+impl Signed {
     /// The id as explorers show it.
-    pub txid: String,
+    pub fn txid(&self) -> &str {
+        &self.txid
+    }
+
+    /// [`notebook_confirm::read`] on these bytes. `built` is what was signed.
+    pub fn read(
+        &self,
+        built: &Unsigned,
+        meant: &Meant<'_>,
+        known: &Lookups<'_>,
+    ) -> Result<Facts, Error> {
+        notebook_confirm::read(&self.raw, built, meant, known)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn raw_for_test(&self) -> &[u8] {
+        &self.raw
+    }
 }
 
 /// Signs every input with the notebook's own keys, each derived for its input and
@@ -154,7 +218,7 @@ pub fn sign(
     let raw = hex::decode(&raw_hex).map_err(|_| err("not a transaction"))?;
     tx.check_signed(&raw)
         .map_err(|e| Error::Funding(e.to_string()))?;
-    Ok(Signed { raw_hex, txid })
+    Ok(Signed { raw, txid })
 }
 
 #[cfg(test)]

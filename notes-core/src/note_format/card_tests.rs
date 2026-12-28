@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 
 use super::build::{Draft, FeeRate};
 use super::card::*;
-use super::card_record::{CardRecord, OwnCardRecords, Present, Recorded, WrittenCards};
+use super::card_record::{
+    CardRecord, OwnCardRecords, Present, Recorded, SavedCardsError, WrittenCard, WrittenCards,
+};
 use super::chain_tests::script_at;
 use super::coins::{Cards, Coin, FirstInput, Place};
 use super::contact_note::SentNoteKey;
@@ -562,6 +564,208 @@ fn the_present_card_is_the_last_one_written() {
     let mut elsewhere = WrittenCards::new(Network::Signet);
     elsewhere.add(&ana, &origin(1)).unwrap_err();
     assert!(matches!(elsewhere.present(), Present::NoCard(_)));
+}
+
+fn hash_record(card: &OwnCard, byte: u8) -> CardRecord {
+    CardRecord {
+        recorded: Recorded::Hash(card.card().hash(&origin(byte))),
+        origin: origin(byte),
+        carrier: [byte; 32],
+    }
+}
+
+/// Each card with its origin, and whether it was made here.
+fn listed(written: &WrittenCards) -> Vec<(OwnCard, Outpoint, bool)> {
+    let of = |own: WrittenCard<'_>| {
+        let here = matches!(own, WrittenCard::MadeHere(_));
+        (own.card().clone(), *own.origin(), here)
+    };
+    written.cards().map(of).collect()
+}
+
+/// Saved and read again, with everything it answers the same.
+fn saved_and_read(written: &WrittenCards) -> WrittenCards {
+    let text = written.to_json();
+    let read = WrittenCards::from_json(&text, cards_of(0)).unwrap();
+    assert_eq!(listed(&read), listed(written));
+    assert_eq!(named(&read), named(written));
+    let state = |w: &WrittenCards| match w.present() {
+        Present::Card(_) => "card",
+        Present::NoCard(_) => "no card",
+        Present::NotKnown => "not known",
+    };
+    assert_eq!(state(&read), state(written));
+    assert_eq!(read.to_json(), text);
+    read
+}
+
+#[test]
+fn the_list_of_written_cards_is_saved_and_read_again() {
+    // None is written, and not known whether there is one: two states.
+    let none = saved_and_read(&WrittenCards::new(Network::Regtest));
+    assert!(matches!(none.present(), Present::NoCard(_)));
+    let not_known = saved_and_read(&WrittenCards::before_restore(Network::Regtest));
+    assert!(matches!(not_known.present(), Present::NotKnown));
+
+    // The last one was there before: it is the present one again after the reading.
+    let mut written = WrittenCards::new(Network::Regtest);
+    let (ana, eve) = (a_card(1, "Ana", false), a_card(1, "Eve \"\u{2615}", true));
+    for (card, byte) in [(&ana, 1), (&ana, 2), (&eve, 2), (&ana, 2)] {
+        written.add(card, &origin(byte)).unwrap();
+        let read = saved_and_read(&written);
+        assert_eq!(named(&read), Some((card.clone(), origin(byte))));
+    }
+    let mut read = saved_and_read(&written);
+    for (card, byte) in [(&ana, 1), (&ana, 2), (&eve, 2)] {
+        assert!(read.wrote(&hash_record(card, byte)));
+    }
+    assert!(!read.wrote(&hash_record(&eve, 1)));
+    // And it goes on.
+    read.add(&a_card(2, "", true), &origin(3)).unwrap();
+    assert_eq!(saved_and_read(&read).cards().count(), 4);
+
+    // An older card is known and the newest is not: the older one does not take its place.
+    let known = a_card(1, "", false);
+    let records = vec![
+        hash_record(&known, 1),
+        hash_record(&a_card(2, "Zoe", true), 2),
+    ];
+    let after = cards_of(0).after_restore(&OwnCardRecords(records), None);
+    let read = saved_and_read(&WrittenCards::restored(&after));
+    assert!(matches!(read.present(), Present::NotKnown));
+    assert_eq!(listed(&read), [(known, origin(1), false)]);
+}
+
+/// The saved form itself: a change of it needs a new version. No byte of a card is in it.
+#[test]
+fn the_saved_form_of_version_1() {
+    let mut written = WrittenCards::new(Network::Regtest);
+    let card = a_card(1, "Ana", true);
+    written.add(&card, &origin(1)).unwrap();
+    let text = written.to_json();
+    let hash = hex::encode(card.card().hash(&origin(1)));
+    let spent = format!("{}00000000", "01".repeat(32));
+    let want = [
+        r#"{"version":1,"network":"regtest","newest":"last-card","cards":[{"number":1,"name":"Ana","#,
+        &format!(r#""promise":true,"origin":"{spent}","hash":"{hash}","made":"here"}}]}}"#),
+    ];
+    assert_eq!(text, want.concat());
+    // After the network and the number: mailbox, keys and the commitment.
+    for part in card.card().as_bytes()[2..MIN_CARD_LEN - 1].windows(4) {
+        assert!(!text.contains(&hex::encode(part)));
+    }
+}
+
+#[test]
+fn a_saved_list_that_is_not_as_written_is_refused() {
+    use SavedCardsError::{NewerVersion, OtherNotebook, Unreadable};
+    let mut written = WrittenCards::new(Network::Regtest);
+    written.add(&a_card(1, "Ana", true), &origin(1)).unwrap();
+    written.add(&a_card(2, "Ana", true), &origin(2)).unwrap();
+    let good = written.to_json();
+    let read = |text: &str| WrittenCards::from_json(text, cards_of(0)).map(|w| w.to_json());
+    assert_eq!(read(&good), Ok(good.clone()));
+    let change = |from: &str, to: &str| {
+        let changed = good.replacen(from, to, 1);
+        assert_ne!(changed, good, "{from}");
+        read(&changed)
+    };
+
+    let version = r#""version":1"#;
+    assert_eq!(change(version, r#""version":2"#), Err(NewerVersion));
+    // Also in a form that this version does not know.
+    assert_eq!(
+        change(version, r#""version":3,"new":[]"#),
+        Err(NewerVersion)
+    );
+    assert_eq!(read(r#"{"version":2}"#), Err(NewerVersion));
+
+    for (from, to) in [
+        (version, r#""version":0"#),
+        (version, r#""version":"1""#),
+        (version, r#""version":1,"version":1"#),
+        (version, r#""version":1,"new":0"#),
+        (r#""version":1,"#, ""),
+        (r#""number":1"#, r#""number":1,"new":0"#),
+        (r#""number":1"#, r#""number":256"#),
+        (r#""name":"Ana","#, ""),
+        (r#""name":"Ana""#, r#""name":"A\nna""#),
+        (r#","made":"here""#, ""),
+        (r#""made":"here""#, r#""made":"there""#),
+        ("last-card", "none"),
+        ("last-card", "other"),
+        (r#""origin":"01"#, r#""origin":""#),
+        (r#""origin":"01"#, r#""origin":"zz"#),
+        (r#""hash":""#, r#""hash":"00"#),
+        ("}]}", "}]"),
+        ("}]}", "}]}]"),
+    ] {
+        assert_eq!(change(from, to), Err(Unreadable), "{from} {to}");
+    }
+    let (first, second) = (r#"{"number":1"#, r#"{"number":2"#);
+    let (first, second) = (good.find(first).unwrap(), good.find(second).unwrap());
+    let twice = [&good[..second], &good[first..]].concat();
+    assert_eq!(read(&twice), Err(Unreadable), "a card twice");
+    let empty = format!("{}]}}", &good[..first]);
+    assert_eq!(read(&empty), Err(Unreadable), "a last card, and no card");
+
+    // Another name, number, promise, origin or network than it was saved with.
+    for (from, to) in [
+        ("Ana", "Eve"),
+        (r#""number":1"#, r#""number":3"#),
+        ("true", "false"),
+        (r#""origin":"01"#, r#""origin":"02"#),
+        ("regtest", "signet"),
+    ] {
+        assert_eq!(change(from, to), Err(OtherNotebook), "{from} {to}");
+    }
+    let other = WrittenCards::from_json(&good, cards_of(1)).map(|w| w.to_json());
+    assert_eq!(other, Err(OtherNotebook), "another phrase");
+}
+
+/// 7.6 and 7.8: what a restore found is not what the owner chose here, also after it was
+/// saved, and also if its transaction is sent again with a higher fee.
+#[test]
+fn a_restored_card_never_becomes_one_made_here() {
+    let (found, new) = (a_card(0, "", false), a_card(0, "", true));
+    let records = OwnCardRecords(vec![hash_record(&found, 1)]);
+    let mut written = WrittenCards::restored(&cards_of(0).after_restore(&records, None));
+    written.add(&new, &origin(2)).unwrap();
+    written.add(&found, &origin(1)).unwrap();
+    for written in [saved_and_read(&written), written] {
+        let of = |card, byte| written.card_of(&hash_record(card, byte));
+        assert!(matches!(of(&found, 1), Some(WrittenCard::Restored(_))));
+        match of(&new, 2) {
+            Some(WrittenCard::MadeHere(made)) => {
+                assert!(made.owner_chose_promise());
+                assert_eq!((made.card(), made.origin()), (&new, &origin(2)));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(of(&found, 2).is_none() && of(&new, 1).is_none());
+        // Both count as written: a restored card is no card of somebody else.
+        assert!(written.wrote(&hash_record(&found, 1)) && written.wrote(&hash_record(&new, 2)));
+    }
+}
+
+/// The transaction of a new card is gone: the list is built again from the records left. What
+/// it said before the card was added comes back, and nothing is taken for made here.
+#[test]
+fn a_card_whose_transaction_is_gone_leaves_the_list() {
+    let (known, new) = (a_card(0, "", false), a_card(1, "", true));
+    // Nobody types this name.
+    let secret = a_card(1, "Ana", false);
+    let left = vec![hash_record(&known, 1), hash_record(&secret, 2)];
+    let from = |records: Vec<CardRecord>| {
+        WrittenCards::restored(&cards_of(0).after_restore(&OwnCardRecords(records), None))
+    };
+    let mut written = from(left.clone());
+    written.add(&new, &origin(3)).unwrap();
+    assert_eq!(named(&written), Some((new.clone(), origin(3))));
+    let again = saved_and_read(&from(left));
+    assert!(matches!(again.present(), Present::NotKnown));
+    assert!(!again.wrote(&hash_record(&new, 3)));
+    assert_eq!(listed(&again), [(known, origin(1), false)]);
 }
 
 /// All rows: which card is behind each hash, and the setting.
