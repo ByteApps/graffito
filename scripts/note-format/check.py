@@ -893,6 +893,18 @@ def first_coin(view, scripts, coins, mailboxes=(), later=(), waiting=()):
     return ("pay-it-to-the-notebook-first", coins[0][1]) if coins else ("no-coin", None)
 
 
+def first_coin_of_an_end(view, scripts, coins, mailboxes=(), waiting=()):
+    """6.3: as first_coin. If that gives no coin to use at once, or one that waits on somebody else, a coin of a mailbox may
+    stand first as well."""
+    def sure(found):
+        return found[0] == "write" and not waits_on_others(view, scripts, found[1], waiting)
+    found = first_coin(view, scripts, coins, mailboxes, (), waiting)
+    if found[0] == "do-not-write" or sure(found):
+        return found
+    second = first_coin(view, scripts, coins, waiting=waiting)
+    return second if second[0] == "do-not-write" or sure(second) or found[1] is None else found
+
+
 def newest_coin(view, scripts, tx):
     """9.7: where the chain of an own transaction stands: (state, the coin or None). "contradictory" is no answer."""
     while (change := shape(tx)["change"]) is not None:
@@ -1885,6 +1897,18 @@ def build():
                                            "coins": [[x, o.hex()] for x, o in coins], "waiting": [o.hex() for o in ops], "result": what,
                                            "coin": coin.hex() if coin else None,
                                            "waits_on_somebody_else": bool(coin and waits_on_others(view1, mine, coin, ops))})
+    in_box = Tx([[bytes(36), SEQUENCE]], [(600, a.script(0, 0))])
+    txs2, to_me, held = [b_fund, b_card, in_box], (49_000, outpoint(b_card.txid, 0)), (600, outpoint(in_box.txid, 0))
+    what, coin = first_coin_of_an_end(View(txs2, []), mine, [to_me, held], boxes, [to_me[1]])
+    v["first_coin_of_an_end"] = [{
+        "what": "B's coin waits and may not be input 0, the coin of the mailbox is in a block", "transactions": [t.raw().hex() for t in txs2],
+        "coins": [[x, o.hex()] for x, o in (to_me, held)], "waiting": [to_me[1].hex()], "result": what, "coin": coin.hex()}]
+    what, coin = first_coin_of_an_end(View(txs2, []), mine, [to_me, held], boxes)
+    used, stay = before_end([to_me, held], next(c for c in (to_me, held) if c[1] == coin), False, 2)[1]
+    v["first_coin_of_an_end"].append({
+        "what": "the same, but B's coin is in a block: it goes along behind", "transactions": [t.raw().hex() for t in txs2],
+        "coins": [[x, o.hex()] for x, o in (to_me, held)], "waiting": [], "result": what, "coin": coin.hex(),
+        "spent_at_2_sats_per_vbyte": [o.hex() for _, o in used], "stays": sum(x for x, _ in stay)})
     v["end_with_waiting_coins"] = []
     newest = (t0.outputs[shape(t0)["change"]][0], outpoint(t0.txid, shape(t0)["change"]))
     for n, more in (("B paid the note chain", [by_b1]), ("B paid both chains", [by_b, by_b1]), ("my own payment to myself", [by_me]),

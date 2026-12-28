@@ -285,7 +285,11 @@ impl FirstInput {
     }
 
     /// Whether the coin waits on a payment of somebody else, who can replace it: then
-    /// the note is gone too. There was no other coin. The app can warn.
+    /// the note is gone too. There was no other coin.
+    ///
+    /// This looks at the coin's own transaction only. A coin that a waiting transaction
+    /// of the notebook made can still rest on somebody else's payment. So the app warns
+    /// whenever [`Self::coin`] is not in a block, and more strongly if this is true.
     pub fn waits_on_others(&self) -> bool {
         self.waits_on_others
     }
@@ -538,9 +542,10 @@ pub(super) fn payment_chain<'c>(
     Ok(PaymentChain::None)
 }
 
-/// The coin for input 0 of the end (6.3). As [`note_input`], but all money
-/// leaves, so a coin of a mailbox may stand first if there is no other, or only one
-/// that waits on somebody else. With many coins, [`super::build::join_before_end`] comes next, then this again.
+/// The coin for input 0 of the end (6.3). As [`note_input`], but all money leaves: if
+/// that gives no coin to use at once, or one that waits on somebody else, a coin of a
+/// mailbox may stand first as well. With many coins,
+/// [`super::build::join_before_end`] comes next, then this again.
 pub fn end_input(
     chain: OpenChain,
     coins: &[Coin],
@@ -548,15 +553,14 @@ pub fn end_input(
     fee_rate: FeeRate,
     facts: &Facts<'_>,
 ) -> Result<EndInput, BuildError> {
+    let is_sure = |found: &NoteInput| matches!(found, NoteInput::Use(f) if !f.waits_on_others);
     let mut found = note_input(chain, coins, cards, fee_rate, facts)?;
-    let any = || note_input(chain, coins, Cards::Never, fee_rate, facts);
-    match found {
-        NoteInput::EmptyMailboxFirst | NoteInput::AddMoneyFirst => found = any()?,
-        NoteInput::Use(first) if first.waits_on_others => match any()? {
-            NoteInput::Use(sure) if !sure.waits_on_others => found = NoteInput::Use(sure),
-            _ => {}
-        },
-        _ => {}
+    if !is_sure(&found) {
+        let any = note_input(chain, coins, Cards::Never, fee_rate, facts)?;
+        let has_coin = matches!(found, NoteInput::Use(_) | NoteInput::PayToNotebookFirst(_));
+        if is_sure(&any) || !has_coin {
+            found = any;
+        }
     }
     Ok(match found {
         NoteInput::Use(first) => EndInput::Use(LastInput(first)),

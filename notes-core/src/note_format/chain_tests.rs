@@ -412,6 +412,50 @@ fn pool_of(row: &Value) -> Pool {
 }
 
 #[test]
+fn vectors_of_the_first_coin_of_an_end() {
+    let (all, mine) = (vectors(), Mine::new());
+    let group = rows(&all, "first_coin_of_an_end");
+    assert_eq!(group.len(), 2);
+    for row in group {
+        let pool = pool_of(row);
+        let facts = Facts {
+            transaction: &|id| pool.get(id),
+            is_own: &|script| mine.has(script),
+            cards_written: &[],
+            checked: &[],
+            not_allowed: &[],
+        };
+        let coins = coins_of(row, &pool, &mine);
+        let (none, cards) = (OpenChain::None, Cards::Next(1));
+        // A note cannot start from the mailbox.
+        let note = note_input(none, &coins, cards, rate(), &facts).unwrap();
+        assert_eq!(note, NoteInput::PayToNotebookFirst(coins[0]));
+        assert_eq!(text_of(row, "result"), "write");
+        let Ok(EndInput::Use(first)) = end_input(none, &coins, cards, rate(), &facts) else {
+            panic!("{row}")
+        };
+        assert_eq!(first.coin().outpoint, a_coin(row, "coin"), "{row}");
+        assert!(!first.waits_on_others());
+        // The other coin goes along if it is in a block, and stays if a stranger can
+        // still replace it.
+        let ended = super::build::end(first, &coins, vec![], script_at(0, 1), rate(), 0, &facts);
+        let ended = ended.unwrap();
+        let inputs = ended.transaction.inputs().iter().map(|c| c.outpoint);
+        let spent: Vec<_> = inputs.collect();
+        if coins[0].confirmed {
+            assert_eq!(spent, list::<36>(row, "spent_at_2_sats_per_vbyte"));
+            assert_eq!(ended.stays, number_of(row, "stays") as u64);
+        } else {
+            assert_eq!(spent, [first.coin().outpoint]);
+            assert_eq!(ended.stays, coins[0].sats);
+        }
+        // Without the mailbox the coin has to be paid to the notebook.
+        let end = end_input(none, &coins[..1], cards, rate(), &facts);
+        assert_eq!(end, Ok(EndInput::PayToNotebookFirst(coins[0])));
+    }
+}
+
+#[test]
 fn vectors_of_an_end_with_waiting_coins() {
     let (all, mine) = (vectors(), Mine::new());
     let group = rows(&all, "end_with_waiting_coins");

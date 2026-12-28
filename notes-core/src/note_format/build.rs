@@ -642,9 +642,10 @@ pub struct End {
 ///
 /// [`BuildError::JoinFirst`] if that is more than [`MAX_INPUTS`].
 /// [`BuildError::NotInABlock`] while a coin of the note chain waits that a transaction
-/// of the notebook made; `facts` say whose it is. So also after [`join_before_end`] until all joins are in blocks: nodes refuse an end
-/// behind more than 101,000 vB that wait, and a join has up to 68,000. As `first`
-/// the chain's newest coin may wait, and one from somebody else.
+/// of the notebook made; `facts` say whose it is. So also after [`join_before_end`]
+/// until all joins are in blocks: nodes refuse an end behind more than 101,000 vB that
+/// wait, and a join has up to 68,000. As `first` the chain's newest coin may wait, and
+/// one from somebody else.
 pub fn end(
     first: LastInput,
     coins: &[Coin],
@@ -813,8 +814,9 @@ impl Moves {
 /// The joins before an end with more coins than fit (6.3). `coins` are all coins of
 /// the notebook, and `first` is what [`super::coins::end_input`] chose from them. If
 /// that is the chain's newest coin it is never joined, and coins that wait are not
-/// either; `facts` as in [`end`]. Ask for `first` again each time. When there is nothing (more) to join,
-/// `next` is `None`: then [`end`], which says itself if it has to wait for a block.
+/// either; `facts` as in [`end`]. Ask for `first` again each time. When there is
+/// nothing (more) to join, `next` is `None`: then [`end`], which says itself if it has
+/// to wait for a block.
 pub fn join_before_end(
     first: LastInput,
     coins: &[Coin],
