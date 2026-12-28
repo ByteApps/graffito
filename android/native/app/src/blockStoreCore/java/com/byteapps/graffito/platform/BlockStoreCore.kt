@@ -114,7 +114,7 @@ internal class BlockStoreCore(
             !client.playServices() -> Answer.NO_PLAY_SERVICES
             else -> null
         }
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
         Answer.FAILED
     }
 

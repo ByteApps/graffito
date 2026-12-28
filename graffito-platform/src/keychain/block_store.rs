@@ -24,9 +24,9 @@ use super::backup_state::{
 
 /// The cloud flag of a key record.
 const RECORD_TO_CLOUD: bool = true;
-/// The cloud flag of the tombstone. That a store without it takes the cloud copy
-/// away is what Google says and not measured; if it turns out wrong,
-/// [`BlockStore::send_tombstone`] is the one place to change.
+/// The cloud flag of the tombstone. On a real phone a tombstone stored without it
+/// took the old copy out of the restore, as one with it and `deleteBytes` did, and a
+/// later record with the flag came back.
 const TOMBSTONE_TO_CLOUD: bool = false;
 
 /// [`BlockStore::read_verified`]: there is no record to restore, or not a whole one.
@@ -173,10 +173,12 @@ impl BlockStore {
 
     /// Store the tombstone over the record `target` names, and read it back.
     /// Nothing is sent when the entry is not that record. A damaged entry counts
-    /// for [`ClearFor::OwnKey`] alone. `anyway`: also over no entry and over a
+    /// for this phone's own key alone. `anyway`: also over no entry and over a
     /// tombstone, for a store an earlier process may have left behind. `own_key`
     /// opens the saved key of this phone and says whether it is `target`; it runs
-    /// for [`ClearFor::OwnKey`], as the last thing before the store.
+    /// for its own key only, as the last thing before the store.
+    /// [`ClearFor::LockGone`] sends nothing unless the check made here finds no
+    /// screen lock.
     pub fn clear(&self, target: BackupId, why: ClearFor, anyway: bool, own_key: impl FnOnce() -> bool) -> (BackupClear, BackupStamp) {
         let _turn = self.turn();
         let (did, stamp) = self.clear_now(target, why, anyway, own_key);
@@ -190,16 +192,19 @@ impl BlockStore {
         if !now.availability.answered() {
             return (BackupClear::NotNow(now.availability), now);
         }
+        if why == ClearFor::LockGone && now.availability != CloudAvailability::NoScreenLock {
+            return (BackupClear::NotNow(now.availability), now);
+        }
         let meant = match now.state {
             BackupEntryState::Live(id) | BackupEntryState::Foreign(id) => id == target,
-            BackupEntryState::Damaged => why == ClearFor::OwnKey,
+            BackupEntryState::Damaged => why.own_key(),
             BackupEntryState::None | BackupEntryState::Cleared => anyway,
             BackupEntryState::Unread | BackupEntryState::Synced => false,
         };
         if !meant {
             return (BackupClear::NothingToClear, now);
         }
-        if why == ClearFor::OwnKey && !own_key() {
+        if why.own_key() && !own_key() {
             return (BackupClear::OwnKeyNotOpen, now);
         }
         let sent = self.send_tombstone();

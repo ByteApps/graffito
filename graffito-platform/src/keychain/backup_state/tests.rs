@@ -55,6 +55,24 @@ fn golden_config() {
     );
 }
 
+/// A payload that still has the old fields loses the ones that were cleared, each on
+/// its own, and nothing else.
+#[test]
+fn a_cleared_field_leaves_the_config() {
+    let mut config = saved(&full());
+    config.insert("network".into(), json!("mainnet"));
+    for name in saved(&full()).keys() {
+        let mut one = Value::Object(saved(&full()));
+        one.as_object_mut().unwrap().remove(name);
+        let mut after = config.clone();
+        BackupFields::load(&one).save_into(&mut after);
+        assert!(!after.contains_key(name), "{name}");
+        assert_eq!(after.len(), config.len() - 1, "{name}");
+    }
+    BackupFields::default().save_into(&mut config);
+    assert_eq!(Value::Object(config), json!({"network": "mainnet"}));
+}
+
 /// No choice is never saved as "off", and a config without the fields gets none.
 #[test]
 fn what_is_missing_stays_missing() {

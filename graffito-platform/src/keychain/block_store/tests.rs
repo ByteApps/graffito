@@ -155,21 +155,59 @@ fn a_text_that_is_no_key_is_not_written() {
 /// record may be the only copy.
 #[test]
 fn an_own_clear_needs_the_own_key() {
-    for there in [record(PHRASE), DAMAGED.to_vec()] {
+    let on_own_key = [ClearFor::TurnedOff, ClearFor::LockGone].map(|why| [(record(PHRASE), why), (DAMAGED.to_vec(), why)]);
+    for (there, why) in on_own_key.into_iter().flatten() {
         let (mem, store) = new();
         mem.put(&there, true);
+        mem.set_screen_lock(Ok(why == ClearFor::TurnedOff));
+        let checks: &[MemCall] = if why == ClearFor::TurnedOff { &[MemCall::EndToEnd, MemCall::Peek] } else { &[MemCall::Peek] };
         let id = backup_id(PHRASE);
-        assert_eq!(store.clear(id, ClearFor::OwnKey, false, || false).0, BackupClear::OwnKeyNotOpen);
+        assert_eq!(store.clear(id, why, false, || false).0, BackupClear::OwnKeyNotOpen);
         assert_eq!(MemBlockStore::stores(&mem.take_calls()), 0);
         assert!(mem.entry() == Some((there, true)));
         let asked = Cell::new(false);
         let own_key = || {
             asked.set(true);
-            assert_eq!(mem.take_calls(), [MemCall::EndToEnd, MemCall::Peek], "asked after the look and before the store");
+            assert_eq!(mem.take_calls(), checks, "asked after the look and before the store");
             true
         };
-        assert_eq!(store.clear(id, ClearFor::OwnKey, false, own_key).0, BackupClear::Cleared);
+        assert_eq!(store.clear(id, why, false, own_key).0, BackupClear::Cleared);
         assert!(asked.get() && is_tombstone(&mem));
+    }
+}
+
+/// Each reason with each answer of the clear's own check. With a screen lock, also one
+/// that came back since the clear was asked for, a clear for its loss sends nothing and
+/// does not open the key; one the user asked for goes out all the same.
+#[test]
+fn a_clear_for_a_lost_screen_lock_needs_it_to_be_gone_still() {
+    let answers = [(Ok(false), Ok(false), NoScreenLock), (Ok(true), Ok(false), NotReady), (Ok(true), Ok(true), Available), (Ok(true), Err(CallError::TimedOut), Unknown)];
+    for (screen_lock, end_to_end, says) in answers {
+        for why in [ClearFor::LockGone, ClearFor::TurnedOff, ClearFor::Removed] {
+            for (there, anyway) in [(Some(record(PHRASE)), false), (Some(DAMAGED.to_vec()), false), (None, true)] {
+                if why == ClearFor::Removed && there.as_deref() == Some(DAMAGED) {
+                    continue;
+                }
+                let (mem, store) = new();
+                if let Some(there) = &there {
+                    mem.put(there, true);
+                }
+                mem.set_screen_lock(screen_lock);
+                mem.set_end_to_end(end_to_end);
+                let opened = Cell::new(false);
+                let own_key = || {
+                    opened.set(true);
+                    true
+                };
+                let goes = says != Unknown && (why != ClearFor::LockGone || says == NoScreenLock);
+                let (did, now) = store.clear(backup_id(PHRASE), why, anyway, own_key);
+                assert_eq!(did, if goes { BackupClear::Cleared } else { BackupClear::NotNow(says) }, "{why:?} {says:?}");
+                assert_eq!(MemBlockStore::stores(&mem.take_calls()), usize::from(goes), "{why:?} {says:?}");
+                assert_eq!(opened.get(), goes && why.own_key(), "{why:?} {says:?}");
+                assert_eq!(now.availability, says);
+                assert!(if goes { is_tombstone(&mem) } else { mem.entry() == there.map(|t| (t, true)) });
+            }
+        }
     }
 }
 
@@ -178,9 +216,9 @@ fn an_own_clear_needs_the_own_key() {
 fn a_clear_leaves_every_other_record() {
     let own_key = || -> bool { panic!("opened the saved key for nothing") };
     for (there, why) in [
-        (record(WIF), ClearFor::OwnKey),
+        (record(WIF), ClearFor::TurnedOff),
         (record(WIF), ClearFor::Removed),
-        (FOREIGN.to_vec(), ClearFor::OwnKey),
+        (FOREIGN.to_vec(), ClearFor::TurnedOff),
         (FOREIGN.to_vec(), ClearFor::Removed),
         (DAMAGED.to_vec(), ClearFor::Removed),
     ] {
@@ -209,10 +247,10 @@ fn a_missing_entry_counts_as_cleared() {
             mem.put(there, false);
         }
         let id = backup_id(PHRASE);
-        assert_eq!(store.clear(id, ClearFor::OwnKey, false, || true).0, BackupClear::NothingToClear);
-        assert_eq!(store.clear(id, ClearFor::OwnKey, true, || false).0, BackupClear::OwnKeyNotOpen);
+        assert_eq!(store.clear(id, ClearFor::TurnedOff, false, || true).0, BackupClear::NothingToClear);
+        assert_eq!(store.clear(id, ClearFor::TurnedOff, true, || false).0, BackupClear::OwnKeyNotOpen);
         assert_eq!(MemBlockStore::stores(&mem.take_calls()), 0);
-        assert_eq!(store.clear(id, ClearFor::OwnKey, true, || true).0, BackupClear::Cleared);
+        assert_eq!(store.clear(id, ClearFor::TurnedOff, true, || true).0, BackupClear::Cleared);
         assert_eq!(MemBlockStore::stores(&mem.take_calls()), 1);
     }
 }
@@ -252,7 +290,7 @@ fn a_late_store_holds_everything_until_it_ends() {
     assert_eq!(store.late_store(), LateStore::Pending);
     mem.take_calls();
     // One unseen read for each probe, and nothing else.
-    assert_eq!(store.clear(backup_id(PHRASE), ClearFor::OwnKey, true, || panic!()).0, BackupClear::NotNow(Unknown));
+    assert_eq!(store.clear(backup_id(PHRASE), ClearFor::TurnedOff, true, || panic!()).0, BackupClear::NotNow(Unknown));
     assert_eq!(store.write(WIF, None, &[]).0, BackupWrite::NotNow(Unknown));
     assert_eq!(store.probe(), stamp(Unknown, BackupEntryState::Unread));
     assert_eq!(store.read_verified(&[]).unwrap_err(), BACKUP_NO_ANSWER);
@@ -261,7 +299,7 @@ fn a_late_store_holds_everything_until_it_ends() {
     assert_eq!(store.late_store(), LateStore::Ended { well: true });
     assert_eq!(store.probe(), stamp(Available, BackupEntryState::Live(backup_id(PHRASE))));
     // On, off: the last one wins, since nothing overtook the first.
-    assert_eq!(store.clear(backup_id(PHRASE), ClearFor::OwnKey, false, || true).0, BackupClear::Cleared);
+    assert_eq!(store.clear(backup_id(PHRASE), ClearFor::TurnedOff, false, || true).0, BackupClear::Cleared);
     assert_eq!(store.late_store(), LateStore::None);
     assert!(is_tombstone(&mem));
 }

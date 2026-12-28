@@ -99,7 +99,7 @@ fn every_task_is_heard_out() {
     let bridge = code(&kotlin("blockStore", "BlockStoreBridge"));
     assert_eq!(bridge.matches("addOnCompleteListener({ it.run() })").count(), 1);
     assert_eq!(bridge.matches(".whenEnded {").count(), 3);
-    for other in ["addOnSuccessListener", "addOnFailureListener", "addOnCanceledListener", "Tasks.await", ".fill("] {
+    for other in ["addOnSuccessListener", "addOnFailureListener", "addOnCanceledListener", "Tasks.await"] {
         assert!(!bridge.contains(other), "{other}");
     }
     assert_eq!(bridge.matches("?.bytes").count(), 1, "`getBytes()` may give a copy each time");
@@ -117,7 +117,16 @@ fn rust_wipes_its_java_arrays_and_not_the_one_of_a_store() {
     assert!(at(&read, "wipe_java_bytes(env, &record);") < at(&read, "Some(bytes?)"));
     let holds = body("fn holds(&self");
     assert!(at(&holds, "wipe_java_bytes(env, &expected);") < at(&holds, "same?.i()"));
-    assert!(!body("fn store(&self").contains("wipe_java_bytes"), "Block Store reads the array after the call");
+    // Block Store reads the array after the call, so it is wiped only when Kotlin never had it. That takes a Kotlin
+    // side that throws nothing, whatever happens.
+    let store = body("fn store(&self").split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(store.contains("if called.is_err() { wipe_java_bytes(env, &record); } called?.i()"), "{store}");
+    assert_eq!(store.matches("wipe_java_bytes").count(), 1);
+    let bridge = code(&kotlin("blockStore", "BlockStoreBridge")).split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(bridge.contains("private inline fun safely(call: () -> Int): Int = try { call() } catch (e: Throwable) { Answer.FAILED }"));
+    assert!(bridge.contains("cloud: Boolean): Int = safely { coreOrWipe(context, record).store(record, cloud) }"));
+    let no_core = "try { core(context) } catch (e: Throwable) { record.fill(0) throw e }";
+    assert!(bridge.contains(no_core) && bridge.matches(".fill(").count() == 1, "the core wipes everything else");
     let register = jni.split("pub fn register_block_store_bridge(").nth(1).unwrap().split("\n}\n").next().unwrap();
     assert!(register.contains("env.exception_clear();") && !register.contains("call_static_method"));
 }

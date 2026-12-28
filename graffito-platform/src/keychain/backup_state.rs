@@ -163,6 +163,8 @@ pub enum BackupClear {
     /// Nothing was sent: the saved key of this phone did not open, or is not the
     /// one the clear is for, so the record may be the only copy.
     OwnKeyNotOpen,
+    /// Nothing was sent: no answer, or a clear for [`ClearFor::LockGone`] on a phone
+    /// that has a screen lock.
     NotNow(CloudAvailability),
     NotReadBack,
     Pending,
@@ -173,12 +175,22 @@ pub enum BackupClear {
 /// Whose record a clear is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClearFor {
-    /// This phone's own key (backup turned off, or the screen lock is gone). Its
-    /// saved item is opened silently right before the store and has to be this
-    /// very key.
-    OwnKey,
+    /// This phone's own key, whose backup the user has turned off. Its saved item is
+    /// opened silently right before the store and has to be this very key.
+    TurnedOff,
+    /// This phone's own key, with the backup still wanted, because the screen lock is
+    /// gone. As [`Self::TurnedOff`], and only if the clear's own check still finds no
+    /// screen lock: with one again, "not ready" included, the copy stays.
+    LockGone,
     /// A record the user agreed to remove (`key_backup_removed`).
     Removed,
+}
+
+impl ClearFor {
+    /// For the key this phone has, which has to open before its record goes.
+    pub fn own_key(self) -> bool {
+        self != ClearFor::Removed
+    }
 }
 
 /// A store that was not answered in time.
@@ -248,9 +260,12 @@ impl BackupFields {
         }
     }
 
-    /// Into the payload of `config.json`. What is not set is left out, never
-    /// written as `false` or empty.
+    /// Into the payload of `config.json`. What is not set is not there afterwards,
+    /// also when the payload still had it, and never written as `false` or empty.
     pub fn save_into(&self, config: &mut Map<String, Value>) {
+        for name in ["key_cloud_backup", "key_backup_removed", "key_backup_unsettled"] {
+            config.remove(name);
+        }
         let ids = [
             ("key_backup_id", self.key_backup_id),
             ("key_backup_written_here", self.key_backup_written_here),
@@ -260,9 +275,10 @@ impl BackupFields {
             ("key_backup_ask", self.key_backup_ask),
         ];
         for (name, id) in ids {
-            if let Some(id) = id {
-                config.insert(name.into(), id.to_hex().into());
-            }
+            match id {
+                Some(id) => config.insert(name.into(), id.to_hex().into()),
+                None => config.remove(name),
+            };
         }
         if let Some(on) = self.key_cloud_backup {
             config.insert("key_cloud_backup".into(), on.into());

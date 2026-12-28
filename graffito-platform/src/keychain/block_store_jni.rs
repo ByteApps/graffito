@@ -6,8 +6,8 @@
 //!
 //! Key text crosses as a Java byte array only. Going out, Kotlin wipes the array
 //! once Block Store has answered: it reads the array after the call has returned,
-//! so a wipe here would store zeros (also when the call throws, which it should
-//! never do). Coming in ([`BlockStoreCalls::read`]) it is
+//! so a wipe here would store zeros. Only when the call fails before Kotlin has the
+//! array, it is wiped here. Coming in ([`BlockStoreCalls::read`]) it is
 //! wiped here, right after the copy.
 
 use std::sync::OnceLock;
@@ -163,7 +163,12 @@ impl BlockStoreCalls for JniCalls {
         let stored = bridge(|env, class, context| {
             let record = env.byte_array_from_slice(&record)?;
             let args = [JValue::Object(context), JValue::Object(&record), JValue::Bool(cloud)];
-            call(env, class, jni_str!("store"), jni_sig!("(Landroid/content/Context;[BZ)I"), &args)?.i()
+            let called = call(env, class, jni_str!("store"), jni_sig!("(Landroid/content/Context;[BZ)I"), &args);
+            // `store` throws nothing, so a call that failed never got to Kotlin.
+            if called.is_err() {
+                wipe_java_bytes(env, &record);
+            }
+            called?.i()
         })?;
         answer(stored).map(drop)
     }

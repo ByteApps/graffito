@@ -156,8 +156,8 @@ pub fn cloud_backup_write(
 }
 
 /// [`super::BlockStore::clear`] of the record `target` names; the stamp is
-/// published. BACKUP WORKER ONLY. [`ClearFor::OwnKey`] opens the saved key of
-/// `account` for it, without a prompt.
+/// published. BACKUP WORKER ONLY. For this phone's own key it opens the saved
+/// key of `account` first, without a prompt.
 pub fn cloud_backup_clear(account: &str, target: BackupId, why: ClearFor, anyway: bool) -> BackupClear {
     let Some(store) = block_store() else { return BackupClear::NotNow(CloudAvailability::NoPlayServices) };
     crate::trace::call();

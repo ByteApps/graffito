@@ -34,12 +34,12 @@ fn the_shells_functions_over_a_memory_block_store() {
 
     // A clear for the own key opens the saved item: another key there, or none, stops it.
     kc::store_secret_protected(acct, WIF, false).unwrap();
-    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::OwnKey, false), BackupClear::OwnKeyNotOpen);
+    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false), BackupClear::OwnKeyNotOpen);
     kc::delete_secret(acct).unwrap();
-    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::OwnKey, false), BackupClear::OwnKeyNotOpen);
+    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false), BackupClear::OwnKeyNotOpen);
     assert_eq!(kc::backup_stamp_refresh(acct).state, BackupEntryState::Live(id));
     kc::store_secret_protected(acct, &typed, false).unwrap();
-    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::OwnKey, false), BackupClear::Cleared);
+    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false), BackupClear::Cleared);
     assert_eq!(kc::backup_stamp_cached(acct).state, BackupEntryState::Cleared);
     // One the user removed needs no saved key.
     kc::delete_secret(acct).unwrap();

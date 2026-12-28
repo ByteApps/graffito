@@ -46,7 +46,15 @@ internal object BlockStoreBridge {
     }
 
     @JvmStatic fun store(context: Context, record: ByteArray, cloud: Boolean): Int =
-        safely { core(context).store(record, cloud) }
+        safely { coreOrWipe(context, record).store(record, cloud) }
+
+    /** The core wipes [record]; without one it is wiped here, as nothing has it yet. */
+    private fun coreOrWipe(context: Context, record: ByteArray): BlockStoreCore = try {
+        core(context)
+    } catch (e: Throwable) {
+        record.fill(0)
+        throw e
+    }
 
     @JvmStatic fun lateStore(context: Context): Int = safely { core(context).lateStore() }
 
@@ -54,10 +62,13 @@ internal object BlockStoreBridge {
         safely { core(context).nudge().let { Answer.OK } }
     }
 
-    /** No exception leaves for Rust, and its text goes nowhere. */
+    /**
+     * Nothing thrown leaves for Rust, errors included, and its text goes nowhere: Rust takes a call that threw for
+     * one that never got here, and wipes the array a store may still have to read.
+     */
     private inline fun safely(call: () -> Int): Int = try {
         call()
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
         Answer.FAILED
     }
 }
