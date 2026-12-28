@@ -26,7 +26,8 @@
 //! Wire facts this file encodes (probed live 2026-09-06 against the Pi's
 //! mainnet electrs — see the plan doc's table): one TCP connection per
 //! call (a fresh stream per request, reconnecting on any I/O error — v1
-//! choice per the plan, simplest correct thing); a connect timeout of 10s
+//! choice per the plan, simplest correct thing) or per group of calls
+//! ([`ElectrumTransport::call_together`]); a connect timeout of 10s
 //! and a read/write timeout of 30s; missing-tx error code `2` maps to an
 //! esplora-shaped `"404: …"` (so [`super::client::ChainClient::tx_lookup_status`]
 //! reads it as [`super::transport::TxLookupStatus::NotFound`]); a broadcast
@@ -34,6 +35,7 @@
 //! `crate::friendly_broadcast_err` renders it identically to the other two
 //! backends).
 
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::str::FromStr;
@@ -58,6 +60,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// long; a dead/unreachable server should fail an operation, not hang it.
 const RW_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The most request lines in a group ([`ElectrumTransport::call_together`]).
+const MOST_LINES: usize = 50;
+
 /// One JSON-RPC call's outcome, kept distinct from [`Error`] so
 /// [`ElectrumTransport::transaction_get`] can pattern-match on the RPC
 /// error CODE (electrs' code `2` = "no such transaction") before it
@@ -73,6 +78,126 @@ enum ElectrumOutcome {
     /// The request never reached a server, or no full/parseable response
     /// came back — mirrors [`Error::Transport`]'s "safe to retry" class.
     Transport(String),
+}
+
+/// The next line of a connection that answers a request. A line carrying
+/// "method" and no "id" is an unsolicited notification (e.g. a
+/// headers-subscribe push), never the answer to what was asked: skipped.
+fn read_answer(reader: &mut BufReader<TcpStream>) -> Result<serde_json::Value, String> {
+    loop {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).map_err(|e| format!("electrum read: {e}"))?;
+        if n == 0 {
+            return Err("electrum: connection closed with no response".into());
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let v: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| format!("electrum response: {e}"))?;
+        if v.get("method").is_some() && v.get("id").is_none() {
+            continue;
+        }
+        return Ok(v);
+    }
+}
+
+fn outcome_of(answer: &serde_json::Value) -> ElectrumOutcome {
+    if let Some(err) = answer.get("error").filter(|e| !e.is_null()) {
+        let code = err.get("code").and_then(|c| c.as_i64());
+        let message = err.get("message").and_then(|m| m.as_str()).unwrap_or("electrum error").to_string();
+        return ElectrumOutcome::RpcError { code, message };
+    }
+    ElectrumOutcome::Ok(answer.get("result").cloned().unwrap_or(serde_json::Value::Null))
+}
+
+fn result_of(outcome: ElectrumOutcome) -> Result<serde_json::Value, Error> {
+    match outcome {
+        ElectrumOutcome::Ok(v) => Ok(v),
+        ElectrumOutcome::RpcError { code, message } => {
+            Err(Error::Http(format!("electrum [{}]: {message}", code.unwrap_or(-1))))
+        }
+        ElectrumOutcome::Transport(m) => Err(Error::Transport(m)),
+    }
+}
+
+/// [`result_of`] for `blockchain.transaction.get`, whose code 2 is a `"404: …"`
+/// ([`ElectrumTransport::transaction_get`]).
+fn tx_result_of(txid: &str, outcome: ElectrumOutcome) -> Result<serde_json::Value, Error> {
+    match outcome {
+        ElectrumOutcome::RpcError { code: Some(2), .. } => {
+            Err(Error::Http(format!("404: no such transaction: {txid}")))
+        }
+        other => result_of(other),
+    }
+}
+
+/// An answer that is not what the method gives. Never read as "nothing there": a
+/// restore would hide money.
+fn no_result(method: &str) -> Error {
+    Error::Json(format!("electrum: an answer without its result ({method})"))
+}
+
+/// The text of `/tx/:txid/hex`.
+fn hex_text(raw: serde_json::Value) -> Result<String, Error> {
+    raw.as_str().map(str::to_string).ok_or_else(|| no_result("blockchain.transaction.get"))
+}
+
+/// The id and height of each entry of a `get_history` result.
+fn history_entries(history: &serde_json::Value) -> Result<Vec<(String, i64)>, Error> {
+    let bad = || no_result("blockchain.scripthash.get_history");
+    let entry = |e: &serde_json::Value| Some((e.get("tx_hash")?.as_str()?.to_string(), e.get("height")?.as_i64()?));
+    history.as_array().ok_or_else(bad)?.iter().map(|e| entry(e).ok_or_else(bad)).collect()
+}
+
+/// The text of `/address/:a` from its `get_history` and `get_balance` results
+/// ([`ElectrumTransport::address_stats_route`]).
+fn stats_text(history: &serde_json::Value, balance: &serde_json::Value) -> Result<String, Error> {
+    let entries = history_entries(history)?;
+    let chain_n = entries.iter().filter(|(_, height)| *height > 0).count();
+    let mem_n = entries.len() - chain_n;
+    let sats = |name: &str| {
+        let number = balance.get(name).and_then(|v| v.as_i64());
+        number.ok_or_else(|| no_result("blockchain.scripthash.get_balance"))
+    };
+    let (confirmed, unconfirmed) = (sats("confirmed")?, sats("unconfirmed")?);
+    let chain_funded = confirmed.max(0) as u64;
+    let (mempool_funded, mempool_spent) =
+        if unconfirmed >= 0 { (unconfirmed as u64, 0u64) } else { (0u64, unconfirmed.unsigned_abs()) };
+    Ok(serde_json::json!({
+        "chain_stats": {"tx_count": chain_n, "funded_txo_sum": chain_funded, "spent_txo_sum": 0},
+        "mempool_stats": {"tx_count": mem_n, "funded_txo_sum": mempool_funded, "spent_txo_sum": mempool_spent},
+    })
+    .to_string())
+}
+
+/// What a path asks, if it can be asked in a group.
+enum Question {
+    /// `/address/:a`: two request lines.
+    Stats { scripthash: String },
+    /// `/tx/:txid/hex`: one.
+    TxHex { txid: String },
+}
+
+impl Question {
+    /// `None`: the path is asked alone, with [`Transport::get_text`]. So is a
+    /// transaction id that is none: the lines of a group have a known length.
+    fn of(path: &str) -> Option<Self> {
+        if let Some(address) = path.strip_prefix("/address/") {
+            let scripthash = scripthash_for_address(address)?;
+            return Some(Question::Stats { scripthash });
+        }
+        let txid = path.strip_prefix("/tx/")?.strip_suffix("/hex")?;
+        let is_id = txid.len() == 64 && txid.bytes().all(|b| b.is_ascii_hexdigit());
+        is_id.then(|| Question::TxHex { txid: txid.into() })
+    }
+
+    fn lines(&self) -> usize {
+        match self {
+            Question::Stats { .. } => 2,
+            Question::TxHex { .. } => 1,
+        }
+    }
 }
 
 /// `server.features`'s `genesis_hash` + `server.version`'s server/protocol
@@ -181,8 +306,8 @@ impl ElectrumTransport {
     /// with a Mutex and reconnect on any I/O error") — simplest correct
     /// thing, and it sidesteps ever having to distinguish an unsolicited
     /// notification arriving between calls from one arriving as a
-    /// same-connection response (each connection carries exactly one
-    /// request/response round trip in this implementation).
+    /// same-connection response (each connection carries one request, or one
+    /// group of them: [`Self::call_together`]).
     fn connect(&self) -> Result<TcpStream, Error> {
         let addr = self.resolve()?;
         let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
@@ -194,66 +319,100 @@ impl ElectrumTransport {
         Ok(stream)
     }
 
-    /// One newline-delimited JSON-RPC 2.0 request/response round trip.
-    /// Ignores any notification line (carries `"method"`, no `"id"`) that
-    /// may arrive before the real response — a `blockchain.headers.
-    /// subscribe` push, in servers that send one unprompted.
-    fn call_raw(&self, method: &str, params: serde_json::Value) -> ElectrumOutcome {
+    /// The line of one JSON-RPC 2.0 request, and its id.
+    fn request_line(&self, method: &str, params: serde_json::Value) -> (u64, String) {
         #[cfg(debug_assertions)]
         eprintln!("cb: electrum {method}");
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let req = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        let mut line = match serde_json::to_string(&req) {
-            Ok(s) => s,
-            Err(e) => return ElectrumOutcome::Transport(format!("electrum encode: {e}")),
-        };
-        line.push('\n');
+        (id, format!("{req}\n"))
+    }
 
-        let stream = match self.connect() {
-            Ok(s) => s,
-            Err(Error::Transport(m)) => return ElectrumOutcome::Transport(m),
-            Err(e) => return ElectrumOutcome::Transport(e.to_string()),
-        };
-        let mut writer = match stream.try_clone() {
-            Ok(w) => w,
-            Err(e) => return ElectrumOutcome::Transport(format!("electrum clone stream: {e}")),
-        };
-        if let Err(e) = writer.write_all(line.as_bytes()) {
-            return ElectrumOutcome::Transport(format!("electrum write: {e}"));
-        }
+    /// Write request lines to a fresh connection. The error is the text of an
+    /// [`Error::Transport`], here and in [`read_answer`].
+    fn send(&self, lines: &str) -> Result<BufReader<TcpStream>, String> {
+        let mut stream = self.connect().map_err(|e| match e {
+            Error::Transport(m) => m,
+            e => e.to_string(),
+        })?;
+        stream.write_all(lines.as_bytes()).map_err(|e| format!("electrum write: {e}"))?;
+        Ok(BufReader::new(stream))
+    }
 
-        let mut reader = BufReader::new(stream);
-        loop {
-            let mut resp_line = String::new();
-            let n = match reader.read_line(&mut resp_line) {
-                Ok(n) => n,
-                Err(e) => return ElectrumOutcome::Transport(format!("electrum read: {e}")),
-            };
-            if n == 0 {
-                return ElectrumOutcome::Transport("electrum: connection closed with no response".into());
-            }
-            let trimmed = resp_line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let v: serde_json::Value = match serde_json::from_str(trimmed) {
-                Ok(v) => v,
-                Err(e) => return ElectrumOutcome::Transport(format!("electrum response: {e}")),
-            };
-            // A line carrying "method" and no "id" is an unsolicited
-            // notification (e.g. a headers-subscribe push) — never the
-            // answer to what we just asked. Keep reading.
-            if v.get("method").is_some() && v.get("id").is_none() {
-                continue;
-            }
-            if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
-                let code = err.get("code").and_then(|c| c.as_i64());
-                let message =
-                    err.get("message").and_then(|m| m.as_str()).unwrap_or("electrum error").to_string();
-                return ElectrumOutcome::RpcError { code, message };
-            }
-            return ElectrumOutcome::Ok(v.get("result").cloned().unwrap_or(serde_json::Value::Null));
+    /// One newline-delimited JSON-RPC 2.0 request/response round trip.
+    fn call_raw(&self, method: &str, params: serde_json::Value) -> ElectrumOutcome {
+        let (_, line) = self.request_line(method, params);
+        match self.send(&line).and_then(|mut reader| read_answer(&mut reader)) {
+            Ok(answer) => outcome_of(&answer),
+            Err(m) => ElectrumOutcome::Transport(m),
         }
+    }
+
+    /// Many requests on one fresh connection: all are written, then the answers
+    /// are read, which a server may give in any order. One outcome per request, in
+    /// the order asked. An answer that is missing, or whose id was not asked or was
+    /// answered before, fails all of them.
+    ///
+    /// This cannot deadlock (each side waiting for the other to read), because we
+    /// never wait in the write: at most [`MOST_LINES`] lines, each under 200 bytes
+    /// as [`Question::of`] lets only known lengths in, are below 10 KB. The send
+    /// buffer takes that even if the server reads nothing yet, and from then on
+    /// we only read.
+    fn call_together(&self, requests: Vec<(&str, serde_json::Value)>) -> Result<Vec<ElectrumOutcome>, Error> {
+        let mut lines = String::new();
+        let mut waiting = HashMap::new();
+        for (at, (method, params)) in requests.into_iter().enumerate() {
+            let (id, line) = self.request_line(method, params);
+            lines.push_str(&line);
+            waiting.insert(id, at);
+        }
+        let mut reader = self.send(&lines).map_err(Error::Transport)?;
+        let mut answers = BTreeMap::new();
+        while !waiting.is_empty() {
+            let answer = read_answer(&mut reader).map_err(Error::Transport)?;
+            let asked = answer.get("id").and_then(|id| id.as_u64()).and_then(|id| waiting.remove(&id));
+            let at = asked.ok_or_else(|| Error::Transport("electrum: an answer to no open request".into()))?;
+            answers.insert(at, outcome_of(&answer));
+        }
+        Ok(answers.into_values().collect())
+    }
+
+    /// The texts of a group of paths, as [`Transport::get_text`] gives them.
+    fn answer_group(&self, group: &[(&String, Question)]) -> Result<Vec<String>, Error> {
+        if group.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut requests = Vec::new();
+        for (path, question) in group {
+            self.count_get(path);
+            match question {
+                Question::Stats { scripthash } => {
+                    requests.push(("blockchain.scripthash.get_history", serde_json::json!([scripthash])));
+                    requests.push(("blockchain.scripthash.get_balance", serde_json::json!([scripthash])));
+                }
+                Question::TxHex { txid } => {
+                    requests.push(("blockchain.transaction.get", serde_json::json!([txid, false])));
+                }
+            }
+        }
+        let mut outcomes = self.call_together(requests)?.into_iter();
+        let mut next = || outcomes.next().expect("one outcome per request");
+        let texts = group.iter().map(|(_, question)| match question {
+            Question::Stats { .. } => {
+                let (history, balance) = (next(), next());
+                stats_text(&result_of(history)?, &result_of(balance)?)
+            }
+            Question::TxHex { txid } => hex_text(tx_result_of(txid, next())?),
+        });
+        texts.collect()
+    }
+
+    /// Trace and count one GET path. Counting is not debug-gated (U7) — see
+    /// `HttpTransport::get_text`'s note.
+    fn count_get(&self, _path: &str) {
+        #[cfg(debug_assertions)]
+        eprintln!("cb: http GET {_path}");
+        self.request_count.fetch_add(1, Ordering::Relaxed);
     }
 
     /// [`Self::call_raw`] collapsed to the crate-wide [`Error`] shape —
@@ -261,13 +420,7 @@ impl ElectrumTransport {
     /// the raw code for the missing-tx → 404 mapping) and
     /// [`Self::broadcast`] (needs the raw message for the 400 mapping).
     fn call(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, Error> {
-        match self.call_raw(method, params) {
-            ElectrumOutcome::Ok(v) => Ok(v),
-            ElectrumOutcome::RpcError { code, message } => {
-                Err(Error::Http(format!("electrum [{}]: {message}", code.unwrap_or(-1))))
-            }
-            ElectrumOutcome::Transport(m) => Err(Error::Transport(m)),
-        }
+        result_of(self.call_raw(method, params))
     }
 
     /// `blockchain.headers.subscribe` → tip height. Called with no params
@@ -299,16 +452,13 @@ impl ElectrumTransport {
     /// `"404:"` prefix is load-bearing:
     /// `ChainClient::tx_lookup_status` matches on it verbatim.
     fn transaction_get(&self, txid: &str, verbose: bool) -> Result<serde_json::Value, Error> {
-        match self.call_raw("blockchain.transaction.get", serde_json::json!([txid, verbose])) {
-            ElectrumOutcome::Ok(v) => Ok(v),
-            ElectrumOutcome::RpcError { code: Some(2), .. } => {
-                Err(Error::Http(format!("404: no such transaction: {txid}")))
-            }
-            ElectrumOutcome::RpcError { code, message } => {
-                Err(Error::Http(format!("electrum [{}]: {message}", code.unwrap_or(-1))))
-            }
-            ElectrumOutcome::Transport(m) => Err(Error::Transport(m)),
+        let method = "blockchain.transaction.get";
+        let tx = tx_result_of(txid, self.call_raw(method, serde_json::json!([txid, verbose])))?;
+        // The hex of the other form is checked in `hex_text`.
+        if verbose && !tx.is_object() {
+            return Err(no_result(method));
         }
+        Ok(tx)
     }
 
     /// A prevout not inlined on `vin[].prevout` (a mempool input) is
@@ -377,17 +527,7 @@ impl ElectrumTransport {
     /// [`Self::address_stats_route`].
     fn address_order(&self, scripthash: &str) -> Result<Vec<(String, bool)>, Error> {
         let history = self.call("blockchain.scripthash.get_history", serde_json::json!([scripthash]))?;
-        let mut entries: Vec<(String, i64)> = history
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|e| {
-                let txid = e.get("tx_hash").and_then(|t| t.as_str())?.to_string();
-                let height = e.get("height").and_then(|h| h.as_i64()).unwrap_or(0);
-                Some((txid, height))
-            })
-            .collect();
+        let mut entries = history_entries(&history)?;
         entries.sort_by(|a, b| {
             let a_mem = a.1 <= 0;
             let b_mem = b.1 <= 0;
@@ -438,24 +578,8 @@ impl ElectrumTransport {
     /// either bucket).
     fn address_stats_route(&self, scripthash: &str) -> Result<String, Error> {
         let history = self.call("blockchain.scripthash.get_history", serde_json::json!([scripthash]))?;
-        let (chain_n, mem_n) = history.as_array().cloned().unwrap_or_default().into_iter().fold(
-            (0u64, 0u64),
-            |(chain, mem), e| {
-                let height = e.get("height").and_then(|h| h.as_i64()).unwrap_or(0);
-                if height > 0 { (chain + 1, mem) } else { (chain, mem + 1) }
-            },
-        );
         let balance = self.call("blockchain.scripthash.get_balance", serde_json::json!([scripthash]))?;
-        let confirmed = balance.get("confirmed").and_then(|v| v.as_i64()).unwrap_or(0);
-        let unconfirmed = balance.get("unconfirmed").and_then(|v| v.as_i64()).unwrap_or(0);
-        let chain_funded = confirmed.max(0) as u64;
-        let (mempool_funded, mempool_spent) =
-            if unconfirmed >= 0 { (unconfirmed as u64, 0u64) } else { (0u64, (-unconfirmed) as u64) };
-        Ok(serde_json::json!({
-            "chain_stats": {"tx_count": chain_n, "funded_txo_sum": chain_funded, "spent_txo_sum": 0},
-            "mempool_stats": {"tx_count": mem_n, "funded_txo_sum": mempool_funded, "spent_txo_sum": mempool_spent},
-        })
-        .to_string())
+        stats_text(&history, &balance)
     }
 
     /// `GET /address/:a/utxo` → `blockchain.scripthash.listunspent` —
@@ -465,23 +589,19 @@ impl ElectrumTransport {
     /// way to do this and stays without one — see
     /// [`esplora_shape::confirmed_status`]'s doc comment).
     fn utxo_route(&self, scripthash: &str) -> Result<String, Error> {
-        let result = self.call("blockchain.scripthash.listunspent", serde_json::json!([scripthash]))?;
-        let items: Vec<serde_json::Value> = result
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|u| {
-                let txid = u.get("tx_hash").cloned().unwrap_or(serde_json::Value::Null);
-                let vout = u.get("tx_pos").cloned().unwrap_or(serde_json::Value::Null);
-                let value = u.get("value").and_then(|v| v.as_u64()).unwrap_or(0);
-                let height = u.get("height").and_then(|h| h.as_i64()).unwrap_or(0);
-                let confirmed_height = if height > 0 { Some(height as u64) } else { None };
-                let block_time = confirmed_height.and_then(|h| self.block_time(h));
-                let status = esplora_shape::confirmed_status(confirmed_height, block_time);
-                serde_json::json!({"txid": txid, "vout": vout, "value": value, "status": status})
-            })
-            .collect();
+        let method = "blockchain.scripthash.listunspent";
+        let result = self.call(method, serde_json::json!([scripthash]))?;
+        let coin = |u: &serde_json::Value| {
+            let (txid, vout) = (u.get("tx_hash")?.as_str()?, u.get("tx_pos")?.as_u64()?);
+            let (value, height) = (u.get("value")?.as_u64()?, u.get("height")?.as_i64()?);
+            let confirmed_height = if height > 0 { Some(height as u64) } else { None };
+            let block_time = confirmed_height.and_then(|h| self.block_time(h));
+            let status = esplora_shape::confirmed_status(confirmed_height, block_time);
+            Some(serde_json::json!({"txid": txid, "vout": vout, "value": value, "status": status}))
+        };
+        let coins = result.as_array().ok_or_else(|| no_result(method))?;
+        let items = coins.iter().map(|u| coin(u).ok_or_else(|| no_result(method)));
+        let items: Vec<serde_json::Value> = items.collect::<Result<_, _>>()?;
         Ok(serde_json::to_string(&items).unwrap())
     }
 
@@ -593,10 +713,7 @@ fn scripthash_for_address(address: &str) -> Option<String> {
 
 impl Transport for ElectrumTransport {
     fn get_text(&self, path: &str) -> Result<String, Error> {
-        #[cfg(debug_assertions)]
-        eprintln!("cb: http GET {path}");
-        // Not debug-gated (U7) — see `HttpTransport::get_text`'s note.
-        self.request_count.fetch_add(1, Ordering::Relaxed);
+        self.count_get(path);
         if path == "/blocks/tip/height" {
             return Ok(self.tip_height()?.to_string());
         }
@@ -642,16 +759,32 @@ impl Transport for ElectrumTransport {
         }
         if let Some(rest) = path.strip_prefix("/tx/") {
             if let Some(txid) = rest.strip_suffix("/hex") {
-                let raw = self.transaction_get(txid, false)?;
-                return raw
-                    .as_str()
-                    .map(str::to_string)
-                    .ok_or_else(|| Error::Json("transaction.get: hex not a string".into()));
+                return hex_text(self.transaction_get(txid, false)?);
             }
             let tip = self.tip_height()?;
             return self.esplora_tx_json(rest, tip).map(|v| v.to_string());
         }
         Err(Error::Http(format!("404: no route for {path}")))
+    }
+
+    /// Address numbers and raw transactions go out in groups: over a slow link
+    /// the wait is the round trip, not the work. Everything else goes one by one.
+    fn get_texts(&self, paths: &[String]) -> Result<Vec<String>, Error> {
+        let mut texts = Vec::with_capacity(paths.len());
+        let mut group: Vec<(&String, Question)> = Vec::new();
+        for path in paths {
+            let question = Question::of(path);
+            let lines: usize = group.iter().map(|(_, q)| q.lines()).sum();
+            if question.as_ref().is_none_or(|q| lines + q.lines() > MOST_LINES) {
+                texts.extend(self.answer_group(&std::mem::take(&mut group))?);
+            }
+            match question {
+                Some(question) => group.push((path, question)),
+                None => texts.push(self.get_text(path)?),
+            }
+        }
+        texts.extend(self.answer_group(&group)?);
+        Ok(texts)
     }
 
     fn post_text(&self, path: &str, body: String) -> Result<String, Error> {
@@ -698,6 +831,8 @@ mod tests {
     struct MockElectrumServer {
         addr: std::net::SocketAddr,
         calls: std::sync::Arc<Mutex<HashMap<String, usize>>>,
+        /// The number of requests on each connection so far.
+        connections: std::sync::Arc<Mutex<Vec<usize>>>,
     }
 
     impl MockElectrumServer {
@@ -710,9 +845,12 @@ mod tests {
             let responder: Box<Responder> = Box::new(responder);
             let calls: std::sync::Arc<Mutex<HashMap<String, usize>>> = std::sync::Arc::new(Mutex::new(HashMap::new()));
             let calls_thread = calls.clone();
+            let connections = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let connections_thread = connections.clone();
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     let Ok(stream) = stream else { continue };
+                    connections_thread.lock().unwrap().push(0);
                     let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
                     let mut writer = stream;
                     let mut line = String::new();
@@ -733,6 +871,7 @@ mod tests {
                             Ok(v) => v,
                             Err(_) => continue,
                         };
+                        *connections_thread.lock().unwrap().last_mut().unwrap() += 1;
                         let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
                         let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
                         let params = req.get("params").cloned().unwrap_or(serde_json::Value::Null);
@@ -751,7 +890,7 @@ mod tests {
                     }
                 }
             });
-            MockElectrumServer { addr, calls }
+            MockElectrumServer { addr, calls, connections }
         }
 
         fn url(&self) -> String {
@@ -1449,5 +1588,287 @@ mod tests {
         // A different address must hash differently.
         let sh2 = scripthash_for_address(&test_addr2()).expect("valid address");
         assert_ne!(sh, sh2);
+    }
+
+    // ---- many paths at once --------------------------------------------
+
+    /// A made-up address for each number.
+    fn addr_no(n: u8) -> String {
+        notes_core::address::p2wpkh_address(notes_core::Network::Mainnet, &[n; 20])
+    }
+
+    fn stats_paths(numbers: std::ops::Range<u8>) -> Vec<String> {
+        numbers.map(|n| format!("/address/{}", addr_no(n))).collect()
+    }
+
+    fn hex_path(n: u8) -> String {
+        format!("/tx/{}/hex", hex::encode([n; 32]))
+    }
+
+    /// Answers that differ for every address and transaction. Address 3 was never
+    /// used, 4 has a waiting spend, 5 gets an error; transaction 9 is not there.
+    fn made_up(method: &str, params: &serde_json::Value) -> Result<serde_json::Value, (i64, String)> {
+        let asked = params[0].as_str().unwrap();
+        let is = |n: u8| scripthash_for_address(&addr_no(n)).unwrap() == asked;
+        let own = asked.get(..6).and_then(|hex| i64::from_str_radix(hex, 16).ok()).unwrap_or(0);
+        match method {
+            "blockchain.scripthash.get_history" if is(5) => Err((-32600, "history too large".into())),
+            "blockchain.scripthash.get_history" if is(3) => Ok(serde_json::json!([])),
+            "blockchain.scripthash.get_history" => Ok(serde_json::json!([
+                {"tx_hash": "aa", "height": 100}, {"tx_hash": "bb", "height": own % 2},
+            ])),
+            "blockchain.scripthash.get_balance" if is(4) => Ok(serde_json::json!({"confirmed": own, "unconfirmed": -own})),
+            "blockchain.scripthash.get_balance" => Ok(serde_json::json!({"confirmed": own, "unconfirmed": 0})),
+            "blockchain.transaction.get" if asked == hex::encode([9; 32]) => Err((2, "No such transaction".into())),
+            "blockchain.transaction.get" => Ok(serde_json::json!(format!("beef{asked}"))),
+            other => Err((99, format!("unexpected method {other}"))),
+        }
+    }
+
+    /// A server for one connection: reads `lines` requests before it answers any,
+    /// lets `change` rearrange the answers, sends them and hangs up.
+    fn one_group(lines: usize, change: impl FnOnce(&mut Vec<serde_json::Value>) + Send + 'static) -> ElectrumTransport {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("tcp://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut answers = Vec::new();
+            for _ in 0..lines {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                answers.push(match made_up(req["method"].as_str().unwrap(), &req["params"]) {
+                    Ok(result) => serde_json::json!({"id": req["id"], "result": result}),
+                    Err((code, message)) => serde_json::json!({"id": req["id"], "error": {"code": code, "message": message}}),
+                });
+            }
+            change(&mut answers);
+            let text: String = answers.iter().map(|a| format!("{a}\n")).collect();
+            reader.into_inner().write_all(text.as_bytes()).unwrap();
+        });
+        ElectrumTransport::new(&url).unwrap()
+    }
+
+    /// Each path asked alone, for comparison.
+    fn alone(paths: &[String]) -> Vec<Result<String, Error>> {
+        let srv = MockElectrumServer::start(made_up);
+        let t = ElectrumTransport::new(&srv.url()).unwrap();
+        paths.iter().map(|p| t.get_text(p)).collect()
+    }
+
+    #[test]
+    fn a_list_gives_the_texts_of_the_single_form_in_the_order_asked() {
+        let mut paths = stats_paths(1..5);
+        paths.push("/address/not-an-address".into());
+        paths.push(hex_path(1));
+        paths.push(format!("/address/{}/utxo", "not-an-address"));
+        paths.push(hex_path(2));
+        paths.push("/tx/no-id/hex".into());
+        let srv = MockElectrumServer::start(made_up);
+        let t = ElectrumTransport::new(&srv.url()).unwrap();
+        let texts = t.get_texts(&paths).unwrap();
+        assert_eq!(texts, alone(&paths).into_iter().map(Result::unwrap).collect::<Vec<_>>());
+        assert_eq!(texts.iter().collect::<std::collections::HashSet<_>>().len(), paths.len(), "made up to differ");
+        assert_eq!(t.request_count(), 9, "each path counts, not each group");
+        assert_eq!(*srv.connections.lock().unwrap(), [8, 1, 1, 1]);
+        assert_eq!(t.get_texts(&[]), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_list_has_the_errors_of_the_single_form() {
+        for (bad, start) in [(stats_paths(5..6).remove(0), "electrum [-32600]"), (hex_path(9), "404: no such")] {
+            let srv = MockElectrumServer::start(made_up);
+            let t = ElectrumTransport::new(&srv.url()).unwrap();
+            let error = t.get_texts(&[hex_path(1), bad.clone(), hex_path(2)]).unwrap_err();
+            assert_eq!(Err(error.clone()), alone(&[bad])[0]);
+            assert!(matches!(&error, Error::Http(m) if m.starts_with(start)), "{error}");
+        }
+    }
+
+    #[test]
+    fn answers_in_any_order_land_at_their_own_path() {
+        let mut paths = stats_paths(1..5);
+        paths.extend([hex_path(1), hex_path(2)]);
+        let notification = serde_json::json!({"method": "blockchain.headers.subscribe", "params": [{"height": 1}]});
+        let t = one_group(10, move |answers| {
+            answers.reverse();
+            answers.insert(3, notification.clone());
+            answers.insert(0, notification);
+        });
+        let expected: Vec<_> = alone(&paths).into_iter().map(Result::unwrap).collect();
+        assert_eq!(t.get_texts(&paths).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_missing_wrong_or_repeated_answer_fails_the_whole_list() {
+        type Change = fn(&mut Vec<serde_json::Value>);
+        let changes: [(&str, Change); 6] = [
+            ("closed", |a| drop(a.pop())),
+            ("closed", |a| drop(a.remove(0))),
+            ("no open request", |a| a[2]["id"] = 999_999.into()),
+            ("no open request", |a| a[2]["id"] = serde_json::Value::Null),
+            ("no open request", |a| a[2] = a[1].clone()),
+            ("no open request", |a| a.insert(2, a[1].clone())),
+        ];
+        for (at, (what, change)) in changes.into_iter().enumerate() {
+            let failed = one_group(8, change).get_texts(&stats_paths(1..5));
+            assert!(matches!(&failed, Err(Error::Transport(m)) if m.contains(what)), "case {at}: {failed:?}");
+        }
+    }
+
+    /// Through the client and [`AnyTransport`], as the app asks.
+    #[test]
+    fn a_hundred_and_twenty_addresses_take_five_connections() {
+        let srv = MockElectrumServer::start(made_up);
+        let client = ChainClient::new(
+            AnyTransport::new(&format!("electrum+{}", srv.url()), None).unwrap(),
+            notes_core::Network::Mainnet,
+        );
+        let names: Vec<String> = (10..130).map(addr_no).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let stats = client.address_stats_many(&names).unwrap();
+        assert_eq!(*srv.connections.lock().unwrap(), [50, 50, 50, 50, 40]);
+        assert_eq!(client.transport.request_count(), 120);
+        for at in [0, 24, 25, 119] {
+            assert_eq!(stats[at], client.address_stats(names[at]).unwrap());
+        }
+        srv.connections.lock().unwrap().clear();
+        let ids: Vec<String> = (10..70).map(|n| hex::encode([n; 32])).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let raw = client.fetch_tx_hex_many(&ids).unwrap();
+        assert_eq!(*srv.connections.lock().unwrap(), [50, 10]);
+        assert!(raw.iter().zip(&ids).all(|(raw, id)| *raw == format!("beef{id}")));
+    }
+
+    /// What `call_together` says of its size, for the longest address and ids.
+    #[test]
+    fn a_full_group_is_below_10_kb() {
+        let t = ElectrumTransport::new("tcp://127.0.0.1:1").unwrap();
+        t.next_id.store(u64::MAX - 100, Ordering::Relaxed);
+        let hash = "f".repeat(64);
+        for (method, params) in [
+            ("blockchain.scripthash.get_history", serde_json::json!([hash])),
+            ("blockchain.scripthash.get_balance", serde_json::json!([hash])),
+            ("blockchain.transaction.get", serde_json::json!([hash, false])),
+        ] {
+            assert!(t.request_line(method, params).1.len() * MOST_LINES < 10_000);
+        }
+        assert!(Question::of(&format!("/tx/{}/hex", "f".repeat(65))).is_none());
+    }
+
+    /// The published example account of BIP-84, with the version bytes of an xpub.
+    fn example_account() -> bitcoin::bip32::Xpub {
+        let account = "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs";
+        let mut bytes = bitcoin::base58::decode_check(account).unwrap();
+        bytes[..4].copy_from_slice(&[0x04, 0x88, 0xb2, 0x1e]);
+        bitcoin::bip32::Xpub::from_str(&bitcoin::base58::encode_check(&bytes)).unwrap()
+    }
+
+    #[test]
+    fn an_error_for_one_address_fails_a_notebook_scan_and_keeps_nothing() {
+        use crate::notebook_account::{AddressBook, Notebook, CHANGE, RECEIVE};
+        use crate::notebook_scan::{scan_notebook, Reach};
+        let notebook = Notebook::from_account_xpub(&example_account(), None, notes_core::Network::Mainnet).unwrap();
+        let hash = |chain, index| scripthash_for_address(&notebook.address(chain, index).unwrap().address).unwrap();
+        for (bad, fails) in [(hash(CHANGE, 19), true), (hash(RECEIVE, 1_000), false)] {
+            let srv = MockElectrumServer::start(move |method, params| match method {
+                "blockchain.scripthash.get_history" if params[0] == bad.as_str() => Err((1, "busy".into())),
+                "blockchain.scripthash.get_history" => Ok(serde_json::json!([])),
+                _ => Ok(serde_json::json!({"confirmed": 0, "unconfirmed": 0})),
+            });
+            let transport = AnyTransport::Electrum(ElectrumTransport::new(&srv.url()).unwrap());
+            let client = ChainClient::new(transport, notes_core::Network::Mainnet);
+            let mut book = AddressBook::new(&notebook).unwrap();
+            let saved = book.clone();
+            let scan = scan_notebook(&client, &notebook, &mut book, None, Reach::Everything);
+            assert_eq!(scan.is_err(), fails);
+            assert_eq!(book, saved);
+            assert_eq!(*srv.connections.lock().unwrap(), [50, 30]);
+        }
+    }
+
+    /// A server that answers `method` with `answer` in place of its result, or
+    /// with no result at all, and everything else as [`made_up`].
+    fn odd_server(method: &'static str, answer: Option<serde_json::Value>) -> ElectrumTransport {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("tcp://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut writer = stream.unwrap();
+                for line in BufReader::new(writer.try_clone().unwrap()).lines().map_while(Result::ok) {
+                    let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let mut reply = serde_json::json!({"id": req["id"]});
+                    if req["method"] != method {
+                        reply["result"] = match req["method"].as_str().unwrap() {
+                            "blockchain.headers.subscribe" => serde_json::json!({"height": 200}),
+                            other => made_up(other, &req["params"]).unwrap(),
+                        };
+                    } else if let Some(answer) = &answer {
+                        reply["result"] = answer.clone();
+                    }
+                    if writer.write_all(format!("{reply}\n").as_bytes()).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        ElectrumTransport::new(&url).unwrap()
+    }
+
+    #[test]
+    fn an_answer_without_its_result_is_an_error_and_not_an_empty_address() {
+        use serde_json::json;
+        let (history, balance) = ("blockchain.scripthash.get_history", "blockchain.scripthash.get_balance");
+        let (coins, tx) = ("blockchain.scripthash.listunspent", "blockchain.transaction.get");
+        let address = format!("/address/{}", addr_no(1));
+        let list = format!("{address}/txs");
+        let next = format!("{address}/txs/chain/aa");
+        let utxo = format!("{address}/utxo");
+        let one_tx = format!("/tx/{}", hex::encode([1; 32]));
+        let not_results = [None, Some(json!(null)), Some(json!({})), Some(json!(7))];
+        let mut cases = Vec::new();
+        for answer in not_results {
+            cases.extend([&address, &list, &next].map(|path| (history, answer.clone(), path.clone())));
+            cases.push((balance, answer.clone(), address.clone()));
+            cases.push((coins, answer.clone(), utxo.clone()));
+            cases.push((tx, answer.clone(), hex_path(1)));
+            if answer != Some(json!({})) {
+                cases.push((tx, answer, one_tx.clone()));
+            }
+        }
+        for entry in [json!({"height": 1}), json!({"tx_hash": "aa"}), json!({"tx_hash": 1, "height": 1}), json!({"tx_hash": "aa", "height": "1"})] {
+            let answer = Some(json!([{"tx_hash": "bb", "height": 1}, entry]));
+            cases.extend([&address, &list, &next].map(|path| (history, answer.clone(), path.clone())));
+        }
+        for half in [json!({"confirmed": 1}), json!({"unconfirmed": 1}), json!({"confirmed": "1", "unconfirmed": 0})] {
+            cases.push((balance, Some(half), address.clone()));
+        }
+        for gone in ["tx_hash", "tx_pos", "value", "height"] {
+            let mut coin = json!({"tx_hash": "aa", "tx_pos": 0, "value": 5, "height": 0});
+            coin.as_object_mut().unwrap().remove(gone);
+            cases.push((coins, Some(json!([coin])), utxo.clone()));
+        }
+        for (method, answer, path) in cases {
+            let t = odd_server(method, answer.clone());
+            let expected = Error::Json(format!("electrum: an answer without its result ({method})"));
+            assert_eq!(t.get_text(&path), Err(expected.clone()), "{path} {answer:?}");
+            assert_eq!(t.get_texts(std::slice::from_ref(&path)), Err(expected), "list: {path} {answer:?}");
+        }
+    }
+
+    #[test]
+    fn a_restore_from_a_server_without_results_fails_and_is_no_empty_notebook() {
+        use crate::notebook_account::{AddressBook, Notebook};
+        use crate::notebook_scan::{scan_notebook, Reach};
+        let notebook = Notebook::from_account_xpub(&example_account(), None, notes_core::Network::Mainnet).unwrap();
+        for method in ["blockchain.scripthash.get_history", "blockchain.scripthash.get_balance"] {
+            for answer in [None, Some(serde_json::Value::Null)] {
+                let client = ChainClient::new(odd_server(method, answer), notes_core::Network::Mainnet);
+                let mut book = AddressBook::new(&notebook).unwrap();
+                let scan = scan_notebook(&client, &notebook, &mut book, None, Reach::Everything);
+                assert!(matches!(&scan, Err(Error::Json(m)) if m.contains(method)), "{method}");
+            }
+        }
     }
 }

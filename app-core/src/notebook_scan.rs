@@ -32,22 +32,23 @@ pub const SCAN_VERSION: u32 = 1;
 const MOST_ADDRESSES: usize = 10_000;
 
 /// What a scan asks a chain source. [`ChainClient`] answers all of it for every
-/// backend.
+/// backend. The answers to a list come one for each, in the order asked: a list
+/// goes to the server at once where the backend can do that.
 pub trait NotebookSource {
-    fn stats(&self, address: &str) -> Result<AddrStats, Error>;
+    fn stats(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error>;
     fn history(&self, address: &str) -> Result<Vec<EsploraTx>, Error>;
-    fn raw_tx(&self, txid: &str) -> Result<String, Error>;
+    fn raw_txs(&self, txids: &[&str]) -> Result<Vec<String>, Error>;
 }
 
 impl<T: Transport> NotebookSource for ChainClient<T> {
-    fn stats(&self, address: &str) -> Result<AddrStats, Error> {
-        self.address_stats(address)
+    fn stats(&self, addresses: &[&str]) -> Result<Vec<AddrStats>, Error> {
+        self.address_stats_many(addresses)
     }
     fn history(&self, address: &str) -> Result<Vec<EsploraTx>, Error> {
         self.full_history(address)
     }
-    fn raw_tx(&self, txid: &str) -> Result<String, Error> {
-        self.fetch_tx_hex(txid)
+    fn raw_txs(&self, txids: &[&str]) -> Result<Vec<String>, Error> {
+        self.fetch_tx_hex_many(txids)
     }
 }
 
@@ -294,9 +295,8 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             if ask.is_empty() {
                 break;
             }
-            for address in ask {
-                let (chain, index) = (address.chain, address.index);
-                restore.answer(chain, index, self.ask(address)?)?;
+            for (chain, index, history) in self.ask(ask)? {
+                restore.answer(chain, index, history)?;
             }
         }
         self.fetch_listed()
@@ -331,9 +331,8 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         let mut near = BTreeMap::new();
         let mut derived = [0, 0];
         while !next.is_empty() {
-            for (chain, index) in std::mem::take(&mut next) {
-                self.ask(self.notebook.address(chain, index)?)?;
-            }
+            let ask = std::mem::take(&mut next).into_iter();
+            self.ask(ask.map(|(chain, index)| self.notebook.address(chain, index)).collect::<Result<_, _>>()?)?;
             self.fetch_listed()?;
             for chain in [RECEIVE, CHANGE] {
                 let used = |a: &&Asked| a.place.chain == chain as u32 && history_in(&a.stats) != History::None;
@@ -366,13 +365,25 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         txids.iter().any(|id| before(id).is_some_and(|t| t.height.is_none()))
     }
 
-    fn ask(&mut self, address: DerivedAddr) -> Result<History, Error> {
-        if self.asked.len() >= MOST_ADDRESSES {
+    /// The numbers of these addresses at once, then the lists of those that need
+    /// one. The answer is each one's chain, index and history.
+    fn ask(&mut self, addresses: Vec<DerivedAddr>) -> Result<Vec<(usize, u32, History)>, Error> {
+        if self.asked.len() + addresses.len() > MOST_ADDRESSES {
             return Err(Error::Json("the server reports history on too many addresses".into()));
         }
+        let names: Vec<&str> = addresses.iter().map(|a| a.address.as_str()).collect();
+        let stats = one_each(self.source.stats(&names)?, &names)?;
+        let mut found = Vec::new();
+        for (address, stats) in addresses.into_iter().zip(stats) {
+            found.push((address.chain, address.index, self.take(address, stats)?));
+        }
+        Ok(found)
+    }
+
+    /// Take the numbers of one address, with its list if there is a new one.
+    fn take(&mut self, address: DerivedAddr, mut stats: AddrStats) -> Result<History, Error> {
         let mut again = false;
-        let (stats, txids) = loop {
-            let stats = self.source.stats(&address.address)?;
+        let txids = loop {
             // A waiting transaction is asked about again even if the numbers are
             // the same: not every backend's numbers move when it is confirmed.
             // So is a list that was cut.
@@ -381,10 +392,10 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
                     old.stats == stats && !self.waits(&old.txids) && lists_all(&old.stats, old.txids.len())
                 });
             if let Some(old) = unchanged {
-                break (stats, old.txids.clone());
+                break old.txids.clone();
             }
             if history_in(&stats) == History::None {
-                break (stats, BTreeSet::new());
+                break BTreeSet::new();
             }
             let list = self.list(&address.address, &stats)?;
             // Servers cut long lists of waiting transactions, which a stranger
@@ -397,13 +408,15 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
                     *known = known.or(height);
                     ids.insert(id);
                 }
-                break (stats, ids);
+                break ids;
             }
             // A transaction can be confirmed or replaced between the two answers.
             if again {
                 return Err(Error::Json("the history of an address leaves out a spend".into()));
             }
             again = true;
+            let name = [address.address.as_str()];
+            stats = one_each(self.source.stats(&name)?, &name)?.remove(0);
         };
         let history = history_in(&stats);
         let place = Place { chain: address.chain as u32, index: address.index };
@@ -435,9 +448,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
 
     /// How much of the address's coins the waiting transactions of a list spend.
     fn listed_spend(&mut self, list: &[(Txid, Option<u64>)], spk: &[u8]) -> Result<u64, Error> {
-        for (id, _) in list {
-            self.hold(id)?;
-        }
+        self.hold(&list.iter().map(|(id, _)| *id).collect())?;
         let mut coins = BTreeMap::new();
         for (id, _) in list.iter().filter(|(_, height)| height.is_none()) {
             for input in self.fetched[id].1.inputs().to_vec() {
@@ -445,7 +456,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
                 // The list can have cut the transaction that made the coin.
                 let key = input.witness.get(1).map(|key| hash160::Hash::hash(key).to_byte_array());
                 if key.is_some_and(|key| spk.ends_with(&key)) {
-                    self.hold(&made_by)?;
+                    self.hold(&BTreeSet::from([made_by]))?;
                 }
                 let coin = self.fetched.get(&made_by).and_then(|(_, tx)| tx.output_at(&input.spends));
                 if let Some(coin) = coin.filter(|coin| coin.script_pubkey == spk) {
@@ -458,24 +469,28 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
 
     /// The bytes of every listed transaction that is not held yet.
     fn fetch_listed(&mut self) -> Result<(), Error> {
-        let listed: BTreeSet<Txid> = self.addresses.values().flat_map(|a| &a.txids).copied().collect();
-        listed.iter().try_for_each(|id| self.hold(id))
+        self.hold(&self.addresses.values().flat_map(|a| &a.txids).copied().collect())
     }
 
-    /// Have the bytes of one transaction. Those of one that was refused as a spend
-    /// are asked for again.
-    fn hold(&mut self, id: &Txid) -> Result<(), Error> {
-        if self.fetched.contains_key(id) {
-            return Ok(());
+    /// Have the bytes of these transactions. Those of one that was refused as a
+    /// spend are asked for again.
+    fn hold(&mut self, ids: &BTreeSet<Txid>) -> Result<(), Error> {
+        let mut missing = Vec::new();
+        for id in ids {
+            if self.fetched.contains_key(id) {
+                continue;
+            }
+            let earlier = self.earlier.iter().map(|(scan, _)| scan);
+            let good = |scan: &&NotebookScan| !scan.refused.iter().any(|(_, by)| by == id);
+            let held = self.before.into_iter().chain(earlier).filter(good).find_map(|scan| scan.transactions.get(id));
+            match held {
+                Some(t) => drop(self.fetched.insert(*id, (t.raw.clone(), t.tx.clone()))),
+                None => missing.push(*id),
+            }
         }
-        let earlier = self.earlier.iter().map(|(scan, _)| scan);
-        let good = |scan: &&NotebookScan| !scan.refused.iter().any(|(_, by)| by == id);
-        let held = self.before.into_iter().chain(earlier).filter(good).find_map(|scan| scan.transactions.get(id));
-        let found = match held {
-            Some(t) => (t.raw.clone(), t.tx.clone()),
-            None => fetch(self.source, id)?,
-        };
-        self.fetched.insert(*id, found);
+        if !missing.is_empty() {
+            self.fetched.extend(fetch(self.source, &missing)?);
+        }
         Ok(())
     }
 
@@ -539,14 +554,28 @@ fn unread(raw: Vec<u8>, tx: ParsedTx, height: Option<u64>) -> ScannedTx {
     ScannedTx { raw, tx, height, whose: Whose::Other, class }
 }
 
-fn fetch(source: &impl NotebookSource, id: &Txid) -> Result<(Vec<u8>, ParsedTx), Error> {
-    let not_it = || Error::Json("the server's transaction is not the one that was asked for".into());
-    let raw = hex::decode(source.raw_tx(&txid_hex(id))?).map_err(|_| not_it())?;
-    let tx = ParsedTx::parse(&raw).map_err(|_| not_it())?;
-    if tx.txid() != *id {
-        return Err(not_it());
+/// A list with an answer missing or too many says nothing about any of them.
+fn one_each<T>(answers: Vec<T>, asked: &[&str]) -> Result<Vec<T>, Error> {
+    if answers.len() != asked.len() {
+        return Err(Error::Json("the server did not answer every question".into()));
     }
-    Ok((raw, tx))
+    Ok(answers)
+}
+
+fn fetch(source: &impl NotebookSource, ids: &[Txid]) -> Result<BTreeMap<Txid, (Vec<u8>, ParsedTx)>, Error> {
+    let not_it = || Error::Json("the server's transaction is not the one that was asked for".into());
+    let names: Vec<String> = ids.iter().map(txid_hex).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut found = BTreeMap::new();
+    for (id, raw) in ids.iter().zip(one_each(source.raw_txs(&names)?, &names)?) {
+        let raw = hex::decode(raw).map_err(|_| not_it())?;
+        let tx = ParsedTx::parse(&raw).map_err(|_| not_it())?;
+        if tx.txid() != *id {
+            return Err(not_it());
+        }
+        found.insert(*id, (raw, tx));
+    }
+    Ok(found)
 }
 
 /// Coins, spends and whose each transaction is, from the transactions alone.
