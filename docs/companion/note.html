@@ -30,6 +30,8 @@
   .note-body { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 6px;
                font:14px ui-monospace, Menlo, monospace; }
   .note-body.enc, .note-body.dim { color:var(--muted); font-style:italic; }
+  .mark { font-size:11px; padding:0 4px; border:1px solid var(--border); border-radius:4px;
+          color:var(--muted); }
   .note-meta { font-size:12px; color:var(--muted);
                font-family:ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
   .addr { font:13px ui-monospace, Menlo, monospace; color:var(--muted);
@@ -58,6 +60,7 @@
   deleted. Nothing here is financial advice.</p>
 </main>
 
+<script src="note-format.js"></script>
 <script src="chain-scan.js"></script>
 <script>
 "use strict";
@@ -96,25 +99,47 @@ function log(el, msg, cls) {
   // DISPLAY-OWNER dedup (2026-07-18) — see viewer.html's matching comment.
   const mineAddresses = (q.get("mine") || "").split(",").map((a) => a.trim()).filter(Boolean);
   const notebookAddresses = mineAddresses.filter((a) => P2TR_RE.test(a));
-  if (!network || !API[network] || !address || !/^[0-9a-f]{64}$/.test(noteId)) {
-    return log(logEl, "Need ?address=…&network=…&note=<txid> — open a " +
-      "note from the viewer to get a link.", "err");
+  // A note of the newer format needs no address; an older one does.
+  if (!network || !API[network] || !/^[0-9a-f]{64}$/.test(noteId)) {
+    return log(logEl, "Need ?network=…&note=<txid> (and &address=… for an " +
+      "older note) — open a note from the viewer to get a link.", "err");
   }
   if (network === "regtest" && !serverMode) {
     return log(logEl, "regtest requested but no local server detected", "err");
   }
 
   $("noteId").textContent = noteId;
-  $("addrLine").textContent = `${address} · ${network}`;
+  $("addrLine").textContent = address ? `${address} · ${network}` : network;
   const mineQuery = mineAddresses.length
     ? `&mine=${encodeURIComponent(mineAddresses.join(","))}` : "";
-  $("allLink").href = `viewer.html?address=${encodeURIComponent(address)}&network=${network}${mineQuery}`;
+  if (!address) { $("allLink").nextSibling.remove(); $("allLink").remove(); }
+  else $("allLink").href = `viewer.html?address=${encodeURIComponent(address)}&network=${network}${mineQuery}`;
 
   try {
     log(logEl, `Fetching tx ${noteId}…`);
     // The note id IS the txid — fetch it directly instead of scanning the
     // whole address history (plans/PLAN-pnte-redesign.md).
-    const note = await fetchNote(API[network].base, noteId, address, mineAddresses, notebookAddresses);
+    const base = API[network].base;
+    const tx = await esploraJson(base, `/tx/${noteId}`);
+    if (tx.txid !== noteId) return log(logEl, "The server answered with another transaction.", "err");
+    const first = tx.vout.find((o) => o.scriptpubkey_type === "op_return");
+    const payload = first && opReturnPayload(first.scriptpubkey);
+    if (!payload || !parseHeader(hexToBytes(payload))) {
+      // The newer format: read from the bytes themselves, which must hash to
+      // the id that was asked for.
+      const parsed = await NoteFormat.fetched(NoteFormat.esploraSource(base), noteId);
+      if (!parsed) return log(logEl, "The server did not give the bytes of this transaction.", "err");
+      const info = NoteFormat.classify(parsed, NoteFormat.NETWORKS[network]);
+      if (!NoteFormat.isNote(info)) return log(logEl, `${NoteFormat.sentence(info)} Not a note.`, "err");
+      const found = { noteId, info, height: tx.status.confirmed ? tx.status.block_height : null };
+      $("note").appendChild(NoteFormat.buildCard(
+        { txid: noteId, info, height: found.height }, API[network].explorer, null));
+      log(logEl, "Done.", "ok");
+      window.__cnNote = { notes: [found], note: found };
+      return;
+    }
+    if (!address) return log(logEl, "This is an older note: it needs &address=… in the link.", "err");
+    const note = await fetchNote(base, noteId, address, mineAddresses, notebookAddresses, tx);
     if (!note) {
       return log(logEl, `Tx ${noteId} is not a Graffito entry at this address ` +
         `(not found, doesn't touch the address, or has no valid PNTE header).`, "err");

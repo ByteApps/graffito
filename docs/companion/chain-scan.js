@@ -8,6 +8,11 @@
 // OP_RETURN outputs of a tx, in vout order, concatenate into the note body;
 // the ASCII-armored header appears ONLY in the first OP_RETURN output.
 //
+// Notes of the newer format (docs/NOTE-FORMAT.md) are read by note-format.js,
+// which a page loads before this file. A transaction with a PNTE header is
+// read the old way; only one without it is asked whether it is of the newer
+// format.
+//
 // Note text is arbitrary attacker-writable chain data — every renderer
 // here builds DOM via textContent, never innerHTML.
 "use strict";
@@ -59,7 +64,7 @@ const KNOWN_FLAGS = FLAG_PRIVATE | FLAG_DIRECTED | FLAG_MULTI | FLAG_PW | FLAG_M
 // so bumping it discards every old memo instead of half-trusting it — the
 // same role CLASSIFY_VERSION plays for the device apps' stores, ported
 // here since chain-scan.js had no version field of its own.
-const VIEWER_CACHE_VERSION = 1;
+const VIEWER_CACHE_VERSION = 2;
 
 const P2TR_RE = /^(bc|tb|bcrt)1p/;
 
@@ -247,11 +252,18 @@ function decodeNote(payloads) {
 // `accepted` mirrors notes-core's is_own/received split — set even when
 // the note itself fails to decode, so scanAddress's noteTxs/receivedTxs
 // counters match a tx's origin, not just successfully-decoded notes.
-function noteFromTx(t, address, mine, notebookSet) {
+function noteFromTx(t, address, mine, notebookSet, network) {
   const payloads = t.vout
     .filter((o) => o.scriptpubkey_type === "op_return")
     .map((o) => opReturnPayload(o.scriptpubkey))
     .filter(Boolean);
+  const old = payloads.length && decodeNote(payloads.map(hexToBytes));
+  // The newer format: see the head of this file. Its change goes to a new
+  // address each time, so a note is listed at the address it spends from or pays.
+  if (!old && typeof NoteFormat !== "undefined" && network !== undefined) {
+    const r = newNoteFromTx(t, address, mine, network);
+    if (r) return r;
+  }
   if (!payloads.length) return { accepted: null, note: null };
 
   const spendsFromSelf = t.vin.some(
@@ -351,6 +363,29 @@ function noteFromTx(t, address, mine, notebookSet) {
   return { accepted, note };
 }
 
+// The same for the newer format, or null if the transaction is no note of it.
+function newNoteFromTx(t, address, mine, network) {
+  const info = NoteFormat.classify(t, network);
+  if (!NoteFormat.isNote(info)) return null;
+  const spends = t.vin.some((i) => i.prevout && mine.has(i.prevout.scriptpubkey_address));
+  if (!spends && !t.vout.some((o) => o.scriptpubkey_address === address)) return null;
+  return {
+    accepted: spends ? "own" : "received",
+    note: {
+      noteId: t.txid,
+      info,
+      received: !spends,
+      height: t.status.confirmed ? t.status.block_height : null,
+    },
+  };
+}
+
+// Which of the four networks of the format an API base belongs to.
+function formatNetwork(base) {
+  const name = Object.keys(API).find((k) => API[k].base === base);
+  return name && typeof NoteFormat !== "undefined" ? NoteFormat.NETWORKS[name] : undefined;
+}
+
 // Port of notes-core extract_notes/extract_notes_multi (bundle.rs),
 // plans/PLAN-pnte-redesign.md shape: one tx is at most one note (its id IS the
 // txid), so there is no cross-tx bucketing to keep separate anymore.
@@ -383,7 +418,7 @@ async function scanAddress(base, address, onPage, myAddresses, notebookAddresses
   const notes = [];
   let foreign = 0, nonPnte = 0, noteTxs = 0, receivedTxs = 0;
   for (const t of txs) {
-    const r = noteFromTx(t, address, mine, notebookSet);
+    const r = noteFromTx(t, address, mine, notebookSet, formatNetwork(base));
     if (!r.accepted) { foreign++; continue; }
     if (r.accepted === "own") noteTxs++; else receivedTxs++;
     if (r.dedupSkip) continue;
@@ -400,9 +435,10 @@ async function scanAddress(base, address, onPage, myAddresses, notebookAddresses
 // Single-note lookup by txid (note.html): the note id IS the txid, so this
 // fetches exactly one tx instead of scanning the whole address history.
 // Returns the note, or null when the tx doesn't exist / isn't accepted at
-// `address` / doesn't carry a valid PNTE header.
-async function fetchNote(base, txid, address, myAddresses, notebookAddresses) {
-  const t = await esploraJson(base, `/tx/${txid}`);
+// `address` / doesn't carry a valid PNTE header. `t` is the transaction if the
+// caller has it already.
+async function fetchNote(base, txid, address, myAddresses, notebookAddresses, t) {
+  t = t || (await esploraJson(base, `/tx/${txid}`));
   const mine = new Set([address, ...(myAddresses || [])]);
   const notebookSet = notebookAddresses && notebookAddresses.length
     ? new Set([address, ...notebookAddresses])
@@ -414,6 +450,11 @@ async function fetchNote(base, txid, address, myAddresses, notebookAddresses) {
 // One note → a .note card element. permalinkHref (optional) adds a
 // right-aligned link to the single-note page.
 function buildNoteCard(n, explorer, permalinkHref) {
+  if (n.info) {
+    return NoteFormat.buildCard(
+      { txid: n.noteId, info: n.info, height: n.height, pills: [n.received ? "pays this address" : "spends from this address"] },
+      explorer, permalinkHref);
+  }
   const card = document.createElement("div");
   card.className = "note";
 

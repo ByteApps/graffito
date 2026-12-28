@@ -39,6 +39,8 @@
   .note-body { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 6px;
                font:14px ui-monospace, Menlo, monospace; }
   .note-body.enc, .note-body.dim { color:var(--muted); font-style:italic; }
+  .mark { font-size:11px; padding:0 4px; border:1px solid var(--border); border-radius:4px;
+          color:var(--muted); }
   .note-meta { font-size:12px; color:var(--muted);
                font-family:ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
 </style>
@@ -61,7 +63,7 @@
       </select>
     </div>
     <label>Notes address (from the device's home screen)</label>
-    <input type="text" id="address" placeholder="bc1p… / tb1p… / bcrt1p…" spellcheck="false">
+    <input type="text" id="address" placeholder="bc1q… / bc1p… / tb1q… / tb1p…" spellcheck="false">
     <button id="loadBtn">Load notes</button>
   </section>
 
@@ -79,6 +81,7 @@
   deleted. Nothing here is financial advice.</p>
 </main>
 
+<script src="note-format.js"></script>
 <script src="chain-scan.js"></script>
 <script>
 "use strict";
@@ -184,7 +187,7 @@ async function scanAddressCached(base, address, db, naddr, prevMeta, cachedRecor
   for (const t of txs) {
     const confirmed = t.status.confirmed;
     if (!forceFull && confirmed && knownConfirmed.has(t.txid)) continue;
-    const r = noteFromTx(t, address, mine, null);
+    const r = noteFromTx(t, address, mine, null, formatNetwork(base));
     txsScanned++;
     if (!r.accepted) { foreign++; continue; }
     if (r.accepted === "own") noteTxs++; else receivedTxs++;
@@ -387,8 +390,35 @@ function render(notes, address) {
   for (const n of notes) {
     const href = `note.html?address=${encodeURIComponent(address)}` +
                  `&network=${net()}&note=${n.noteId}${mineQuery}`;
-    box.appendChild(buildNoteCard(n, explorer, href));
+    const card = buildNoteCard(n, explorer, href);
+    if (n.info && n.info.change !== null) card.appendChild(followControl(n.noteId, explorer));
+    box.appendChild(card);
   }
+}
+
+// One button that follows a notebook's chain forward from this note.
+function followControl(txid, explorer) {
+  const box = document.createElement("div");
+  const button = document.createElement("button");
+  button.className = "secondary";
+  button.textContent = "Follow this notebook from here";
+  box.appendChild(button);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    const network = net();
+    const walk = await NoteFormat.follow(NoteFormat.esploraSource(API[network].base), txid,
+      { network: NoteFormat.NETWORKS[network] });
+    const line = document.createElement("p");
+    line.className = "sub";
+    line.textContent = NoteFormat.walkSentence(walk.end);
+    for (const step of walk.steps.slice(1)) {
+      box.appendChild(NoteFormat.buildCard(step, explorer, null));
+    }
+    box.appendChild(line);
+    button.disabled = false;
+    button.remove();
+  });
+  return box;
 }
 </script>
 </body>
