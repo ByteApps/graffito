@@ -36,7 +36,7 @@
 //! backends).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -61,7 +61,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const RW_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The most request lines in a group ([`ElectrumTransport::call_together`]).
-const MOST_LINES: usize = 50;
+const MOST_LINES: usize = 20;
 
 /// One JSON-RPC call's outcome, kept distinct from [`Error`] so
 /// [`ElectrumTransport::transaction_get`] can pattern-match on the RPC
@@ -80,21 +80,44 @@ enum ElectrumOutcome {
     Transport(String),
 }
 
+/// Why no answer was read, with the text of an [`Error::Transport`].
+enum NoAnswer {
+    /// Nothing came within the read timeout.
+    TooLate(String),
+    Failed(String),
+}
+
+impl NoAnswer {
+    fn text(self) -> String {
+        match self {
+            NoAnswer::TooLate(m) | NoAnswer::Failed(m) => m,
+        }
+    }
+}
+
 /// The next line of a connection that answers a request. A line carrying
 /// "method" and no "id" is an unsolicited notification (e.g. a
 /// headers-subscribe push), never the answer to what was asked: skipped.
-fn read_answer(reader: &mut BufReader<TcpStream>) -> Result<serde_json::Value, String> {
+fn read_answer(reader: &mut BufReader<TcpStream>) -> Result<serde_json::Value, NoAnswer> {
     loop {
         let mut line = String::new();
-        let n = reader.read_line(&mut line).map_err(|e| format!("electrum read: {e}"))?;
+        let n = reader.read_line(&mut line).map_err(|e| {
+            let text = format!("electrum read: {e}");
+            // Which of the two a read timeout is depends on the platform.
+            match e.kind() {
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => NoAnswer::TooLate(text),
+                _ => NoAnswer::Failed(text),
+            }
+        })?;
         if n == 0 {
-            return Err("electrum: connection closed with no response".into());
+            return Err(NoAnswer::Failed("electrum: connection closed with no response".into()));
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let v: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| format!("electrum response: {e}"))?;
+        let v: serde_json::Value =
+            serde_json::from_str(trimmed).map_err(|e| NoAnswer::Failed(format!("electrum response: {e}")))?;
         if v.get("method").is_some() && v.get("id").is_none() {
             continue;
         }
@@ -232,6 +255,8 @@ pub struct ElectrumTransport {
     /// Without the brackets of an IPv6 address ([`Self::host_port`] adds them).
     host: String,
     port: u16,
+    /// [`RW_TIMEOUT`]; tests set a short one.
+    rw_timeout: Duration,
     next_id: AtomicU64,
     /// U7 request counter — see
     /// [`super::transport::Transport::request_count`].
@@ -270,6 +295,7 @@ impl ElectrumTransport {
         Ok(ElectrumTransport {
             host: host.to_string(),
             port,
+            rw_timeout: RW_TIMEOUT,
             next_id: AtomicU64::new(1),
             request_count: AtomicU32::new(0),
         })
@@ -314,8 +340,8 @@ impl ElectrumTransport {
             .map_err(|e| Error::Transport(format!("electrum connect {}: {e}", self.host_port())))?;
         // Best-effort — a platform that refuses to set these still gets a
         // working (if unbounded) connection rather than a hard failure.
-        let _ = stream.set_read_timeout(Some(RW_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(RW_TIMEOUT));
+        let _ = stream.set_read_timeout(Some(self.rw_timeout));
+        let _ = stream.set_write_timeout(Some(self.rw_timeout));
         Ok(stream)
     }
 
@@ -329,7 +355,7 @@ impl ElectrumTransport {
     }
 
     /// Write request lines to a fresh connection. The error is the text of an
-    /// [`Error::Transport`], here and in [`read_answer`].
+    /// [`Error::Transport`].
     fn send(&self, lines: &str) -> Result<BufReader<TcpStream>, String> {
         let mut stream = self.connect().map_err(|e| match e {
             Error::Transport(m) => m,
@@ -342,7 +368,7 @@ impl ElectrumTransport {
     /// One newline-delimited JSON-RPC 2.0 request/response round trip.
     fn call_raw(&self, method: &str, params: serde_json::Value) -> ElectrumOutcome {
         let (_, line) = self.request_line(method, params);
-        match self.send(&line).and_then(|mut reader| read_answer(&mut reader)) {
+        match self.send(&line).and_then(|mut reader| read_answer(&mut reader).map_err(NoAnswer::text)) {
             Ok(answer) => outcome_of(&answer),
             Err(m) => ElectrumOutcome::Transport(m),
         }
@@ -355,10 +381,10 @@ impl ElectrumTransport {
     ///
     /// This cannot deadlock (each side waiting for the other to read), because we
     /// never wait in the write: at most [`MOST_LINES`] lines, each under 200 bytes
-    /// as [`Question::of`] lets only known lengths in, are below 10 KB. The send
+    /// as [`Question::of`] lets only known lengths in, are below 4 KB. The send
     /// buffer takes that even if the server reads nothing yet, and from then on
     /// we only read.
-    fn call_together(&self, requests: Vec<(&str, serde_json::Value)>) -> Result<Vec<ElectrumOutcome>, Error> {
+    fn call_together(&self, requests: Vec<(&str, serde_json::Value)>) -> Result<Vec<ElectrumOutcome>, NoAnswer> {
         let mut lines = String::new();
         let mut waiting = HashMap::new();
         for (at, (method, params)) in requests.into_iter().enumerate() {
@@ -366,19 +392,25 @@ impl ElectrumTransport {
             lines.push_str(&line);
             waiting.insert(id, at);
         }
-        let mut reader = self.send(&lines).map_err(Error::Transport)?;
+        let mut reader = self.send(&lines).map_err(NoAnswer::Failed)?;
         let mut answers = BTreeMap::new();
         while !waiting.is_empty() {
-            let answer = read_answer(&mut reader).map_err(Error::Transport)?;
+            let answer = read_answer(&mut reader)?;
             let asked = answer.get("id").and_then(|id| id.as_u64()).and_then(|id| waiting.remove(&id));
-            let at = asked.ok_or_else(|| Error::Transport("electrum: an answer to no open request".into()))?;
+            let at = asked.ok_or_else(|| NoAnswer::Failed("electrum: an answer to no open request".into()))?;
             answers.insert(at, outcome_of(&answer));
         }
         Ok(answers.into_values().collect())
     }
 
     /// The texts of a group of paths, as [`Transport::get_text`] gives them.
-    fn answer_group(&self, group: &[(&String, Question)]) -> Result<Vec<String>, Error> {
+    ///
+    /// A server can work through all lines of a group before it sends the first
+    /// answer, so a slow one can be too late for a group and in time for each
+    /// question. A group that is too late is asked again one by one, each with its
+    /// own timeout, and sets `alone`: the caller sends no further group. Any other
+    /// error stays one.
+    fn answer_group(&self, group: &[(&String, Question)], alone: &mut bool) -> Result<Vec<String>, Error> {
         if group.is_empty() {
             return Ok(Vec::new());
         }
@@ -395,7 +427,14 @@ impl ElectrumTransport {
                 }
             }
         }
-        let mut outcomes = self.call_together(requests)?.into_iter();
+        let mut outcomes = match self.call_together(requests) {
+            Ok(outcomes) => outcomes.into_iter(),
+            Err(NoAnswer::TooLate(_)) => {
+                *alone = true;
+                return group.iter().map(|(path, _)| self.get_text(path)).collect();
+            }
+            Err(NoAnswer::Failed(m)) => return Err(Error::Transport(m)),
+        };
         let mut next = || outcomes.next().expect("one outcome per request");
         let texts = group.iter().map(|(_, question)| match question {
             Question::Stats { .. } => {
@@ -768,22 +807,26 @@ impl Transport for ElectrumTransport {
     }
 
     /// Address numbers and raw transactions go out in groups: over a slow link
-    /// the wait is the round trip, not the work. Everything else goes one by one.
+    /// the wait is the round trip, not the work. Everything else goes one by one,
+    /// and so does the rest of the list after a group whose answers came too late.
+    /// [`Transport::request_count`] counts each path once, and once more if it is
+    /// asked again after such a group.
     fn get_texts(&self, paths: &[String]) -> Result<Vec<String>, Error> {
         let mut texts = Vec::with_capacity(paths.len());
         let mut group: Vec<(&String, Question)> = Vec::new();
+        let mut alone = false;
         for path in paths {
             let question = Question::of(path);
             let lines: usize = group.iter().map(|(_, q)| q.lines()).sum();
             if question.as_ref().is_none_or(|q| lines + q.lines() > MOST_LINES) {
-                texts.extend(self.answer_group(&std::mem::take(&mut group))?);
+                texts.extend(self.answer_group(&std::mem::take(&mut group), &mut alone)?);
             }
             match question {
-                Some(question) => group.push((path, question)),
-                None => texts.push(self.get_text(path)?),
+                Some(question) if !alone => group.push((path, question)),
+                _ => texts.push(self.get_text(path)?),
             }
         }
-        texts.extend(self.answer_group(&group)?);
+        texts.extend(self.answer_group(&group, &mut alone)?);
         Ok(texts)
     }
 
@@ -1719,7 +1762,7 @@ mod tests {
 
     /// Through the client and [`AnyTransport`], as the app asks.
     #[test]
-    fn a_hundred_and_twenty_addresses_take_five_connections() {
+    fn a_hundred_and_twenty_addresses_take_twelve_connections() {
         let srv = MockElectrumServer::start(made_up);
         let client = ChainClient::new(
             AnyTransport::new(&format!("electrum+{}", srv.url()), None).unwrap(),
@@ -1728,16 +1771,16 @@ mod tests {
         let names: Vec<String> = (10..130).map(addr_no).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let stats = client.address_stats_many(&names).unwrap();
-        assert_eq!(*srv.connections.lock().unwrap(), [50, 50, 50, 50, 40]);
+        assert_eq!(*srv.connections.lock().unwrap(), [20; 12]);
         assert_eq!(client.transport.request_count(), 120);
-        for at in [0, 24, 25, 119] {
+        for at in [0, 9, 10, 119] {
             assert_eq!(stats[at], client.address_stats(names[at]).unwrap());
         }
         srv.connections.lock().unwrap().clear();
         let ids: Vec<String> = (10..70).map(|n| hex::encode([n; 32])).collect();
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
         let raw = client.fetch_tx_hex_many(&ids).unwrap();
-        assert_eq!(*srv.connections.lock().unwrap(), [50, 10]);
+        assert_eq!(*srv.connections.lock().unwrap(), [20; 3]);
         assert!(raw.iter().zip(&ids).all(|(raw, id)| *raw == format!("beef{id}")));
     }
 
@@ -1752,7 +1795,7 @@ mod tests {
             ("blockchain.scripthash.get_balance", serde_json::json!([hash])),
             ("blockchain.transaction.get", serde_json::json!([hash, false])),
         ] {
-            assert!(t.request_line(method, params).1.len() * MOST_LINES < 10_000);
+            assert!(t.request_line(method, params).1.len() * MOST_LINES < 4_000);
         }
         assert!(Question::of(&format!("/tx/{}/hex", "f".repeat(65))).is_none());
     }
@@ -1784,7 +1827,7 @@ mod tests {
             let scan = scan_notebook(&client, &notebook, &mut book, None, Reach::Everything);
             assert_eq!(scan.is_err(), fails);
             assert_eq!(book, saved);
-            assert_eq!(*srv.connections.lock().unwrap(), [50, 30]);
+            assert_eq!(*srv.connections.lock().unwrap(), [20; 4]);
         }
     }
 
@@ -1870,5 +1913,80 @@ mod tests {
                 assert!(matches!(&scan, Err(Error::Json(m)) if m.contains(method)), "{method}");
             }
         }
+    }
+
+    /// What a [`slow_server`] does with a connection.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Slow {
+        /// Answers a question asked alone at once, and of a group only the first
+        /// line before the client gives up.
+        Groups,
+        /// Never answers.
+        Dead,
+        /// Hangs up without an answer.
+        Closes,
+    }
+
+    /// A server that is too slow, and for each connection whether it was a group.
+    fn slow_server(slow: Slow) -> (ElectrumTransport, std::sync::Arc<Mutex<Vec<bool>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("tcp://{}", listener.local_addr().unwrap());
+        let groups = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = groups.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut writer = stream.unwrap();
+                let mut reader = BufReader::new(writer.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                // The client writes a group at once.
+                seen.lock().unwrap().push(!reader.buffer().is_empty());
+                if slow == Slow::Closes {
+                    // Read what is left, so that the client sees an end and no reset.
+                    let _ = writer.shutdown(std::net::Shutdown::Write);
+                } else if slow == Slow::Groups {
+                    let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let result = made_up(req["method"].as_str().unwrap(), &req["params"]).unwrap();
+                    writeln!(writer, "{}", serde_json::json!({"id": req["id"], "result": result})).unwrap();
+                }
+                // Until the client gives up.
+                let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            }
+        });
+        let mut t = ElectrumTransport::new(&url).unwrap();
+        t.rw_timeout = Duration::from_millis(500);
+        (t, groups)
+    }
+
+    #[test]
+    fn a_list_goes_on_one_by_one_after_a_group_that_came_too_late() {
+        // 30 addresses would be two groups, and the last two paths one more.
+        let mut paths = stats_paths(10..40);
+        paths.push("/address/not-an-address".into());
+        paths.extend([hex_path(1), hex_path(2)]);
+        let (t, groups) = slow_server(Slow::Groups);
+        let expected: Vec<_> = alone(&paths).into_iter().map(Result::unwrap).collect();
+        assert_eq!(t.get_texts(&paths).unwrap(), expected);
+        let groups = groups.lock().unwrap();
+        assert!(groups[0] && groups[1..].iter().all(|group| !group), "one group, then none: {groups:?}");
+        assert_eq!(groups.len(), 1 + 30 * 2 + 2);
+        assert_eq!(t.request_count(), 33 + 10, "each path, and those of the group again");
+    }
+
+    #[test]
+    fn a_dead_server_fails_after_one_group_and_one_question() {
+        let (t, groups) = slow_server(Slow::Dead);
+        let failed = t.get_texts(&stats_paths(10..40));
+        assert!(matches!(&failed, Err(Error::Transport(m)) if m.contains("electrum read")), "{failed:?}");
+        assert_eq!(*groups.lock().unwrap(), [true, false]);
+        assert_eq!(t.request_count(), 10 + 1);
+    }
+
+    #[test]
+    fn a_connection_closed_in_a_group_is_an_error_and_nothing_is_asked_again() {
+        let (t, groups) = slow_server(Slow::Closes);
+        let failed = t.get_texts(&stats_paths(10..40));
+        assert!(matches!(&failed, Err(Error::Transport(m)) if m.contains("closed")), "{failed:?}");
+        assert_eq!(*groups.lock().unwrap(), [true]);
     }
 }
