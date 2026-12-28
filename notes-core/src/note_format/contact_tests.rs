@@ -4,6 +4,8 @@
 //! The forward walk (9.3) is not written yet. [`Chain::walk`] stands in for it: it
 //! follows the change from step to step and believes the signatures and the blocks.
 
+use std::sync::OnceLock;
+
 use serde_json::Value;
 
 use super::card::{Card, CardError};
@@ -87,12 +89,19 @@ fn the_contact(all: &Value) -> PlacedCard {
 /// Makes a record from the coin of input 0.
 type Record<'a> = &'a dyn Fn(&Outpoint) -> Vec<u8>;
 
+/// The change address of step `i`, each made once: to derive one is slow in debug.
+fn change_of(i: usize) -> Vec<u8> {
+    static SCRIPTS: [OnceLock<Vec<u8>>; 8] = [const { OnceLock::new() }; 8];
+    let made = SCRIPTS[i].get_or_init(|| script_at(1, u32::try_from(i).unwrap()));
+    made.clone()
+}
+
 /// A chain of the own notebook: a step for each record, on a made-up coin.
 fn chain_of(records: &[Record<'_>]) -> Vec<ParsedTx> {
     let mut coin = [9; 36];
     let mut made = Vec::new();
-    for (i, record) in (0u32..).zip(records) {
-        let mut outputs = vec![(90_000, script_at(1, i))];
+    for (i, record) in records.iter().enumerate() {
+        let mut outputs = vec![(90_000, change_of(i))];
         let data = record_note(&record(&coin)).unwrap();
         outputs.extend(data.into_iter().map(|script| (0, script)));
         let tx = ParsedTx::parse(&raw_tx(&[(coin, 0)], &outputs)).unwrap();
@@ -430,13 +439,17 @@ fn a_reader_follows_several_cards_and_keeps_them_all() {
 }
 
 /// One rule for both answers: on every chain of three more records, a next card is
-/// replaced exactly when it is taken over at the same place. What is never accepted:
-/// other keys, a card without a promise that was in force, and one behind a hash
-/// since the last card taken that is not of that card.
+/// replaced exactly when it is taken over at the same place. And that is exactly when
+/// it was committed to, keeps a promise that was in force, and every hash since the
+/// last card taken is of that card.
 #[test]
 fn replacement_and_taken_over_never_disagree() {
     let first = card(0, "", false);
-    let foreign = cards_of(1).card(1, "Ana", true).unwrap().card().clone();
+    // Another mailbox under the same keys: not the card that was committed to. A card
+    // of a second notebook would cost another 256 pairs of keys.
+    let mut foreign = card(1, "Ana", true).as_bytes().to_vec();
+    foreign[2] ^= 1;
+    let foreign = check(&foreign).unwrap();
     // The card, and whether it stands there itself or by its hash.
     let kinds = [
         (card(0, "", true), false),
@@ -475,27 +488,49 @@ fn replacement_and_taken_over_never_disagree() {
         let answer = replacement(&held, &new, &walk).unwrap() == Replacement::Replace;
         let next = taken.last() == Some(&new) && new.card.number() != now.card.number();
         assert_eq!(answer, next, "{picked:?}");
-        if !answer {
-            refused += 1;
-            continue;
-        }
-        assert!(
-            new.card.follows(&now.card) && new.card != foreign,
-            "{picked:?}"
-        );
-        assert!(
-            new.card.has_promise() || !now.card.has_promise(),
-            "{picked:?}"
-        );
+        let keeps = new.card.has_promise() || !now.card.has_promise();
         let at = steps.iter().position(|tx| tx.txid() == now.carrier);
-        for k in &picked[at.unwrap()..2] {
+        let known = picked[at.unwrap()..2].iter().all(|k| {
             let (card, itself) = &kinds[*k];
-            let same = card.with_promise(true) == now.card.with_promise(true);
-            assert!(*itself || same, "{picked:?}");
+            *itself || card.with_promise(true) == now.card.with_promise(true)
+        });
+        let want = new.card.follows(&now.card) && new.card != foreign && keeps && known;
+        assert_eq!(answer, want, "{picked:?}");
+        match answer {
+            true => replaced += 1,
+            false => refused += 1,
         }
-        replaced += 1;
     }
     assert!(replaced > 10 && refused > 100, "{replaced} {refused}");
+}
+
+/// Once the card under another name is taken over, a hash of the card held before it
+/// is not of the card held now, so it blocks. A hash of the renamed card does not.
+#[test]
+fn a_hash_of_the_card_before_a_new_name_blocks() {
+    let first = card(0, "", false);
+    let (renamed, next) = (card(0, "Ana", true), card(1, "Ana", true));
+    for (again, want) in [
+        (first.clone(), Replacement::Stranger),
+        (first.with_promise(true), Replacement::Stranger),
+        (renamed.clone(), Replacement::Replace),
+        (renamed.with_promise(false), Replacement::Replace),
+    ] {
+        let steps = chain_of(&[
+            &hashed(first.clone()),
+            &whole(renamed.clone()),
+            &hashed(again),
+            &whole(next.clone()),
+        ]);
+        let held = placed(first.clone(), &steps[0]);
+        let ana = placed(renamed.clone(), &steps[1]);
+        let new = placed(next.clone(), &steps[3]);
+        let walk = Walk::for_test(steps.iter().collect(), WalkEnd::Proven);
+        assert_eq!(replacement(&held, &new, &walk), Ok(want));
+        let taken = taken_over(&held, &walk).unwrap();
+        assert_eq!(taken[0], ana);
+        assert_eq!(taken.contains(&new), want == Replacement::Replace);
+    }
 }
 
 // --- handing over ---
