@@ -418,7 +418,8 @@ class LeavingTheAppRealModeTest {
         rotateAwayFrom(was)
         comeBack()
         takeResumed(not = oldActivity)
-        assertTrue("the return turned it", activity.resources.configuration.orientation != was)
+        // The first activity after the return can still have the home screen's side up; the turned one replaces it.
+        poll("the return turned it") { takeResumed(not = oldActivity); activity.resources.configuration.orientation != was }
         assertSame("on the same session", oldModel, model)
         openNotebookAskingOnce("after the rotation while stopped")
         assertEquals("no second leaving was reported", emptyList<String>(), since(from).filter { it.startsWith("away ") })

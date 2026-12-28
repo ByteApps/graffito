@@ -98,6 +98,28 @@ object RealEnv {
     private var saved1: FileDescriptor? = null
     private var saved2: FileDescriptor? = null
     private var reader: Thread? = null
+    private var pipe: PipeInput? = null
+
+    /** The pipe's end. [idle] says that every line written before the call has been taken out and handed on. */
+    private class PipeInput(private val fd: FileDescriptor) : java.io.InputStream() {
+        private val inner = FileInputStream(fd)
+        @Volatile private var waiting = false
+
+        /** The order matters: `waiting` ends before the bytes leave the pipe, so an empty pipe seen first cannot hide them. */
+        fun idle() = inner.available() == 0 && waiting
+
+        override fun available() = inner.available()
+        override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 0xff }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val poll = arrayOf(android.system.StructPollfd().also { it.fd = fd; it.events = OsConstants.POLLIN.toShort() })
+            waiting = true
+            while (true) {
+                try { Os.poll(poll, -1); break } catch (e: android.system.ErrnoException) { if (e.errno != OsConstants.EINTR) throw e }
+            }
+            waiting = false
+            return inner.read(b, off, len)
+        }
+    }
 
     /** Redirect fd 1 and 2 (where the Rust core prints `cb:` lines) into a pipe a thread drains. Idempotent. */
     @Synchronized fun startCapture() {
@@ -107,9 +129,10 @@ object RealEnv {
         saved2 = Os.dup(FileDescriptor.err)
         Os.dup2(w, OsConstants.STDOUT_FILENO)
         Os.dup2(w, OsConstants.STDERR_FILENO)
+        val input = PipeInput(r).also { pipe = it }
         reader = Thread({
             val driver = DriverText()
-            FileInputStream(r).bufferedReader().useLines { seq ->
+            input.bufferedReader().useLines { seq ->
                 // Every line also goes to logcat (tag GraffitoCore): CI saves the device log when the suite fails, which
                 // is the only record of what the shell said in a failed run there.
                 for (l in seq) {
@@ -120,7 +143,15 @@ object RealEnv {
         }, "cb-capture").apply { isDaemon = true; start() }
     }
 
-    fun cbLines(): List<String> = lines.toList()
+    /**
+     * Every line the shell wrote before this call. A thread takes them out of the pipe, so without the wait a test that
+     * counts "the lines from here on" could still get lines of the step before.
+     */
+    fun cbLines(): List<String> {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (pipe?.idle() == false && System.nanoTime() < deadline) Thread.sleep(2)
+        return lines.toList()
+    }
 
     // ---- public test material (invented keys; nothing here is a real wallet) ------
 
