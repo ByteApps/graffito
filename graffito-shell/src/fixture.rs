@@ -69,6 +69,9 @@ pub const MODALS: &[&str] = &[
     "modal-splash",
     "modal-onboarding-replace-confirm",
     "modal-import-question",
+    "modal-ask-google-backup",
+    "modal-replace-google-backup",
+    "modal-remove-other-google-backup",
 ];
 
 /// Extra screen-state fixtures: a named state of a route that the plain
@@ -195,6 +198,37 @@ pub const VARIANTS: &[&str] = &[
     // published example).
     "import-question-repeated",
     "import-question-replace",
+    // Welcome with Android's cloud backup: a removal still pending; a saved
+    // key from the backup, with no screen lock, and one that cannot be opened;
+    // and the replace confirmation over it on a phone with no screen lock.
+    "welcome-removing-previous-key",
+    "welcome-saved-key-from-backup",
+    "welcome-saved-key-backup-no-lock",
+    "welcome-saved-key-backup-damaged",
+    "modal-replace-saved-key-backup-no-lock",
+    // The Google backup switch on the recovery phrase, import and Settings pages,
+    // and the second body of its question (the first is a modal above).
+    "backup-words-google-checking",
+    "backup-words-google-on",
+    "backup-words-google-no-lock",
+    "backup-words-google-not-ready",
+    "import-google-no-play-services",
+    "import-google-off",
+    "import-google-not-ready",
+    "settings-google-on",
+    "settings-google-on-no-play-services",
+    "settings-google-on-not-ready",
+    "settings-google-off",
+    "settings-google-off-no-lock",
+    "settings-google-off-not-ready",
+    "settings-google-copy-from-before",
+    "settings-google-saving",
+    "settings-google-removing",
+    "settings-google-removing-unknown",
+    "settings-google-removing-no-lock",
+    "settings-google-removed",
+    "settings-google-different-key",
+    "modal-ask-google-backup-copy-there",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -221,7 +255,8 @@ const NAMES: &[&str] = &[
     "modal-confirm-remove-address", "modal-dice-clear-confirm", "modal-pq-backup-confirm",
     "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
     "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
-    "modal-splash", "modal-onboarding-replace-confirm", "modal-import-question", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
+    "modal-splash", "modal-onboarding-replace-confirm", "modal-import-question",
+    "modal-ask-google-backup", "modal-replace-google-backup", "modal-remove-other-google-backup", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
@@ -239,6 +274,13 @@ const NAMES: &[&str] = &[
     "quantum-keys-lost",
     "dice-mixed-empty", "dice-mixed", "dice-only", "dice-only-pattern",
     "import-question-repeated", "import-question-replace",
+    "welcome-removing-previous-key", "welcome-saved-key-from-backup", "welcome-saved-key-backup-no-lock", "welcome-saved-key-backup-damaged", "modal-replace-saved-key-backup-no-lock",
+    "backup-words-google-checking", "backup-words-google-on", "backup-words-google-no-lock", "backup-words-google-not-ready",
+    "import-google-no-play-services", "import-google-off", "import-google-not-ready", "settings-google-on",
+    "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
+    "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
+    "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
+    "modal-ask-google-backup-copy-there",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -301,6 +343,15 @@ pub fn open_modals(v: &Views) -> Vec<Modal> {
     }
     if u.import_question != crate::ImportQuestion::None {
         out.push(Modal::ImportQuestion);
+    }
+    if u.show_cloud_backup_ask {
+        out.push(Modal::AskGoogleBackup);
+    }
+    if u.show_replace_cloud_backup {
+        out.push(Modal::ReplaceGoogleBackup);
+    }
+    if u.show_remove_other_cloud_backup {
+        out.push(Modal::RemoveOtherGoogleBackup);
     }
     out
 }
@@ -370,6 +421,94 @@ fn import_question(v: &mut Views, words: &str, question: crate::ImportQuestion) 
     v.ui.import_question = question;
 }
 
+/// Welcome with a saved key that only the cloud backup holds.
+fn saved_key_from_backup(v: &mut Views) {
+    v.ui.screen = Route::Onboarding;
+    v.onboarding.saved_key_present = true;
+    v.onboarding.saved_key_from_backup = true;
+    v.onboarding.saved_key_note = crate::copy::SAVED_KEY_FROM_BACKUP_NOTE.into();
+    v.onboarding.set_create_replaces_saved(true);
+    v.onboarding.create_replace_warning = crate::copy::SAVED_KEY_BACKUP_REPLACE_WARNING.into();
+}
+
+/// The Google backup switch: `enabled`, `on` and the text of its state.
+fn google_switch(v: &mut Views, screen: Route, enabled: bool, on: bool, note: &str) {
+    v.ui.screen = screen;
+    v.ui.cloud_backup_label = crate::copy::GOOGLE_BACKUP_SWITCH.into();
+    v.ui.icloud_enabled = enabled;
+    v.ui.icloud_backup = on;
+    v.ui.cloud_backup_note = note.into();
+}
+
+/// The Google backup fixtures; false for another name.
+#[rustfmt::skip]
+fn google_backup(v: &mut Views, name: &str) -> bool {
+    use crate::copy::*;
+    use Route::{BackupWords, ImportKey, Settings};
+    match name {
+        "backup-words-google-checking" => google_switch(v, BackupWords, false, false, GOOGLE_CHECKING),
+        "backup-words-google-on" => google_switch(v, BackupWords, true, true, GOOGLE_ON_FIRST_RUN),
+        "backup-words-google-no-lock" => {
+            google_switch(v, BackupWords, false, false, GOOGLE_NO_LOCK_FIRST_RUN);
+            v.ui.cloud_backup_can_set_lock = true;
+        }
+        "backup-words-google-not-ready" => google_switch(v, BackupWords, false, false, GOOGLE_NOT_READY),
+        "import-google-no-play-services" => google_switch(v, ImportKey, false, false, GOOGLE_NO_PLAY_SERVICES),
+        "import-google-off" => google_switch(v, ImportKey, true, false, GOOGLE_OFF_NEVER),
+        "import-google-not-ready" => google_switch(v, ImportKey, false, false, GOOGLE_NOT_READY),
+        "settings-google-on" => {
+            google_switch(v, Settings, true, true, GOOGLE_ON_SETTINGS);
+            v.ui.cloud_backup_info = GOOGLE_ON_SETTINGS_DETAIL.into();
+        }
+        "settings-google-on-no-play-services" => {
+            google_switch(v, Settings, false, false, GOOGLE_NO_PLAY_SERVICES_INTENT_ON);
+            v.ui.cloud_backup_can_keep_off = true;
+        }
+        // Right after a restore: the copy is there.
+        "settings-google-on-not-ready" => {
+            google_switch(v, Settings, false, false, &format!("{GOOGLE_NOT_READY} {GOOGLE_NOT_READY_COPY_KEPT}"));
+            v.ui.cloud_backup_can_keep_off = true;
+        }
+        "settings-google-off" => google_switch(v, Settings, true, false, GOOGLE_OFF_NEVER),
+        "settings-google-off-no-lock" => {
+            google_switch(v, Settings, false, false, GOOGLE_NO_LOCK_SETTINGS);
+            v.ui.cloud_backup_can_set_lock = true;
+        }
+        "settings-google-off-not-ready" => google_switch(v, Settings, false, false, GOOGLE_NOT_READY),
+        "settings-google-copy-from-before" => {
+            google_switch(v, Settings, true, false, GOOGLE_COPY_FROM_BEFORE);
+            v.ui.cloud_backup_can_keep_off = true;
+        }
+        "settings-google-saving" => google_switch(v, Settings, true, true, GOOGLE_SAVING),
+        // Turned off by the user.
+        "settings-google-removing" => google_switch(v, Settings, true, false, GOOGLE_REMOVING),
+        "settings-google-removing-unknown" => google_switch(v, Settings, false, false, GOOGLE_REMOVING),
+        // Removed because the screen lock is gone; the choice is still on.
+        "settings-google-removing-no-lock" => {
+            google_switch(v, Settings, false, false, GOOGLE_REMOVING_NO_LOCK);
+            v.ui.cloud_backup_removing = true;
+            v.ui.cloud_backup_can_set_lock = true;
+            v.ui.cloud_backup_can_keep_off = true;
+        }
+        "settings-google-removed" => google_switch(v, Settings, true, false, GOOGLE_REMOVED),
+        "settings-google-different-key" | "modal-replace-google-backup" | "modal-remove-other-google-backup" => {
+            google_switch(v, Settings, true, false, GOOGLE_DIFFERENT_KEY);
+            v.ui.cloud_backup_other_key = true;
+            v.ui.show_replace_cloud_backup = name == "modal-replace-google-backup";
+            v.ui.show_remove_other_cloud_backup = name == "modal-remove-other-google-backup";
+        }
+        "modal-ask-google-backup" | "modal-ask-google-backup-copy-there" => {
+            let there = name == "modal-ask-google-backup-copy-there";
+            google_switch(v, Route::Notebooks, true, false, if there { GOOGLE_COPY_FROM_BEFORE } else { GOOGLE_OFF_NEVER });
+            v.ui.cloud_backup_can_keep_off = there;
+            v.ui.show_cloud_backup_ask = true;
+            v.ui.cloud_backup_ask_body = if there { GOOGLE_ASK_BODY_COPY_THERE } else { GOOGLE_ASK_BODY }.into();
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// The screen-state variants after `terms-accept` (see [`VARIANTS`]).
 fn variant(name: &str) -> Option<Views> {
     let mut v = base();
@@ -379,6 +518,31 @@ fn variant(name: &str) -> Option<Views> {
             v.onboarding.saved_key_present = true;
             v.onboarding.set_create_replaces_saved(true);
         }
+        "welcome-removing-previous-key" => {
+            v.ui.screen = Route::Onboarding;
+            v.onboarding.saved_key_note = crate::copy::GOOGLE_REMOVING_PREVIOUS.into();
+        }
+        "welcome-saved-key-from-backup" => saved_key_from_backup(&mut v),
+        "welcome-saved-key-backup-no-lock" => {
+            saved_key_from_backup(&mut v);
+            v.onboarding.saved_key_blocked_reason = crate::copy::SAVED_KEY_BACKUP_NO_LOCK.into();
+        }
+        "welcome-saved-key-backup-damaged" => {
+            saved_key_from_backup(&mut v);
+            v.onboarding.saved_key_note = crate::copy::SAVED_KEY_BACKUP_DAMAGED.into();
+            v.onboarding.saved_key_damaged = true;
+        }
+        "modal-replace-saved-key-backup-no-lock" => {
+            saved_key_from_backup(&mut v);
+            v.onboarding.saved_key_blocked_reason = crate::copy::SAVED_KEY_BACKUP_NO_LOCK.into();
+            v.onboarding.create_replace_warning = format!(
+                "{}\n\n{}",
+                crate::copy::SAVED_KEY_BACKUP_REPLACE_NO_LOCK,
+                crate::copy::SAVED_KEY_BACKUP_REPLACE_WARNING
+            );
+            v.onboarding.pending_create_words = 24;
+        }
+        _ if google_backup(&mut v, name) => {}
         "onboarding-busy" => {
             v.ui.screen = Route::Onboarding;
             v.onboarding.saved_key_present = true;

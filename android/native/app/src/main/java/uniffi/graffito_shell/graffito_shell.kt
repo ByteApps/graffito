@@ -4118,6 +4118,30 @@ data class OnboardingView (
      * `docs/plans/native-ui-contracts.md`.
      */
     var `welcomeBusy`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The saved key came from the phone's cloud backup. This field and
+     * the three below are Android's; false or empty while that is not built.
+     */
+    var `savedKeyFromBackup`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The line about the saved key; it replaces the client's own when
+     * it is not empty.
+     */
+    var `savedKeyNote`: kotlin.String
+    , 
+    /**
+     * `in`. Why Continue with the saved key is disabled (no screen lock).
+     * When it is not empty Welcome also shows "Set screen lock".
+     */
+    var `savedKeyBlockedReason`: kotlin.String
+    , 
+    /**
+     * `in`. The saved key cannot be opened: Continue is hidden and "I already
+     * have a key" is the main action.
+     */
+    var `savedKeyDamaged`: kotlin.Boolean
     
 ){
     
@@ -4146,6 +4170,10 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterInt.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4161,7 +4189,11 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterBoolean.allocationSize(value.`createGuardPending`) +
             FfiConverterInt.allocationSize(value.`pendingCreateWords`) +
             FfiConverterULong.allocationSize(value.`welcomeAnswers`) +
-            FfiConverterBoolean.allocationSize(value.`welcomeBusy`)
+            FfiConverterBoolean.allocationSize(value.`welcomeBusy`) +
+            FfiConverterBoolean.allocationSize(value.`savedKeyFromBackup`) +
+            FfiConverterString.allocationSize(value.`savedKeyNote`) +
+            FfiConverterString.allocationSize(value.`savedKeyBlockedReason`) +
+            FfiConverterBoolean.allocationSize(value.`savedKeyDamaged`)
     )
 
     override fun write(value: OnboardingView, buf: ByteBuffer) {
@@ -4177,6 +4209,10 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterInt.write(value.`pendingCreateWords`, buf)
             FfiConverterULong.write(value.`welcomeAnswers`, buf)
             FfiConverterBoolean.write(value.`welcomeBusy`, buf)
+            FfiConverterBoolean.write(value.`savedKeyFromBackup`, buf)
+            FfiConverterString.write(value.`savedKeyNote`, buf)
+            FfiConverterString.write(value.`savedKeyBlockedReason`, buf)
+            FfiConverterBoolean.write(value.`savedKeyDamaged`, buf)
     }
 }
 
@@ -5712,7 +5748,8 @@ data class UiView (
     var `safeBottom`: kotlin.Float
     , 
     /**
-     * `in-out`.
+     * `in-out`. Apple: iCloud Keychain; Android: Block Store (as `icloud_enabled` and
+     * `UiAction::SetIcloudBackup`, whose names are kept).
      */
     var `icloudBackup`: kotlin.Boolean
     , 
@@ -6222,6 +6259,69 @@ data class UiView (
      * `in`. Its text.
      */
     var `importQuestionText`: kotlin.String
+    , 
+    /**
+     * `in`. The cloud backup switch's label. Empty: not offered.
+     */
+    var `cloudBackupLabel`: kotlin.String
+    , 
+    /**
+     * `in`. The switch's supporting text.
+     */
+    var `cloudBackupNote`: kotlin.String
+    , 
+    /**
+     * `in`. The detail of Settings' info hint for the row; empty on the first-run
+     * pages. When it is non-empty the row has no supporting text.
+     */
+    var `cloudBackupInfo`: kotlin.String
+    , 
+    /**
+     * `in`. True while the switch is off and disabled because a missing screen lock
+     * cleared the copy and the choice is still on. The row shows a warning icon.
+     */
+    var `cloudBackupRemoving`: kotlin.Boolean
+    , 
+    /**
+     * `in`. True only when the switch is disabled for a missing screen lock: Settings
+     * shows "Set screen lock".
+     */
+    var `cloudBackupCanSetLock`: kotlin.Boolean
+    , 
+    /**
+     * `in`. True while Settings shows "Keep Google backup off"
+     * (`UiAction::KeepCloudBackupOff`).
+     */
+    var `cloudBackupCanKeepOff`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The "Replace the key in Google backup?" dialog is open
+     * (`UiAction::ConfirmReplaceCloudBackup`, `CancelCloudBackupQuestion`).
+     */
+    var `showReplaceCloudBackup`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The backup holds another key's record: Settings shows that text and
+     * "Remove it" (`UiAction::RemoveOtherCloudBackup`).
+     */
+    var `cloudBackupOtherKey`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The confirmation of "Remove it" is open
+     * (`UiAction::ConfirmRemoveOtherCloudBackup`, `CancelCloudBackupQuestion`).
+     */
+    var `showRemoveOtherCloudBackup`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The one question about the backup, over the notebooks list
+     * (`UiAction::AnswerCloudBackupAsk`).
+     */
+    var `showCloudBackupAsk`: kotlin.Boolean
+    , 
+    /**
+     * `in`. Its body, fixed while the dialog is open.
+     */
+    var `cloudBackupAskBody`: kotlin.String
     
 ){
     
@@ -6350,6 +6450,17 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterTypeImportQuestion.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -6465,7 +6576,18 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterBoolean.allocationSize(value.`statusFeeTooLow`) +
             FfiConverterTypeImportQuestion.allocationSize(value.`importQuestion`) +
             FfiConverterString.allocationSize(value.`importQuestionTitle`) +
-            FfiConverterString.allocationSize(value.`importQuestionText`)
+            FfiConverterString.allocationSize(value.`importQuestionText`) +
+            FfiConverterString.allocationSize(value.`cloudBackupLabel`) +
+            FfiConverterString.allocationSize(value.`cloudBackupNote`) +
+            FfiConverterString.allocationSize(value.`cloudBackupInfo`) +
+            FfiConverterBoolean.allocationSize(value.`cloudBackupRemoving`) +
+            FfiConverterBoolean.allocationSize(value.`cloudBackupCanSetLock`) +
+            FfiConverterBoolean.allocationSize(value.`cloudBackupCanKeepOff`) +
+            FfiConverterBoolean.allocationSize(value.`showReplaceCloudBackup`) +
+            FfiConverterBoolean.allocationSize(value.`cloudBackupOtherKey`) +
+            FfiConverterBoolean.allocationSize(value.`showRemoveOtherCloudBackup`) +
+            FfiConverterBoolean.allocationSize(value.`showCloudBackupAsk`) +
+            FfiConverterString.allocationSize(value.`cloudBackupAskBody`)
     )
 
     override fun write(value: UiView, buf: ByteBuffer) {
@@ -6581,6 +6703,17 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterTypeImportQuestion.write(value.`importQuestion`, buf)
             FfiConverterString.write(value.`importQuestionTitle`, buf)
             FfiConverterString.write(value.`importQuestionText`, buf)
+            FfiConverterString.write(value.`cloudBackupLabel`, buf)
+            FfiConverterString.write(value.`cloudBackupNote`, buf)
+            FfiConverterString.write(value.`cloudBackupInfo`, buf)
+            FfiConverterBoolean.write(value.`cloudBackupRemoving`, buf)
+            FfiConverterBoolean.write(value.`cloudBackupCanSetLock`, buf)
+            FfiConverterBoolean.write(value.`cloudBackupCanKeepOff`, buf)
+            FfiConverterBoolean.write(value.`showReplaceCloudBackup`, buf)
+            FfiConverterBoolean.write(value.`cloudBackupOtherKey`, buf)
+            FfiConverterBoolean.write(value.`showRemoveOtherCloudBackup`, buf)
+            FfiConverterBoolean.write(value.`showCloudBackupAsk`, buf)
+            FfiConverterString.write(value.`cloudBackupAskBody`, buf)
     }
 }
 
@@ -7674,6 +7807,53 @@ public object FfiConverterTypeChangeAction : FfiConverterRustBuffer<ChangeAction
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * The answer to the one question about the cloud backup on the notebooks list.
+ */
+
+enum class CloudBackupAskAnswer {
+    
+    /**
+     * The "Back up" button.
+     */
+    BACK_UP,
+    /**
+     * The "No thanks" button.
+     */
+    NO_THANKS,
+    /**
+     * Back, or a tap outside the dialog.
+     */
+    DISMISSED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCloudBackupAskAnswer: FfiConverterRustBuffer<CloudBackupAskAnswer> {
+    override fun read(buf: ByteBuffer) = try {
+        CloudBackupAskAnswer.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: CloudBackupAskAnswer) = 4UL
+
+    override fun write(value: CloudBackupAskAnswer, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -9656,7 +9836,19 @@ enum class Modal {
     /**
      * The question an import has stopped at (`UiView::import_question`).
      */
-    IMPORT_QUESTION;
+    IMPORT_QUESTION,
+    /**
+     * The one question about the cloud backup (`UiView::show_cloud_backup_ask`).
+     */
+    ASK_GOOGLE_BACKUP,
+    /**
+     * "Replace the key in Google backup?" (`UiView::show_replace_cloud_backup`).
+     */
+    REPLACE_GOOGLE_BACKUP,
+    /**
+     * The question of "Remove it" (`UiView::show_remove_other_cloud_backup`).
+     */
+    REMOVE_OTHER_GOOGLE_BACKUP;
 
     
 
@@ -12978,6 +13170,60 @@ sealed class UiAction {
     object ImportQuestionCancel : UiAction()
     
     
+    /**
+     * The app is in front again: look at the cloud backup afresh. Native-only,
+     * like the six below (Android). All seven do nothing until the cloud backup
+     * is built.
+     */
+    object RefreshCloudBackup : UiAction()
+    
+    
+    /**
+     * Yes to "Replace the key in Google backup?"
+     * (`UiView::show_replace_cloud_backup`).
+     */
+    object ConfirmReplaceCloudBackup : UiAction()
+    
+    
+    /**
+     * "Remove it", for another key's copy (`UiView::cloud_backup_other_key`).
+     */
+    object RemoveOtherCloudBackup : UiAction()
+    
+    
+    /**
+     * Yes to its question (`UiView::show_remove_other_cloud_backup`).
+     */
+    object ConfirmRemoveOtherCloudBackup : UiAction()
+    
+    
+    /**
+     * The answer to `UiView::show_cloud_backup_ask`. System back and a tap
+     * outside send `Dismissed`.
+     */
+    data class AnswerCloudBackupAsk(
+        val v1: uniffi.graffito_shell.CloudBackupAskAnswer) : UiAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * "Keep Google backup off" (`UiView::cloud_backup_can_keep_off`).
+     */
+    object KeepCloudBackupOff : UiAction()
+    
+    
+    /**
+     * No to `UiView::show_replace_cloud_backup` or
+     * `UiView::show_remove_other_cloud_backup`, whichever is open. System back
+     * does the same.
+     */
+    object CancelCloudBackupQuestion : UiAction()
+    
+    
 
     
 
@@ -13094,6 +13340,15 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 FfiConverterTypeImportQuestion.read(buf),
                 )
             54 -> UiAction.ImportQuestionCancel
+            55 -> UiAction.RefreshCloudBackup
+            56 -> UiAction.ConfirmReplaceCloudBackup
+            57 -> UiAction.RemoveOtherCloudBackup
+            58 -> UiAction.ConfirmRemoveOtherCloudBackup
+            59 -> UiAction.AnswerCloudBackupAsk(
+                FfiConverterTypeCloudBackupAskAnswer.read(buf),
+                )
+            60 -> UiAction.KeepCloudBackupOff
+            61 -> UiAction.CancelCloudBackupQuestion
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -13449,6 +13704,49 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 4UL
             )
         }
+        is UiAction.RefreshCloudBackup -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.ConfirmReplaceCloudBackup -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.RemoveOtherCloudBackup -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.ConfirmRemoveOtherCloudBackup -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.AnswerCloudBackupAsk -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeCloudBackupAskAnswer.allocationSize(value.v1)
+            )
+        }
+        is UiAction.KeepCloudBackupOff -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.CancelCloudBackupQuestion -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -13693,6 +13991,35 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             }
             is UiAction.ImportQuestionCancel -> {
                 buf.putInt(54)
+                Unit
+            }
+            is UiAction.RefreshCloudBackup -> {
+                buf.putInt(55)
+                Unit
+            }
+            is UiAction.ConfirmReplaceCloudBackup -> {
+                buf.putInt(56)
+                Unit
+            }
+            is UiAction.RemoveOtherCloudBackup -> {
+                buf.putInt(57)
+                Unit
+            }
+            is UiAction.ConfirmRemoveOtherCloudBackup -> {
+                buf.putInt(58)
+                Unit
+            }
+            is UiAction.AnswerCloudBackupAsk -> {
+                buf.putInt(59)
+                FfiConverterTypeCloudBackupAskAnswer.write(value.v1, buf)
+                Unit
+            }
+            is UiAction.KeepCloudBackupOff -> {
+                buf.putInt(60)
+                Unit
+            }
+            is UiAction.CancelCloudBackupQuestion -> {
+                buf.putInt(61)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

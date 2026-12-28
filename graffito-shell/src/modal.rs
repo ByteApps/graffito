@@ -26,11 +26,17 @@ pub enum Modal {
     OnboardingReplaceConfirm,
     /// The question an import has stopped at (`UiView::import_question`).
     ImportQuestion,
+    /// The one question about the cloud backup (`UiView::show_cloud_backup_ask`).
+    AskGoogleBackup,
+    /// "Replace the key in Google backup?" (`UiView::show_replace_cloud_backup`).
+    ReplaceGoogleBackup,
+    /// The question of "Remove it" (`UiView::show_remove_other_cloud_backup`).
+    RemoveOtherGoogleBackup,
 }
 
 impl Modal {
     /// Every modal, in the order `ui/app.slint` stacks them.
-    pub const ALL: [Modal; 18] = [
+    pub const ALL: [Modal; 21] = [
         Modal::Scanning,
         Modal::FundRename,
         Modal::RenameAddress,
@@ -49,6 +55,9 @@ impl Modal {
         Modal::Splash,
         Modal::OnboardingReplaceConfirm,
         Modal::ImportQuestion,
+        Modal::AskGoogleBackup,
+        Modal::ReplaceGoogleBackup,
+        Modal::RemoveOtherGoogleBackup,
     ];
 
     /// The fixture that opens exactly this modal.
@@ -72,6 +81,9 @@ impl Modal {
             Modal::Splash => "modal-splash",
             Modal::OnboardingReplaceConfirm => "modal-onboarding-replace-confirm",
             Modal::ImportQuestion => "modal-import-question",
+            Modal::AskGoogleBackup => "modal-ask-google-backup",
+            Modal::ReplaceGoogleBackup => "modal-replace-google-backup",
+            Modal::RemoveOtherGoogleBackup => "modal-remove-other-google-backup",
         }
     }
 

@@ -1919,7 +1919,8 @@ Keychain; Android: Block Store".
     dialog is open.
 - **`OnboardingView`, at the end:**
   - `saved_key_from_backup: bool`;
-  - `saved_key_note: String`;
+  - `saved_key_note: String`; it also carries the text for a damaged key
+    (section 6, Welcome);
   - `saved_key_blocked_reason: String`, the reason beside the disabled
     Continue (no screen lock). When it is non-empty Welcome also shows the
     "Set screen lock" TextButton. There is no separate bool: one field, so
@@ -1939,7 +1940,13 @@ Keychain; Android: Block Store".
     and always records it missing (section 3);
   - `KeepCloudBackupOff`, which saves the intent off while the switch is
     disabled (or in the copy-from-before state, section 4, step 5), bumps
-    the generation and queues a clear (section 3).
+    the generation and queues a clear (section 3);
+  - `CancelCloudBackupQuestion`, the Cancel of `show_replace_cloud_backup`
+    and `show_remove_other_cloud_backup`: it closes whichever is open and
+    stores nothing. System back sends it too.
+- **Each of the three questions is a `Modal` too** (`AskGoogleBackup`,
+  `ReplaceGoogleBackup`, `RemoveOtherGoogleBackup`), as the import question
+  is, so a tap that waits for the unlock is dropped when its dialog closes.
 - **Copy constants** in the shell for every string in section 6. The status
   strings in `on_set_icloud_backup` branch on `cloud_backup_kind()`.
 - **Fixtures:**

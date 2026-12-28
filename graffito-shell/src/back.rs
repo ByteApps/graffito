@@ -124,6 +124,12 @@ pub fn back_step(ui: &UiView) -> BackStep {
     if ui.import_question != crate::items::ImportQuestion::None {
         return Invoke(UiAction::ImportQuestionCancel);
     }
+    if ui.show_cloud_backup_ask {
+        return Invoke(UiAction::AnswerCloudBackupAsk(crate::items::CloudBackupAskAnswer::Dismissed));
+    }
+    if ui.show_replace_cloud_backup || ui.show_remove_other_cloud_backup {
+        return Invoke(UiAction::CancelCloudBackupQuestion);
+    }
     // Screens.
     let s = ui.screen;
     if s == Route::ImportKey || s == Route::BackupWords {
@@ -275,6 +281,9 @@ mod tests {
             (Box::new(|u| u.nb_rename_index = 0), Invoke(UiAction::NbRenameCancel)),
             (Box::new(|u| u.scanning = true), Invoke(UiAction::CancelScan)),
             (Box::new(|u| u.import_question = crate::ImportQuestion::RepeatedWords), Invoke(UiAction::ImportQuestionCancel)),
+            (Box::new(|u| u.show_cloud_backup_ask = true), Invoke(UiAction::AnswerCloudBackupAsk(crate::CloudBackupAskAnswer::Dismissed))),
+            (Box::new(|u| u.show_replace_cloud_backup = true), Invoke(UiAction::CancelCloudBackupQuestion)),
+            (Box::new(|u| u.show_remove_other_cloud_backup = true), Invoke(UiAction::CancelCloudBackupQuestion)),
         ];
         for (i, (f, want)) in cases.iter().enumerate() {
             // On a screen that would otherwise do something else.
