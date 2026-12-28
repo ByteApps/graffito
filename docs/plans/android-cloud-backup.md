@@ -1396,15 +1396,23 @@ conditions hold again.
   with its fresh check, and the replace confirm if the entry holds another
   key. If the person check is cancelled, a save drops the field and records
   the intent **missing**, not off: backup stays off, a copy that is there is
-  not cleared after a "yes", and the unlock's own message shows. (Missing
-  instead of off is a proposal for the key reviewer.)
-- **No thanks**, Back, and a tap outside the dialog are one answer: an
-  **explicit off, the same as turning the switch off**. One save drops the
-  field and binds the intent off, with the `Clear` marker if a record for this
-  key may be there. A key record for this id that is in the entry by then is
-  **cleared**, as with the switch; with no record, nothing is stored. The
-  dialog says so when the last read found one (section 6). (That Back and a
-  tap outside clear a copy too is a proposal for the key reviewer.)
+  not cleared after a "yes", and the unlock's own message shows.
+- **No thanks, when the dialog named a copy** (its second body, section 6), is
+  an **explicit off, the same as turning the switch off**: one save drops the
+  field and binds the intent off, with the `Clear` marker, and the key record
+  for this id is cleared.
+- **No thanks, when the dialog named no copy**: one save drops the field and
+  records the intent **missing**. Nothing is stored or cleared, also when a
+  record for this id lands while the dialog is open or later. An off would
+  clear that record without a word to the user.
+- **Back, or a tap outside** (dismissed), is no choice to delete anything: one
+  save drops the field and records the intent **missing**, whichever body was
+  shown. Nothing is stored or cleared.
+
+With the intent missing, backup stays off, and Settings shows "copy from
+before" if a record for this id is there, with "Keep Google backup off" to
+remove it. The body is chosen when the dialog opens, from the last read, and
+does not change while it is open; the shell remembers which one it showed.
 
 **What a crash or a failed save leaves.**
 
@@ -1415,7 +1423,7 @@ conditions hold again.
   reconcile rule, once the key is unlocked and the result is `Available`. It
   does not ask again.
 - A failed save of "Back up" shows the turn-on failure, and one of "No thanks"
-  shows nothing. Either way the question is not repeated in this process, but
+  or a dismissal shows nothing. Either way the question is not repeated in this process, but
   a later one may ask again, because the disk still says it was not asked.
 - A store that fails follows the ordinary rule for a failed first write
   (intent off, the turn-on failure message). The question does not come back.
@@ -1901,8 +1909,9 @@ Keychain; Android: Block Store".
   - `show_remove_other_cloud_backup: bool`, the confirm for that button;
   - `show_cloud_backup_ask: bool`, the one question on the notebooks list
     (question 20; section 3);
-  - `cloud_backup_ask_body: String`, its body, which depends on whether a copy
-    is already there (section 6).
+  - `cloud_backup_ask_body: String`, its body, one of two: with or without the
+    sentence that names a copy already there (section 6). Fixed while the
+    dialog is open.
 - **`OnboardingView`, at the end:**
   - `saved_key_from_backup: bool`;
   - `saved_key_note: String`;
@@ -1917,10 +1926,12 @@ Keychain; Android: Block Store".
   - `ConfirmReplaceCloudBackup`;
   - `RemoveOtherCloudBackup` and `ConfirmRemoveOtherCloudBackup` (C3 of
     round 7);
-  - `AnswerCloudBackupAsk(bool)`: true runs the path of
-    `SetIcloudBackup(true)`, its person check included; false is "No thanks",
-    the path of `SetIcloudBackup(false)`, and `NavBack` and a tap outside
-    send the same;
+  - `AnswerCloudBackupAsk(CloudBackupAskAnswer)`, with three answers:
+    `BackUp` runs the path of `SetIcloudBackup(true)`, its person check
+    included; `NoThanks` is the button, and runs the path of
+    `SetIcloudBackup(false)` only if the body shown named a copy, else it
+    records the intent missing; `Dismissed` is `NavBack` and a tap outside,
+    and always records it missing (section 3);
   - `KeepCloudBackupOff`, which saves the intent off while the switch is
     disabled (or in the copy-from-before state, section 4, step 5), bumps
     the generation and queues a clear (section 3).
@@ -2201,8 +2212,10 @@ no Play services, and check failed (N7).
     screen lock. Your recovery phrase or key backup stays your main backup,
     so keep it safe. You can change this in Settings at any time."
   - Buttons: "Back up" and "No thanks".
-  - When the last read found a key record for this key (a late landing), the
-    body ends with: "No thanks removes the copy that is already there."
+  - Second body, when the last read found a key record for this key (a late
+    landing): the same text, ending with "No thanks removes the copy that is
+    already there." Only under this body does "No thanks" remove anything;
+    Back and a tap outside never do.
   - The words "locked with your screen lock" stand or fall with the on note.
     The notes on the copy above have the body without them.
 - **Create or import while only a backup exists:** the guard warning
@@ -2434,15 +2447,20 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     dialog or a waiting unlock (it follows when that closes), not under
     `NotReady`, and not for a field that names another id. No probe is made
     for it (counted).
-  - Back up, No thanks, `NavBack` and a cancelled person check each drop the
+  - `BackUp`, `NoThanks`, `Dismissed` and a cancelled person check each drop the
     field; after a restart and a new `Available` nothing shows. Creating
     another key under `NotReady` asks once for that key.
   - Back up ends in the same config and the same single `storeBytes` as a
     tap on the Settings switch, and opens the replace confirm over another
-    key's record. No thanks makes no `storeBytes` call over a missing entry
-    and exactly one, the tombstone, over a record for this id (counted), from
-    a stored off and from a missing intent alike. A cancelled person check
-    leaves the intent missing and the record in place (counted).
+    key's record.
+  - **Only a named copy is cleared** (`storeBytes` calls counted, from a
+    stored off and from a missing intent alike). `NoThanks` under the second
+    body: intent off and exactly one store, the tombstone. `NoThanks` under
+    the first body, `Dismissed` under either body, and a cancelled person
+    check: intent missing and zero stores, the record left in place, also
+    when it lands while the dialog is open or after the answer, over later
+    probes and a restart. Settings then shows "copy from before". `NavBack`
+    and a tap outside both send `Dismissed`.
   - **Nothing is cleared before the answer:** an import under `NotReady` with
     no record found, then a record for that id lands: boot, resume and unlock
     probes, under every answered result, make zero `storeBytes` calls
@@ -3215,7 +3233,9 @@ narrower gate rule (question 21). No question is open.
     - A key created or imported in that state still records backup off
       (decision 4: on by default only where the check is true), **but the app
       asks once** when the check turns true: "Back up your key to your Google
-      Account?" Yes, no and closing the dialog all count as asked. A restored
+      Account?" Yes, no and closing the dialog all count as asked. Closing it
+      never removes a copy, and "No thanks" does only if the dialog said so.
+      A restored
       key, and one whose backup was turned off by hand, are never asked about
       (section 3, "The one question").
 21. **The gate rule.** Must U1 and U3 wait for every unknown of U0?
