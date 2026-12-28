@@ -367,11 +367,11 @@ jobs:
     if: ${{ !inputs.apple_only && needs.changes.outputs.android == 'true' }}
     name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    # Step limits: Gradle 30 + system image 5 + emulator 40 = 75 min. The UniFFI build has no step limit (only a
-    # warm-cache build was measured: 3 min 11 s in run 50615356169, which took ~21.5 min whole); the job limit of 100
-    # leaves it ~20 min cold. The limits are
+    # Step limits: Gradle 30 + system image 5 + emulator 60 = 95 min. The UniFFI build has no step limit (only a
+    # warm-cache build was measured: 3 min 11 s in run 50615356169, which took ~21.5 min whole); the job limit of 120
+    # leaves it and the other steps ~25 min. The limits are
     # a ceiling, not an expectation: a green shard takes ~21.5 min (#142 review).
-    timeout-minutes: 100
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -563,8 +563,9 @@ jobs:
           echo "SHARD_CLASSES=$classes" >> "$GITHUB_ENV"
       - name: Instrumentation tests (API 36, x86_64, Google APIs)
         uses: reactivecircus/android-emulator-runner@v2
-        # A shard's tests took 14 min 19 s in run 50615356169; a hang fails here, not at the 100-minute job limit.
-        timeout-minutes: 40
+        # A shard's tests took 14 min 19 s in run 50615356169; a hang fails here, not at the 120-minute job limit.
+        # 60, not 40: a slow runner reached 40 with no test hanging (#246, #248 shard 2, 2026-12-28).
+        timeout-minutes: 60
         with:
           api-level: 36
           target: google_apis

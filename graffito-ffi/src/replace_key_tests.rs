@@ -11,10 +11,6 @@ struct Phone {
     f: Fixture,
 }
 
-fn launch(f: &Fixture, can_ask: bool) -> Arc<GraffitoApp> {
-    launch_with(f, can_ask, false)
-}
-
 fn launch_with(f: &Fixture, can_ask: bool, asks_import_questions: bool) -> Arc<GraffitoApp> {
     let config = AppConfig {
         data_dir: f.dir.to_string_lossy().into_owned(),
@@ -42,6 +38,9 @@ impl Phone {
         f.app.shutdown();
         let p = Phone { app: launch_with(&f, can_ask, asks_import_questions), f };
         p.until("the door", |a| on_welcome(a) && a.onboarding().saved_key_present && !a.onboarding().welcome_busy);
+        // A boot timer closes the start screen, on its own thread: a fast test
+        // was still under it and read `Modal::Splash` in the open modals.
+        p.until("the start screen closed", |a| !a.open_modals().contains(&Modal::Splash));
         p
     }
 

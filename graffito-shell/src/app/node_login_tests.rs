@@ -485,7 +485,7 @@ impl Rig {
         }
         let node = if self.st.base_url() == Some(self.a.url()) { self.a.got.clone() } else { self.b.got.clone() };
         let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let mut wait = || {
+        let wait = || {
             assert!(std::time::Instant::now() < end, "the scan sent nothing");
             std::thread::sleep(std::time::Duration::from_millis(5));
         };

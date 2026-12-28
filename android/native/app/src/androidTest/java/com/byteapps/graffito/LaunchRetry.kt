@@ -124,7 +124,7 @@ private fun waitOrMiss(rule: ComposeTestRule, timeoutMs: Long, cond: () -> Boole
  *
  * Worst case, with the defaults: every attempt waits 10 s + 30 s (the caller's [readyTimeoutMs] is never cut on a retry:
  * a slow animation needs it, #110), so about 3 x 40 = 120 s plus the launches' own pause timeouts. The instrumentation run has no per-test timeout
- * (ci.yml sets only the job's `timeout-minutes: 40`; the Gradle config sets none), so that is well inside the budget.
+ * (ci.yml sets only the test step's `timeout-minutes: 60`; the Gradle config sets none), so that is well inside the budget.
  */
 fun launchComposeAwaiting(
     rule: ComposeTestRule,
