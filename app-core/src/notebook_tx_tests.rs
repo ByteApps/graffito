@@ -120,7 +120,7 @@ impl World {
     fn send(&mut self, tx: &Unsigned, change_index: u32) -> ParsedTx {
         let signed = sign(&notebook(), &phrase(), tx, change_index).unwrap();
         check_with_bitcoin(&signed, tx);
-        let read = ParsedTx::parse(&hex::decode(&signed.raw_hex).unwrap()).unwrap();
+        let read = ParsedTx::parse(signed.raw_for_test()).unwrap();
         self.coins.retain(|c| !tx.inputs().contains(c));
         if let Some(change) = tx.change() {
             self.coins.push(Coin {
@@ -139,9 +139,17 @@ impl World {
 }
 
 fn check_with_bitcoin(signed: &Signed, asked: &Unsigned) {
-    let raw = hex::decode(&signed.raw_hex).unwrap();
-    let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(&raw).unwrap();
-    assert_eq!(tx.compute_txid().to_string(), signed.txid);
+    let raw = signed.raw_for_test();
+    let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(raw).unwrap();
+    assert_eq!(tx.compute_txid().to_string(), signed.txid());
+    // Not in the text of an error or a log either.
+    let shown = format!("{signed:?}");
+    let want = format!(
+        "Signed {{ raw_len: {}, txid: {:?} }}",
+        raw.len(),
+        signed.txid()
+    );
+    assert_eq!(shown, want);
     let secp = Secp256k1::verification_only();
     let mut cache = SighashCache::new(&tx);
     let mut shorter = 0;
@@ -319,7 +327,7 @@ fn a_first_note_is_signed_again_with_a_higher_fee() {
         .unwrap();
     let signed = sign(&notebook(), &phrase(), &new, 0).unwrap();
     check_with_bitcoin(&signed, &new);
-    let new = ParsedTx::parse(&hex::decode(&signed.raw_hex).unwrap()).unwrap();
+    let new = ParsedTx::parse(signed.raw_for_test()).unwrap();
     assert_eq!(classify(&new), classify(&read));
     assert_eq!(new.inputs()[0].spends, read.inputs()[0].spends);
 }

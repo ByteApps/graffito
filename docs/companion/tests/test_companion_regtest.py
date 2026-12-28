@@ -415,7 +415,7 @@ def main():
             page.on("request", on_request)
             try:
                 page.goto(url)
-                wait_log("#notesHeader", "note(", page)
+                page.wait_for_function("window.__cnViewer !== undefined")
                 page.wait_for_timeout(200)  # let any trailing request land before we unhook
             finally:
                 page.remove_listener("request", on_request)

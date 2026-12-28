@@ -304,6 +304,11 @@ vm.runInContext(`
          JSON.stringify(missingPrevout.notes[0]));
   console.log("PASS DISPLAY-OWNER dedup: a missing-prevout input is skipped, not fatal");
 
+  assert(readAddress(" BC1QABC ") === "bc1qabc" && readAddress("bc1qabc") === "bc1qabc" &&
+         readAddress("1BvBMSEYstWet") === "1BvBMSEYstWet" && readAddress(null) === "",
+         "readAddress: only a segwit address in capitals changes");
+  console.log("PASS readAddress");
+
   console.log("CHAIN-SCAN UNIT TESTS PASSED");
 })().catch((e) => { console.error("FAIL " + e.message); process.exit(1); });
 `, ctx);
