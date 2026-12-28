@@ -1495,8 +1495,7 @@ cleanly.
 confirming read: a store dispatched by the dead process may still land, and
 there is **no fixed time** after which it cannot (section 1: it lands when
 Play services runs again, however long that takes). So no timer decides.
-The rule rests on order instead (**proposal for the key reviewer**; it
-replaces the timed window of round 9):
+The rule rests on order instead (it replaces the timed window of round 9):
 
 - A process that started with a marker on disk clears it only by a
   confirming read made after **a store of its own**, sent in this process,
@@ -1537,7 +1536,11 @@ replaces the timed window of round 9):
   `Unknown`); with `Clear` naming another id or token, no string says
   "your key's copy" (round 9; that wording is for design review); with
   `Write`, Settings shows "Saving your key to this phone's Google backup…"
-  (copy proposed, for design review). **Except while key-lost**: then no
+  (copy proposed, for design review), but **only while the intent is on and
+  the check says `Available`**. An inherited `Write` marker can outlast both
+  (a missing intent allows no store that would clear it), and then nothing is
+  being saved: the text of that state shows, for a missing intent "copy from
+  before". **Except while key-lost**: then no
   progress string for the phone's own key is shown, whatever the marker
   holds, and the key-lost card speaks instead (below);
 - a restart keeps it, so the next process reads again.
@@ -2119,7 +2122,7 @@ The switch is labelled **Back up to your Google Account**.
 | Off, removing (intent off, `key_backup_ask` not naming this id, and the key record for this id not yet replaced, or `key_backup_unsettled` is `Clear` for this key's id, including while the result is `Unknown`; never while the clear is suspended on a key-lost phone. Settings strings key on the marker's id: a `Clear` naming another id or token never says "your key's copy", round 9; its wording is for design review) | Settings | Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes. (new, for design review) |
 | Off, removed (intent off and nothing unsettled, and this install stored or read back a tombstone for this id: `key_backup_cleared_here` is this id, or the tombstone read back with exact bytes while `key_backup_written_here` is this id; round 10) | Settings | Your key's copy was removed from this phone's Google backup. The copy online goes the next time this phone backs up. Keep your recovery phrase or key backup safe. (revised, for design review) |
 | Different key in the backup (`cloud_backup_other_key`) | Settings | This phone's Google backup holds a different key. Remove it only if you still have that key's recovery phrase or key backup. (new in round 7, for design review) |
-| Saving (`key_backup_unsettled` is `Write`) | Settings | Saving your key to this phone's Google backup… (new in round 7, for design review) |
+| Saving (intent on, check `Available`, and `key_backup_unsettled` is `Write`) | Settings | Saving your key to this phone's Google backup… (new in round 7, for design review) |
 | Off, a copy from before (intent missing, or off while `key_backup_ask` names this id; a key record for this id) | Settings | This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it. (new, for design review) |
 | No screen lock (intent off, or pre-save) | first-run pages | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password now, or turn it on later in Settings. |
 | No screen lock (intent off) | Settings | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key. |
@@ -2288,6 +2291,9 @@ calls or after a simulated restart, so tests can drive late landings.
     the stamp comes from a read-back;
   - within one process, a toggle on-off-on with the first store timing out
     ends in the last state, and no store applies after a later one;
+  - an inherited `Write` marker with the intent missing and a key record for
+    this id: over several restarts Settings shows "copy from before" and
+    never "Saving", with one read per process and no store;
   - across a simulated restart, with the marker inherited on disk: a key
     write that lands after the new process's first read is replaced by the
     tombstone, both with a usable local key and intent off, and with no
