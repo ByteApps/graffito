@@ -1,0 +1,1 @@
+- 2026-12-28: A new test in `core_rpc_conformance` passed on the shared regtest node and failed in CI, whose node is new and has no payment in any block. A test there makes what it needs itself, and before a push the suite runs once against an empty throwaway node set up as in `.github/workflows/ci.yml` ("Start a regtest Bitcoin Core node").

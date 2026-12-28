@@ -2606,7 +2606,8 @@ fn core_rpc_rescan_guard_is_one_probe_per_transport_and_lets_an_idle_wallet_thro
     eprintln!("core_rpc_rescan_guard_is_one_probe_per_transport_and_lets_an_idle_wallet_through: PASS (synthetic)");
 }
 
-/// Reads the chain and pays nothing: two notebooks registered with the node in one
+/// Reads the chain, and pays nothing unless it is a new one without any payment (CI): then
+/// the faucet pays itself. Two notebooks registered with the node in one
 /// import, the second of an account that no other run has, then who spent a coin and
 /// where a transaction is, compared with what the node says in its own words.
 #[test]
@@ -2714,10 +2715,23 @@ fn a_real_node_searches_for_notebooks_once_and_names_places() {
         bytes.reverse();
         bytes
     };
-    let tip = node.tip_height();
+    let newest = || {
+        let tip = node.tip_height();
+        (tip.saturating_sub(300)..=tip).rev()
+    };
+    let hash_at = |height: u64| node.rpc(None, "getblockhash", serde_json::json!([height]));
+    let has_payment = |height: u64| {
+        let block = node.rpc(None, "getblock", serde_json::json!([hash_at(height), 1]));
+        block["tx"].as_array().unwrap().len() > 1
+    };
+    if !newest().any(has_payment) {
+        let faucet = node.fresh_addr("testwallet");
+        node.rpc(Some("testwallet"), "sendtoaddress", serde_json::json!([faucet, 0.001]));
+        node.generate(1, &faucet);
+    }
     let mut compared = 0;
-    for height in (tip.saturating_sub(300)..=tip).rev() {
-        let hash = node.rpc(None, "getblockhash", serde_json::json!([height]));
+    for height in newest() {
+        let hash = hash_at(height);
         let block = node.rpc(None, "getblock", serde_json::json!([hash, 2]));
         let txs = block["tx"].as_array().unwrap();
         if txs.len() < 2 || compared == 3 {
