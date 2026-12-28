@@ -742,6 +742,10 @@ fn neither_the_facts_nor_an_error_show_a_text_or_a_password() {
             let text = String::from_utf8_lossy(bytes);
             let hex = hex::encode(bytes);
             for (form, needle) in [("text", &*text), ("numbers", numbers), ("hex", &hex)] {
+                // Two bytes of hex or numbers also stand in a random id by chance.
+                if form != "text" && bytes.len() < 8 {
+                    continue;
+                }
                 let found = shown.find(needle).map(|place| (place, field_at(&shown, place)));
                 assert_eq!(found, None, "{}: secret {at} as {form}, at (place, field)", case.name);
             }
