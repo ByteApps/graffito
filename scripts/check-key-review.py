@@ -627,6 +627,8 @@ KEY_NAMES_RS = (
     # app_core::identity
     "KeyMaterial", "mnemonic_phrase", "dice_entropy", "mnemonic_from_dice", "mnemonic_from_dice_mixed",
     "dice_has_pattern", "realize", "realize_change",
+    # app_core::notebook_keys
+    "NotebookKeys", "CardsToMake",
     # app_core::phrase_check
     "phrase_concern",
     # app_core::derive

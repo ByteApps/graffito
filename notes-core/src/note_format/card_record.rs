@@ -3,10 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 use super::card::{Card, CardError, CardHash};
 use super::coins::Facts;
 use super::contact::Standing;
-use super::own_cards::{AfterRestore, OwnCard};
+use super::own_cards::{AfterRestore, OwnCard, OwnCards};
 use super::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use super::read::Note;
 use super::record::Trailer;
@@ -218,26 +220,199 @@ fn waiting_order(
 /// }
 /// ```
 ///
-/// It cannot be read from a file. What to save for each card is its number, name,
-/// promise and origin; [`super::own_cards::OwnCards`] makes the card again, and
-/// [`Self::add`] takes it, in the order they were written. After a restore the list comes
-/// from [`Self::restored`] instead, and again on every start for as long as
-/// [`Self::present`] is [`Present::NotKnown`]: the saved cards do not say that.
+/// [`Self::to_json`] is what the app saves, and [`Self::from_json`] the one way back. After
+/// a restore the list comes from [`Self::restored`] instead, and again on every start for as
+/// long as [`Self::present`] is [`Present::NotKnown`]; a saved list says that too.
+///
+/// Which cards were made here and which a restore found, each card says itself:
+/// [`WrittenCard`].
 #[derive(Debug, Clone)]
 pub struct WrittenCards {
     network: Network,
     hashes: Vec<CardHash>,
+    /// Each card and origin once, the one written last at the end.
+    cards: Vec<Kept>,
     newest: Newest,
 }
 
 #[derive(Debug, Clone)]
+struct Kept {
+    card: OwnCard,
+    origin: Outpoint,
+    made: Made,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Made {
+    Here,
+    Restored,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum Newest {
     /// No card is written.
     None,
     /// There is one, or there may be, and it is not known which.
     NotKnown,
-    /// The one added last, with its origin.
-    Card(OwnCard, Outpoint),
+    /// The last one of the list.
+    LastCard,
+}
+
+/// A card of the list, and whether this app made it on this device. The two are told apart
+/// where 7.6 and 7.8 do: whoever has the spending key can record an own card that is known,
+/// with another name or without the promise, and a restore finds that one too. So a restored
+/// card is shown to the owner with its name and promise, and that it has no promise does not
+/// say that the owner turned the proof off.
+///
+/// Only [`WrittenCards`] makes one. This compiles:
+///
+/// ```
+/// use notes_core::note_format::card_record::WrittenCard;
+/// fn turned_off(card: WrittenCard<'_>) -> bool {
+///     match card {
+///         WrittenCard::MadeHere(made) => !made.owner_chose_promise(),
+///         WrittenCard::Restored(_) => false,
+///     }
+/// }
+/// ```
+///
+/// and these do not: a restored card asked for the choice, and one given as made here.
+///
+/// ```compile_fail,E0599
+/// use notes_core::note_format::card_record::RestoredCard;
+/// fn turned_off(card: RestoredCard<'_>) -> bool {
+///     !card.owner_chose_promise()
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use notes_core::note_format::card_record::{MadeHere, RestoredCard};
+/// fn quiet(_: MadeHere<'_>) {}
+/// fn show(card: RestoredCard<'_>) {
+///     quiet(card);
+/// }
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub enum WrittenCard<'a> {
+    MadeHere(MadeHere<'a>),
+    Restored(RestoredCard<'a>),
+}
+
+/// That the card was made and recorded by this app on this device.
+#[derive(Debug, Clone, Copy)]
+pub struct MadeHere<'a>(&'a Kept);
+
+/// An own card that a restore found on the chain. Who recorded it is not known.
+#[derive(Debug, Clone, Copy)]
+pub struct RestoredCard<'a>(&'a Kept);
+
+impl<'a> WrittenCard<'a> {
+    fn of(kept: &'a Kept) -> Self {
+        match kept.made {
+            Made::Here => WrittenCard::MadeHere(MadeHere(kept)),
+            Made::Restored => WrittenCard::Restored(RestoredCard(kept)),
+        }
+    }
+
+    pub fn card(&self) -> &'a OwnCard {
+        match self {
+            WrittenCard::MadeHere(made) => made.card(),
+            WrittenCard::Restored(found) => found.card(),
+        }
+    }
+
+    pub fn origin(&self) -> &'a Outpoint {
+        match self {
+            WrittenCard::MadeHere(made) => made.origin(),
+            WrittenCard::Restored(found) => found.origin(),
+        }
+    }
+}
+
+impl<'a> MadeHere<'a> {
+    pub fn card(&self) -> &'a OwnCard {
+        &self.0.card
+    }
+
+    pub fn origin(&self) -> &'a Outpoint {
+        &self.0.origin
+    }
+
+    /// Whether the owner had the sender proof on when the card was made (7.8).
+    pub fn owner_chose_promise(&self) -> bool {
+        self.0.card.card().has_promise()
+    }
+}
+
+impl<'a> RestoredCard<'a> {
+    /// To be shown with its name and its promise (7.6).
+    pub fn card(&self) -> &'a OwnCard {
+        &self.0.card
+    }
+
+    pub fn origin(&self) -> &'a Outpoint {
+        &self.0.origin
+    }
+}
+
+/// The version of the saved list that this code reads and writes.
+pub const SAVED_CARDS_VERSION: u64 = 1;
+
+/// Why a saved list was not read. Holds nothing of it. The app never goes on with
+/// [`WrittenCards::new`] then: that says "no card". It searches the chain as after a
+/// restore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedCardsError {
+    /// A newer version of the app wrote it. The file is kept as it is.
+    NewerVersion,
+    /// Not a saved list, or a damaged one.
+    Unreadable,
+    /// A card in it is not the one the phrase gives for this notebook, or its name, number,
+    /// promise or origin was changed. Or the list is for another network.
+    OtherNotebook,
+}
+
+impl core::fmt::Display for SavedCardsError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            SavedCardsError::NewerVersion => "the cards were saved by a newer version of the app",
+            SavedCardsError::Unreadable => "the saved cards cannot be read",
+            SavedCardsError::OtherNotebook => "the saved cards are not those of this notebook",
+        })
+    }
+}
+
+impl std::error::Error for SavedCardsError {}
+
+/// Read alone first: a newer version may have fields that this one refuses.
+#[derive(Deserialize)]
+struct SavedVersion {
+    version: u64,
+}
+
+/// The saved form. No `serde(default)`: a field that is missing is a damaged file.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedCards {
+    version: u64,
+    network: String,
+    newest: Newest,
+    cards: Vec<SavedCard>,
+}
+
+/// Nothing here is a key. Of the card there is only what its owner chose, and its hash, which
+/// gives away nothing of a card that is not published (7.3).
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedCard {
+    number: u8,
+    name: String,
+    promise: bool,
+    origin: String,
+    hash: String,
+    made: Made,
 }
 
 /// What a private note says of the notebook's own card (8.5).
@@ -289,6 +464,7 @@ impl WrittenCards {
         WrittenCards {
             network,
             hashes: Vec::new(),
+            cards: Vec::new(),
             newest: Newest::None,
         }
     }
@@ -311,7 +487,7 @@ impl WrittenCards {
         for (record, own) in found.cards() {
             match (own, &record.recorded) {
                 (Some(card), _) => written
-                    .add(card, &record.origin)
+                    .keep(card, &record.origin, Made::Restored)
                     .expect("the cards of one notebook"),
                 (None, Recorded::Hash(_)) => written.newest = Newest::NotKnown,
                 (None, Recorded::Card(_)) => {}
@@ -326,6 +502,7 @@ impl WrittenCards {
         WrittenCards {
             network,
             hashes,
+            cards: Vec::new(),
             newest: Newest::NotKnown,
         }
     }
@@ -333,8 +510,19 @@ impl WrittenCards {
     /// `origin` is input 0 of the transaction that carries the card or its hash.
     /// Before that transaction is handed to the network. The card is the present one from
     /// then on, also while that transaction waits: later notes spend its change. If that
-    /// transaction can never get into a block, the list is built again without the card.
+    /// transaction can never get into a block, the list is built again without the card: with
+    /// [`Self::restored`], from the own records that are left. Never with this function from
+    /// [`Self::cards`]: it would make a restored card one made here, and forget that the newest
+    /// one is not known. After [`Self::restored`] every card counts as a restored one, so the
+    /// owner is asked once too often and never too little.
+    ///
+    /// It is one made here ([`MadeHere`]). Only a restored card with the same origin, whose
+    /// transaction is replaced, stays a restored one: nobody chose its name and promise here.
     pub fn add(&mut self, card: &OwnCard, origin: &Outpoint) -> Result<(), CardError> {
+        self.keep(card, origin, Made::Here)
+    }
+
+    fn keep(&mut self, card: &OwnCard, origin: &Outpoint, made: Made) -> Result<(), CardError> {
         if card.card().network() != self.network {
             return Err(CardError::OtherNetwork);
         }
@@ -342,17 +530,119 @@ impl WrittenCards {
         if !self.hashes.contains(&hash) {
             self.hashes.push(hash);
         }
-        self.newest = Newest::Card(card.clone(), *origin);
+        let is_this = |kept: &Kept| kept.card == *card && kept.origin == *origin;
+        let known = self.cards.iter().position(is_this);
+        let kept = known.map(|at| self.cards.remove(at));
+        self.cards.push(kept.unwrap_or(Kept {
+            card: card.clone(),
+            origin: *origin,
+            made,
+        }));
+        self.newest = Newest::LastCard;
         Ok(())
     }
 
     /// The card that private notes name (8.5): the last one added.
     pub fn present(&self) -> Present<'_> {
-        match &self.newest {
-            Newest::Card(card, origin) => Present::Card(PresentCard { card, origin }),
-            Newest::None => Present::NoCard(NoCard { written: self }),
-            Newest::NotKnown => Present::NotKnown,
+        match (self.newest, self.cards.last()) {
+            (Newest::LastCard, Some(Kept { card, origin, .. })) => {
+                Present::Card(PresentCard { card, origin })
+            }
+            (Newest::None, None) => Present::NoCard(NoCard { written: self }),
+            _ => Present::NotKnown,
         }
+    }
+
+    /// The cards in the order they were written, the last one at the end.
+    pub fn cards(&self) -> impl DoubleEndedIterator<Item = WrittenCard<'_>> {
+        self.cards.iter().map(WrittenCard::of)
+    }
+
+    /// The card of an own record. `None`: not one of the list, as for [`Self::wrote`].
+    pub fn card_of(&self, record: &CardRecord) -> Option<WrittenCard<'_>> {
+        let hash = record.hash();
+        self.cards()
+            .find(|own| own.card().card().hash(own.origin()) == hash)
+    }
+
+    /// The list to save, as JSON. No key and no card is in it, only what
+    /// [`Self::from_json`] needs to find each card again among those of the phrase. It has the
+    /// names of the cards. Which notebook it belongs to, the file around it says.
+    ///
+    /// The text is NOT authenticated. The hash of a card covers public data, so whoever can
+    /// write the file can make a fitting one, and it covers neither `made` nor `newest` nor
+    /// the order of the cards. The file around it must be authenticated, with a key from the
+    /// phrase.
+    pub fn to_json(&self) -> String {
+        let cards = self.cards.iter().map(|kept| {
+            let card = kept.card.card();
+            SavedCard {
+                number: card.number(),
+                name: card.name().to_owned(),
+                promise: card.has_promise(),
+                origin: hex::encode(kept.origin),
+                hash: hex::encode(card.hash(&kept.origin)),
+                made: kept.made,
+            }
+        });
+        let saved = SavedCards {
+            version: SAVED_CARDS_VERSION,
+            network: self.network.as_str().to_owned(),
+            newest: self.newest,
+            cards: cards.collect(),
+        };
+        serde_json::to_string(&saved).expect("text and numbers")
+    }
+
+    /// Reads a saved list. `own` are the cards of the same notebook: each card is made again
+    /// from them and held against the hash it was saved with. Whatever is not as written is
+    /// an error, a field that this version does not know too.
+    ///
+    /// That finds damage and the list of another notebook, not a forger: see
+    /// [`Self::to_json`]. The caller first checks the file around `text`, with a key from the
+    /// phrase. Every error, of that check or from here, leads to [`Self::before_restore`] and
+    /// a search of the chain, never to [`Self::new`], which says that there is no card.
+    pub fn from_json(text: &str, own: &OwnCards) -> Result<Self, SavedCardsError> {
+        let unreadable = |_| SavedCardsError::Unreadable;
+        let SavedVersion { version } = serde_json::from_str(text).map_err(unreadable)?;
+        if version > SAVED_CARDS_VERSION {
+            return Err(SavedCardsError::NewerVersion);
+        }
+        if version != SAVED_CARDS_VERSION {
+            return Err(SavedCardsError::Unreadable);
+        }
+        let saved: SavedCards = serde_json::from_str(text).map_err(unreadable)?;
+        if saved.network != own.network().as_str() {
+            return Err(SavedCardsError::OtherNotebook);
+        }
+        let as_written = match saved.newest {
+            Newest::None => saved.cards.is_empty(),
+            Newest::LastCard => !saved.cards.is_empty(),
+            Newest::NotKnown => true,
+        };
+        if !as_written {
+            return Err(SavedCardsError::Unreadable);
+        }
+        let mut written = Self::new(own.network());
+        for saved in &saved.cards {
+            let unreadable = SavedCardsError::Unreadable;
+            let (mut origin, mut hash): (Outpoint, CardHash) = ([0; 36], [0; 32]);
+            hex::decode_to_slice(&saved.origin, &mut origin).map_err(|_| unreadable)?;
+            hex::decode_to_slice(&saved.hash, &mut hash).map_err(|_| unreadable)?;
+            let card = own.card(saved.number, &saved.name, saved.promise);
+            let card = card.map_err(|_| unreadable)?;
+            if card.card().hash(&origin) != hash {
+                return Err(SavedCardsError::OtherNotebook);
+            }
+            if written.hashes.contains(&hash) {
+                return Err(unreadable);
+            }
+            written
+                .keep(&card, &origin, saved.made)
+                .map_err(|_| unreadable)?;
+        }
+        written.newest = saved.newest;
+        Ok(written)
     }
 
     /// Whether this app wrote the card of an own record. Any other one is shown to

@@ -185,8 +185,22 @@ impl OwnCards {
     /// From the BIP-32 master of the phrase: 256 key pairs and addresses, so not on
     /// the thread that draws the screen.
     pub fn from_master(master: &Xprv, network: Network, notebook: u32) -> Result<Self, Error> {
-        let parents = Parents::of(master, network, notebook)?;
-        let mailboxes = receive_chain(master, network, notebook)?;
+        let keys = AllCardKeys::from_master(master, network, notebook)?;
+        let chain = receive_chain(master, network, notebook)?;
+        let mut mailboxes = Zeroizing::new([[0; 20]; 256]);
+        for (number, mailbox) in (0..).zip(mailboxes.iter_mut()) {
+            let key = Zeroizing::new(chain.derive_normal(2 * number)?.pubkey()?);
+            *mailbox = hash160(&*key);
+        }
+        Self::from_keys(&keys, &mailboxes)
+    }
+
+    /// The same without the master: from the card and proof keys of the notebook and the
+    /// public key hash of the mailbox of card 0 to 255, `m/84'/coin'/n'/0/(2g)` (3.1).
+    /// They must be of the same notebook. This is not checked and cannot be: with other
+    /// hashes the notes to these cards go where the notebook does not look for them.
+    pub fn from_keys(keys: &AllCardKeys, mailboxes: &[[u8; 20]; 256]) -> Result<Self, Error> {
+        let network = keys.network;
         let mut own = OwnCards {
             network,
             heads: vec![[0; HEAD_LEN]; 256],
@@ -195,13 +209,10 @@ impl OwnCards {
         // own commitment is c(256), 32 zero bytes.
         let mut next = Zeroizing::new([0; 32]);
         for number in (0..=u8::MAX).rev() {
-            let keys = parents.keys(number)?;
-            let mailbox = mailboxes.derive_normal(2 * u32::from(number))?;
+            let keys = keys.of_card(number)?;
             let head = &mut own.heads[usize::from(number)];
             head[..MAILBOX_AT].copy_from_slice(&[network_byte(network), number]);
-            let mailbox = Zeroizing::new(mailbox.pubkey()?);
-            let mailbox = Zeroizing::new(hash160(&*mailbox));
-            head[MAILBOX_AT..RECEIVE_KEY_AT].copy_from_slice(&*mailbox);
+            head[MAILBOX_AT..RECEIVE_KEY_AT].copy_from_slice(&mailboxes[usize::from(number)]);
             let receive = &mut head[RECEIVE_KEY_AT..PROOF_KEY_AT];
             let receive = receive.try_into().expect("the length of the key");
             keys.receive.write_public_key(receive);

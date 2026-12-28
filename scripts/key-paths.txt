@@ -30,6 +30,9 @@ app-core/src/notebook_tx_tests.rs
 # What the confirm screen says of those transactions, from the signed bytes, and whether they may be sent.
 app-core/src/notebook_confirm.rs
 app-core/src/notebook_confirm_tests.rs
+# From the phrase to the secrets of one notebook and its 256 cards.
+app-core/src/notebook_keys.rs
+app-core/src/notebook_keys_tests.rs
 app-core/src/compose.rs
 app-core/src/confirm.rs
 # Key import, and the PSBT built for signing and validated after it.

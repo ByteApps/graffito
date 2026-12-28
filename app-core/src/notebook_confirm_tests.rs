@@ -231,7 +231,7 @@ impl World {
     fn signed(&self, tx: &Unsigned, change: Option<u32>) -> Sent {
         let signed = sign(&notebooks()[0], &phrase(), tx, change.unwrap_or(0)).unwrap();
         Sent {
-            raw: hex::decode(signed.raw_hex).unwrap(),
+            raw: signed.raw_for_test().to_vec(),
             built: Some(tx.clone()),
             change,
             fee: tx.fee(),
@@ -905,6 +905,37 @@ fn a_chain_goes_on_at_its_newest_coin_or_is_left_alone() {
             assert_eq!(read(case, other, true), breaks, "{}", case.name);
         }
     }
+}
+
+/// The way of a caller: what was signed here is read without its bytes, and the facts give
+/// them out only if nothing is wrong. Bytes of an external signer are read the same way.
+#[test]
+fn signed_here_or_elsewhere_the_facts_give_the_bytes() {
+    let world = &cases().0;
+    let public = case("public");
+    let (built, change) = (public.sent.built.as_ref().unwrap(), public.sent.change);
+    let signed = sign(&notebooks()[0], &phrase(), built, change.unwrap()).unwrap();
+    let known = Lookups {
+        notebook: &notebooks()[0],
+        coins: &world.coins,
+        change_index: change,
+        transaction: &|id| world.txs.get(id),
+        own: &|script| own_place(script),
+        contact: &|script| contact_name(script),
+        chain: public.sent.chain,
+        has_card: public.sent.has_card,
+        tip: None,
+    };
+    let facts = signed.read(built, &public.plan.meant(), &known).unwrap();
+    assert_eq!(facts.bytes_to_send(), Some(signed.raw_for_test()));
+    assert_eq!(facts.txid(), signed.txid());
+    let elsewhere = read(signed.raw_for_test(), built, &public.plan.meant(), &known);
+    assert_eq!(elsewhere.unwrap(), facts);
+
+    let other = Plan::Myself(false);
+    let facts = signed.read(built, &other.meant(), &known).unwrap();
+    assert!(facts.problems().contains(&Problem::PublicNotPrivate));
+    assert_eq!(facts.bytes_to_send(), None);
 }
 
 #[test]
