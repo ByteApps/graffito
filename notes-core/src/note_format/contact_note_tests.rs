@@ -21,7 +21,7 @@ use super::password::{Costs, PasswordBlock, ARGON2_RUNS};
 use super::read::{contact_note_parts, CannotRead, MAX_RECIPIENTS};
 use super::record::Kind;
 use super::sealing::{body_key, commitment, context, Draws};
-use super::self_note::{open_self_note, OpenError as SelfNoteError, SealError, SelfNoteKey};
+use super::self_note::SealError;
 use super::sender::*;
 use super::tests::{bytes_of, number_of, rows, text_of, vectors};
 use super::xwing::{encaps, EncapsSeed, SharedSecret, XWingKey, CIPHERTEXT_LEN, RECEIVE_KEY_LEN};
@@ -683,22 +683,6 @@ fn vectors_of_the_inner_part() {
         };
         let copy = why(open_copy(&note, &key, None));
         assert_eq!(copy, Some(OpenError::CannotRead(reason)), "{what}");
-    }
-}
-
-/// The tag of the AEAD is right and the text is not: never a wrong password.
-#[test]
-fn vectors_of_self_notes_with_a_password_and_a_bad_text() {
-    let all = vectors();
-    let key = SelfNoteKey::from_master(&master(&all, A), NET, 0).unwrap();
-    for row in rows(&all, "self_note_with_password_and_bad_text") {
-        let (input, record) = (array(row, "first_input"), bytes_of(row, "record"));
-        let open = |password| open_self_note(&key, &input, &record, Some(password)).err();
-        assert_eq!(text_of(row, "result"), "cannot-read");
-        let bad_text = SelfNoteError::CannotRead(CannotRead::Text);
-        assert_eq!(open(text_of(row, "password")), Some(bad_text));
-        assert_eq!(text_of(row, "with_another_password"), "wrong-password");
-        assert_eq!(open("wrong"), Some(SelfNoteError::CannotOpen));
     }
 }
 

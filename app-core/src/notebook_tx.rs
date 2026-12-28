@@ -22,6 +22,9 @@
 //!    the change; never `release_change` before that. If it has no change and the old
 //!    reservation is settled, there is nothing to release; one still pending is
 //!    released only when nobody can broadcast the old transaction any more.
+//!    If a payment had no change, so that its reservation was released, and the payment
+//!    that replaces it may have one (a higher fee can add coins), the replacement takes
+//!    a reservation of its own as in step 1, settled as for a first transaction.
 //!
 //! Nothing here looks at the book, so a step left out is not noticed.
 

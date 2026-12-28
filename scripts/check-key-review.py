@@ -645,6 +645,9 @@ KEY_NAMES_RS = (
     "MlKemSecret",
     # notes_core::note_format::self_note
     "SelfNoteKey", "seal_self_note", "open_self_note", "PrivateText",
+    # notes_core::note_format::xwing, own_cards, contact_note, inner, sender
+    "XWingKey", "ProofKey", "CardKeys", "AllCardKeys", "OwnCards", "SentNoteKey", "open_received_note",
+    "open_sent_note", "SenderCard", "ReceivedNote",
     # the bip39 and bitcoin crates' own types
     "Mnemonic", "Xpriv",
 )

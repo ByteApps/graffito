@@ -221,8 +221,9 @@ pub enum Settle {
     /// The transaction was handed to the network, or the chain source knows it,
     /// confirmed or not. A payment to the address alone does not say this.
     Used { confirmed: bool },
-    /// The caller states that nobody can broadcast the transaction any more. That
-    /// the chain has nothing on the address does not say this.
+    /// The caller states that nobody can broadcast the transaction any more, nor any
+    /// replacement of it that shares its reservation. That the chain has nothing on the
+    /// address does not say this.
     Dropped,
 }
 
