@@ -152,6 +152,32 @@ pub fn own_card_records<'t>(
     Ok(OwnCardRecords(records))
 }
 
+/// The transactions in `chosen` in the order of 9.7, the latest last: those in blocks by where
+/// they stand, then those that wait. The order of those that wait depends on which are chosen,
+/// so to find the latest of some, only these are given. `waiting` are all transactions that
+/// wait: the chosen ones and those that may stand between them. A chosen one that is missing
+/// there is left out.
+///
+/// The caller gives each one once, and no two of one block with the same index: their order is
+/// then not known, and what comes out would be that of `chosen`.
+pub fn in_order<'t>(
+    chosen: impl IntoIterator<Item = (Txid, Standing)>,
+    waiting: impl IntoIterator<Item = &'t ParsedTx>,
+) -> Vec<Txid> {
+    let (mut in_blocks, mut waits) = (Vec::new(), BTreeMap::new());
+    for (id, standing) in chosen {
+        match standing {
+            Standing::InBlock { .. } => in_blocks.push((standing, id)),
+            Standing::Waiting => drop(waits.insert(id, id)),
+        }
+    }
+    in_blocks.sort_by_key(|(standing, _)| *standing);
+    let mut order: Vec<_> = in_blocks.into_iter().map(|(_, id)| id).collect();
+    let waiting: BTreeMap<_, _> = waiting.into_iter().map(|tx| (tx.txid(), tx)).collect();
+    order.extend(waiting_order(&waiting, waits));
+    order
+}
+
 /// The own card records that wait, the latest last. One whose transaction spends an output
 /// of another one comes after it, also through waiting transactions between them; without
 /// that the larger id is the later one (9.7).
@@ -159,10 +185,10 @@ pub fn own_card_records<'t>(
 /// The list is made from its end: of the records that no other one left has to come after,
 /// the one with the largest id is the last. So the last of all is also the later one of
 /// two chains by 9.7, which holds the last record of the one against that of the other.
-fn waiting_order(
-    waiting: &BTreeMap<Txid, &ParsedTx>,
-    mut records: BTreeMap<Txid, CardRecord>,
-) -> Vec<CardRecord> {
+///
+/// The same holds for any other transactions that are chosen instead of those with a record:
+/// [`in_order`].
+fn waiting_order<T>(waiting: &BTreeMap<Txid, &ParsedTx>, mut records: BTreeMap<Txid, T>) -> Vec<T> {
     let parents = |tx: &ParsedTx| -> Vec<Txid> {
         let spent = tx.inputs().iter().map(|i| split_outpoint(&i.spends).0);
         spent.filter(|id| waiting.contains_key(id)).collect()
@@ -603,6 +629,26 @@ impl WrittenCards {
     /// phrase. Every error, of that check or from here, leads to [`Self::before_restore`] and
     /// a search of the chain, never to [`Self::new`], which says that there is no card.
     pub fn from_json(text: &str, own: &OwnCards) -> Result<Self, SavedCardsError> {
+        Self::read(text, own.network(), |number, name, promise| own.card(number, name, promise).ok())
+    }
+
+    /// Reads a text as [`Self::from_json`] does, but takes the cards from this list, not from the
+    /// phrase: to see that what is about to be saved can be read again.
+    pub fn read_again(&self, text: &str) -> Result<Self, SavedCardsError> {
+        Self::read(text, self.network, |number, name, promise| {
+            let same = |card: &&OwnCard| {
+                let card = card.card();
+                card.number() == number && card.name() == name && card.has_promise() == promise
+            };
+            self.cards.iter().map(|kept| &kept.card).find(same).cloned()
+        })
+    }
+
+    fn read(
+        text: &str,
+        network: Network,
+        card_of: impl Fn(u8, &str, bool) -> Option<OwnCard>,
+    ) -> Result<Self, SavedCardsError> {
         let unreadable = |_| SavedCardsError::Unreadable;
         let SavedVersion { version } = serde_json::from_str(text).map_err(unreadable)?;
         if version > SAVED_CARDS_VERSION {
@@ -612,7 +658,7 @@ impl WrittenCards {
             return Err(SavedCardsError::Unreadable);
         }
         let saved: SavedCards = serde_json::from_str(text).map_err(unreadable)?;
-        if saved.network != own.network().as_str() {
+        if saved.network != network.as_str() {
             return Err(SavedCardsError::OtherNotebook);
         }
         let as_written = match saved.newest {
@@ -623,14 +669,13 @@ impl WrittenCards {
         if !as_written {
             return Err(SavedCardsError::Unreadable);
         }
-        let mut written = Self::new(own.network());
+        let mut written = Self::new(network);
         for saved in &saved.cards {
             let unreadable = SavedCardsError::Unreadable;
             let (mut origin, mut hash): (Outpoint, CardHash) = ([0; 36], [0; 32]);
             hex::decode_to_slice(&saved.origin, &mut origin).map_err(|_| unreadable)?;
             hex::decode_to_slice(&saved.hash, &mut hash).map_err(|_| unreadable)?;
-            let card = own.card(saved.number, &saved.name, saved.promise);
-            let card = card.map_err(|_| unreadable)?;
+            let card = card_of(saved.number, &saved.name, saved.promise).ok_or(unreadable)?;
             if card.card().hash(&origin) != hash {
                 return Err(SavedCardsError::OtherNotebook);
             }
@@ -643,6 +688,10 @@ impl WrittenCards {
         }
         written.newest = saved.newest;
         Ok(written)
+    }
+
+    pub fn network(&self) -> Network {
+        self.network
     }
 
     /// Whether this app wrote the card of an own record. Any other one is shown to

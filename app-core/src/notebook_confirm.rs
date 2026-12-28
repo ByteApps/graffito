@@ -22,8 +22,8 @@
 //!    Show the [`Facts::warnings`] too. A problem is an error of the program or of a
 //!    signer. It is no question to the person, and nothing is sent in another form
 //!    instead (6.4).
-//! 4. Send what [`Facts::bytes_to_send`] gives, and nothing else: no other copy of the
-//!    bytes, not those that went into step 2. If the bytes are made again (another fee,
+//! 4. Send what [`Book::save_send`](crate::notebook_store::Book::save_send) gives for the
+//!    facts, and nothing else: no other copy of the bytes, not those that went into step 2. If the bytes are made again (another fee,
 //!    another signature), start again at step 1: the id does not cover the signatures.
 //!
 //! **An outside payer is refused, on purpose.** 4.1 allows inputs and a change of another
@@ -386,9 +386,10 @@ impl Facts {
         self.problems.is_empty()
     }
 
-    /// The bytes these facts were read from, for the network. `None` if there is a
-    /// problem. Nothing else gives them out.
-    pub fn bytes_to_send(&self) -> Option<&[u8]> {
+    /// The bytes these facts were read from. `None` if there is a problem. Only for
+    /// [`crate::notebook_store::Book::save_send`], which writes them down before it gives them
+    /// out for the network.
+    pub(crate) fn bytes_to_send(&self) -> Option<&[u8]> {
         self.may_be_sent().then_some(&self.raw)
     }
 

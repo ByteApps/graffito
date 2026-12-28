@@ -6352,6 +6352,923 @@
    "tag": "card-replaced"
   }
  ],
+ "cards_before_one_taken_by_hand": [
+  {
+   "what": "each card later than the one before",
+   "cards": [
+    {
+     "by_hand": true,
+     "at": [
+      200,
+      1
+     ]
+    },
+    {
+     "by_hand": false,
+     "at": [
+      202,
+      1
+     ]
+    },
+    {
+     "by_hand": true,
+     "at": [
+      210,
+      5
+     ]
+    },
+    {
+     "by_hand": false,
+     "at": [
+      212,
+      1
+     ]
+    },
+    {
+     "by_hand": true,
+     "at": [
+      220,
+      5
+     ]
+    }
+   ],
+   "notes": [
+    {
+     "names": 0,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 4,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": null,
+     "tag": "right-tag"
+    }
+   ]
+  },
+  {
+   "what": "card 2 waits, card 4 is in a block",
+   "cards": [
+    {
+     "by_hand": true,
+     "at": [
+      200,
+      1
+     ]
+    },
+    {
+     "by_hand": false,
+     "at": [
+      202,
+      1
+     ]
+    },
+    {
+     "by_hand": true,
+     "at": null
+    },
+    {
+     "by_hand": false,
+     "at": null
+    },
+    {
+     "by_hand": true,
+     "at": [
+      220,
+      5
+     ]
+    }
+   ],
+   "notes": [
+    {
+     "names": 0,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 4,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": null,
+     "tag": "right-tag"
+    }
+   ]
+  },
+  {
+   "what": "card 4 is in a lower block than card 2",
+   "cards": [
+    {
+     "by_hand": true,
+     "at": [
+      200,
+      1
+     ]
+    },
+    {
+     "by_hand": false,
+     "at": [
+      202,
+      1
+     ]
+    },
+    {
+     "by_hand": true,
+     "at": [
+      210,
+      5
+     ]
+    },
+    {
+     "by_hand": false,
+     "at": [
+      212,
+      1
+     ]
+    },
+    {
+     "by_hand": true,
+     "at": [
+      204,
+      5
+     ]
+    }
+   ],
+   "notes": [
+    {
+     "names": 0,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 0,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 0,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 1,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 1,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 2,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 2,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 3,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "card-replaced"
+    },
+    {
+     "names": 3,
+     "at": null,
+     "tag": "card-replaced"
+    },
+    {
+     "names": 4,
+     "at": [
+      203,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      205,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      210,
+      2
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      210,
+      9
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      215,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": [
+      225,
+      1
+     ],
+     "tag": "right-tag"
+    },
+    {
+     "names": 4,
+     "at": null,
+     "tag": "right-tag"
+    }
+   ]
+  }
+ ],
  "card_hash_after_restore": {
   "notebook": "keys[0]",
   "rows": [
@@ -8643,54 +9560,30 @@
   },
   {
    "what": "Private note to 1 contact, 100 characters",
-   "bytes": 1377,
+   "bytes": 1396,
    "outputs": 18,
-   "vbytes": 1733,
-   "fee_sats_at_2": 3466,
+   "vbytes": 1752,
+   "fee_sats_at_2": 3504,
    "sent_to_recipients_sats": 294
   },
   {
    "what": "The same with a password",
-   "bytes": 1396,
+   "bytes": 1415,
    "outputs": 18,
-   "vbytes": 1752,
-   "fee_sats_at_2": 3504,
+   "vbytes": 1771,
+   "fee_sats_at_2": 3542,
    "sent_to_recipients_sats": 294
   },
   {
    "what": "Private note to 2 contacts",
-   "bytes": 2545,
-   "outputs": 32,
-   "vbytes": 3100,
-   "fee_sats_at_2": 6200,
+   "bytes": 2580,
+   "outputs": 33,
+   "vbytes": 3147,
+   "fee_sats_at_2": 6294,
    "sent_to_recipients_sats": 588
   },
   {
    "what": "Private note to 5 contacts",
-   "bytes": 6049,
-   "outputs": 76,
-   "vbytes": 7225,
-   "fee_sats_at_2": 14450,
-   "sent_to_recipients_sats": 1470
-  },
-  {
-   "what": "Private note to 64 contacts (the limit)",
-   "bytes": 74961,
-   "outputs": 938,
-   "vbytes": 88312,
-   "fee_sats_at_2": 176624,
-   "sent_to_recipients_sats": 18816
-  },
-  {
-   "what": "Private note to 1 contact, with the sender proof",
-   "bytes": 1396,
-   "outputs": 18,
-   "vbytes": 1752,
-   "fee_sats_at_2": 3504,
-   "sent_to_recipients_sats": 294
-  },
-  {
-   "what": "Private note to 5 contacts, with the sender proof",
    "bytes": 6132,
    "outputs": 77,
    "vbytes": 7320,
@@ -8698,7 +9591,7 @@
    "sent_to_recipients_sats": 1470
   },
   {
-   "what": "Private note to 64 contacts, with the sender proof",
+   "what": "Private note to 64 contacts (the limit)",
    "bytes": 75988,
    "outputs": 950,
    "vbytes": 89483,
@@ -8706,7 +9599,31 @@
    "sent_to_recipients_sats": 18816
   },
   {
-   "what": "Setup note: the first to a contact, with the pair key and the sender proof",
+   "what": "Private note to 1 contact, without the sender proof",
+   "bytes": 1377,
+   "outputs": 18,
+   "vbytes": 1733,
+   "fee_sats_at_2": 3466,
+   "sent_to_recipients_sats": 294
+  },
+  {
+   "what": "Private note to 5 contacts, without the sender proof",
+   "bytes": 6049,
+   "outputs": 76,
+   "vbytes": 7225,
+   "fee_sats_at_2": 14450,
+   "sent_to_recipients_sats": 1470
+  },
+  {
+   "what": "Private note to 64 contacts, without the sender proof",
+   "bytes": 74961,
+   "outputs": 938,
+   "vbytes": 88312,
+   "fee_sats_at_2": 176624,
+   "sent_to_recipients_sats": 18816
+  },
+  {
+   "what": "Setup note: the first to a contact, with the pair key",
    "bytes": 1431,
    "outputs": 18,
    "vbytes": 1787,
@@ -8715,10 +9632,10 @@
   },
   {
    "what": "First private note with the full card inside (name of 10 bytes)",
-   "bytes": 2761,
+   "bytes": 2780,
    "outputs": 35,
-   "vbytes": 3321,
-   "fee_sats_at_2": 6642,
+   "vbytes": 3340,
+   "fee_sats_at_2": 6680,
    "sent_to_recipients_sats": 294
   },
   {
