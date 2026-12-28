@@ -181,12 +181,20 @@ impl NotebookScan {
         paid.chain([history_in(&asked.stats)]).max()
     }
 
+    pub(crate) fn network(&self) -> Network {
+        self.network
+    }
+
+    /// Whether this is a scan of that notebook, of the same phrase.
+    pub(crate) fn is_of(&self, notebook: &Notebook) -> Result<bool, Error> {
+        Ok((self.number, self.network, &self.account)
+            == (notebook.number(), notebook.network(), &notebook.account_tag()?))
+    }
+
     /// A new book with every address that this result has as used: for a notebook whose book
     /// is lost.
     pub(crate) fn new_address_book(&self, notebook: &Notebook) -> Result<AddressBook, Error> {
-        if (self.number, self.network, &self.account)
-            != (notebook.number(), notebook.network(), &notebook.account_tag()?)
-        {
+        if !self.is_of(notebook)? {
             return Err(Error::Store("the scan of another notebook".into()));
         }
         let mut book = AddressBook::new(notebook)?;

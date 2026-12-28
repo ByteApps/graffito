@@ -719,6 +719,12 @@ fn the_facts_of_a_note_and_of_an_end() {
     assert_eq!(facts.leaving(), Some(1_000 + end.sent.fee));
 }
 
+/// The name of the last field that begins before `place` in a `Debug` text. Not its value.
+fn field_at(shown: &str, place: usize) -> &str {
+    let before = shown[..place].rfind(": ").map_or("", |end| &shown[..end]);
+    before.rsplit([' ', '{', '(', '[']).next().unwrap_or("")
+}
+
 #[test]
 fn neither_the_facts_nor_an_error_show_a_text_or_a_password() {
     let (world, cases) = cases();
@@ -730,12 +736,14 @@ fn neither_the_facts_nor_an_error_show_a_text_or_a_password() {
         let facts = world.read(&case.sent, &case.plan.meant());
         let addresses = facts.outputs().iter().flat_map(|o| &o.address);
         let addresses = addresses.map(String::as_bytes);
-        for bytes in secret.into_iter().chain([card]).chain(addresses) {
+        for (at, bytes) in secret.into_iter().chain([card]).chain(addresses).enumerate() {
             let numbers = format!("{bytes:?}");
             let numbers = numbers.trim_matches(['[', ']']);
             let text = String::from_utf8_lossy(bytes);
-            for form in [&*text, numbers, &hex::encode(bytes)] {
-                assert!(!shown.contains(form), "{}", case.name);
+            let hex = hex::encode(bytes);
+            for (form, needle) in [("text", &*text), ("numbers", numbers), ("hex", &hex)] {
+                let found = shown.find(needle).map(|place| (place, field_at(&shown, place)));
+                assert_eq!(found, None, "{}: secret {at} as {form}, at (place, field)", case.name);
             }
         }
     }

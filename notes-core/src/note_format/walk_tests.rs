@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 use serde_json::Value;
 
 use super::card::Card;
-use super::card_record::{own_card_records, CardRecord, WrittenCards};
+use super::card_record::{in_order, own_card_records, CardRecord, WrittenCards};
 use super::card_tests::{a_card, cards_of, check, noise};
 use super::chain_tests::raw_tx;
 use super::coins::Facts;
@@ -1697,7 +1697,15 @@ fn own_records_that_wait_have_one_order() {
             "one that is given twice is one"
         );
         let carriers = forth.iter().map(|r: &CardRecord| *r.carrier());
-        carriers.collect::<Vec<Txid>>()
+        let carriers = carriers.collect::<Vec<Txid>>();
+        // The same order for transactions that are chosen by their id.
+        let waits = |id: &Txid| known[..given.len()].iter().any(|tx| tx.txid() == *id);
+        let chosen = carriers.iter().rev().map(|id| {
+            let at = if waits(id) { Standing::Waiting } else { block };
+            (*id, at)
+        });
+        assert_eq!(in_order(chosen, &known[..given.len()]), carriers);
+        carriers
     };
     let order = |given: &[&Vec<u8>], in_block: &[&Vec<u8>]| order_with(given, in_block, None);
 

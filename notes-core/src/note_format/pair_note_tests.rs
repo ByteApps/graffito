@@ -509,6 +509,15 @@ fn vectors_of_repeated_random_bytes_and_two_setup_notes() {
             let got = open_received_pair_note(&note, &list, None).ok().unwrap();
             let with = &list[number_of(row, "opened_with")];
             assert!(core::ptr::eq(got.setup, with));
+            // Two first notes, two keys; the same one made again is the same key.
+            let again = list.iter().filter(|setup| setup.same_key(with));
+            assert_eq!(again.count(), 1);
+            assert!(turned.iter().any(|setup| setup.same_key(with)));
+            // Another secret at the same place is another key.
+            let mut other = copy_of(&with.key);
+            other.secret = [9; 32];
+            let other = altered(other);
+            assert!(!with.same_key(&other));
             assert_eq!(opened(&note, &turned, None).unwrap(), text_of(row, "text"));
             got.text().to_owned()
         })
@@ -623,6 +632,15 @@ fn vectors_of_who_a_note_under_a_key_is_from() {
         ];
         let standing = place("place").unwrap_or(Standing::Waiting);
         let sender = got.sender(card_keys(B), &known, standing).unwrap();
+        // Without the text and without a password, the same answer; from another key none.
+        for setup in &list {
+            let again = sender_again(&note, setup, card_keys(B), &known, standing).unwrap();
+            assert_eq!(
+                again,
+                core::ptr::eq(setup, with).then_some(sender),
+                "{what}"
+            );
+        }
         let tag = match sender.tag() {
             Tag::Right => "right-tag",
             Tag::None => "no-tag",

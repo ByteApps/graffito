@@ -152,6 +152,32 @@ pub fn own_card_records<'t>(
     Ok(OwnCardRecords(records))
 }
 
+/// The transactions in `chosen` in the order of 9.7, the latest last: those in blocks by where
+/// they stand, then those that wait. The order of those that wait depends on which are chosen,
+/// so to find the latest of some, only these are given. `waiting` are all transactions that
+/// wait: the chosen ones and those that may stand between them. A chosen one that is missing
+/// there is left out.
+///
+/// The caller gives each one once, and no two of one block with the same index: their order is
+/// then not known, and what comes out would be that of `chosen`.
+pub fn in_order<'t>(
+    chosen: impl IntoIterator<Item = (Txid, Standing)>,
+    waiting: impl IntoIterator<Item = &'t ParsedTx>,
+) -> Vec<Txid> {
+    let (mut in_blocks, mut waits) = (Vec::new(), BTreeMap::new());
+    for (id, standing) in chosen {
+        match standing {
+            Standing::InBlock { .. } => in_blocks.push((standing, id)),
+            Standing::Waiting => drop(waits.insert(id, id)),
+        }
+    }
+    in_blocks.sort_by_key(|(standing, _)| *standing);
+    let mut order: Vec<_> = in_blocks.into_iter().map(|(_, id)| id).collect();
+    let waiting: BTreeMap<_, _> = waiting.into_iter().map(|tx| (tx.txid(), tx)).collect();
+    order.extend(waiting_order(&waiting, waits));
+    order
+}
+
 /// The own card records that wait, the latest last. One whose transaction spends an output
 /// of another one comes after it, also through waiting transactions between them; without
 /// that the larger id is the later one (9.7).
@@ -159,10 +185,10 @@ pub fn own_card_records<'t>(
 /// The list is made from its end: of the records that no other one left has to come after,
 /// the one with the largest id is the last. So the last of all is also the later one of
 /// two chains by 9.7, which holds the last record of the one against that of the other.
-fn waiting_order(
-    waiting: &BTreeMap<Txid, &ParsedTx>,
-    mut records: BTreeMap<Txid, CardRecord>,
-) -> Vec<CardRecord> {
+///
+/// The same holds for any other transactions that are chosen instead of those with a record:
+/// [`in_order`].
+fn waiting_order<T>(waiting: &BTreeMap<Txid, &ParsedTx>, mut records: BTreeMap<Txid, T>) -> Vec<T> {
     let parents = |tx: &ParsedTx| -> Vec<Txid> {
         let spent = tx.inputs().iter().map(|i| split_outpoint(&i.spends).0);
         spent.filter(|id| waiting.contains_key(id)).collect()

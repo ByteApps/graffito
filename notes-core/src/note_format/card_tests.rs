@@ -790,7 +790,12 @@ fn vectors_of_the_card_hash_after_a_restore() {
             carrier: [6; 32],
         });
         let records = OwnCardRecords(whole.chain(hashes).collect());
-        let got_all = cards_of(0).after_restore(&records, row["typed_name"].as_str());
+        let typed = row["typed_name"].as_str();
+        let got_all = cards_of(0).after_restore(&records, typed);
+        // With more names, the right one among them is found too.
+        let with_more =
+            cards_of(0).after_restore_with(&records, ["Nobody"].into_iter().chain(typed));
+        assert_eq!(with_more.cards(), got_all.cards());
 
         let found = list("found");
         let (kind_03, kind_06) = got_all.cards().split_at(records.len() - found.len());

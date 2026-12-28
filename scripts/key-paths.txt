@@ -36,6 +36,9 @@ app-core/src/notebook_keys_tests.rs
 # The files of a notebook: the check of the book with a key from the phrase, and the one way to the bytes that are sent.
 app-core/src/notebook_store.rs
 app-core/src/notebook_store_tests.rs
+# What a notebook shows: which chain goes on, its own cards, the opened notes and who sent them, and the pair keys in memory.
+app-core/src/notebook_state.rs
+app-core/src/notebook_state_tests.rs
 app-core/src/compose.rs
 app-core/src/confirm.rs
 # Key import, and the PSBT built for signing and validated after it.

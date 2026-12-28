@@ -117,6 +117,16 @@ impl ReceivedSetup {
     pub fn note(&self) -> &ReceivedNote {
         &self.note
     }
+
+    /// Whether both bring one pair key: two versions of one first note to one card, of which
+    /// the writer replaced one by the other.
+    pub fn same_key(&self, other: &Self) -> bool {
+        let (a, b) = (&self.key, &other.key);
+        a.setup == b.setup
+            && a.network == b.network
+            && a.recipient == b.recipient
+            && same(&a.secret, &b.secret)
+    }
 }
 
 /// A first note that this notebook wrote, opened again, with the pair key in it. After a
@@ -296,6 +306,26 @@ pub fn open_received_pair_note<'s>(
     Ok(ReceivedPairNote { text, setup })
 }
 
+/// [`ReceivedPairNote::sender`] of a note that was opened before with the key of `setup`, asked
+/// again without its password. `None` if that key does not fit. That it fits is no proof that
+/// the note opens (8.10), so this is not asked for a note that did not.
+pub fn sender_again(
+    note: &SealedPairNote,
+    setup: &ReceivedSetup,
+    cards: &AllCardKeys,
+    known: &[KnownCard],
+    standing: Standing,
+) -> Result<Option<PairSender>, OtherNotebook> {
+    let Ok(parts) = pair_note_parts(&note.record, &[&note.recipient]) else {
+        return Ok(None);
+    };
+    if fits(&parts, note, &setup.key).is_none() {
+        return Ok(None);
+    }
+    let sender = setup.note.sender(cards, known, standing)?;
+    Ok(Some(PairSender(sender)))
+}
+
 /// Opens a note under a pair key that the notebook itself wrote. `setups` are all first
 /// notes that it sent.
 pub fn open_sent_pair_note(
@@ -316,17 +346,20 @@ fn open<'s, T>(
     let parts = pair_note_parts(&note.record, &[&note.recipient]).map_err(OpenError::CannotRead)?;
     for setup in setups {
         let key = key_of(setup);
-        if key.recipient != note.recipient {
-            continue;
-        }
-        let Some(ctx) = key.context(parts.kind, &note.first_input) else {
-            continue;
-        };
-        if same(&*key.check(&ctx), parts.check) {
+        if let Some(ctx) = fits(&parts, note, key) {
             return Ok((setup, open_with(&parts, key, &ctx, password)?));
         }
     }
     Err(OpenError::NoKeyFits)
+}
+
+/// `ctx`, if `key` is the one that the note names, and its first note paid the same output.
+fn fits(parts: &PairNoteParts<'_>, note: &SealedPairNote, key: &PairKey) -> Option<[u8; 32]> {
+    if key.recipient != note.recipient {
+        return None;
+    }
+    let ctx = key.context(parts.kind, &note.first_input)?;
+    same(&*key.check(&ctx), parts.check).then_some(ctx)
 }
 
 /// Opens the body with the key that fits.
