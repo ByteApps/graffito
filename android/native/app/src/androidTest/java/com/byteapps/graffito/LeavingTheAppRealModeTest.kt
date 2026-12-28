@@ -420,9 +420,10 @@ class LeavingTheAppRealModeTest {
         var from = mark()
         rotateAwayFrom(was)
         comeBack()
-        repeat(2) {
-            if (returnTurned(oldActivity, was)) return@repeat
+        for (again in 1..2) {
+            if (returnTurned(oldActivity, was)) break
             TestEnv.record("the emulator's display did not turn with the return, once more")
+            assertEquals("no second leaving was reported", emptyList<String>(), since(from).filter { it.startsWith("away ") })
             leave("home, the display had not turned")
             from = mark()
             comeBack()
