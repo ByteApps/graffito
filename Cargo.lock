@@ -5044,6 +5044,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "shake",
+ "x25519-dalek",
  "zeroize",
 ]
 

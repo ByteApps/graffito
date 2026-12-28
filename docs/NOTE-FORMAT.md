@@ -277,17 +277,21 @@ have written with a coin of the second row. So the app goes back over own steps,
 its coin, and asks the same question there. It ends *well* at a coin of the third row (there the chain started), or at an
 own step whose card or card-hash record the app wrote itself, by the list of 7.6. It ends *badly* at a step that is not an
 own one. If a transaction is missing, nothing is written. The app goes at most **200** steps at a time; if that is not
-enough, it goes on from there, and writes nothing before it has an answer. A good answer is stored for the transaction and
-holds for every step the app adds to it, so each chain is walked once.
+enough, it goes on from there, and writes nothing before it has an answer. An answer, good or bad, is stored for the
+transaction that made the coin and holds for every step that is added to it, so each chain is walked once.
 
 A coin of the second row is free after the app has paid it to the notebook itself without data outputs: that transaction
 is no step, the giver's chain breaks there, and its output starts a new chain. It costs 110 vB. The coin can also be
 used at once in a payment (4.6), or as a further input behind an allowed input 0; both break the giver's chain too. For
 a new chain the writer takes the largest allowed coin that is not a coin of a mailbox (4.6), of equal ones the one with
-the smaller outpoint, compared as bytes; only if it has no allowed one does it pay the largest other one to itself. With
-coins of a mailbox only, it empties the mailbox first and makes the next card (4.6). If even that step has no coin,
-because all lie on mailboxes of cards after the next one or are too small to move (4.6), nothing is written: the owner
-adds money, or sends all of it away. An owner who wants a new chain although the old one is open pays the newest coin to the notebook itself.
+the smaller outpoint, compared as bytes; only if it has no allowed one does it pay the largest other one to itself. In
+both cases a coin comes first if it is in a block or an own transaction made it (its input 0 spends a coin of the notebook).
+A waiting coin from somebody else is taken only if there is no other allowed one, as for a first note right after a top-up:
+he can still replace his payment, and the note would disappear with it. A coin that a waiting own transaction made can still
+rest on somebody else's payment further back. So the app warns whenever input 0 is not in a block, and more strongly if
+somebody else made the coin. With coins of a mailbox only, it empties the mailbox first and makes the next card (4.6). If
+even that step has no coin, because all lie on mailboxes of cards after the next one, are too small to move or are not in a
+block yet (4.6), nothing is written: the owner waits for a block, adds money, or sends all of it away. An owner who wants a new chain although the old one is open pays the newest coin to the notebook itself.
 
 What this covers: the first transaction of a notebook (its coin is a top-up, so the first card starts the chain); a coin
 from the change position of a stranger's note, also when it was paid to a mailbox (second row); and an
@@ -370,19 +374,32 @@ always give the same payment:
    record `FF 01 08` (6.1). The change is at least 294 sats. This is a step: the chain goes on at the change.
 3. If that is not enough either, the app does not pay. It offers a smaller amount, or to close the notebook (6.3).
 
+**At most 1,000 inputs.** A writer gives no transaction of this format more, whether it carries a note, a payment, or moves
+coins. A stranger can pay thousands of small coins to a published mailbox, and this keeps every transaction that spends
+them below the size that nodes relay. A reader does not count. If step 1 would need more, the other coins do not do, and
+step 2 follows.
+
 **Coins of a mailbox** (`…/0/i` with even `i`, 3.1) are not other coins: a payment never takes them, in step 1 or 2.
 **Every even `i` counts,** also when that card is not made yet: another wallet with the same phrase may have received
 money there. A notebook that cannot have cards (3.1) has no mailboxes, and all its coins are ordinary ones. Coins of a
 mailbox leave in two ways only:
 
-- by the **emptying step**, one transaction without data outputs to the notebook's next note address, which is followed
-  by a new card. Before card `g` it spends all coins of the mailboxes of the cards 0 to `g`. Those of later cards stay
-  until their card is made;
-- when all money of the notebook is sent away (6.3). Then every coin goes along.
+- by the **emptying step**, one or more transactions without data outputs, each to its own next note address of the
+  notebook, which are followed by a new card. Before card `g` it takes the coins of the mailboxes of the cards 0 to `g` that
+  are in a block and pay for themselves, the largest first (in the order of step 1 above), up to 1,000 in each transaction.
+  Those of later cards stay until their card is made;
+- when all money of the notebook is sent away (6.3).
 
-The app counts these coins in the balance and says why a payment does not use them. If the coins of an emptying step
-together bring less than its fee and 294 sats, they stay where they are and count in the balance, the app says that they
-are too small to move, and the card is made without them.
+**A coin pays for itself** if it brings more than its input costs: more sats than the fee for 68 vB. Any other coin stays
+where it is, so small coins from a stranger never hold back a real one beside them. A transaction that moves coins (one of
+the emptying step, or a join before the end, 6.3) is made only if what it leaves pays for itself too and is at least 294
+sats. The card is made without the coins that stay.
+
+The app counts all these coins in the balance, says why a payment does not use them, and says how much stays because it is
+too small or not in a block yet. If it finds no open chain, it still asks 4.2 about every coin it would move, and moves
+nothing if one of them continues a chain or a transaction is missing.
+If the chain's newest coin lies on one of the mailboxes to be emptied (another wallet with the same phrase can put it
+there), the app moves nothing until a note or a payment has moved that coin on.
 
 **A mailbox coin spent elsewhere.** A watch-only copy (3.1) or another wallet with the same phrase can spend such a coin,
 and the app cannot prevent it. If the app sees a coin of the present card's mailbox spent by a transaction it did not
@@ -390,6 +407,8 @@ make, it tells the owner and offers a new card: the public key of the mailbox is
 
 Known: emptying a mailbox before its card is made shows the public key of that address and links it to the notebook before
 the first note arrives. Known: an even index above 510 belongs to no card, so its coins leave only with all the money.
+After card 255 no card follows, so there is no emptying step any more, and all coins of mailboxes leave only with all the
+money.
 
 The record is not needed as long as the notebook has no own card or card-hash record (3.3), since nobody can follow the
 chain then. Step 2 is then an ordinary payment without data, and less than 294 sats of change go to the fee.
@@ -485,6 +504,27 @@ FF 01 07    exactly 3 bytes, as the only data output
 That is what a writer makes; what a reader does with more bytes or more data outputs is in 4.4, step 3.
 All other outputs come before it and are payouts; none is a change. The chain ends. A writer MUST use this record when it
 sends all money away. After it, the notebook can start a new chain, and its owner hands out the card again.
+
+**Which coins.** The end spends input 0 (4.2), whatever it brings, and every other coin that is in a block and pays for
+itself (4.6). The others stay behind, and the app says how much that is.
+
+**Coins that are not in a block.** Input 0 is chosen as in 4.2. If that gives no coin that can be used at once, or only
+one that waits on somebody else, the app chooses again with the coins of mailboxes among the others, and takes what it
+finds if that waits on nobody else, or if there was no coin before. So no coin is paid to the notebook first when one of a
+mailbox can stand first: if it is in a block, the end spends it as a further input. Any other waiting coin of the receive
+chain stays behind, and so does one of the note chain that somebody else paid: he can still replace it, and he must not be
+able to hold up the end. A waiting coin of the note chain that an own transaction made (4.2), also a small one, makes the
+end wait until it is in a block: it is the notebook's own change or a join. Only the chain's newest coin as input 0 does
+not. If the transaction that made such a coin, or the one before it, is missing, there is no end. The app says that some
+money is still on its way. The owner waits for it, or leaves behind what somebody else paid.
+
+**More coins than fit.** The end has at most 1,000 inputs (4.6). If more coins than that go along, the app first joins
+coins: as in the emptying step, the largest first, up to 1,000 in each transaction, without data outputs, each to its own
+next note address of the notebook, until the rest fits. Coins of a mailbox may be joined too, because all money leaves. The
+chain's newest coin MUST NOT be joined, and a coin that is not in a block is not. What the joins leave lies on the note
+chain, so the end waits until all of them are in blocks. Common nodes would refuse it before: they take no transaction that
+has more than 101,000 vB together with the waiting ones before it. If too many coins are left because a join would leave too
+little (4.6), the end takes the largest and the others stay behind as well.
 
 A confirmed spend that is no step breaks the chain (9.3), and nobody can tell whether the owner meant it. The end record
 says that the owner did.
@@ -644,8 +684,10 @@ A reader that holds card `g` accepts a new card without asking only if **all** o
 2. `H("next-card", first 1,302 bytes of the new card)` equals `next` of the old card. The card *opens the commitment*.
 3. The transaction that carries the new card (kind 03), or its hash (kind 06), is **proven** to lie on the chain of the old
    card (9.3).
-4. It is the **first** card or card-hash record after the old card's transaction on that walk that opens the commitment. The
-   reader looks at every such record in between:
+4. It is the **first** card or card-hash record after the old card's transaction on that walk that opens the commitment.
+   *The old card* is the last one the reader took over on the way, by this section or by 7.8, and *its transaction* is
+   that record: the reader first takes over everything before the new card, in order, and then judges the new card from
+   there, in all five conditions. The reader looks at every such record in between:
    - kind 03 that does not open the commitment: skipped;
    - kind 03 that opens it, but has no promise while one is in force (condition 5): skipped, since it could not be accepted;
    - any other kind 03 that opens it: the place is taken, the new card is refused here;
@@ -679,6 +721,10 @@ What stays open for that person:
   it is the successor. Notes still reach the owner, and the contact keeps its stored name.
 - **The moment, and whether it works at all.** They can break or end the chain, or put a card hash in the way. Then every
   contact is asked.
+- **A hash in the way does not block for ever.** A record that gives the held card the promise (7.8) is taken over in spite
+  of a hash before it that the reader cannot open, and the next card is judged from there. This person can write such a
+  record too. What they gain is the promise the owner did not make, and a card `g` + 1 under another name that no contact
+  is asked about; the key and the mailbox are still the owner's (condition 2).
 - **The first card,** for someone who does not compare the short code.
 - It does not help when the phrase itself is known.
 
@@ -719,8 +765,8 @@ card link = "graffito:card/f/" || base64url(card file), without padding
 ```
 
 The card file goes as a file, a link (about 1,860 characters) or an animated QR code. The reader checks 7.4, computes
-`card_hash`, and looks at the transaction: its input 0 spends `origin`, and it carries exactly this hash in a record that
-counts by 7.6. If the transaction is there and this does not hold, the reader refuses the file. Until it has looked, a new contact's card is usable for writing (a card that replaces another one waits for 7.6), but nothing from its
+`card_hash`, and looks at the transaction: its input 0 spends `origin`, and it carries exactly this hash (kind 06), or this
+card itself (kind 03), in a record that counts by 7.6. If the transaction is there and this does not hold, the reader refuses the file. Until it has looked, a new contact's card is usable for writing (a card that replaces another one waits for 7.6), but nothing from its
 chain counts as proven. The txid is only a place to look; it is not in the hash.
 
 "Free" means free apart from this record: 46 vB behind a public note, 156 vB as a transaction of its own; 92 or 312 sats
@@ -766,7 +812,7 @@ asked and compares a new short code. Until then that contact sees "sender cannot
 |---|---|
 | follows the chain | nothing changes in the list; its card takes the promise on the next check |
 | has not checked the chain so far | the notes as before; the record lies before them, so no note is judged without it |
-| holds an older card, and a hash of a card it does not know lies between (7.6) | the notes as without the proof, until the owner hands over the new card |
+| holds an older card than the one with the promise, and a hash of a card it does not know lies between (7.6) | the notes as without the proof, until the owner hands over the new card |
 | has a card from before a break of the chain | needs the new card in any case (9.6) |
 | has a card whose chain was given away before (1.3) | **is not protected.** The promise stands on the owner's new chain, which that contact does not follow, and whoever has the old one can still write private notes that show as the owner's, until the contact takes the new card |
 
@@ -1217,6 +1263,10 @@ waiting, with a right tag too: a tag does not say that a note was sent.
 After each scan, and before each transaction, the app follows each of its own chains to the end: those for which the walk
 back of 4.2 ends well. It takes unconfirmed spends into account as well, since they are its own.
 
+**Two spends of one coin.** One in a block decides over those that wait. If two wait and none is in a block, they contradict
+each other: there is no answer, and nothing is written, until one is in a block or the app has left out a transaction that it
+replaced itself. Two that are both said to be in blocks give no answer either (9.3).
+
 **Which chain goes on.** A notebook can have two open chains, for example when a second device wrote before it knew of
 the first one. Then the one goes on whose last own card or card-hash record is the latest, because that is the card the
 contacts were given last. *Latest* is the higher block, in one block the later place; a waiting transaction comes after
@@ -1291,9 +1341,10 @@ published vectors of each standard (named in `primitives.py`), then recomputes
 | `keys`, `proof_keys`, `card_commitments`, `own_payment_before_a_card` | 3, 7.3 |
 | `own_card_records`, `received_after_restore` | 3.3, 7.6 |
 | `next_index`, `next_notebook` | 3.1, 3.3 |
-| `coin_as_input_0`, `first_coin_of_a_chain`, `newest_coin`, `two_open_chains` | 4.2, 9.7 |
+| `coin_as_input_0`, `first_coin_of_a_chain` (`waiting` are the coins not in a block), `newest_coin`, `two_open_chains` | 4.2, 9.7 |
+| `end_with_waiting_coins`: input 0 is the chain's newest coin. `first_coin_of_an_end` | 6.3 |
 | `oversized_step`: stored without the long run of equal bytes. The transaction is `raw_start`, then `fill` repeated `fill_count` times, then `raw_end`, witness included; before it stand `funding`, `t0 card hash` and `t1 public note` of `chain` | 4.2, 6.4 |
-| `payments_without_text`, `mailbox_coins` | 4.6 |
+| `payments_without_text`, `mailbox_coins`, `many_coins` (as numbers: how many coins, and the sats of each; `first` is an input 0 that starts a chain, until a join takes its place, and `received_and_waiting` are not in a block) | 4.6, 6.3 |
 | `card`, `card_shared`, `card_checks`, `x25519_keys_refused`, `card_commitment_checks`, `card_replacement`, `promise`, `card_hash_after_restore` | 7 |
 | `card_records_that_count`: every layout, for the contact and for the owner. `handed_over` is the result when the card of the row is given to the contact, `walk_back_ends_here` when the app wrote that hash and goes back one step | 7.6, 7.8, 9.3, 9.4, 4.2 |
 | `text_accepted`, `text_refused`, `split_text` (small limits test the rule), `op_return_scripts` | 4.3, 5 |

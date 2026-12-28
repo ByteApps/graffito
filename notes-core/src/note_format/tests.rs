@@ -5,6 +5,7 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::card::UncheckedCard;
 use super::output::{data_script, public_note, read_output, record_note, DataOutput};
 use super::read::{read_note, CannotRead, Note, MAX_RECIPIENTS};
 use super::record::{Kind, Trailer, END_RECORD, PAYMENT_RECORD};
@@ -50,7 +51,7 @@ pub(super) fn number_of(row: &Value, field: &str) -> usize {
 }
 
 /// The word the vectors use for a result.
-fn verdict(note: &Note) -> &'static str {
+pub(super) fn verdict(note: &Note) -> &'static str {
     match note {
         Note::NotANote => "not-a-note",
         Note::CannotRead(_) => "cannot-read",
@@ -243,7 +244,10 @@ fn vectors_of_shapes_as_far_as_the_payloads_decide() {
             {
                 assert_eq!(public_note(text, *trailer), Ok(data), "{what}");
             }
-            Note::Payment => assert_eq!(record_note(&PAYMENT_RECORD), Ok(data), "{what}"),
+            // One row has the record in two outputs, which only a reader takes.
+            Note::Payment if data.len() == 1 => {
+                assert_eq!(record_note(&PAYMENT_RECORD), Ok(data), "{what}");
+            }
             Note::End => assert_eq!(record_note(&END_RECORD), Ok(data), "{what}"),
             _ => {}
         }
@@ -437,11 +441,12 @@ fn vectors_of_whole_records_are_cut_and_joined_again() {
     check(
         &bytes_of(card, "on_chain_record"),
         &[],
-        Note::UncheckedCard(bytes_of(card, "card")),
+        Note::UncheckedCard(UncheckedCard::new(&bytes_of(card, "card"))),
     );
-    // With the promise (7.8) too: nothing here looks inside a card.
+    // With the promise (7.8) too: `read_note` does not look inside a card.
     let promise = bytes_of(card, "with_the_promise");
     let record = [&Kind::Card.header()[..], &promise].concat();
+    let promise = UncheckedCard::new(&promise);
     check(&record, &[], Note::UncheckedCard(promise));
     let hash: [u8; 32] = bytes_of(card, "card_hash").try_into().unwrap();
     let record = bytes_of(card, "card_hash_record");

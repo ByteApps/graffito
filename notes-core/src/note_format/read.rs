@@ -1,6 +1,7 @@
 //! What a list of payloads is (5.1, 6.4), as far as it takes no key and no
 //! look at the chain.
 
+use super::card::UncheckedCard;
 use super::password::{PasswordBlock, PASSWORD_BLOCK_LEN};
 use super::record::{Kind, Trailer, HEADER_LEN, MARKER};
 use super::text::read_text;
@@ -36,9 +37,11 @@ pub enum Note {
     },
     /// A card hash alone (kind `06`).
     CardHash([u8; 32]),
-    /// The bytes of a contact card (kind `03`) after the header. They are NOT
-    /// CHECKED: the checks of 7.4 come before any use.
-    UncheckedCard(Vec<u8>),
+    /// The bytes of a contact card (kind `03`) after the header. NOT CHECKED: this
+    /// module does not know the reader's network. A card that fails 7.4 is a note
+    /// that cannot be read (6.4, step 5), and
+    /// [`super::card_record::CardRecord::of`] gives nothing for it.
+    UncheckedCard(UncheckedCard),
     /// A whole sealed record of kind `01` or `81`, long enough to be opened.
     SelfNote { password: bool, record: Vec<u8> },
     /// A whole sealed record of kind `02` or `82`, long enough to be opened,
@@ -168,7 +171,9 @@ fn read_record(record: Vec<u8>, first: &[u8], recipients: &[&[u8]]) -> Result<No
             )?;
             Ok(Note::ContactNote { password, record })
         }
-        Kind::Card => Ok(Note::UncheckedCard(record[HEADER_LEN..].to_vec())),
+        Kind::Card => Ok(Note::UncheckedCard(UncheckedCard::new(
+            &record[HEADER_LEN..],
+        ))),
         Kind::CardHash => hash_of(&record).map(Note::CardHash),
         // The three bytes stand in the first payload, or 4.4 did not see them.
         Kind::End if record.len() == HEADER_LEN && first == record => Ok(Note::End),

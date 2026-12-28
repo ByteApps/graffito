@@ -348,7 +348,7 @@ pub fn estimate_vsize(
     (base * 4 + witness).div_ceil(4)
 }
 
-fn varint_len(n: usize) -> usize {
+pub(crate) fn varint_len(n: usize) -> usize {
     match n {
         0..=0xfc => 1,
         0xfd..=0xffff => 3,

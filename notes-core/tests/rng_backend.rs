@@ -243,7 +243,7 @@ fn mutation_a_getrandom_from_elsewhere_is_caught() {
 
 /// The crypto libraries that can draw by themselves, through a feature of the
 /// name `getrandom`.
-const CAN_DRAW: [&str; 4] = ["argon2", "chacha20poly1305", "k256", "ml-kem"];
+const CAN_DRAW: [&str; 5] = ["argon2", "chacha20poly1305", "k256", "ml-kem", "x25519-dalek"];
 
 /// Which of our own manifests ask one of [`CAN_DRAW`] for that feature, by
 /// name or through another one (`default`, `std`). In the graph it can be on

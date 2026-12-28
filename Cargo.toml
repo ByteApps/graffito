@@ -245,6 +245,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+# Argon2id fills 64 to 256 MiB for each password: the tests of notes-core that do it
+# took 75 s without these.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 # Android/iOS release .so ships stripped — the debug cdylib is ~370 MB
 # (skia + full debug info) and blows past the emulator's internal storage.

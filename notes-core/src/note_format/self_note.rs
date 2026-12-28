@@ -5,18 +5,15 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::kdf::{kdf, tagged_hash};
 use super::password::{Costs, PasswordBlock, PASSWORD_BLOCK_LEN, SALT_LEN};
+use super::paths::{network_byte, note_keys, SELF_NOTE_KEY};
 use super::read::{self_note_head, CannotRead, AEAD_TAG_LEN};
 use super::record::{Kind, HEADER_LEN, MARKER, RECORD_VERSION};
 use super::text::{clean_text, read_text};
 use super::{WriteError, MAX_PAYLOAD_BYTES};
-use crate::bip32::{Xprv, HARDENED};
+use crate::bip32::Xprv;
 use crate::crypt::{open_aad, seal_with_nonce_aad, NONCE_LEN};
-use crate::pq::{PwCost, PQ_PURPOSE};
+use crate::pq::PwCost;
 use crate::{Error, Network};
-
-/// Branch `20561'/1'` is the note format. `20561'/0'` has other keys.
-const NOTE_FORMAT_BRANCH: u32 = 1;
-const SELF_NOTE_KEY: u32 = 1;
 
 /// Seals and opens the private self-notes of one notebook on one network
 /// (`self_secret`). Wiped on drop. No `Debug` and no `Clone`.
@@ -38,31 +35,13 @@ impl SelfNoteKey {
     }
 }
 
-/// `m/20561'/1'/net'/n'/1'`. Every level is wiped when the next one is made.
+/// `m/20561'/1'/net'/n'/1'`.
 pub(super) fn self_note_child(
     master: &Xprv,
     network: Network,
     notebook: u32,
 ) -> Result<Xprv, Error> {
-    if master.depth != 0 {
-        return Err(Error::Derivation("self-note key: needs the BIP-32 master"));
-    }
-    if notebook & HARDENED != 0 {
-        return Err(Error::Derivation("self-note key: notebook out of range"));
-    }
-    let net = u32::from(network_byte(network));
-    let levels = [PQ_PURPOSE, NOTE_FORMAT_BRANCH, net, notebook, SELF_NOTE_KEY];
-    master.derive_path(&levels.map(|level| level | HARDENED))
-}
-
-/// The network as 2.3 numbers it. Never renumbered.
-fn network_byte(network: Network) -> u8 {
-    match network {
-        Network::Mainnet => 0,
-        Network::Testnet4 => 1,
-        Network::Signet => 2,
-        Network::Regtest => 3,
-    }
+    note_keys(master, network, notebook)?.derive_hardened(SELF_NOTE_KEY)
 }
 
 /// The text of an opened note. Wiped on drop. No `Debug`.

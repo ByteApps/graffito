@@ -48,6 +48,11 @@ hex = "0.4"
 # what the app gets through pgp, so the tests here run the same code. The
 # library's "getrandom" feature stays off: with it, it would draw by itself.
 ml-kem = { version = "0.3", default-features = false, features = ["alloc", "hazmat", "zeroize"] }
+# X-Wing (note_format/xwing.rs) over ml-kem: X25519, and SHAKE-256 for the seed.
+# default-features off: x25519-dalek's "getrandom" would draw by itself.
+# "zeroize" wipes the hash state; tests/wipe_on_drop.rs holds that it stays on.
+x25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+shake = { version = "0.1", default-features = false, features = ["zeroize"] }
 # Argon2id password-based key layer (pq.rs). default-features off: the
 # default "getrandom" feature is a source of randomness we do not use (see the
 # RNG rule above). "zeroize" wipes the first hash of the password;
