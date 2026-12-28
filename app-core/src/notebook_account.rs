@@ -237,10 +237,10 @@ pub enum Settle {
 /// one that is confirmed, waited for or pending. [`Self::is_used`] is true for such
 /// an index when it is given: the app then warns that the address was given before.
 ///
-/// **A reservation is settled** by its id ([`Self::mark_sent`],
-/// [`Self::settle_pending`], [`Self::release_change`]) or by a confirmed payment. An
-/// unconfirmed payment to the address does not settle it: it can be an older one, or
-/// one of another device with the same phrase.
+/// **A reservation is settled** only by its id: [`Self::mark_sent`],
+/// [`Self::settle_pending`], [`Self::release_change`]. A payment to the address,
+/// confirmed or not, does not settle it: it can be an older one, or one of another
+/// device with the same phrase, while the own transaction can still be sent.
 ///
 /// **Before a transaction is handed to the network**, every address of the notebook
 /// that it pays is marked used, not confirmed (its change with [`Self::mark_sent`]),
@@ -248,8 +248,9 @@ pub enum Settle {
 /// stops in between then never gives such an address again.
 ///
 /// **At every start** each pending index has to be settled with
-/// [`Self::settle_pending`]: used if the chain source knows a payment to it,
-/// released if nobody can broadcast its transaction any more. An app that stops
+/// [`Self::settle_pending`]: used if this transaction was handed to the network or
+/// the chain source knows this transaction (a payment to the address alone does not
+/// count), released if nobody can broadcast it any more. An app that stops
 /// while it builds a transaction leaves its index pending, and [`GAP`] such
 /// leftovers lock the notebook: no change address is within reach any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,9 +284,8 @@ impl AddressBook {
 
     /// An address was paid, or its transaction is about to be handed to the network:
     /// then `confirmed` is false, and the book is saved BEFORE the transaction goes
-    /// out. The address is not given again unless the payment is gone. A pending index
-    /// is settled by this only if `confirmed`; for the change of an own transaction
-    /// there is [`Self::mark_sent`].
+    /// out. The address is not given again unless the payment is gone. This settles no
+    /// reservation; for the change of an own transaction there is [`Self::mark_sent`].
     /// A later call never takes `confirmed` back, and it lifts [`Self::mark_gone`].
     pub fn mark_used(&mut self, chain: usize, index: u32, confirmed: bool) -> Result<(), Error> {
         check_place(chain, index)?;
@@ -294,9 +294,6 @@ impl AddressBook {
             *known = Use::Confirmed;
         } else if *known == Use::Gone {
             *known = Use::Unconfirmed;
-        }
-        if chain == CHANGE && confirmed {
-            self.pending.remove(&index);
         }
         Ok(())
     }
@@ -308,6 +305,11 @@ impl AddressBook {
     /// had not been made. A payment seen later is marked with [`Self::mark_used`] as
     /// always. A confirmed address stays confirmed. Refused for an address that is not
     /// used.
+    ///
+    /// A dropped transaction can come back. If its address was given again by then, the
+    /// address is paid twice; both coins are within reach of a restore. So do not call
+    /// this for the own change on the first empty answer right after
+    /// [`Self::mark_sent`]: the chain source may not know the transaction yet.
     pub fn mark_gone(&mut self, chain: usize, index: u32) -> Result<(), Error> {
         check_place(chain, index)?;
         let known = self.used[chain].get_mut(&index).ok_or_else(|| err("this address is not used"))?;
@@ -317,9 +319,10 @@ impl AddressBook {
         Ok(())
     }
 
-    /// Whether the address was ever paid, or given to a transaction that was handed
-    /// out. True for an index that [`Self::next_top_up`], [`Self::next_change`] or
-    /// [`Self::reserve_change`] gives: it was given before.
+    /// Whether the address was ever paid, or is the change of a transaction that was
+    /// handed to the network. Of an index that [`Self::next_top_up`],
+    /// [`Self::next_change`] or [`Self::reserve_change`] has just given, this is true
+    /// only if it is given again.
     pub fn is_used(&self, chain: usize, index: u32) -> bool {
         self.used.get(chain).is_some_and(|used| used.contains_key(&index))
     }
@@ -331,7 +334,9 @@ impl AddressBook {
     /// The next index: the lowest free one, else the lowest one whose payment is gone.
     /// Coins on an address that a scan of the phrase does not reach would be lost in a
     /// restore, so an index beyond is refused. Only confirmed payments count for that:
-    /// others may never reach the chain.
+    /// others may never reach the chain. The refusal ends when a waiting payment is
+    /// confirmed or gone ([`Self::mark_used`], [`Self::mark_gone`]), or a reservation
+    /// is released.
     fn next_of(&self, chain: usize, candidates: impl Iterator<Item = u32> + Clone) -> Result<u32, Error> {
         let reach = self.last_confirmed(chain) + i64::from(GAP);
         let reserved = |i: &u32| chain == CHANGE && self.pending.contains_key(i);
@@ -368,7 +373,8 @@ impl AddressBook {
 
     /// The transaction of a reservation is about to be handed to the network. Its index
     /// is used and no longer pending; the book is saved BEFORE the transaction goes
-    /// out. Refused for a reservation that is not pending.
+    /// out. An address that is confirmed stays confirmed. Refused for a reservation that
+    /// is not pending.
     pub fn mark_sent(&mut self, id: u64) -> Result<(), Error> {
         let index = self.pending_index(id)?;
         self.mark_used(CHANGE, index, false)?;
@@ -403,8 +409,10 @@ impl AddressBook {
         for r in self.pending_change().collect::<Vec<_>>() {
             match became(r) {
                 Settle::Keep => {}
-                Settle::Used { confirmed: true } => self.mark_used(CHANGE, r.index, true)?,
-                Settle::Used { confirmed: false } => self.mark_sent(r.id)?,
+                Settle::Used { confirmed } => {
+                    self.mark_sent(r.id)?;
+                    self.mark_used(CHANGE, r.index, confirmed)?;
+                }
                 Settle::Dropped => self.release_change(r.id)?,
             }
         }
@@ -482,10 +490,13 @@ impl AddressBook {
             }
         }
         book.next_id = saved.next_reservation;
+        // A reservation was within reach when it was made, and the reach never shrinks:
+        // confirmed is final, and one more confirmed index only extends it.
+        let reach = book.last_confirmed(CHANGE) + i64::from(GAP);
         let mut ids = BTreeSet::new();
         for SavedPending { id, index } in saved.change_pending {
             if index > MAX_INDEX
-                || book.used[CHANGE].get(&index) == Some(&Use::Confirmed)
+                || i64::from(index) > reach
                 || id >= book.next_id
                 || !ids.insert(id)
                 || book.pending.insert(index, id).is_some()

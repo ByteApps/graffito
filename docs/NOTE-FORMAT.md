@@ -159,7 +159,8 @@ finds (−1 if none, so the first 20 indexes can wait at the same time). If no i
 one there that the row allows and whose payment is gone (replaced, or dropped by the network) is given again, and the
 app says that the address was given before; never a confirmed one, one with a payment that waits, one a transaction
 still being built has taken, or, for a top-up, a mailbox. Only if there is none either does the writer wait for a
-confirmation, and says so.
+confirmation, and says so. A dropped transaction can come back; its address is then paid twice, and both coins are
+found again from the phrase.
 
 The place of a mailbox is fixed, because the card before it commits to it (7.3). It does not move when the address has a
 history already, for example from an ordinary wallet with the same phrase; the note is found all the same. Such a wallet

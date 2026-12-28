@@ -582,7 +582,7 @@ fn payments_that_are_gone_do_not_end_the_change() {
     release(&mut b, 7);
     assert!(b.is_used(CHANGE, 7));
     assert_eq!(b.next_change(), Ok(7));
-    // Broadcast and confirmed: 27 is the end now, and what is free comes first.
+    // Confirmed: 27 is the end now, and what is free comes first.
     b.mark_used(CHANGE, 7, true).unwrap();
     assert_eq!((b.next_change(), b.is_used(CHANGE, 21)), (Ok(21), false));
 }
@@ -696,13 +696,59 @@ fn a_payment_that_comes_back_does_not_take_the_reservation() {
         assert_eq!(b.pending_change().collect::<Vec<_>>(), [third]);
     }
 
-    // The older one confirms: final, whatever becomes of the newer one.
-    let mut b = back;
+}
+
+/// The older payment confirms while the newer transaction is with a signer: it can
+/// still be sent, or be dropped.
+#[test]
+fn a_confirmed_payment_does_not_take_the_reservation() {
+    let mut b = book();
+    let old = b.reserve_change().unwrap();
+    b.mark_sent(old.id).unwrap();
+    for i in 0..20 {
+        pay_and_lose(&mut b, CHANGE, i);
+    }
+    let new = b.reserve_change().unwrap();
+    assert_eq!(new.index, 0);
     b.mark_used(CHANGE, 0, true).unwrap();
-    assert!(b.release_change(new.id).is_err());
-    b.mark_gone(CHANGE, 0).unwrap();
     let b = reloaded(&b);
-    assert_eq!((b.pending_change().count(), b.next_change()), (0, Ok(20)), "in reach now, and gone too");
+    assert_eq!(b.pending_change().collect::<Vec<_>>(), [new]);
+
+    type End = fn(&mut AddressBook, u64) -> Result<(), Error>;
+    let ends: [End; 5] = [
+        |b, id| b.mark_sent(id),
+        |b, id| b.release_change(id),
+        |b, _| b.settle_pending(|_| Settle::Used { confirmed: false }),
+        |b, _| b.settle_pending(|_| Settle::Used { confirmed: true }),
+        |b, _| b.settle_pending(|_| Settle::Dropped),
+    ];
+    for end in ends {
+        let mut b = b.clone();
+        end(&mut b, new.id).unwrap();
+        b.mark_gone(CHANGE, 0).unwrap();
+        let mut b = reloaded(&b);
+        assert_eq!((b.pending_change().count(), b.used[CHANGE].get(&0)), (0, Some(&Use::Confirmed)));
+        assert_eq!([reserve(&mut b), reserve(&mut b)], [Ok(20), Ok(1)], "never the confirmed 0");
+    }
+}
+
+/// "Wait for a confirmation" ends: one payment confirms, or one goes away.
+#[test]
+fn the_refusal_ends_when_one_payment_confirms_or_goes() {
+    let mut b = book();
+    for i in 0..20 {
+        b.mark_used(RECEIVE, i, false).unwrap();
+        b.mark_used(CHANGE, i, false).unwrap();
+    }
+    let next = |b: &AddressBook| [b.next_top_up().ok(), b.next_change().ok()];
+    assert_eq!(next(&b), [None, None]);
+    let mut gone = b.clone();
+    for chain in [RECEIVE, CHANGE] {
+        b.mark_used(chain, 5, true).unwrap();
+        gone.mark_gone(chain, 5).unwrap();
+    }
+    assert_eq!(next(&b), [Some(21), Some(20)]);
+    assert_eq!(next(&gone), [Some(5), Some(5)]);
 }
 
 // --- restore ---
@@ -792,7 +838,7 @@ fn a_scan_adds_to_a_book_and_takes_nothing_away() {
     let (scan, _) = restore(&n, [&[0], &[1]]);
     scan.update(&mut b).unwrap();
     assert!(b.is_used(CHANGE, 0) && b.is_used(CHANGE, 1));
-    assert_eq!(pending(&b), [2]);
+    assert_eq!(pending(&b), [1, 2], "a payment that is found settles no reservation");
     assert_eq!(b.next_change(), Ok(3));
 
     let other = Notebook::from_key(&phrase(), Network::Mainnet, 1).unwrap();
@@ -909,7 +955,7 @@ fn an_unreadable_state_is_an_error_and_never_an_empty_book() {
         ("version", json!("1")),
         ("change_pending", json!([3])), // no id
         ("change_pending", json!([{"index": 3}])),
-        ("change_pending", json!([{"id": 1, "index": 0}])), // confirmed as well
+        ("change_pending", json!([{"id": 1, "index": 21}])), // out of reach: 0 is the last confirmed one
         ("change_pending", json!([{"id": 0, "index": 3}, {"id": 1, "index": 3}])), // an index twice
         ("change_pending", json!([{"id": 1, "index": 3}, {"id": 1, "index": 4}])), // an id twice
         ("change_pending", json!([{"id": 2, "index": 3}])), // an id not given yet
