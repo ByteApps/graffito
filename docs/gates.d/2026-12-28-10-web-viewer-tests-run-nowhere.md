@@ -1,0 +1,1 @@
+- 2026-12-28: No check ran the web viewer's node tests in `docs/companion/tests/`, so a broken page reader could be pushed unseen: `scripts/companion-tests.sh` runs them all and is a step of `scripts/host-check.sh`; it fails without node or without a test file.

@@ -30,6 +30,8 @@
   .note-body { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 6px;
                font:14px ui-monospace, Menlo, monospace; }
   .note-body.enc, .note-body.dim { color:var(--muted); font-style:italic; }
+  .mark { font-size:11px; padding:0 4px; border:1px solid var(--border); border-radius:4px;
+          color:var(--muted); }
   .note-meta { font-size:12px; color:var(--muted);
                font-family:ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
   .addr { font:13px ui-monospace, Menlo, monospace; color:var(--muted);
@@ -41,7 +43,7 @@
   <h1>Graffito — Note <span class="pill" id="modePill">static</span></h1>
   <p class="sub">A single note read straight from the blockchain. Public notes
   render as text; private notes stay encrypted — only the device can read them.
-  <a id="allLink" href="viewer.html">All notes at this address</a> ·
+  <span id="allLinkWrap" hidden><a id="allLink">All notes at this address</a> ·</span>
   <a href="index.html">Companion</a></p>
 
   <section>
@@ -58,6 +60,7 @@
   deleted. Nothing here is financial advice.</p>
 </main>
 
+<script src="note-format.js"></script>
 <script src="chain-scan.js"></script>
 <script>
 "use strict";
@@ -85,7 +88,7 @@ function log(el, msg, cls) {
 
   const q = new URLSearchParams(location.search);
   const network = q.get("network");
-  const address = (q.get("address") || "").trim();
+  const address = readAddress(q.get("address"));
   // The note id IS the txid (plans/PLAN-pnte-redesign.md) — 64 lowercase hex chars.
   const noteId = (q.get("note") || "").trim().toLowerCase();
   // Optional &mine=<addr1,addr2,...> (comma-separated) extends OWN detection
@@ -96,29 +99,63 @@ function log(el, msg, cls) {
   // DISPLAY-OWNER dedup (2026-07-18) — see viewer.html's matching comment.
   const mineAddresses = (q.get("mine") || "").split(",").map((a) => a.trim()).filter(Boolean);
   const notebookAddresses = mineAddresses.filter((a) => P2TR_RE.test(a));
-  if (!network || !API[network] || !address || !/^[0-9a-f]{64}$/.test(noteId)) {
-    return log(logEl, "Need ?address=…&network=…&note=<txid> — open a " +
-      "note from the viewer to get a link.", "err");
+  // A note of the newer format needs no address; an older one does.
+  if (!network || !API[network] || !/^[0-9a-f]{64}$/.test(noteId)) {
+    return log(logEl, "Need ?network=…&note=<txid> (and &address=… for an " +
+      "older note) — open a note from the viewer to get a link.", "err");
   }
   if (network === "regtest" && !serverMode) {
     return log(logEl, "regtest requested but no local server detected", "err");
   }
 
   $("noteId").textContent = noteId;
-  $("addrLine").textContent = `${address} · ${network}`;
+  $("addrLine").textContent = network;
   const mineQuery = mineAddresses.length
     ? `&mine=${encodeURIComponent(mineAddresses.join(","))}` : "";
-  $("allLink").href = `viewer.html?address=${encodeURIComponent(address)}&network=${network}${mineQuery}`;
+  // Anybody can write an address into a link: it goes into the page only once
+  // the transaction is known to pay it or spend from it.
+  const showAddress = () => {
+    if (!address) return;
+    $("addrLine").textContent = `${address} · ${network}`;
+    $("allLink").href = `viewer.html?address=${encodeURIComponent(address)}&network=${network}${mineQuery}`;
+    $("allLinkWrap").hidden = false;
+  };
 
   try {
     log(logEl, `Fetching tx ${noteId}…`);
     // The note id IS the txid — fetch it directly instead of scanning the
     // whole address history (plans/PLAN-pnte-redesign.md).
-    const note = await fetchNote(API[network].base, noteId, address, mineAddresses, notebookAddresses);
-    if (!note) {
+    const base = API[network].base;
+    const tx = await esploraJson(base, `/tx/${noteId}`);
+    if (tx.txid !== noteId) return log(logEl, "The server answered with another transaction.", "err");
+    const first = tx.vout.find((o) => o.scriptpubkey_type === "op_return");
+    const payload = first && opReturnPayload(first.scriptpubkey);
+    if (!payload || !parseHeader(hexToBytes(payload))) {
+      // The newer format: read from the bytes themselves, which must hash to
+      // the id that was asked for.
+      const parsed = await NoteFormat.fetched(NoteFormat.esploraSource(base), noteId);
+      if (!parsed) return log(logEl, "The server did not give the bytes of this transaction.", "err");
+      const info = NoteFormat.classify(parsed, NoteFormat.NETWORKS[network]);
+      if (!NoteFormat.isNote(info)) return log(logEl, `${NoteFormat.sentence(info)} Not a note.`, "err");
+      if (address && !NoteFormat.atAddress(parsed, tx, address, NoteFormat.NETWORKS[network])) {
+        return log(logEl, "This note does not belong to this address.", "err");
+      }
+      showAddress();
+      const found = { noteId, info, height: tx.status.confirmed ? tx.status.block_height : null };
+      $("note").appendChild(NoteFormat.buildCard(
+        { txid: noteId, info, height: found.height }, API[network].explorer, null));
+      log(logEl, "Done.", "ok");
+      window.__cnNote = { notes: [found], note: found };
+      return;
+    }
+    if (!address) return log(logEl, "This is an older note: it needs &address=… in the link.", "err");
+    const note = await fetchNote(base, noteId, address, mineAddresses, notebookAddresses, tx);
+    const at = (o) => !!o && o.scriptpubkey_address === address;
+    if (!note || !(tx.vout.some(at) || tx.vin.some((i) => at(i.prevout)))) {
       return log(logEl, `Tx ${noteId} is not a Graffito entry at this address ` +
         `(not found, doesn't touch the address, or has no valid PNTE header).`, "err");
     }
+    showAddress();
     $("note").appendChild(buildNoteCard(note, API[network].explorer, null));
     log(logEl, "Done.", "ok");
     window.__cnNote = { notes: [note], note };

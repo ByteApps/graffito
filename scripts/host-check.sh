@@ -76,6 +76,7 @@ script_steps=(
   "scripts/check-host-tmpdir.sh"
   "scripts/pr-merge-check.sh --self-test"
   "scripts/ci-watch.sh --self-test"
+  "scripts/companion-tests.sh"
 )
 
 # lane <log> <step>...: runs every step, also after a failure; 1 if one failed.
