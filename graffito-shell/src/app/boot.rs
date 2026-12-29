@@ -40,6 +40,16 @@ pub struct BootOptions {
     pub asks_import_questions: bool,
 }
 
+/// The highest account, and the highest notebook: one more is no BIP-32 index, and
+/// the derivation of a hardened one panics.
+pub(in crate::app) const MAX_INDEX: u32 = 0x7fff_ffff;
+
+/// A saved account or notebook. One out of range counts as not saved: cut to 32
+/// bits it would open another account.
+fn path_index(saved: u64) -> Option<u32> {
+    u32::try_from(saved).ok().filter(|i| *i <= MAX_INDEX)
+}
+
 /// [`boot_state`] in the shape the Slint adapter holds it.
 pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
     Rc::new(RefCell::new(boot_state(host, BootOptions::default())))
@@ -104,12 +114,14 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     let account: u32 = std::env::var("APP_ACCOUNT")
         .ok()
         .and_then(|a| a.parse().ok())
-        .or_else(|| config.get("account").and_then(|v| v.as_u64()).map(|v| v as u32))
+        .and_then(path_index)
+        .or_else(|| config.get("account").and_then(|v| v.as_u64()).and_then(path_index))
         .unwrap_or(0);
     let nb_index: u32 = std::env::var("APP_INDEX")
         .ok()
         .and_then(|a| a.parse().ok())
-        .or_else(|| config.get("index").and_then(|v| v.as_u64()).map(|v| v as u32))
+        .and_then(path_index)
+        .or_else(|| config.get("index").and_then(|v| v.as_u64()).and_then(path_index))
         .unwrap_or(0);
     let chunk: Option<usize> =
         config.get("chunk").and_then(|v| v.as_u64()).map(|v| v as usize);
@@ -233,6 +245,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
             pending_mnemonic: None,
             dice_rolls: Zeroizing::new(String::new()),
             reveal_formats: None,
+            cloud: cloud_key::CloudKey::from_config(&config),
         },
         core_rpc_migrate_pending,
         core_rpc_old_login_void,
@@ -247,7 +260,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         effects: Vec::new(),
         poster: crate::app::pending::Poster::detached(),
         host: host.clone(),
-        offline_default_node: false,
+        offline_default_node: cfg!(test),
         fees: None,
         usd: None,
         fees_fetched_at: None,

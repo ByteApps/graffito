@@ -369,7 +369,8 @@ The backup fields in `config.json`, all non-secret:
   - `save_config` itself switches to `app_core::secret_file::write_atomic`
     and **returns its result**. Existing callers that ignore it keep today's
     behaviour, and the backup paths check it (section 3, "Saving the
-    intent");
+    intent"). As built (U3a): only with the Block Store kind; with any other
+    the file is written as before;
   - `key_cloud_backup` is written only when it is `Some`, and an absent
     field loads as `None`. Every save other than a bind or a user choice
     carries the in-memory values through unchanged;
@@ -1032,11 +1033,12 @@ Rules:
   either (section 2: a missing entry is already cleared).
 - **On the two pre-save pages** (recovery phrase, import), the switch shows
   a proposed value. It is on by default when `Available`. A user change
-  there sets `touched`, which lives only until the key is saved.
+  there sets `touched`, which lives only until the key is saved, and on the
+  import page only until the text names another key (U3a).
 - **At save,** the intent is bound to the new id as the switch's value if
-  the availability is `Available` at that moment, and **off otherwise**. A
-  key saved while backup is unavailable (`NotReady` too) records off; it is
-  never written later without the user turning it on. The page says why the
+  the availability is `Available` at that moment, and **off otherwise, or
+  missing if nobody chose off (below)**. A key saved while backup is
+  unavailable (`NotReady` too) is never written later without the user turning it on. The page says why the
   switch is off, and if the user locks and unlocks the phone while on it,
   the switch turns on (below). If the result was `NotReady`, the app asks
   once later ("The one question", below). **Except** (round 11): when a key
@@ -1046,7 +1048,12 @@ Rules:
   while not `Available` records **missing**, as a restore does, so a
   record the user never turned off is never tombstoned. KR1's untouched
   switch with `key_backup_suspended_off` naming the id still binds off (the user's earlier
-  choice).
+  choice). **An off is saved only where somebody chose it** (U3a): with the
+  switch untouched, or moved on, a save while not `Available` records
+  **missing**, the value for "no choice saved", because an off would be read
+  as the user's own when the same key is imported again (below). It still
+  records off under `NotReady` with the switch untouched, where
+  `key_backup_ask` says that nobody chose. No new field.
 - **The Settings switch** shows and sets the persisted intent for the bound
   id. It never derives a value from availability or `touched`. Settings is
   reached only with the key unlocked (INFERRED, checked in U3b), so the
@@ -1064,14 +1071,15 @@ Rules:
   up with backup silently off; nothing is written until `Available`, and
   nothing is cleared on `NotReady`. Otherwise it records the intent
   **missing**, not off (round 10).
-  This **differs from "At save"**, which records off: for a new key there
+  This **differs from "At save"**, which can record off: for a new key there
   is no record, but a restore's record is the copy just restored from, and
   an explicit off would tombstone it at the next probe. Missing shows as
   off and never clears, so a restore never leads to a pause or off clear
   without a user choice; Settings then shows the "copy from before" state
   (turn it on, or "Keep Google backup off"). The exception is the restored
   id held in `key_backup_suspended_off`: it binds off, the user's earlier choice (D6,
-  question 19).
+  question 19). The same holds, with `Clear`, for a restored id that is still
+  the disk binding with an off the user chose (`key_backup_ask` not naming it; U3a).
 - **An import of the same key X while `key_backup_suspended_off` is X, or while the disk
   binding is X with intent off** (round 10; the second case added in round
   11, because a key-lost boot offers only the phrase import and no reset
@@ -1328,14 +1336,17 @@ backup back on (which removes the id from the list, "a write wins").
   old key's only copy.
 - **The create guard waits until the backup state is known.** On a restored
   phone, `saved_key_present` arrives late, after the backup-queue refresh.
-  `create_guard_pending` stays true while the entry has not been read:
+  The question is asked while the entry has not been read:
   - before the first probe answers (`fresh: false`);
   - while the result is `Unknown` and the entry has not been read;
   - while it is `NoPlayServices` and there is no local key.
 
   A failed probe does not count as an answer. A create or import in that
   time asks the guard question first ("Replace the saved key?"), as it does
-  today while the boot probe is pending. Wording for the unknown case is a
+  today while the boot probe is pending. As built (U3a): not through
+  `create_guard_pending`, which greys Welcome out and would do so for good
+  under `NoPlayServices`; a yes given in that time is about no record, so none
+  is listed for removal. Wording for the unknown case is a
   proposal for design review: "Graffito couldn't check for a saved key in
   Google backup. A new key may replace one there." (proposal)
 
@@ -1690,17 +1701,15 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
      `0..=2147483647` is accepted (no sign, no leading zero except `0`):
      `hardened()` (`app-core/src/derive.rs`, about lines 50-51) panics on an
      index of 2^31 or more, and nothing bounds the account before
-     `activate` today (`boot.rs`, about line 87, casts a `u64`). The screen
-     refuses `2147483648` and anything larger.
+     `activate` in the app before U3a. The screen refuses `2147483648` and
+     anything larger, and since U3a a saved value out of that range counts as
+     not saved.
    - **The screen never activates a network the material contradicts**
      (key review): `parse_key_material(material, network)` must succeed
      for the chosen network **before** any setting changes.
-   **Confirm** applies both through the existing switches (adapted in U3a
-   so that nothing is saved before the store succeeds, "Open findings"),
-   `on_set_network`
-   (`screens/settings.rs`, about line 1180) and the account picker
-   (`screens/account_picker.rs`, about line 295), which also reset the
-   notebook index to 0, then activates. **Cancel** zeroizes the verified
+   **Confirm** sets both and the notebook index 0 in memory only, then
+   activates (`confirm_restore`, `app/cloud_key.rs`); a save on the way
+   writes the previous values. **Cancel** zeroizes the verified
    material, leaves the record and every setting untouched, and returns to
    Welcome. The screen never shows the material. **A wrong account is
    recoverable**: the notebooks look empty, and the user switches accounts
@@ -1712,8 +1721,9 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
    error, a store error or a panic on that path), and never after; once
    the store has succeeded they stay, join
    the pending bind (R4), and reach disk in the bind save or any later
-   `save_config` that carries it. How U3a wires this into `activate` is
-   INFERRED and checked there. **The screen's design needs design review
+   `save_config` that carries it. **The key waits at most 5 minutes**, in a
+   slot that is wiped at Cancel, Back, another door, the time limit, and at
+   once when the app leaves the screen (U3a). **The screen's design needs design review
    in U3a** (copy and layout proposed there, not here).
    - **Cross-platform note:** the same screen is meant for iOS restores
      later (an iCloud Keychain restore also brings only the material).
@@ -2444,7 +2454,8 @@ bound** (N5 of round 6), so zero never just means "no id yet".
   - A stale job does nothing.
   - A write re-checks intent, key id and E2EE inside the job.
 - **Intent:**
-  - A key created while unavailable records intent off and is never
+  - A key created while unavailable records intent off if the switch was moved
+    off (or `key_backup_ask` is set), else missing, and is never
     written later; an import while unavailable whose record may already
     exist records missing (round 11).
   - A missing `key_cloud_backup` (an upgrade) means off, and never clears.
@@ -2499,8 +2510,8 @@ bound** (N5 of round 6), so zero never just means "no id yet".
   a local key tombstones this id on each probe until it holds. Intent
   missing with a key record for this id makes no call. `KeepCloudBackupOff`
   bumps the generation and queues a clear.
-- **The create guard** stays pending until the stamp is fresh on a phone
-  without a local key.
+- **The create guard** asks until the entry was read on a phone without a
+  local key.
 - **After a restore:** a fresh check rewrites or clears per section 4.
   **The measured order:** no local key, a key record, the check false: the
   first refresh offers the key, the restore binds intent on, no store runs
@@ -2757,8 +2768,7 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     material's prefix is refused before any setting changes (the parse
     runs first); a panic injected between Confirm and the store puts the
     previous network and account back; Confirm with testnet4 and
-    account 2 applies both through the real network switch and account
-    picker, then activates under them; the real Cancel leaves the record,
+    account 2 applies both, then activates under them; the real Cancel leaves the record,
     `config.json` and memory settings unchanged and zeroizes the material
     (asserted); a failed Keystore store puts the previous network and
     account back; a store that succeeds with the bind save failing keeps
@@ -3296,36 +3306,17 @@ builds each unit goes through this list item by item, fixes each one or
 says why it stays, and removes the closed ones. The key and encryption
 reviewer sees these again with those diffs.
 
-- **The network switch saves before `activate` (U3a).** `on_set_network`
-  (`graffito-shell/src/app/screens/settings.rs`, about lines 1184-1188)
-  sets the network and calls `save_config` at once, and nothing reverts it
-  when a later step fails. The restore screen cannot use it as is: U3a
-  applies the network and account without saving until the store has
-  succeeded, or reverts the save on any earlier failure.
-- **The account is unbounded at boot (U3a).** `boot.rs` (about line 87)
-  casts a `u64` from `config.json` to the account with no bound, and
-  `hardened()` panics at 2^31 and above. The restore screen bounds its
-  input; the boot read should refuse an out-of-range value too.
 - **O1 (U1):** a `getKey` null must not skip `deleteEntry`; the delete is
   always called, and its result decides.
-- **O2 (U3a/U1):** the delete of an `Invalidated` alias needs an in-flow
-  `load_secret_protected` that returns `KeyLost(Invalidated)`, with a
-  negative control (a healthy key plus an import makes zero deletes). A
-  failed delete clears `key_backup_replacing`.
 - **O3 (U1/U3b):** a crash between the alias delete and the blob delete
   leaves a blob with no alias. Test create and import from that state, and
   update `modals.rs` (about line 264) to match.
-- **O5 (U3a):** the restore's revert covers any failure before the store
-  succeeds, a panic included (stated in step 4a; the test is in section 7).
 - **O6 (U1):** one shared vector file feeds both the Kotlin `peek` and the
   Rust reader. No `Network::from_str_opt` in record parsing (it accepts
   "testnet"; with the material-only record this applies to any network
   value the restore screen parses). Pin the oversize number in a vector.
 - **O7 (U3b):** "damaged from then on" holds per process; a new process
   re-reads and re-decides. The text should say so where it is used.
-- **O8 (U3a):** a crash between the pre-store save and the store: an unlock
-  whose computed id equals the binding drops `key_backup_replacing` and
-  never lists it.
 - **O9 (U1):** the silent C1 load zeroizes both the Rust `Vec` and the Java
   `byte[]`; add the pause-rule trigger to its call sites, and do not log the
   length on every probe.
@@ -3343,14 +3334,17 @@ reviewer sees these again with those diffs.
 - **`getBytes()` returning the same array (U1)** is known from emulators only.
   Zero the array that was parsed, and do not rely on it reaching the object's
   own copy on a phone.
-- **O12 (U1/U3):** some section 7 tests cannot fail as written; fix each
+- **O12 (U1/U3b; the tests of U3a are fixed):** some section 7 tests cannot fail as written; fix each
   so that reverting its rule turns it red. Drop the `KEY_NOT_FOUND`
   `deleteEntry` test unless a phone shows that error: on both emulators
   `deleteEntry` returned normally for a missing alias.
-- **The material in memory while the restore screen is up (U3a).** The
-  verified material waits, unbounded, for Confirm. U3a holds it only in the
-  `Zeroizing` value, drops it on Cancel, Back, backgrounding or a timeout,
-  and asserts that in the Cancel test next to the existing zeroize check.
+- **The restore's questions have no place in the contract (U3a, before U4).**
+  The shell does step 4a (`restore_network`, `confirm_restore`,
+  `cancel_restore` in `app/cloud_key.rs`), but U2's contract has nothing a
+  screen could show or send for it. Needed, all additive: that a restored key
+  waits, the network to start with, the line for a refused account or
+  network, and the actions Confirm (network, account) and Cancel. Until then a
+  restore stops after the read, and the key goes at the time limit.
 
 ## Review findings and where they were addressed
 

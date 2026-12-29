@@ -4,6 +4,7 @@
 
 use super::money_text_tests::{add_spending, open_sweep, wallet};
 use super::review_plaintext_tests::{fill_draft, funded, funded_with_spending};
+use super::cloud_key_tests::{stamp, FakeBackup};
 use super::unlock::needs_seed;
 use super::*;
 use crate::app::boot_keys::{QuantumAnswer, ScriptedQuantum, SCRIPTED_QUANTUM, SCRIPTED_UNLOCKS};
@@ -579,38 +580,70 @@ fn notebook_sends_scans_and_public_screens_ask_nothing() {
     assert_eq!(include_str!("unlock.rs").matches("unlock_for_tap(").count(), 1);
 }
 
-/// The cloud backup's two answers that will save the key ask for it, like the
-/// switch; the ones that remove a copy, look or close do not. None of them does
-/// anything yet, asked or not.
+/// The cloud backup's two answers that will save the key ask for it, from their own
+/// dialog and only if a backup can be written; the ones that remove a copy, look or
+/// close do not. None of them does anything yet, asked or not.
 #[test]
 fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
+    use graffito_platform::keychain::{BackupEntryState as Entry, CloudAvailability as Availability, CloudBackupKind};
     const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
-    for (a, asks) in [
-        (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::BackUp), true),
-        (UiAction::ConfirmReplaceCloudBackup, true),
-        (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::NoThanks), false),
-        (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::Dismissed), false),
-        (UiAction::RefreshCloudBackup, false),
-        (UiAction::RemoveOtherCloudBackup, false),
-        (UiAction::ConfirmRemoveOtherCloudBackup, false),
-        (UiAction::KeepCloudBackupOff, false),
-        (UiAction::CancelCloudBackupQuestion, false),
-    ] {
-        let mut app = App::locked(on(funded(), Route::Settings));
-        let before = app.st.view.clone();
-        app.tap(a.clone());
-        assert_eq!((app.asked(), app.st.keys.pending_unlock.is_some()), (asks as usize, asks), "{a:?}");
-        if asks {
-            app.answer(key(ABANDON));
-            assert!(app.st.has_material() && app.st.keys.pending_unlock.is_none(), "{a:?}");
-        }
-        assert_eq!((app.asked(), &app.st.view.ui), (asks as usize, &before.ui), "{a:?}");
+    type Dialog = fn(&mut UiView);
+    let none: Dialog = |_| {};
+    let ask: Dialog = |u| u.show_cloud_backup_ask = true;
+    let replace: Dialog = |u| u.show_replace_cloud_backup = true;
+    let back_up = || UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::BackUp);
+    let backup = FakeBackup::install(CloudBackupKind::BlockStore);
+    for availability in
+        [Availability::Available, Availability::NoScreenLock, Availability::NotReady, Availability::NoPlayServices, Availability::Unknown]
+    {
+        backup.set(stamp(availability, Entry::None));
+        let can = availability == Availability::Available;
+        for (a, dialog, asks) in [
+            (back_up(), ask, can),
+            (back_up(), replace, false),
+            (back_up(), none, false),
+            (UiAction::ConfirmReplaceCloudBackup, replace, can),
+            (UiAction::ConfirmReplaceCloudBackup, ask, false),
+            (UiAction::ConfirmReplaceCloudBackup, none, false),
+            // The switch goes back while a wallet is open: no key for that.
+            (UiAction::SetIcloudBackup(true), none, false),
+            (UiAction::SetIcloudBackup(false), none, false),
+            (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::NoThanks), ask, false),
+            (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::Dismissed), ask, false),
+            (UiAction::RemoveOtherCloudBackup, none, false),
+            (UiAction::ConfirmRemoveOtherCloudBackup, none, false),
+            (UiAction::KeepCloudBackupOff, none, false),
+            (UiAction::CancelCloudBackupQuestion, replace, false),
+        ] {
+            let case = format!("{a:?} {availability:?}");
+            let mut app = App::locked(on(funded(), Route::Settings));
+            dialog(&mut app.st.view.ui);
+            app.effects();
+            let before = app.st.view.clone();
+            app.tap(a.clone());
+            assert_eq!((app.asked(), app.st.keys.pending_unlock.is_some()), (asks as usize, asks), "{case}");
+            if asks {
+                app.answer(key(ABANDON));
+                assert!(app.st.has_material() && app.st.keys.pending_unlock.is_none(), "{case}");
+            }
+            assert_eq!((app.asked(), &app.st.view.ui), (asks as usize, &before.ui), "{case}");
 
-        let mut st = on(funded(), Route::Settings);
-        st.activate(TPUB, false).unwrap();
-        assert!(!needs_seed(&a.clone().into(), &st), "{a:?}: watch-only");
-        st.forget_wallet();
-        assert!(!needs_seed(&a.clone().into(), &st), "{a:?}: no wallet");
+            let mut st = on(funded(), Route::Settings);
+            st.activate(TPUB, false).unwrap();
+            dialog(&mut st.view.ui);
+            assert!(!needs_seed(&a.clone().into(), &st), "{case}: watch-only");
+            st.forget_wallet();
+            dialog(&mut st.view.ui);
+            assert!(!needs_seed(&a.clone().into(), &st), "{case}: no wallet");
+        }
+    }
+    assert!(!needs_seed(&UiAction::RefreshCloudBackup.into(), &on(funded(), Route::Settings)));
+    // Without Google's backup the switch asks both ways, as it always did.
+    for kind in [CloudBackupKind::IcloudKeychain, CloudBackupKind::None] {
+        backup.at().kind = kind;
+        for to in [true, false] {
+            assert!(needs_seed(&UiAction::SetIcloudBackup(to).into(), &on(funded(), Route::Settings)), "{kind:?} {to}");
+        }
     }
 }
 
@@ -638,9 +671,12 @@ fn a_tap_waiting_on_a_cloud_backup_dialog_is_dropped_when_it_closes() {
             Modal::RemoveOtherGoogleBackup,
             Route::Settings,
             |u, open| u.show_remove_other_cloud_backup = open,
-            UiAction::SetIcloudBackup(true).into(),
+            SettingsAction::OpenAccountPicker.into(),
         ),
     ];
+    use graffito_platform::keychain::{BackupEntryState, CloudAvailability, CloudBackupKind};
+    let backup = FakeBackup::install(CloudBackupKind::BlockStore);
+    backup.set(stamp(CloudAvailability::Available, BackupEntryState::None));
     for (modal, screen, show, tap) in dialogs {
         for closes in [true, false] {
             let mut app = App::locked(on(funded(), screen));

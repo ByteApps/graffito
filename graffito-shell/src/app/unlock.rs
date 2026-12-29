@@ -58,9 +58,13 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
     match a {
         Action::Notebooks(NotebooksAction::OpenNotebook(_))
         | Action::Settings(SettingsAction::OpenAccountPicker)
-        // The last two save the key like the switch (docs/plans/android-cloud-backup.md, section 3).
-        | Action::Ui(UiAction::SetIcloudBackup(_) | UiAction::ConfirmReplaceCloudBackup
-            | UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::BackUp)) => true,
+            => true,
+        Action::Ui(UiAction::SetIcloudBackup(_)) => st.backup_switch_needs_key(),
+        // These save the key like the switch, from their dialog, if a backup can be
+        // written (docs/plans/android-cloud-backup.md, section 3).
+        Action::Ui(UiAction::ConfirmReplaceCloudBackup) => st.view.ui.show_replace_cloud_backup && st.backup_available(),
+        Action::Ui(UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::BackUp)) =>
+            st.view.ui.show_cloud_backup_ask && st.backup_available(),
         Action::Settings(SettingsAction::SetNetwork(n)) =>
             Network::from_str_opt(n).is_some_and(|n| n != st.network) && app_key_env().is_none(),
         Action::Settings(SettingsAction::RevealPublic) => app_key_env().is_none(),
@@ -292,6 +296,7 @@ impl State {
             return self.discard_waiting(action, crate::copy::UNLOCK_CANCELLED);
         }
         println!("cb: unlock ok");
+        self.bind_unlocked_seed(&text);
         if let Action::Ui(UiAction::SetIcloudBackup(on)) = action {
             self.view.ui.icloud_backup = on; // it may have been moved again meanwhile
         }

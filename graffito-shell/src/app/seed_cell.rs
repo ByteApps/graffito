@@ -122,6 +122,26 @@ impl HeldAnswer {
         self.take_unless_away().unwrap_or_else(|| Err("cancelled".to_string()))
     }
 
+    /// No text is in it (any more).
+    pub(in crate::app) fn is_empty(&self) -> bool {
+        self.copy().is_none()
+    }
+
+    /// The length of the text in the slot, also once this answer is dropped: `None`
+    /// when it was wiped or freed (which wipes it).
+    #[cfg(test)]
+    pub(in crate::app) fn watch_for_test(&self) -> Option<impl Fn() -> Option<usize>> {
+        let Some(Ok(Some(slot))) = &self.0 else { return None };
+        let slot = Arc::downgrade(slot);
+        Some(move || slot.upgrade().and_then(|s| s.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|t| t.len())))
+    }
+
+    /// A wiping copy of the text that waits; it goes on waiting.
+    pub(in crate::app) fn copy(&self) -> Option<Zeroizing<String>> {
+        let Some(Ok(Some(slot))) = &self.0 else { return None };
+        slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// `None` when there was a text and it went only because the app was away;
     /// a real cancel is an `Err`.
     pub(in crate::app) fn take_unless_away(self) -> Option<Result<Option<Zeroizing<String>>, String>> {

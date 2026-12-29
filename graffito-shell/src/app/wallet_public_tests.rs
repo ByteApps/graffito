@@ -400,6 +400,7 @@ fn only_listed_places_read_the_session_key() {
     const LISTED: &[(&str, usize)] = &[
         ("away.rs", 6),                   // the cell the driver made, whether the app is away (two), can it ask, the boot unlock again
         ("boot_keys.rs", 1),              // never the seed: whether the app is away
+        ("cloud_key.rs", 1),              // never the seed: a restored key waits in a slot that the background empties
         ("key_state.rs", 14),             // the cell's own functions, activate, the test copy
         ("pending.rs", 1),                // scan results of other notebooks: private notes
         ("person.rs", 4),                 // never the seed: a handle for the worker, whether the app is away
