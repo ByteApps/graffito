@@ -43,6 +43,23 @@ pub enum Route {
     NbkReview,
     NbkSent,
     NbkFaster,
+    /// The own contact card, recording one, its settings.
+    NbkOwnCard,
+    NbkRecordCard,
+    NbkCardSettings,
+    /// The contacts, a card that came in, one contact, its check words.
+    NbkContacts,
+    NbkAddContact,
+    NbkContact,
+    NbkCompare,
+    /// One note and who sent it.
+    NbkNotePage,
+    /// Closing a notebook, and the review of a card, a step or an end.
+    NbkClose,
+    NbkStepReview,
+    /// The bitcoin of all notebooks, and the sats that came with notes.
+    NbkBitcoin,
+    NbkReceivedSats,
 }
 
 /// A navigation stack that is never empty: the bottom entry is the root and

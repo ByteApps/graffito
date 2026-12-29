@@ -3762,6 +3762,119 @@ public func FfiConverterTypeNbPickRow_lift(_ buf: RustBuffer) throws -> NbPickRo
 
 
 /**
+ * The sheet "About the sender".
+ */
+public struct NbkAboutSender: Equatable, Hashable {
+    public var `open`: Bool
+    /**
+     * The address that the note was sent from. NO SOURCE yet: the engine does not give one.
+     * `None`: not known, and then the sheet has nothing about an address.
+     */
+    public var address: String?
+    public var addressLabel: String
+    /**
+     * What an address does not say. Never empty beside one.
+     */
+    public var addressNote: String
+    public var behind: NbkCardBehind
+    /**
+     * Empty for `NotAsked`.
+     */
+    public var behindText: String
+    /**
+     * "Look at this card". Empty: there is none to look at.
+     */
+    public var behindButton: String
+    /**
+     * "Write to Ana". Only for a proven contact. Empty: not offered.
+     */
+    public var writeButton: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(`open`: Bool, 
+        /**
+         * The address that the note was sent from. NO SOURCE yet: the engine does not give one.
+         * `None`: not known, and then the sheet has nothing about an address.
+         */address: String?, addressLabel: String, 
+        /**
+         * What an address does not say. Never empty beside one.
+         */addressNote: String, behind: NbkCardBehind, 
+        /**
+         * Empty for `NotAsked`.
+         */behindText: String, 
+        /**
+         * "Look at this card". Empty: there is none to look at.
+         */behindButton: String, 
+        /**
+         * "Write to Ana". Only for a proven contact. Empty: not offered.
+         */writeButton: String) {
+        self.`open` = `open`
+        self.address = address
+        self.addressLabel = addressLabel
+        self.addressNote = addressNote
+        self.behind = behind
+        self.behindText = behindText
+        self.behindButton = behindButton
+        self.writeButton = writeButton
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkAboutSender: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkAboutSender: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkAboutSender {
+        return
+            try NbkAboutSender(
+                open: FfiConverterBool.read(from: &buf), 
+                address: FfiConverterOptionString.read(from: &buf), 
+                addressLabel: FfiConverterString.read(from: &buf), 
+                addressNote: FfiConverterString.read(from: &buf), 
+                behind: FfiConverterTypeNbkCardBehind.read(from: &buf), 
+                behindText: FfiConverterString.read(from: &buf), 
+                behindButton: FfiConverterString.read(from: &buf), 
+                writeButton: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkAboutSender, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.`open`, into: &buf)
+        FfiConverterOptionString.write(value.address, into: &buf)
+        FfiConverterString.write(value.addressLabel, into: &buf)
+        FfiConverterString.write(value.addressNote, into: &buf)
+        FfiConverterTypeNbkCardBehind.write(value.behind, into: &buf)
+        FfiConverterString.write(value.behindText, into: &buf)
+        FfiConverterString.write(value.behindButton, into: &buf)
+        FfiConverterString.write(value.writeButton, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkAboutSender_lift(_ buf: RustBuffer) throws -> NbkAboutSender {
+    return try FfiConverterTypeNbkAboutSender.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkAboutSender_lower(_ value: NbkAboutSender) -> RustBuffer {
+    return FfiConverterTypeNbkAboutSender.lower(value)
+}
+
+
+/**
  * Page "Add bitcoin" (`Route::NbkAddBitcoin`).
  */
 public struct NbkAddBitcoinView: Equatable, Hashable {
@@ -3896,6 +4009,312 @@ public func FfiConverterTypeNbkAddBitcoinView_lift(_ buf: RustBuffer) throws -> 
 }
 
 
+public struct NbkAddButton: Equatable, Hashable {
+    public var add: NbkAddAs
+    public var label: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(add: NbkAddAs, label: String) {
+        self.add = add
+        self.label = label
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkAddButton: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkAddButton: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkAddButton {
+        return
+            try NbkAddButton(
+                add: FfiConverterTypeNbkAddAs.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkAddButton, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkAddAs.write(value.add, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkAddButton_lift(_ buf: RustBuffer) throws -> NbkAddButton {
+    return try FfiConverterTypeNbkAddButton.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkAddButton_lower(_ value: NbkAddButton) -> RustBuffer {
+    return FfiConverterTypeNbkAddButton.lower(value)
+}
+
+
+/**
+ * Page "Add contact" (`Route::NbkAddContact`): a card that came in as text, link, file, code or
+ * with a note.
+ */
+public struct NbkAddContactView: Equatable, Hashable {
+    /**
+     * The contact for whom it is looked at. `None`: somebody new.
+     */
+    public var whose: NbkPerson?
+    /**
+     * `Clear` comes with both fields empty: see [`Self::lock`].
+     */
+    public var fields: NbkFields
+    /**
+     * The pasted card or link.
+     */
+    public var cardText: Secret
+    public var looked: NbkLooked
+    public var title: String
+    public var text: String
+    /**
+     * The id of the card that is on the page, 64 hex digits (its hash). NEVER the card itself, its
+     * link or its name: `Debug` prints this field. It goes back in `NbkAction::AddCard`. Empty unless
+     * `Asks`.
+     */
+    public var card: String
+    /**
+     * Written on the card by whoever made it. It proves nothing.
+     */
+    public var cardName: String
+    /**
+     * What the card promises. `None`: there is no card to ask about.
+     */
+    public var cardHasProof: Bool?
+    /**
+     * Why it is asked. `None` unless `Asks`.
+     */
+    public var why: NbkWhyAsked?
+    /**
+     * Empty for a new contact.
+     */
+    public var whyText: String
+    /**
+     * It has the same keys as the card of the contact in `whose`, which is recorded elsewhere. That
+     * does not say who recorded it.
+     */
+    public var sameKeys: Bool
+    /**
+     * Another contact has this name already. Said before the words. From the contacts of the
+     * app, not from the card.
+     */
+    public var sameName: NbkPerson?
+    public var sameNameText: String
+    /**
+     * The name for the contact, as typed. It starts as the name on the card, or with a number after
+     * it if there is one of that name.
+     */
+    public var contactName: Secret
+    public var contactNameNote: String
+    public var words: NbkCheckWords
+    /**
+     * "Do the words match?", and whom to ask.
+     */
+    public var wordsTitle: String
+    public var wordsText: String
+    /**
+     * What to do if they differ, and that a card alone does not show who a person is.
+     */
+    public var wordsDetail: String
+    /**
+     * Empty unless `Asks`.
+     */
+    public var buttons: [NbkAddButton]
+    /**
+     * What notes say after adding it without comparing.
+     */
+    public var withoutText: String
+    /**
+     * "Don’t add". Empty: only back.
+     */
+    public var leaveButton: String
+    public var notice: NbkNotice
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The contact for whom it is looked at. `None`: somebody new.
+         */whose: NbkPerson?, 
+        /**
+         * `Clear` comes with both fields empty: see [`Self::lock`].
+         */fields: NbkFields, 
+        /**
+         * The pasted card or link.
+         */cardText: Secret, looked: NbkLooked, title: String, text: String, 
+        /**
+         * The id of the card that is on the page, 64 hex digits (its hash). NEVER the card itself, its
+         * link or its name: `Debug` prints this field. It goes back in `NbkAction::AddCard`. Empty unless
+         * `Asks`.
+         */card: String, 
+        /**
+         * Written on the card by whoever made it. It proves nothing.
+         */cardName: String, 
+        /**
+         * What the card promises. `None`: there is no card to ask about.
+         */cardHasProof: Bool?, 
+        /**
+         * Why it is asked. `None` unless `Asks`.
+         */why: NbkWhyAsked?, 
+        /**
+         * Empty for a new contact.
+         */whyText: String, 
+        /**
+         * It has the same keys as the card of the contact in `whose`, which is recorded elsewhere. That
+         * does not say who recorded it.
+         */sameKeys: Bool, 
+        /**
+         * Another contact has this name already. Said before the words. From the contacts of the
+         * app, not from the card.
+         */sameName: NbkPerson?, sameNameText: String, 
+        /**
+         * The name for the contact, as typed. It starts as the name on the card, or with a number after
+         * it if there is one of that name.
+         */contactName: Secret, contactNameNote: String, words: NbkCheckWords, 
+        /**
+         * "Do the words match?", and whom to ask.
+         */wordsTitle: String, wordsText: String, 
+        /**
+         * What to do if they differ, and that a card alone does not show who a person is.
+         */wordsDetail: String, 
+        /**
+         * Empty unless `Asks`.
+         */buttons: [NbkAddButton], 
+        /**
+         * What notes say after adding it without comparing.
+         */withoutText: String, 
+        /**
+         * "Don’t add". Empty: only back.
+         */leaveButton: String, notice: NbkNotice) {
+        self.whose = whose
+        self.fields = fields
+        self.cardText = cardText
+        self.looked = looked
+        self.title = title
+        self.text = text
+        self.card = card
+        self.cardName = cardName
+        self.cardHasProof = cardHasProof
+        self.why = why
+        self.whyText = whyText
+        self.sameKeys = sameKeys
+        self.sameName = sameName
+        self.sameNameText = sameNameText
+        self.contactName = contactName
+        self.contactNameNote = contactNameNote
+        self.words = words
+        self.wordsTitle = wordsTitle
+        self.wordsText = wordsText
+        self.wordsDetail = wordsDetail
+        self.buttons = buttons
+        self.withoutText = withoutText
+        self.leaveButton = leaveButton
+        self.notice = notice
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkAddContactView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkAddContactView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkAddContactView {
+        return
+            try NbkAddContactView(
+                whose: FfiConverterOptionTypeNbkPerson.read(from: &buf), 
+                fields: FfiConverterTypeNbkFields.read(from: &buf), 
+                cardText: FfiConverterTypeSecret.read(from: &buf), 
+                looked: FfiConverterTypeNbkLooked.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                card: FfiConverterString.read(from: &buf), 
+                cardName: FfiConverterString.read(from: &buf), 
+                cardHasProof: FfiConverterOptionBool.read(from: &buf), 
+                why: FfiConverterOptionTypeNbkWhyAsked.read(from: &buf), 
+                whyText: FfiConverterString.read(from: &buf), 
+                sameKeys: FfiConverterBool.read(from: &buf), 
+                sameName: FfiConverterOptionTypeNbkPerson.read(from: &buf), 
+                sameNameText: FfiConverterString.read(from: &buf), 
+                contactName: FfiConverterTypeSecret.read(from: &buf), 
+                contactNameNote: FfiConverterString.read(from: &buf), 
+                words: FfiConverterTypeNbkCheckWords.read(from: &buf), 
+                wordsTitle: FfiConverterString.read(from: &buf), 
+                wordsText: FfiConverterString.read(from: &buf), 
+                wordsDetail: FfiConverterString.read(from: &buf), 
+                buttons: FfiConverterSequenceTypeNbkAddButton.read(from: &buf), 
+                withoutText: FfiConverterString.read(from: &buf), 
+                leaveButton: FfiConverterString.read(from: &buf), 
+                notice: FfiConverterTypeNbkNotice.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkAddContactView, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeNbkPerson.write(value.whose, into: &buf)
+        FfiConverterTypeNbkFields.write(value.fields, into: &buf)
+        FfiConverterTypeSecret.write(value.cardText, into: &buf)
+        FfiConverterTypeNbkLooked.write(value.looked, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterString.write(value.card, into: &buf)
+        FfiConverterString.write(value.cardName, into: &buf)
+        FfiConverterOptionBool.write(value.cardHasProof, into: &buf)
+        FfiConverterOptionTypeNbkWhyAsked.write(value.why, into: &buf)
+        FfiConverterString.write(value.whyText, into: &buf)
+        FfiConverterBool.write(value.sameKeys, into: &buf)
+        FfiConverterOptionTypeNbkPerson.write(value.sameName, into: &buf)
+        FfiConverterString.write(value.sameNameText, into: &buf)
+        FfiConverterTypeSecret.write(value.contactName, into: &buf)
+        FfiConverterString.write(value.contactNameNote, into: &buf)
+        FfiConverterTypeNbkCheckWords.write(value.words, into: &buf)
+        FfiConverterString.write(value.wordsTitle, into: &buf)
+        FfiConverterString.write(value.wordsText, into: &buf)
+        FfiConverterString.write(value.wordsDetail, into: &buf)
+        FfiConverterSequenceTypeNbkAddButton.write(value.buttons, into: &buf)
+        FfiConverterString.write(value.withoutText, into: &buf)
+        FfiConverterString.write(value.leaveButton, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.notice, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkAddContactView_lift(_ buf: RustBuffer) throws -> NbkAddContactView {
+    return try FfiConverterTypeNbkAddContactView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkAddContactView_lower(_ value: NbkAddContactView) -> RustBuffer {
+    return FfiConverterTypeNbkAddContactView.lower(value)
+}
+
+
 public struct NbkAnswerButton: Equatable, Hashable {
     public var answer: NbkAnswer
     public var label: String
@@ -3947,6 +4366,189 @@ public func FfiConverterTypeNbkAnswerButton_lift(_ buf: RustBuffer) throws -> Nb
 #endif
 @Sendable public func FfiConverterTypeNbkAnswerButton_lower(_ value: NbkAnswerButton) -> RustBuffer {
     return FfiConverterTypeNbkAnswerButton.lower(value)
+}
+
+
+public struct NbkBitcoinRow: Equatable, Hashable {
+    public var number: UInt32
+    public var name: String
+    /**
+     * `None`: not known, never shown as 0.
+     */
+    public var sats: UInt64?
+    public var line: String
+    public var archived: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, name: String, 
+        /**
+         * `None`: not known, never shown as 0.
+         */sats: UInt64?, line: String, archived: Bool) {
+        self.number = number
+        self.name = name
+        self.sats = sats
+        self.line = line
+        self.archived = archived
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkBitcoinRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkBitcoinRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkBitcoinRow {
+        return
+            try NbkBitcoinRow(
+                number: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                sats: FfiConverterOptionUInt64.read(from: &buf), 
+                line: FfiConverterString.read(from: &buf), 
+                archived: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkBitcoinRow, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionUInt64.write(value.sats, into: &buf)
+        FfiConverterString.write(value.line, into: &buf)
+        FfiConverterBool.write(value.archived, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkBitcoinRow_lift(_ buf: RustBuffer) throws -> NbkBitcoinRow {
+    return try FfiConverterTypeNbkBitcoinRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkBitcoinRow_lower(_ value: NbkBitcoinRow) -> RustBuffer {
+    return FfiConverterTypeNbkBitcoinRow.lower(value)
+}
+
+
+/**
+ * Page "Bitcoin" (`Route::NbkBitcoin`): what all notebooks have.
+ */
+public struct NbkBitcoinView: Equatable, Hashable {
+    /**
+     * Of all rows. `None` as soon as one is not known: a smaller sum is never shown as the whole. Set
+     * only by [`Self::set_rows`].
+     */
+    public var total: UInt64?
+    /**
+     * "All notebooks: 34,345 sats"
+     */
+    public var totalLine: String
+    /**
+     * How many are not known.
+     */
+    public var notKnown: UInt32
+    /**
+     * Empty: all are known.
+     */
+    public var notKnownText: String
+    /**
+     * Also the archived ones, which can have bitcoin too.
+     */
+    public var rows: [NbkBitcoinRow]
+    /**
+     * Instead of the rows when there is none.
+     */
+    public var emptyText: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Of all rows. `None` as soon as one is not known: a smaller sum is never shown as the whole. Set
+         * only by [`Self::set_rows`].
+         */total: UInt64?, 
+        /**
+         * "All notebooks: 34,345 sats"
+         */totalLine: String, 
+        /**
+         * How many are not known.
+         */notKnown: UInt32, 
+        /**
+         * Empty: all are known.
+         */notKnownText: String, 
+        /**
+         * Also the archived ones, which can have bitcoin too.
+         */rows: [NbkBitcoinRow], 
+        /**
+         * Instead of the rows when there is none.
+         */emptyText: String) {
+        self.total = total
+        self.totalLine = totalLine
+        self.notKnown = notKnown
+        self.notKnownText = notKnownText
+        self.rows = rows
+        self.emptyText = emptyText
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkBitcoinView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkBitcoinView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkBitcoinView {
+        return
+            try NbkBitcoinView(
+                total: FfiConverterOptionUInt64.read(from: &buf), 
+                totalLine: FfiConverterString.read(from: &buf), 
+                notKnown: FfiConverterUInt32.read(from: &buf), 
+                notKnownText: FfiConverterString.read(from: &buf), 
+                rows: FfiConverterSequenceTypeNbkBitcoinRow.read(from: &buf), 
+                emptyText: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkBitcoinView, into buf: inout [UInt8]) {
+        FfiConverterOptionUInt64.write(value.total, into: &buf)
+        FfiConverterString.write(value.totalLine, into: &buf)
+        FfiConverterUInt32.write(value.notKnown, into: &buf)
+        FfiConverterString.write(value.notKnownText, into: &buf)
+        FfiConverterSequenceTypeNbkBitcoinRow.write(value.rows, into: &buf)
+        FfiConverterString.write(value.emptyText, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkBitcoinView_lift(_ buf: RustBuffer) throws -> NbkBitcoinView {
+    return try FfiConverterTypeNbkBitcoinView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkBitcoinView_lower(_ value: NbkBitcoinView) -> RustBuffer {
+    return FfiConverterTypeNbkBitcoinView.lower(value)
 }
 
 
@@ -4020,6 +4622,1237 @@ public func FfiConverterTypeNbkCard_lift(_ buf: RustBuffer) throws -> NbkCard {
 #endif
 @Sendable public func FfiConverterTypeNbkCard_lower(_ value: NbkCard) -> RustBuffer {
     return FfiConverterTypeNbkCard.lower(value)
+}
+
+
+public struct NbkCardAnswerButton: Equatable, Hashable {
+    public var answer: NbkCardAnswer
+    public var label: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(answer: NbkCardAnswer, label: String) {
+        self.answer = answer
+        self.label = label
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkCardAnswerButton: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardAnswerButton: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardAnswerButton {
+        return
+            try NbkCardAnswerButton(
+                answer: FfiConverterTypeNbkCardAnswer.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkCardAnswerButton, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkCardAnswer.write(value.answer, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardAnswerButton_lift(_ buf: RustBuffer) throws -> NbkCardAnswerButton {
+    return try FfiConverterTypeNbkCardAnswerButton.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardAnswerButton_lower(_ value: NbkCardAnswerButton) -> RustBuffer {
+    return FfiConverterTypeNbkCardAnswerButton.lower(value)
+}
+
+
+/**
+ * A card record on the chain of this notebook that was not made on this device, and that is not
+ * taken for an own card.
+ */
+public struct NbkCardNotMadeHere: Equatable, Hashable {
+    /**
+     * The id of its transaction.
+     */
+    public var id: String
+    /**
+     * Empty: only a fingerprint is there, or it has no name. It proves nothing.
+     */
+    public var name: String
+    public var line: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The id of its transaction.
+         */id: String, 
+        /**
+         * Empty: only a fingerprint is there, or it has no name. It proves nothing.
+         */name: String, line: String) {
+        self.id = id
+        self.name = name
+        self.line = line
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkCardNotMadeHere: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardNotMadeHere: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardNotMadeHere {
+        return
+            try NbkCardNotMadeHere(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                line: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkCardNotMadeHere, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.line, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardNotMadeHere_lift(_ buf: RustBuffer) throws -> NbkCardNotMadeHere {
+    return try FfiConverterTypeNbkCardNotMadeHere.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardNotMadeHere_lower(_ value: NbkCardNotMadeHere) -> RustBuffer {
+    return FfiConverterTypeNbkCardNotMadeHere.lower(value)
+}
+
+
+public struct NbkCardQuestion: Equatable, Hashable {
+    public var ask: NbkCardAsk
+    public var title: String
+    public var text: String
+    /**
+     * What the question is about. Their `key`s go back in the answer: another list counts for
+     * nothing. Empty for the sender proof.
+     */
+    public var cards: [NbkCard]
+    /**
+     * In the order to show them. The first one changes nothing. Empty exactly for `Nothing`.
+     */
+    public var answers: [NbkCardAnswerButton]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ask: NbkCardAsk, title: String, text: String, 
+        /**
+         * What the question is about. Their `key`s go back in the answer: another list counts for
+         * nothing. Empty for the sender proof.
+         */cards: [NbkCard], 
+        /**
+         * In the order to show them. The first one changes nothing. Empty exactly for `Nothing`.
+         */answers: [NbkCardAnswerButton]) {
+        self.ask = ask
+        self.title = title
+        self.text = text
+        self.cards = cards
+        self.answers = answers
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkCardQuestion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardQuestion: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardQuestion {
+        return
+            try NbkCardQuestion(
+                ask: FfiConverterTypeNbkCardAsk.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                cards: FfiConverterSequenceTypeNbkCard.read(from: &buf), 
+                answers: FfiConverterSequenceTypeNbkCardAnswerButton.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkCardQuestion, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkCardAsk.write(value.ask, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterSequenceTypeNbkCard.write(value.cards, into: &buf)
+        FfiConverterSequenceTypeNbkCardAnswerButton.write(value.answers, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardQuestion_lift(_ buf: RustBuffer) throws -> NbkCardQuestion {
+    return try FfiConverterTypeNbkCardQuestion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardQuestion_lower(_ value: NbkCardQuestion) -> RustBuffer {
+    return FfiConverterTypeNbkCardQuestion.lower(value)
+}
+
+
+/**
+ * Page "Card settings" (`Route::NbkCardSettings`).
+ */
+public struct NbkCardSettingsView: Equatable, Hashable {
+    public var number: UInt32
+    public var name: String
+    public var senderProof: NbkSenderProof
+    /**
+     * What it does. The same whether it is on or off.
+     */
+    public var proofText: String
+    /**
+     * What the present card on the chain promises. `None`: there is no card, or it is not known.
+     * It can differ from the setting until the card is recorded again.
+     */
+    public var cardHasProof: Bool?
+    /**
+     * About what recording the card again costs, and what a private note costs more with the proof.
+     * Estimates that have NO SOURCE yet: `None` is not known, never 0.
+     */
+    public var about: UInt64?
+    public var aboutPerNote: UInt64?
+    public var costText: String
+    /**
+     * The card has to be recorded again, and why. The button is that of `NbkNotice::way_out`.
+     */
+    public var recordFirst: NbkWhyRecord?
+    public var recordFirstNotice: NbkNotice
+    public var newCardText: String
+    /**
+     * "Make a new card…"
+     */
+    public var newCardButton: String
+    /**
+     * [`Self::may_make_card`]
+     */
+    public var canMakeCard: Bool
+    public var refused: NbkNoCard?
+    public var refusedNotice: NbkNotice
+    public var question: NbkCardQuestion
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, name: String, senderProof: NbkSenderProof, 
+        /**
+         * What it does. The same whether it is on or off.
+         */proofText: String, 
+        /**
+         * What the present card on the chain promises. `None`: there is no card, or it is not known.
+         * It can differ from the setting until the card is recorded again.
+         */cardHasProof: Bool?, 
+        /**
+         * About what recording the card again costs, and what a private note costs more with the proof.
+         * Estimates that have NO SOURCE yet: `None` is not known, never 0.
+         */about: UInt64?, aboutPerNote: UInt64?, costText: String, 
+        /**
+         * The card has to be recorded again, and why. The button is that of `NbkNotice::way_out`.
+         */recordFirst: NbkWhyRecord?, recordFirstNotice: NbkNotice, newCardText: String, 
+        /**
+         * "Make a new card…"
+         */newCardButton: String, 
+        /**
+         * [`Self::may_make_card`]
+         */canMakeCard: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion) {
+        self.number = number
+        self.name = name
+        self.senderProof = senderProof
+        self.proofText = proofText
+        self.cardHasProof = cardHasProof
+        self.about = about
+        self.aboutPerNote = aboutPerNote
+        self.costText = costText
+        self.recordFirst = recordFirst
+        self.recordFirstNotice = recordFirstNotice
+        self.newCardText = newCardText
+        self.newCardButton = newCardButton
+        self.canMakeCard = canMakeCard
+        self.refused = refused
+        self.refusedNotice = refusedNotice
+        self.question = question
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkCardSettingsView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardSettingsView {
+        return
+            try NbkCardSettingsView(
+                number: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                senderProof: FfiConverterTypeNbkSenderProof.read(from: &buf), 
+                proofText: FfiConverterString.read(from: &buf), 
+                cardHasProof: FfiConverterOptionBool.read(from: &buf), 
+                about: FfiConverterOptionUInt64.read(from: &buf), 
+                aboutPerNote: FfiConverterOptionUInt64.read(from: &buf), 
+                costText: FfiConverterString.read(from: &buf), 
+                recordFirst: FfiConverterOptionTypeNbkWhyRecord.read(from: &buf), 
+                recordFirstNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                newCardText: FfiConverterString.read(from: &buf), 
+                newCardButton: FfiConverterString.read(from: &buf), 
+                canMakeCard: FfiConverterBool.read(from: &buf), 
+                refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
+                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                question: FfiConverterTypeNbkCardQuestion.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkCardSettingsView, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeNbkSenderProof.write(value.senderProof, into: &buf)
+        FfiConverterString.write(value.proofText, into: &buf)
+        FfiConverterOptionBool.write(value.cardHasProof, into: &buf)
+        FfiConverterOptionUInt64.write(value.about, into: &buf)
+        FfiConverterOptionUInt64.write(value.aboutPerNote, into: &buf)
+        FfiConverterString.write(value.costText, into: &buf)
+        FfiConverterOptionTypeNbkWhyRecord.write(value.recordFirst, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.recordFirstNotice, into: &buf)
+        FfiConverterString.write(value.newCardText, into: &buf)
+        FfiConverterString.write(value.newCardButton, into: &buf)
+        FfiConverterBool.write(value.canMakeCard, into: &buf)
+        FfiConverterOptionTypeNbkNoCard.write(value.refused, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
+        FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardSettingsView_lift(_ buf: RustBuffer) throws -> NbkCardSettingsView {
+    return try FfiConverterTypeNbkCardSettingsView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardSettingsView_lower(_ value: NbkCardSettingsView) -> RustBuffer {
+    return FfiConverterTypeNbkCardSettingsView.lower(value)
+}
+
+
+/**
+ * The eight check words of a card (NOTE-FORMAT 7.5), always all of them, in order and with their
+ * numbers from 1. `Debug` withholds them.
+ */
+public struct NbkCheckWords: Equatable, Hashable {
+    /**
+     * Eight, or none.
+     */
+    public var words: [String]
+    /**
+     * That they are not a recovery phrase. Shown wherever the words are; empty exactly without
+     * them.
+     */
+    public var notAPhrase: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Eight, or none.
+         */words: [String], 
+        /**
+         * That they are not a recovery phrase. Shown wherever the words are; empty exactly without
+         * them.
+         */notAPhrase: String) {
+        self.words = words
+        self.notAPhrase = notAPhrase
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkCheckWords: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCheckWords: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCheckWords {
+        return
+            try NbkCheckWords(
+                words: FfiConverterSequenceString.read(from: &buf), 
+                notAPhrase: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkCheckWords, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.words, into: &buf)
+        FfiConverterString.write(value.notAPhrase, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCheckWords_lift(_ buf: RustBuffer) throws -> NbkCheckWords {
+    return try FfiConverterTypeNbkCheckWords.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCheckWords_lower(_ value: NbkCheckWords) -> RustBuffer {
+    return FfiConverterTypeNbkCheckWords.lower(value)
+}
+
+
+public struct NbkCloseChoice: Equatable, Hashable {
+    public var number: UInt32
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, name: String) {
+        self.number = number
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkCloseChoice: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCloseChoice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCloseChoice {
+        return
+            try NbkCloseChoice(
+                number: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkCloseChoice, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCloseChoice_lift(_ buf: RustBuffer) throws -> NbkCloseChoice {
+    return try FfiConverterTypeNbkCloseChoice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCloseChoice_lower(_ value: NbkCloseChoice) -> RustBuffer {
+    return FfiConverterTypeNbkCloseChoice.lower(value)
+}
+
+
+/**
+ * Page "Close notebook" (`Route::NbkClose`). Its amounts are what the engine says of the transaction
+ * that it made to look at; NONE is read from signed bytes, and none is worked out from the others.
+ * What counts is on the review.
+ */
+public struct NbkCloseView: Equatable, Hashable {
+    public var number: UInt32
+    public var name: String
+    public var title: String
+    public var intro: String
+    public var to: NbkCloseTo
+    /**
+     * The other notebooks that can take it.
+     */
+    public var notebooks: [NbkCloseChoice]
+    /**
+     * `Clear` comes with an empty `address`: see [`Self::lock`].
+     */
+    public var fields: NbkFields
+    /**
+     * As typed or pasted.
+     */
+    public var address: Secret
+    public var inNotebook: UInt64?
+    public var fee: UInt64?
+    public var arrives: UInt64?
+    public var lines: [NbkSumLine]
+    /**
+     * What stays behind and why. Coins that a waiting transaction uses are in it, and never in its
+     * sum: closing does not wait for them.
+     */
+    public var stays: NbkStays
+    /**
+     * About the small ones. Empty: none.
+     */
+    public var staysDetail: String
+    /**
+     * What waiting transactions hold, by name. Empty: nothing.
+     */
+    public var waitingText: String
+    /**
+     * That bitcoin which arrives in the meantime stays in this notebook.
+     */
+    public var arrivingText: String
+    public var contactsText: String
+    public var reviewButton: String
+    public var canReview: Bool
+    /**
+     * Also `JoinFirst`, `SearchFirst` and `WaitForABlock`: closing can take several steps.
+     */
+    public var refused: NbkRefused?
+    public var refusedNotice: NbkNotice
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, name: String, title: String, intro: String, to: NbkCloseTo, 
+        /**
+         * The other notebooks that can take it.
+         */notebooks: [NbkCloseChoice], 
+        /**
+         * `Clear` comes with an empty `address`: see [`Self::lock`].
+         */fields: NbkFields, 
+        /**
+         * As typed or pasted.
+         */address: Secret, inNotebook: UInt64?, fee: UInt64?, arrives: UInt64?, lines: [NbkSumLine], 
+        /**
+         * What stays behind and why. Coins that a waiting transaction uses are in it, and never in its
+         * sum: closing does not wait for them.
+         */stays: NbkStays, 
+        /**
+         * About the small ones. Empty: none.
+         */staysDetail: String, 
+        /**
+         * What waiting transactions hold, by name. Empty: nothing.
+         */waitingText: String, 
+        /**
+         * That bitcoin which arrives in the meantime stays in this notebook.
+         */arrivingText: String, contactsText: String, reviewButton: String, canReview: Bool, 
+        /**
+         * Also `JoinFirst`, `SearchFirst` and `WaitForABlock`: closing can take several steps.
+         */refused: NbkRefused?, refusedNotice: NbkNotice) {
+        self.number = number
+        self.name = name
+        self.title = title
+        self.intro = intro
+        self.to = to
+        self.notebooks = notebooks
+        self.fields = fields
+        self.address = address
+        self.inNotebook = inNotebook
+        self.fee = fee
+        self.arrives = arrives
+        self.lines = lines
+        self.stays = stays
+        self.staysDetail = staysDetail
+        self.waitingText = waitingText
+        self.arrivingText = arrivingText
+        self.contactsText = contactsText
+        self.reviewButton = reviewButton
+        self.canReview = canReview
+        self.refused = refused
+        self.refusedNotice = refusedNotice
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkCloseView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCloseView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCloseView {
+        return
+            try NbkCloseView(
+                number: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                intro: FfiConverterString.read(from: &buf), 
+                to: FfiConverterTypeNbkCloseTo.read(from: &buf), 
+                notebooks: FfiConverterSequenceTypeNbkCloseChoice.read(from: &buf), 
+                fields: FfiConverterTypeNbkFields.read(from: &buf), 
+                address: FfiConverterTypeSecret.read(from: &buf), 
+                inNotebook: FfiConverterOptionUInt64.read(from: &buf), 
+                fee: FfiConverterOptionUInt64.read(from: &buf), 
+                arrives: FfiConverterOptionUInt64.read(from: &buf), 
+                lines: FfiConverterSequenceTypeNbkSumLine.read(from: &buf), 
+                stays: FfiConverterTypeNbkStays.read(from: &buf), 
+                staysDetail: FfiConverterString.read(from: &buf), 
+                waitingText: FfiConverterString.read(from: &buf), 
+                arrivingText: FfiConverterString.read(from: &buf), 
+                contactsText: FfiConverterString.read(from: &buf), 
+                reviewButton: FfiConverterString.read(from: &buf), 
+                canReview: FfiConverterBool.read(from: &buf), 
+                refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
+                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkCloseView, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.intro, into: &buf)
+        FfiConverterTypeNbkCloseTo.write(value.to, into: &buf)
+        FfiConverterSequenceTypeNbkCloseChoice.write(value.notebooks, into: &buf)
+        FfiConverterTypeNbkFields.write(value.fields, into: &buf)
+        FfiConverterTypeSecret.write(value.address, into: &buf)
+        FfiConverterOptionUInt64.write(value.inNotebook, into: &buf)
+        FfiConverterOptionUInt64.write(value.fee, into: &buf)
+        FfiConverterOptionUInt64.write(value.arrives, into: &buf)
+        FfiConverterSequenceTypeNbkSumLine.write(value.lines, into: &buf)
+        FfiConverterTypeNbkStays.write(value.stays, into: &buf)
+        FfiConverterString.write(value.staysDetail, into: &buf)
+        FfiConverterString.write(value.waitingText, into: &buf)
+        FfiConverterString.write(value.arrivingText, into: &buf)
+        FfiConverterString.write(value.contactsText, into: &buf)
+        FfiConverterString.write(value.reviewButton, into: &buf)
+        FfiConverterBool.write(value.canReview, into: &buf)
+        FfiConverterOptionTypeNbkRefused.write(value.refused, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCloseView_lift(_ buf: RustBuffer) throws -> NbkCloseView {
+    return try FfiConverterTypeNbkCloseView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCloseView_lower(_ value: NbkCloseView) -> RustBuffer {
+    return FfiConverterTypeNbkCloseView.lower(value)
+}
+
+
+/**
+ * Page "Compare words" (`Route::NbkCompare`) for a card that a contact has.
+ */
+public struct NbkCompareView: Equatable, Hashable {
+    public var person: NbkPerson?
+    /**
+     * The id of the card whose words these are: as [`NbkAddContactView::card`], NEVER the card itself.
+     * It goes back in `NbkAction::WordsSaid`, so that a card that came since is not taken for the
+     * compared one.
+     */
+    public var card: String
+    public var words: NbkCheckWords
+    public var text: String
+    /**
+     * What to do if they differ, and what that means for notes that were sent.
+     */
+    public var ifDifferent: String
+    public var matchButton: String
+    public var differButton: String
+    public var notice: NbkNotice
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(person: NbkPerson?, 
+        /**
+         * The id of the card whose words these are: as [`NbkAddContactView::card`], NEVER the card itself.
+         * It goes back in `NbkAction::WordsSaid`, so that a card that came since is not taken for the
+         * compared one.
+         */card: String, words: NbkCheckWords, text: String, 
+        /**
+         * What to do if they differ, and what that means for notes that were sent.
+         */ifDifferent: String, matchButton: String, differButton: String, notice: NbkNotice) {
+        self.person = person
+        self.card = card
+        self.words = words
+        self.text = text
+        self.ifDifferent = ifDifferent
+        self.matchButton = matchButton
+        self.differButton = differButton
+        self.notice = notice
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkCompareView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCompareView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCompareView {
+        return
+            try NbkCompareView(
+                person: FfiConverterOptionTypeNbkPerson.read(from: &buf), 
+                card: FfiConverterString.read(from: &buf), 
+                words: FfiConverterTypeNbkCheckWords.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                ifDifferent: FfiConverterString.read(from: &buf), 
+                matchButton: FfiConverterString.read(from: &buf), 
+                differButton: FfiConverterString.read(from: &buf), 
+                notice: FfiConverterTypeNbkNotice.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkCompareView, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeNbkPerson.write(value.person, into: &buf)
+        FfiConverterString.write(value.card, into: &buf)
+        FfiConverterTypeNbkCheckWords.write(value.words, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterString.write(value.ifDifferent, into: &buf)
+        FfiConverterString.write(value.matchButton, into: &buf)
+        FfiConverterString.write(value.differButton, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.notice, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCompareView_lift(_ buf: RustBuffer) throws -> NbkCompareView {
+    return try FfiConverterTypeNbkCompareView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCompareView_lower(_ value: NbkCompareView) -> RustBuffer {
+    return FfiConverterTypeNbkCompareView.lower(value)
+}
+
+
+public struct NbkContactAnswerButton: Equatable, Hashable {
+    public var answer: NbkContactAnswer
+    public var label: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(answer: NbkContactAnswer, label: String) {
+        self.answer = answer
+        self.label = label
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkContactAnswerButton: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactAnswerButton: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactAnswerButton {
+        return
+            try NbkContactAnswerButton(
+                answer: FfiConverterTypeNbkContactAnswer.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkContactAnswerButton, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkContactAnswer.write(value.answer, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactAnswerButton_lift(_ buf: RustBuffer) throws -> NbkContactAnswerButton {
+    return try FfiConverterTypeNbkContactAnswerButton.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactAnswerButton_lower(_ value: NbkContactAnswerButton) -> RustBuffer {
+    return FfiConverterTypeNbkContactAnswerButton.lower(value)
+}
+
+
+public struct NbkContactQuestion: Equatable, Hashable {
+    public var ask: NbkContactAsk
+    public var title: String
+    public var text: String
+    public var answers: [NbkContactAnswerButton]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ask: NbkContactAsk, title: String, text: String, answers: [NbkContactAnswerButton]) {
+        self.ask = ask
+        self.title = title
+        self.text = text
+        self.answers = answers
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkContactQuestion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactQuestion: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactQuestion {
+        return
+            try NbkContactQuestion(
+                ask: FfiConverterTypeNbkContactAsk.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                answers: FfiConverterSequenceTypeNbkContactAnswerButton.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkContactQuestion, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkContactAsk.write(value.ask, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterSequenceTypeNbkContactAnswerButton.write(value.answers, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactQuestion_lift(_ buf: RustBuffer) throws -> NbkContactQuestion {
+    return try FfiConverterTypeNbkContactQuestion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactQuestion_lower(_ value: NbkContactQuestion) -> RustBuffer {
+    return FfiConverterTypeNbkContactQuestion.lower(value)
+}
+
+
+public struct NbkContactRow: Equatable, Hashable {
+    public var person: NbkPerson
+    public var compared: NbkCompared
+    public var chain: NbkContactChain
+    /**
+     * The next card was not accepted, and nothing is taken over until the owner accepts one.
+     */
+    public var stopped: Bool
+    /**
+     * "Words not compared" first, wherever that is so, then the most pressing of the other two.
+     */
+    public var line: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(person: NbkPerson, compared: NbkCompared, chain: NbkContactChain, 
+        /**
+         * The next card was not accepted, and nothing is taken over until the owner accepts one.
+         */stopped: Bool, 
+        /**
+         * "Words not compared" first, wherever that is so, then the most pressing of the other two.
+         */line: String) {
+        self.person = person
+        self.compared = compared
+        self.chain = chain
+        self.stopped = stopped
+        self.line = line
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkContactRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactRow {
+        return
+            try NbkContactRow(
+                person: FfiConverterTypeNbkPerson.read(from: &buf), 
+                compared: FfiConverterTypeNbkCompared.read(from: &buf), 
+                chain: FfiConverterTypeNbkContactChain.read(from: &buf), 
+                stopped: FfiConverterBool.read(from: &buf), 
+                line: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkContactRow, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkPerson.write(value.person, into: &buf)
+        FfiConverterTypeNbkCompared.write(value.compared, into: &buf)
+        FfiConverterTypeNbkContactChain.write(value.chain, into: &buf)
+        FfiConverterBool.write(value.stopped, into: &buf)
+        FfiConverterString.write(value.line, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactRow_lift(_ buf: RustBuffer) throws -> NbkContactRow {
+    return try FfiConverterTypeNbkContactRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactRow_lower(_ value: NbkContactRow) -> RustBuffer {
+    return FfiConverterTypeNbkContactRow.lower(value)
+}
+
+
+/**
+ * Page of one contact (`Route::NbkContact`).
+ */
+public struct NbkContactView: Equatable, Hashable {
+    /**
+     * `None`: no such contact, or locked.
+     */
+    public var person: NbkPerson?
+    /**
+     * `Clear` comes with an empty `name`: see [`Self::lock`].
+     */
+    public var fields: NbkFields
+    /**
+     * The field for the name, as typed.
+     */
+    public var name: Secret
+    public var compared: NbkCompared
+    /**
+     * "Words not compared. …" The doubt is first.
+     */
+    public var comparedText: String
+    public var compareButton: String
+    public var cardHasProof: Bool
+    /**
+     * The newest card has another name than the contact. A proposal: the name stays until the owner
+     * changes it. Empty: none.
+     */
+    public var proposedName: String
+    public var proposedNameText: String
+    public var chain: NbkContactChain
+    /**
+     * Empty: nothing to say.
+     */
+    public var chainText: String
+    /**
+     * The next card was not accepted. Nothing is taken over until the owner accepts one by hand.
+     */
+    public var stopped: Bool
+    /**
+     * Why, if it was found now. `None` with `stopped`: not known any more.
+     */
+    public var notTaken: NbkNotTaken?
+    /**
+     * The other contact in `not_taken`.
+     */
+    public var other: NbkPerson?
+    public var stoppedNotice: NbkNotice
+    /**
+     * "Look at their new card…". Empty: not offered.
+     */
+    public var newCardButton: String
+    /**
+     * Whether a private note can be sealed for them. `None`: not known, or locked.
+     */
+    public var canGetPrivate: NbkHasCard?
+    public var writeButton: String
+    public var removeButton: String
+    public var notice: NbkNotice
+    public var question: NbkContactQuestion
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `None`: no such contact, or locked.
+         */person: NbkPerson?, 
+        /**
+         * `Clear` comes with an empty `name`: see [`Self::lock`].
+         */fields: NbkFields, 
+        /**
+         * The field for the name, as typed.
+         */name: Secret, compared: NbkCompared, 
+        /**
+         * "Words not compared. …" The doubt is first.
+         */comparedText: String, compareButton: String, cardHasProof: Bool, 
+        /**
+         * The newest card has another name than the contact. A proposal: the name stays until the owner
+         * changes it. Empty: none.
+         */proposedName: String, proposedNameText: String, chain: NbkContactChain, 
+        /**
+         * Empty: nothing to say.
+         */chainText: String, 
+        /**
+         * The next card was not accepted. Nothing is taken over until the owner accepts one by hand.
+         */stopped: Bool, 
+        /**
+         * Why, if it was found now. `None` with `stopped`: not known any more.
+         */notTaken: NbkNotTaken?, 
+        /**
+         * The other contact in `not_taken`.
+         */other: NbkPerson?, stoppedNotice: NbkNotice, 
+        /**
+         * "Look at their new card…". Empty: not offered.
+         */newCardButton: String, 
+        /**
+         * Whether a private note can be sealed for them. `None`: not known, or locked.
+         */canGetPrivate: NbkHasCard?, writeButton: String, removeButton: String, notice: NbkNotice, question: NbkContactQuestion) {
+        self.person = person
+        self.fields = fields
+        self.name = name
+        self.compared = compared
+        self.comparedText = comparedText
+        self.compareButton = compareButton
+        self.cardHasProof = cardHasProof
+        self.proposedName = proposedName
+        self.proposedNameText = proposedNameText
+        self.chain = chain
+        self.chainText = chainText
+        self.stopped = stopped
+        self.notTaken = notTaken
+        self.other = other
+        self.stoppedNotice = stoppedNotice
+        self.newCardButton = newCardButton
+        self.canGetPrivate = canGetPrivate
+        self.writeButton = writeButton
+        self.removeButton = removeButton
+        self.notice = notice
+        self.question = question
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkContactView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactView {
+        return
+            try NbkContactView(
+                person: FfiConverterOptionTypeNbkPerson.read(from: &buf), 
+                fields: FfiConverterTypeNbkFields.read(from: &buf), 
+                name: FfiConverterTypeSecret.read(from: &buf), 
+                compared: FfiConverterTypeNbkCompared.read(from: &buf), 
+                comparedText: FfiConverterString.read(from: &buf), 
+                compareButton: FfiConverterString.read(from: &buf), 
+                cardHasProof: FfiConverterBool.read(from: &buf), 
+                proposedName: FfiConverterString.read(from: &buf), 
+                proposedNameText: FfiConverterString.read(from: &buf), 
+                chain: FfiConverterTypeNbkContactChain.read(from: &buf), 
+                chainText: FfiConverterString.read(from: &buf), 
+                stopped: FfiConverterBool.read(from: &buf), 
+                notTaken: FfiConverterOptionTypeNbkNotTaken.read(from: &buf), 
+                other: FfiConverterOptionTypeNbkPerson.read(from: &buf), 
+                stoppedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                newCardButton: FfiConverterString.read(from: &buf), 
+                canGetPrivate: FfiConverterOptionTypeNbkHasCard.read(from: &buf), 
+                writeButton: FfiConverterString.read(from: &buf), 
+                removeButton: FfiConverterString.read(from: &buf), 
+                notice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                question: FfiConverterTypeNbkContactQuestion.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkContactView, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeNbkPerson.write(value.person, into: &buf)
+        FfiConverterTypeNbkFields.write(value.fields, into: &buf)
+        FfiConverterTypeSecret.write(value.name, into: &buf)
+        FfiConverterTypeNbkCompared.write(value.compared, into: &buf)
+        FfiConverterString.write(value.comparedText, into: &buf)
+        FfiConverterString.write(value.compareButton, into: &buf)
+        FfiConverterBool.write(value.cardHasProof, into: &buf)
+        FfiConverterString.write(value.proposedName, into: &buf)
+        FfiConverterString.write(value.proposedNameText, into: &buf)
+        FfiConverterTypeNbkContactChain.write(value.chain, into: &buf)
+        FfiConverterString.write(value.chainText, into: &buf)
+        FfiConverterBool.write(value.stopped, into: &buf)
+        FfiConverterOptionTypeNbkNotTaken.write(value.notTaken, into: &buf)
+        FfiConverterOptionTypeNbkPerson.write(value.other, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.stoppedNotice, into: &buf)
+        FfiConverterString.write(value.newCardButton, into: &buf)
+        FfiConverterOptionTypeNbkHasCard.write(value.canGetPrivate, into: &buf)
+        FfiConverterString.write(value.writeButton, into: &buf)
+        FfiConverterString.write(value.removeButton, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.notice, into: &buf)
+        FfiConverterTypeNbkContactQuestion.write(value.question, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactView_lift(_ buf: RustBuffer) throws -> NbkContactView {
+    return try FfiConverterTypeNbkContactView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactView_lower(_ value: NbkContactView) -> RustBuffer {
+    return FfiConverterTypeNbkContactView.lower(value)
+}
+
+
+/**
+ * Page "Contacts" (`Route::NbkContacts`).
+ */
+public struct NbkContactsView: Equatable, Hashable {
+    public var rows: [NbkContactRow]
+    /**
+     * Instead of the rows when there is none.
+     */
+    public var empty: NbkNotice
+    public var addButton: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(rows: [NbkContactRow], 
+        /**
+         * Instead of the rows when there is none.
+         */empty: NbkNotice, addButton: String) {
+        self.rows = rows
+        self.empty = empty
+        self.addButton = addButton
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkContactsView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactsView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactsView {
+        return
+            try NbkContactsView(
+                rows: FfiConverterSequenceTypeNbkContactRow.read(from: &buf), 
+                empty: FfiConverterTypeNbkNotice.read(from: &buf), 
+                addButton: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkContactsView, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeNbkContactRow.write(value.rows, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.empty, into: &buf)
+        FfiConverterString.write(value.addButton, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactsView_lift(_ buf: RustBuffer) throws -> NbkContactsView {
+    return try FfiConverterTypeNbkContactsView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactsView_lower(_ value: NbkContactsView) -> RustBuffer {
+    return FfiConverterTypeNbkContactsView.lower(value)
 }
 
 
@@ -4918,6 +6751,243 @@ public func FfiConverterTypeNbkNote_lift(_ buf: RustBuffer) throws -> NbkNote {
 
 
 /**
+ * Page of one note (`Route::NbkNotePage`).
+ */
+public struct NbkNoteView: Equatable, Hashable {
+    public var number: UInt32
+    public var name: String
+    /**
+     * As [`super::NbkView::shows_private_text`], and also while there is a field for the password. Set
+     * only by [`Self::set_note`] and [`Self::set_password`].
+     */
+    public var showsPrivateText: Bool
+    /**
+     * Who it is from and whether that is proven stand here and nowhere else.
+     */
+    public var note: NbkNote
+    /**
+     * Whether the words of the contact in `note.from` were compared. Not a proof about the note.
+     */
+    public var compared: NbkCompared
+    /**
+     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you".
+     */
+    public var senderTitle: String
+    public var senderText: String
+    /**
+     * "Compare words". Empty: not offered.
+     */
+    public var compareButton: String
+    /**
+     * Set only by [`Self::set_note`].
+     */
+    public var mark: NbkMark
+    /**
+     * Empty for `NbkMark::Nothing`.
+     */
+    public var markButton: String
+    /**
+     * "Who sent this note?" is open: the contacts to pick from.
+     */
+    public var picking: Bool
+    public var pick: [NbkPerson]
+    /**
+     * Only while it is open.
+     */
+    public var pickTitle: String
+    public var pickText: String
+    public var about: NbkAboutSender
+    /**
+     * This and all below are set only by [`Self::set_note`] and [`Self::set_password`].
+     */
+    public var passwordState: NbkNotePassword
+    /**
+     * `Clear` comes with an empty `password`: the client empties its field at once.
+     */
+    public var fields: NbkFields
+    /**
+     * What was sent with `NbkAction::OpenWithPassword`, only until the note is open, Graffito is locked
+     * or the owner goes back.
+     */
+    public var password: Secret
+    /**
+     * "This note needs a password." Empty: there is no field.
+     */
+    public var passwordTitle: String
+    /**
+     * Whom to ask for it, or that the note closes again.
+     */
+    public var passwordText: String
+    /**
+     * Why it is not open. Empty: nothing went wrong.
+     */
+    public var passwordError: String
+    /**
+     * "Open note". Empty: not offered, and `OpenWithPassword` is refused.
+     */
+    public var openButton: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, name: String, 
+        /**
+         * As [`super::NbkView::shows_private_text`], and also while there is a field for the password. Set
+         * only by [`Self::set_note`] and [`Self::set_password`].
+         */showsPrivateText: Bool, 
+        /**
+         * Who it is from and whether that is proven stand here and nowhere else.
+         */note: NbkNote, 
+        /**
+         * Whether the words of the contact in `note.from` were compared. Not a proof about the note.
+         */compared: NbkCompared, 
+        /**
+         * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you".
+         */senderTitle: String, senderText: String, 
+        /**
+         * "Compare words". Empty: not offered.
+         */compareButton: String, 
+        /**
+         * Set only by [`Self::set_note`].
+         */mark: NbkMark, 
+        /**
+         * Empty for `NbkMark::Nothing`.
+         */markButton: String, 
+        /**
+         * "Who sent this note?" is open: the contacts to pick from.
+         */picking: Bool, pick: [NbkPerson], 
+        /**
+         * Only while it is open.
+         */pickTitle: String, pickText: String, about: NbkAboutSender, 
+        /**
+         * This and all below are set only by [`Self::set_note`] and [`Self::set_password`].
+         */passwordState: NbkNotePassword, 
+        /**
+         * `Clear` comes with an empty `password`: the client empties its field at once.
+         */fields: NbkFields, 
+        /**
+         * What was sent with `NbkAction::OpenWithPassword`, only until the note is open, Graffito is locked
+         * or the owner goes back.
+         */password: Secret, 
+        /**
+         * "This note needs a password." Empty: there is no field.
+         */passwordTitle: String, 
+        /**
+         * Whom to ask for it, or that the note closes again.
+         */passwordText: String, 
+        /**
+         * Why it is not open. Empty: nothing went wrong.
+         */passwordError: String, 
+        /**
+         * "Open note". Empty: not offered, and `OpenWithPassword` is refused.
+         */openButton: String) {
+        self.number = number
+        self.name = name
+        self.showsPrivateText = showsPrivateText
+        self.note = note
+        self.compared = compared
+        self.senderTitle = senderTitle
+        self.senderText = senderText
+        self.compareButton = compareButton
+        self.mark = mark
+        self.markButton = markButton
+        self.picking = picking
+        self.pick = pick
+        self.pickTitle = pickTitle
+        self.pickText = pickText
+        self.about = about
+        self.passwordState = passwordState
+        self.fields = fields
+        self.password = password
+        self.passwordTitle = passwordTitle
+        self.passwordText = passwordText
+        self.passwordError = passwordError
+        self.openButton = openButton
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkNoteView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkNoteView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkNoteView {
+        return
+            try NbkNoteView(
+                number: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                showsPrivateText: FfiConverterBool.read(from: &buf), 
+                note: FfiConverterTypeNbkNote.read(from: &buf), 
+                compared: FfiConverterTypeNbkCompared.read(from: &buf), 
+                senderTitle: FfiConverterString.read(from: &buf), 
+                senderText: FfiConverterString.read(from: &buf), 
+                compareButton: FfiConverterString.read(from: &buf), 
+                mark: FfiConverterTypeNbkMark.read(from: &buf), 
+                markButton: FfiConverterString.read(from: &buf), 
+                picking: FfiConverterBool.read(from: &buf), 
+                pick: FfiConverterSequenceTypeNbkPerson.read(from: &buf), 
+                pickTitle: FfiConverterString.read(from: &buf), 
+                pickText: FfiConverterString.read(from: &buf), 
+                about: FfiConverterTypeNbkAboutSender.read(from: &buf), 
+                passwordState: FfiConverterTypeNbkNotePassword.read(from: &buf), 
+                fields: FfiConverterTypeNbkFields.read(from: &buf), 
+                password: FfiConverterTypeSecret.read(from: &buf), 
+                passwordTitle: FfiConverterString.read(from: &buf), 
+                passwordText: FfiConverterString.read(from: &buf), 
+                passwordError: FfiConverterString.read(from: &buf), 
+                openButton: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkNoteView, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.showsPrivateText, into: &buf)
+        FfiConverterTypeNbkNote.write(value.note, into: &buf)
+        FfiConverterTypeNbkCompared.write(value.compared, into: &buf)
+        FfiConverterString.write(value.senderTitle, into: &buf)
+        FfiConverterString.write(value.senderText, into: &buf)
+        FfiConverterString.write(value.compareButton, into: &buf)
+        FfiConverterTypeNbkMark.write(value.mark, into: &buf)
+        FfiConverterString.write(value.markButton, into: &buf)
+        FfiConverterBool.write(value.picking, into: &buf)
+        FfiConverterSequenceTypeNbkPerson.write(value.pick, into: &buf)
+        FfiConverterString.write(value.pickTitle, into: &buf)
+        FfiConverterString.write(value.pickText, into: &buf)
+        FfiConverterTypeNbkAboutSender.write(value.about, into: &buf)
+        FfiConverterTypeNbkNotePassword.write(value.passwordState, into: &buf)
+        FfiConverterTypeNbkFields.write(value.fields, into: &buf)
+        FfiConverterTypeSecret.write(value.password, into: &buf)
+        FfiConverterString.write(value.passwordTitle, into: &buf)
+        FfiConverterString.write(value.passwordText, into: &buf)
+        FfiConverterString.write(value.passwordError, into: &buf)
+        FfiConverterString.write(value.openButton, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkNoteView_lift(_ buf: RustBuffer) throws -> NbkNoteView {
+    return try FfiConverterTypeNbkNoteView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkNoteView_lower(_ value: NbkNoteView) -> RustBuffer {
+    return FfiConverterTypeNbkNoteView.lower(value)
+}
+
+
+/**
  * A text with an optional button. Empty `title` and `text`: nothing to show. Empty `button`: none.
  */
 public struct NbkNotice: Equatable, Hashable {
@@ -5047,6 +7117,357 @@ public func FfiConverterTypeNbkOutput_lift(_ buf: RustBuffer) throws -> NbkOutpu
 #endif
 @Sendable public func FfiConverterTypeNbkOutput_lower(_ value: NbkOutput) -> RustBuffer {
     return FfiConverterTypeNbkOutput.lower(value)
+}
+
+
+/**
+ * Page "My contact card" (`Route::NbkOwnCard`).
+ */
+public struct NbkOwnCardView: Equatable, Hashable {
+    public var number: UInt32
+    public var name: String
+    public var state: NbkOwnCardState
+    /**
+     * "People who have this card can send you private notes. …" Empty unless `Ready`.
+     */
+    public var intro: String
+    /**
+     * From 0, not shown.
+     */
+    public var cardNumber: UInt8?
+    /**
+     * The name on the card, which anybody who gets the card reads. Another one takes a new record.
+     */
+    public var cardName: String
+    public var form: NbkCardForm
+    /**
+     * The card that was read back has the promise of a sender proof.
+     */
+    public var senderProof: Bool
+    /**
+     * False: a restore found it. Then [`NbkCardAsk::FoundCard`] is asked before it can be shared.
+     */
+    public var madeHere: Bool
+    /**
+     * The owner said "It is my card" about THIS card. NO SOURCE yet: the engine does not keep it.
+     */
+    public var accepted: Bool
+    /**
+     * Where its record is.
+     */
+    public var place: NbkPlace
+    /**
+     * What is shared: the short or the long link. Empty unless [`Self::can_share`].
+     */
+    public var link: Secret
+    /**
+     * The parts of the QR code, one after the other in a loop; a still code has one. NO SOURCE yet
+     * for more than one: the engine gives the whole link. Empty unless `can_share`.
+     */
+    public var qr: [QrMatrix]
+    /**
+     * How to hold it. Empty without a code.
+     */
+    public var qrText: String
+    /**
+     * To read to the other person. Empty unless `can_share`.
+     */
+    public var words: NbkCheckWords
+    /**
+     * [`Self::may_share`]. While it is false there is nothing to share here.
+     */
+    public var canShare: Bool
+    /**
+     * All that it waits for.
+     */
+    public var waits: [NbkStillWaits]
+    public var refused: NbkNoCard?
+    /**
+     * Why there is nothing to share: it waits, or it was refused.
+     */
+    public var notice: NbkNotice
+    /**
+     * "Make a contact card…", "Record it again…". Empty: not offered.
+     */
+    public var recordButton: String
+    /**
+     * "Put your card on Bitcoin", and what that gives. Empty: it is there, or there is no card.
+     */
+    public var publishButton: String
+    public var publishText: String
+    /**
+     * After a restore, all own cards that were found, and what to look for.
+     */
+    public var restored: [NbkRestoredCard]
+    public var restoredText: String
+    public var notMadeHere: [NbkCardNotMadeHere]
+    public var notMadeHereText: String
+    /**
+     * `None`: there is none yet, or it is not known.
+     */
+    public var chain: NbkOwnChain?
+    public var question: NbkCardQuestion
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, name: String, state: NbkOwnCardState, 
+        /**
+         * "People who have this card can send you private notes. …" Empty unless `Ready`.
+         */intro: String, 
+        /**
+         * From 0, not shown.
+         */cardNumber: UInt8?, 
+        /**
+         * The name on the card, which anybody who gets the card reads. Another one takes a new record.
+         */cardName: String, form: NbkCardForm, 
+        /**
+         * The card that was read back has the promise of a sender proof.
+         */senderProof: Bool, 
+        /**
+         * False: a restore found it. Then [`NbkCardAsk::FoundCard`] is asked before it can be shared.
+         */madeHere: Bool, 
+        /**
+         * The owner said "It is my card" about THIS card. NO SOURCE yet: the engine does not keep it.
+         */accepted: Bool, 
+        /**
+         * Where its record is.
+         */place: NbkPlace, 
+        /**
+         * What is shared: the short or the long link. Empty unless [`Self::can_share`].
+         */link: Secret, 
+        /**
+         * The parts of the QR code, one after the other in a loop; a still code has one. NO SOURCE yet
+         * for more than one: the engine gives the whole link. Empty unless `can_share`.
+         */qr: [QrMatrix], 
+        /**
+         * How to hold it. Empty without a code.
+         */qrText: String, 
+        /**
+         * To read to the other person. Empty unless `can_share`.
+         */words: NbkCheckWords, 
+        /**
+         * [`Self::may_share`]. While it is false there is nothing to share here.
+         */canShare: Bool, 
+        /**
+         * All that it waits for.
+         */waits: [NbkStillWaits], refused: NbkNoCard?, 
+        /**
+         * Why there is nothing to share: it waits, or it was refused.
+         */notice: NbkNotice, 
+        /**
+         * "Make a contact card…", "Record it again…". Empty: not offered.
+         */recordButton: String, 
+        /**
+         * "Put your card on Bitcoin", and what that gives. Empty: it is there, or there is no card.
+         */publishButton: String, publishText: String, 
+        /**
+         * After a restore, all own cards that were found, and what to look for.
+         */restored: [NbkRestoredCard], restoredText: String, notMadeHere: [NbkCardNotMadeHere], notMadeHereText: String, 
+        /**
+         * `None`: there is none yet, or it is not known.
+         */chain: NbkOwnChain?, question: NbkCardQuestion) {
+        self.number = number
+        self.name = name
+        self.state = state
+        self.intro = intro
+        self.cardNumber = cardNumber
+        self.cardName = cardName
+        self.form = form
+        self.senderProof = senderProof
+        self.madeHere = madeHere
+        self.accepted = accepted
+        self.place = place
+        self.link = link
+        self.qr = qr
+        self.qrText = qrText
+        self.words = words
+        self.canShare = canShare
+        self.waits = waits
+        self.refused = refused
+        self.notice = notice
+        self.recordButton = recordButton
+        self.publishButton = publishButton
+        self.publishText = publishText
+        self.restored = restored
+        self.restoredText = restoredText
+        self.notMadeHere = notMadeHere
+        self.notMadeHereText = notMadeHereText
+        self.chain = chain
+        self.question = question
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkOwnCardView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkOwnCardView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkOwnCardView {
+        return
+            try NbkOwnCardView(
+                number: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                state: FfiConverterTypeNbkOwnCardState.read(from: &buf), 
+                intro: FfiConverterString.read(from: &buf), 
+                cardNumber: FfiConverterOptionUInt8.read(from: &buf), 
+                cardName: FfiConverterString.read(from: &buf), 
+                form: FfiConverterTypeNbkCardForm.read(from: &buf), 
+                senderProof: FfiConverterBool.read(from: &buf), 
+                madeHere: FfiConverterBool.read(from: &buf), 
+                accepted: FfiConverterBool.read(from: &buf), 
+                place: FfiConverterTypeNbkPlace.read(from: &buf), 
+                link: FfiConverterTypeSecret.read(from: &buf), 
+                qr: FfiConverterSequenceTypeQrMatrix.read(from: &buf), 
+                qrText: FfiConverterString.read(from: &buf), 
+                words: FfiConverterTypeNbkCheckWords.read(from: &buf), 
+                canShare: FfiConverterBool.read(from: &buf), 
+                waits: FfiConverterSequenceTypeNbkStillWaits.read(from: &buf), 
+                refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
+                notice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                recordButton: FfiConverterString.read(from: &buf), 
+                publishButton: FfiConverterString.read(from: &buf), 
+                publishText: FfiConverterString.read(from: &buf), 
+                restored: FfiConverterSequenceTypeNbkRestoredCard.read(from: &buf), 
+                restoredText: FfiConverterString.read(from: &buf), 
+                notMadeHere: FfiConverterSequenceTypeNbkCardNotMadeHere.read(from: &buf), 
+                notMadeHereText: FfiConverterString.read(from: &buf), 
+                chain: FfiConverterOptionTypeNbkOwnChain.read(from: &buf), 
+                question: FfiConverterTypeNbkCardQuestion.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkOwnCardView, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeNbkOwnCardState.write(value.state, into: &buf)
+        FfiConverterString.write(value.intro, into: &buf)
+        FfiConverterOptionUInt8.write(value.cardNumber, into: &buf)
+        FfiConverterString.write(value.cardName, into: &buf)
+        FfiConverterTypeNbkCardForm.write(value.form, into: &buf)
+        FfiConverterBool.write(value.senderProof, into: &buf)
+        FfiConverterBool.write(value.madeHere, into: &buf)
+        FfiConverterBool.write(value.accepted, into: &buf)
+        FfiConverterTypeNbkPlace.write(value.place, into: &buf)
+        FfiConverterTypeSecret.write(value.link, into: &buf)
+        FfiConverterSequenceTypeQrMatrix.write(value.qr, into: &buf)
+        FfiConverterString.write(value.qrText, into: &buf)
+        FfiConverterTypeNbkCheckWords.write(value.words, into: &buf)
+        FfiConverterBool.write(value.canShare, into: &buf)
+        FfiConverterSequenceTypeNbkStillWaits.write(value.waits, into: &buf)
+        FfiConverterOptionTypeNbkNoCard.write(value.refused, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.notice, into: &buf)
+        FfiConverterString.write(value.recordButton, into: &buf)
+        FfiConverterString.write(value.publishButton, into: &buf)
+        FfiConverterString.write(value.publishText, into: &buf)
+        FfiConverterSequenceTypeNbkRestoredCard.write(value.restored, into: &buf)
+        FfiConverterString.write(value.restoredText, into: &buf)
+        FfiConverterSequenceTypeNbkCardNotMadeHere.write(value.notMadeHere, into: &buf)
+        FfiConverterString.write(value.notMadeHereText, into: &buf)
+        FfiConverterOptionTypeNbkOwnChain.write(value.chain, into: &buf)
+        FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkOwnCardView_lift(_ buf: RustBuffer) throws -> NbkOwnCardView {
+    return try FfiConverterTypeNbkOwnCardView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkOwnCardView_lower(_ value: NbkOwnCardView) -> RustBuffer {
+    return FfiConverterTypeNbkOwnCardView.lower(value)
+}
+
+
+public struct NbkOwnChain: Equatable, Hashable {
+    public var stands: NbkStands
+    /**
+     * The id of the transaction that made it so.
+     */
+    public var by: String
+    /**
+     * It is in no block: as long as that holds, the owner can still replace it.
+     */
+    public var waits: Bool
+    /**
+     * Empty for an open one.
+     */
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(stands: NbkStands, 
+        /**
+         * The id of the transaction that made it so.
+         */by: String, 
+        /**
+         * It is in no block: as long as that holds, the owner can still replace it.
+         */waits: Bool, 
+        /**
+         * Empty for an open one.
+         */text: String) {
+        self.stands = stands
+        self.by = by
+        self.waits = waits
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkOwnChain: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkOwnChain: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkOwnChain {
+        return
+            try NbkOwnChain(
+                stands: FfiConverterTypeNbkStands.read(from: &buf), 
+                by: FfiConverterString.read(from: &buf), 
+                waits: FfiConverterBool.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkOwnChain, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkStands.write(value.stands, into: &buf)
+        FfiConverterString.write(value.by, into: &buf)
+        FfiConverterBool.write(value.waits, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkOwnChain_lift(_ buf: RustBuffer) throws -> NbkOwnChain {
+    return try FfiConverterTypeNbkOwnChain.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkOwnChain_lower(_ value: NbkOwnChain) -> RustBuffer {
+    return FfiConverterTypeNbkOwnChain.lower(value)
 }
 
 
@@ -5196,6 +7617,117 @@ public func FfiConverterTypeNbkPerson_lift(_ buf: RustBuffer) throws -> NbkPerso
 }
 
 
+public struct NbkPhraseLine: Equatable, Hashable {
+    public var fact: NbkPhraseFact
+    public var title: String
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(fact: NbkPhraseFact, title: String, text: String) {
+        self.fact = fact
+        self.title = title
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkPhraseLine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkPhraseLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkPhraseLine {
+        return
+            try NbkPhraseLine(
+                fact: FfiConverterTypeNbkPhraseFact.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkPhraseLine, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkPhraseFact.write(value.fact, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkPhraseLine_lift(_ buf: RustBuffer) throws -> NbkPhraseLine {
+    return try FfiConverterTypeNbkPhraseLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkPhraseLine_lower(_ value: NbkPhraseLine) -> RustBuffer {
+    return FfiConverterTypeNbkPhraseLine.lower(value)
+}
+
+
+/**
+ * Beside the old view on `Route::BackupWords`. Empty: the page is as before.
+ */
+public struct NbkPhraseView: Equatable, Hashable {
+    public var lines: [NbkPhraseLine]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(lines: [NbkPhraseLine]) {
+        self.lines = lines
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkPhraseView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkPhraseView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkPhraseView {
+        return
+            try NbkPhraseView(
+                lines: FfiConverterSequenceTypeNbkPhraseLine.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkPhraseView, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeNbkPhraseLine.write(value.lines, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkPhraseView_lift(_ buf: RustBuffer) throws -> NbkPhraseView {
+    return try FfiConverterTypeNbkPhraseView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkPhraseView_lower(_ value: NbkPhraseView) -> RustBuffer {
+    return FfiConverterTypeNbkPhraseView.lower(value)
+}
+
+
 public struct NbkQuestion: Equatable, Hashable {
     public var ask: NbkAsk
     public var title: String
@@ -5261,6 +7793,154 @@ public func FfiConverterTypeNbkQuestion_lift(_ buf: RustBuffer) throws -> NbkQue
 #endif
 @Sendable public func FfiConverterTypeNbkQuestion_lower(_ value: NbkQuestion) -> RustBuffer {
     return FfiConverterTypeNbkQuestion.lower(value)
+}
+
+
+/**
+ * Page about the sats that came with received notes (`Route::NbkReceivedSats`). They lie on the
+ * address of the own card and are moved before a new card is made. Amounts as in [`NbkCloseView`].
+ */
+public struct NbkReceivedSatsView: Equatable, Hashable {
+    public var number: UInt32
+    public var name: String
+    public var state: NbkReceived
+    public var title: String
+    public var intro: String
+    /**
+     * How many payments to the card. Each came with a note, or somebody only paid. `None`: not known.
+     */
+    public var notes: UInt32?
+    public var sats: UInt64?
+    public var fee: UInt64?
+    /**
+     * What the notebook can use more afterwards.
+     */
+    public var added: UInt64?
+    public var lines: [NbkSumLine]
+    public var stays: NbkStays
+    /**
+     * What it shows to everybody.
+     */
+    public var warning: String
+    public var detail: String
+    /**
+     * "Move and make a new card". Opens the review. Empty: not offered.
+     */
+    public var moveButton: String
+    /**
+     * "Not now", or "OK" when there is nothing to do. It leaves all as it is, and is back.
+     */
+    public var leaveButton: String
+    public var refused: NbkRefused?
+    public var refusedNotice: NbkNotice
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, name: String, state: NbkReceived, title: String, intro: String, 
+        /**
+         * How many payments to the card. Each came with a note, or somebody only paid. `None`: not known.
+         */notes: UInt32?, sats: UInt64?, fee: UInt64?, 
+        /**
+         * What the notebook can use more afterwards.
+         */added: UInt64?, lines: [NbkSumLine], stays: NbkStays, 
+        /**
+         * What it shows to everybody.
+         */warning: String, detail: String, 
+        /**
+         * "Move and make a new card". Opens the review. Empty: not offered.
+         */moveButton: String, 
+        /**
+         * "Not now", or "OK" when there is nothing to do. It leaves all as it is, and is back.
+         */leaveButton: String, refused: NbkRefused?, refusedNotice: NbkNotice) {
+        self.number = number
+        self.name = name
+        self.state = state
+        self.title = title
+        self.intro = intro
+        self.notes = notes
+        self.sats = sats
+        self.fee = fee
+        self.added = added
+        self.lines = lines
+        self.stays = stays
+        self.warning = warning
+        self.detail = detail
+        self.moveButton = moveButton
+        self.leaveButton = leaveButton
+        self.refused = refused
+        self.refusedNotice = refusedNotice
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkReceivedSatsView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkReceivedSatsView {
+        return
+            try NbkReceivedSatsView(
+                number: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                state: FfiConverterTypeNbkReceived.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                intro: FfiConverterString.read(from: &buf), 
+                notes: FfiConverterOptionUInt32.read(from: &buf), 
+                sats: FfiConverterOptionUInt64.read(from: &buf), 
+                fee: FfiConverterOptionUInt64.read(from: &buf), 
+                added: FfiConverterOptionUInt64.read(from: &buf), 
+                lines: FfiConverterSequenceTypeNbkSumLine.read(from: &buf), 
+                stays: FfiConverterTypeNbkStays.read(from: &buf), 
+                warning: FfiConverterString.read(from: &buf), 
+                detail: FfiConverterString.read(from: &buf), 
+                moveButton: FfiConverterString.read(from: &buf), 
+                leaveButton: FfiConverterString.read(from: &buf), 
+                refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
+                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkReceivedSatsView, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeNbkReceived.write(value.state, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.intro, into: &buf)
+        FfiConverterOptionUInt32.write(value.notes, into: &buf)
+        FfiConverterOptionUInt64.write(value.sats, into: &buf)
+        FfiConverterOptionUInt64.write(value.fee, into: &buf)
+        FfiConverterOptionUInt64.write(value.added, into: &buf)
+        FfiConverterSequenceTypeNbkSumLine.write(value.lines, into: &buf)
+        FfiConverterTypeNbkStays.write(value.stays, into: &buf)
+        FfiConverterString.write(value.warning, into: &buf)
+        FfiConverterString.write(value.detail, into: &buf)
+        FfiConverterString.write(value.moveButton, into: &buf)
+        FfiConverterString.write(value.leaveButton, into: &buf)
+        FfiConverterOptionTypeNbkRefused.write(value.refused, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkReceivedSatsView_lift(_ buf: RustBuffer) throws -> NbkReceivedSatsView {
+    return try FfiConverterTypeNbkReceivedSatsView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkReceivedSatsView_lower(_ value: NbkReceivedSatsView) -> RustBuffer {
+    return FfiConverterTypeNbkReceivedSatsView.lower(value)
 }
 
 
@@ -5361,6 +8041,244 @@ public func FfiConverterTypeNbkRecipient_lift(_ buf: RustBuffer) throws -> NbkRe
 #endif
 @Sendable public func FfiConverterTypeNbkRecipient_lower(_ value: NbkRecipient) -> RustBuffer {
     return FfiConverterTypeNbkRecipient.lower(value)
+}
+
+
+/**
+ * Page to record an own card (`Route::NbkRecordCard`): the first one, a new one, the same one again
+ * or the whole card. Nothing here was signed.
+ */
+public struct NbkRecordCardView: Equatable, Hashable {
+    public var number: UInt32
+    public var name: String
+    public var which: NbkWhichCard
+    public var form: NbkCardForm
+    public var title: String
+    public var intro: String
+    /**
+     * "What you get", one line each. Empty: nothing beside the card itself.
+     */
+    public var whatYouGet: [String]
+    /**
+     * `Clear` comes with an empty `card_name`: see [`Self::lock`].
+     */
+    public var fields: NbkFields
+    /**
+     * What was typed as the name on the card. It can stay empty.
+     */
+    public var cardName: Secret
+    /**
+     * The setting of the notebook. The card promises the same.
+     */
+    public var senderProof: NbkSenderProof
+    /**
+     * About what it costs. An estimate that has NO SOURCE yet: `None` is not known, never 0. What it
+     * costs is on the review.
+     */
+    public var about: UInt64?
+    public var costLine: String
+    /**
+     * What anyone will see of it, forever.
+     */
+    public var permanent: String
+    /**
+     * "Publish card…" or "Review new card".
+     */
+    public var reviewButton: String
+    /**
+     * [`Self::may_review`]
+     */
+    public var canReview: Bool
+    public var refused: NbkNoCard?
+    public var refusedNotice: NbkNotice
+    public var question: NbkCardQuestion
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt32, name: String, which: NbkWhichCard, form: NbkCardForm, title: String, intro: String, 
+        /**
+         * "What you get", one line each. Empty: nothing beside the card itself.
+         */whatYouGet: [String], 
+        /**
+         * `Clear` comes with an empty `card_name`: see [`Self::lock`].
+         */fields: NbkFields, 
+        /**
+         * What was typed as the name on the card. It can stay empty.
+         */cardName: Secret, 
+        /**
+         * The setting of the notebook. The card promises the same.
+         */senderProof: NbkSenderProof, 
+        /**
+         * About what it costs. An estimate that has NO SOURCE yet: `None` is not known, never 0. What it
+         * costs is on the review.
+         */about: UInt64?, costLine: String, 
+        /**
+         * What anyone will see of it, forever.
+         */permanent: String, 
+        /**
+         * "Publish card…" or "Review new card".
+         */reviewButton: String, 
+        /**
+         * [`Self::may_review`]
+         */canReview: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion) {
+        self.number = number
+        self.name = name
+        self.which = which
+        self.form = form
+        self.title = title
+        self.intro = intro
+        self.whatYouGet = whatYouGet
+        self.fields = fields
+        self.cardName = cardName
+        self.senderProof = senderProof
+        self.about = about
+        self.costLine = costLine
+        self.permanent = permanent
+        self.reviewButton = reviewButton
+        self.canReview = canReview
+        self.refused = refused
+        self.refusedNotice = refusedNotice
+        self.question = question
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkRecordCardView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkRecordCardView {
+        return
+            try NbkRecordCardView(
+                number: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                which: FfiConverterTypeNbkWhichCard.read(from: &buf), 
+                form: FfiConverterTypeNbkCardForm.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                intro: FfiConverterString.read(from: &buf), 
+                whatYouGet: FfiConverterSequenceString.read(from: &buf), 
+                fields: FfiConverterTypeNbkFields.read(from: &buf), 
+                cardName: FfiConverterTypeSecret.read(from: &buf), 
+                senderProof: FfiConverterTypeNbkSenderProof.read(from: &buf), 
+                about: FfiConverterOptionUInt64.read(from: &buf), 
+                costLine: FfiConverterString.read(from: &buf), 
+                permanent: FfiConverterString.read(from: &buf), 
+                reviewButton: FfiConverterString.read(from: &buf), 
+                canReview: FfiConverterBool.read(from: &buf), 
+                refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
+                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                question: FfiConverterTypeNbkCardQuestion.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkRecordCardView, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeNbkWhichCard.write(value.which, into: &buf)
+        FfiConverterTypeNbkCardForm.write(value.form, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.intro, into: &buf)
+        FfiConverterSequenceString.write(value.whatYouGet, into: &buf)
+        FfiConverterTypeNbkFields.write(value.fields, into: &buf)
+        FfiConverterTypeSecret.write(value.cardName, into: &buf)
+        FfiConverterTypeNbkSenderProof.write(value.senderProof, into: &buf)
+        FfiConverterOptionUInt64.write(value.about, into: &buf)
+        FfiConverterString.write(value.costLine, into: &buf)
+        FfiConverterString.write(value.permanent, into: &buf)
+        FfiConverterString.write(value.reviewButton, into: &buf)
+        FfiConverterBool.write(value.canReview, into: &buf)
+        FfiConverterOptionTypeNbkNoCard.write(value.refused, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
+        FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkRecordCardView_lift(_ buf: RustBuffer) throws -> NbkRecordCardView {
+    return try FfiConverterTypeNbkRecordCardView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkRecordCardView_lower(_ value: NbkRecordCardView) -> RustBuffer {
+    return FfiConverterTypeNbkRecordCardView.lower(value)
+}
+
+
+/**
+ * An own card that a restore found on the chain. The owner looks at name and sender proof:
+ * somebody with the recovery phrase can have recorded it.
+ */
+public struct NbkRestoredCard: Equatable, Hashable {
+    public var number: UInt8
+    public var name: String
+    public var senderProof: Bool
+    public var line: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(number: UInt8, name: String, senderProof: Bool, line: String) {
+        self.number = number
+        self.name = name
+        self.senderProof = senderProof
+        self.line = line
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkRestoredCard: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkRestoredCard: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkRestoredCard {
+        return
+            try NbkRestoredCard(
+                number: FfiConverterUInt8.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                senderProof: FfiConverterBool.read(from: &buf), 
+                line: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkRestoredCard, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.number, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.senderProof, into: &buf)
+        FfiConverterString.write(value.line, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkRestoredCard_lift(_ buf: RustBuffer) throws -> NbkRestoredCard {
+    return try FfiConverterTypeNbkRestoredCard.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkRestoredCard_lower(_ value: NbkRestoredCard) -> RustBuffer {
+    return FfiConverterTypeNbkRestoredCard.lower(value)
 }
 
 
@@ -6012,6 +8930,184 @@ public func FfiConverterTypeNbkStays_lift(_ buf: RustBuffer) throws -> NbkStays 
 #endif
 @Sendable public func FfiConverterTypeNbkStays_lower(_ value: NbkStays) -> RustBuffer {
     return FfiConverterTypeNbkStays.lower(value)
+}
+
+
+/**
+ * Page of the review of a contact card, a step inside the notebook, or the end of it
+ * (`Route::NbkStepReview`). `review` has the facts, read from the signed bytes as on
+ * `Route::NbkReview`, and says at each field what is not. Its own button is always empty: this page
+ * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`.
+ */
+public struct NbkStepReviewView: Equatable, Hashable {
+    public var review: NbkReviewView
+    /**
+     * What contacts get to see of a card. NOT from the bytes: from the cards of the notebook.
+     * `None`: it has no card.
+     */
+    public var contactsSee: NbkContactsSee?
+    public var contactsSeeText: String
+    /**
+     * What the chosen place gets when the notebook is closed: the value of that output in the signed
+     * bytes. `None`: nothing is paid out by this one.
+     */
+    public var arrives: UInt64?
+    /**
+     * Empty without `arrives`.
+     */
+    public var arrivesLine: String
+    /**
+     * "Publish card", "Close notebook". Empty: nothing to send.
+     */
+    public var sendButton: String
+    /**
+     * [`Self::may_send`]. While it is false `SendStep` is refused, whatever its id.
+     */
+    public var canSend: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(review: NbkReviewView, 
+        /**
+         * What contacts get to see of a card. NOT from the bytes: from the cards of the notebook.
+         * `None`: it has no card.
+         */contactsSee: NbkContactsSee?, contactsSeeText: String, 
+        /**
+         * What the chosen place gets when the notebook is closed: the value of that output in the signed
+         * bytes. `None`: nothing is paid out by this one.
+         */arrives: UInt64?, 
+        /**
+         * Empty without `arrives`.
+         */arrivesLine: String, 
+        /**
+         * "Publish card", "Close notebook". Empty: nothing to send.
+         */sendButton: String, 
+        /**
+         * [`Self::may_send`]. While it is false `SendStep` is refused, whatever its id.
+         */canSend: Bool) {
+        self.review = review
+        self.contactsSee = contactsSee
+        self.contactsSeeText = contactsSeeText
+        self.arrives = arrives
+        self.arrivesLine = arrivesLine
+        self.sendButton = sendButton
+        self.canSend = canSend
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkStepReviewView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkStepReviewView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkStepReviewView {
+        return
+            try NbkStepReviewView(
+                review: FfiConverterTypeNbkReviewView.read(from: &buf), 
+                contactsSee: FfiConverterOptionTypeNbkContactsSee.read(from: &buf), 
+                contactsSeeText: FfiConverterString.read(from: &buf), 
+                arrives: FfiConverterOptionUInt64.read(from: &buf), 
+                arrivesLine: FfiConverterString.read(from: &buf), 
+                sendButton: FfiConverterString.read(from: &buf), 
+                canSend: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkStepReviewView, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkReviewView.write(value.review, into: &buf)
+        FfiConverterOptionTypeNbkContactsSee.write(value.contactsSee, into: &buf)
+        FfiConverterString.write(value.contactsSeeText, into: &buf)
+        FfiConverterOptionUInt64.write(value.arrives, into: &buf)
+        FfiConverterString.write(value.arrivesLine, into: &buf)
+        FfiConverterString.write(value.sendButton, into: &buf)
+        FfiConverterBool.write(value.canSend, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkStepReviewView_lift(_ buf: RustBuffer) throws -> NbkStepReviewView {
+    return try FfiConverterTypeNbkStepReviewView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkStepReviewView_lower(_ value: NbkStepReviewView) -> RustBuffer {
+    return FfiConverterTypeNbkStepReviewView.lower(value)
+}
+
+
+public struct NbkSumLine: Equatable, Hashable {
+    public var sum: NbkSum
+    public var label: String
+    /**
+     * "1,300 sats", or "Not known yet".
+     */
+    public var amount: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sum: NbkSum, label: String, 
+        /**
+         * "1,300 sats", or "Not known yet".
+         */amount: String) {
+        self.sum = sum
+        self.label = label
+        self.amount = amount
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkSumLine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkSumLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkSumLine {
+        return
+            try NbkSumLine(
+                sum: FfiConverterTypeNbkSum.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf), 
+                amount: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkSumLine, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkSum.write(value.sum, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.amount, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkSumLine_lift(_ buf: RustBuffer) throws -> NbkSumLine {
+    return try FfiConverterTypeNbkSumLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkSumLine_lower(_ value: NbkSumLine) -> RustBuffer {
+    return FfiConverterTypeNbkSumLine.lower(value)
 }
 
 
@@ -14183,7 +17279,8 @@ public enum NbkAction: Equatable, Hashable {
     case reviewNote
     /**
      * `NbkReviewView::id` of the page that the owner SAW. Another one is not sent, and nothing is
-     * while a question is on the page (`NbkReviewView::can_send`). The only action that sends.
+     * while a question is on the page (`NbkReviewView::can_send`). The only action that sends a note.
+     * Never what is on `Route::NbkStepReview`: that is `SendStep`.
      */
     case send(String
     )
@@ -14204,6 +17301,188 @@ public enum NbkAction: Equatable, Hashable {
      * Opens "Speed up" for the transaction with this id.
      */
     case faster(String
+    )
+    /**
+     * Opens "My contact card" for the open notebook.
+     */
+    case ownCard
+    /**
+     * "Save as file": the present own card. Refused unless `NbkOwnCardView::can_share`.
+     */
+    case saveCardFile
+    /**
+     * Opens the page to record an own card.
+     */
+    case recordCard(NbkWhichCard,NbkCardForm
+    )
+    /**
+     * The whole name for the card, after each change.
+     */
+    case cardName(Secret
+    )
+    /**
+     * Signs the card of that page and opens the review. Nothing leaves the device. Refused while
+     * a question is open.
+     */
+    case reviewCard
+    case cardSettings
+    /**
+     * True sets it on. False only asks `NbkCardAsk::TurnOffProof`.
+     */
+    case setSenderProof(Bool
+    )
+    /**
+     * The number of the notebook, `NbkCardQuestion::ask`, the keys of `NbkCardQuestion::cards` as they
+     * were shown, and the answer. For another notebook, another question or other cards it does
+     * nothing. It NEVER sends and never records a card.
+     */
+    case answerCard(UInt32,NbkCardAsk,[String],NbkCardAnswer
+    )
+    /**
+     * Opens the contacts.
+     */
+    case contacts
+    /**
+     * Opens the page for a card that came in: for this contact, or for somebody new.
+     */
+    case addContactCard(UInt32?
+    )
+    /**
+     * The pasted, typed or scanned card or link, whole. It is looked at and nothing is added.
+     */
+    case cardText(Secret
+    )
+    /**
+     * "Open a file" with a card.
+     */
+    case cardFile
+    /**
+     * The whole name for the contact, after each change: on the page of a card and of a contact.
+     */
+    case contactName(Secret
+    )
+    /**
+     * `NbkAddContactView::card` that the owner SAW, and how. Another card is not added.
+     */
+    case addCard(String,NbkAddAs
+    )
+    /**
+     * `NbkPerson::contact`.
+     */
+    case openContact(UInt32
+    )
+    /**
+     * Takes the typed name for this contact.
+     */
+    case saveContactName(UInt32
+    )
+    /**
+     * Only asks `NbkContactAsk::Remove`.
+     */
+    case removeContact(UInt32
+    )
+    /**
+     * Opens "Compare words" for this contact.
+     */
+    case compareWords(UInt32
+    )
+    /**
+     * The contact, `NbkCompareView::card` that the owner SAW, and what they said. For another card it
+     * does nothing. `Differ` only asks `NbkContactAsk::WordsDiffer`.
+     */
+    case wordsSaid(UInt32,String,NbkWordsSaid
+    )
+    /**
+     * The contact, `NbkContactQuestion::ask`, and the answer. For another contact or another question
+     * it does nothing.
+     */
+    case answerContact(UInt32,NbkContactAsk,NbkContactAnswer
+    )
+    /**
+     * Opens the page of writing with this contact as the recipient.
+     */
+    case writeTo(UInt32
+    )
+    /**
+     * `NbkNote::id`.
+     */
+    case openNote(String
+    )
+    /**
+     * `NbkNote::id`: opens or closes "About the sender".
+     */
+    case aboutSender(String,Bool
+    )
+    /**
+     * `NbkNote::id`: looks at the card behind it, on the page for a card that came in.
+     */
+    case lookAtSenderCard(String
+    )
+    /**
+     * `NbkNote::id`: opens or closes "Who sent this note?".
+     */
+    case pickSender(String,Bool
+    )
+    /**
+     * `NbkNote::id`, and `NbkPerson::contact` of whom the note named when the owner SAW it. THIS note
+     * only, never the others of the sender. If the note names somebody else by now it does nothing
+     * (`NbkMark::verifies`). It proves nothing.
+     */
+    case markVerified(String,UInt32
+    )
+    /**
+     * `NbkNote::id` and `NbkPerson::contact`. As above.
+     */
+    case markFrom(String,UInt32
+    )
+    /**
+     * `NbkNote::id`: takes the mark back.
+     */
+    case unmark(String
+    )
+    /**
+     * Opens "Close notebook" for the open one.
+     */
+    case closeNotebook
+    /**
+     * The number of the notebook that takes the bitcoin.
+     */
+    case closeToNotebook(UInt32
+    )
+    /**
+     * The whole address, as typed or pasted: that can be a key by mistake.
+     */
+    case closeToAddress(Secret
+    )
+    /**
+     * Signs the next step or the end and opens the review. Nothing leaves the device.
+     */
+    case reviewClose
+    /**
+     * Opens the page about the sats that came with notes.
+     */
+    case receivedSats
+    /**
+     * Signs their next step and opens the review. Nothing leaves the device.
+     */
+    case moveReceived
+    /**
+     * `NbkReviewView::id` in `NbkStepReviewView::review` of the page that the owner SAW. Another one is
+     * not sent, and nothing is while `NbkStepReviewView::can_send` is false. With `Send` the only
+     * action that sends.
+     */
+    case sendStep(String
+    )
+    /**
+     * Opens the bitcoin of all notebooks.
+     */
+    case allBitcoin
+    /**
+     * `NbkNote::id` of the page that the owner SAW, and the whole password. It opens this note and no
+     * other; for another page, or while one is being opened, it does nothing
+     * (`NbkNoteView::takes_password`).
+     */
+    case openWithPassword(String,Secret
     )
 
 
@@ -14319,6 +17598,106 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
         )
         
         case 34: return .faster(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 35: return .ownCard
+        
+        case 36: return .saveCardFile
+        
+        case 37: return .recordCard(try FfiConverterTypeNbkWhichCard.read(from: &buf), try FfiConverterTypeNbkCardForm.read(from: &buf)
+        )
+        
+        case 38: return .cardName(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 39: return .reviewCard
+        
+        case 40: return .cardSettings
+        
+        case 41: return .setSenderProof(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 42: return .answerCard(try FfiConverterUInt32.read(from: &buf), try FfiConverterTypeNbkCardAsk.read(from: &buf), try FfiConverterSequenceString.read(from: &buf), try FfiConverterTypeNbkCardAnswer.read(from: &buf)
+        )
+        
+        case 43: return .contacts
+        
+        case 44: return .addContactCard(try FfiConverterOptionUInt32.read(from: &buf)
+        )
+        
+        case 45: return .cardText(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 46: return .cardFile
+        
+        case 47: return .contactName(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 48: return .addCard(try FfiConverterString.read(from: &buf), try FfiConverterTypeNbkAddAs.read(from: &buf)
+        )
+        
+        case 49: return .openContact(try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 50: return .saveContactName(try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 51: return .removeContact(try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 52: return .compareWords(try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 53: return .wordsSaid(try FfiConverterUInt32.read(from: &buf), try FfiConverterString.read(from: &buf), try FfiConverterTypeNbkWordsSaid.read(from: &buf)
+        )
+        
+        case 54: return .answerContact(try FfiConverterUInt32.read(from: &buf), try FfiConverterTypeNbkContactAsk.read(from: &buf), try FfiConverterTypeNbkContactAnswer.read(from: &buf)
+        )
+        
+        case 55: return .writeTo(try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 56: return .openNote(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 57: return .aboutSender(try FfiConverterString.read(from: &buf), try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 58: return .lookAtSenderCard(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 59: return .pickSender(try FfiConverterString.read(from: &buf), try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 60: return .markVerified(try FfiConverterString.read(from: &buf), try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 61: return .markFrom(try FfiConverterString.read(from: &buf), try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 62: return .unmark(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 63: return .closeNotebook
+        
+        case 64: return .closeToNotebook(try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 65: return .closeToAddress(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 66: return .reviewClose
+        
+        case 67: return .receivedSats
+        
+        case 68: return .moveReceived
+        
+        case 69: return .sendStep(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 70: return .allBitcoin
+        
+        case 71: return .openWithPassword(try FfiConverterString.read(from: &buf), try FfiConverterTypeSecret.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -14496,6 +17875,194 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(34))
             FfiConverterString.write(v1, into: &buf)
             
+        
+        case .ownCard:
+            writeInt(&buf, Int32(35))
+        
+        
+        case .saveCardFile:
+            writeInt(&buf, Int32(36))
+        
+        
+        case let .recordCard(v1,v2):
+            writeInt(&buf, Int32(37))
+            FfiConverterTypeNbkWhichCard.write(v1, into: &buf)
+            FfiConverterTypeNbkCardForm.write(v2, into: &buf)
+            
+        
+        case let .cardName(v1):
+            writeInt(&buf, Int32(38))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case .reviewCard:
+            writeInt(&buf, Int32(39))
+        
+        
+        case .cardSettings:
+            writeInt(&buf, Int32(40))
+        
+        
+        case let .setSenderProof(v1):
+            writeInt(&buf, Int32(41))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .answerCard(v1,v2,v3,v4):
+            writeInt(&buf, Int32(42))
+            FfiConverterUInt32.write(v1, into: &buf)
+            FfiConverterTypeNbkCardAsk.write(v2, into: &buf)
+            FfiConverterSequenceString.write(v3, into: &buf)
+            FfiConverterTypeNbkCardAnswer.write(v4, into: &buf)
+            
+        
+        case .contacts:
+            writeInt(&buf, Int32(43))
+        
+        
+        case let .addContactCard(v1):
+            writeInt(&buf, Int32(44))
+            FfiConverterOptionUInt32.write(v1, into: &buf)
+            
+        
+        case let .cardText(v1):
+            writeInt(&buf, Int32(45))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case .cardFile:
+            writeInt(&buf, Int32(46))
+        
+        
+        case let .contactName(v1):
+            writeInt(&buf, Int32(47))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .addCard(v1,v2):
+            writeInt(&buf, Int32(48))
+            FfiConverterString.write(v1, into: &buf)
+            FfiConverterTypeNbkAddAs.write(v2, into: &buf)
+            
+        
+        case let .openContact(v1):
+            writeInt(&buf, Int32(49))
+            FfiConverterUInt32.write(v1, into: &buf)
+            
+        
+        case let .saveContactName(v1):
+            writeInt(&buf, Int32(50))
+            FfiConverterUInt32.write(v1, into: &buf)
+            
+        
+        case let .removeContact(v1):
+            writeInt(&buf, Int32(51))
+            FfiConverterUInt32.write(v1, into: &buf)
+            
+        
+        case let .compareWords(v1):
+            writeInt(&buf, Int32(52))
+            FfiConverterUInt32.write(v1, into: &buf)
+            
+        
+        case let .wordsSaid(v1,v2,v3):
+            writeInt(&buf, Int32(53))
+            FfiConverterUInt32.write(v1, into: &buf)
+            FfiConverterString.write(v2, into: &buf)
+            FfiConverterTypeNbkWordsSaid.write(v3, into: &buf)
+            
+        
+        case let .answerContact(v1,v2,v3):
+            writeInt(&buf, Int32(54))
+            FfiConverterUInt32.write(v1, into: &buf)
+            FfiConverterTypeNbkContactAsk.write(v2, into: &buf)
+            FfiConverterTypeNbkContactAnswer.write(v3, into: &buf)
+            
+        
+        case let .writeTo(v1):
+            writeInt(&buf, Int32(55))
+            FfiConverterUInt32.write(v1, into: &buf)
+            
+        
+        case let .openNote(v1):
+            writeInt(&buf, Int32(56))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .aboutSender(v1,v2):
+            writeInt(&buf, Int32(57))
+            FfiConverterString.write(v1, into: &buf)
+            FfiConverterBool.write(v2, into: &buf)
+            
+        
+        case let .lookAtSenderCard(v1):
+            writeInt(&buf, Int32(58))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .pickSender(v1,v2):
+            writeInt(&buf, Int32(59))
+            FfiConverterString.write(v1, into: &buf)
+            FfiConverterBool.write(v2, into: &buf)
+            
+        
+        case let .markVerified(v1,v2):
+            writeInt(&buf, Int32(60))
+            FfiConverterString.write(v1, into: &buf)
+            FfiConverterUInt32.write(v2, into: &buf)
+            
+        
+        case let .markFrom(v1,v2):
+            writeInt(&buf, Int32(61))
+            FfiConverterString.write(v1, into: &buf)
+            FfiConverterUInt32.write(v2, into: &buf)
+            
+        
+        case let .unmark(v1):
+            writeInt(&buf, Int32(62))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case .closeNotebook:
+            writeInt(&buf, Int32(63))
+        
+        
+        case let .closeToNotebook(v1):
+            writeInt(&buf, Int32(64))
+            FfiConverterUInt32.write(v1, into: &buf)
+            
+        
+        case let .closeToAddress(v1):
+            writeInt(&buf, Int32(65))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case .reviewClose:
+            writeInt(&buf, Int32(66))
+        
+        
+        case .receivedSats:
+            writeInt(&buf, Int32(67))
+        
+        
+        case .moveReceived:
+            writeInt(&buf, Int32(68))
+        
+        
+        case let .sendStep(v1):
+            writeInt(&buf, Int32(69))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case .allBitcoin:
+            writeInt(&buf, Int32(70))
+        
+        
+        case let .openWithPassword(v1,v2):
+            writeInt(&buf, Int32(71))
+            FfiConverterString.write(v1, into: &buf)
+            FfiConverterTypeSecret.write(v2, into: &buf)
+            
         }
     }
 }
@@ -14513,6 +18080,81 @@ public func FfiConverterTypeNbkAction_lift(_ buf: RustBuffer) throws -> NbkActio
 #endif
 @Sendable public func FfiConverterTypeNbkAction_lower(_ value: NbkAction) -> RustBuffer {
     return FfiConverterTypeNbkAction.lower(value)
+}
+
+
+
+/**
+ * How a card is added.
+ */
+
+public enum NbkAddAs: Equatable, Hashable {
+    
+    /**
+     * "Words match": the owner says that all eight are the same.
+     */
+    case wordsMatch
+    /**
+     * Notes then say "Words not compared".
+     */
+    case withoutComparing
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkAddAs: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkAddAs: FfiConverterRustBuffer {
+    typealias SwiftType = NbkAddAs
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkAddAs {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .wordsMatch
+        
+        case 2: return .withoutComparing
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkAddAs, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .wordsMatch:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .withoutComparing:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkAddAs_lift(_ buf: RustBuffer) throws -> NbkAddAs {
+    return try FfiConverterTypeNbkAddAs.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkAddAs_lower(_ value: NbkAddAs) -> RustBuffer {
+    return FfiConverterTypeNbkAddAs.lower(value)
 }
 
 
@@ -15289,6 +18931,585 @@ public func FfiConverterTypeNbkCannotSend_lift(_ buf: RustBuffer) throws -> NbkC
 
 
 
+
+public enum NbkCardAnswer: Equatable, Hashable {
+    
+    /**
+     * Also back. Nothing changes: the sender proof stays as it is, and after a restore it is on
+     * and is asked about again; no card is made or shared.
+     */
+    case notNow
+    /**
+     * The sender proof is on. It settles the question after a restore.
+     */
+    case keepOn
+    /**
+     * After `ProofAfterRestore` it only asks `TurnOffProof`. There it sets the setting to off, and
+     * that is all: the card on the chain stays as it is until the owner records it again.
+     */
+    case turnOff
+    /**
+     * Go on to the review of the new card although these cards may still arrive.
+     */
+    case allTheSame
+    /**
+     * The found card is the owner's: it can be shared.
+     */
+    case itIsMine
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkCardAnswer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardAnswer: FfiConverterRustBuffer {
+    typealias SwiftType = NbkCardAnswer
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardAnswer {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notNow
+        
+        case 2: return .keepOn
+        
+        case 3: return .turnOff
+        
+        case 4: return .allTheSame
+        
+        case 5: return .itIsMine
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkCardAnswer, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notNow:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .keepOn:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .turnOff:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .allTheSame:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .itIsMine:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardAnswer_lift(_ buf: RustBuffer) throws -> NbkCardAnswer {
+    return try FfiConverterTypeNbkCardAnswer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardAnswer_lower(_ value: NbkCardAnswer) -> RustBuffer {
+    return FfiConverterTypeNbkCardAnswer.lower(value)
+}
+
+
+
+/**
+ * A question about the own cards of one notebook, over the page. Answered with
+ * `NbkAction::AnswerCard`. No answer sends or records anything.
+ */
+
+public enum NbkCardAsk: Equatable, Hashable {
+    
+    case nothing
+    case turnOffProof
+    /**
+     * Once after a restore. The sender proof is on until the owner says otherwise.
+     */
+    case proofAfterRestore
+    /**
+     * Cards that are gone may still arrive. A yes counts only for the cards in
+     * [`NbkCardQuestion::cards`].
+     */
+    case goneCards
+    /**
+     * The present card was found by a restore and not made on this device.
+     */
+    case foundCard
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkCardAsk: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardAsk: FfiConverterRustBuffer {
+    typealias SwiftType = NbkCardAsk
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardAsk {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .nothing
+        
+        case 2: return .turnOffProof
+        
+        case 3: return .proofAfterRestore
+        
+        case 4: return .goneCards
+        
+        case 5: return .foundCard
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkCardAsk, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .nothing:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .turnOffProof:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .proofAfterRestore:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .goneCards:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .foundCard:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardAsk_lift(_ buf: RustBuffer) throws -> NbkCardAsk {
+    return try FfiConverterTypeNbkCardAsk.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardAsk_lower(_ value: NbkCardAsk) -> RustBuffer {
+    return FfiConverterTypeNbkCardAsk.lower(value)
+}
+
+
+
+/**
+ * The card behind a note of an unknown sender. Whoever it belongs to is a stranger in every case,
+ * and none of these says who sent the note.
+ */
+
+public enum NbkCardBehind: Equatable, Hashable {
+    
+    case notAsked
+    /**
+     * The notebook of this card signed the note.
+     */
+    case sameNotebook
+    /**
+     * The server led to a card, and nothing connects it with the note.
+     */
+    case hint
+    /**
+     * Only its fingerprint is on the chain.
+     */
+    case onlyTheHash
+    case noCard
+    case notChecked
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkCardBehind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardBehind: FfiConverterRustBuffer {
+    typealias SwiftType = NbkCardBehind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardBehind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notAsked
+        
+        case 2: return .sameNotebook
+        
+        case 3: return .hint
+        
+        case 4: return .onlyTheHash
+        
+        case 5: return .noCard
+        
+        case 6: return .notChecked
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkCardBehind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notAsked:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .sameNotebook:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .hint:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .onlyTheHash:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .noCard:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .notChecked:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardBehind_lift(_ buf: RustBuffer) throws -> NbkCardBehind {
+    return try FfiConverterTypeNbkCardBehind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardBehind_lower(_ value: NbkCardBehind) -> RustBuffer {
+    return FfiConverterTypeNbkCardBehind.lower(value)
+}
+
+
+
+/**
+ * What is wrong inside of a card.
+ */
+
+public enum NbkCardFault: Equatable, Hashable {
+    
+    case length
+    case otherNetwork
+    case privacyKey
+    case proofKey
+    case nextCard
+    /**
+     * Too long, or not on one line.
+     */
+    case name
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkCardFault: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardFault: FfiConverterRustBuffer {
+    typealias SwiftType = NbkCardFault
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardFault {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .length
+        
+        case 2: return .otherNetwork
+        
+        case 3: return .privacyKey
+        
+        case 4: return .proofKey
+        
+        case 5: return .nextCard
+        
+        case 6: return .name
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkCardFault, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .length:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .otherNetwork:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .privacyKey:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .proofKey:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .nextCard:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .name:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardFault_lift(_ buf: RustBuffer) throws -> NbkCardFault {
+    return try FfiConverterTypeNbkCardFault.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardFault_lower(_ value: NbkCardFault) -> RustBuffer {
+    return FfiConverterTypeNbkCardFault.lower(value)
+}
+
+
+
+/**
+ * What of the own card stands on the chain, for anyone to read.
+ */
+
+public enum NbkCardForm: Equatable, Hashable {
+    
+    /**
+     * Only its fingerprint. The card itself goes as a file, a long link or a moving code.
+     */
+    case hash
+    /**
+     * The whole card, with its name. It goes as a short link or a still code.
+     */
+    case whole
+    /**
+     * The fingerprint behind a public note. No page offers it yet.
+     */
+    case hashBehindNote
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkCardForm: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCardForm: FfiConverterRustBuffer {
+    typealias SwiftType = NbkCardForm
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCardForm {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .hash
+        
+        case 2: return .whole
+        
+        case 3: return .hashBehindNote
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkCardForm, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .hash:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .whole:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .hashBehindNote:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCardForm_lift(_ buf: RustBuffer) throws -> NbkCardForm {
+    return try FfiConverterTypeNbkCardForm.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCardForm_lower(_ value: NbkCardForm) -> RustBuffer {
+    return FfiConverterTypeNbkCardForm.lower(value)
+}
+
+
+
+/**
+ * Where the bitcoin goes when the notebook is closed.
+ */
+
+public enum NbkCloseTo: Equatable, Hashable {
+    
+    case notChosen
+    case notebook(number: UInt32
+    )
+    /**
+     * [`NbkCloseView::address`]
+     */
+    case address
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkCloseTo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCloseTo: FfiConverterRustBuffer {
+    typealias SwiftType = NbkCloseTo
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCloseTo {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notChosen
+        
+        case 2: return .notebook(number: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 3: return .address
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkCloseTo, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notChosen:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .notebook(number):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(number, into: &buf)
+            
+        
+        case .address:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCloseTo_lift(_ buf: RustBuffer) throws -> NbkCloseTo {
+    return try FfiConverterTypeNbkCloseTo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCloseTo_lower(_ value: NbkCloseTo) -> RustBuffer {
+    return FfiConverterTypeNbkCloseTo.lower(value)
+}
+
+
+
 /**
  * Why a private note is not open.
  */
@@ -15388,6 +19609,458 @@ public func FfiConverterTypeNbkClosed_lift(_ buf: RustBuffer) throws -> NbkClose
 #endif
 @Sendable public func FfiConverterTypeNbkClosed_lower(_ value: NbkClosed) -> RustBuffer {
     return FfiConverterTypeNbkClosed.lower(value)
+}
+
+
+
+/**
+ * Whether the owner compared the check words of this contact's card. It is about the card, and
+ * says nothing about any one note.
+ */
+
+public enum NbkCompared: Equatable, Hashable {
+    
+    /**
+     * There is no contact.
+     */
+    case noContact
+    case notCompared
+    /**
+     * On the owner's word.
+     */
+    case compared
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkCompared: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkCompared: FfiConverterRustBuffer {
+    typealias SwiftType = NbkCompared
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkCompared {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .noContact
+        
+        case 2: return .notCompared
+        
+        case 3: return .compared
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkCompared, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .noContact:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .notCompared:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .compared:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkCompared_lift(_ buf: RustBuffer) throws -> NbkCompared {
+    return try FfiConverterTypeNbkCompared.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkCompared_lower(_ value: NbkCompared) -> RustBuffer {
+    return FfiConverterTypeNbkCompared.lower(value)
+}
+
+
+
+
+public enum NbkContactAnswer: Equatable, Hashable {
+    
+    /**
+     * Also back. The contact stays, and its words are as compared or not compared as before.
+     */
+    case notNow
+    /**
+     * The contact and its cards leave this app. Notes stay.
+     */
+    case remove
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkContactAnswer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactAnswer: FfiConverterRustBuffer {
+    typealias SwiftType = NbkContactAnswer
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactAnswer {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notNow
+        
+        case 2: return .remove
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkContactAnswer, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notNow:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .remove:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactAnswer_lift(_ buf: RustBuffer) throws -> NbkContactAnswer {
+    return try FfiConverterTypeNbkContactAnswer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactAnswer_lower(_ value: NbkContactAnswer) -> RustBuffer {
+    return FfiConverterTypeNbkContactAnswer.lower(value)
+}
+
+
+
+/**
+ * A question about one contact. Answered with `NbkAction::AnswerContact`.
+ */
+
+public enum NbkContactAsk: Equatable, Hashable {
+    
+    case nothing
+    case remove
+    /**
+     * The owner said that the check words differ.
+     */
+    case wordsDiffer
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkContactAsk: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactAsk: FfiConverterRustBuffer {
+    typealias SwiftType = NbkContactAsk
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactAsk {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .nothing
+        
+        case 2: return .remove
+        
+        case 3: return .wordsDiffer
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkContactAsk, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .nothing:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .remove:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .wordsDiffer:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactAsk_lift(_ buf: RustBuffer) throws -> NbkContactAsk {
+    return try FfiConverterTypeNbkContactAsk.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactAsk_lower(_ value: NbkContactAsk) -> RustBuffer {
+    return FfiConverterTypeNbkContactAsk.lower(value)
+}
+
+
+
+/**
+ * How the chain of a contact's present card stands, on the word of the server.
+ */
+
+public enum NbkContactChain: Equatable, Hashable {
+    
+    case notChecked
+    case checked
+    case waiting
+    /**
+     * The transaction of the card does not have it.
+     */
+    case notRecorded
+    case serverContradictsItself
+    case broken
+    case ended
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkContactChain: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactChain: FfiConverterRustBuffer {
+    typealias SwiftType = NbkContactChain
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactChain {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notChecked
+        
+        case 2: return .checked
+        
+        case 3: return .waiting
+        
+        case 4: return .notRecorded
+        
+        case 5: return .serverContradictsItself
+        
+        case 6: return .broken
+        
+        case 7: return .ended
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkContactChain, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notChecked:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .checked:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .waiting:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .notRecorded:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .serverContradictsItself:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .broken:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .ended:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactChain_lift(_ buf: RustBuffer) throws -> NbkContactChain {
+    return try FfiConverterTypeNbkContactChain.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactChain_lower(_ value: NbkContactChain) -> RustBuffer {
+    return FfiConverterTypeNbkContactChain.lower(value)
+}
+
+
+
+/**
+ * What a contact gets to see who has the card before this one and follows this notebook.
+ */
+
+public enum NbkContactsSee: Equatable, Hashable {
+    
+    /**
+     * There was no card before.
+     */
+    case firstCard
+    /**
+     * The same card once more.
+     */
+    case nothingNew
+    /**
+     * Their app takes it over. `when_shared`: only once they are given it.
+     */
+    case takesItsPlace(whenShared: Bool
+    )
+    /**
+     * Their app asks, and they have to compare the words again.
+     */
+    case asked(why: NbkWhyAsked
+    )
+    /**
+     * Expect that they are asked.
+     */
+    case notKnown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkContactsSee: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkContactsSee: FfiConverterRustBuffer {
+    typealias SwiftType = NbkContactsSee
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkContactsSee {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .firstCard
+        
+        case 2: return .nothingNew
+        
+        case 3: return .takesItsPlace(whenShared: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 4: return .asked(why: try FfiConverterTypeNbkWhyAsked.read(from: &buf)
+        )
+        
+        case 5: return .notKnown
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkContactsSee, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .firstCard:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .nothingNew:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .takesItsPlace(whenShared):
+            writeInt(&buf, Int32(3))
+            FfiConverterBool.write(whenShared, into: &buf)
+            
+        
+        case let .asked(why):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeNbkWhyAsked.write(why, into: &buf)
+            
+        
+        case .notKnown:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkContactsSee_lift(_ buf: RustBuffer) throws -> NbkContactsSee {
+    return try FfiConverterTypeNbkContactsSee.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkContactsSee_lower(_ value: NbkContactsSee) -> RustBuffer {
+    return FfiConverterTypeNbkContactsSee.lower(value)
 }
 
 
@@ -16259,6 +20932,253 @@ public func FfiConverterTypeNbkLockTime_lift(_ buf: RustBuffer) throws -> NbkLoc
 
 
 /**
+ * What became of a card that was given.
+ */
+
+public enum NbkLooked: Equatable, Hashable {
+    
+    /**
+     * None was given.
+     */
+    case notAsked
+    case looking
+    case yourOwn
+    /**
+     * A contact has it. `in_use`: it is the newest one of that contact.
+     */
+    case alreadyHeld(person: NbkPerson, inUse: Bool
+    )
+    /**
+     * It has something of a card of this contact: one of the two is a copy, or both are the same
+     * notebook. Never said which. Without this contact the card is looked at again.
+     */
+    case ofContact(person: NbkPerson
+    )
+    /**
+     * It is the next card of this contact, and nothing has to be asked. `compared`: of the contact.
+     * Taking the card does not change it, and the text begins with the doubt if there is one.
+     */
+    case takes(person: NbkPerson, compared: NbkCompared
+    )
+    /**
+     * The owner decides, after comparing the words: see [`NbkAddContactView::why`].
+     */
+    case asks
+    case notAccepted(why: NbkNotAccepted
+    )
+    /**
+     * The contacts have changed since: it is looked at again.
+     */
+    case lookAgain
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkLooked: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkLooked: FfiConverterRustBuffer {
+    typealias SwiftType = NbkLooked
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkLooked {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notAsked
+        
+        case 2: return .looking
+        
+        case 3: return .yourOwn
+        
+        case 4: return .alreadyHeld(person: try FfiConverterTypeNbkPerson.read(from: &buf), inUse: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 5: return .ofContact(person: try FfiConverterTypeNbkPerson.read(from: &buf)
+        )
+        
+        case 6: return .takes(person: try FfiConverterTypeNbkPerson.read(from: &buf), compared: try FfiConverterTypeNbkCompared.read(from: &buf)
+        )
+        
+        case 7: return .asks
+        
+        case 8: return .notAccepted(why: try FfiConverterTypeNbkNotAccepted.read(from: &buf)
+        )
+        
+        case 9: return .lookAgain
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkLooked, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notAsked:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .looking:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .yourOwn:
+            writeInt(&buf, Int32(3))
+        
+        
+        case let .alreadyHeld(person,inUse):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeNbkPerson.write(person, into: &buf)
+            FfiConverterBool.write(inUse, into: &buf)
+            
+        
+        case let .ofContact(person):
+            writeInt(&buf, Int32(5))
+            FfiConverterTypeNbkPerson.write(person, into: &buf)
+            
+        
+        case let .takes(person,compared):
+            writeInt(&buf, Int32(6))
+            FfiConverterTypeNbkPerson.write(person, into: &buf)
+            FfiConverterTypeNbkCompared.write(compared, into: &buf)
+            
+        
+        case .asks:
+            writeInt(&buf, Int32(7))
+        
+        
+        case let .notAccepted(why):
+            writeInt(&buf, Int32(8))
+            FfiConverterTypeNbkNotAccepted.write(why, into: &buf)
+            
+        
+        case .lookAgain:
+            writeInt(&buf, Int32(9))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkLooked_lift(_ buf: RustBuffer) throws -> NbkLooked {
+    return try FfiConverterTypeNbkLooked.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkLooked_lower(_ value: NbkLooked) -> RustBuffer {
+    return FfiConverterTypeNbkLooked.lower(value)
+}
+
+
+
+/**
+ * What the owner can say about the sender of THIS note. Never of all notes of somebody.
+ */
+
+public enum NbkMark: Equatable, Hashable {
+    
+    /**
+     * The sender is proven, or it is the owner's own note, or a note that cannot be read.
+     */
+    case nothing
+    /**
+     * "Mark as verified": the note names a contact.
+     */
+    case verify
+    /**
+     * "Mark who sent it…": nobody is named.
+     */
+    case pick
+    /**
+     * It is marked. `Unmark` takes it back.
+     */
+    case undo
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkMark: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkMark: FfiConverterRustBuffer {
+    typealias SwiftType = NbkMark
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkMark {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .nothing
+        
+        case 2: return .verify
+        
+        case 3: return .pick
+        
+        case 4: return .undo
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkMark, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .nothing:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .verify:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .pick:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .undo:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkMark_lift(_ buf: RustBuffer) throws -> NbkMark {
+    return try FfiConverterTypeNbkMark.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkMark_lower(_ value: NbkMark) -> RustBuffer {
+    return FfiConverterTypeNbkMark.lower(value)
+}
+
+
+
+/**
  * Whether "New notebook" works.
  */
 
@@ -16536,6 +21456,176 @@ public func FfiConverterTypeNbkNoAddress_lift(_ buf: RustBuffer) throws -> NbkNo
 
 
 /**
+ * Why no own card was made or handed over. Nothing was sent.
+ */
+
+public enum NbkNoCard: Equatable, Hashable {
+    
+    /**
+     * As for every other transaction of the notebook, also `Locked`.
+     */
+    case refused(why: NbkRefused
+    )
+    /**
+     * It is not known which own cards there are.
+     */
+    case cardsNotKnown(why: NbkWhy
+    )
+    /**
+     * A card is gone, may still arrive, and the owner was not told: [`NbkCardAsk::GoneCards`].
+     */
+    case goneCardNotTold
+    /**
+     * The setting and the card that is to be made do not say the same.
+     */
+    case proofSetting
+    /**
+     * The address with this number has to get at least `least` sats first (the engine only names the
+     * address; the amount is its constant `MIN_CHANGE`), or a restore would not
+     * find what is sent to the new card.
+     */
+    case payAddressFirst(index: UInt32, least: UInt64
+    )
+    /**
+     * That payment is in no block yet.
+     */
+    case paymentWaits(index: UInt32
+    )
+    case fault(why: NbkCardFault
+    )
+    /**
+     * This notebook has no card.
+     */
+    case noCardYet
+    case recordFirst(why: NbkWhyRecord
+    )
+    /**
+     * An error of the program.
+     */
+    case notThisCard
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkNoCard: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkNoCard: FfiConverterRustBuffer {
+    typealias SwiftType = NbkNoCard
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkNoCard {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .refused(why: try FfiConverterTypeNbkRefused.read(from: &buf)
+        )
+        
+        case 2: return .cardsNotKnown(why: try FfiConverterTypeNbkWhy.read(from: &buf)
+        )
+        
+        case 3: return .goneCardNotTold
+        
+        case 4: return .proofSetting
+        
+        case 5: return .payAddressFirst(index: try FfiConverterUInt32.read(from: &buf), least: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 6: return .paymentWaits(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 7: return .fault(why: try FfiConverterTypeNbkCardFault.read(from: &buf)
+        )
+        
+        case 8: return .noCardYet
+        
+        case 9: return .recordFirst(why: try FfiConverterTypeNbkWhyRecord.read(from: &buf)
+        )
+        
+        case 10: return .notThisCard
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkNoCard, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .refused(why):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeNbkRefused.write(why, into: &buf)
+            
+        
+        case let .cardsNotKnown(why):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeNbkWhy.write(why, into: &buf)
+            
+        
+        case .goneCardNotTold:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .proofSetting:
+            writeInt(&buf, Int32(4))
+        
+        
+        case let .payAddressFirst(index,least):
+            writeInt(&buf, Int32(5))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterUInt64.write(least, into: &buf)
+            
+        
+        case let .paymentWaits(index):
+            writeInt(&buf, Int32(6))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .fault(why):
+            writeInt(&buf, Int32(7))
+            FfiConverterTypeNbkCardFault.write(why, into: &buf)
+            
+        
+        case .noCardYet:
+            writeInt(&buf, Int32(8))
+        
+        
+        case let .recordFirst(why):
+            writeInt(&buf, Int32(9))
+            FfiConverterTypeNbkWhyRecord.write(why, into: &buf)
+            
+        
+        case .notThisCard:
+            writeInt(&buf, Int32(10))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkNoCard_lift(_ buf: RustBuffer) throws -> NbkNoCard {
+    return try FfiConverterTypeNbkNoCard.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkNoCard_lower(_ value: NbkNoCard) -> RustBuffer {
+    return FfiConverterTypeNbkNoCard.lower(value)
+}
+
+
+
+/**
  * Why a node of the owner can never search for a notebook.
  */
 
@@ -16606,6 +21696,139 @@ public func FfiConverterTypeNbkNodeCannot_lift(_ buf: RustBuffer) throws -> NbkN
 #endif
 @Sendable public func FfiConverterTypeNbkNodeCannot_lower(_ value: NbkNodeCannot) -> RustBuffer {
     return FfiConverterTypeNbkNodeCannot.lower(value)
+}
+
+
+
+/**
+ * Why a card that was given is not accepted. Nothing of it is kept.
+ */
+
+public enum NbkNotAccepted: Equatable, Hashable {
+    
+    case unreadable
+    case fault(why: NbkCardFault
+    )
+    case notThatTransaction
+    case notRecorded
+    case notSigned
+    /**
+     * It has an address or a key of this notebook, and is no card of it.
+     */
+    case ownAddress
+    /**
+     * No answer yet: the same card can be looked at again.
+     */
+    case unfinished(why: NbkUnfinished
+    )
+    /**
+     * An error of the program. The same for the next one.
+     */
+    case wrongContact
+    case mixedUp
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkNotAccepted: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkNotAccepted: FfiConverterRustBuffer {
+    typealias SwiftType = NbkNotAccepted
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkNotAccepted {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .unreadable
+        
+        case 2: return .fault(why: try FfiConverterTypeNbkCardFault.read(from: &buf)
+        )
+        
+        case 3: return .notThatTransaction
+        
+        case 4: return .notRecorded
+        
+        case 5: return .notSigned
+        
+        case 6: return .ownAddress
+        
+        case 7: return .unfinished(why: try FfiConverterTypeNbkUnfinished.read(from: &buf)
+        )
+        
+        case 8: return .wrongContact
+        
+        case 9: return .mixedUp
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkNotAccepted, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .unreadable:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .fault(why):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeNbkCardFault.write(why, into: &buf)
+            
+        
+        case .notThatTransaction:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .notRecorded:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .notSigned:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .ownAddress:
+            writeInt(&buf, Int32(6))
+        
+        
+        case let .unfinished(why):
+            writeInt(&buf, Int32(7))
+            FfiConverterTypeNbkUnfinished.write(why, into: &buf)
+            
+        
+        case .wrongContact:
+            writeInt(&buf, Int32(8))
+        
+        
+        case .mixedUp:
+            writeInt(&buf, Int32(9))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkNotAccepted_lift(_ buf: RustBuffer) throws -> NbkNotAccepted {
+    return try FfiConverterTypeNbkNotAccepted.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkNotAccepted_lower(_ value: NbkNotAccepted) -> RustBuffer {
+    return FfiConverterTypeNbkNotAccepted.lower(value)
 }
 
 
@@ -16834,6 +22057,239 @@ public func FfiConverterTypeNbkNotSure_lift(_ buf: RustBuffer) throws -> NbkNotS
 
 
 /**
+ * Why the next card of a contact was not taken over. Nothing more is taken over for this contact
+ * until the owner accepts a card by hand. The reason is known when it is found; later only
+ * `StoppedBefore` is, since the engine does not save it.
+ */
+
+public enum NbkNotTaken: Equatable, Hashable {
+    
+    /**
+     * It has a key or an address of this notebook itself.
+     */
+    case ours
+    /**
+     * It has a key or the address of a card of this other contact: one of the two is a copy, or
+     * both are the same notebook. Which cannot be told, and no text says it.
+     */
+    case ofContact(contact: UInt32
+    )
+    /**
+     * This other contact's card names the same next one. As above.
+     */
+    case namedBy(contact: UInt32
+    )
+    /**
+     * It has a key or the address of another card that this contact had.
+     */
+    case oldKeys
+    case stoppedBefore
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkNotTaken: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkNotTaken: FfiConverterRustBuffer {
+    typealias SwiftType = NbkNotTaken
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkNotTaken {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ours
+        
+        case 2: return .ofContact(contact: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 3: return .namedBy(contact: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 4: return .oldKeys
+        
+        case 5: return .stoppedBefore
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkNotTaken, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .ours:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .ofContact(contact):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(contact, into: &buf)
+            
+        
+        case let .namedBy(contact):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(contact, into: &buf)
+            
+        
+        case .oldKeys:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .stoppedBefore:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkNotTaken_lift(_ buf: RustBuffer) throws -> NbkNotTaken {
+    return try FfiConverterTypeNbkNotTaken.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkNotTaken_lower(_ value: NbkNotTaken) -> RustBuffer {
+    return FfiConverterTypeNbkNotTaken.lower(value)
+}
+
+
+
+/**
+ * Where it stands with the password of the note on the page.
+ */
+
+public enum NbkNotePassword: Equatable, Hashable {
+    
+    /**
+     * The note has none, or something else is missing.
+     */
+    case notNeeded
+    case asked
+    /**
+     * The note is being opened with it. That can take some seconds.
+     */
+    case working
+    /**
+     * It does not open the note: it is wrong, or the note is damaged. That cannot be told apart.
+     */
+    case wrong
+    /**
+     * This device could not work out the key now. That says nothing about the password.
+     */
+    case notEnoughMemory
+    /**
+     * The note is not there any more.
+     */
+    case lookAgain
+    /**
+     * The note is open until Graffito locks. The password is kept nowhere.
+     */
+    case opened
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkNotePassword: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkNotePassword: FfiConverterRustBuffer {
+    typealias SwiftType = NbkNotePassword
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkNotePassword {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notNeeded
+        
+        case 2: return .asked
+        
+        case 3: return .working
+        
+        case 4: return .wrong
+        
+        case 5: return .notEnoughMemory
+        
+        case 6: return .lookAgain
+        
+        case 7: return .opened
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkNotePassword, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notNeeded:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .asked:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .working:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .wrong:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .notEnoughMemory:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .lookAgain:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .opened:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkNotePassword_lift(_ buf: RustBuffer) throws -> NbkNotePassword {
+    return try FfiConverterTypeNbkNotePassword.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkNotePassword_lower(_ value: NbkNotePassword) -> RustBuffer {
+    return FfiConverterTypeNbkNotePassword.lower(value)
+}
+
+
+
+/**
  * What can be done about an own transaction that waits.
  */
 
@@ -17030,6 +22486,95 @@ public func FfiConverterTypeNbkOutputRole_lift(_ buf: RustBuffer) throws -> NbkO
 
 
 /**
+ * What there is of the own card.
+ */
+
+public enum NbkOwnCardState: Equatable, Hashable {
+    
+    case notKnown
+    /**
+     * See [`NbkOwnCardView::refused`]: also when there is none yet.
+     */
+    case refused
+    /**
+     * See [`NbkOwnCardView::waits`].
+     */
+    case waits
+    case ready
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkOwnCardState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkOwnCardState: FfiConverterRustBuffer {
+    typealias SwiftType = NbkOwnCardState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkOwnCardState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notKnown
+        
+        case 2: return .refused
+        
+        case 3: return .waits
+        
+        case 4: return .ready
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkOwnCardState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notKnown:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .refused:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .waits:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .ready:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkOwnCardState_lift(_ buf: RustBuffer) throws -> NbkOwnCardState {
+    return try FfiConverterTypeNbkOwnCardState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkOwnCardState_lower(_ value: NbkOwnCardState) -> RustBuffer {
+    return FfiConverterTypeNbkOwnCardState.lower(value)
+}
+
+
+
+/**
  * How hard it is to try passwords. More of it takes longer to open, on every device.
  */
 
@@ -17190,6 +22735,81 @@ public func FfiConverterTypeNbkPasswordState_lift(_ buf: RustBuffer) throws -> N
 #endif
 @Sendable public func FfiConverterTypeNbkPasswordState_lower(_ value: NbkPasswordState) -> RustBuffer {
     return FfiConverterTypeNbkPasswordState.lower(value)
+}
+
+
+
+/**
+ * What the page with the recovery phrase says for the new notebooks. It is never the words.
+ */
+
+public enum NbkPhraseFact: Equatable, Hashable {
+    
+    /**
+     * Another app with the phrase could move the bitcoin and write notes.
+     */
+    case onlyInGraffito
+    /**
+     * All of them, on paper.
+     */
+    case onlyWayBack
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkPhraseFact: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkPhraseFact: FfiConverterRustBuffer {
+    typealias SwiftType = NbkPhraseFact
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkPhraseFact {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .onlyInGraffito
+        
+        case 2: return .onlyWayBack
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkPhraseFact, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .onlyInGraffito:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .onlyWayBack:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkPhraseFact_lift(_ buf: RustBuffer) throws -> NbkPhraseFact {
+    return try FfiConverterTypeNbkPhraseFact.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkPhraseFact_lower(_ value: NbkPhraseFact) -> RustBuffer {
+    return FfiConverterTypeNbkPhraseFact.lower(value)
 }
 
 
@@ -17713,6 +23333,108 @@ public func FfiConverterTypeNbkReaders_lift(_ buf: RustBuffer) throws -> NbkRead
 
 
 
+
+public enum NbkReceived: Equatable, Hashable {
+    
+    case notAsked
+    /**
+     * They can go along with the rest. `more`: about how many steps come after this one.
+     */
+    case canMove(more: UInt32
+    )
+    /**
+     * Moving them would cost more than they bring.
+     */
+    case tooSmall
+    /**
+     * There is nothing to move.
+     */
+    case nothing
+    /**
+     * See [`NbkReceivedSatsView::refused`].
+     */
+    case refused
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkReceived: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkReceived: FfiConverterRustBuffer {
+    typealias SwiftType = NbkReceived
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkReceived {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notAsked
+        
+        case 2: return .canMove(more: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 3: return .tooSmall
+        
+        case 4: return .nothing
+        
+        case 5: return .refused
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkReceived, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notAsked:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .canMove(more):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(more, into: &buf)
+            
+        
+        case .tooSmall:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .nothing:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .refused:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkReceived_lift(_ buf: RustBuffer) throws -> NbkReceived {
+    return try FfiConverterTypeNbkReceived.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkReceived_lower(_ value: NbkReceived) -> RustBuffer {
+    return FfiConverterTypeNbkReceived.lower(value)
+}
+
+
+
 /**
  * Why there is no note to review, or why a fee cannot be raised. Nothing was sent.
  */
@@ -18187,6 +23909,86 @@ public func FfiConverterTypeNbkReviewOf_lift(_ buf: RustBuffer) throws -> NbkRev
 
 
 /**
+ * Whether private notes carry the sender proof.
+ */
+
+public enum NbkSenderProof: Equatable, Hashable {
+    
+    case on
+    case off
+    /**
+     * On, after a restore. It is NOT known whether the owner had turned it off before, and no text
+     * says that it was. Asked once: [`NbkCardAsk::ProofAfterRestore`].
+     */
+    case onAskOnce
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkSenderProof: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkSenderProof: FfiConverterRustBuffer {
+    typealias SwiftType = NbkSenderProof
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkSenderProof {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .on
+        
+        case 2: return .off
+        
+        case 3: return .onAskOnce
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkSenderProof, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .on:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .off:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .onAskOnce:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkSenderProof_lift(_ buf: RustBuffer) throws -> NbkSenderProof {
+    return try FfiConverterTypeNbkSenderProof.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkSenderProof_lower(_ value: NbkSenderProof) -> RustBuffer {
+    return FfiConverterTypeNbkSenderProof.lower(value)
+}
+
+
+
+/**
  * What is known about a transaction that was given out. Only a block settles it.
  */
 
@@ -18396,6 +24198,92 @@ public func FfiConverterTypeNbkSent_lift(_ buf: RustBuffer) throws -> NbkSent {
 
 
 /**
+ * How the chain with the newest own card stands.
+ */
+
+public enum NbkStands: Equatable, Hashable {
+    
+    case `open`
+    case ended
+    case broken
+    /**
+     * The change went to somebody else, and with it the chain.
+     */
+    case passedOn
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkStands: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkStands: FfiConverterRustBuffer {
+    typealias SwiftType = NbkStands
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkStands {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .`open`
+        
+        case 2: return .ended
+        
+        case 3: return .broken
+        
+        case 4: return .passedOn
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkStands, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .`open`:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .ended:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .broken:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .passedOn:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkStands_lift(_ buf: RustBuffer) throws -> NbkStands {
+    return try FfiConverterTypeNbkStands.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkStands_lower(_ value: NbkStands) -> RustBuffer {
+    return FfiConverterTypeNbkStands.lower(value)
+}
+
+
+
+/**
  * How things stand with a notebook, or with the search for notebooks. `own_node`: the server is
  * the owner's own node, which alone may be called "your node".
  */
@@ -18544,6 +24432,84 @@ public func FfiConverterTypeNbkStatus_lift(_ buf: RustBuffer) throws -> NbkStatu
 
 
 /**
+ * What a card waits for before it can be shared.
+ */
+
+public enum NbkStillWaits: Equatable, Hashable {
+    
+    /**
+     * Its transaction is in no block. If that is replaced, the card has to be recorded again.
+     */
+    case cardInABlock
+    /**
+     * The payment to the address with this number.
+     */
+    case paymentInABlock(index: UInt32
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkStillWaits: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkStillWaits: FfiConverterRustBuffer {
+    typealias SwiftType = NbkStillWaits
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkStillWaits {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .cardInABlock
+        
+        case 2: return .paymentInABlock(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkStillWaits, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .cardInABlock:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .paymentInABlock(index):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkStillWaits_lift(_ buf: RustBuffer) throws -> NbkStillWaits {
+    return try FfiConverterTypeNbkStillWaits.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkStillWaits_lower(_ value: NbkStillWaits) -> RustBuffer {
+    return FfiConverterTypeNbkStillWaits.lower(value)
+}
+
+
+
+/**
  * What cannot be done as long as a notebook waits.
  */
 
@@ -18639,6 +24605,106 @@ public func FfiConverterTypeNbkStops_lift(_ buf: RustBuffer) throws -> NbkStops 
 
 
 /**
+ * What a line of an amount is.
+ */
+
+public enum NbkSum: Equatable, Hashable {
+    
+    case inNotebook
+    case networkFee
+    /**
+     * What cannot go along. Never part of what arrives.
+     */
+    case staysBehind
+    case arrives
+    case fromReceived
+    case addedToTheRest
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkSum: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkSum: FfiConverterRustBuffer {
+    typealias SwiftType = NbkSum
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkSum {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .inNotebook
+        
+        case 2: return .networkFee
+        
+        case 3: return .staysBehind
+        
+        case 4: return .arrives
+        
+        case 5: return .fromReceived
+        
+        case 6: return .addedToTheRest
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkSum, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .inNotebook:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .networkFee:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .staysBehind:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .arrives:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .fromReceived:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .addedToTheRest:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkSum_lift(_ buf: RustBuffer) throws -> NbkSum {
+    return try FfiConverterTypeNbkSum.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkSum_lower(_ value: NbkSum) -> RustBuffer {
+    return FfiConverterTypeNbkSum.lower(value)
+}
+
+
+
+/**
  * Where the text on the page comes from. Never from what was typed.
  */
 
@@ -18719,6 +24785,107 @@ public func FfiConverterTypeNbkTextFrom_lift(_ buf: RustBuffer) throws -> NbkTex
 #endif
 @Sendable public func FfiConverterTypeNbkTextFrom_lower(_ value: NbkTextFrom) -> RustBuffer {
     return FfiConverterTypeNbkTextFrom.lower(value)
+}
+
+
+
+
+public enum NbkUnfinished: Equatable, Hashable {
+    
+    case notFound
+    case noAnswer
+    case wrongAnswer
+    case waitsForABlock
+    case chainNotChecked
+    case chainWaits
+    case serverContradictsItself
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkUnfinished: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkUnfinished: FfiConverterRustBuffer {
+    typealias SwiftType = NbkUnfinished
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkUnfinished {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notFound
+        
+        case 2: return .noAnswer
+        
+        case 3: return .wrongAnswer
+        
+        case 4: return .waitsForABlock
+        
+        case 5: return .chainNotChecked
+        
+        case 6: return .chainWaits
+        
+        case 7: return .serverContradictsItself
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkUnfinished, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notFound:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .noAnswer:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .wrongAnswer:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .waitsForABlock:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .chainNotChecked:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .chainWaits:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .serverContradictsItself:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkUnfinished_lift(_ buf: RustBuffer) throws -> NbkUnfinished {
+    return try FfiConverterTypeNbkUnfinished.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkUnfinished_lower(_ value: NbkUnfinished) -> RustBuffer {
+    return FfiConverterTypeNbkUnfinished.lower(value)
 }
 
 
@@ -18910,7 +25077,7 @@ public enum NbkWayOut: Equatable, Hashable {
      */
     case nameCard
     /**
-     * Records the contact card again. No action yet: contact cards are a later part.
+     * Records the contact card again: `NbkAction::RecordCard`.
      */
     case recordCard
 
@@ -19163,6 +25330,82 @@ public func FfiConverterTypeNbkWhat_lift(_ buf: RustBuffer) throws -> NbkWhat {
 
 
 /**
+ * Which own card is recorded.
+ */
+
+public enum NbkWhichCard: Equatable, Hashable {
+    
+    /**
+     * The first one, or the one after the present one, with other keys and another address.
+     */
+    case next
+    /**
+     * The present one once more: another name, the sender proof turned on or off, the whole card
+     * instead of its fingerprint, or a chain that is not open any more.
+     */
+    case again
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkWhichCard: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkWhichCard: FfiConverterRustBuffer {
+    typealias SwiftType = NbkWhichCard
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkWhichCard {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .next
+        
+        case 2: return .again
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkWhichCard, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .next:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .again:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkWhichCard_lift(_ buf: RustBuffer) throws -> NbkWhichCard {
+    return try FfiConverterTypeNbkWhichCard.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkWhichCard_lower(_ value: NbkWhichCard) -> RustBuffer {
+    return FfiConverterTypeNbkWhichCard.lower(value)
+}
+
+
+
+/**
  * What a notebook waits for. In this order: what the last refresh found, the own contact cards,
  * its file.
  */
@@ -19406,6 +25649,120 @@ public func FfiConverterTypeNbkWhy_lift(_ buf: RustBuffer) throws -> NbkWhy {
 
 
 /**
+ * Why a card is not taken over without asking.
+ */
+
+public enum NbkWhyAsked: Equatable, Hashable {
+    
+    case newContact
+    /**
+     * What the server shows, and it can hide the truth. A text says what was found, not that it
+     * happened. The same for the next two.
+     */
+    case chainBroken
+    case chainEnded
+    case otherChain
+    /**
+     * The card before promises the sender proof, and this one does not.
+     */
+    case withoutProof
+    case notTheNextCard
+    case notTaken(why: NbkNotTaken
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkWhyAsked: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkWhyAsked: FfiConverterRustBuffer {
+    typealias SwiftType = NbkWhyAsked
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkWhyAsked {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .newContact
+        
+        case 2: return .chainBroken
+        
+        case 3: return .chainEnded
+        
+        case 4: return .otherChain
+        
+        case 5: return .withoutProof
+        
+        case 6: return .notTheNextCard
+        
+        case 7: return .notTaken(why: try FfiConverterTypeNbkNotTaken.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkWhyAsked, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .newContact:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .chainBroken:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .chainEnded:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .otherChain:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .withoutProof:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .notTheNextCard:
+            writeInt(&buf, Int32(6))
+        
+        
+        case let .notTaken(why):
+            writeInt(&buf, Int32(7))
+            FfiConverterTypeNbkNotTaken.write(why, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkWhyAsked_lift(_ buf: RustBuffer) throws -> NbkWhyAsked {
+    return try FfiConverterTypeNbkWhyAsked.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkWhyAsked_lower(_ value: NbkWhyAsked) -> RustBuffer {
+    return FfiConverterTypeNbkWhyAsked.lower(value)
+}
+
+
+
+/**
  * Why an own transaction was lost.
  */
 
@@ -19628,6 +25985,85 @@ public func FfiConverterTypeNbkWhyNoNew_lift(_ buf: RustBuffer) throws -> NbkWhy
 
 
 /**
+ * Why the own card has to be recorded again before it is of use to anybody.
+ */
+
+public enum NbkWhyRecord: Equatable, Hashable {
+    
+    case chainIsNotOpen
+    /**
+     * It lacks the promise of a sender proof although that is on: somebody else may have recorded it.
+     */
+    case withoutProof
+    case cannotName
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkWhyRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkWhyRecord: FfiConverterRustBuffer {
+    typealias SwiftType = NbkWhyRecord
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkWhyRecord {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .chainIsNotOpen
+        
+        case 2: return .withoutProof
+        
+        case 3: return .cannotName
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkWhyRecord, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .chainIsNotOpen:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .withoutProof:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .cannotName:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkWhyRecord_lift(_ buf: RustBuffer) throws -> NbkWhyRecord {
+    return try FfiConverterTypeNbkWhyRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkWhyRecord_lower(_ value: NbkWhyRecord) -> RustBuffer {
+    return FfiConverterTypeNbkWhyRecord.lower(value)
+}
+
+
+
+/**
  * Why a coin of the notebook does not go along.
  */
 
@@ -19723,6 +26159,78 @@ public func FfiConverterTypeNbkWhyStays_lift(_ buf: RustBuffer) throws -> NbkWhy
 #endif
 @Sendable public func FfiConverterTypeNbkWhyStays_lower(_ value: NbkWhyStays) -> RustBuffer {
     return FfiConverterTypeNbkWhyStays.lower(value)
+}
+
+
+
+/**
+ * What the owner says about the check words of a contact.
+ */
+
+public enum NbkWordsSaid: Equatable, Hashable {
+    
+    case match
+    /**
+     * Only asks [`NbkContactAsk::WordsDiffer`].
+     */
+    case differ
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkWordsSaid: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkWordsSaid: FfiConverterRustBuffer {
+    typealias SwiftType = NbkWordsSaid
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkWordsSaid {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .match
+        
+        case 2: return .differ
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkWordsSaid, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .match:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .differ:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkWordsSaid_lift(_ buf: RustBuffer) throws -> NbkWordsSaid {
+    return try FfiConverterTypeNbkWordsSaid.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkWordsSaid_lower(_ value: NbkWordsSaid) -> RustBuffer {
+    return FfiConverterTypeNbkWordsSaid.lower(value)
 }
 
 
@@ -20974,6 +27482,33 @@ public enum Route: Equatable, Hashable {
     case nbkReview
     case nbkSent
     case nbkFaster
+    /**
+     * The own contact card, recording one, its settings.
+     */
+    case nbkOwnCard
+    case nbkRecordCard
+    case nbkCardSettings
+    /**
+     * The contacts, a card that came in, one contact, its check words.
+     */
+    case nbkContacts
+    case nbkAddContact
+    case nbkContact
+    case nbkCompare
+    /**
+     * One note and who sent it.
+     */
+    case nbkNotePage
+    /**
+     * Closing a notebook, and the review of a card, a step or an end.
+     */
+    case nbkClose
+    case nbkStepReview
+    /**
+     * The bitcoin of all notebooks, and the sats that came with notes.
+     */
+    case nbkBitcoin
+    case nbkReceivedSats
 
 
 
@@ -21064,6 +27599,30 @@ public struct FfiConverterTypeRoute: FfiConverterRustBuffer {
         case 34: return .nbkSent
         
         case 35: return .nbkFaster
+        
+        case 36: return .nbkOwnCard
+        
+        case 37: return .nbkRecordCard
+        
+        case 38: return .nbkCardSettings
+        
+        case 39: return .nbkContacts
+        
+        case 40: return .nbkAddContact
+        
+        case 41: return .nbkContact
+        
+        case 42: return .nbkCompare
+        
+        case 43: return .nbkNotePage
+        
+        case 44: return .nbkClose
+        
+        case 45: return .nbkStepReview
+        
+        case 46: return .nbkBitcoin
+        
+        case 47: return .nbkReceivedSats
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -21211,6 +27770,54 @@ public struct FfiConverterTypeRoute: FfiConverterRustBuffer {
         
         case .nbkFaster:
             writeInt(&buf, Int32(35))
+        
+        
+        case .nbkOwnCard:
+            writeInt(&buf, Int32(36))
+        
+        
+        case .nbkRecordCard:
+            writeInt(&buf, Int32(37))
+        
+        
+        case .nbkCardSettings:
+            writeInt(&buf, Int32(38))
+        
+        
+        case .nbkContacts:
+            writeInt(&buf, Int32(39))
+        
+        
+        case .nbkAddContact:
+            writeInt(&buf, Int32(40))
+        
+        
+        case .nbkContact:
+            writeInt(&buf, Int32(41))
+        
+        
+        case .nbkCompare:
+            writeInt(&buf, Int32(42))
+        
+        
+        case .nbkNotePage:
+            writeInt(&buf, Int32(43))
+        
+        
+        case .nbkClose:
+            writeInt(&buf, Int32(44))
+        
+        
+        case .nbkStepReview:
+            writeInt(&buf, Int32(45))
+        
+        
+        case .nbkBitcoin:
+            writeInt(&buf, Int32(46))
+        
+        
+        case .nbkReceivedSats:
+            writeInt(&buf, Int32(47))
         
         }
     }
@@ -24229,6 +30836,30 @@ fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -24245,6 +30876,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNbkOwnChain: FfiConverterRustBuffer {
+    typealias SwiftType = NbkOwnChain?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNbkOwnChain.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNbkOwnChain.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -24301,6 +30956,78 @@ fileprivate struct FfiConverterOptionTypeNbkClosed: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeNbkContactsSee: FfiConverterRustBuffer {
+    typealias SwiftType = NbkContactsSee?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNbkContactsSee.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNbkContactsSee.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNbkHasCard: FfiConverterRustBuffer {
+    typealias SwiftType = NbkHasCard?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNbkHasCard.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNbkHasCard.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNbkNoCard: FfiConverterRustBuffer {
+    typealias SwiftType = NbkNoCard?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNbkNoCard.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNbkNoCard.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeNbkNotSure: FfiConverterRustBuffer {
     typealias SwiftType = NbkNotSure?
 
@@ -24317,6 +31044,30 @@ fileprivate struct FfiConverterOptionTypeNbkNotSure: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeNbkNotSure.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNbkNotTaken: FfiConverterRustBuffer {
+    typealias SwiftType = NbkNotTaken?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNbkNotTaken.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNbkNotTaken.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -24365,6 +31116,54 @@ fileprivate struct FfiConverterOptionTypeNbkSent: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeNbkSent.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNbkWhyAsked: FfiConverterRustBuffer {
+    typealias SwiftType = NbkWhyAsked?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNbkWhyAsked.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNbkWhyAsked.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNbkWhyRecord: FfiConverterRustBuffer {
+    typealias SwiftType = NbkWhyRecord?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNbkWhyRecord.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNbkWhyRecord.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -24622,6 +31421,31 @@ fileprivate struct FfiConverterSequenceTypeNbPickRow: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeNbkAddButton: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkAddButton]
+
+    public static func write(_ value: [NbkAddButton], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkAddButton.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkAddButton] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkAddButton]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkAddButton.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeNbkAnswerButton: FfiConverterRustBuffer {
     typealias SwiftType = [NbkAnswerButton]
 
@@ -24647,6 +31471,31 @@ fileprivate struct FfiConverterSequenceTypeNbkAnswerButton: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeNbkBitcoinRow: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkBitcoinRow]
+
+    public static func write(_ value: [NbkBitcoinRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkBitcoinRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkBitcoinRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkBitcoinRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkBitcoinRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeNbkCard: FfiConverterRustBuffer {
     typealias SwiftType = [NbkCard]
 
@@ -24664,6 +31513,131 @@ fileprivate struct FfiConverterSequenceTypeNbkCard: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNbkCard.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkCardAnswerButton: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkCardAnswerButton]
+
+    public static func write(_ value: [NbkCardAnswerButton], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkCardAnswerButton.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkCardAnswerButton] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkCardAnswerButton]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkCardAnswerButton.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkCardNotMadeHere: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkCardNotMadeHere]
+
+    public static func write(_ value: [NbkCardNotMadeHere], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkCardNotMadeHere.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkCardNotMadeHere] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkCardNotMadeHere]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkCardNotMadeHere.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkCloseChoice: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkCloseChoice]
+
+    public static func write(_ value: [NbkCloseChoice], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkCloseChoice.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkCloseChoice] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkCloseChoice]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkCloseChoice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkContactAnswerButton: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkContactAnswerButton]
+
+    public static func write(_ value: [NbkContactAnswerButton], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkContactAnswerButton.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkContactAnswerButton] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkContactAnswerButton]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkContactAnswerButton.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkContactRow: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkContactRow]
+
+    public static func write(_ value: [NbkContactRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkContactRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkContactRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkContactRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkContactRow.read(from: &buf))
         }
         return seq
     }
@@ -24847,6 +31821,56 @@ fileprivate struct FfiConverterSequenceTypeNbkPaid: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeNbkPerson: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkPerson]
+
+    public static func write(_ value: [NbkPerson], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkPerson.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkPerson] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkPerson]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkPerson.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkPhraseLine: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkPhraseLine]
+
+    public static func write(_ value: [NbkPhraseLine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkPhraseLine.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkPhraseLine] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkPhraseLine]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkPhraseLine.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeNbkRecipient: FfiConverterRustBuffer {
     typealias SwiftType = [NbkRecipient]
 
@@ -24864,6 +31888,31 @@ fileprivate struct FfiConverterSequenceTypeNbkRecipient: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNbkRecipient.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkRestoredCard: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkRestoredCard]
+
+    public static func write(_ value: [NbkRestoredCard], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkRestoredCard.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkRestoredCard] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkRestoredCard]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkRestoredCard.read(from: &buf))
         }
         return seq
     }
@@ -24914,6 +31963,31 @@ fileprivate struct FfiConverterSequenceTypeNbkStayingCoin: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNbkStayingCoin.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkSumLine: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkSumLine]
+
+    public static func write(_ value: [NbkSumLine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkSumLine.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkSumLine] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkSumLine]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkSumLine.read(from: &buf))
         }
         return seq
     }
@@ -25239,6 +32313,56 @@ fileprivate struct FfiConverterSequenceTypeNbkProblem: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNbkProblem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkStillWaits: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkStillWaits]
+
+    public static func write(_ value: [NbkStillWaits], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkStillWaits.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkStillWaits] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkStillWaits]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkStillWaits.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeQrMatrix: FfiConverterRustBuffer {
+    typealias SwiftType = [QrMatrix]
+
+    public static func write(_ value: [QrMatrix], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeQrMatrix.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [QrMatrix] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [QrMatrix]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeQrMatrix.read(from: &buf))
         }
         return seq
     }

@@ -25,6 +25,9 @@ use crate::{ModalsAction, SettingsAction, TestHost, UiAction};
 
 #[path = "../../../app-core/tests/common/mock_rpc.rs"]
 mod mock_rpc;
+#[allow(dead_code)]
+#[path = "../../tests/common/nbk_strings.rs"]
+mod nbk_strings;
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const LONG: Duration = Duration::from_secs(20);
@@ -644,6 +647,118 @@ fn the_text_of_a_private_note_goes_with_the_lock() {
     assert_eq!(note.closed, Some(NbkClosed::Locked));
 }
 
+/// The pages of writing, cards, contacts, a note and closing, from a fixture: all that the shell
+/// does not fill by itself.
+fn fill_pages(to: &mut Views, name: &str) {
+    let from = crate::fixture(name).unwrap();
+    // Not here: `nbk_list` and `nbk` (painted), `nbk_add_bitcoin` (no name, nothing typed) and
+    // `nbk_phrase` (the same text for everybody).
+    (to.nbk_write, to.nbk_review, to.nbk_sent, to.nbk_faster) = (from.nbk_write, from.nbk_review, from.nbk_sent, from.nbk_faster);
+    (to.nbk_own_card, to.nbk_record_card, to.nbk_card_settings) = (from.nbk_own_card, from.nbk_record_card, from.nbk_card_settings);
+    (to.nbk_contacts, to.nbk_add_contact) = (from.nbk_contacts, from.nbk_add_contact);
+    (to.nbk_contact, to.nbk_compare, to.nbk_note_page) = (from.nbk_contact, from.nbk_compare, from.nbk_note_page);
+    (to.nbk_close, to.nbk_step_review) = (from.nbk_close, from.nbk_step_review);
+    (to.nbk_bitcoin, to.nbk_received_sats) = (from.nbk_bitcoin, from.nbk_received_sats);
+}
+
+/// What was typed, and every text with the name of a person or of a card in it.
+fn names_and_typed(v: &Views) -> Vec<String> {
+    let typed = [
+        &v.nbk_write.text, &v.nbk_write.password, &v.nbk_record_card.card_name, &v.nbk_add_contact.card_text,
+        &v.nbk_add_contact.contact_name, &v.nbk_contact.name, &v.nbk_note_page.password, &v.nbk_close.address,
+        &v.nbk_own_card.link, &v.nbk_review.text, &v.nbk_step_review.review.text,
+    ];
+    let mut out: Vec<String> = typed.iter().filter(|t| !t.is_empty()).map(|t| t.as_str().to_string()).collect();
+    let mut v = v.clone();
+    // Names of notebooks, which a lock leaves, and the locked notebook itself.
+    (v.nbk, v.nbk_list) = Default::default();
+    for name in [&mut v.nbk_own_card.name, &mut v.nbk_record_card.name, &mut v.nbk_close.name, &mut v.nbk_note_page.name, &mut v.nbk_write.name] {
+        name.clear();
+    }
+    for name in [&mut v.nbk_sent.name, &mut v.nbk_card_settings.name, &mut v.nbk_received_sats.name] {
+        name.clear();
+    }
+    v.nbk_bitcoin.rows.iter_mut().for_each(|row| row.name.clear());
+    let said = nbk_strings::Strings::of(&v);
+    let people = ["Ana", "Ben", "Mia", "Noor", "Olga", "Alexandrina"];
+    out.extend(said.rest.into_iter().chain(said.names).filter(|t| people.iter().any(|p| t.contains(p))));
+    out.extend([&v.nbk_own_card.words, &v.nbk_add_contact.words, &v.nbk_compare.words].into_iter().flat_map(|w| w.words.clone()));
+    out
+}
+
+/// The duty of the contracts of writing and of cards, on the way of the driver: at the lock, and
+/// for whatever comes back after it.
+#[test]
+fn a_lock_leaves_no_name_and_nothing_typed_on_any_page() {
+    let fixtures: Vec<_> = crate::fixture_names().iter().filter(|n| n.starts_with("nbk-")).collect();
+    let mut c = opened();
+    let mut full = 0;
+    fill_pages(&mut c.app.st.view, "nbk-write-password");
+    c.app.effects();
+    assert_eq!(c.app.st.view.nbk_write.fields, NbkFields::Typing, "while it is unlocked nothing is taken away");
+    assert!(!names_and_typed(&c.app.st.view).is_empty());
+    c.leaves();
+    assert_eq!(names_and_typed(&c.app.st.view), Vec::<String>::new());
+    c.comes_back(); // and is still locked: only the publish itself looks after the pages now
+    assert!(!c.app.st.has_material() && !c.app.st.keys.material.is_away());
+    for name in fixtures {
+        fill_pages(&mut c.app.st.view, name);
+        let public = c.app.st.view.nbk_note_page.note.kind == NbkKind::Public;
+        full += usize::from(!names_and_typed(&c.app.st.view).is_empty());
+        c.app.effects();
+        let v = &c.app.st.view;
+        let mut rest = v.clone();
+        if public {
+            assert!(v.nbk_note_page.pick.is_empty() && v.nbk_note_page.about == NbkAboutSender::default(), "{name}");
+            (*rest.nbk_note_page).note = NbkNote::default(); // who sent a public note stays
+            for said in [&mut rest.nbk_note_page.sender_title, &mut rest.nbk_note_page.sender_text] {
+                said.clear();
+            }
+        }
+        assert_eq!(names_and_typed(&rest), Vec::<String>::new(), "{name}");
+        let fields = [v.nbk_write.fields, v.nbk_record_card.fields, v.nbk_add_contact.fields, v.nbk_contact.fields, v.nbk_note_page.fields, v.nbk_close.fields];
+        assert_eq!(fields, [NbkFields::Clear; 6], "{name}");
+        assert!(!v.nbk_write.can_review && !v.nbk_review.can_send && !v.nbk_step_review.can_send && !v.nbk_own_card.can_share, "{name}");
+        assert_eq!(v.nbk_card_settings.question.ask, NbkCardAsk::Nothing, "{name}");
+    }
+    assert!(full > 100, "{full}");
+}
+
+/// Gone and back before the shell has published once: the pages were locked all the same, also when
+/// the seed stayed in memory because the key store was not shown to have it.
+#[test]
+fn a_short_leave_locks_the_pages_too() {
+    for saved in [true, false] {
+        let mut c = opened();
+        fill_pages(&mut c.app.st.view, "nbk-write-password");
+        let alive = Arc::new(AtomicBool::new(true));
+        crate::app::away::leave(&c.app.st.keys.material, &c.app.st.poster, &alive, LONG, move |_, _| Ok(saved));
+        c.app.st.keys.material.come_back();
+        c.step();
+        assert_eq!(c.app.st.has_material(), !saved);
+        assert_eq!((c.app.st.view.nbk_write.fields, names_and_typed(&c.app.st.view)), (NbkFields::Clear, vec![]), "saved={saved}");
+    }
+}
+
+/// They are about a notebook of the network that was left.
+#[test]
+fn another_network_empties_the_pages() {
+    for name in ["nbk-write-password", "nbk-own-card", "nbk-contacts", "nbk-contact", "nbk-compare", "nbk-note-page", "nbk-close-address", "nbk-faster"] {
+        let mut c = opened();
+        fill_pages(&mut c.app.st.view, name);
+        c.app.tap(SettingsAction::SetNetwork("signet".into()));
+        let v = &mut c.app.st.view;
+        assert_ne!(v.nbk_list.status, NbkStatus::UpToDate);
+        let mut empty = v.clone();
+        (empty.nbk_write, empty.nbk_review, empty.nbk_sent, empty.nbk_faster) = Default::default();
+        (empty.nbk_own_card, empty.nbk_record_card, empty.nbk_card_settings) = Default::default();
+        (empty.nbk_contacts, empty.nbk_add_contact, empty.nbk_contact, empty.nbk_compare) = Default::default();
+        (empty.nbk_note_page, empty.nbk_close, empty.nbk_step_review) = Default::default();
+        (empty.nbk_bitcoin, empty.nbk_received_sats) = Default::default();
+        assert!(*v == empty, "{name}");
+    }
+}
+
 // --- two jobs ---
 
 #[test]
@@ -1040,7 +1155,7 @@ fn an_erase_that_cannot_look_says_that_it_is_not_sure() {
     c.erases();
     allow(0o755);
     assert_eq!(c.files().len(), 0);
-    assert_eq!(c.app.status(), crate::copy::NOTEBOOK_FILES_LEFT);
+    assert_eq!(c.app.status(), format!("{} {}", crate::copy::NOTE_FILES_LEFT, crate::copy::NOTEBOOK_FILES_LEFT));
     assert!(c.app.status().contains("could not make sure") && c.app.status().contains("may still"));
 }
 

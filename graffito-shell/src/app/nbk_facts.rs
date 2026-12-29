@@ -188,7 +188,9 @@ fn note(row: &engine::NoteRow, opened: Option<&str>) -> NbkNote {
         engine::What::End => (NbkKind::End, None, ""),
         engine::What::CannotRead => (NbkKind::CannotRead, None, ""),
     };
-    let by_you = if row.marks.verified_by_you { NbkByYou::Verified } else { NbkByYou::Nothing };
+    // A mark counts only for the contact whose card is saved with it: without that it would follow
+    // the name. No contact is known here yet, so it is of nobody.
+    let by_you = NbkByYou::Nothing;
     let place = place(row.place);
     NbkNote {
         id: id_text(&row.txid),

@@ -103,6 +103,39 @@ impl Notebooks {
     }
 }
 
+/// The lock of the pages that [`State::paint_notebooks`] does not fill: no name of a person, no
+/// check word, nothing that was typed and no review is left, and the clients empty their fields.
+/// Only who sent a public note stays, as in the locked notebook.
+fn lock_pages(v: &mut Views) {
+    v.nbk_write.lock();
+    v.nbk_own_card.lock();
+    v.nbk_record_card.lock();
+    v.nbk_contacts.lock();
+    v.nbk_add_contact.lock();
+    v.nbk_contact.lock();
+    v.nbk_compare.lock();
+    v.nbk_note_page.lock();
+    v.nbk_close.lock();
+    v.nbk_review = NbkReviewView::default();
+    *v.nbk_step_review = NbkStepReviewView::default();
+    v.nbk_faster = NbkFasterView::default(); // says to whom the note went
+    // It can list cards by name. Without it no answer counts.
+    v.nbk_card_settings.question = NbkCardQuestion::default();
+    v.nbk_card_settings.can_make_card = false;
+}
+
+/// Another wallet or network: nothing on these pages is about it.
+fn forget_pages(v: &mut Views) {
+    lock_pages(v);
+    v.nbk_add_bitcoin = Default::default();
+    v.nbk_write = Default::default();
+    v.nbk_sent = Default::default();
+    (v.nbk_own_card, v.nbk_record_card, v.nbk_card_settings) = Default::default();
+    (v.nbk_contacts, v.nbk_add_contact, v.nbk_contact, v.nbk_compare) = Default::default();
+    (v.nbk_note_page, v.nbk_close) = Default::default();
+    (v.nbk_bitcoin, v.nbk_received_sats) = Default::default();
+}
+
 impl State {
     /// Before every publish.
     pub(in crate::app) fn settle_notebooks(&mut self) {
@@ -112,10 +145,14 @@ impl State {
         let watch = self.ident.as_ref().is_none_or(|ident| ident.is_watch());
         let about = self.notebooks_fp8.clone().filter(|_| !watch).map(|phrase| About { phrase, network: self.network });
         if self.keys.nbk.about != about {
+            forget_pages(&mut self.view);
             self.keys.nbk.forget();
             self.keys.nbk.about = about.clone();
         }
         let unlocked = self.has_material() && !self.keys.material.is_away();
+        if about.is_some() && !unlocked {
+            lock_pages(&mut self.view); // also what came back after the lock
+        }
         let server = self.base_url();
         let nbk = &mut self.keys.nbk;
         if nbk.open.is_some() && (!unlocked || nbk.server != server) {
@@ -130,10 +167,13 @@ impl State {
         }
     }
 
-    /// The app leaves the screen: at once, also if it is back before the next publish.
+    /// The app leaves the screen: the notebooks and their pages, at once, also if it is back before the next publish.
     pub(in crate::app) fn lock_notebooks(&mut self) {
         if self.keys.nbk.open.is_some() {
             self.keys.nbk.close();
+        }
+        if self.keys.nbk.about.is_some() {
+            lock_pages(&mut self.view);
         }
     }
 
@@ -229,7 +269,45 @@ impl State {
             | NbkAction::Send(_)
             | NbkAction::Answer(..)
             | NbkAction::SendAgain(_)
-            | NbkAction::Faster(_) => {}
+            | NbkAction::Faster(_)
+            // Cards, contacts, who sent a note, closing, the bitcoin of all.
+            | NbkAction::OwnCard
+            | NbkAction::SaveCardFile
+            | NbkAction::RecordCard(..)
+            | NbkAction::CardName(_)
+            | NbkAction::ReviewCard
+            | NbkAction::CardSettings
+            | NbkAction::SetSenderProof(_)
+            | NbkAction::AnswerCard(..)
+            | NbkAction::Contacts
+            | NbkAction::AddContactCard(_)
+            | NbkAction::CardText(_)
+            | NbkAction::CardFile
+            | NbkAction::ContactName(_)
+            | NbkAction::AddCard(..)
+            | NbkAction::OpenContact(_)
+            | NbkAction::SaveContactName(_)
+            | NbkAction::RemoveContact(_)
+            | NbkAction::CompareWords(_)
+            | NbkAction::WordsSaid(..)
+            | NbkAction::AnswerContact(..)
+            | NbkAction::WriteTo(_)
+            | NbkAction::OpenNote(_)
+            | NbkAction::AboutSender(..)
+            | NbkAction::LookAtSenderCard(_)
+            | NbkAction::PickSender(..)
+            | NbkAction::MarkVerified(..)
+            | NbkAction::MarkFrom(..)
+            | NbkAction::Unmark(_)
+            | NbkAction::CloseNotebook
+            | NbkAction::CloseToNotebook(_)
+            | NbkAction::CloseToAddress(_)
+            | NbkAction::ReviewClose
+            | NbkAction::ReceivedSats
+            | NbkAction::MoveReceived
+            | NbkAction::SendStep(_)
+            | NbkAction::AllBitcoin
+            | NbkAction::OpenWithPassword(..) => {}
         }
         self.settle_notebooks();
     }

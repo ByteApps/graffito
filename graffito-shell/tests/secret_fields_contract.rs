@@ -702,13 +702,15 @@ fn nbk_action_payload<'a>(src: &'a str, variant: &str) -> Option<&'a str> {
 }
 
 /// What is typed or pasted while a note is written goes to the shell wipe-on-drop: the text, the
-/// password, and an address, which can be a key that was pasted by mistake.
+/// password, and a card, a name or an address, which can be a key that was pasted by mistake.
 #[test]
 fn typed_fields_of_a_new_note_are_secrets() {
     let src = include_str!("../src/action.rs");
-    for variant in ["AddAddress", "NoteText", "NotePassword"] {
+    for variant in ["AddAddress", "NoteText", "NotePassword", "CardText", "CardName", "ContactName", "CloseToAddress"] {
         assert_eq!(nbk_action_payload(src, variant), Some("Secret"), "NbkAction::{variant} must stay wipe-on-drop");
     }
+    // With the id of the note that it is for.
+    assert_eq!(nbk_action_payload(src, "OpenWithPassword"), Some("String, Secret"));
     // negative control: the scanner reads a plain String as a plain String
     let bad = "x\npub enum NbkAction {\n    /// A text.\n    NoteText(String),\n}\n";
     assert_eq!(nbk_action_payload(bad, "NoteText"), Some("String"));

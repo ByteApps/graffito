@@ -312,14 +312,7 @@ pub(in crate::app) fn erase_wallet(&mut self, opened: bool) {
         }
         // Privacy: local stores cache decrypted note text — delete them, also one that was
         // not finished (`.tmp`).
-        if let Ok(entries) = std::fs::read_dir(&self.data_dir) {
-            for e in entries.flatten() {
-                let name = e.file_name().to_string_lossy().to_string();
-                if name.starts_with("store-") || name.starts_with("notebooks-") {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
-        }
+        let notes_gone = delete_note_files(&self.data_dir);
         let notebooks_gone = self.erase_notebooks();
         self.forget_wallet();
         self.note_local_key(!seed_gone);
@@ -334,7 +327,14 @@ pub(in crate::app) fn erase_wallet(&mut self, opened: bool) {
         self.saved_key_present = door;
         self.view.onboarding.saved_key_present = door;
         self.save_config();
-        self.view.ui.status = crate::copy::erase_left(seed_gone, quantum_gone, left, !notebooks_gone);
+        self.view.ui.status = crate::copy::ErasedLeft {
+            seed: !seed_gone,
+            quantum: !quantum_gone,
+            backup: left,
+            notes: !notes_gone,
+            notebooks: !notebooks_gone,
+        }
+        .said();
         self.view.ui.screen = Route::Onboarding;
     }
 
@@ -429,4 +429,30 @@ pub fn on_nb_rename_save(&mut self, name: String) {
             self.view.home.notebook_title = self.notebook_display_name(index).into();
         }
     }
+}
+
+/// The files `store-*` and `notebooks-*`. `false`: one is left, or the folder could not be read.
+fn delete_note_files(dir: &std::path::Path) -> bool {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            println!("cb: note files err={:?}", e.kind());
+            return e.kind() == std::io::ErrorKind::NotFound;
+        }
+    };
+    let mut gone = true;
+    for entry in entries {
+        let deleted = entry.and_then(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("store-") || name.starts_with("notebooks-") { std::fs::remove_file(e.path()) } else { Ok(()) }
+        });
+        if let Err(e) = deleted {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                println!("cb: note file err={:?}", e.kind());
+                gone = false;
+            }
+        }
+    }
+    gone
 }

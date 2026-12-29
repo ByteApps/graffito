@@ -1040,15 +1040,15 @@ fn an_erase_that_cannot_be_saved_does_not_start() {
     assert_eq!(p.st.view.ui.status, copy::ERASE_NOT_STARTED);
 }
 
-/// The key, the quantum key, the copy in the backup and a file of the notebooks: whatever
+/// The key, the quantum key, the copy in the backup, a file of notes and one of the notebooks: whatever
 /// stays is told, each with its whole text, and a new wallet takes the line down.
 #[cfg(unix)]
 #[test]
 fn an_erase_tells_everything_that_stays() {
     use std::os::unix::fs::PermissionsExt;
-    for n in 0..16 {
-        let [seed, quantum, backup, file] = [1, 2, 4, 8].map(|bit| n & bit != 0);
-        let case = format!("seed={seed} quantum={quantum} backup={backup} file={file}");
+    for n in 0..32 {
+        let [seed, quantum, backup, file, notes] = [1, 2, 4, 8, 16].map(|bit| n & bit != 0);
+        let case = format!("seed={seed} quantum={quantum} backup={backup} file={file} notes={notes}");
         let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
         let folder = p.dir.join("nbk-local");
         std::fs::create_dir(&folder).unwrap();
@@ -1070,11 +1070,18 @@ fn an_erase_tells_everything_that_stays() {
         if file {
             allow(0o555);
         }
+        // A folder is not deleted like a file, so the first one stays. The other goes all the same.
+        let kept = p.dir.join(if n % 3 == 0 { "store-x.json" } else { "notebooks-x.json.tmp" });
+        if notes {
+            std::fs::create_dir(&kept).unwrap();
+        }
+        let other = p.dir.join("store-y.json");
+        std::fs::write(&other, "x").unwrap();
         p.erase();
         if file {
             allow(0o755);
         }
-        assert_eq!(folder.exists(), file, "{case}");
+        assert_eq!((folder.exists(), kept.exists(), other.exists()), (file, notes, false), "{case}");
         let said = p.st.view.ui.status.clone();
         let keys = match (seed, quantum) {
             (false, false) => "",
@@ -1083,7 +1090,7 @@ fn an_erase_tells_everything_that_stays() {
             (true, true) => "Your wallet key and your quantum key could not be deleted.",
         };
         assert!(said.starts_with(keys) && said.contains("could not be deleted") == (seed || quantum), "{case}: {said}");
-        for (text, stays) in [(copy::ERASE_LEFT_BACKUP, backup), (copy::NOTEBOOK_FILES_LEFT, file)] {
+        for (text, stays) in [(copy::ERASE_LEFT_BACKUP, backup), (copy::NOTE_FILES_LEFT, notes), (copy::NOTEBOOK_FILES_LEFT, file)] {
             assert_eq!(said.matches(text).count(), stays as usize, "{case}: {said}");
         }
         assert_eq!(said.is_empty(), n == 0, "{case}: {said}");

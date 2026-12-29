@@ -85,7 +85,7 @@ pub enum NbkWayOut {
     LookAtLost,
     /// Asks for the name that the card had: `NbkAction::NameCard`.
     NameCard,
-    /// Records the contact card again. No action yet: contact cards are a later part.
+    /// Records the contact card again: `NbkAction::RecordCard`.
     RecordCard,
 }
 

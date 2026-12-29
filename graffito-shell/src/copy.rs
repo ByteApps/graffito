@@ -3,6 +3,7 @@
 //! no dependencies, so the fixture builds the same text the real code does.
 
 pub mod notebooks;
+pub mod notebooks_cards;
 pub mod notebooks_write;
 
 /// Group digits with thousands separators: 4603 -> "4,603".
@@ -40,24 +41,44 @@ pub fn erase_incomplete(seed_gone: bool, quantum_gone: bool) -> &'static str {
 /// did not open for the look before the erase, or is not the one the record is for.
 pub const ERASE_LEFT_BACKUP: &str = "Graffito couldn't check your saved key, so if this phone's Google backup holds a copy of it, that copy was left there.";
 
-/// Behind both, or alone: a file of the new notebooks is left, or the folder could
+/// Behind both, or alone: a file with the notes of this wallet is left, or the folder could
+/// not be read. They have the text of private notes.
+pub const NOTE_FILES_LEFT: &str = "Graffito could not make sure that your saved notes are deleted. Their text may still be saved on this device.";
+
+/// Behind all of them, or alone: a file of the new notebooks is left, or the folder could
 /// not be read, and then it is not known whether there was one.
 pub const NOTEBOOK_FILES_LEFT: &str = "Graffito could not make sure that all notebook files are deleted. Some may still be saved on this device.";
 
-/// All that an erase left, or may have left, one line behind the other: [`erase_incomplete`],
-/// [`ERASE_LEFT_BACKUP`] and [`NOTEBOOK_FILES_LEFT`]. Empty when everything is gone.
-pub fn erase_left(seed_gone: bool, quantum_gone: bool, backup_left: bool, notebooks_left: bool) -> String {
-    let backup = if backup_left { ERASE_LEFT_BACKUP } else { "" };
-    let notebooks = if notebooks_left { NOTEBOOK_FILES_LEFT } else { "" };
-    let mut lines = vec![erase_incomplete(seed_gone, quantum_gone), backup, notebooks];
-    lines.retain(|line| !line.is_empty());
-    lines.join(" ")
+/// All that an erase left, or may have left.
+#[derive(Clone, Copy, Default)]
+pub struct ErasedLeft {
+    pub seed: bool,
+    pub quantum: bool,
+    /// [`ERASE_LEFT_BACKUP`]
+    pub backup: bool,
+    /// [`NOTE_FILES_LEFT`]
+    pub notes: bool,
+    /// [`NOTEBOOK_FILES_LEFT`]
+    pub notebooks: bool,
 }
 
-/// Whether `status` is what [`erase_left`] says when something is left.
+impl ErasedLeft {
+    /// Every one of them, one text behind the other. Empty when everything is gone.
+    pub fn said(self) -> String {
+        let ErasedLeft { seed, quantum, backup, notes, notebooks } = self;
+        let mut lines = vec![erase_incomplete(!seed, !quantum)];
+        lines.extend(backup.then_some(ERASE_LEFT_BACKUP));
+        lines.extend(notes.then_some(NOTE_FILES_LEFT));
+        lines.extend(notebooks.then_some(NOTEBOOK_FILES_LEFT));
+        lines.retain(|line| !line.is_empty());
+        lines.join(" ")
+    }
+}
+
+/// Whether `status` is what [`ErasedLeft::said`] says when something is left.
 pub fn is_erase_incomplete(status: &str) -> bool {
-    let all = (0..16u8).map(|n| erase_left(n & 1 == 0, n & 2 == 0, n & 4 != 0, n & 8 != 0));
-    !status.is_empty() && all.into_iter().any(|line| line == status)
+    let left = |n: u8| ErasedLeft { seed: n & 1 != 0, quantum: n & 2 != 0, backup: n & 4 != 0, notes: n & 8 != 0, notebooks: n & 16 != 0 };
+    !status.is_empty() && (0..32).any(|n| left(n).said() == status)
 }
 
 /// The same about the quantum key, once a new wallet is open.

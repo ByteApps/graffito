@@ -42,6 +42,8 @@ mod import_signed_psbt;
 pub use import_signed_psbt::*;
 mod nbk;
 pub use nbk::*;
+mod nbk_cards;
+pub use nbk_cards::*;
 mod nbk_write;
 pub use nbk_write::*;
 mod note;
@@ -652,4 +654,19 @@ pub struct Views {
     pub nbk_review: NbkReviewView,
     pub nbk_sent: NbkSentView,
     pub nbk_faster: NbkFasterView,
+    /// Native-only: contact cards, contacts, who sent a note, closing, and the bitcoin of all of them.
+    // The large ones are boxed: a whole `Views` lies on the stack of the shell and of every test.
+    pub nbk_own_card: Box<NbkOwnCardView>,
+    pub nbk_record_card: Box<NbkRecordCardView>,
+    pub nbk_card_settings: Box<NbkCardSettingsView>,
+    pub nbk_contacts: NbkContactsView,
+    pub nbk_add_contact: Box<NbkAddContactView>,
+    pub nbk_contact: Box<NbkContactView>,
+    pub nbk_compare: NbkCompareView,
+    pub nbk_note_page: Box<NbkNoteView>,
+    pub nbk_close: Box<NbkCloseView>,
+    pub nbk_step_review: Box<NbkStepReviewView>,
+    pub nbk_bitcoin: NbkBitcoinView,
+    pub nbk_received_sats: Box<NbkReceivedSatsView>,
+    pub nbk_phrase: NbkPhraseView,
 }

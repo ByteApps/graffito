@@ -174,17 +174,17 @@ fn write_state(name: &str) -> NbkWriteView {
 
 // --- reviewing ---
 
-fn data(bytes: u32) -> NbkOutput {
+pub(crate) fn data(bytes: u32) -> NbkOutput {
     output(NbkOutputRole::Data { bytes: Some(bytes) }, 0, "")
 }
 
-fn output(role: NbkOutputRole, sats: u64, address: &str) -> NbkOutput {
+pub(crate) fn output(role: NbkOutputRole, sats: u64, address: &str) -> NbkOutput {
     let line = text::output_line(&role, sats);
     NbkOutput { role, sats, address: address.into(), line }
 }
 
 /// `to`: names with addresses; each gets [`DUST`]. `data_outputs`: how many.
-fn review(what: NbkWhat, to: &[(&str, &str)], body: &str, data_outputs: usize, fee: u64) -> NbkReviewView {
+pub(crate) fn review(what: NbkWhat, to: &[(&str, &str)], body: &str, data_outputs: usize, fee: u64) -> NbkReviewView {
     let names = said(&to.iter().map(|t| t.0).collect::<Vec<_>>());
     let given = DUST * to.len() as u64;
     let from = if matches!(what, NbkWhat::Public { .. }) { NbkTextFrom::SignedBytes } else { NbkTextFrom::OpenedAgain };
