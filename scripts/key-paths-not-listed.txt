@@ -30,6 +30,7 @@ android/native/app/src/main/java/com/byteapps/graffito/Ids.kt view-model plumbin
 graffito-shell/src/ids.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/copy.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/fixture.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
+graffito-shell/src/fixture_notebooks.rs invented states of the new notebooks; the hits are the names of typed reasons.
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/GoogleBackup.kt the Google backup switch, its questions and Welcome's notes: shows the shell's texts and sends its actions; no key reaches it
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/PublicKeysScreen.kt Android public-keys screen: shows public keys and fingerprints only. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/RestoreFromBackupDialog.kt asks for the network and account of a restore; the key stays in the shell and never reaches it

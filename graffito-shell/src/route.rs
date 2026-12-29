@@ -1,6 +1,7 @@
 //! Navigation: the route enum (mirrors Slint's `Screen`) and a stack of routes.
 
-/// One variant per variant of `export enum Screen` in `ui/types.slint`, same order.
+/// One variant per variant of `export enum Screen` in `ui/types.slint`, same order, then the
+/// native-only pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum Route {
@@ -33,6 +34,10 @@ pub enum Route {
     EntropySource,
     Dice,
     QuantumKeys,
+    /// Native-only, new notebooks: the list, one notebook, "Add bitcoin".
+    NbkList,
+    NbkNotebook,
+    NbkAddBitcoin,
 }
 
 /// A navigation stack that is never empty: the bottom entry is the root and

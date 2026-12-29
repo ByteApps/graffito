@@ -98,6 +98,8 @@ pub(crate) fn screen_from_route(r: Route) -> Screen {
         Route::EntropySource => Screen::EntropySource,
         Route::Dice => Screen::Dice,
         Route::QuantumKeys => Screen::QuantumKeys,
+        // Pages that Slint does not have: nothing leads to them here.
+        Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin => Screen::Notebooks,
     }
 }
 

@@ -63,6 +63,9 @@ import uniffi.graffito_shell.FfiConverterTypeImportSignedPsbtView
 import uniffi.graffito_shell.FfiConverterTypeInfoView
 import uniffi.graffito_shell.FfiConverterTypeModal
 import uniffi.graffito_shell.FfiConverterTypeModalsView
+import uniffi.graffito_shell.FfiConverterTypeNbkAddBitcoinView
+import uniffi.graffito_shell.FfiConverterTypeNbkListView
+import uniffi.graffito_shell.FfiConverterTypeNbkView
 import uniffi.graffito_shell.FfiConverterTypeNoteView
 import uniffi.graffito_shell.FfiConverterTypeNotebooksView
 import uniffi.graffito_shell.FfiConverterTypeOnboardingView
@@ -87,6 +90,9 @@ import uniffi.graffito_shell.ImportSignedPsbtView
 import uniffi.graffito_shell.InfoView
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.ModalsView
+import uniffi.graffito_shell.NbkAddBitcoinView
+import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.NoteView
 import uniffi.graffito_shell.NotebooksView
 import uniffi.graffito_shell.OnboardingView
@@ -123,6 +129,9 @@ import uniffi.graffito_shell.RustBuffer as RustBufferImportSignedPsbtView
 import uniffi.graffito_shell.RustBuffer as RustBufferInfoView
 import uniffi.graffito_shell.RustBuffer as RustBufferModal
 import uniffi.graffito_shell.RustBuffer as RustBufferModalsView
+import uniffi.graffito_shell.RustBuffer as RustBufferNbkAddBitcoinView
+import uniffi.graffito_shell.RustBuffer as RustBufferNbkListView
+import uniffi.graffito_shell.RustBuffer as RustBufferNbkView
 import uniffi.graffito_shell.RustBuffer as RustBufferNoteView
 import uniffi.graffito_shell.RustBuffer as RustBufferNotebooksView
 import uniffi.graffito_shell.RustBuffer as RustBufferOnboardingView
@@ -1057,6 +1066,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_modals(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_nbk(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_add_bitcoin(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_list(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_note(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_notebooks(
@@ -1242,6 +1257,12 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_modals(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferModalsView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_nbk(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferNbkView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_nbk_add_bitcoin(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferNbkAddBitcoinView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_nbk_list(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferNbkListView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_note(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferNoteView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_notebooks(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1471,7 +1492,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_func_contract_version() and 0xFFFF) != 53584) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_func_fixture_names() and 0xFFFF) != 36366) {
+    if ((lib.uniffi_graffito_ffi_checksum_func_fixture_names() and 0xFFFF) != 37579) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_applistener_changed() and 0xFFFF) != 42134) {
@@ -1568,6 +1589,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_modals() and 0xFFFF) != 59847) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_nbk() and 0xFFFF) != 28578) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_add_bitcoin() and 0xFFFF) != 60258) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_list() and 0xFFFF) != 50927) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_note() and 0xFFFF) != 33317) {
@@ -2944,6 +2974,12 @@ public interface GraffitoAppInterface {
     
     fun `modals`(): ModalsView
     
+    fun `nbk`(): NbkView
+    
+    fun `nbkAddBitcoin`(): NbkAddBitcoinView
+    
+    fun `nbkList`(): NbkListView
+    
     fun `note`(): NoteView
     
     fun `notebooks`(): NotebooksView
@@ -3596,6 +3632,45 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_modals(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `nbk`(): NbkView {
+            return FfiConverterTypeNbkView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_nbk(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `nbkAddBitcoin`(): NbkAddBitcoinView {
+            return FfiConverterTypeNbkAddBitcoinView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_nbk_add_bitcoin(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `nbkList`(): NbkListView {
+            return FfiConverterTypeNbkListView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_nbk_list(
         it,
         _status)
 }
@@ -5114,6 +5189,12 @@ data class AppConfig (
      * none is raised and an import goes on as before.
      */
     var `asksImportQuestions`: kotlin.Boolean = false 
+    , 
+    /**
+     * Offers the new notebooks (`NbkListView::offered`). `false` (the default) in
+     * every build until they are done; no store build may set it.
+     */
+    var `newNotebooks`: kotlin.Boolean = false 
     
 ){
     
@@ -5135,6 +5216,7 @@ public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5143,7 +5225,8 @@ public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
             FfiConverterOptionalString.allocationSize(value.`network`) +
             FfiConverterBoolean.allocationSize(value.`blockScreenshotsDefault`) +
             FfiConverterBoolean.allocationSize(value.`canAskToUnlock`) +
-            FfiConverterBoolean.allocationSize(value.`asksImportQuestions`)
+            FfiConverterBoolean.allocationSize(value.`asksImportQuestions`) +
+            FfiConverterBoolean.allocationSize(value.`newNotebooks`)
     )
 
     override fun write(value: AppConfig, buf: ByteBuffer) {
@@ -5152,6 +5235,7 @@ public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
             FfiConverterBoolean.write(value.`blockScreenshotsDefault`, buf)
             FfiConverterBoolean.write(value.`canAskToUnlock`, buf)
             FfiConverterBoolean.write(value.`asksImportQuestions`, buf)
+            FfiConverterBoolean.write(value.`newNotebooks`, buf)
     }
 }
 
@@ -5742,7 +5826,13 @@ enum class ViewSection {
      * Real mode: the shell thread died (a panic outside a handler). Sent once;
      * afterwards `is_alive()` is false and `dispatch` is dropped. Not a view.
      */
-    FAILED;
+    FAILED,
+    /**
+     * The new notebooks: the list, the open one, "Add bitcoin".
+     */
+    NBK_LIST,
+    NBK,
+    NBK_ADD_BITCOIN;
 
     
 
@@ -6169,6 +6259,12 @@ public object FfiConverterSequenceTypeViewInput: FfiConverterRustBuffer<List<Vie
 
 
 
+
+
+
+
+
+
         /**
          * The accessibility identifiers every front end sets and every flow spec
          * names (sorted; `<n>` / `<key>` mark row patterns). Generated from the
@@ -6260,7 +6356,7 @@ public object FfiConverterSequenceTypeViewInput: FfiConverterRustBuffer<List<Vie
 
         /**
          * Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
-         * the 28 screens, then the modals.
+         * the 31 screens, then the modals.
          */ fun `fixtureNames`(): List<kotlin.String> {
             return FfiConverterSequenceString.lift(
     uniffiRustCall() { _status ->

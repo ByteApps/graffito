@@ -728,6 +728,43 @@ pub enum NotebooksAction {
     NbArchive(i32, bool),
 }
 
+/// The new notebooks. Native-only: no Slint twin. NOTHING ANSWERS THESE YET: the shell takes them
+/// and changes no view, whatever `NbkListView::offered` says, until the engine is wired in.
+/// `number` is `NbkRow::number`, never a place in the list.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum NbkAction {
+    /// Look for notebooks and new notes in all of them.
+    RefreshList,
+    Unlock,
+    Open(u32),
+    /// A new notebook with this name.
+    Create(String),
+    /// Opens the rename dialog of the old notebooks (`Modal::NbRename`).
+    RenameStart(u32),
+    /// Number, and true to archive or false to bring back.
+    Archive(u32, bool),
+    /// The open notebook: what is new.
+    Refresh,
+    /// The whole notebook again. On an own node this can take more than an hour.
+    SearchAgain(u32),
+    /// Opens "Add bitcoin" for the open notebook.
+    AddBitcoin,
+    /// "Use the old address anyway".
+    UseOldAddress,
+    /// `NbkWaiting::id`, after a question.
+    GiveUp(String),
+    /// The `NbkLost::id` of all that the owner has SEEN, no others.
+    ToldOfLost(Vec<String>),
+    /// The `NbkCard::key` of all gone cards that the owner has SEEN, no others.
+    ToldOfCards(Vec<String>),
+    /// All of `NbkMissing::steps` and the keys of `NbkMissing::cards`, as they were shown. If that
+    /// is not exactly what is missing by then, nothing is let go.
+    LetGoMissing(Vec<String>, Vec<String>),
+    /// The name that the newest own contact card had.
+    NameCard(String),
+}
+
 /// Every action of every global.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
@@ -760,6 +797,7 @@ pub enum Action {
     FundingWallets(FundingWalletsAction),
     ImportSignedPsbt(ImportSignedPsbtAction),
     Notebooks(NotebooksAction),
+    Nbk(NbkAction),
 }
 
 impl From<UiAction> for Action {
@@ -927,5 +965,11 @@ impl From<ImportSignedPsbtAction> for Action {
 impl From<NotebooksAction> for Action {
     fn from(a: NotebooksAction) -> Self {
         Action::Notebooks(a)
+    }
+}
+
+impl From<NbkAction> for Action {
+    fn from(a: NbkAction) -> Self {
+        Action::Nbk(a)
     }
 }

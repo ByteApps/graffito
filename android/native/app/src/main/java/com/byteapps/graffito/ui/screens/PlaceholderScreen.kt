@@ -25,7 +25,7 @@ fun routeTitle(route: Route): String =
 
 /**
  * The one stand-in for every screen that is not built yet: the route name
- * and the `screen.<route>` tag, so the 28-screen tour works from day one.
+ * and the `screen.<route>` tag, so the 31-screen tour works from day one.
  * It renders nothing from the views.
  */
 @Composable

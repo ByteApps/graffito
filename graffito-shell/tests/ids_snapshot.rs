@@ -28,7 +28,7 @@ fn ids_snapshot_matches() {
 #[test]
 fn every_kind_is_present() {
     let ids = accessibility_ids();
-    for (kind, min) in [("screen", 28), ("modal", 16), ("action", 150), ("element", 40)] {
+    for (kind, min) in [("screen", 31), ("modal", 16), ("action", 150), ("element", 40)] {
         let n = ids.iter().filter(|i| id_kind(i) == kind).count();
         assert!(n >= min, "{kind}: {n} < {min}");
     }

@@ -1042,6 +1042,7 @@ impl State {
             Action::FundingWallets(a) => self.dispatch_funding_wallets(a),
             Action::ImportSignedPsbt(a) => self.dispatch_import_signed_psbt(a),
             Action::Notebooks(a) => self.dispatch_notebooks(a),
+            Action::Nbk(a) => self.dispatch_nbk(a),
         }
     }
 }

@@ -38,6 +38,9 @@ pub struct BootOptions {
     /// above for that. `false` (the default) for one that does not know them: it
     /// could not answer, so an import never stops at one.
     pub asks_import_questions: bool,
+    /// Offers the new notebooks (`NbkListView::offered`). `false` (the default)
+    /// in every build until they are done: then nothing about them is shown.
+    pub new_notebooks: bool,
 }
 
 /// The highest account, and the highest notebook: one more is no BIP-32 index, and
@@ -378,6 +381,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     // rewritten — do that now. A plain file write, not a Keychain/network
     // call, so it's safe on the launch path; the Keychain side
     // (`flush_core_rpc_migration`) is deliberately NOT called here.
+    st.view.nbk_list.offered = opts.new_notebooks;
     st.view.settings.block_screenshots = st.block_screenshots;
     st.view.settings.ask_to_unlock = st.asks_to_unlock();
     if core_rpc_migrated || explorers_cleaned {

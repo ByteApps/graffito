@@ -17,7 +17,7 @@ use crate::route::Route;
 use crate::view::Views;
 
 /// Every route with its fixture name (the names `--render` has always used).
-pub const SCREENS: [(Route, &str); 28] = [
+pub const SCREENS: [(Route, &str); 31] = [
     (Route::Onboarding, "onboarding"),
     (Route::ImportKey, "import-key"),
     (Route::BackupWords, "backup-words"),
@@ -46,6 +46,9 @@ pub const SCREENS: [(Route, &str); 28] = [
     (Route::EntropySource, "entropy-source"),
     (Route::Dice, "dice"),
     (Route::QuantumKeys, "quantum-keys"),
+    (Route::NbkList, "nbk-list"),
+    (Route::NbkNotebook, "nbk-notebook"),
+    (Route::NbkAddBitcoin, "nbk-add-bitcoin"),
 ];
 
 /// Every modal fixture name, in the order `ui/app.slint` stacks them, plus
@@ -239,6 +242,18 @@ pub const VARIANTS: &[&str] = &[
     "welcome-restore-ended",
     "welcome-restore-not-stored",
     "welcome-restore-stored-not-opened",
+    // The new notebooks: `fixture_notebooks::STATES`.
+    "nbk-list-empty", "nbk-list-searching", "nbk-list-search-stopped", "nbk-list-states",
+    "nbk-list-locked", "nbk-list-two-unused", "nbk-list-making", "nbk-list-archived", "nbk-list-long",
+    "nbk-notebook-empty", "nbk-notebook-searching", "nbk-notebook-search-stopped",
+    "nbk-notebook-server-searching", "nbk-notebook-unreachable", "nbk-notebook-node-too-old",
+    "nbk-notebook-node-deleted-blocks", "nbk-notebook-locked", "nbk-notebook-opening",
+    "nbk-notebook-newer-app", "nbk-notebook-file-missing", "nbk-notebook-file-set-aside",
+    "nbk-notebook-senders", "nbk-notebook-closed-notes", "nbk-notebook-waiting", "nbk-notebook-lost",
+    "nbk-notebook-waits-search", "nbk-notebook-waits-cards", "nbk-notebook-waits-file",
+    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
+    "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
+    "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -251,7 +266,7 @@ pub fn route_by_name(name: &str) -> Option<Route> {
     SCREENS.iter().find(|(_, n)| *n == name).map(|(r, _)| *r)
 }
 
-/// All fixture names: the 28 screens, then the modals, then [`VARIANTS`].
+/// All fixture names: the 31 screens, then the modals, then [`VARIANTS`].
 pub fn fixture_names() -> &'static [&'static str] {
     NAMES
 }
@@ -293,6 +308,18 @@ const NAMES: &[&str] = &[
     "modal-ask-google-backup-copy-there",
     "modal-restore-from-backup-test-key", "modal-restore-from-backup-account-refused", "modal-restore-from-backup-network-refused",
     "modal-restore-from-backup-confirming", "welcome-restore-ended", "welcome-restore-not-stored", "welcome-restore-stored-not-opened",
+    "nbk-list", "nbk-notebook", "nbk-add-bitcoin", "nbk-list-empty", "nbk-list-searching",
+    "nbk-list-search-stopped", "nbk-list-states", "nbk-list-locked", "nbk-list-two-unused",
+    "nbk-list-making", "nbk-list-archived", "nbk-list-long", "nbk-notebook-empty",
+    "nbk-notebook-searching", "nbk-notebook-search-stopped", "nbk-notebook-server-searching",
+    "nbk-notebook-unreachable", "nbk-notebook-node-too-old", "nbk-notebook-node-deleted-blocks",
+    "nbk-notebook-locked", "nbk-notebook-opening", "nbk-notebook-newer-app",
+    "nbk-notebook-file-missing", "nbk-notebook-file-set-aside", "nbk-notebook-senders",
+    "nbk-notebook-closed-notes", "nbk-notebook-waiting", "nbk-notebook-lost",
+    "nbk-notebook-waits-search", "nbk-notebook-waits-cards", "nbk-notebook-waits-file",
+    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
+    "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
+    "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -574,6 +601,9 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
 /// The screen-state variants after `terms-accept` (see [`VARIANTS`]).
 fn variant(name: &str) -> Option<Views> {
     let mut v = base();
+    if crate::fixture_notebooks::state(&mut v, name) {
+        return Some(v);
+    }
     match name {
         "onboarding-saved-key" => {
             v.ui.screen = Route::Onboarding;
@@ -1793,6 +1823,7 @@ fn modal(name: &str) -> Option<Views> {
 /// keeps whatever it set. Regtest, two notebooks, no real node or credential.
 fn screen_data(v: &mut Views) {
     match v.ui.screen {
+        Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin => crate::fixture_notebooks::draft(v),
         Route::Settings => {
             let s = &mut v.settings;
             if s.settings_network.is_empty() {
