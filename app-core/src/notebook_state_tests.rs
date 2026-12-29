@@ -1,5 +1,5 @@
 //! Tests of `notebook_state`: published test phrases, signed transactions of a made-up chain,
-//! and a server that can be told to lie.
+//! and a server that can be told to lie. The tests of `notebook_send` use the same world.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -31,26 +31,26 @@ use crate::notebook_tx::sign;
 const ANAS: &str =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const BOS: &str = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong";
-const NET: Network = Network::Regtest;
-const TIP: u32 = 1_000;
-const PASSWORD: Option<(&str, PwCost)> = Some(("correct horse", PwCost::Standard));
+pub(crate) const NET: Network = Network::Regtest;
+pub(crate) const TIP: u32 = 1_000;
+pub(crate) const PASSWORD: Option<(&str, PwCost)> = Some(("correct horse", PwCost::Standard));
 
 // --- four notebooks of two people ---
 
-const ANA: usize = 0;
-const BO: usize = 1;
+pub(crate) const ANA: usize = 0;
+pub(crate) const BO: usize = 1;
 /// Ana's second notebook, and Bo's.
 const ANA2: usize = 2;
-const CY: usize = 3;
+pub(crate) const CY: usize = 3;
 
-struct Who {
-    material: KeyMaterial,
-    keys: NotebookKeys,
-    own: OwnCards,
-    places: BTreeMap<Vec<u8>, At>,
+pub(crate) struct Who {
+    pub(crate) material: KeyMaterial,
+    pub(crate) keys: NotebookKeys,
+    pub(crate) own: OwnCards,
+    pub(crate) places: BTreeMap<Vec<u8>, At>,
 }
 
-fn who(n: usize) -> &'static Who {
+pub(crate) fn who(n: usize) -> &'static Who {
     static MADE: [OnceLock<Who>; 4] = [const { OnceLock::new() }; 4];
     MADE[n].get_or_init(|| {
         let material = parse_key_material(if n.is_multiple_of(2) { ANAS } else { BOS }, NET).unwrap();
@@ -63,11 +63,11 @@ fn who(n: usize) -> &'static Who {
     })
 }
 
-fn script(n: usize, chain: usize, index: u32) -> Vec<u8> {
+pub(crate) fn script(n: usize, chain: usize, index: u32) -> Vec<u8> {
     who(n).keys.notebook().address(chain, index).unwrap().spk
 }
 
-fn stranger() -> Vec<u8> {
+pub(crate) fn stranger() -> Vec<u8> {
     [&[0, 20][..], &[7; 20]].concat()
 }
 
@@ -75,7 +75,7 @@ fn names(n: usize) -> &'static str {
     ["Ana", "Bo", "Ana again", "Cy"][n]
 }
 
-fn card(n: usize, number: u8, promise: bool) -> OwnCard {
+pub(crate) fn card(n: usize, number: u8, promise: bool) -> OwnCard {
     who(n).own.card(number, names(n), promise).unwrap()
 }
 
@@ -83,38 +83,38 @@ fn out(script_pubkey: Vec<u8>, value: u64) -> TxOut {
     TxOut { value, script_pubkey }
 }
 
-fn rate(sats: u64) -> FeeRate {
+pub(crate) fn rate(sats: u64) -> FeeRate {
     FeeRate::per_vb(sats).unwrap()
 }
 
 /// Block and place in it.
-type Where = Option<(u32, u32)>;
+pub(crate) type Where = Option<(u32, u32)>;
 
 #[derive(Clone)]
-struct Tx {
-    raw: Vec<u8>,
-    tx: ParsedTx,
-    at: Where,
+pub(crate) struct Tx {
+    pub(crate) raw: Vec<u8>,
+    pub(crate) tx: ParsedTx,
+    pub(crate) at: Where,
 }
 
 /// What one of them can spend and has written.
 #[derive(Clone)]
-struct Side {
-    coins: Vec<Coin>,
-    chain: OpenChain,
-    change: u32,
-    written: WrittenCards,
+pub(crate) struct Side {
+    pub(crate) coins: Vec<Coin>,
+    pub(crate) chain: OpenChain,
+    pub(crate) change: u32,
+    pub(crate) written: WrittenCards,
 }
 
 #[derive(Clone)]
-struct World {
-    txs: Vec<Tx>,
-    sides: Vec<Side>,
+pub(crate) struct World {
+    pub(crate) txs: Vec<Tx>,
+    pub(crate) sides: Vec<Side>,
 }
 
 impl World {
     /// Somebody pays four top-up addresses of each.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut world = World { txs: Vec::new(), sides: Vec::new() };
         for n in 0..4 {
             let outputs = (0..4).map(|i| out(script(n, RECEIVE, 2 * i + 1), 100_000 - u64::from(i))).collect();
@@ -132,7 +132,7 @@ impl World {
         world
     }
 
-    fn funding(&mut self, from: u8, outputs: Vec<TxOut>, at: Where) -> Txid {
+    pub(crate) fn funding(&mut self, from: u8, outputs: Vec<TxOut>, at: Where) -> Txid {
         let output = outputs.into_iter().map(|o| bitcoin::TxOut {
             value: bitcoin::Amount::from_sat(o.value),
             script_pubkey: o.script_pubkey.into(),
@@ -147,45 +147,56 @@ impl World {
         self.put(bitcoin::consensus::serialize(&tx), at)
     }
 
-    fn put(&mut self, raw: Vec<u8>, at: Where) -> Txid {
+    pub(crate) fn put(&mut self, raw: Vec<u8>, at: Where) -> Txid {
         let tx = ParsedTx::parse(&raw).unwrap();
         let id = tx.txid();
         self.txs.push(Tx { raw, tx, at });
         id
     }
 
-    fn get(&self, id: &Txid) -> Option<&Tx> {
+    pub(crate) fn get(&self, id: &Txid) -> Option<&Tx> {
         self.txs.iter().find(|t| t.tx.txid() == *id)
     }
 
-    fn tx(&self, id: &Txid) -> &ParsedTx {
+    pub(crate) fn tx(&self, id: &Txid) -> &ParsedTx {
         &self.get(id).unwrap().tx
     }
 
-    fn is_at(&mut self, id: &Txid, at: Where) {
+    pub(crate) fn is_at(&mut self, id: &Txid, at: Where) {
         self.txs.iter_mut().find(|t| t.tx.txid() == *id).unwrap().at = at;
     }
 
-    fn without(&self, id: &Txid) -> Self {
+    pub(crate) fn without(&self, id: &Txid) -> Self {
         let mut world = self.clone();
         world.txs.retain(|t| t.tx.txid() != *id);
         world
     }
 
     fn with_facts<T>(&self, n: usize, ask: impl FnOnce(&Facts<'_>) -> T) -> T {
+        self.with_checked(n, &[], ask)
+    }
+
+    fn with_checked<T>(&self, n: usize, checked: &[Txid], ask: impl FnOnce(&Facts<'_>) -> T) -> T {
         ask(&Facts {
             transaction: &|id| self.get(id).map(|t| &t.tx),
             is_own: &|script| who(n).places.contains_key(script),
             cards_written: &self.sides[n].written,
-            checked: &[],
+            checked,
             not_allowed: &[],
         })
     }
 
     /// Input 0 of the next note of `n`.
-    fn first(&self, n: usize) -> FirstInput {
+    pub(crate) fn first(&self, n: usize) -> FirstInput {
         let side = &self.sides[n];
-        let asked = self.with_facts(n, |f| note_input(side.chain, &side.coins, Cards::Next(0), rate(1), f));
+        let ask = |f: &Facts<'_>| note_input(side.chain, &side.coins, Cards::Next(0), rate(1), f);
+        let asked = match self.with_facts(n, ask) {
+            // More steps than one walk back has. Those of this world are good.
+            Err(BuildError::AskNext { coin, .. }) => {
+                self.with_checked(n, &[split_outpoint(&coin).0], ask)
+            }
+            asked => asked,
+        };
         match asked {
             Ok(NoteInput::Use(first)) => first,
             other => panic!("{other:?}"),
@@ -227,7 +238,7 @@ impl World {
         Coin { outpoint, sats, place: At { chain: 1, index }, confirmed: true }
     }
 
-    fn public(&mut self, n: usize, at: Where, to: &[usize], text: &str) -> Txid {
+    pub(crate) fn public(&mut self, n: usize, at: Where, to: &[usize], text: &str) -> Txid {
         let to = to.iter().map(|to| out(card(*to, 0, false).card().mailbox_script(), 600)).collect();
         self.send(n, at, |first| Draft::public(first, to, text, None).unwrap())
     }
@@ -237,7 +248,7 @@ impl World {
     }
 
     /// Records a card: as a whole, or its hash.
-    fn records(&mut self, n: usize, at: Where, card: &OwnCard, whole: bool) -> Txid {
+    pub(crate) fn records(&mut self, n: usize, at: Where, card: &OwnCard, whole: bool) -> Txid {
         let id = self.send(n, at, |first| {
             if whole { Draft::card(first, card).unwrap() } else { Draft::card_hash(first, card).unwrap() }
         });
@@ -247,7 +258,7 @@ impl World {
     }
 
     /// The card of `n` with this number, as others hold it.
-    fn placed(&self, n: usize, number: u8, carrier: &Txid) -> PlacedCard {
+    pub(crate) fn placed(&self, n: usize, number: u8, carrier: &Txid) -> PlacedCard {
         let written = self.sides[n].written.cards().find(|c| c.card().card().number() == number);
         let card = written.unwrap().card().card().clone();
         PlacedCard { card, origin: self.tx(carrier).inputs()[0].spends, carrier: *carrier }
@@ -275,7 +286,7 @@ impl World {
     }
 
     /// The first note to a card, which brings a pair key.
-    fn setup(&mut self, n: usize, at: Where, to: &Card, text: &str) -> Txid {
+    pub(crate) fn setup(&mut self, n: usize, at: Where, to: &Card, text: &str) -> Txid {
         let first = self.first(n);
         let key = who(n).keys.sent_notes();
         let draft = self.with_sender(n, |from| Draft::setup_note(first, key, (to, 600), from, text).unwrap());
@@ -316,7 +327,7 @@ impl World {
     }
 
     /// Moves a coin of `n` as another wallet with the phrase does: with no record.
-    fn moves(&mut self, n: usize, at: Where, coin: &Outpoint) -> Txid {
+    pub(crate) fn moves(&mut self, n: usize, at: Where, coin: &Outpoint) -> Txid {
         let coin = *self.sides[n].coins.iter().find(|c| c.outpoint == *coin).unwrap();
         let change = self.sides[n].change;
         let tx = pay_to_notebook(coin, script(n, CHANGE, change), rate(3), 0).unwrap();
@@ -330,13 +341,13 @@ impl World {
     }
 
     /// The next note of `n` starts another chain.
-    fn new_chain(&mut self, n: usize) {
+    pub(crate) fn new_chain(&mut self, n: usize) {
         let coin = self.newest(n);
         self.sides[n].chain = OpenChain::None;
         self.sides[n].coins.retain(|c| c.outpoint != coin);
     }
 
-    fn newest(&self, n: usize) -> Outpoint {
+    pub(crate) fn newest(&self, n: usize) -> Outpoint {
         match self.sides[n].chain {
             OpenChain::At(coin) => coin,
             OpenChain::None => panic!(),
@@ -344,7 +355,7 @@ impl World {
     }
 
     /// Pays a stranger, with the record that keeps the chain.
-    fn pays(&mut self, n: usize, at: Where) -> Txid {
+    pub(crate) fn pays(&mut self, n: usize, at: Where) -> Txid {
         let side = &self.sides[n];
         let pay = Payment {
             to: &out(stranger(), 5_000),
@@ -366,7 +377,7 @@ impl World {
         id
     }
 
-    fn ends(&mut self, n: usize, at: Where) -> Txid {
+    pub(crate) fn ends(&mut self, n: usize, at: Where) -> Txid {
         let side = &self.sides[n];
         let one = [*side.coins.iter().find(|c| c.outpoint == self.newest(n)).unwrap()];
         let last = self.with_facts(n, |f| end_input(side.chain, &one, Cards::Next(0), rate(1), f));
@@ -380,7 +391,7 @@ impl World {
     }
 
     /// Changes a transaction of `n` and signs it again, as another wallet could make it.
-    fn made_wrong(&mut self, n: usize, id: &Txid, edit: impl FnOnce(&mut bitcoin::Transaction)) -> Txid {
+    pub(crate) fn made_wrong(&mut self, n: usize, id: &Txid, edit: impl FnOnce(&mut bitcoin::Transaction)) -> Txid {
         use bitcoin::sighash::{EcdsaSighashType, SighashCache};
         let at = self.get(id).unwrap().at;
         let mut tx: bitcoin::Transaction = bitcoin::consensus::deserialize(&self.get(id).unwrap().raw).unwrap();
@@ -408,12 +419,12 @@ impl World {
         self.put(bitcoin::consensus::serialize(&tx), at)
     }
 
-    fn scan(&self, n: usize) -> NotebookScan {
+    pub(crate) fn scan(&self, n: usize) -> NotebookScan {
         search_notebook(self, who(n).keys.notebook()).unwrap().0.into_scan()
     }
 
     /// A quick look after `before`, not the whole notebook.
-    fn quick(&self, n: usize, before: &NotebookScan) -> NotebookScan {
+    pub(crate) fn quick(&self, n: usize, before: &NotebookScan) -> NotebookScan {
         let notebook = who(n).keys.notebook();
         let mut book = before.new_address_book(notebook).unwrap();
         scan_notebook(self, notebook, &mut book, Some(before), Reach::Refresh { cards: 0 }).unwrap()
@@ -467,26 +478,26 @@ impl NotebookSource for World {
 
 /// Answers from a world, or as told.
 #[derive(Clone, Default)]
-struct Server {
-    txs: Vec<Tx>,
-    tip: Option<u32>,
+pub(crate) struct Server {
+    pub(crate) txs: Vec<Tx>,
+    pub(crate) tip: Option<u32>,
     /// No answer about these transactions.
-    silent: BTreeSet<Txid>,
+    pub(crate) silent: BTreeSet<Txid>,
     /// Never says who spent a coin.
-    no_spenders: bool,
+    pub(crate) no_spenders: bool,
     /// Another answer for a coin.
-    spender: BTreeMap<Outpoint, Spender>,
+    pub(crate) spender: BTreeMap<Outpoint, Spender>,
     /// Other bytes for a transaction.
-    bytes: BTreeMap<Txid, Vec<u8>>,
+    pub(crate) bytes: BTreeMap<Txid, Vec<u8>>,
     /// Does not say where in the block.
-    no_positions: bool,
+    pub(crate) no_positions: bool,
     /// Another block and place, or another place alone.
-    places: BTreeMap<Txid, (u32, Option<u32>)>,
-    asked: RefCell<Vec<String>>,
+    pub(crate) places: BTreeMap<Txid, (u32, Option<u32>)>,
+    pub(crate) asked: RefCell<Vec<String>>,
 }
 
 impl World {
-    fn server(&self) -> Server {
+    pub(crate) fn server(&self) -> Server {
         Server { txs: self.txs.clone(), tip: Some(TIP), ..Default::default() }
     }
 }
@@ -561,17 +572,17 @@ impl Drop for Dir {
     }
 }
 
-struct App {
-    n: usize,
-    session: Session,
-    book: Book,
-    contacts: Vec<Contact>,
-    source: &'static str,
+pub(crate) struct App {
+    pub(crate) n: usize,
+    pub(crate) session: Session,
+    pub(crate) book: Book,
+    pub(crate) contacts: Vec<Contact>,
+    pub(crate) source: &'static str,
     _dir: Dir,
 }
 
 impl App {
-    fn new(n: usize) -> Self {
+    pub(crate) fn new(n: usize) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let next = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("graffito-state-{}-{next}", std::process::id()));
@@ -591,15 +602,24 @@ impl App {
         self
     }
 
+    /// While the folder of the files is not there, so that every write fails.
+    pub(crate) fn without_disk<R>(&mut self, act: impl FnOnce(&mut Self) -> R) -> R {
+        let away = self._dir.0.with_extension("away");
+        std::fs::rename(&self._dir.0, &away).unwrap();
+        let done = act(self);
+        std::fs::rename(&away, &self._dir.0).unwrap();
+        done
+    }
+
     /// The book as the next start of the app reads it.
-    fn open_again(&self) -> Book {
+    pub(crate) fn open_again(&self) -> Book {
         let who = who(self.n);
         let files = Files::new(&self._dir.0, NET, &index_fp8(&who.material, NET).unwrap(), |_| Ok(())).unwrap();
         let OpenedBook::Good(book) = files.open_book(&who.keys, &who.own).unwrap() else { panic!() };
         *book
     }
 
-    fn asks(&mut self, scan: &NotebookScan, server: &Server) -> NotebookState {
+    pub(crate) fn asks(&mut self, scan: &NotebookScan, server: &Server) -> NotebookState {
         self.asks_with(scan, server, Some(names(self.n)))
     }
 
@@ -610,7 +630,7 @@ impl App {
         self.session.refresh(&net, ChainSource::named(self.source), scan, unlocked, &self.contacts, typed).unwrap()
     }
 
-    fn sees(&mut self, world: &World) -> NotebookState {
+    pub(crate) fn sees(&mut self, world: &World) -> NotebookState {
         self.asks(&world.scan(self.n), &world.server())
     }
 
@@ -642,7 +662,7 @@ fn from_tag(contact: u32) -> Sender {
     Sender::Contact { contact, by: By::Tag }
 }
 
-fn goes_on_at(state: &NotebookState) -> Outpoint {
+pub(crate) fn goes_on_at(state: &NotebookState) -> Outpoint {
     match state.goes_on.for_writing() {
         Ok(OpenChain::At(coin)) => coin,
         Ok(OpenChain::None) => panic!("no chain"),
@@ -1258,10 +1278,7 @@ fn a_card_that_never_was_final_can_be_lost() {
         }
 
         // The write fails: no answer, and nothing is lost.
-        let away = app._dir.0.with_extension("away");
-        std::fs::rename(&app._dir.0, &away).unwrap();
-        let state = app.asks(&empty.scan(ANA), &empty.server());
-        std::fs::rename(&away, &app._dir.0).unwrap();
+        let state = app.without_disk(|app| app.asks(&empty.scan(ANA), &empty.server()));
         assert!(matches!(state.cards, CardList::NotKnown(CardsNotKnown::Store(_))));
         assert!(state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete) && state.gone_cards.is_empty());
 
@@ -1356,7 +1373,7 @@ fn a_restore_says_what_was_final() {
         cards_after_restore(&ChainClient::new(server, NET), &world.scan(ANA), &who(ANA).own, None).unwrap().1
     };
     assert_eq!(ask(&world.server()), Settled { steps: [last].into(), cards: [hash].into() });
-    assert_eq!(ask(&Server { tip: None, ..world.server() }), Settled::default());
+    assert_eq!(ask(&Server { tip: None, ..world.server() }), Settled::none());
 }
 
 /// The first card waits and a payment that waits took its place: the book still says that there

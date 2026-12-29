@@ -732,6 +732,8 @@ pub struct End {
     /// The sats of the coins that it does not spend: too small, or from somebody else
     /// and not in a block yet. The app says how much that is.
     pub stays: u64,
+    /// These coins.
+    pub left: Vec<Coin>,
 }
 
 /// Ends the notebook (6.3): `payouts` are paid, and `rest_to` gets what is left.
@@ -763,8 +765,9 @@ pub fn end(
         return Err(BuildError::NotInABlock(coin));
     }
     let mut inputs = vec![first];
-    let others = plan.worth.iter().filter(|c| **c != first);
-    inputs.extend(others.take(MAX_INPUTS - 1));
+    let mut others = plan.worth.into_iter().filter(|c| *c != first);
+    inputs.extend(others.by_ref().take(MAX_INPUTS - 1));
+    let left = [plan.left_out, others.collect()].concat();
     let asked = Asked {
         recipients: payouts,
         rest: Rest {
@@ -777,12 +780,16 @@ pub fn end(
     };
     let transaction = assemble(&inputs, &asked, lock_time)?.ok_or(BuildError::NotEnoughMoney)?;
     let stays = worth_of(coins)? - worth_of(&inputs)?;
-    Ok(End { transaction, stays })
+    Ok(End {
+        transaction,
+        stays,
+        left,
+    })
 }
 
 /// Whether a coin brings more than its input costs (4.6). Only such coins are moved
 /// or go along with an end: a stranger can put any number of others beside them.
-fn pays_for_itself(sats: u64, fee_rate: FeeRate) -> bool {
+pub fn pays_for_itself(sats: u64, fee_rate: FeeRate) -> bool {
     sats > fee_rate.fee(INPUT_VSIZE)
 }
 
@@ -799,8 +806,10 @@ struct BeforeEnd {
     joins: Vec<Vec<Coin>>,
     /// A coin that the notebook paid to itself and that is not in a block yet.
     waits: Option<Outpoint>,
-    /// The sats of the coins that stay when all joins are made, as far as is known.
-    stays: u64,
+    /// The coins that stay in any case.
+    left_out: Vec<Coin>,
+    /// The coins that stay when all joins are made, as far as is known.
+    stays: Vec<Coin>,
 }
 
 impl BeforeEnd {
@@ -857,14 +866,12 @@ impl BeforeEnd {
         } else {
             left.saturating_sub(room)
         };
-        let stays = [
-            worth_of(&left_out)?,
-            worth_of(&worth[worth.len() - beyond..])?,
-        ];
+        let stays = [&left_out, &worth[worth.len() - beyond..]].concat();
         Ok(BeforeEnd {
             joins,
             waits,
-            stays: sum(stays.into_iter()).ok_or(BuildError::Amounts)?,
+            left_out,
+            stays,
             worth,
         })
     }
@@ -884,12 +891,14 @@ pub struct Moves {
     /// ESTIMATE: input 0 is chosen again after each join, and coins get into blocks.
     /// What counts is [`End::stays`].
     pub stays: u64,
+    /// These coins.
+    pub left: Vec<Coin>,
 }
 
 impl Moves {
     fn first_of(
         made: &[Vec<Coin>],
-        stays: u64,
+        left: Vec<Coin>,
         change: Vec<u8>,
         fee_rate: FeeRate,
         lock_time: u32,
@@ -904,7 +913,8 @@ impl Moves {
         Ok(Moves {
             next,
             then: made.len().saturating_sub(1),
-            stays,
+            stays: worth_of(&left)?,
+            left,
         })
     }
 }
@@ -1000,12 +1010,12 @@ pub fn empty_mailboxes(
     Moves::first_of(&made, stays, change, fee_rate, lock_time)
 }
 
-/// The coins of each transaction of the emptying step, and the sats that stay.
+/// The coins of each transaction of the emptying step, and those that stay.
 pub(super) fn emptying(
     coins: &[Coin],
     cards: Cards,
     fee_rate: FeeRate,
-) -> Result<(Vec<Vec<Coin>>, u64), BuildError> {
+) -> Result<(Vec<Vec<Coin>>, Vec<Coin>), BuildError> {
     let there = coins.iter().filter(|c| cards.empties_now(c.place));
     let (mut worth, left_out): (Vec<Coin>, Vec<Coin>) =
         there.partition(|c| c.confirmed && pays_for_itself(c.sats, fee_rate));
@@ -1021,5 +1031,5 @@ pub(super) fn emptying(
         made.push(some.to_vec());
         rest = more;
     }
-    Ok((made, worth_of(&[rest, &left_out].concat())?))
+    Ok((made, [rest, &left_out].concat()))
 }
