@@ -13,11 +13,14 @@
         <intent><action android:name="android.app.action.SET_NEW_PASSWORD" /></intent>
         <intent><action android:name="android.settings.SECURITY_SETTINGS" /></intent>
     </queries>
+    <!-- No file of the app leaves the phone. allowBackup="false" stops the cloud backup, but on some makers' phones not the
+         transfer to a new phone; the rules forbid both. -->
     <application
         android:name=".GraffitoApplication"
         android:label="Graffito (dev)"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Graffito">
         <activity
