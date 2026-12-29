@@ -121,7 +121,7 @@ impl BlockStoreCalls for JniCalls {
             0 => Ok(Peek::None),
             1 => Ok(Peek::Key(id)),
             2 => Ok(Peek::Cleared),
-            3 => Ok(Peek::Damaged),
+            3 => Ok(Peek::Damaged(id)),
             4 => Ok(Peek::Foreign(id)),
             _ => Err(CallError::Failed(None)),
         }

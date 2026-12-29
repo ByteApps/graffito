@@ -140,6 +140,8 @@ impl State {
     /// Every file of the new notebooks, of all wallets on this device: also in a build that does
     /// not offer them. `false`: one is left, and the caller says so. Never refused: a process that
     /// holds the files is waited for 2 s at most, on this thread, and then they go all the same.
+    /// Before that, a worker that is in the middle of a file waits for that process as long: 4 s in
+    /// all, and what the disk takes. No worker asks a server or the key store meanwhile.
     pub(in crate::app) fn erase_notebooks(&mut self) -> bool {
         self.keys.nbk.forget();
         // A worker writes before this or not at all.

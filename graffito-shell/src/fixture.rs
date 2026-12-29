@@ -236,6 +236,12 @@ pub const VARIANTS: &[&str] = &[
     "settings-google-removing-no-lock",
     "settings-google-removed",
     "settings-google-different-key",
+    "settings-google-unreadable",
+    // The lines of an erase in Settings.
+    "settings-erase-checking",
+    "settings-erase-too-long",
+    "settings-erase-not-saved",
+    "settings-erase-not-confirmed",
     "modal-ask-google-backup-copy-there",
     // The restore's two questions: a key that names a test network, each refusal,
     // Confirm running; then Welcome after an end that opened nothing.
@@ -321,6 +327,7 @@ const NAMES: &[&str] = &[
     "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
     "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
     "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
+    "settings-google-unreadable", "settings-erase-checking", "settings-erase-too-long", "settings-erase-not-saved", "settings-erase-not-confirmed",
     "modal-ask-google-backup-copy-there",
     "modal-restore-from-backup-test-key", "modal-restore-from-backup-account-refused", "modal-restore-from-backup-network-refused",
     "modal-restore-from-backup-confirming", "welcome-restore-ended", "welcome-restore-not-stored", "welcome-restore-stored-not-opened",
@@ -496,7 +503,7 @@ fn saved_key_from_backup(v: &mut Views) {
     v.ui.screen = Route::Onboarding;
     v.onboarding.saved_key_present = true;
     v.onboarding.saved_key_from_backup = true;
-    v.onboarding.saved_key_note = crate::copy::SAVED_KEY_FROM_BACKUP_NOTE.into();
+    v.onboarding.saved_key_note = crate::copy::saved_key_from_backup_note(true);
     v.onboarding.set_create_replaces_saved(true);
     v.onboarding.create_replace_warning = crate::copy::SAVED_KEY_BACKUP_REPLACE_WARNING.into();
 }
@@ -614,6 +621,21 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
             v.ui.show_replace_cloud_backup = name == "modal-replace-google-backup";
             v.ui.show_remove_other_cloud_backup = name == "modal-remove-other-google-backup";
         }
+        "settings-google-unreadable" => {
+            google_switch(v, Settings, true, false, GOOGLE_UNREADABLE);
+            v.ui.cloud_backup_other_key = true;
+        }
+        "settings-erase-checking" | "settings-erase-too-long" | "settings-erase-not-saved" | "settings-erase-not-confirmed" => {
+            google_switch(v, Settings, true, true, GOOGLE_ON_SETTINGS);
+            v.ui.cloud_backup_info = GOOGLE_ON_SETTINGS_DETAIL.into();
+            v.ui.status = match name {
+                "settings-erase-checking" => ERASE_CHECKING,
+                "settings-erase-too-long" => ERASE_CHECK_TOO_LONG,
+                "settings-erase-not-saved" => ERASE_NOT_STARTED,
+                _ => KEYS_NOT_ERASED,
+            }
+            .into();
+        }
         "modal-ask-google-backup" | "modal-ask-google-backup-copy-there" => {
             let there = name == "modal-ask-google-backup-copy-there";
             google_switch(v, Route::Notebooks, true, false, if there { GOOGLE_COPY_FROM_BEFORE } else { GOOGLE_OFF_NEVER });
@@ -645,6 +667,7 @@ fn variant(name: &str) -> Option<Views> {
         "welcome-saved-key-from-backup" => saved_key_from_backup(&mut v),
         "welcome-saved-key-backup-no-lock" => {
             saved_key_from_backup(&mut v);
+            v.onboarding.saved_key_note = crate::copy::saved_key_from_backup_note(false);
             v.onboarding.saved_key_blocked_reason = crate::copy::SAVED_KEY_BACKUP_NO_LOCK.into();
         }
         "welcome-saved-key-backup-damaged" => {
@@ -654,6 +677,7 @@ fn variant(name: &str) -> Option<Views> {
         }
         "modal-replace-saved-key-backup-no-lock" => {
             saved_key_from_backup(&mut v);
+            v.onboarding.saved_key_note = crate::copy::saved_key_from_backup_note(false);
             v.onboarding.saved_key_blocked_reason = crate::copy::SAVED_KEY_BACKUP_NO_LOCK.into();
             v.onboarding.create_replace_warning = format!(
                 "{}\n\n{}",

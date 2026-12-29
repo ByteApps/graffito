@@ -21,7 +21,10 @@ class BackupRecordTest {
         )
         val records = lines.filter { it[0] == "record" }
         assertTrue("${records.size} vectors", records.size >= 30)
-        for ((_, name, kind, id, hex) in records) {
+        val tokens = lines.filter { it[0] == "token" }.associate { it[1] to it[2] }
+        for ((_, name, kind, none, hex) in records) {
+            // A damaged one is named by a token too: it may be of a later format.
+            val id = if (kind == "damaged") tokens.getValue(name) else none
             val record = unhex(hex)
             val out = ByteArray(BackupRecord.ID_BYTES) { 7 }
             assertEquals(name, kinds.getValue(kind), BackupRecord.peek(record, out))

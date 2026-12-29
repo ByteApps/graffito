@@ -68,6 +68,10 @@ struct PersonMark {
     key_lost: bool,
 }
 
+/// What a confirmed erase was about, and where, while a worker looks at the saved key.
+#[derive(PartialEq, Eq)]
+pub(in crate::app) struct EraseMark(PersonMark, Route);
+
 /// One passed prompt.
 pub(in crate::app) struct PersonPass {
     what: PersonFor,
@@ -119,6 +123,10 @@ impl State {
             store_failures: self.seed_store_failures,
             key_lost: self.view.onboarding.key_lost,
         }
+    }
+
+    pub(in crate::app) fn erase_mark(&self) -> EraseMark {
+        EraseMark(self.person_mark(), self.view.ui.screen)
     }
 
     pub(in crate::app) fn person_passed(&self, what: PersonFor) -> bool {

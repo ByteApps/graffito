@@ -36,17 +36,28 @@ pub fn erase_incomplete(seed_gone: bool, quantum_gone: bool) -> &'static str {
     }
 }
 
-/// Behind [`erase_incomplete`], or alone: a file of the new notebooks is left, or the folder could
+/// After those, or alone: the backup record was left where it is, because the saved key
+/// did not open for the look before the erase, or is not the one the record is for.
+pub const ERASE_LEFT_BACKUP: &str = "Graffito couldn't check your saved key, so if this phone's Google backup holds a copy of it, that copy was left there.";
+
+/// Behind both, or alone: a file of the new notebooks is left, or the folder could
 /// not be read, and then it is not known whether there was one.
 pub const NOTEBOOK_FILES_LEFT: &str = "Graffito could not make sure that all notebook files are deleted. Some may still be saved on this device.";
 
-/// Whether `status` is a line of [`erase_incomplete`], with or without [`NOTEBOOK_FILES_LEFT`].
+/// All that an erase left, or may have left, one line behind the other: [`erase_incomplete`],
+/// [`ERASE_LEFT_BACKUP`] and [`NOTEBOOK_FILES_LEFT`]. Empty when everything is gone.
+pub fn erase_left(seed_gone: bool, quantum_gone: bool, backup_left: bool, notebooks_left: bool) -> String {
+    let backup = if backup_left { ERASE_LEFT_BACKUP } else { "" };
+    let notebooks = if notebooks_left { NOTEBOOK_FILES_LEFT } else { "" };
+    let mut lines = vec![erase_incomplete(seed_gone, quantum_gone), backup, notebooks];
+    lines.retain(|line| !line.is_empty());
+    lines.join(" ")
+}
+
+/// Whether `status` is what [`erase_left`] says when something is left.
 pub fn is_erase_incomplete(status: &str) -> bool {
-    if status == NOTEBOOK_FILES_LEFT {
-        return true;
-    }
-    let status = status.strip_suffix(NOTEBOOK_FILES_LEFT).unwrap_or(status).trim_end();
-    [(false, true), (true, false), (false, false)].iter().any(|&(seed, quantum)| status == erase_incomplete(seed, quantum))
+    let all = (0..16u8).map(|n| erase_left(n & 1 == 0, n & 2 == 0, n & 4 != 0, n & 8 != 0));
+    !status.is_empty() && all.into_iter().any(|line| line == status)
 }
 
 /// The same about the quantum key, once a new wallet is open.
@@ -561,8 +572,16 @@ pub const KEY_WARNING_BODY_ANDROID: &str = "This device reports that your key is
 pub const KEY_WARNING_TITLE_APPLE: &str = "Key not protected by this device";
 pub const KEY_WARNING_BODY_APPLE: &str = "Your key is stored without the operating system's Face ID / Touch ID lock, so the app is guarding it on its own. This normally means an unsigned development build. If you see this in an App Store build, move your funds using your recovery phrase and reinstall.";
 
-// Android's Google backup of the key (docs/plans/android-cloud-backup.md, section 6). Nothing shows these yet.
+// Android's Google backup of the key (docs/plans/android-cloud-backup.md, section 6). Only a build with the `block-store` feature shows these.
 // Each is the plan's text; design review may still change the wording.
+
+/// When Google may get the copy as plain text, in every text that turns the backup on. It
+/// names both cases: no screen lock any more, and a check that says no for a while.
+macro_rules! google_risk {
+    () => {
+        "If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy."
+    };
+}
 
 /// The switch's label.
 pub const GOOGLE_BACKUP_SWITCH: &str = "Back up to your Google Account";
@@ -570,11 +589,11 @@ pub const GOOGLE_BACKUP_SWITCH: &str = "Back up to your Google Account";
 /// All three places, until the first probe answers.
 pub const GOOGLE_CHECKING: &str = "Checking Google backup…";
 
-pub const GOOGLE_ON_FIRST_RUN: &str = "Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock.";
+pub const GOOGLE_ON_FIRST_RUN: &str = concat!("Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. ", google_risk!());
 
 pub const GOOGLE_ON_SETTINGS: &str = "Saved at this phone's next Google backup. Graffito can't see when that happens.";
 
-pub const GOOGLE_ON_SETTINGS_DETAIL: &str = "To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed.";
+pub const GOOGLE_ON_SETTINGS_DETAIL: &str = concat!("To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. ", google_risk!());
 
 pub const GOOGLE_INFO_TITLE: &str = "Google backup";
 
@@ -589,6 +608,25 @@ pub const GOOGLE_DIFFERENT_KEY: &str = "This phone's Google backup holds a diffe
 /// Only with the intent on and the check `Available`, while a `Write` is unsettled.
 pub const GOOGLE_SAVING: &str = "Saving your key to this phone's Google backup…";
 
+/// The switch is on and stores went out, but none was seen to land. In Settings and as a toast.
+pub const GOOGLE_NOT_KNOWN: &str = "Graffito doesn't know yet whether your key was saved to this phone's Google backup. It tries again the next time it starts.";
+/// The switch is on for a new key and the entry holds another one: first-run pages.
+pub const GOOGLE_FIRST_RUN_OTHER_KEY: &str = "This phone's Google backup holds a different key, so this one isn't backed up yet. After you finish here, you can remove or replace that key in Settings.";
+/// The same where this build cannot read the record: whose it is, is not known.
+pub const GOOGLE_FIRST_RUN_UNREADABLE: &str = "This phone's Google backup holds a copy Graffito can't read, so this key isn't backed up yet. After you finish here, you can remove or replace that copy in Settings.";
+/// The first of the two as a toast, once the new key is open.
+pub const GOOGLE_NOT_BACKED_UP: &str = "Not backed up: this phone's Google backup holds a different key. See Settings.";
+
+/// And the second.
+pub const GOOGLE_NOT_BACKED_UP_UNREADABLE: &str = "Not backed up: this phone's Google backup holds a copy Graffito can't read. See Settings.";
+
+/// In place of [`GOOGLE_DIFFERENT_KEY`] for a record this build cannot read: damaged or of
+/// a later format, and perhaps of this very key.
+pub const GOOGLE_UNREADABLE: &str = "This phone's Google backup holds a copy Graffito can't read. Remove it only if you still have its recovery phrase or key backup.";
+
+/// The switch is on, and the saved key did not open for the write.
+pub const GOOGLE_KEY_NOT_OPEN: &str = "Your key isn't being saved to this phone's Google backup, because the key saved on this phone couldn't be opened. Graffito tries again the next time it starts.";
+
 pub const GOOGLE_COPY_FROM_BEFORE: &str = "This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it.";
 
 pub const GOOGLE_NOTHING_FOUND: &str = "Google backup is off for this key. Turn it on to back it up. Keep your recovery phrase or key backup safe.";
@@ -599,7 +637,8 @@ pub const GOOGLE_NO_LOCK_SETTINGS: &str = "Google backup is off: this phone has 
 
 pub const GOOGLE_NOT_READY: &str = "Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that Google backup is on in the phone's settings.";
 
-/// Settings adds this after [`GOOGLE_NOT_READY`] with a key record for this id.
+/// Settings adds this after [`GOOGLE_NOT_READY`], [`GOOGLE_KEY_NOT_OPEN`], or [`GOOGLE_NO_LOCK_SETTINGS`] when
+/// the saved key did not open, with a key record for this id.
 pub const GOOGLE_NOT_READY_COPY_KEPT: &str = "Graffito leaves your key's copy there as it is.";
 
 pub const GOOGLE_NO_PLAY_SERVICES_INTENT_ON: &str = "Graffito can't reach Google backup: Google Play services is missing, turned off or out of date on this phone. Graffito leaves your key's copy there as it is.";
@@ -627,12 +666,19 @@ pub const GOOGLE_BACK_ON: &str = "Google backup is on again.";
 
 pub const GOOGLE_TURN_ON_FAILED: &str = "Couldn't turn on Google backup. Your key is still saved on this phone.";
 
+/// Turning it off, or removing another key's copy, could not be saved: nothing changed.
+pub const GOOGLE_CHOICE_NOT_SAVED: &str = "Couldn't save that, so nothing changed. Try again.";
+
+/// On the import page, for a key whose backup was turned off here before.
+pub const GOOGLE_TURNED_OFF_EARLIER: &str = "You turned Google backup off for this key earlier. Turn it on to back the key up.";
+
 pub const GOOGLE_ASK_TITLE: &str = "Back up your key to your Google Account?";
 
-pub const GOOGLE_ASK_BODY: &str = "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. You can change this in Settings at any time.";
+pub const GOOGLE_ASK_BODY: &str = concat!("Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. ", google_risk!(), " You can change this in Settings at any time.");
 
-/// The body when the last read found a key record for this key.
-pub const GOOGLE_ASK_BODY_COPY_THERE: &str = "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. You can change this in Settings at any time.\n\nNo thanks removes the copy that is already there.";
+/// The body when the last read found a key record for this key. What the other answer
+/// removes comes first: at the largest font the end of the text is out of sight.
+pub const GOOGLE_ASK_BODY_COPY_THERE: &str = concat!("No thanks removes the copy that is already there.\n\nYour key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. ", google_risk!(), " You can change this in Settings at any time.");
 
 pub const GOOGLE_ASK_YES: &str = "Back up";
 
@@ -640,11 +686,22 @@ pub const GOOGLE_ASK_NO: &str = "No thanks";
 
 pub const GOOGLE_REPLACE_TITLE: &str = "Replace the key in Google backup?";
 
-pub const GOOGLE_REPLACE_BODY: &str = "This phone's Google backup holds a different key. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.";
+pub const GOOGLE_REPLACE_BODY: &str = "This phone's Google backup holds a different key, or a copy Graffito can't read. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.";
 
 pub const GOOGLE_REPLACE_CONFIRM: &str = "Replace key";
 
 pub const SAVED_KEY_FROM_BACKUP_NOTE: &str = "A saved key was found in your backup.";
+
+/// After it, where the restore turns the backup on. Short, so that the door under it stays
+/// in sight at the largest font: Settings has the rest ([`GOOGLE_ON_SETTINGS_DETAIL`]).
+pub const RESTORE_KEEPS_BACKUP: &str = "If you restore it, its Google backup stays on. See Settings for what that means.";
+
+/// `OnboardingView::saved_key_note` about a key in the backup. `keeps_on`: restoring it
+/// turns the backup on for this phone, and no later text says so.
+pub fn saved_key_from_backup_note(keeps_on: bool) -> String {
+    let more = if keeps_on { [" ", RESTORE_KEEPS_BACKUP] } else { ["", ""] };
+    format!("{SAVED_KEY_FROM_BACKUP_NOTE}{}{}", more[0], more[1])
+}
 
 pub const SAVED_KEY_BACKUP_NO_LOCK: &str = "Set a screen lock (PIN, pattern or password) to continue.";
 
@@ -653,16 +710,29 @@ pub const SAVED_KEY_BACKUP_DAMAGED: &str = "Couldn't open the saved key from you
 /// Create or import while only a backup exists.
 pub const SAVED_KEY_BACKUP_REPLACE_WARNING: &str = "Your backup holds a saved key. A new key replaces it in this phone's backup too. After that, this phone can only bring the old key back from its recovery phrase or key backup.";
 
+/// The last paragraph where a new key replaces the one saved on this phone: that one's
+/// copy is not removed with it.
+pub const SAVED_WALLET_COPY_STAYS: &str = "If this phone's Google backup holds a copy of the old key, that copy stays there. You can remove it in Settings afterwards.";
+
 /// Its own first paragraph on a phone with no screen lock.
 pub const SAVED_KEY_BACKUP_REPLACE_NO_LOCK: &str = "To keep the saved key instead, tap Cancel and set a screen lock.";
 
 /// "Use a different key…" with backup on adds this.
 pub const USE_DIFFERENT_KEY_GOOGLE_ADDS: &str = "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back.";
 
+/// `ui.status` while a confirmed erase looks at the saved key.
+pub const ERASE_CHECKING: &str = "Graffito is checking your saved key before it removes it…";
+
+/// That took too long, so the erase ended there.
+pub const ERASE_CHECK_TOO_LONG: &str = "Checking your saved key took too long, so nothing was removed. Try again.";
+
+/// The erase stops before it deletes anything: what it must remember was not saved.
+pub const ERASE_NOT_STARTED: &str = "Couldn't save the change, so nothing was removed. Try again.";
+
 pub const GOOGLE_REMOVING_PREVIOUS: &str = "Removing the previous key from this phone's Google backup…";
 
 /// The question of "Remove it" (section 3).
-pub const GOOGLE_REMOVE_OTHER_QUESTION: &str = "Remove the other key from this phone's Google backup? Make sure you still have its recovery phrase or key backup.";
+pub const GOOGLE_REMOVE_OTHER_QUESTION: &str = "Remove that copy from this phone's Google backup? Make sure you still have its recovery phrase or key backup.";
 
 // The restore from the backup: what Confirm says when it does not open the key.
 
@@ -676,5 +746,12 @@ pub const RESTORE_NETWORK_REFUSED: &str = "This key doesn't work on that network
 /// `ui.status`: the key no longer waits (the time limit, or the app was away).
 pub const RESTORE_ENDED: &str = "Nothing was restored: it took too long, or you left Graffito. Tap Continue with saved key to start again.";
 
-/// `ui.status`: it is in this phone's key store, and only the notebooks did not open.
+/// `ui.status`, on Android: it is in the key store, and only the notebooks did not open.
 pub const RESTORE_STORED_NOT_OPENED: &str = "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again.";
+
+/// The same elsewhere: a created or imported key can end there on a Mac as well.
+pub const STORED_NOT_OPENED_DEVICE: &str = "Your key is saved on this device, but it could not be opened. Tap Continue with saved key to try again.";
+
+pub const fn stored_not_opened() -> &'static str {
+    if cfg!(target_os = "android") { RESTORE_STORED_NOT_OPENED } else { STORED_NOT_OPENED_DEVICE }
+}

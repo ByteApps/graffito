@@ -774,12 +774,19 @@ pub(super) fn ask_for_presence(prompt: &str) -> Result<(), String> {
     user_presence_check(prompt)
 }
 
+/// The saved key for a job of Android's cloud backup. Only the in-memory keychain is
+/// opened: the real one may prompt, and iCloud Keychain has no such jobs.
+pub fn load_secret_quiet(account: &str) -> Result<Option<Zeroizing<String>>, String> {
+    match mem_keychain_enabled() {
+        true => load_secret_protected(account, ""),
+        false => Err("not read without a prompt".into()),
+    }
+}
+
 /// For a clear of the cloud backup of this phone's own key: is the saved item the
-/// key with this id? Only the in-memory keychain is opened: the real one may
-/// prompt, and iCloud Keychain needs no such clear.
+/// key with this id?
 pub(super) fn saved_key_has_id(account: &str, id: super::BackupId) -> bool {
-    mem_keychain_enabled()
-        && matches!(load_secret_protected(account, ""), Ok(Some(text)) if super::backup_id(&text) == id)
+    matches!(load_secret_quiet(account), Ok(Some(text)) if super::backup_id(&text) == id)
 }
 
 /// Headless spike: plain-item round-trip (no prompts — automation-safe).

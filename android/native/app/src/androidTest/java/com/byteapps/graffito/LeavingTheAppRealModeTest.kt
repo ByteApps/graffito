@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.view.Display
-import android.view.Surface
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -74,7 +73,10 @@ class LeavingTheAppRealModeTest {
             RealEnv.endRun()
             (extraDirs + dataDir).forEach { RealEnv.deleteTree(it) }
             // Last: it can fail, and the key and the data must be gone by then.
-            savedRotation?.let { (auto, user) -> TestEnv.applyRotation(auto, user) }
+            savedRotation?.let { (auto, user) ->
+                TestEnv.shell("wm fixed-to-user-rotation default")
+                TestEnv.applyRotation(auto, user)
+            }
         }
     }
 
@@ -417,20 +419,10 @@ class LeavingTheAppRealModeTest {
         val (oldActivity, oldModel) = activity to model
         val was = activity.resources.configuration.orientation
         assertFalse("the key is dropped", leave("home before a rotation"))
-        var from = mark()
+        val from = mark()
         homeSettles()
         rotateAwayFrom(was)
         comeBack()
-        for (again in 1..2) {
-            if (returnTurned(oldActivity, was)) break
-            TestEnv.record("the emulator's display did not turn with the return, once more")
-            assertEquals("no second leaving was reported", emptyList<String>(), since(from).filter { it.startsWith("away ") })
-            leave("home, the display had not turned")
-            homeSettles()
-            turnAfresh(was)
-            from = mark()
-            comeBack()
-        }
         poll("the return turned it, display at ${displayRotation()}") {
             takeResumed(not = oldActivity)
             activity.resources.configuration.orientation != was
@@ -445,22 +437,6 @@ class LeavingTheAppRealModeTest {
         inst.targetContext.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).rotation
 
     /**
-     * False when the display itself is upright again some seconds after the return, with the turned rotation set: the
-     * emulator's miss, not the app's (CI, #250: a turned activity, then an upright one 0.6 s later, then nothing for
-     * 20 s). The first activity after the return can still have the home screen's side up; the turned one replaces it.
-     */
-    private fun returnTurned(old: Activity, was: Int): Boolean {
-        val upright = if (was == Configuration.ORIENTATION_PORTRAIT) Surface.ROTATION_0 else Surface.ROTATION_90
-        val end = SystemClock.elapsedRealtime() + 6_000
-        while (SystemClock.elapsedRealtime() < end) {
-            takeResumed()
-            if (activity !== old && activity.resources.configuration.orientation != was) return true
-            Thread.sleep(50)
-        }
-        return displayRotation() != upright
-    }
-
-    /**
      * The animation to the home screen has ended. A return in the middle of it makes the emulator begin the turn, drop it
      * and leave the display upright for good (CI, #253: three returns, each about half a second after Home).
      */
@@ -472,15 +448,17 @@ class LeavingTheAppRealModeTest {
         }
     }
 
+    /**
+     * Turns the display while the home screen is up, and waits until it HAS turned. The home screen keeps itself
+     * upright, so without the fixed rotation the display turns only in the return's animation, where the emulator can
+     * drop it for good (CI, #250 and #273: three returns in a row, upright each time).
+     */
     private fun rotateAwayFrom(orientation: Int) {
         savedRotation = TestEnv.getSetting("system", "accelerometer_rotation") to TestEnv.getSetting("system", "user_rotation")
-        TestEnv.applyRotation("0", turnedFrom(orientation))
-    }
-
-    /** The rotation set back and then away again: a dropped turn is not tried again for a setting that stays the same. */
-    private fun turnAfresh(orientation: Int) {
-        TestEnv.applyRotation("0", if (turnedFrom(orientation) == "1") "0" else "1")
-        TestEnv.applyRotation("0", turnedFrom(orientation))
+        val said = TestEnv.shell("wm fixed-to-user-rotation enabled")
+        val turned = turnedFrom(orientation)
+        TestEnv.applyRotation("0", turned)
+        poll("the display turned at the home screen, at ${displayRotation()}, wm said '$said'") { displayRotation() == turned.toInt() }
     }
 
     private fun turnedFrom(orientation: Int) = if (orientation == Configuration.ORIENTATION_PORTRAIT) "1" else "0"

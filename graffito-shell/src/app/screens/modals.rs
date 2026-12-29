@@ -281,12 +281,27 @@ pub fn on_fund_rename_save(&mut self, text: String) {
         self.refresh_funding_list();
     }
 
-/// Nothing is deleted before [`State::may_erase`] says so.
+/// Nothing is deleted before [`State::may_erase`] says so. With Google's backup a
+/// worker looks at the saved key first ([`State::look_before_erase`]).
 pub fn on_reset_identity(&mut self) {
-        if !self.may_erase() {
+        if self.erase_is_waiting() || !self.may_erase() {
             return;
         }
         println!("cb: reset-identity");
+        if !self.look_before_erase() {
+            self.erase_wallet(false);
+        }
+    }
+
+/// The erase itself, after its question and its prompt. `opened`: the saved key opened a
+/// moment ago and is the one the backup is for; only then its copy there goes too.
+pub(in crate::app) fn erase_wallet(&mut self, opened: bool) {
+        let left = self.erase_leaves_copy(opened);
+        if !self.give_up_backup_key(opened) {
+            self.view.ui.show_reset_confirm = false;
+            self.view.ui.status = crate::copy::ERASE_NOT_STARTED.into();
+            return;
+        }
         let seed_gone = boot_keys::delete_saved_seed();
         // Imported or made here, it is the old wallet's: the next one starts
         // with none.
@@ -307,6 +322,7 @@ pub fn on_reset_identity(&mut self) {
         }
         let notebooks_gone = self.erase_notebooks();
         self.forget_wallet();
+        self.note_local_key(!seed_gone);
         self.keys.pq_look.left = !quantum_gone;
         self.refresh_key_protection(); // no key, so nothing to say about one
         self.icloud_backup = false;
@@ -318,11 +334,7 @@ pub fn on_reset_identity(&mut self) {
         self.saved_key_present = door;
         self.view.onboarding.saved_key_present = door;
         self.save_config();
-        self.view.ui.status = crate::copy::erase_incomplete(seed_gone, quantum_gone).into();
-        if !notebooks_gone {
-            let said = format!("{} {}", self.view.ui.status, crate::copy::NOTEBOOK_FILES_LEFT);
-            self.view.ui.status = said.trim_start().into();
-        }
+        self.view.ui.status = crate::copy::erase_left(seed_gone, quantum_gone, left, !notebooks_gone);
         self.view.ui.screen = Route::Onboarding;
     }
 
