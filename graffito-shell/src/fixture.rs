@@ -232,6 +232,12 @@ pub const VARIANTS: &[&str] = &[
     "settings-google-removing-no-lock",
     "settings-google-removed",
     "settings-google-different-key",
+    "settings-google-unreadable",
+    // The lines of an erase in Settings.
+    "settings-erase-checking",
+    "settings-erase-too-long",
+    "settings-erase-not-saved",
+    "settings-erase-not-confirmed",
     "modal-ask-google-backup-copy-there",
     // The restore's two questions: a key that names a test network, each refusal,
     // Confirm running; then Welcome after an end that opened nothing.
@@ -305,6 +311,7 @@ const NAMES: &[&str] = &[
     "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
     "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
     "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
+    "settings-google-unreadable", "settings-erase-checking", "settings-erase-too-long", "settings-erase-not-saved", "settings-erase-not-confirmed",
     "modal-ask-google-backup-copy-there",
     "modal-restore-from-backup-test-key", "modal-restore-from-backup-account-refused", "modal-restore-from-backup-network-refused",
     "modal-restore-from-backup-confirming", "welcome-restore-ended", "welcome-restore-not-stored", "welcome-restore-stored-not-opened",
@@ -585,6 +592,21 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
             v.ui.cloud_backup_other_key = true;
             v.ui.show_replace_cloud_backup = name == "modal-replace-google-backup";
             v.ui.show_remove_other_cloud_backup = name == "modal-remove-other-google-backup";
+        }
+        "settings-google-unreadable" => {
+            google_switch(v, Settings, true, false, GOOGLE_UNREADABLE);
+            v.ui.cloud_backup_other_key = true;
+        }
+        "settings-erase-checking" | "settings-erase-too-long" | "settings-erase-not-saved" | "settings-erase-not-confirmed" => {
+            google_switch(v, Settings, true, true, GOOGLE_ON_SETTINGS);
+            v.ui.cloud_backup_info = GOOGLE_ON_SETTINGS_DETAIL.into();
+            v.ui.status = match name {
+                "settings-erase-checking" => ERASE_CHECKING,
+                "settings-erase-too-long" => ERASE_CHECK_TOO_LONG,
+                "settings-erase-not-saved" => ERASE_NOT_STARTED,
+                _ => KEYS_NOT_ERASED,
+            }
+            .into();
         }
         "modal-ask-google-backup" | "modal-ask-google-backup-copy-there" => {
             let there = name == "modal-ask-google-backup-copy-there";

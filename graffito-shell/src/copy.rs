@@ -568,7 +568,7 @@ pub const KEY_WARNING_BODY_APPLE: &str = "Your key is stored without the operati
 /// names both cases: no screen lock any more, and a check that says no for a while.
 macro_rules! google_risk {
     () => {
-        "Google may get the copy without end-to-end encryption if you remove this phone's screen lock, or while Google backup isn't ready. If you remove the lock, open Graffito soon after, so that it can remove the copy."
+        "If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy."
     };
 }
 
@@ -665,8 +665,9 @@ pub const GOOGLE_ASK_TITLE: &str = "Back up your key to your Google Account?";
 
 pub const GOOGLE_ASK_BODY: &str = concat!("Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. ", google_risk!(), " You can change this in Settings at any time.");
 
-/// The body when the last read found a key record for this key.
-pub const GOOGLE_ASK_BODY_COPY_THERE: &str = concat!("Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. ", google_risk!(), " You can change this in Settings at any time.\n\nNo thanks removes the copy that is already there.");
+/// The body when the last read found a key record for this key. What the other answer
+/// removes comes first: at the largest font the end of the text is out of sight.
+pub const GOOGLE_ASK_BODY_COPY_THERE: &str = concat!("No thanks removes the copy that is already there.\n\nYour key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. ", google_risk!(), " You can change this in Settings at any time.");
 
 pub const GOOGLE_ASK_YES: &str = "Back up";
 
@@ -680,8 +681,9 @@ pub const GOOGLE_REPLACE_CONFIRM: &str = "Replace key";
 
 pub const SAVED_KEY_FROM_BACKUP_NOTE: &str = "A saved key was found in your backup.";
 
-/// After it, where the restore turns the backup on.
-pub const RESTORE_KEEPS_BACKUP: &str = concat!("If you restore it, its Google backup stays on. ", google_risk!());
+/// After it, where the restore turns the backup on. Short, so that the door under it stays
+/// in sight at the largest font: Settings has the rest ([`GOOGLE_ON_SETTINGS_DETAIL`]).
+pub const RESTORE_KEEPS_BACKUP: &str = "If you restore it, its Google backup stays on. See Settings for what that means.";
 
 /// `OnboardingView::saved_key_note` about a key in the backup. `keeps_on`: restoring it
 /// turns the backup on for this phone, and no later text says so.
@@ -733,5 +735,12 @@ pub const RESTORE_NETWORK_REFUSED: &str = "This key doesn't work on that network
 /// `ui.status`: the key no longer waits (the time limit, or the app was away).
 pub const RESTORE_ENDED: &str = "Nothing was restored: it took too long, or you left Graffito. Tap Continue with saved key to start again.";
 
-/// `ui.status`, on every platform: it is in the key store, and only the notebooks did not open.
-pub const RESTORE_STORED_NOT_OPENED: &str = "Your key is saved on this device, but it could not be opened. Tap Continue with saved key to try again.";
+/// `ui.status`, on Android: it is in the key store, and only the notebooks did not open.
+pub const RESTORE_STORED_NOT_OPENED: &str = "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again.";
+
+/// The same elsewhere: a created or imported key can end there on a Mac as well.
+pub const STORED_NOT_OPENED_DEVICE: &str = "Your key is saved on this device, but it could not be opened. Tap Continue with saved key to try again.";
+
+pub const fn stored_not_opened() -> &'static str {
+    if cfg!(target_os = "android") { RESTORE_STORED_NOT_OPENED } else { STORED_NOT_OPENED_DEVICE }
+}

@@ -394,7 +394,7 @@ impl RestoreRefused {
             Self::Account => Some(crate::copy::RESTORE_ACCOUNT_REFUSED),
             Self::Network => Some(crate::copy::RESTORE_NETWORK_REFUSED),
             Self::NotStored => None,
-            Self::StoredNotOpened => Some(crate::copy::RESTORE_STORED_NOT_OPENED),
+            Self::StoredNotOpened => Some(crate::copy::stored_not_opened()),
         }
     }
 }
@@ -957,7 +957,7 @@ impl State {
         self.view.onboarding.saved_key_present = true;
         self.view.onboarding.saved_key_from_backup = false;
         self.view.ui.screen = Route::Onboarding;
-        self.view.ui.status = crate::copy::RESTORE_STORED_NOT_OPENED.into();
+        self.view.ui.status = crate::copy::stored_not_opened().into();
     }
 
     /// Cancel, and Back: the key is wiped, and nothing else has changed. `false`:

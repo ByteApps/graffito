@@ -655,8 +655,11 @@ impl State {
         self.keys.cloud.verified.or(self.keys.cloud.fields.key_backup_id)
     }
 
-    /// A confirmed erase still looks at the saved key; the tap that asks gets a line.
+    /// A confirmed erase still looks at the saved key; the tap that asks gets a line. One
+    /// for another network, wallet or page is over: its answer would erase nothing.
     pub(in crate::app) fn erase_is_waiting(&mut self) -> bool {
+        let mark = self.erase_mark();
+        self.keys.cloud.erasing.take_if(|(_, m)| *m != mark);
         let waits = self.keys.cloud.erasing.is_some();
         if waits {
             println!("cb: reset-identity waits");

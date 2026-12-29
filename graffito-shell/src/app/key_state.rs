@@ -509,7 +509,7 @@ impl State {
             Err(payload) => {
                 drop(payload);
                 self.key_saved_wallet_shut();
-                Err(crate::copy::RESTORE_STORED_NOT_OPENED.to_string())
+                Err(crate::copy::stored_not_opened().to_string())
             }
         }
     }

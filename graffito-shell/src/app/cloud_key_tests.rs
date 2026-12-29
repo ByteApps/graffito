@@ -1122,12 +1122,12 @@ fn an_end_without_a_wallet_says_whether_the_key_is_saved() {
     FAIL_NEXT_OPEN.with(|f| f.set(true));
     p.tap(confirm("mainnet", "2"));
     p.tap(confirm("mainnet", "2")); // a double tap: the line stays
-    assert_eq!((p.questions(), p.st.view.ui.status.as_str()), (false, copy::RESTORE_STORED_NOT_OPENED));
+    assert_eq!((p.questions(), p.st.view.ui.status.as_str()), (false, copy::stored_not_opened()));
     assert_eq!((p.saved().as_deref(), p.place()), (Some(X), ("mainnet".into(), 2, 0)));
     let o = &p.st.view.onboarding;
     assert!(o.saved_key_present && !o.saved_key_from_backup && o.saved_key_note.is_empty());
     p.continue_with_saved_only();
-    assert!(p.st.ident.is_some() && p.st.view.ui.status != copy::RESTORE_STORED_NOT_OPENED);
+    assert!(p.st.ident.is_some() && p.st.view.ui.status != copy::stored_not_opened());
     // A panic on the way leaves no question open and nothing running.
     let mut p = Phone::at_the_questions(X);
     at_store(|when| if when == "before" { panic!("between Confirm and the store") });

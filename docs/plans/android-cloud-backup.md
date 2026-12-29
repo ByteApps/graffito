@@ -1994,7 +1994,10 @@ Keychain; Android: Block Store".
     `key_backup_cleared_here` is this id; round 10)
   - `welcome-removing-previous-key` (no local key, a listed id's record
     still present, or `key_backup_unsettled` is `Clear`)
-  - `settings-google-different-key` (with the "Remove it" button)
+  - `settings-google-different-key` (with the "Remove it" button) and
+    `settings-google-unreadable`
+  - `settings-erase-checking`, `-too-long`, `-not-saved` and `-not-confirmed`: the
+    lines of "Use a different key…" in Settings
   - `modal-remove-other-google-backup`
   - `settings-google-saving` (`key_backup_unsettled` is `Write`)
   - `settings-google-removing-unknown` (`Clear` unsettled for this key's
@@ -2148,9 +2151,9 @@ The switch is labelled **Back up to your Google Account**.
 | State | Where | Text |
 | --- | --- | --- |
 | Not yet checked (`fresh: false`) | all three | Checking Google backup… |
-| On | first-run pages | Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Google may get the copy without end-to-end encryption if you remove this phone's screen lock, or while Google backup isn't ready. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
+| On | first-run pages | Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
 | On | Settings, InfoHint text (`cloud_backup_note`) | Saved at this phone's next Google backup. Graffito can't see when that happens. |
-| On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. Google may get the copy without end-to-end encryption if you remove this phone's screen lock, or while Google backup isn't ready. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
+| On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
 | Off, never backed up (no key record for this id, neither `key_backup_written_here` nor `key_backup_cleared_here` is this id, and nothing unsettled; never shown while a cloud copy may persist until the next sync, round 10) | first-run pages and Settings | Your key stays only on this phone. Keep your recovery phrase or key backup safe. |
 | Off, removing (intent off, `key_backup_ask` not naming this id, and the key record for this id not yet replaced, or `key_backup_unsettled` is `Clear` for this key's id, including while the result is `Unknown`; never while the clear is suspended on a key-lost phone. Settings strings key on the marker's id: a `Clear` naming another id or token never says "your key's copy", round 9; its wording is for design review) | Settings | Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes. (new, for design review) |
 | Off, removed (intent off and nothing unsettled, and this install stored or read back a tombstone for this id: `key_backup_cleared_here` is this id, or the tombstone read back with exact bytes while `key_backup_written_here` is this id; round 10) | Settings | Your key's copy was removed from this phone's Google backup. The copy online goes the next time this phone backs up. Keep your recovery phrase or key backup safe. (revised, for design review) |
@@ -2189,12 +2192,12 @@ The switch is labelled **Back up to your Google Account**.
   restore refusing wrong PINs (section 1). It says how the copy is stored
   while the check is true. The sentence about the risk goes with it, always.
 - **The risk, said where the backup is turned on** (question 22; the wording
-  is for design review): "Google may get the copy without end-to-end encryption
-  if you remove this phone's screen lock, or while Google backup isn't ready. If
+  is for design review): "If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If
   you remove the lock, open Graffito soon after, so that it can remove the copy." It ends the on note of the first-run pages, the info detail in
   Settings and both bodies of the one question. It names the time while the check is
   false too (2026-12-29): the user can keep the backup off. A restore turns the backup
-  on as well, so Welcome's note about the key it found says it before the tap.
+  on as well, so Welcome's note about the key it found says so before the tap, and sends
+  the reader to Settings, where the detail has the sentence.
 - **No text says when the copy is online or gone.** One "Back up now" is no
   proof of an upload (section 1).
 - **The Off rows are told apart by facts, not history** (F4 of round 6).
@@ -2238,8 +2241,9 @@ no Play services, and check failed (N7).
 ### Welcome
 
 - **`saved_key_note` replaces the existing line in place:** "A saved key was
-  found in your backup." Where the restore will bind the backup on, it goes on: "If
-  you restore it, its Google backup stays on." and the sentence about the risk.
+  found in your backup." Where the restore will bind the backup on, it goes on: "If you
+  restore it, its Google backup stays on. See Settings for what that means." Short, so
+  that "Continue with saved key" stays in sight at the largest font.
 - **No screen lock** (F3): the note is unchanged. Continue is disabled, and
   the reason beside it reads "Set a screen lock (PIN, pattern or password) to
   continue.", with a "Set screen lock" TextButton.
@@ -2259,10 +2263,10 @@ no Play services, and check failed (N7).
     so keep it safe. You can change this in Settings at any time."
   - Buttons: "Back up" and "No thanks".
   - Second body, when the last read found a key record for this key (a late
-    landing): the same text, then as a paragraph of its own "No thanks removes the
-    copy that is already there." Only under this body does "No thanks" remove anything;
+    landing): first, as a paragraph of its own, "No thanks removes the copy that is
+    already there.", then the same text (in this order since 2026-12-29: at the largest font the end is out of sight). Only under this body does "No thanks" remove anything;
     Back never does, and a tap outside leaves the dialog open.
-  - Both bodies end the first paragraph with the sentence about the risk (above).
+  - Both bodies have the sentence about the risk (above) before the last one.
 - **Create or import while only a backup exists:** the guard warning
   becomes "Your backup holds a saved key. A new key replaces it in this
   phone's backup too. After that, this phone can only bring the old key back

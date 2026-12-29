@@ -531,7 +531,7 @@ Views {
         cloud_backup_other_key: false,
         show_remove_other_cloud_backup: false,
         show_cloud_backup_ask: true,
-        cloud_backup_ask_body: "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. Google may get the copy without end-to-end encryption if you remove this phone's screen lock, or while Google backup isn't ready. If you remove the lock, open Graffito soon after, so that it can remove the copy. You can change this in Settings at any time.\n\nNo thanks removes the copy that is already there.",
+        cloud_backup_ask_body: "No thanks removes the copy that is already there.\n\nYour key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy. You can change this in Settings at any time.",
         show_restore_from_backup: false,
         restore_network: "",
         restore_networks: [],

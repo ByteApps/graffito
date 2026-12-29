@@ -1,8 +1,10 @@
 package com.byteapps.graffito
 
 import android.content.res.Configuration
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -10,7 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Screenshots of every Google backup fixture (`gb-<fixture>-<variant>.png`) in light, dark and both at the largest
+ * Screenshots of every Google backup fixture (`gb-<fixture>-<variant>.png`), and of the detail in Settings, in light, dark and both at the largest
  * font, from the display with the system's own settings. The secret screens show on an unbound window, as in
  * [OnboardingScreenshotsTest]. No key is real.
  */
@@ -33,6 +35,7 @@ class GoogleBackupScreenshotsTest {
         "settings-google-on", "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
         "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
         "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
+        "settings-google-unreadable", "settings-erase-checking", "settings-erase-too-long", "settings-erase-not-saved", "settings-erase-not-confirmed",
         "welcome-removing-previous-key", "welcome-saved-key-from-backup", "welcome-saved-key-backup-no-lock", "welcome-saved-key-backup-damaged",
         "modal-replace-saved-key-backup-no-lock",
         "modal-ask-google-backup", "modal-ask-google-backup-copy-there", "modal-replace-google-backup", "modal-remove-other-google-backup",
@@ -58,6 +61,21 @@ class GoogleBackupScreenshotsTest {
             rule.waitForIdle()
             Thread.sleep(700) // the dialog's fade
             TestEnv.screenshot("gb-$name-$variant.png")
+            // What the page shows only after a scroll or a tap.
+            if (name == "backup-words-google-on") {
+                val v = s.fixture(name)
+                s.scrollToTheEnd(Ids.screen(v.ui.screen), v.ui.cloudBackupNote)
+                TestEnv.screenshot("gb-$name-end-$variant.png")
+            }
+            if (name == "settings-google-on") {
+                s.openBackupInfo()
+                Thread.sleep(700)
+                TestEnv.screenshot("gb-$name-info-$variant.png")
+                s.scrollToTheEnd(isDialog(), s.fixture(name).ui.cloudBackupInfo)
+                TestEnv.screenshot("gb-$name-info-end-$variant.png")
+                rule.onNodeWithText("Close").settledClick(rule)
+                rule.waitForIdle()
+            }
             // These dialogs scroll at the largest font (GoogleBackupLargeFontTest); text cut off in any other way fails.
             if (scale >= 2f) overflows += TextOverflowCheck.findOverflows(rule).filterNot { "partly out of sight" in it }.map { "$name: $it" }
         }

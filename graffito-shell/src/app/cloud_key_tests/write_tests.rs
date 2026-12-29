@@ -974,6 +974,33 @@ fn a_look_says_nothing_on_another_page() {
     assert_eq!(p.st.view.ui.status, "");
 }
 
+/// The network changed while the look ran: the next erase does not wait for that one's
+/// time limit, and the old answer ends neither.
+#[test]
+fn an_erase_after_a_network_switch_does_not_wait_for_the_look_before() {
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    let take = |i: usize| WORKERS_BY_HAND.with(|w| w.borrow_mut().as_mut().unwrap().remove(i));
+    let before = p.st.network;
+    p.confirm_erase();
+    let (old, old_limit) = (take(0), take(0));
+    let to = if before == Network::Signet { "regtest" } else { "signet" };
+    p.tap(SettingsAction::SetNetwork(to.into()));
+    assert_ne!(p.st.network, before);
+    p.tap(UiAction::SelectTab(ShellTab::Settings));
+    assert_eq!((p.st.view.ui.screen, p.st.view.ui.status.as_str()), (Route::Settings, ""));
+    WORKERS_BY_HAND.with(|w| w.borrow_mut().as_mut().unwrap().clear());
+    p.confirm_erase(); // the question opens
+    let look = take(0);
+    for worker in [old, old_limit] {
+        let answer = std::thread::spawn(worker.run).join().unwrap();
+        p.apply(answer);
+        assert!(p.st.ident.is_some() && p.saved().is_some() && holds(&mem, X) && p.st.view.ui.status == copy::ERASE_CHECKING);
+    }
+    let answer = std::thread::spawn(look.run).join().unwrap();
+    p.apply(answer);
+    assert!(p.st.ident.is_none() && p.saved().is_none());
+}
+
 /// The saved key does not open for the write: the user who asked for it is told once, and
 /// Settings does not say "Saving" for ever.
 #[test]
@@ -1067,11 +1094,16 @@ fn a_job_reads_the_key_quietly() {
 #[test]
 fn every_text_that_turns_it_on_names_both_risks() {
     let ask = [copy::GOOGLE_ASK_BODY, copy::GOOGLE_ASK_BODY_COPY_THERE];
-    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL, copy::RESTORE_KEEPS_BACKUP]) {
+    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL]) {
         for part in ["without end-to-end encryption", "remove this phone's screen lock", "while Google backup isn't ready"] {
             assert!(text.contains(part), "{part}: {text}");
         }
     }
+    // The restore turns it on too: a short line that names the page which has the rest.
+    assert!(copy::RESTORE_KEEPS_BACKUP.contains("stays on. See Settings"));
+    // What an answer removes is the first thing read.
+    assert!(copy::GOOGLE_ASK_BODY_COPY_THERE.starts_with("No thanks removes the copy that is already there.\n\n"));
+    assert_eq!(copy::GOOGLE_ASK_BODY_COPY_THERE.split_once("\n\n").unwrap().1, copy::GOOGLE_ASK_BODY);
     for (seed, quantum) in [(true, true), (true, false), (false, true), (false, false)] {
         let line = format!("{} {}", copy::erase_incomplete(seed, quantum), copy::ERASE_LEFT_BACKUP);
         assert!(copy::is_erase_incomplete(line.trim()), "a new wallet takes it down: {line}");
@@ -1109,7 +1141,7 @@ fn a_panic_after_the_store_leaves_a_way_on() {
         assert_eq!(p.saved().as_deref(), Some(text.as_str()), "{case}");
         assert!(p.st.ident.is_none() && !p.waits() && p.st.keys.pending_mnemonic.is_none(), "{case}");
         let v = &p.st.view;
-        assert_eq!((v.ui.screen, v.ui.status.as_str()), (Route::Onboarding, copy::RESTORE_STORED_NOT_OPENED), "{case}");
+        assert_eq!((v.ui.screen, v.ui.status.as_str()), (Route::Onboarding, copy::stored_not_opened()), "{case}");
         assert!(v.onboarding.saved_key_present && !v.onboarding.saved_key_from_backup, "{case}");
         assert!(v.import_key.import_text.is_empty() && !v.ui.show_restore_from_backup, "{case}");
         p.continue_with_saved_only();
