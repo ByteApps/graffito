@@ -1033,11 +1033,12 @@ Rules:
   either (section 2: a missing entry is already cleared).
 - **On the two pre-save pages** (recovery phrase, import), the switch shows
   a proposed value. It is on by default when `Available`. A user change
-  there sets `touched`, which lives only until the key is saved.
+  there sets `touched`, which lives only until the key is saved, and on the
+  import page only until the text names another key (U3a).
 - **At save,** the intent is bound to the new id as the switch's value if
-  the availability is `Available` at that moment, and **off otherwise**. A
-  key saved while backup is unavailable (`NotReady` too) records off; it is
-  never written later without the user turning it on. The page says why the
+  the availability is `Available` at that moment, and **off otherwise, or
+  missing if nobody chose off (below)**. A key saved while backup is
+  unavailable (`NotReady` too) is never written later without the user turning it on. The page says why the
   switch is off, and if the user locks and unlocks the phone while on it,
   the switch turns on (below). If the result was `NotReady`, the app asks
   once later ("The one question", below). **Except** (round 11): when a key
@@ -1047,7 +1048,12 @@ Rules:
   while not `Available` records **missing**, as a restore does, so a
   record the user never turned off is never tombstoned. KR1's untouched
   switch with `key_backup_suspended_off` naming the id still binds off (the user's earlier
-  choice).
+  choice). **An off is saved only where somebody chose it** (U3a): with the
+  switch untouched, or moved on, a save while not `Available` records
+  **missing**, the value for "no choice saved", because an off would be read
+  as the user's own when the same key is imported again (below). It still
+  records off under `NotReady` with the switch untouched, where
+  `key_backup_ask` says that nobody chose. No new field.
 - **The Settings switch** shows and sets the persisted intent for the bound
   id. It never derives a value from availability or `touched`. Settings is
   reached only with the key unlocked (INFERRED, checked in U3b), so the
@@ -1065,14 +1071,15 @@ Rules:
   up with backup silently off; nothing is written until `Available`, and
   nothing is cleared on `NotReady`. Otherwise it records the intent
   **missing**, not off (round 10).
-  This **differs from "At save"**, which records off: for a new key there
+  This **differs from "At save"**, which can record off: for a new key there
   is no record, but a restore's record is the copy just restored from, and
   an explicit off would tombstone it at the next probe. Missing shows as
   off and never clears, so a restore never leads to a pause or off clear
   without a user choice; Settings then shows the "copy from before" state
   (turn it on, or "Keep Google backup off"). The exception is the restored
   id held in `key_backup_suspended_off`: it binds off, the user's earlier choice (D6,
-  question 19).
+  question 19). The same holds, with `Clear`, for a restored id that is still
+  the disk binding with an off the user chose (`key_backup_ask` not naming it; U3a).
 - **An import of the same key X while `key_backup_suspended_off` is X, or while the disk
   binding is X with intent off** (round 10; the second case added in round
   11, because a key-lost boot offers only the phrase import and no reset
@@ -2447,7 +2454,8 @@ bound** (N5 of round 6), so zero never just means "no id yet".
   - A stale job does nothing.
   - A write re-checks intent, key id and E2EE inside the job.
 - **Intent:**
-  - A key created while unavailable records intent off and is never
+  - A key created while unavailable records intent off if the switch was moved
+    off (or `key_backup_ask` is set), else missing, and is never
     written later; an import while unavailable whose record may already
     exist records missing (round 11).
   - A missing `key_cloud_backup` (an upgrade) means off, and never clears.

@@ -5,7 +5,7 @@
 use super::boot::{boot_state, BootOptions};
 use super::cloud_key::*;
 use super::boot_keys::{ScriptedQuantum, SCRIPTED_QUANTUM, SCRIPTED_UNLOCKS, WORKERS_BY_HAND};
-use super::key_state::{AT_SEED_STORE, FAIL_NEXT_SEED_STORE, SEED_ACCOUNT};
+use super::key_state::{AT_SEED_STORE, FAIL_NEXT_OPEN, FAIL_NEXT_SEED_STORE, SEED_ACCOUNT};
 use super::*;
 use crate::copy;
 use crate::driver::Ctx;
@@ -195,9 +195,7 @@ impl Phone {
                 Some(ScriptedQuantum { prompts: false, asked: Vec::new(), item: Ok(None), reads: 0, store_err: None, removed: 0, keeps: false })
         });
         let mut st = boot_state(Arc::new(TestHost::new()), BootOptions { data_dir: Some(dir.clone()), ..Default::default() });
-        // Never a public node, and no scan on the lane that all tests share.
-        st.offline_default_node = true;
-        assert_eq!(st.base_url(), None);
+        assert_eq!(st.base_url(), None, "never a public node");
         st.enter_first_run_terms();
         let mut ctx = Ctx::stub(true, st.poster.clone());
         ctx.home = Default::default();
@@ -366,6 +364,10 @@ impl Phone {
 
     fn open_import(&mut self, text: &str) {
         self.tap(OnboardingAction::DoorImport);
+        self.type_key(text);
+    }
+
+    fn type_key(&mut self, text: &str) {
         self.st.view.import_key.import_text = text.into();
         self.tap(ImportKeyAction::ImportChanged(Secret::from(text)));
     }
@@ -655,6 +657,60 @@ fn without_a_pass_or_an_answer_the_backup_is_not_read() {
     p.continue_with_saved();
     assert_eq!(p.st.view.ui.status, copy::SAVED_KEY_UNREAD);
     assert!(p.st.view.onboarding.saved_key_present && !p.st.view.onboarding.saved_key_damaged);
+}
+
+/// The start could not tell and answered "found": the tap finds out that there is no
+/// key. From then on what is in the backup shows, and a new key asks only about that.
+#[test]
+fn a_tap_that_finds_no_key_ends_a_wrong_answer_of_the_start() {
+    let wrong = |availability, entry| {
+        let mut p = Phone::new(Kind::BlockStore, None, BackupFields::default());
+        p.backup.at().finds = (availability, entry);
+        p.st.apply_saved_key_probe(true); // what a worker that failed says
+        p.st.apply_unlock_result(Err("no answer".into()));
+        p.settle();
+        p.probe();
+        let o = &p.st.view.onboarding;
+        assert!(o.saved_key_present && p.st.saved_key_present && !o.saved_key_from_backup);
+        p
+    };
+    // Nothing anywhere: the door goes, and a new key replaces nothing.
+    let mut p = wrong(Availability::Available, Entry::None);
+    p.backup.at().backup = Ok(None);
+    p.continue_with_saved();
+    assert!(!p.st.view.onboarding.saved_key_present && !p.st.view.onboarding.create_replaces_saved);
+    let new = p.create();
+    assert_eq!(p.saved().as_deref(), Some(new.as_str()));
+    // A record that does not open says so; before, every tap did nothing.
+    let mut p = wrong(Availability::Available, Entry::Live(id(X)));
+    p.backup.at().backup = Err(keychain::BACKUP_DAMAGED.into());
+    p.continue_with_saved();
+    assert!(p.st.view.onboarding.saved_key_damaged && p.st.view.onboarding.saved_key_from_backup);
+    // One that opens waits, and is still offered after Cancel.
+    let mut p = wrong(Availability::Available, Entry::None);
+    p.holds(X, Availability::Available);
+    p.continue_with_saved();
+    assert!(p.waits() && p.st.cancel_restore());
+    let limit = p.ask_next();
+    p.apply(limit);
+    p.tap(UiAction::RefreshCloudBackup);
+    p.work();
+    assert!(p.st.view.onboarding.saved_key_from_backup);
+    // The card of a lost key stays, whatever the key store says now.
+    let mut p = wrong(Availability::Available, Entry::Live(id(X)));
+    p.backup.at().item = Some(Ok(false));
+    p.tap(OnboardingAction::RestoreSavedKey);
+    p.st.view.onboarding.set_key_lost();
+    p.work();
+    assert!(p.st.view.onboarding.key_lost && !p.st.view.onboarding.saved_key_from_backup);
+    // An answer from before a wallet was saved says nothing about its key.
+    let mut p = wrong(Availability::Available, Entry::None);
+    p.tap(OnboardingAction::RestoreSavedKey);
+    let job = p.ask_next();
+    p.st.create_replace_ack = CreateReplaceAck::SavedWallet;
+    p.st.activate(X, true).unwrap();
+    p.apply(job);
+    assert!(p.st.saved_key_present && p.st.create_replaces_saved());
 }
 
 /// The ids the user removed go to the read, which hands none of them out.
@@ -1024,6 +1080,26 @@ fn after_the_store_nothing_is_put_back() {
     assert_eq!(p.fields(), unlocked);
 }
 
+/// The key is stored and the wallet does not open: an answer of its own, for the key
+/// is saved, network and account stay, and Welcome has a door to it.
+#[test]
+fn a_stored_key_that_does_not_open_is_its_own_answer() {
+    let mut p = Phone::restored(X, Availability::Available);
+    p.continue_with_saved();
+    FAIL_NEXT_OPEN.with(|f| f.set(true));
+    assert_eq!(p.st.confirm_restore(Network::Mainnet, "2"), Err(RestoreRefused::StoredNotOpened));
+    p.settle();
+    assert!(p.st.ident.is_none() && !p.waits() && !p.st.view.ui.status.is_empty());
+    assert_eq!((p.saved().as_deref(), p.place()), (Some(X), ("mainnet".into(), 2, 0)));
+    assert_eq!((p.st.network, p.st.account), (Network::Mainnet, 2));
+    assert_eq!(p.st.view.settings.settings_network, "mainnet");
+    assert_eq!(p.fields().key_backup_id, Some(id(X)));
+    let o = &p.st.view.onboarding;
+    assert!(o.saved_key_present && !o.saved_key_from_backup && o.create_replaces_saved, "this phone's own key now");
+    p.continue_with_saved_only();
+    assert!(p.st.ident.is_some(), "and the door opens it");
+}
+
 /// A create, an import and a restore each stop before the key store when the save
 /// ahead of it fails, or when a dead key does not go.
 #[test]
@@ -1102,7 +1178,8 @@ fn an_answered_replace_is_carried_from_the_save_to_the_binding() {
         let on = availability == Availability::Available;
         let want = BackupFields {
             key_backup_id: Some(id(&new)),
-            key_cloud_backup: Some(on),
+            // Nobody turned it off while the backup gave no answer.
+            key_cloud_backup: (availability != Availability::Unknown).then_some(on),
             key_backup_removed: vec![id(X)],
             key_backup_unsettled: Some(if on { Unsettled::Write(id(&new)) } else { Unsettled::Clear(id(X)) }),
             key_backup_ask: (availability == Availability::NotReady).then_some(id(&new)),
@@ -1248,8 +1325,9 @@ fn every_unlock_binds_the_key_it_read() {
     }
 }
 
-/// What a new key's choice is: the switch when a backup can be written; else off,
-/// or no choice when a record of this very key may be there.
+/// What a new key's choice is: the switch when a backup can be written; else off
+/// only if the user moved it there, or if the question comes later. No choice when a
+/// record of this very key may be there.
 #[test]
 fn a_new_key_is_bound_by_the_switch_or_not_at_all() {
     let (x, y) = (Entry::Live(id(X)), Entry::Live(id(Y)));
@@ -1267,10 +1345,15 @@ fn a_new_key_is_bound_by_the_switch_or_not_at_all() {
         (Availability::NotReady, x, false, None, None, true, None),
         (Availability::NotReady, Entry::Unread, false, None, None, true, None),
         (Availability::NotReady, y, false, None, Some(false), true, None),
-        (Availability::NotReady, Entry::None, true, Some(true), Some(false), false, None),
+        (Availability::NotReady, Entry::None, true, Some(true), None, false, None),
+        (Availability::NotReady, Entry::None, true, Some(false), Some(false), false, None),
         (Availability::Unknown, x, false, None, None, false, None),
+        (Availability::Unknown, x, false, Some(false), None, false, None),
         (Availability::NoPlayServices, Entry::Unread, false, None, None, false, None),
-        (Availability::NoScreenLock, Entry::None, true, None, Some(false), false, None),
+        (Availability::NoScreenLock, Entry::None, true, None, None, false, None),
+        (Availability::NoPlayServices, Entry::None, false, None, None, false, None),
+        (Availability::Unknown, y, false, None, None, false, None),
+        (Availability::Unknown, Entry::None, true, Some(false), Some(false), false, None),
     ];
     for (availability, entry, create, moved, on, asked, marker) in table {
         let case = format!("{availability:?} {entry:?} create={create} moved={moved:?}");
@@ -1344,6 +1427,114 @@ fn an_import_keeps_an_earlier_off_of_the_same_key() {
         assert_eq!((f.key_backup_suspended_off, f.key_backup_ask), (None, None));
         assert_eq!(f.key_backup_removed.contains(&id(X)), !before.key_backup_removed.is_empty() && (!on || text != X), "on takes it off the list");
     }
+}
+
+/// Turned off once more on the page, while the entry cannot be read: still off, and not
+/// "no choice".
+#[test]
+fn an_earlier_off_moved_off_again_stays_off() {
+    let before = BackupFields { key_backup_id: Some(id(X)), key_cloud_backup: Some(false), ..Default::default() };
+    for availability in ALL {
+        let mut p = Phone::new(Kind::BlockStore, None, before.clone());
+        p.knows(availability, Entry::Live(id(X)));
+        p.st.create_replace_ack = CreateReplaceAck::SavedWallet;
+        p.open_import(X);
+        p.tap(UiAction::SetIcloudBackup(false));
+        p.st.create_replace_ack = CreateReplaceAck::SavedWallet;
+        p.tap(ImportKeyAction::ImportConfirm(Secret::from(X)));
+        let f = p.fields();
+        assert_eq!((f.key_cloud_backup, f.key_backup_unsettled), (Some(false), Some(Unsettled::Clear(id(X)))), "{availability:?}");
+        assert_eq!((p.saved().as_deref(), f.key_backup_ask), (Some(X), None), "{availability:?}");
+    }
+}
+
+/// A key saved while no backup could be written, with the switch left alone: nobody
+/// turned it off, so typed in again later it starts on like any other. One whose
+/// switch was moved off then stays off.
+#[test]
+fn an_off_that_nobody_chose_is_not_kept() {
+    for availability in ALL.into_iter().filter(|a| *a != Availability::Available) {
+        for (moves, on) in [(None, true), (Some(true), true), (Some(false), false)] {
+            let case = format!("{availability:?} moves={moves:?}");
+            let mut p = Phone::new(Kind::BlockStore, None, BackupFields::default());
+            p.knows(availability, Entry::None);
+            p.open_import(X);
+            if let Some(to) = moves {
+                p.tap(UiAction::SetIcloudBackup(to));
+            }
+            p.tap(ImportKeyAction::ImportConfirm(Secret::from(X)));
+            assert_eq!(p.saved().as_deref(), Some(X), "{case}");
+            assert_ne!(p.fields().key_cloud_backup, Some(true), "{case}: never on without a backup");
+            keychain::delete_secret(p.account).unwrap();
+            let mut p = p.restart();
+            p.knows(Availability::Available, Entry::None);
+            p.open_import(X);
+            assert_eq!(p.st.view.ui.icloud_backup, on, "{case}");
+            p.tap(ImportKeyAction::ImportConfirm(Secret::from(X)));
+            assert_eq!(p.fields().key_cloud_backup, Some(on), "{case}");
+        }
+    }
+}
+
+/// A restore keeps an off that the user chose for this very key, wherever it is
+/// written down; one that nobody chose, or for another key, does not count.
+#[test]
+fn a_restore_keeps_an_earlier_off_of_the_same_key() {
+    let bound_off = |of: &str| BackupFields { key_backup_id: Some(id(of)), key_cloud_backup: Some(false), ..Default::default() };
+    for availability in ALL {
+        for (before, off) in [
+            (bound_off(X), true),
+            (BackupFields { key_backup_suspended_off: Some(id(X)), ..Default::default() }, true),
+            (BackupFields { key_backup_ask: Some(id(X)), ..bound_off(X) }, false),
+            (bound_off(Y), false),
+        ] {
+            let mut p = Phone::with_backup(X, availability, before.clone());
+            p.continue_with_saved();
+            assert_eq!(p.st.confirm_restore(NET, "0"), Ok(()));
+            let f = p.fields();
+            let kept = f.key_cloud_backup == Some(false) && f.key_backup_unsettled == Some(Unsettled::Clear(id(X)));
+            assert_eq!((f.key_backup_id, kept), (Some(id(X)), off), "{availability:?} {before:?}");
+            assert_eq!(f.key_cloud_backup == Some(false), off, "{availability:?} {before:?}");
+        }
+    }
+}
+
+/// A switch moved for one key says nothing about another one that is typed over it.
+/// Moved before any key was there, or for this one however it is spelled, it counts.
+#[test]
+fn a_moved_switch_counts_for_its_key_alone() {
+    let off_before = |of: &str| BackupFields { key_backup_id: Some(id(of)), key_cloud_backup: Some(false), ..Default::default() };
+    let spelled = format!("  {}  ", X.to_uppercase());
+    assert_eq!(id(&spelled), id(X));
+    for (case, before, first, to, typed, on) in [
+        ("off for X, then Y", BackupFields::default(), X, false, &[Y][..], true),
+        ("on for Y, then X, which was turned off", off_before(X), Y, true, &[X][..], false),
+        ("off for X, then half of X, then Y", BackupFields::default(), X, false, &["abandon", "", Y][..], true),
+        ("off for X, then half of X, then X", BackupFields::default(), X, false, &["abandon", "", X][..], false),
+        ("off for X, spelled anew", BackupFields::default(), X, false, &[spelled.as_str()][..], false),
+        ("off before any key", BackupFields::default(), "", false, &[X][..], false),
+        ("on before any key", off_before(X), "", true, &[X][..], true),
+    ] {
+        let mut p = Phone::new(Kind::BlockStore, None, before);
+        p.knows(Availability::Available, Entry::None);
+        p.open_import(first);
+        p.tap(UiAction::SetIcloudBackup(to));
+        for text in typed {
+            p.type_key(text);
+        }
+        assert_eq!(p.st.view.ui.icloud_backup, on, "{case}: shown before it is saved");
+        let last = *typed.last().unwrap();
+        p.tap(ImportKeyAction::ImportConfirm(Secret::from(last)));
+        let f = p.fields();
+        assert_eq!((f.key_backup_id, f.key_cloud_backup), (Some(id(last)), Some(on)), "{case}");
+    }
+    // Confirm brings a text of its own.
+    let mut p = Phone::new(Kind::BlockStore, None, BackupFields::default());
+    p.knows(Availability::Available, Entry::None);
+    p.open_import(X);
+    p.tap(UiAction::SetIcloudBackup(false));
+    p.tap(ImportKeyAction::ImportConfirm(Secret::from(Y)));
+    assert_eq!((p.fields().key_backup_id, p.fields().key_cloud_backup), (Some(id(Y)), Some(true)));
 }
 
 /// The marker of the key before goes with its binding, unless that key is to be
@@ -1506,13 +1697,19 @@ fn a_restore_needs_no_config() {
 /// own meanwhile, or whose key store gives no answer, keeps what it has.
 #[test]
 fn a_restore_never_writes_over_a_key() {
-    for answer in [None, Some(Err("busy".to_string()))] {
+    for (answer, yes) in [(None, false), (None, true), (Some(Err("busy".to_string())), false), (Some(Err("busy".to_string())), true)] {
         let mut p = Phone::restored(X, Availability::Available);
         p.continue_with_saved();
+        match yes {
+            // To a new key, and not to this.
+            true => p.tap(OnboardingAction::CreateAcknowledgeReplace),
+            // Nothing that Welcome knows of would be replaced.
+            false => p.knows(Availability::Available, Entry::None),
+        }
         keychain::store_secret_protected(p.account, Y, false).unwrap();
         p.backup.at().item = answer.clone();
-        assert_eq!(p.st.confirm_restore(NET, "0"), Err(RestoreRefused::NotStored), "{answer:?}");
-        assert_eq!(p.saved().as_deref(), Some(Y), "{answer:?}");
+        assert_eq!(p.st.confirm_restore(NET, "0"), Err(RestoreRefused::NotStored), "{answer:?} yes={yes}");
+        assert_eq!((p.saved().as_deref(), p.st.view.ui.status.as_str()), (Some(Y), copy::SAVED_KEY_STAYS), "{answer:?} yes={yes}");
         assert!(p.st.ident.is_none());
     }
 }

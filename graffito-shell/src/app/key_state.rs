@@ -243,6 +243,8 @@ thread_local! {
     /// Test seam: the next [`State::store_seed`] on this thread fails, with
     /// [`SEED_STORE_ERROR`].
     pub(crate) static FAIL_NEXT_SEED_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test seam: the next wallet on this thread does not open, once its key is stored.
+    pub(crate) static FAIL_NEXT_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static SEED_STORE_ERROR: std::cell::Cell<&'static str> = const { std::cell::Cell::new("store test seam") };
     /// Test seam: the item [`State::store_seed`] writes and an erase deletes on
     /// this thread, so that a test can look at it: every test of the process
@@ -627,6 +629,10 @@ impl State {
         // Saving the (possibly empty) index on first touch marks the identity
         // as initialized, so later boots respect an emptied list.
         let fp8 = index_fp8(&material, st.network).map_err(|_| not_opened("index"))?;
+        #[cfg(test)]
+        if FAIL_NEXT_OPEN.with(|f| f.replace(false)) {
+            return Err(not_opened("test"));
+        }
         let ix_path = st
             .data_dir
             .join(format!("notebooks-{}-{}.json", st.network.as_str(), fp8));

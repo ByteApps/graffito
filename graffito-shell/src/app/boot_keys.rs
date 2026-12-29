@@ -413,6 +413,7 @@ fn unlock_or_restore(ctx: &Ctx, vault: Vault, cell: SeedCell) {
         move || read_for_tap(&asks.0, &asks.1),
         move |st, r| match r {
             Ok(TapRead::NoLocalKey) => {
+                st.no_key_for_tap();
                 let removed = st.removed_records();
                 let read = move || cell.hold_for_return(on_backup_worker(|| vault.read_backup(&removed)));
                 answered(&poster, &alive, Duration::ZERO, read, |st, r| st.finish_backup_read(held_or_failed(r)));

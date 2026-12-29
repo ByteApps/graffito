@@ -857,6 +857,9 @@ SWITCH_LINES = {
 # Lines that make a pinned line work but do not name the switch: what the release guard is attached to, how it looks
 # into the .so, and that the script stops. Each run of code lines (comments and blank lines left out) is in its file
 # once, with nothing in between. Each holds a line of SWITCH_LINES, so it cannot move away from it.
+# A run that stands there and does nothing: DEAD_CODE refuses the ways that show in one line. Not seen: code that
+# is never reached for another reason (a condition that cannot be true, an exit or a return further up, a function
+# that nobody calls, a quoted shell text over several lines). Telling that takes a parser, or the reviewer.
 SWITCH_RUNS = {
     "android/native/app/build.gradle.kts": (
         (
@@ -895,6 +898,11 @@ SWITCH_RUNS = {
 }
 
 
+# In a file with runs: a block comment (its end, which a glob like "**/*.so" has too, but with a * after it), a raw string, a here
+# document, and a branch on the word false.
+DEAD_CODE = re.compile(r'''\*/(?!\*)|"""|<<|\b(?:if|elif|while)[\s(!\[]*(?:/(?:usr/)?bin/)?false\b|\bif\b[\s({]*!\s*true\b''')
+
+
 def missing_runs(path, text, runs):
     """The first line of each run of `runs` that is not in the code of `text` exactly once, unbroken."""
     slashes = path.endswith((".kts", ".gradle"))
@@ -918,15 +926,16 @@ def switch_lines(path, text):
 
 def switch_lint(root, say=print, pins=None):
     """Every tracked file that is neither on the key list, nor a source file (the sweep reads those), nor Markdown:
-    its lines that name the switch are exactly the pinned ones, and the runs around them are whole. Returns the number of files that differ."""
+    its lines that name the switch are exactly the pinned ones, and the runs around them are whole. A pinned file is
+    read whatever it is, and one that is gone or has another name is a problem. Returns the number of files that differ."""
     pins = SWITCH_LINES if pins is None else pins
     pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
     out = git(root, "ls-files", "-z", check=False)
     if out.returncode != 0:
         raise Fatal("git ls-files failed: %s" % out.stderr.strip())
-    bad = 0
+    bad, seen = 0, set()
     for f in out.stdout.split("\0"):
-        if not f or f.endswith(SWEEP_EXTS + (".md",)) or is_key_path(f, pats) or not os.path.isfile(os.path.join(root, f)):
+        if not f or not os.path.isfile(os.path.join(root, f)) or f not in pins and (f.endswith(SWEEP_EXTS + (".md",)) or is_key_path(f, pats)):
             continue
         with open(os.path.join(root, f), "rb") as fh:
             raw = fh.read()
@@ -935,15 +944,23 @@ def switch_lint(root, say=print, pins=None):
         text = raw.decode("utf-8", "replace")
         found = switch_lines(f, text)
         want = list(pins.get(f, ()))
+        seen.add(f)
         broken = missing_runs(f, text, SWITCH_RUNS.get(f, ()))
         for first in broken:
             say("switch: %s: the lines from this one on are not as in SWITCH_RUNS: %s" % (f, first))
+        for n, line in enumerate(text.split("\n"), 1):
+            if f in SWITCH_RUNS and DEAD_CODE.search(line):
+                broken.append(line)
+                say("switch: %s: line %d can turn the lines of SWITCH_RUNS off, and this check cannot tell: %s" % (f, n, line.strip()))
         if [line for _, line in found] == want:
             bad += bool(broken)
             continue
         bad += 1
         extra = next(((n, line) for i, (n, line) in enumerate(found) if i >= len(want) or line != want[i]), None)
         say("switch: %s: %s" % (f, "line %d is not pinned here: %s" % extra if extra else "a pinned line is gone"))
+    for f in sorted(set(pins) - seen):
+        bad += 1
+        say("switch: %s: pinned in SWITCH_LINES, but there is no such text file in git" % f)
     if bad:
         say("switch: the cloud backup's switch changed: SWITCH_LINES in scripts/check-key-review.py has to say so, with a key review")
     return bad
@@ -959,7 +976,7 @@ def lint_workflow_file(root):
         return ["key-review.yml: " + prob for prob in lint_workflow(f.read())]
 
 
-def lint(root, say=print):
+def lint(root, say=print, pins=None):
     """key-paths.txt against docs/REVIEW.md section 4, and every listed path exists. Returns True when clean."""
     pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
     ok = True
@@ -987,7 +1004,7 @@ def lint(root, say=print):
     if key_call_lint(root, say=lambda m: say("lint: " + m)) != 0:
         say("lint: list each file above in key-paths.txt and docs/REVIEW.md section 4, or move the call into a listed file")
         ok = False
-    if switch_lint(root, say=lambda m: say("lint: " + m)) != 0:
+    if switch_lint(root, say=lambda m: say("lint: " + m), pins=pins) != 0:
         ok = False
     if ok:
         say("lint ok: %d key paths, listed alike in key-paths.txt and docs/REVIEW.md" % len(pats))
@@ -1952,11 +1969,11 @@ def self_test():
             why = "src/a.rs a settings caption that names the keychain, no key handled\n"
             lines = []
             expect("key-call: --lint fails on a key call in a sweep-exempted file",
-                   (lint(sweep_repo(full, exempt=why), say=lines.append), any("key-call: src/a.rs:1:" in m for m in lines)), (False, True))
+                   (lint(sweep_repo(full, exempt=why), say=lines.append, pins={}), any("key-call: src/a.rs:1:" in m for m in lines)), (False, True))
             full["src/a.rs"] = "store_secret(a, b, c); // key-review: exempt the boot probe writes a sentinel, never key material\n"
-            expect("key-call: --lint still fails the same tree with the line marked", lint(sweep_repo(full, exempt=why), say=lambda _m: None), False)
+            expect("key-call: --lint still fails the same tree with the line marked", lint(sweep_repo(full, exempt=why), say=lambda _m: None, pins={}), False)
             full["src/a.rs"] = "let mnemonic = 1;\n"
-            expect("key-call: --lint passes the tree once the call moves out", lint(sweep_repo(full, exempt=why), say=lambda _m: None), True)
+            expect("key-call: --lint passes the tree once the call moves out", lint(sweep_repo(full, exempt=why), say=lambda _m: None, pins={}), True)
             for t, want in (("src/x_test.rs", True), ("src/FooTest.kt", True), ("src/test.rs", True), ("src/contest.rs", False),
                             ("src/testing.rs", False), ("src/latest/a.rs", False), ("graffito-shell/src/app/mod.rs", False)):
                 expect("is_test_source(%s)" % t, is_test_source(t), want)
@@ -2018,7 +2035,31 @@ def self_test():
                             ("Makefile", "\tcargo build --features block-store")):
                 expect("switch: turned on in %s is a problem" % f, sl(dict(real, **{f: line + "\n"}))[0], 1)
             expect("switch: a comment, Markdown and a file on the key list pass",
-                   sl({"a.sh": "# block-store\n", "b.md": "block-store\n", "ci/c.yml": "run: --features block-store\n"}, listed="notes-core/\nci/\n")[0], 0)
+                   sl(dict(real, **{"a.sh": "# block-store\n", "b.md": "block-store\n", "ci/c.yml": "run: --features block-store\n"}), listed="notes-core/\nci/\n")[0], 0)
+            # Lines that stand there and do nothing.
+            for f, first, last, before, after in (
+                    (gradle, "        if (blockStoreOn) throw", "        val bad = with(", "        /*", "        */"),
+                    (gradle, "        if (blockStoreOn) throw", "        val bad = with(", '        val off = """', '        """'),
+                    (gradle, "tasks.configureEach {", "", "/* off", "*/"),
+                    (gradle, "tasks.configureEach {", "", "if (false) {", "}"),
+                    (gradle, "tasks.configureEach {", "", "if (!true) {", "}"),
+                    ("scripts/build-bridge.sh", '  if [ "$HAS" != "$BLOCK" ]', "  if [ $CHECK = 0 ]; then\n    # Git", "  if false; then", "  fi"),
+                    ("scripts/build-bridge.sh", '  if [ "$HAS" != "$BLOCK" ]', "  if [ $CHECK = 0 ]; then\n    # Git", "  while false; do", "  done"),
+                    ("scripts/build-bridge.sh", '  if [ "$HAS" != "$BLOCK" ]', "  if [ $CHECK = 0 ]; then\n    # Git", "  : <<'X'", "X")):
+                text = real[f]
+                at = text.index(first)
+                to = text.index(last, at) if last else len(text)
+                code, out = sl(dict(real, **{f: text[:at] + before + "\n" + text[at:to] + after + "\n" + text[to:]}))
+                expect("switch: a run of %s under %r is a problem that says so" % (f, before.strip()), (code, "can turn the lines" in out), (1, True))
+            for f in SWITCH_LINES:
+                rest = {k: v for k, v in real.items() if k != f}
+                expect("switch: %s deleted is a problem that names it" % f, (lambda r: (r[0], f in r[1]))(sl(rest)), (1, True))
+            other = {k: v for k, v in real.items() if k != "scripts/build-bridge.sh"}
+            expect("switch: a pinned script under another name is two problems", sl(dict(other, **{"scripts/bridge.sh": real["scripts/build-bridge.sh"]}))[0], 2)
+            expect("switch: a pinned file on the key list is still read", sl(dict(real, **{"scripts/build-bridge.sh": "exit 0\n"}), listed="notes-core/\nscripts/build-bridge.sh\n")[0], 1)
+            gone = sweep_repo(real)
+            os.remove(os.path.join(gone, gradle))
+            expect("switch: deleted but still in git is a problem", switch_lint(gone, say=lambda _m: None), 1)
 
         @case
         def backup_call_cases():

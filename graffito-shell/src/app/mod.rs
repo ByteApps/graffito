@@ -385,9 +385,9 @@ pub struct State {
     pub poster: pending::Poster,
     /// Host services (clipboard, file dialogs, URLs, bundle metadata).
     pub host: Arc<dyn crate::Host>,
-    /// When true `default_node_base` withholds the network default node. Only
-    /// the test stub sets it, so a flow test that switches to mainnet/signet
-    /// can never queue a real scan; `boot` leaves it false.
+    /// When true `default_node_base` withholds the network default node, so a
+    /// flow test that switches to mainnet/signet can never queue a real scan.
+    /// The test stub sets it, and `boot` in a unit test; in the app it is false.
     pub offline_default_node: bool,
     pub fees: Option<FeeRates>,
     pub usd: Option<f64>,
@@ -2136,10 +2136,19 @@ mod send_probe {
         assert_eq!(st.base_url().as_deref(), Some("http://127.0.0.1:1"));
     }
 
-    /// `boot()` is the only non-stub constructor and must leave the flag off.
+    /// The only other constructor withholds it in a test, and in nothing else. What a
+    /// driver is told ([`crate::DriverOptions::offline`]) can only add to that.
     #[test]
-    fn boot_does_not_withhold_the_default_node() {
-        let src = include_str!("boot.rs");
-        assert!(src.contains("offline_default_node: false,"));
+    fn a_booted_state_withholds_the_default_node_in_a_test_alone() {
+        for n in [Network::Mainnet, Network::Testnet4, Network::Signet] {
+            let dir = test_dir::test_dir("no-public-node");
+            let opts = boot::BootOptions { data_dir: Some(dir), network: Some(n.as_str().into()), ..Default::default() };
+            let st = boot::boot_state(Arc::new(crate::TestHost::new()), opts);
+            assert_eq!((st.network, st.base_url()), (n, None));
+        }
+        assert!(include_str!("boot.rs").contains("        offline_default_node: cfg!(test),\n"));
+        let driver = include_str!("../driver.rs");
+        let sets: Vec<&str> = driver.lines().map(str::trim).filter(|l| l.contains("offline_default_node") && !l.starts_with("//")).collect();
+        assert_eq!(sets, ["st.offline_default_node |= opts.offline;"]);
     }
 }

@@ -31,6 +31,29 @@ fn a_test_folder_is_new_and_goes_with_its_test() {
     assert!(made.iter().all(|dir| !dir.exists()), "{made:?}");
 }
 
+/// Every driver of these tests is told to leave the public nodes alone: here the shell
+/// is built as the app has it, and does not know that it runs in a test.
+#[test]
+fn every_test_driver_withholds_the_public_nodes() {
+    fn walk(dir: &Path, drivers: &mut usize) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, drivers);
+            } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests/test_dirs.rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                let made = source.matches("DriverOptions {").count();
+                assert_eq!(source.matches("offline: true,").count(), made, "{path:?}: a driver that may ask a public node");
+                assert!(!source.contains("DriverOptions::default()"), "{path:?}: it may ask a public node");
+                *drivers += made;
+            }
+        }
+    }
+    let mut drivers = 0;
+    walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"), &mut drivers);
+    assert!(drivers >= 7, "{drivers} drivers");
+}
+
 /// Whether `source` names a folder in the temporary directory by itself.
 fn names_its_own(source: &str) -> bool {
     let source: String = source.split_whitespace().collect();

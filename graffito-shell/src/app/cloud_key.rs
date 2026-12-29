@@ -144,7 +144,10 @@ pub(in crate::app) fn read_for_tap(vault: &Vault, cell: &SeedCell) -> TapRead {
 /// Whether the backup is being asked.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 enum Probe {
-    /// Not yet in this process: the first question waits for the first frame.
+    /// Not yet in this process: the first question waits for the first frame. Its
+    /// answer always ends this, a failed worker's too; it is dropped only with a
+    /// driver that stopped, and the `State` is that driver's own and goes with it. The
+    /// Slint app has a `State` and no driver, and no Block Store.
     #[default]
     Early,
     Idle,
@@ -176,6 +179,9 @@ pub(in crate::app) struct CloudKey {
     no_local_key: bool,
     /// The user moved the switch on the recovery phrase or the import page.
     touched: bool,
+    /// The key that the import page named then. `None`: it named none yet, and the
+    /// move counts for whichever comes.
+    touched_for: Option<BackupId>,
     /// The record that "Replace the saved key?" was answered about.
     replace_ok: Option<BackupId>,
     /// While a new network or account waits for the store: what the config keeps
@@ -203,7 +209,7 @@ impl CloudKey {
         self.verified = None;
         self.restore = None;
         self.replace_ok = None;
-        self.touched = false;
+        (self.touched, self.touched_for) = (false, None);
     }
 
     fn is_listed(&self, id: BackupId) -> bool {
@@ -246,14 +252,15 @@ pub(in crate::app) fn bound(f: &BackupFields, id: BackupId, how: Bind, availabil
     }
     let available = availability == Availability::Available;
     let not_ready = availability == Availability::NotReady;
-    let keeps_off = match how {
-        Bind::New { touched, .. } => !touched && turned_off(f, id),
-        Bind::Restored | Bind::Unlocked => f.key_backup_suspended_off == Some(id),
-    };
+    // Only the switch, moved on by hand, takes an earlier off back.
+    let keeps_off = turned_off(f, id) && !matches!(how, Bind::New { switch: true, touched: true, .. });
     let on = match how {
         _ if keeps_off => Some(false),
         Bind::New { switch, .. } if available => Some(switch),
-        Bind::New { may_be_there, .. } => (!may_be_there).then_some(false),
+        Bind::New { may_be_there: true, .. } => None,
+        // Off is what the user chose, or what the one question is about. Else nobody
+        // chose, and a later import of this key must not take it for a choice.
+        Bind::New { switch, touched, .. } => (if touched { !switch } else { not_ready }).then_some(false),
         Bind::Restored => (available || not_ready).then_some(true),
         Bind::Unlocked => None,
     };
@@ -313,8 +320,8 @@ pub(in crate::app) fn account_of(text: &str) -> Option<u32> {
     text.parse().ok().filter(|n| plain && *n <= boot::MAX_INDEX)
 }
 
-/// Why a restore did not go on. Before anything has changed, but for
-/// [`Self::NotStored`], which put everything back.
+/// Why no wallet is open after Confirm. Before anything has changed, but for
+/// [`Self::NotStored`], which put everything back, and [`Self::StoredNotOpened`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum RestoreRefused {
     /// No key waits any more (time, another screen, the background).
@@ -324,6 +331,9 @@ pub(in crate::app) enum RestoreRefused {
     Network,
     /// `ui.status` says why.
     NotStored,
+    /// The key IS saved on this phone, with the network and account; only the wallet
+    /// did not open. `ui.status` says so, and Welcome offers this phone's own key.
+    StoredNotOpened,
 }
 
 impl State {
@@ -435,7 +445,7 @@ impl State {
         let cloud = &mut self.keys.cloud;
         cloud.fields = bound(&cloud.fields, id, how, stamp.availability);
         cloud.verified = Some(id);
-        cloud.touched = false;
+        (cloud.touched, cloud.touched_for) = (false, None);
         cloud.replace_ok = None;
         cloud.unopened = None;
         true
@@ -469,6 +479,18 @@ impl State {
     /// The key store's own answer to whether this phone has a saved key.
     pub(in crate::app) fn note_local_key(&mut self, there: bool) {
         self.keys.cloud.no_local_key = !there;
+    }
+
+    /// The tap on "Continue with saved key" found that this phone has no saved key,
+    /// whatever the start said: from here on the backup decides what Welcome shows. A
+    /// lost key stays lost. Not from an answer that a wallet has overtaken.
+    pub(in crate::app) fn no_key_for_tap(&mut self) {
+        if self.ident.is_some() || self.unlock_asked.as_ref().is_some_and(|asked| asked.gen != self.wallet_gen) {
+            return;
+        }
+        self.saved_key_present = false;
+        self.view.onboarding.saved_key_present = false;
+        self.note_local_key(false);
     }
 
     /// `UiAction::RefreshCloudBackup`: the app is back on the screen, or a page
@@ -513,7 +535,7 @@ impl State {
 
     /// Where the switch of a new key starts: on if a backup can be written.
     pub(in crate::app) fn start_backup_switch(&mut self) {
-        self.keys.cloud.touched = false;
+        (self.keys.cloud.touched, self.keys.cloud.touched_for) = (false, None);
         let avail = match self.shows_google_backup() {
             true => self.backup_available(),
             false => keychain::icloud_available(),
@@ -533,15 +555,28 @@ impl State {
         if self.ident.is_none() {
             self.icloud_backup = on;
             self.keys.cloud.touched = true;
+            let import = &self.view.import_key;
+            let named = self.view.ui.screen == Route::ImportKey && import.import_ready;
+            self.keys.cloud.touched_for = named.then(|| backup_id(import.import_text.as_str()));
         }
         self.view.ui.icloud_backup = self.icloud_backup;
         true
     }
 
-    /// Whether the switch needs the key when it is moved to `on`: to store it. A
-    /// clear needs none. iCloud stores the item anew both ways.
-    pub(in crate::app) fn backup_switch_needs_key(&self, on: bool) -> bool {
-        !self.shows_google_backup() || (on && self.backup_available())
+    /// The import page names a key with `text`: a switch moved for another one starts
+    /// again where the switch of a new key does.
+    pub(in crate::app) fn import_names_key(&mut self, text: &str) {
+        let other = |of: BackupId| of != backup_id(text);
+        if self.keys.cloud.touched && self.keys.cloud.touched_for.is_some_and(other) {
+            self.start_backup_switch();
+        }
+    }
+
+    /// Whether the switch needs the key when it is moved: iCloud stores the item anew
+    /// both ways. Google's goes back while a wallet is open
+    /// ([`State::set_google_backup`]); once "on" writes a copy it needs the key too.
+    pub(in crate::app) fn backup_switch_needs_key(&self) -> bool {
+        !self.shows_google_backup()
     }
 
     // ---- what the screens show ----
@@ -753,6 +788,12 @@ impl State {
         }
         self.view.settings.settings_network = self.network.as_str().into();
         self.load_backend_settings();
+        if self.ident.is_none() {
+            // The door is to this phone's own key from now on, not to the backup.
+            self.view.onboarding.saved_key_present = true;
+            self.view.onboarding.saved_key_from_backup = false;
+            return Err(RestoreRefused::StoredNotOpened);
+        }
         Ok(())
     }
 
@@ -781,11 +822,12 @@ impl State {
         }
     }
 
-    /// The restored key, on a phone that still has none: it writes over nothing, so
-    /// there is nothing to ask ([`State::may_store_seed`]).
-    pub(in crate::app) fn restores_over_nothing(&self, text: &str) -> bool {
-        self.keys.cloud.restoring.is_some_and(|id| id == backup_id(text))
-            && !self.view.onboarding.key_lost
-            && Vault::here().item_present() == Ok(false)
+    /// Whether the restore that runs may store `text`: only on a phone that still has
+    /// no key, for certain. Then it writes over nothing, and there is nothing to ask;
+    /// else no answer that was given to another question counts for it
+    /// ([`State::may_store_seed`]). `None`: no restore runs.
+    pub(in crate::app) fn restore_may_store(&self, text: &str) -> Option<bool> {
+        let id = self.keys.cloud.restoring?;
+        Some(id == backup_id(text) && !self.view.onboarding.key_lost && Vault::here().item_present() == Ok(false))
     }
 }

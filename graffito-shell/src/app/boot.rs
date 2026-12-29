@@ -260,7 +260,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         effects: Vec::new(),
         poster: crate::app::pending::Poster::detached(),
         host: host.clone(),
-        offline_default_node: false,
+        offline_default_node: cfg!(test),
         fees: None,
         usd: None,
         fees_fetched_at: None,

@@ -59,7 +59,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         Action::Notebooks(NotebooksAction::OpenNotebook(_))
         | Action::Settings(SettingsAction::OpenAccountPicker)
             => true,
-        Action::Ui(UiAction::SetIcloudBackup(on)) => st.backup_switch_needs_key(*on),
+        Action::Ui(UiAction::SetIcloudBackup(_)) => st.backup_switch_needs_key(),
         // These save the key like the switch, from their dialog, if a backup can be
         // written (docs/plans/android-cloud-backup.md, section 3).
         Action::Ui(UiAction::ConfirmReplaceCloudBackup) => st.view.ui.show_replace_cloud_backup && st.backup_available(),

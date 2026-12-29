@@ -272,7 +272,15 @@ impl State {
     /// The last word before the saved key is written over ([`State::store_seed`]),
     /// whatever led there. The permission is used up.
     pub(in crate::app) fn may_store_seed(&mut self, text: &str) -> Result<(), &'static str> {
-        if !self.replaces_saved(text) || self.restores_over_nothing(text) {
+        match self.restore_may_store(text) {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                println!("cb: store-seed refused (restore over a key)");
+                return Err(crate::copy::SAVED_KEY_STAYS);
+            }
+            None => {}
+        }
+        if !self.replaces_saved(text) {
             return Ok(());
         }
         if self.only_boot_check_guards() {

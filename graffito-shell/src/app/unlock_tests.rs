@@ -605,8 +605,8 @@ fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
             (UiAction::ConfirmReplaceCloudBackup, replace, can),
             (UiAction::ConfirmReplaceCloudBackup, ask, false),
             (UiAction::ConfirmReplaceCloudBackup, none, false),
-            (UiAction::SetIcloudBackup(true), none, can),
-            // A clear needs no key.
+            // The switch goes back while a wallet is open: no key for that.
+            (UiAction::SetIcloudBackup(true), none, false),
             (UiAction::SetIcloudBackup(false), none, false),
             (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::NoThanks), ask, false),
             (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::Dismissed), ask, false),
@@ -671,7 +671,7 @@ fn a_tap_waiting_on_a_cloud_backup_dialog_is_dropped_when_it_closes() {
             Modal::RemoveOtherGoogleBackup,
             Route::Settings,
             |u, open| u.show_remove_other_cloud_backup = open,
-            UiAction::SetIcloudBackup(true).into(),
+            SettingsAction::OpenAccountPicker.into(),
         ),
     ];
     use graffito_platform::keychain::{BackupEntryState, CloudAvailability, CloudBackupKind};

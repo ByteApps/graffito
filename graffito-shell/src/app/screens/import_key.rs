@@ -203,6 +203,9 @@ pub fn on_import_changed(&mut self, text: &str) {
             _ => fb,
         };
         self.view.import_key.import_ready = ok;
+        if ok {
+            self.import_names_key(t);
+        }
         self.view.import_key.import_feedback_kind = kind;
         self.view.import_key.import_feedback_ok = ok;
         self.view.import_key.import_feedback = fb.into();
@@ -247,6 +250,7 @@ pub(in crate::app) fn confirm_import(&mut self, text: &str, phrase_ok: bool) {
             self.view.import_key.import_feedback = msg;
             return;
         }
+        self.import_names_key(text.trim());
         let hierarchical = is_hierarchical(text.trim(), self.network);
         let concern = parsed.as_ref().ok().and_then(app_core::phrase_check::phrase_concern);
         drop(parsed);
