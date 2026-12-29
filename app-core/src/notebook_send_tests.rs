@@ -1101,14 +1101,15 @@ fn only_the_newest_note_of_this_device_is_replaced() {
     assert_eq!(split_outpoint(&goes_on_at(&now.state)).0, note);
     assert_eq!(now.speed_up(&mut app, &note, 50_000).unwrap_err(), Refusal::NotTheNewest);
 
-    // One that waits beside the chain, and that nothing is built on, is no note of it.
+    // One that waits beside the chain, and that nothing is built on.
     let (mut world, mut app, _) = with_card(true);
     let newest = world.newest(ANA);
     let beside = world.sides[ANA].coins.iter().find(|coin| coin.outpoint != newest).unwrap().outpoint;
     let moved = world.moves(ANA, None, &beside);
     let now = Now::of(&world, &mut app);
     assert_eq!(goes_on_at(&now.state), newest);
-    assert_eq!(now.speed_up(&mut app, &moved, 50_000).unwrap_err(), Refusal::NotTheNewest);
+    // It can have a higher fee, by the device that sent it.
+    assert_eq!(now.speed_up(&mut app, &moved, 50_000).unwrap_err(), Refusal::NotFromHere);
 }
 
 /// What the old one paid is not there for the new one, and its coins are.

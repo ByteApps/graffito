@@ -128,6 +128,16 @@ emulator.
   `electrum_conformance`.
 - `core_rpc_conformance` needs a node and fails without one. It is not a
   skip. A run that finishes in under a second did not run.
+- `notebook_node` takes a notebook of the new note format through its whole
+  life on a node: notes, payments, their higher fees, a join and the end.
+  Without `--ignored` cargo prints it as `ignored, SKIPPED: ...`; with it, a
+  missing node fails. It needs the same variables, and a throwaway node with
+  Core 30 or newer (`scripts/regtest-node.sh start`), never a shared one:
+
+      cargo test --locked -p app-core --test notebook_node -- --ignored --nocapture
+
+  The `node` step of `scripts/native-verify.sh` runs it, in about 4 minutes. CI does not: its
+  Core 29 relays one data output per transaction.
 
 Changes to key, signing or encryption code have extra review rules; see
 [REVIEW.md](REVIEW.md).
