@@ -1,0 +1,1241 @@
+//! The contact cards of a notebook (docs/NOTE-FORMAT.md 7 and 9): the own card is made and
+//! recorded, and handed over; a card that comes in is checked and compared; and the chain of a
+//! contact is followed for the next card.
+//!
+//! **The own card.** [`record_card`] makes the transaction with the parts of
+//! [`crate::notebook_send`]. The card gets into the book with the journal entry, in
+//! [`PreparedCard::send`], never before or after. [`hand_over`] gives the pointer or the file once
+//! the record is in a block, and says before what is still waited for. [`record_first`] says
+//! whether a card has to be recorded before that, or before a private note.
+//!
+//! **A card of somebody else.** [`look_at_card`] makes every check of 7.4 and 7.7 and compares the
+//! card with all that is held. Nothing is stored here, and an answer that is not whole gives no
+//! card at all: only [`Takes`] and [`Asks`] have one, and only they put it to a contact. The rule
+//! about who follows whom is that of `notes_core::note_format::contact`, for the contact who
+//! looks and for the owner who asks what contacts will see ([`PreparedCard::contacts_see`]).
+//!
+//! **What none of this says is WHOSE a card is.** That a card is on the chain says that somebody
+//! with the key of that chain put it there. The name in it is what that person typed. Everybody can
+//! copy a card that is public into a chain of their own, with the same name and keys, and only the
+//! code is another one then. So the eight words are compared before a contact counts as compared.
+//!
+//! What the CALLER does:
+//!
+//! 1. Runs all of it on a worker, with a session that was just refreshed. For a new card it
+//!    empties the mailboxes and pays the one of the card before when a [`NoCard`] says so.
+//! 2. Shows the facts, the name and the promise of a card before it is sent, and
+//!    [`PreparedCard::contacts_see`]. The names in [`Refusal`], [`NoCard`] and [`NotAccepted`] are
+//!    for the program: none has a name or a part of a card.
+//! 3. Shows all eight words with every card that it hands over or asks about, says that they are
+//!    not a recovery phrase, and marks a contact who was not compared. With [`Takes`] that mark
+//!    and the name the contact has stay as they are; with [`Asks`] "compared" starts again.
+//! 4. Saves the contacts after [`Takes::put`] and [`Asks::by_hand`], and
+//!    first puts to each contact what the last refresh took over.
+//! 5. Drops [`CardWalks`] at the lock and saves it nowhere.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
+
+use notes_core::note_format::build::{Draft, FeeRate};
+use notes_core::note_format::card::{short_code_words, Card, CardError, CardHash};
+use notes_core::note_format::card_record::{CardRecord, Present, Recorded, WrittenCard};
+use notes_core::note_format::coins::{note_input, Cards, NoteInput, OpenChain};
+use notes_core::note_format::contact::{replacement, taken_over, PlacedCard, Replacement};
+use notes_core::note_format::hand_over::{CardPointer, HandOverError};
+use notes_core::note_format::hint::{backward, Back, Hint};
+use notes_core::note_format::own_cards::{OwnCard, OwnCards};
+use notes_core::note_format::parse::{split_outpoint, ParsedTx, Txid};
+use notes_core::note_format::walk::{
+    forward, Block, ChainSource, Checked, Fetched, InBlock, Next, Saved, Spenders, Walk, WalkEnd, STEPS,
+};
+use notes_core::note_format::BuildError;
+use notes_core::tx::TxOut;
+
+use crate::chain::{ChainClient, Transport};
+use crate::notebook_account::CardGap;
+use crate::notebook_confirm::{Facts, Meant, MeantBehind, Paid};
+use crate::notebook_keys::NotebookKeys;
+use crate::notebook_pay::{empty_mailboxes, After, Moving, Stays};
+use crate::notebook_send::{enough_for_each, next_card, waits, Finishing, Known, Prepared, Refusal, Writer};
+use crate::notebook_state::{
+    Answers, CardList, CardsNotKnown, Contact, ContactChain, GoesOn, HeldCard, Place, Raw, WhyNew,
+};
+use crate::notebook_store::{Book, StoreError, ToSend};
+
+// --- the own card: what goes in ---
+
+/// A card to record. No `Debug`: it has the name.
+#[derive(Clone, Copy)]
+pub struct NewCard<'a> {
+    pub which: Which,
+    /// Anybody who gets the card reads it, and nothing proves it. It can be empty.
+    pub name: &'a str,
+    pub record: RecordAs<'a>,
+    pub proof: SenderProof,
+    /// The cards of [`Book::gone_cards`] that the owner saw and said yes to all the same. If the
+    /// book has one that is not here, there is no card.
+    pub despite_gone: &'a [CardHash],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    /// The first card, or the one after the present one: another mailbox and other keys.
+    Next,
+    /// The present card once more, with the same mailbox and keys: after the chain broke or
+    /// ended, to turn the sender proof on or off, or with another name.
+    ///
+    /// Also when the newest own card cannot be named any more ([`CardsNotKnown::CannotName`]).
+    /// Then it is the highest card that the app does know, or the first one (7.8).
+    Again,
+}
+
+/// What stands on the chain, for everybody to read.
+#[derive(Clone, Copy)]
+pub enum RecordAs<'a> {
+    /// The whole card. It is handed over as a short pointer.
+    Whole,
+    /// Only its hash. The card is handed over as a file or a link, and nobody else sees it.
+    Hash,
+    /// The hash behind a public text, which costs less than a transaction of its own.
+    HashBehind { text: &'a str, to: &'a [Paid] },
+}
+
+/// Whether the card promises the sender proof (7.8). It has to be what [`Book::proof`] says, so
+/// a card without the promise takes two answers of the owner: the setting, and this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SenderProof {
+    #[default]
+    On,
+    /// The owner turned it off with [`Book::set_proof`], after the app said what is lost.
+    Off,
+}
+
+// --- why not ---
+
+/// Why no card was made or handed over. Nothing was given out. It holds no name and no card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoCard {
+    /// As for every other transaction of the notebook.
+    Refused(Refusal),
+    /// It is not known which own cards there are.
+    CardsNotKnown(CardsNotKnown),
+    /// A card is gone and may still arrive, and the owner was not told of it. Its number could be
+    /// used twice. [`Book::told_of_cards`], or a yes in [`NewCard::despite_gone`].
+    GoneCardNotTold,
+    /// The setting of the notebook and [`NewCard::proof`] do not say the same.
+    ProofSetting,
+    /// This receive index is paid first, at least 294 sats, or the scan of an ordinary wallet
+    /// would stop before the new mailbox (3.1).
+    PayMailboxFirst(u32),
+    /// The payment to this receive index is not in a block yet.
+    PaymentWaits(u32),
+    /// The name is too long or not on one line, or the keys do not make a card.
+    Card(CardError),
+    /// The notebook has no card.
+    NoCardYet,
+    /// The present card is of no use to a contact now: it is recorded again first.
+    RecordFirst(WhyRecord),
+    /// The card that was read back is not the present one: an error of the program.
+    NotThisCard,
+}
+
+/// Why the own card has to be recorded again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyRecord {
+    /// Its chain was broken or has ended, so no contact could check a note by it.
+    ChainIsNotOpen,
+    /// It lacks the promise although the sender proof is on: somebody else may have recorded it.
+    WithoutProof,
+    /// The newest own card cannot be named, and a private note has to name it.
+    CannotName,
+}
+
+impl core::fmt::Display for NoCard {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            NoCard::Refused(why) => return why.fmt(f),
+            NoCard::CardsNotKnown(_) => "it is not known which own cards there are",
+            NoCard::GoneCardNotTold => "an own card is gone and may still arrive",
+            NoCard::ProofSetting => "the setting of the sender proof says something else",
+            NoCard::PayMailboxFirst(_) => "the mailbox of the card before has to be paid first",
+            NoCard::PaymentWaits(_) => "a payment to the notebook is not in a block yet",
+            NoCard::Card(why) => return why.fmt(f),
+            NoCard::NoCardYet => "the notebook has no contact card",
+            NoCard::RecordFirst(_) => "the own card has to be recorded again first",
+            NoCard::NotThisCard => "the card on the chain is not the own one",
+        })
+    }
+}
+
+impl std::error::Error for NoCard {}
+
+impl From<Refusal> for NoCard {
+    fn from(why: Refusal) -> Self {
+        NoCard::Refused(why)
+    }
+}
+
+impl From<BuildError> for NoCard {
+    fn from(why: BuildError) -> Self {
+        NoCard::Refused(why.into())
+    }
+}
+
+impl From<StoreError> for NoCard {
+    fn from(why: StoreError) -> Self {
+        NoCard::Refused(why.into())
+    }
+}
+
+// --- the own card: what comes out ---
+
+/// What a contact gets to see who holds the newest card before this one and follows the chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactsSee {
+    /// There was no card before.
+    FirstCard,
+    /// Nothing: the same card once more. The app of a contact takes the later record by itself.
+    NothingNew,
+    /// The app takes it over without asking, and "compared" stays. `when_handed_over`: not by
+    /// itself, since only the hash is on the chain.
+    TakesItsPlace { when_handed_over: bool },
+    /// The app asks, as for a stranger's card, and the new code has to be compared.
+    Asked(WhyAsked),
+    /// It is not known which card contacts have. Expect that they are asked.
+    NotKnown,
+}
+
+/// Why a card is not taken over without asking (7.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyAsked {
+    /// The first card of somebody.
+    NewContact,
+    /// The chain of the card before was broken.
+    ChainBroken,
+    ChainEnded,
+    /// It is not on the chain of the card before.
+    OtherChain,
+    /// The card before promises the sender proof, and this one does not.
+    WithoutProof,
+    /// It is on the chain, and it is not the next card that the one before allows: a number is
+    /// missing, another card took the place, or the name of the present card is another one.
+    NotTheNextCard,
+}
+
+/// A signed transaction with an own card, not given out yet. As [`Prepared`], and
+/// [`Self::send`] is the one way to the bytes and into the book. This compiles:
+///
+/// ```
+/// use app_core::{notebook_cards::PreparedCard, notebook_keys::NotebookKeys};
+/// use app_core::notebook_store::{Book, StoreError};
+/// fn bytes(card: PreparedCard, book: &mut Book, keys: &NotebookKeys) -> Result<Vec<u8>, StoreError> {
+///     Ok(card.send(book, keys)?.into_bytes())
+/// }
+/// ```
+///
+/// and this does not:
+///
+/// ```compile_fail,E0616
+/// use app_core::{notebook_cards::PreparedCard, notebook_send::Prepared};
+/// fn past_the_check(card: PreparedCard) -> Prepared {
+///     card.prepared
+/// }
+/// ```
+pub struct PreparedCard {
+    prepared: Prepared,
+    card: OwnCard,
+    sees: ContactsSee,
+}
+
+impl core::fmt::Debug for PreparedCard {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PreparedCard").field("contacts_see", &self.sees).finish_non_exhaustive()
+    }
+}
+
+impl PreparedCard {
+    pub fn facts(&self) -> &Facts {
+        self.prepared.facts()
+    }
+
+    /// For what else the confirm screen says ([`Prepared::input_waits`], [`Prepared::starts_chain`]),
+    /// and the coins that stay on the mailboxes ([`Prepared::stays`]).
+    pub fn prepared(&self) -> &Prepared {
+        &self.prepared
+    }
+
+    /// The card, to be shown with its name and promise.
+    pub fn card(&self) -> &Card {
+        self.card.card()
+    }
+
+    pub fn contacts_see(&self) -> ContactsSee {
+        self.sees
+    }
+
+    /// As [`Prepared::send`]: the book gets the journal entry and the card in one write, and then
+    /// there are the bytes. Also [`StoreError::Changed`] if the owner changed the sender proof.
+    /// The reach of a wallet needs no second look: an address that was confirmed stays so.
+    pub fn send(self, book: &mut Book, keys: &NotebookKeys) -> Result<ToSend, StoreError> {
+        if book.proof().is_on() != self.card.card().has_promise() {
+            // If this fails, the next opening of the book frees the address.
+            let _ = self.discard(book, keys);
+            return Err(StoreError::Changed);
+        }
+        self.prepared.send(book, keys)
+    }
+
+    pub fn discard(self, book: &mut Book, keys: &NotebookKeys) -> Result<(), StoreError> {
+        self.prepared.discard(book, keys)
+    }
+}
+
+/// [`hand_over`]
+pub enum HandOver {
+    Ready(Box<ToHandOver>),
+    /// Not yet. All that is waited for.
+    Waits(Vec<StillWaits>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StillWaits {
+    /// The transaction with the card is in no block. If it is replaced, the card needs a new
+    /// record.
+    RecordInABlock,
+    /// The payment to this receive index is in no block (3.1).
+    PaymentInABlock(u32),
+}
+
+/// The present own card for a contact. No `Debug`: it has the card.
+pub struct ToHandOver {
+    pub form: Form,
+    /// The card code, all eight words. Not a recovery phrase.
+    pub code: [&'static str; 8],
+    pub number: u8,
+    pub name: String,
+    pub has_promise: bool,
+    /// `false`: a restore found it. The owner looks at name and promise first: somebody with the
+    /// spending key may have recorded it.
+    pub made_here: bool,
+    /// Where its record is.
+    pub place: Place,
+}
+
+/// How a card is handed over (7.7).
+pub enum Form {
+    /// The whole card is on the chain.
+    Pointer(String),
+    /// Only its hash is there. The file and the link have the card itself.
+    File { file: Vec<u8>, link: String },
+}
+
+// --- the own card ---
+
+/// Makes the transaction that records an own card. The steps of a refusal come in this order, and
+/// before all of them those of a note:
+///
+/// 1. the own cards are known, and the owner knows of each that is gone;
+/// 2. the sender proof is as the notebook has it;
+/// 3. only for [`Which::Next`]: the new mailbox is within reach ([`CardGap`]), and what lies on
+///    the mailboxes up to it was moved ([`Refusal::EmptyMailboxFirst`]).
+///
+/// The code is not given yet: it is [`hand_over`] that has it.
+pub fn record_card<T: Transport>(
+    from: &Writer<'_, T>,
+    own: &OwnCards,
+    book: &mut Book,
+    new: &NewCard<'_>,
+    fee_rate: FeeRate,
+) -> Result<PreparedCard, NoCard> {
+    let of = book.moment();
+    let (chain, starts_chain, coins) = from.starts(book)?;
+    if !are_cards_of(own, from.keys) {
+        return Err(Refusal::OtherNotebook.into());
+    }
+    let present = present_card(from, book, new.which)?;
+    if book.gone_cards().any(|gone| !new.despite_gone.contains(&gone.card)) {
+        return Err(NoCard::GoneCardNotTold);
+    }
+    let promise = new.proof == SenderProof::On;
+    if promise != book.proof().is_on() {
+        return Err(NoCard::ProofSetting);
+    }
+    let cards = next_card(book);
+    let number = match (new.which, cards) {
+        (Which::Next, Cards::Next(number)) => number,
+        (Which::Next, Cards::AllMade | Cards::Never) => return Err(Refusal::NoMoreCards.into()),
+        (Which::Again, _) => again(book, present)?,
+    };
+    let card = own.card(number, new.name, promise).map_err(NoCard::Card)?;
+    let mut stays = Stays::default();
+    if new.which == Which::Next {
+        within_reach(book, number)?;
+        match empty_mailboxes(from, book, fee_rate)? {
+            Moving::Nothing(left) => stays = left,
+            Moving::Next(move_first) => {
+                move_first.discard(book, from.keys)?;
+                return Err(Refusal::EmptyMailboxFirst.into());
+            }
+        }
+    }
+
+    let mut known = Known::new(from, book);
+    let first = match known.ask(|facts| note_input(chain, &coins, cards, fee_rate, facts))? {
+        NoteInput::Use(first) => first,
+        NoteInput::PayToNotebookFirst(coin) => return Err(Refusal::PayToNotebookFirst(coin).into()),
+        NoteInput::EmptyMailboxFirst => return Err(Refusal::EmptyMailboxFirst.into()),
+        NoteInput::AddMoneyFirst => return Err(Refusal::AddMoneyFirst.into()),
+        NoteInput::NoCoin => return Err(Refusal::NoCoin.into()),
+    };
+    let (draft, meant) = match new.record {
+        RecordAs::Whole => (Draft::card(first, &card)?, Meant::Card(card.card())),
+        RecordAs::Hash => (Draft::card_hash(first, &card)?, Meant::CardHash(card.card())),
+        RecordAs::HashBehind { text, to } => {
+            enough_for_each(to)?;
+            let paid = to.iter().map(|to| TxOut { value: to.sats, script_pubkey: to.script.clone() });
+            let draft = Draft::public_with_card(first, paid.collect(), text, &card)?;
+            (draft, Meant::Public { text, to, behind: Some(MeantBehind::CardHash(card.card())) })
+        }
+    };
+    let finishing = Finishing { from, chain, coins: &coins, cards, tip: from.tip(), fee_rate };
+    let ((facts, sees), change) = from.reserving(book, |book, index| {
+        let facts = finishing.finish(book, &known.fetched, &draft, &meant, index)?;
+        let sees = contacts_see(from, book, &mut known, chain, &card, &facts)?;
+        Ok((facts, sees))
+    })?;
+    let (after, input_waits) = (After::ChainGoesOn, waits(&first));
+    let recorded = Some(card.clone());
+    let prepared =
+        Prepared { facts, change, card: recorded, input_waits, starts_chain, replaces: None, after, stays, of };
+    Ok(PreparedCard { prepared, card, sees })
+}
+
+/// Whether the own card has to be recorded ([`Which::Again`]) before a private note is written or
+/// the card is handed over. `None` also for a notebook that never made one.
+///
+/// [`write`](crate::notebook_send::write) refuses a private note itself when the chain is not that
+/// of the card or the card is not known. That the card lacks the promise only this says.
+pub fn record_first<T: Transport>(from: &Writer<'_, T>, book: &Book) -> Result<Option<WhyRecord>, NoCard> {
+    let (chain, ..) = from.starts(book)?;
+    let found = match present_card(from, book, Which::Again) {
+        Ok(found) => found,
+        Err(NoCard::NoCardYet) => return Ok(None),
+        Err(why) => return Err(why),
+    };
+    let Some(present) = found else { return Ok(Some(WhyRecord::CannotName)) };
+    let mut known = Known::new(from, book);
+    if way_from(&mut known, chain, &present)?.is_none() {
+        return Ok(Some(WhyRecord::ChainIsNotOpen));
+    }
+    let lacks_it = book.proof().is_on() && !present.card.has_promise();
+    Ok(lacks_it.then_some(WhyRecord::WithoutProof))
+}
+
+/// The present own card in the form of 7.7, only when its record is in a block and the mailbox is
+/// within reach. A card whose chain has stopped, or that lacks the promise although the sender
+/// proof is on, is not handed over: [`NoCard::RecordFirst`].
+pub fn hand_over<T: Transport>(from: &Writer<'_, T>, book: &Book) -> Result<HandOver, NoCard> {
+    if let Some(why) = record_first(from, book)? {
+        return Err(NoCard::RecordFirst(why));
+    }
+    let present = present_card(from, book, Which::Again)?.ok_or(NoCard::NoCardYet)?;
+    let mut still = Vec::new();
+    let recorded = from.scan.transactions.get(&present.carrier).ok_or(Refusal::LookAgain)?;
+    if recorded.height.is_none() {
+        still.push(StillWaits::RecordInABlock);
+    }
+    match within_reach(book, present.card.number()) {
+        Ok(()) => {}
+        Err(NoCard::PaymentWaits(index)) => still.push(StillWaits::PaymentInABlock(index)),
+        Err(why) => return Err(why),
+    }
+    if !still.is_empty() {
+        return Ok(HandOver::Waits(still));
+    }
+
+    let network = from.keys.notebook().network();
+    let record = CardRecord::of(&recorded.tx, network).ok_or(NoCard::NotThisCard)?;
+    // Read as the contact will read it.
+    let (form, read) = match record.recorded() {
+        Recorded::Card(_) => {
+            let pointer = CardPointer { network, txid: present.carrier }.to_text();
+            let read = CardPointer::read(&pointer, network).and_then(|pointer| pointer.card_in(&recorded.tx));
+            (Form::Pointer(pointer), read)
+        }
+        Recorded::Hash(_) => {
+            let (file, link) = (present.to_file(), present.to_link());
+            let read = PlacedCard::from_file(&file, network);
+            let same = PlacedCard::from_link(&link, network) == read;
+            let read = read.and_then(|read| read.check_carrier(&recorded.tx).map(|()| read));
+            (Form::File { file, link }, if same { read } else { Err(HandOverError::Unreadable) })
+        }
+    };
+    if read.as_ref() != Ok(&present) {
+        return Err(NoCard::NotThisCard);
+    }
+    let made_here = matches!(book.cards().card_of(&record), Some(WrittenCard::MadeHere(_)));
+    let row = from.state.notes.iter().find(|row| row.txid == present.carrier).ok_or(Refusal::LookAgain)?;
+    let card = &present.card;
+    Ok(HandOver::Ready(Box::new(ToHandOver {
+        form,
+        code: short_code_words(&card.hash(&present.origin)),
+        number: card.number(),
+        name: card.name().to_owned(),
+        has_promise: card.has_promise(),
+        made_here,
+        place: row.place,
+    })))
+}
+
+fn are_cards_of(own: &OwnCards, keys: &NotebookKeys) -> bool {
+    let first = own.card(0, "", false).ok();
+    let mailbox = keys.notebook().mailbox(0).ok();
+    own.network() == keys.notebook().network()
+        && first.zip(mailbox).is_some_and(|(card, mailbox)| card.card().mailbox_script() == mailbox.spk)
+}
+
+/// The newest own card with its place, if the list of own cards is known. `None`: there is none
+/// for [`Which::Next`], or none that can be named for [`Which::Again`].
+fn present_card<T: Transport>(
+    from: &Writer<'_, T>,
+    book: &Book,
+    which: Which,
+) -> Result<Option<PlacedCard>, NoCard> {
+    match &from.state.cards {
+        // While the list is still to be found, a card would go out and not get into the book.
+        _ if book.cards_to_find() => return Err(NoCard::CardsNotKnown(CardsNotKnown::LacksOne)),
+        CardList::Known | CardList::MadeAgain => {}
+        CardList::NotKnown(CardsNotKnown::CannotName) if which == Which::Again => return Ok(None),
+        CardList::NotKnown(why) => return Err(NoCard::CardsNotKnown(why.clone())),
+    }
+    match (book.cards().present(), which) {
+        (Present::NoCard(_), Which::Next) => Ok(None),
+        (Present::NoCard(_), Which::Again) => Err(NoCard::NoCardYet),
+        (Present::NotKnown, _) => Err(NoCard::CardsNotKnown(CardsNotKnown::CannotName)),
+        (Present::Card(card), _) => {
+            let (card, origin) = (card.card().card().clone(), *card.origin());
+            let carrier = book.carrier(&card.hash(&origin)).copied();
+            let carrier = carrier.ok_or(NoCard::CardsNotKnown(CardsNotKnown::LacksOne))?;
+            Ok(Some(PlacedCard { card, origin, carrier }))
+        }
+    }
+}
+
+/// The number of the card that is recorded again.
+fn again(book: &Book, present: Option<PlacedCard>) -> Result<u8, NoCard> {
+    let known = book.cards().cards().map(|card| card.card().card().number());
+    Ok(match present {
+        Some(present) => present.card.number(),
+        // The number of the hidden one is not known. A number that no card had yet could not be
+        // told from the next one, so it is one that is known.
+        None => known.max().unwrap_or(0),
+    })
+}
+
+fn within_reach(book: &Book, number: u8) -> Result<(), NoCard> {
+    match book.addresses().gap_before_card(number) {
+        Ok(CardGap::Ready) => Ok(()),
+        Ok(CardGap::PayFirst(index)) => Err(NoCard::PayMailboxFirst(index)),
+        Ok(CardGap::WaitFor(index)) => Err(NoCard::PaymentWaits(index)),
+        Err(why) => Err(StoreError::Addresses(why).into()),
+    }
+}
+
+/// The steps from the carrier of a card to the newest coin, the carrier first. `None`: the chain
+/// that goes on is not that of the card.
+fn way_from<T: Transport>(
+    known: &mut Known<'_, T>,
+    chain: OpenChain,
+    card: &PlacedCard,
+) -> Result<Option<Vec<Txid>>, Refusal> {
+    let OpenChain::At(newest) = chain else { return Ok(None) };
+    let steps = known.ask(|facts| Ok(facts.steps_since(Some(&card.origin), &newest)))?;
+    Ok(steps.map(|mut steps| {
+        steps.reverse();
+        steps
+    }))
+}
+
+/// Asks the contact's own rule: the walk of 9.3 over the own chain, as if all of it and the new
+/// transaction were in a block.
+fn contacts_see<T: Transport>(
+    from: &Writer<'_, T>,
+    book: &Book,
+    known: &mut Known<'_, T>,
+    chain: OpenChain,
+    card: &OwnCard,
+    facts: &Facts,
+) -> Result<ContactsSee, Refusal> {
+    let held = match book.cards().present() {
+        Present::NoCard(_) => return Ok(ContactsSee::FirstCard),
+        Present::NotKnown => return Ok(ContactsSee::NotKnown),
+        Present::Card(held) => held,
+    };
+    let bytes = facts.bytes_to_send().ok_or(Refusal::NotSigned)?;
+    let tx = ParsedTx::parse(bytes).map_err(|_| Refusal::NotSigned)?;
+    let to = tx.txid();
+    let new = PlacedCard { card: card.card().clone(), origin: tx.inputs()[0].spends, carrier: to };
+    // The carrier is the first step of the way: a record that was replaced has another id.
+    let mut held = PlacedCard { card: held.card().card().clone(), origin: *held.origin(), carrier: [0; 32] };
+    let Some(way) = way_from(known, chain, &held)? else {
+        return Ok(ContactsSee::Asked(match from.state.goes_on {
+            GoesOn::NewChain(WhyNew::Ended) => WhyAsked::ChainEnded,
+            _ => WhyAsked::ChainBroken,
+        }));
+    };
+    held.carrier = *way.first().ok_or(Refusal::LookAgain)?;
+    let step = |id: &Txid| from.scan.transactions.get(id);
+    let next_of = |coin| {
+        let spends = |id: &&Txid| step(id).is_some_and(|t| t.tx.inputs()[0].spends == coin);
+        way.iter().find(spends).copied().unwrap_or(to)
+    };
+    let block = Block { hash: [0; 32], height: 1, confirmations: NonZeroU32::MAX };
+    let own_chain = ChainSource::named("the own chain");
+    let mut saved = None;
+    let mut checked;
+    let mut rounds = way.len() / STEPS + 1;
+    loop {
+        let mut next = forward(own_chain, &held, &to, saved);
+        checked = loop {
+            next = match next {
+                Next::Transaction(ask) => {
+                    let raw = if *ask.txid() == to { Some(bytes) } else { step(ask.txid()).map(|t| &t.raw[..]) };
+                    ask.answer(raw.map_or(Fetched::NoAnswer, Fetched::Raw))
+                }
+                Next::Spenders(ask) => {
+                    let named = [next_of(*ask.coin())];
+                    ask.answer(Spenders::Named(&named))
+                }
+                Next::Block(ask) => ask.answer(InBlock::Yes(block)),
+                Next::Done(checked) => break checked,
+            };
+        };
+        if checked.end() != WalkEnd::NotChecked || rounds == 0 {
+            break;
+        }
+        rounds -= 1;
+        saved = checked.into_saved();
+    }
+    if !checked.end().proves(&to) {
+        return Err(Refusal::LookAgain);
+    }
+    let walk = checked.walk();
+    let by_itself = taken_over(&held, &walk)?.last() == Some(&new);
+    Ok(match judge(&held, &new, &walk)? {
+        // Taken over as well, with its later record, and for the person it is the same card.
+        Judged::Takes(_) if new.card == held.card => ContactsSee::NothingNew,
+        Judged::Takes(_) => ContactsSee::TakesItsPlace { when_handed_over: !by_itself },
+        Judged::Same => ContactsSee::NothingNew,
+        Judged::Asks { why, .. } => ContactsSee::Asked(why),
+        Judged::Unfinished(_) => return Err(Refusal::LookAgain),
+    })
+}
+
+// --- a card of somebody else: what goes in ---
+
+/// Who looks at a card, with all that is held.
+pub struct Reader<'a, T: Transport> {
+    pub net: &'a ChainClient<T>,
+    /// Names the server that `net` asks.
+    pub source: ChainSource,
+    pub keys: &'a NotebookKeys,
+    pub own: &'a OwnCards,
+    pub contacts: &'a [Contact],
+}
+
+/// A card as it came.
+#[derive(Clone, Copy)]
+pub enum Given<'a> {
+    /// A pointer or a link: pasted, or from a QR code.
+    Text(&'a str),
+    File(&'a [u8]),
+    /// The transaction that a private note names for its sender's card (8.5).
+    Transaction(Txid),
+    /// The whole card out of a private note (8.5), or one of [`card_behind`].
+    Card(&'a PlacedCard),
+}
+
+/// Whom the person wants to put the card to. The number is that of a [`Contact`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum For {
+    /// Nobody has this number yet.
+    NewContact(u32),
+    Contact(u32),
+}
+
+/// How far the chains of contacts were walked: a check that stops after 200 steps goes on from
+/// there the next time. In memory only, for one notebook, and dropped at the lock. What another
+/// server said does not count. No `Debug`.
+///
+/// ```compile_fail,E0277
+/// fn shown<T: core::fmt::Debug>() {}
+/// shown::<app_core::notebook_cards::CardWalks>();
+/// ```
+#[derive(Default)]
+pub struct CardWalks(BTreeMap<(CardHash, Txid), Saved>);
+
+// --- a card of somebody else: what comes out ---
+
+/// What becomes of a card that passed every check, and is in a block. `Debug` shows no card.
+pub enum Looked {
+    /// A card of this notebook itself.
+    YourOwn,
+    /// A contact has this card. `in_use`: it is the newest one; otherwise it was replaced, and
+    /// nothing goes back to it.
+    AlreadyHeld { contact: u32, in_use: bool },
+    /// It is not for whom it was given: it has a key of a card of this contact, or it is the one
+    /// after it. If it were put to somebody else, neither could be told from the other.
+    OfContact(u32),
+    /// The next card of the contact, by 7.6 or 7.8. Nobody is asked.
+    Takes(Takes),
+    /// A stranger's card: the person decides, after comparing the code.
+    Asks(Box<Asks>),
+}
+
+impl core::fmt::Debug for Looked {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Looked::YourOwn => f.write_str("YourOwn"),
+            Looked::AlreadyHeld { contact, in_use } => write!(f, "AlreadyHeld({contact}, {in_use})"),
+            Looked::OfContact(contact) => write!(f, "OfContact({contact})"),
+            Looked::Takes(takes) => takes.fmt(f),
+            Looked::Asks(asks) => asks.fmt(f),
+        }
+    }
+}
+
+/// The contacts as they were when a card was judged: number, and each card with its transaction.
+type Seen = Vec<(u32, Vec<(CardHash, Txid)>)>;
+
+fn seen(contacts: &[Contact]) -> Seen {
+    let cards = |contact: &Contact| {
+        let cards = contact.cards.iter().map(|held| (held.card.card.hash(&held.card.origin), held.card.carrier));
+        cards.collect()
+    };
+    contacts.iter().map(|contact| (contact.number, cards(contact))).collect()
+}
+
+/// The contacts have changed since the card was looked at: it is looked at again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Late;
+
+impl core::fmt::Display for Late {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("the contacts have changed since the card was looked at")
+    }
+}
+
+impl std::error::Error for Late {}
+
+/// Cards that a contact gets without asking. The name that is stored for the contact and
+/// "compared" stay. Another name on the card is a proposal, shown beside the stored one.
+pub struct Takes {
+    contact: u32,
+    cards: Vec<PlacedCard>,
+    of: Seen,
+}
+
+impl core::fmt::Debug for Takes {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Takes({} for {})", self.cards.len(), self.contact)
+    }
+}
+
+impl Takes {
+    pub fn contact(&self) -> u32 {
+        self.contact
+    }
+
+    /// In order. The last one is the newest.
+    pub fn cards(&self) -> &[PlacedCard] {
+        &self.cards
+    }
+
+    pub fn put(self, contacts: &mut [Contact]) -> Result<(), Late> {
+        let contact = same_as_before(contacts, &self.of, self.contact)?;
+        contact.cards.extend(self.cards.into_iter().map(|card| HeldCard { card, by_hand: false }));
+        Ok(())
+    }
+}
+
+fn same_as_before<'c>(contacts: &'c mut [Contact], of: &Seen, number: u32) -> Result<&'c mut Contact, Late> {
+    if seen(contacts) != *of {
+        return Err(Late);
+    }
+    contacts.iter_mut().find(|contact| contact.number == number).ok_or(Late)
+}
+
+/// A card that only a person can accept. It says nothing of whose it is.
+///
+/// Only [`look_at_card`] makes one, so this compiles:
+///
+/// ```
+/// use app_core::{notebook_cards::{Asks, Late}, notebook_state::Contact};
+/// fn yes(asks: Asks, contacts: &mut Vec<Contact>) -> Result<(), Late> {
+///     asks.by_hand(contacts)
+/// }
+/// ```
+///
+/// and this does not: a card that nobody checked, or that waits.
+///
+/// ```compile_fail,E0451
+/// use app_core::notebook_cards::Asks;
+/// use notes_core::note_format::contact::PlacedCard;
+/// fn unchecked(card: PlacedCard) -> Asks {
+///     Asks { whose: todo!(), card, before: vec![], why: todo!(), same_keys: true, of: vec![] }
+/// }
+/// ```
+pub struct Asks {
+    whose: For,
+    card: PlacedCard,
+    /// What the old chain brought before that, without asking.
+    before: Vec<PlacedCard>,
+    why: WhyAsked,
+    same_keys: bool,
+    of: Seen,
+}
+
+impl core::fmt::Debug for Asks {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Asks({:?}, {:?})", self.whose, self.why)
+    }
+}
+
+impl Asks {
+    pub fn whose(&self) -> For {
+        self.whose
+    }
+
+    /// Its name is what somebody typed.
+    pub fn card(&self) -> &Card {
+        &self.card.card
+    }
+
+    /// The card code, all eight words, to be compared in person or by phone (7.5).
+    pub fn code(&self) -> [&'static str; 8] {
+        short_code_words(&self.card.card.hash(&self.card.origin))
+    }
+
+    pub fn why(&self) -> WhyAsked {
+        self.why
+    }
+
+    /// It has the keys and the mailbox of the card that the contact has. That is NO reason to skip
+    /// the code: everybody can record a card that is public on a chain of their own, and public
+    /// notes of that chain would then show as those of the contact.
+    pub fn same_keys(&self) -> bool {
+        self.same_keys
+    }
+
+    /// The person said yes. The contact counts as not compared until the code was compared, also
+    /// if an earlier card was.
+    pub fn by_hand(self, contacts: &mut Vec<Contact>) -> Result<(), Late> {
+        let new = HeldCard { card: self.card, by_hand: true };
+        match self.whose {
+            For::Contact(number) => {
+                let contact = same_as_before(contacts, &self.of, number)?;
+                contact.cards.extend(self.before.into_iter().map(|card| HeldCard { card, by_hand: false }));
+                contact.cards.push(new);
+            }
+            For::NewContact(number) => {
+                if seen(contacts) != self.of {
+                    return Err(Late);
+                }
+                contacts.push(Contact { number, cards: vec![new] });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Why there is no card. Nothing of it is kept. It holds no part of the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAccepted {
+    /// It fails a check of 7.4 or 7.7. It will never be accepted.
+    Refused(HandOverError),
+    /// Its transaction is not signed by who had the coin, or not in the way of 9.2. The server can
+    /// have changed that.
+    NotSigned,
+    /// It names an address of this notebook as its mailbox, and it is not a card of it.
+    OwnMailbox,
+    /// There is no answer yet: the same card is looked at again later.
+    Unfinished(Unfinished),
+    /// The number is not that of a contact, or that of one for [`For::NewContact`].
+    Number,
+    /// The cards and the keys are not of one notebook, or an error of the program.
+    MixedUp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfinished {
+    /// The server has no such transaction.
+    NotFound,
+    NoAnswer,
+    /// The server gave another transaction than it was asked for.
+    WrongAnswer,
+    /// The transaction with the card is in no block.
+    WaitsForABlock,
+    /// The chain of the card before was not checked to its end: ask again, it goes on from there.
+    ChainNotChecked,
+    /// The next step of that chain is in no block.
+    ChainWaits,
+    /// The server's answers do not fit together. Nothing of them is kept.
+    ServerContradictsItself,
+}
+
+impl core::fmt::Display for NotAccepted {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            NotAccepted::Refused(why) => return why.fmt(f),
+            NotAccepted::NotSigned => "the transaction of the card is not signed as it has to be",
+            NotAccepted::OwnMailbox => "the card names an address of this notebook",
+            NotAccepted::Unfinished(Unfinished::WaitsForABlock) => "the card is not in a block yet",
+            NotAccepted::Unfinished(Unfinished::ServerContradictsItself) => {
+                "the answers of the server do not fit together"
+            }
+            NotAccepted::Unfinished(_) => "the card could not be checked yet",
+            NotAccepted::Number => "no such contact",
+            NotAccepted::MixedUp => "the parts are not of one notebook",
+        })
+    }
+}
+
+impl std::error::Error for NotAccepted {}
+
+impl From<BuildError> for NotAccepted {
+    fn from(_: BuildError) -> Self {
+        NotAccepted::MixedUp
+    }
+}
+
+impl From<Unfinished> for NotAccepted {
+    fn from(why: Unfinished) -> Self {
+        NotAccepted::Unfinished(why)
+    }
+}
+
+// --- a card of somebody else ---
+
+/// Looks at a card that was handed over, and says what becomes of it. Nothing is stored.
+///
+/// The transaction of the card has to be there, to carry this card in a record that counts, to be
+/// signed, and to be in a block, also for a new contact (7.7 would let one write before that).
+/// For a contact who has a card the chain is walked from there to the new one, at most 200 steps
+/// each time: after [`Unfinished::ChainNotChecked`] the same question goes on.
+pub fn look_at_card<T: Transport>(
+    reader: &Reader<'_, T>,
+    walks: &mut CardWalks,
+    given: Given<'_>,
+    whose: For,
+) -> Result<Looked, NotAccepted> {
+    let network = reader.keys.notebook().network();
+    if !are_cards_of(reader.own, reader.keys) {
+        return Err(NotAccepted::MixedUp);
+    }
+    let contact = |number| reader.contacts.iter().find(|contact| contact.number == number);
+    let held = match whose {
+        For::NewContact(number) if contact(number).is_some() => return Err(NotAccepted::Number),
+        For::NewContact(_) => None,
+        For::Contact(number) => {
+            Some(&contact(number).and_then(|contact| contact.cards.last()).ok_or(NotAccepted::Number)?.card)
+        }
+    };
+    let mut answers = Answers::new(reader.net);
+    let by_transaction = |answers: &mut Answers<'_, T>, pointer: CardPointer| {
+        let tx = transaction(answers, &pointer.txid)?;
+        pointer.card_in(&tx).map_err(NotAccepted::Refused)
+    };
+    let new = match given {
+        Given::Text(text) => match CardPointer::read(text, network) {
+            Ok(pointer) => by_transaction(&mut answers, pointer)?,
+            Err(HandOverError::Unreadable) => {
+                PlacedCard::from_link(text, network).map_err(NotAccepted::Refused)?
+            }
+            Err(why) => return Err(NotAccepted::Refused(why)),
+        },
+        Given::File(file) => PlacedCard::from_file(file, network).map_err(NotAccepted::Refused)?,
+        Given::Transaction(txid) => by_transaction(&mut answers, CardPointer { network, txid })?,
+        Given::Card(card) if card.card.network() != network => {
+            return Err(NotAccepted::Refused(HandOverError::Card(CardError::OtherNetwork)));
+        }
+        Given::Card(card) => card.clone(),
+    };
+
+    if reader.own.recognise(&new.card).is_some() {
+        return Ok(Looked::YourOwn);
+    }
+    let mailbox = new.card.mailbox_script();
+    if (0..=u8::MAX).any(|number| reader.keys.notebook().mailbox(number).is_ok_and(|own| own.spk == mailbox)) {
+        return Err(NotAccepted::OwnMailbox);
+    }
+    for contact in reader.contacts {
+        if let Some(at) = contact.cards.iter().position(|held| held.card == new) {
+            let in_use = at + 1 == contact.cards.len();
+            return Ok(Looked::AlreadyHeld { contact: contact.number, in_use });
+        }
+    }
+    is_recorded(&mut answers, reader.source, &new)?;
+    let belongs_to = |contact: &&Contact| {
+        let next = contact.cards.last().is_some_and(|held| new.card.follows(&held.card.card));
+        next || contact.cards.iter().any(|held| share_a_key(&held.card.card, &new.card))
+    };
+    let mut theirs = reader.contacts.iter().filter(belongs_to).map(|contact| contact.number).peekable();
+    if let Some(other) = theirs.peek().copied() {
+        if !theirs.any(|number| whose == For::Contact(number)) {
+            return Ok(Looked::OfContact(other));
+        }
+    }
+
+    let of = seen(reader.contacts);
+    let (For::Contact(number), Some(held)) = (whose, held) else {
+        let (before, why) = (Vec::new(), WhyAsked::NewContact);
+        return Ok(Looked::Asks(Box::new(Asks { whose, card: new, before, why, same_keys: false, of })));
+    };
+    let checked = walks.walk(&mut answers, reader.source, held, &new.carrier);
+    let judged = judge(held, &new, &checked.walk());
+    walks.keep(held, checked);
+    Ok(match judged? {
+        Judged::Unfinished(why) => return Err(why.into()),
+        Judged::Same => Looked::AlreadyHeld { contact: number, in_use: true },
+        Judged::Takes(cards) => Looked::Takes(Takes { contact: number, cards, of }),
+        Judged::Asks { why, before } => {
+            let same_keys = same_keys(&held.card, &new.card);
+            Looked::Asks(Box::new(Asks { whose, card: new, before, why, same_keys, of }))
+        }
+    })
+}
+
+/// What a look along the chain of a contact found.
+#[derive(Debug)]
+pub struct Followed {
+    pub chain: ContactChain,
+    /// The cards that came since. `None`: none, or the chain is not checked to its end yet.
+    pub takes: Option<Takes>,
+}
+
+/// Walks the chain of a contact from the newest card to its end, for cards that are taken over
+/// without asking (7.6, 7.8). At most 200 steps; after [`ContactChain::NotChecked`] the same
+/// question goes on from there, and until it has an answer no card is given.
+pub fn follow_contact<T: Transport>(
+    reader: &Reader<'_, T>,
+    walks: &mut CardWalks,
+    contact: u32,
+) -> Result<Followed, NotAccepted> {
+    let found = reader.contacts.iter().find(|c| c.number == contact);
+    let held = &found.and_then(|contact| contact.cards.last()).ok_or(NotAccepted::Number)?.card;
+    let mut answers = Answers::new(reader.net);
+    // No step can be the transaction before the card, so this goes to the end.
+    let to = split_outpoint(&held.origin).0;
+    let checked = walks.walk(&mut answers, reader.source, held, &to);
+    let taken = taken_over(held, &checked.walk());
+    let end = checked.end();
+    let is_there = walks.keep(held, checked);
+    let chain = match end {
+        WalkEnd::Proven(_) => ContactChain::Checked,
+        // The end of what there is, or the card itself was not found.
+        WalkEnd::NotProven if is_there => ContactChain::Checked,
+        WalkEnd::NotProven => ContactChain::NotRecorded,
+        WalkEnd::WaitingForConfirmation => ContactChain::Waiting,
+        WalkEnd::NotChecked => ContactChain::NotChecked,
+        WalkEnd::SourceContradictsItself => ContactChain::ServerContradictsItself,
+        WalkEnd::ChainBroken => ContactChain::Broken,
+        WalkEnd::ChainEnded => ContactChain::Ended,
+    };
+    let no_answer = matches!(end, WalkEnd::NotChecked | WalkEnd::SourceContradictsItself);
+    let cards = if no_answer { Vec::new() } else { taken? };
+    let takes = (!cards.is_empty()).then(|| Takes { contact, cards, of: seen(reader.contacts) });
+    Ok(Followed { chain, takes })
+}
+
+/// The card behind a note of an unknown sender (9.4). Three answers that are never mixed up. Also
+/// the owner of a proven one is a stranger until the code is compared; [`look_at_card`] comes next.
+pub enum Behind {
+    /// Whoever controls the notebook of this card signed the note (9.3).
+    Proven(PlacedCard),
+    /// The server led to this card, and nothing proves that the note is on its chain.
+    Hint(PlacedCard),
+    NotCheckable(WhyNot),
+}
+
+impl core::fmt::Debug for Behind {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Behind::Proven(_) => f.write_str("Proven"),
+            Behind::Hint(_) => f.write_str("Hint"),
+            Behind::NotCheckable(why) => write!(f, "NotCheckable({why:?})"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyNot {
+    /// A card exists, and only its owner can show it.
+    OnlyTheHash,
+    /// The chain starts without a card.
+    NoCard,
+    /// A transaction is missing, or there was no card in 50 steps.
+    NotChecked,
+}
+
+pub fn card_behind<T: Transport>(
+    net: &ChainClient<T>,
+    source: ChainSource,
+    note: &ParsedTx,
+    network: notes_core::Network,
+) -> Behind {
+    let mut answers = Answers::new(net);
+    let mut back = backward(note, network);
+    let found = loop {
+        back = match back {
+            Back::Done(hint) => break hint,
+            Back::Transaction(ask) => {
+                let answer = match answers.raw(&ask.txid()) {
+                    Raw::Bytes(raw) => Fetched::Raw(raw),
+                    Raw::NotThere => Fetched::NotThere,
+                    Raw::NoAnswer => Fetched::NoAnswer,
+                };
+                ask.answer(answer)
+            }
+        };
+    };
+    let card = match found {
+        Hint::Found(candidate) => match candidate.strangers_card() {
+            Some(card) => card,
+            None => return Behind::NotCheckable(WhyNot::OnlyTheHash),
+        },
+        Hint::StartOfChain => return Behind::NotCheckable(WhyNot::NoCard),
+        Hint::NotChecked => return Behind::NotCheckable(WhyNot::NotChecked),
+    };
+    let checked = answers.walk(source, &card, &note.txid(), None, &mut BTreeSet::new());
+    if checked.end().proves(&note.txid()) {
+        Behind::Proven(card)
+    } else {
+        Behind::Hint(card)
+    }
+}
+
+// --- what they share ---
+
+/// What a new card is to who holds `held`, by the walk from its transaction to that of the new one.
+enum Judged {
+    /// In order. The held card is the last one after it.
+    Takes(Vec<PlacedCard>),
+    /// The card held then, recorded once more on its own chain.
+    Same,
+    Asks { why: WhyAsked, before: Vec<PlacedCard> },
+    Unfinished(Unfinished),
+}
+
+fn judge(held: &PlacedCard, new: &PlacedCard, walk: &Walk<'_>) -> Result<Judged, BuildError> {
+    match walk.end() {
+        WalkEnd::SourceContradictsItself => {
+            return Ok(Judged::Unfinished(Unfinished::ServerContradictsItself));
+        }
+        // Also for a card that does not follow the held one: another may come in between.
+        WalkEnd::NotChecked => return Ok(Judged::Unfinished(Unfinished::ChainNotChecked)),
+        _ => {}
+    }
+    // Compared first: `replacement` calls a card that is taken over on the way a stranger's.
+    let mut taken = taken_over(held, walk)?;
+    if taken.last() == Some(new) {
+        return Ok(Judged::Takes(taken));
+    }
+    let is_there = walk.end().proves(&new.carrier);
+    let now = taken.last().unwrap_or(held);
+    Ok(match replacement(held, new, walk)? {
+        Replacement::Replace => {
+            taken.push(new.clone());
+            Judged::Takes(taken)
+        }
+        Replacement::WaitingForConfirmation => Judged::Unfinished(Unfinished::ChainWaits),
+        Replacement::NotChecked => Judged::Unfinished(Unfinished::ChainNotChecked),
+        Replacement::Stranger if is_there && now.card == new.card => {
+            if taken.is_empty() { Judged::Same } else { Judged::Takes(taken) }
+        }
+        Replacement::Stranger => {
+            let why = match walk.end() {
+                WalkEnd::ChainBroken => WhyAsked::ChainBroken,
+                WalkEnd::ChainEnded => WhyAsked::ChainEnded,
+                _ if !is_there => WhyAsked::OtherChain,
+                _ if now.card.has_promise() && !new.card.has_promise() => WhyAsked::WithoutProof,
+                _ => WhyAsked::NotTheNextCard,
+            };
+            Judged::Asks { why, before: taken }
+        }
+    })
+}
+
+/// Whether notes to both are opened with the same keys and go to the same address.
+fn same_keys(a: &Card, b: &Card) -> bool {
+    a.receive_key() == b.receive_key() && a.proof_key() == b.proof_key() && a.mailbox_script() == b.mailbox_script()
+}
+
+/// Whether one was made from the other, in part at least.
+fn share_a_key(a: &Card, b: &Card) -> bool {
+    a.receive_key() == b.receive_key() || a.proof_key() == b.proof_key() || a.mailbox_script() == b.mailbox_script()
+}
+
+fn transaction<T: Transport>(answers: &mut Answers<'_, T>, id: &Txid) -> Result<ParsedTx, NotAccepted> {
+    let raw = match answers.raw(id) {
+        Raw::Bytes(raw) => raw,
+        Raw::NotThere => return Err(Unfinished::NotFound.into()),
+        Raw::NoAnswer => return Err(Unfinished::NoAnswer.into()),
+    };
+    // The card is not to blame for what a server makes up.
+    let tx = ParsedTx::parse(raw).ok().filter(|tx| tx.txid() == *id);
+    tx.ok_or(Unfinished::WrongAnswer.into())
+}
+
+/// Steps 1 to 4 of 9.3 for the transaction of a card itself.
+fn is_recorded<T: Transport>(
+    answers: &mut Answers<'_, T>,
+    source: ChainSource,
+    card: &PlacedCard,
+) -> Result<(), NotAccepted> {
+    let tx = transaction(answers, &card.carrier)?;
+    card.check_carrier(&tx).map_err(NotAccepted::Refused)?;
+    transaction(answers, &split_outpoint(&card.origin).0)?;
+    let end = answers.walk(source, card, &card.carrier, None, &mut BTreeSet::new()).end();
+    match end {
+        _ if end.proves(&card.carrier) => Ok(()),
+        WalkEnd::WaitingForConfirmation => Err(Unfinished::WaitsForABlock.into()),
+        WalkEnd::NotChecked => Err(Unfinished::NoAnswer.into()),
+        WalkEnd::SourceContradictsItself => Err(Unfinished::ServerContradictsItself.into()),
+        // All else about it was asked above.
+        _ => Err(NotAccepted::NotSigned),
+    }
+}
+
+impl CardWalks {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn key(held: &PlacedCard) -> (CardHash, Txid) {
+        (held.card.hash(&held.origin), held.carrier)
+    }
+
+    /// One check of 9.3, from where the last one stopped.
+    fn walk<T: Transport>(
+        &mut self,
+        answers: &mut Answers<'_, T>,
+        source: ChainSource,
+        held: &PlacedCard,
+        to: &Txid,
+    ) -> Checked {
+        let saved = self.0.remove(&Self::key(held));
+        answers.walk(source, held, to, saved, &mut BTreeSet::new())
+    }
+
+    /// Whether anything was proven.
+    fn keep(&mut self, held: &PlacedCard, checked: Checked) -> bool {
+        let saved = checked.into_saved();
+        let is_there = saved.is_some();
+        self.0.extend(saved.map(|saved| (Self::key(held), saved)));
+        is_there
+    }
+}
+
+#[cfg(test)]
+#[path = "notebook_cards_tests.rs"]
+mod tests;

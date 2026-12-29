@@ -517,7 +517,7 @@ fn is_book_of(book: &Book, keys: &NotebookKeys) -> bool {
     addresses.and_then(|text| AddressBook::from_json(&text, keys.notebook())).is_ok()
 }
 
-fn waits(first: &FirstInput) -> Option<InputWaits> {
+pub(crate) fn waits(first: &FirstInput) -> Option<InputWaits> {
     match (first.coin().confirmed, first.waits_on_others()) {
         (true, _) => None,
         (false, true) => Some(InputWaits::OnOthers),
@@ -860,7 +860,7 @@ impl<T: Transport> Finishing<'_, '_, T> {
         Ok(change.map_err(|_| BuildError::ChangeScript)?.spk)
     }
 
-    fn finish(
+    pub(crate) fn finish(
         &self,
         book: &Book,
         fetched: &Fetched,

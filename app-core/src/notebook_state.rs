@@ -436,14 +436,14 @@ impl std::error::Error for PasswordError {}
 
 // --- the server, asked once for each thing ---
 
-enum Raw {
+pub(crate) enum Raw {
     Bytes(Vec<u8>),
     NotThere,
     NoAnswer,
 }
 
 /// The answers of one refresh.
-struct Answers<'n, T: Transport> {
+pub(crate) struct Answers<'n, T: Transport> {
     net: &'n ChainClient<T>,
     tip: Option<u32>,
     raws: BTreeMap<Txid, Raw>,
@@ -455,13 +455,13 @@ struct Answers<'n, T: Transport> {
 }
 
 impl<'n, T: Transport> Answers<'n, T> {
-    fn new(net: &'n ChainClient<T>) -> Self {
+    pub(crate) fn new(net: &'n ChainClient<T>) -> Self {
         let tip = net.tip_height().ok().and_then(|tip| u32::try_from(tip).ok());
         let (raws, spenders, places) = Default::default();
         Answers { net, tip, raws, spenders, places, quiet: false }
     }
 
-    fn raw(&mut self, id: &Txid) -> &Raw {
+    pub(crate) fn raw(&mut self, id: &Txid) -> &Raw {
         if !self.raws.contains_key(id) {
             if self.quiet {
                 return &Raw::NoAnswer;
@@ -546,7 +546,7 @@ impl<'n, T: Transport> Answers<'n, T> {
 
     /// One check of 9.3. `seen` gets every transaction that was looked at: no other one can be
     /// proven by this walk.
-    fn walk(
+    pub(crate) fn walk(
         &mut self,
         source: ChainSource,
         held: &PlacedCard,
