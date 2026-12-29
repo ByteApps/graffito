@@ -744,13 +744,32 @@ impl State {
         }
     }
 
-    /// Whether a copy of the open wallet's key can be in Google's backup, so that the
-    /// question before the erase has to say what becomes of it. For the field of
-    /// `UiView` that the dialog needs (`docs/plans/android-cloud-backup.md`, "Open
-    /// findings"): until then only the tests ask.
-    #[cfg(test)]
-    pub(in crate::app) fn backup_may_hold_this_key(&self) -> bool {
-        self.shows_google_backup() && self.backup_key().is_some() && self.copy_of_saved_key_may_be_there()
+    /// `UiView::cloud_backup_copy_may_be_there`, for the question before an erase: false only
+    /// if a read showed that no copy of the saved key is there, no store about it is open and
+    /// the backup is not merely paused.
+    /// Wider than [`Self::copy_of_saved_key_may_be_there`]: a record this build cannot read
+    /// may be this key's, and so may any, while the id of the saved key is not known. No I/O.
+    pub(super) fn backup_may_hold_saved_key(&self, stamp: BackupStamp) -> bool {
+        // The erase leaves the copy of a lost key alone.
+        if self.ident.is_none() || self.view.onboarding.key_lost {
+            return false;
+        }
+        let saved = self.saved_key_id();
+        let ours = |of: BackupId| saved.is_none_or(|id| id == of);
+        let open_store = self.keys.cloud.fields.key_backup_unsettled.is_some_and(|m| {
+            let (Unsettled::Write(of) | Unsettled::Clear(of)) = m;
+            ours(of)
+        });
+        let found = match stamp.state {
+            Entry::None | Entry::Cleared => false,
+            Entry::Live(there) => ours(there),
+            Entry::Unread | Entry::Foreign(_) | Entry::Synced => true,
+        };
+        // Cleared for the screen lock alone: the choice is still on, so it comes back by
+        // itself, and the copy online may not be gone yet.
+        let f = &self.keys.cloud.fields;
+        let paused = saved.is_some_and(|id| choice(f) == Some((id, true)) && f.key_backup_cleared_here == Some(id));
+        !stamp.fresh || found || open_store || paused
     }
 
     pub(super) fn copy_of_saved_key_may_be_there(&self) -> bool {
@@ -781,13 +800,15 @@ impl State {
             true => self.settings_words(stamp),
             false => first_run_words(stamp, on, off_before, kept_out),
         };
+        // By the choice, not by what the switch shows: the risk is there while it shows off.
+        let chosen_on = self.backup_key().is_some_and(|id| choice(&self.keys.cloud.fields) == Some((id, true)));
         self.icloud_backup = shown.on;
         let ui = &mut self.view.ui;
         ui.icloud_backup = shown.on;
         ui.icloud_enabled = shown.enabled;
         ui.cloud_backup_label = copy::GOOGLE_BACKUP_SWITCH.into();
         ui.cloud_backup_note = shown.note;
-        ui.cloud_backup_info = if open && shown.on { copy::GOOGLE_ON_SETTINGS_DETAIL } else { "" }.into();
+        ui.cloud_backup_info = if chosen_on { copy::GOOGLE_ON_SETTINGS_DETAIL } else { "" }.into();
         ui.cloud_backup_removing = shown.removing;
         ui.cloud_backup_can_set_lock = shown.no_lock;
         ui.cloud_backup_can_keep_off = shown.can_keep_off;

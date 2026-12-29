@@ -1116,6 +1116,7 @@ record UiView
   restore_networks: Vec<String>
   restore_refused: String
   restore_confirming: bool
+  cloud_backup_copy_may_be_there: bool
 enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)

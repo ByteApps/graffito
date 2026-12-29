@@ -1903,7 +1903,8 @@ Keychain; Android: Block Store".
   - `cloud_backup_label: String`;
   - `cloud_backup_note: String`, the switch's supporting text;
   - `cloud_backup_info: String`, the detail of Settings' InfoHint for the
-    row (empty on the first-run pages). When it is non-empty the row has no
+    row, there while the choice is on, also when the switch shows off
+    (2026-12-29); empty on the first-run pages. When it is non-empty the row has no
     `supportingContent`. `InfoHint(text = cloud_backup_note, title = "Google
     backup", detail = cloud_backup_info)` sits directly under the row
     (`SettingsScreen.kt`, about line 240);
@@ -2022,7 +2023,10 @@ Keychain; Android: Block Store".
     false;
   - `cloud_backup_can_keep_off` by its usual rule, so it is true with the
     intent on;
-  - `cloud_backup_info` empty, so the text shows in full under the row;
+  - `cloud_backup_info` empty, so the text shows in full under the row; since
+    2026-12-29 only while the choice is not on. With the choice on it is the
+    detail with the risk, because Welcome sends the owner of a restored key to
+    Settings for it;
   - `cloud_backup_note`, one text in all three places: **"Google backup
     isn't ready yet. Lock this phone, then unlock it with your PIN, pattern
     or password. If this message stays, check that Google backup is on in
@@ -2153,7 +2157,7 @@ The switch is labelled **Back up to your Google Account**.
 | Not yet checked (`fresh: false`) | all three | Checking Google backup… |
 | On | first-run pages | Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
 | On | Settings, InfoHint text (`cloud_backup_note`) | Saved at this phone's next Google backup. Graffito can't see when that happens. |
-| On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
+| Choice on, whatever the switch shows | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
 | Off, never backed up (no key record for this id, neither `key_backup_written_here` nor `key_backup_cleared_here` is this id, and nothing unsettled; never shown while a cloud copy may persist until the next sync, round 10) | first-run pages and Settings | Your key stays only on this phone. Keep your recovery phrase or key backup safe. |
 | Off, removing (intent off, `key_backup_ask` not naming this id, and the key record for this id not yet replaced, or `key_backup_unsettled` is `Clear` for this key's id, including while the result is `Unknown`; never while the clear is suspended on a key-lost phone. Settings strings key on the marker's id: a `Clear` naming another id or token never says "your key's copy", round 9; its wording is for design review) | Settings | Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes. (new, for design review) |
 | Off, removed (intent off and nothing unsettled, and this install stored or read back a tombstone for this id: `key_backup_cleared_here` is this id, or the tombstone read back with exact bytes while `key_backup_written_here` is this id; round 10) | Settings | Your key's copy was removed from this phone's Google backup. The copy online goes the next time this phone backs up. Keep your recovery phrase or key backup safe. (revised, for design review) |
@@ -3282,15 +3286,15 @@ reviewer sees these again with those diffs.
 - **Shown off, untouched, then `Available` at the save (U3b, stays):** the
   intent is missing and nobody is asked later. Settings offers the switch. The
   one question stays for a save under `NotReady`, the case it was made for.
-- **What "Use a different key…" says of the backup (contract):** the clear is
-  built (U3b). The dialog adds its sentence while the switch shows on or "Keep
-  Google backup off" is offered, but a copy can also be there when neither is so.
-  It needs one field, in a PR of the contract:
-  `UiView::cloud_backup_copy_may_be_there: bool`, true when a record of the open
-  wallet's key was found, when the entry was not read, or while a write of it is
-  unsettled; false for a lost key and without Google's backup. The shell has
-  the rule and its test (`State::backup_may_hold_this_key`). Before the feature
-  is turned on.
+- **What "Use a different key…" says of the backup:** the shell's part is built
+  (2026-12-29): `UiView::cloud_backup_copy_may_be_there` is false only without
+  Google's backup, with no wallet open, for a lost key, and once a read showed
+  no entry, a tombstone or another key's record, with no marker about this key
+  and the backup not paused (cleared for the lock, choice still on); unknown is
+  true. Left for the Android app, before the feature is turned on:
+  the dialog decides by this field and no more by the switch. The field is also
+  true for a record this build cannot read, which the erase does NOT remove, so
+  the sentence "Graffito then removes it" may promise too much there.
 - **O12 (U1/U3b; the tests of U3a are fixed):** some section 7 tests cannot fail as written; fix each
   so that reverting its rule turns it red. Drop the `KEY_NOT_FOUND`
   `deleteEntry` test unless a phone shows that error: on both emulators

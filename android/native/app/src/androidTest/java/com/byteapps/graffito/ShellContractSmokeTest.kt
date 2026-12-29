@@ -34,19 +34,17 @@ class ShellContractSmokeTest {
         assertEquals("duplicate fixture names", names.size, names.toSet().size)
         assertTrue(names.containsAll(listOf("onboarding", "home", "terms-accept", "modal-toast")))
         val app = GraffitoApp.newFixture(names.first())
-        var sent = 0
-        for (name in names) {
+        for ((sent, name) in names.withIndex()) {
             app.loadFixture(name)
             app.route()
             val home = app.home()
             assertFalse(name, home.notebookTitle.isEmpty())
 
             val action = Action.Home(HomeAction.OpenNote(sent.toString()))
+            // The log keeps the newest 256, and there are more fixtures than that.
+            app.clearDispatched()
             app.dispatch(action)
-            sent += 1
-            val log = app.dispatched()
-            assertEquals(name, sent, log.size)
-            assertEquals(name, action, log.last())
+            assertEquals(name, listOf<Action>(action), app.dispatched())
         }
     }
 
