@@ -655,6 +655,7 @@ impl Open {
         let scan = match (seen, &mut *book) {
             (Seen::New { scan, before, after }, HeldBook::Good(book)) => {
                 or_shown(book.scanned(keys, &before, *after), &mut refused)?;
+                after_the_book();
                 scan
             }
             (Seen::Search(full), HeldBook::Restore(restoring)) => {
@@ -667,14 +668,18 @@ impl Open {
         let HeldBook::Good(book) = book else { return Err(Trouble::Over) };
 
         let whole = scan.is_whole();
-        if let Some(slot) = slot {
+        // Never without its book: after a restart the older book would give a paid address again.
+        // The other way round a refresh asks what only the book has as used.
+        if let Some(slot) = slot.as_mut().filter(|_| refused.is_none()) {
             or_shown(files.write_scan(slot, &scan), &mut refused)?;
         }
+        // Now, and not at the end: also if something below fails, the next look starts from this one.
+        let scan: &NotebookScan = last.insert(scan);
         let answers = answers(&net, book).map_err(|why| self.failed(why))?;
         or_shown(book.answer(keys, &answers), &mut refused)?;
         let mut refresh = |book: &mut Book| {
             let unlocked = Unlocked { keys, own, book };
-            let state = session.refresh(&net, &scan, unlocked, &[], None).map_err(|_| self.no_answer())?;
+            let state = session.refresh(&net, scan, unlocked, &[], None).map_err(|_| self.no_answer())?;
             match state.cards {
                 CardList::NotKnown(CardsNotKnown::Store(why @ (StoreError::Changed | StoreError::Shut))) => {
                     Err(Trouble::from(why))
@@ -692,7 +697,6 @@ impl Open {
         }
         self.go_on()?;
         if lacks_a_card(&state) && !whole {
-            *last = Some(scan);
             return Ok(Taken::Again { whole: true });
         }
 
@@ -700,7 +704,7 @@ impl Open {
         let mut row = None;
         let saved = self.change_list(files, |index| {
             if let Some(there) = index.notebooks.iter_mut().find(|row| row.number == number) {
-                (there.balance_sats, there.notes) = (sats_of(&scan), u32::try_from(notes).unwrap_or(u32::MAX));
+                (there.balance_sats, there.notes) = (sats_of(scan), u32::try_from(notes).unwrap_or(u32::MAX));
                 row = Some(there.clone());
             }
         });
@@ -709,8 +713,7 @@ impl Open {
             saved => saved?,
         }
         let row = row.ok_or(StoreError::Changed)?;
-        let facts = Facts::from_state(&row, &scan, keys.notebook(), &state, session, book, refused.as_ref());
-        *last = Some(scan);
+        let facts = Facts::from_state(&row, scan, keys.notebook(), &state, session, book, refused.as_ref());
         Ok(Taken::Done(Box::new(facts)))
     }
 
@@ -810,11 +813,57 @@ fn answers<T: Transport>(net: &ChainClient<T>, book: &Book) -> Result<Vec<(Txid,
     Ok(ids.into_iter().zip(places.into_iter().map(answer)).collect())
 }
 
+/// A test stops the worker here: [`AfterBook`].
+#[cfg(not(test))]
+fn after_the_book() {}
+
 // Last in the file: the check for network calls on the shell thread reads up to here.
 #[cfg(test)]
 impl Open {
     /// How many notebooks are in the vault. `None`: somebody holds it.
     pub fn kept(&self) -> Option<usize> {
         self.vault.try_lock().ok().map(|vault| vault.held.len())
+    }
+}
+
+/// Stops a refresh that has written the book, before it writes the scan, until this is dropped.
+/// Nothing of the disk is held meanwhile.
+#[cfg(test)]
+pub(super) struct AfterBook(Arc<AtomicBool>);
+
+#[cfg(test)]
+static AFTER_BOOK: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+#[cfg(test)]
+fn after_the_book_stop() -> Option<Arc<AtomicBool>> {
+    AFTER_BOOK.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+#[cfg(test)]
+impl AfterBook {
+    pub fn stops() -> Self {
+        let there = Arc::new(AtomicBool::new(false));
+        *AFTER_BOOK.lock().unwrap_or_else(PoisonError::into_inner) = Some(there.clone());
+        AfterBook(there)
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+impl Drop for AfterBook {
+    fn drop(&mut self) {
+        *AFTER_BOOK.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+#[cfg(test)]
+fn after_the_book() {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while let Some(there) = after_the_book_stop().filter(|_| std::time::Instant::now() < end) {
+        there.store(true, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

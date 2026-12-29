@@ -14,7 +14,7 @@ use app_core::identity::parse_key_material;
 use app_core::notes_core::Network;
 
 use super::super::funding_activation_tests::LOCK;
-use super::super::nbk_work::{Trouble, NEW_ONES};
+use super::super::nbk_work::{AfterBook, Trouble, NEW_ONES};
 use super::super::pending::{take_all, Poster};
 use super::super::review_plaintext_tests::funded;
 use super::super::seed_cell::{SeedCell, SeedOrigin};
@@ -64,8 +64,12 @@ fn paid_address() -> app_core::funding::DerivedAddr {
 
 /// Somebody else pays the first address of a notebook.
 fn payment(number: u32) -> bitcoin::Transaction {
-    let from = bitcoin::OutPoint { txid: bitcoin::Txid::from_byte_array([9; 32]), vout: number };
-    let to = notebook(number).address(0, 1).unwrap().spk.into();
+    payment_to(number, 1)
+}
+
+fn payment_to(number: u32, address: u32) -> bitcoin::Transaction {
+    let from = bitcoin::OutPoint { txid: bitcoin::Txid::from_byte_array([8 + address as u8; 32]), vout: number };
+    let to = notebook(number).address(0, address).unwrap().spk.into();
     bitcoin::Transaction {
         version: bitcoin::transaction::Version::TWO,
         lock_time: bitcoin::absolute::LockTime::ZERO,
@@ -1094,6 +1098,91 @@ fn a_scan_that_is_not_saved_is_shown() {
     std::fs::remove_dir(&unfinished).unwrap();
     c.app.tap(NbkAction::Refresh);
     c.until("saved", |c| c.page().status == NbkStatus::UpToDate);
+}
+
+/// Refreshes, and says how many addresses the server was asked for.
+fn refreshed(c: &mut Case) -> usize {
+    let before = c.server.asked();
+    c.looks(NbkAction::Refresh);
+    assert_eq!(c.page().status, NbkStatus::UpToDate);
+    c.server.asked() - before
+}
+
+const BOTH: Option<u64> = Some(2 * 24_300);
+
+/// The book has the payment's address as used, and the scan with the payment was never written.
+#[test]
+fn a_lock_between_the_book_and_the_scan_loses_no_payment() {
+    let mut c = found();
+    let (book, scan) = (c.path("nbk-book"), c.path("nbk-scan"));
+    let quiet = refreshed(&mut c);
+    assert_eq!(quiet, 5, "a refresh with nothing new");
+    let old = (std::fs::read(&book).unwrap(), std::fs::read(&scan).unwrap());
+    c.server.has(payment_to(0, 3), Some(101));
+    let stop = AfterBook::stops();
+    c.app.tap(NbkAction::Refresh);
+    c.until("the book is written", |_| stop.is_there());
+    c.leaves();
+    drop(stop);
+    c.quiet();
+    assert_ne!(std::fs::read(&book).unwrap(), old.0);
+    assert_eq!(std::fs::read(&scan).unwrap(), old.1);
+
+    c.comes_back();
+    c.unlocks();
+    refreshed(&mut c);
+    assert_eq!(c.page().sats, BOTH);
+    assert_eq!(refreshed(&mut c), quiet + 1, "one more used address");
+}
+
+#[test]
+fn a_scan_that_was_refused_before_a_restart_loses_no_payment() {
+    let mut c = found();
+    let mut unfinished = c.path("nbk-scan").into_os_string();
+    unfinished.push(".tmp");
+    std::fs::create_dir(&unfinished).unwrap();
+    c.server.has(payment_to(0, 3), Some(101));
+    c.looks(NbkAction::Refresh);
+    assert_eq!(c.page().status, NbkStatus::NotReadable { why: NbkNotReadable::DiskRefused });
+    c.leaves();
+    std::fs::remove_dir(&unfinished).unwrap();
+    c.comes_back();
+    c.unlocks();
+    refreshed(&mut c);
+    assert_eq!(c.page().sats, BOTH);
+}
+
+/// No lock and no restart: somebody else wrote the scan meanwhile, so after the book both files
+/// are read again.
+#[test]
+fn a_scan_that_was_changed_after_the_book_loses_no_payment() {
+    let mut c = found();
+    let scan = c.path("nbk-scan");
+    let mut same = std::fs::read(&scan).unwrap();
+    same.push(b' ');
+    std::fs::write(&scan, same).unwrap();
+    c.server.has(payment_to(0, 3), Some(101));
+    refreshed(&mut c);
+    assert_eq!(c.page().sats, BOTH);
+}
+
+/// A scan newer than its book would let the book give a paid address again after a restart.
+#[test]
+fn without_the_book_the_scan_is_not_written() {
+    let mut c = found();
+    let mut unfinished = c.path("nbk-book").into_os_string();
+    unfinished.push(".tmp");
+    std::fs::create_dir(&unfinished).unwrap();
+    let before = c.files();
+    c.server.has(payment_to(0, 3), Some(101));
+    c.looks(NbkAction::Refresh);
+    assert_eq!(c.page().status, NbkStatus::NotReadable { why: NbkNotReadable::DiskRefused });
+    assert_eq!(c.page().sats, BOTH, "seen, and not saved");
+    let scan = |files: BTreeMap<String, Vec<u8>>| files.into_iter().find(|(name, _)| name.starts_with("nbk-scan"));
+    assert!(scan(c.files()) == scan(before));
+    std::fs::remove_dir(&unfinished).unwrap();
+    refreshed(&mut c);
+    assert_eq!(c.page().sats, BOTH);
 }
 
 /// Without the mark that keeps the folder out of the backup nothing is written there. The owner
