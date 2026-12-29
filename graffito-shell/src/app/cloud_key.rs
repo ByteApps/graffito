@@ -700,6 +700,7 @@ impl State {
         self.drive_backup(&vault, stamp);
         self.show_offer(stamp);
         self.show_backup_switch(stamp);
+        self.view.ui.cloud_backup_copy_may_be_there = self.backup_may_hold_saved_key(stamp);
     }
 
     /// The two questions, while a key waits; the key itself never.

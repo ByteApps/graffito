@@ -818,7 +818,7 @@ fn a_key_from_before_the_check_was_true_is_asked_about_once() {
 fn an_erase_removes_the_copy() {
     for availability in [Available, NotReady, NoScreenLock] {
         let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
-        assert!(p.st.backup_may_hold_this_key());
+        assert!(p.st.view.ui.cloud_backup_copy_may_be_there);
         mem.set_screen_lock(Ok(availability != NoScreenLock));
         mem.set_end_to_end(Ok(availability == Available));
         p.erase();
@@ -1058,17 +1058,108 @@ fn an_erase_of_a_lost_key_keeps_the_copy() {
     assert_eq!(p.fields(), BackupFields::default());
 }
 
-/// What the question before the erase has to ask.
+/// `UiView::cloud_backup_copy_may_be_there`, by what is known: false only where a read
+/// showed that there is none.
 #[test]
 fn whether_a_copy_can_be_there() {
-    let (mut p, _mem) = Phone::open(X, on(X), |_| ());
-    for (entry, may) in [(Entry::Unread, true), (Entry::Live(id(X)), true), (Entry::Live(id(Y)), false), (Entry::Cleared, false), (Entry::None, false)] {
-        p.backup.set(stamp(NoPlayServices, entry));
-        assert_eq!(p.st.backup_may_hold_this_key(), may, "{entry:?}");
+    let none = BackupFields { key_backup_id: Some(id(X)), ..Default::default() };
+    let off = BackupFields { key_cloud_backup: Some(false), ..none.clone() };
+    let marked = |fields: &BackupFields, m| BackupFields { key_backup_unsettled: Some(m), ..fields.clone() };
+    let paused = BackupFields { key_backup_cleared_here: Some(id(X)), key_backup_written_here: None, ..on(X) };
+    let not_asked = BackupStamp { availability: Unknown, state: Entry::None, fresh: false };
+    let (x, y, later) = (Entry::Live(id(X)), Entry::Live(id(Y)), Entry::Foreign(id("later")));
+    #[rustfmt::skip]
+    let table = [
+        // state, fields, stamp, the switch shows on, a copy may be there
+        ("on", on(X), stamp(Available, x), true, true),
+        ("on, not ready", on(X), stamp(NotReady, x), false, true),
+        ("on, no Play services", on(X), stamp(NoPlayServices, x), false, true),
+        ("on, the check failed", on(X), stamp(Unknown, x), false, true),
+        ("on, the lock is gone, not cleared yet", on(X), stamp(NoScreenLock, x), false, true),
+        ("paused, cleared, not confirmed", marked(&paused, Unsettled::Clear(id(X))), stamp(NoScreenLock, Entry::Cleared), false, true),
+        ("no choice, a copy from before", none.clone(), stamp(Available, x), false, true),
+        ("off, not cleared yet", off.clone(), stamp(Unknown, x), false, true),
+        ("off, a clear not confirmed", marked(&off, Unsettled::Clear(id(X))), stamp(Unknown, Entry::None), false, true),
+        ("a write not confirmed", marked(&on(X), Unsettled::Write(id(X))), stamp(NotReady, Entry::None), false, true),
+        ("off, an old write not confirmed", marked(&off, Unsettled::Write(id(X))), stamp(NoPlayServices, y), false, true),
+        ("not read", none.clone(), stamp(Available, Entry::Unread), false, true),
+        ("unreadable", none.clone(), stamp(Available, later), false, true),
+        ("nobody has asked", none.clone(), not_asked, false, true),
+        ("off, nothing there", off.clone(), stamp(Available, Entry::None), false, false),
+        ("off, removed", off.clone(), stamp(Available, Entry::Cleared), false, false),
+        ("on, not ready, nothing there", on(X), stamp(NotReady, Entry::None), false, false),
+        ("paused, removed", paused.clone(), stamp(NoScreenLock, Entry::Cleared), false, true),
+        ("a lock again, not ready yet", paused.clone(), stamp(NotReady, Entry::Cleared), false, true),
+        ("off after it was paused", BackupFields { key_cloud_backup: Some(false), ..paused.clone() }, stamp(NoScreenLock, Entry::Cleared), false, false),
+        ("another key's", none.clone(), stamp(Available, y), false, false),
+        ("another key's is being removed", marked(&none, Unsettled::Clear(id(Y))), stamp(Unknown, y), false, false),
+    ];
+    for (case, fields, says, shows_on, may) in table {
+        let mut p = Phone::new(Kind::BlockStore, Some(X), fields);
+        p.st.apply_unlock_result(Ok(Some(X.to_string().into())));
+        p.st.view.ui.screen = Route::Settings;
+        p.backup.set(says);
+        p.forget_calls();
+        p.settle();
+        // Only what is known already: no call to the backup or the key store for it.
+        assert_eq!(p.calls(), Vec::<&str>::new(), "{case}");
+        let u = &p.st.view.ui;
+        assert_eq!((u.icloud_backup, u.cloud_backup_copy_may_be_there), (shows_on, may), "{case}");
     }
+
+    // A lost key: its copy may be the only one, and an erase leaves it alone.
+    let (mut p, _mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
     p.st.view.onboarding.key_lost = true;
-    p.backup.set(stamp(Available, Entry::Live(id(X))));
-    assert!(!p.st.backup_may_hold_this_key());
+    p.settle();
+    assert!(!p.st.view.ui.cloud_backup_copy_may_be_there);
+
+    // A wallet that is not the saved key's own: the erase is about the saved key, whose
+    // id is in the config, or nowhere.
+    for (fields, entry, may) in [(on(X), x, true), (on(X), y, false), (BackupFields::default(), y, true), (BackupFields::default(), Entry::None, false)] {
+        let mut p = Phone::new(Kind::BlockStore, Some(X), fields);
+        p.st.activate(X, false).unwrap();
+        p.st.view.ui.screen = Route::Settings;
+        p.knows(NotReady, entry);
+        assert_eq!(p.st.view.ui.cloud_backup_copy_may_be_there, may, "{entry:?}");
+    }
+
+    // Without Google's backup, never; nor on Welcome.
+    for kind in [Kind::None, Kind::IcloudKeychain, Kind::BlockStore] {
+        let mut p = Phone::new(kind, Some(X), on(X));
+        p.knows(Available, Entry::Unread);
+        assert!(!p.st.view.ui.cloud_backup_copy_may_be_there, "{kind:?}: Welcome");
+        p.st.apply_unlock_result(Ok(Some(X.to_string().into())));
+        p.st.view.ui.screen = Route::Settings;
+        p.settle();
+        assert_eq!(p.st.view.ui.cloud_backup_copy_may_be_there, kind == Kind::BlockStore, "{kind:?}");
+    }
+}
+
+/// The same through a real store: until a clear reads back the copy counts as there, and
+/// an erase takes the answer with the wallet.
+#[test]
+fn a_copy_counts_as_there_until_its_clear_reads_back() {
+    let may = |p: &Phone| p.st.view.ui.cloud_backup_copy_may_be_there;
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    mem.next_store(StoreMode::Late { after: 100, lands: true, end: Ok(()) });
+    p.switch(false);
+    assert!(!p.st.view.ui.icloud_backup && holds(&mem, X) && may(&p));
+    mem.settle();
+    p.resume();
+    assert!(is_cleared(&mem) && !may(&p));
+
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    mem.set_screen_lock(Ok(false));
+    assert!(may(&p));
+    p.resume();
+    assert!(is_cleared(&mem) && may(&p), "paused: it comes back with a lock");
+    p.tap(UiAction::KeepCloudBackupOff);
+    p.work();
+    assert!(is_cleared(&mem) && !may(&p), "off");
+
+    let (mut p, _mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    p.erase();
+    assert!(p.st.ident.is_none() && !may(&p));
 }
 
 /// What runs by itself reads the key without a line in the log: only the load that the
@@ -1088,6 +1179,32 @@ fn a_job_reads_the_key_quietly() {
 }
 
 // ---- the words ----
+
+/// The restore turns the backup on, and Welcome sends the owner to Settings for what that
+/// means: it is said there also while the switch still shows off.
+#[test]
+fn after_a_restore_settings_says_the_risk_while_not_ready() {
+    let (mut p, mem) = Phone::real(None, BackupFields::default());
+    mem.put(&record(X), true);
+    mem.set_end_to_end(Ok(false));
+    p.probe();
+    assert!(p.st.view.onboarding.saved_key_note.ends_with(copy::RESTORE_KEEPS_BACKUP));
+    p.continue_with_saved();
+    p.tap(UiAction::ConfirmRestore(NET.as_str().into(), "0".into()));
+    p.work_past_the_limit();
+    p.tap(UiAction::SelectTab(ShellTab::Settings));
+    p.work_past_the_limit();
+    let u = &p.st.view.ui;
+    assert!(!u.icloud_backup && !u.icloud_enabled && u.cloud_backup_copy_may_be_there);
+    assert_eq!(p.note(), format!("{} {}", copy::GOOGLE_NOT_READY, copy::GOOGLE_NOT_READY_COPY_KEPT));
+    assert_eq!(u.cloud_backup_info, copy::GOOGLE_ON_SETTINGS_DETAIL);
+    // Kept off: there is no such copy to warn about. The time limit of the restore still
+    // waits, ahead of the clear.
+    p.tap(UiAction::KeepCloudBackupOff);
+    p.work_past_the_limit();
+    assert!(is_cleared(&mem));
+    assert_eq!((p.st.view.ui.cloud_backup_info.as_str(), p.st.view.ui.cloud_backup_copy_may_be_there), ("", false));
+}
 
 /// Whoever turns the backup on has read when Google may get the copy as plain text:
 /// without a screen lock, and while the check says no.

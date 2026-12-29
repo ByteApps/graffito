@@ -13171,8 +13171,11 @@ public struct UiView: Equatable, Hashable {
      */
     public var cloudBackupNote: String
     /**
-     * `in`. The detail of Settings' info hint for the row; empty on the first-run
-     * pages. When it is non-empty the row has no supporting text.
+     * `in`. The detail of Settings' info hint for the row, with the risk: there while the
+     * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
+     * Empty on the first-run pages. When it is non-empty the row has no supporting text:
+     * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
+     * with it.
      */
     public var cloudBackupInfo: String
     /**
@@ -13239,6 +13242,17 @@ public struct UiView: Equatable, Hashable {
      * `in`. Confirm runs: the key is being saved.
      */
     public var restoreConfirming: Bool
+    /**
+     * `in`. A copy of the key saved on this phone may be in this phone's Google backup,
+     * also while the switch shows off: for the question before an erase. Unknown counts
+     * as true, and so does a backup that is only paused: the copy was removed because the
+     * screen lock is gone, and the choice is still on. False: without Google's backup; with no wallet open; for a lost key, whose
+     * copy an erase leaves alone; and once a read showed no entry, a removed one or
+     * another key's, with no store about this key open. After a removal the copy online
+     * goes with the phone's next backup, which nobody can see. True is no promise that an
+     * erase removes it: a copy that Graffito can't read stays.
+     */
+    public var cloudBackupCopyMayBeThere: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -13597,8 +13611,11 @@ public struct UiView: Equatable, Hashable {
          * `in`. The switch's supporting text.
          */cloudBackupNote: String, 
         /**
-         * `in`. The detail of Settings' info hint for the row; empty on the first-run
-         * pages. When it is non-empty the row has no supporting text.
+         * `in`. The detail of Settings' info hint for the row, with the risk: there while the
+         * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
+         * Empty on the first-run pages. When it is non-empty the row has no supporting text:
+         * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
+         * with it.
          */cloudBackupInfo: String, 
         /**
          * `in`. True while the switch is off and disabled because a missing screen lock
@@ -13650,7 +13667,17 @@ public struct UiView: Equatable, Hashable {
          */restoreRefused: String, 
         /**
          * `in`. Confirm runs: the key is being saved.
-         */restoreConfirming: Bool) {
+         */restoreConfirming: Bool, 
+        /**
+         * `in`. A copy of the key saved on this phone may be in this phone's Google backup,
+         * also while the switch shows off: for the question before an erase. Unknown counts
+         * as true, and so does a backup that is only paused: the copy was removed because the
+         * screen lock is gone, and the choice is still on. False: without Google's backup; with no wallet open; for a lost key, whose
+         * copy an erase leaves alone; and once a read showed no entry, a removed one or
+         * another key's, with no store about this key open. After a removal the copy online
+         * goes with the phone's next backup, which nobody can see. True is no promise that an
+         * erase removes it: a copy that Graffito can't read stays.
+         */cloudBackupCopyMayBeThere: Bool) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
@@ -13779,6 +13806,7 @@ public struct UiView: Equatable, Hashable {
         self.restoreNetworks = restoreNetworks
         self.restoreRefused = restoreRefused
         self.restoreConfirming = restoreConfirming
+        self.cloudBackupCopyMayBeThere = cloudBackupCopyMayBeThere
     }
 
     
@@ -13924,7 +13952,8 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 restoreNetwork: FfiConverterString.read(from: &buf), 
                 restoreNetworks: FfiConverterSequenceString.read(from: &buf), 
                 restoreRefused: FfiConverterString.read(from: &buf), 
-                restoreConfirming: FfiConverterBool.read(from: &buf)
+                restoreConfirming: FfiConverterBool.read(from: &buf), 
+                cloudBackupCopyMayBeThere: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -14057,6 +14086,7 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.restoreNetworks, into: &buf)
         FfiConverterString.write(value.restoreRefused, into: &buf)
         FfiConverterBool.write(value.restoreConfirming, into: &buf)
+        FfiConverterBool.write(value.cloudBackupCopyMayBeThere, into: &buf)
     }
 }
 

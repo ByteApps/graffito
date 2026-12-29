@@ -542,6 +542,7 @@ Views {
         ],
         restore_refused: "",
         restore_confirming: true,
+        cloud_backup_copy_may_be_there: false,
     },
     modals: ModalsView {
         ready: true,
