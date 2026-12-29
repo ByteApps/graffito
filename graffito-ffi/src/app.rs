@@ -51,7 +51,7 @@ pub fn contract_version() -> u32 {
 }
 
 /// Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
-/// the 28 screens, then the modals.
+/// the 31 screens, then the modals.
 #[uniffi::export]
 pub fn fixture_names() -> Vec<String> {
     graffito_shell::fixture_names().iter().map(|s| s.to_string()).collect()
@@ -93,6 +93,10 @@ pub enum ViewSection {
     /// Real mode: the shell thread died (a panic outside a handler). Sent once;
     /// afterwards `is_alive()` is false and `dispatch` is dropped. Not a view.
     Failed,
+    /// The new notebooks: the list, the open one, "Add bitcoin".
+    NbkList,
+    Nbk,
+    NbkAddBitcoin,
 }
 
 /// The sections a late subscriber is replayed: every section that differs
@@ -220,6 +224,15 @@ pub fn diff_sections(old: &Views, new: &Views) -> Vec<ViewSection> {
     }
     if old.notebooks != new.notebooks {
         out.push(ViewSection::Notebooks);
+    }
+    if old.nbk_list != new.nbk_list {
+        out.push(ViewSection::NbkList);
+    }
+    if old.nbk != new.nbk {
+        out.push(ViewSection::Nbk);
+    }
+    if old.nbk_add_bitcoin != new.nbk_add_bitcoin {
+        out.push(ViewSection::NbkAddBitcoin);
     }
     out
 }
@@ -497,6 +510,7 @@ impl GraffitoApp {
                 // Also on a phone without a screen lock.
                 asks_before_import: cfg!(target_os = "android"),
                 asks_import_questions: config.asks_import_questions,
+                new_notebooks: config.new_notebooks,
             },
             fail_boot: test.fail_boot,
             // A test of this crate that names no node has none.
@@ -928,6 +942,18 @@ impl GraffitoApp {
 
     pub fn notebooks(&self) -> NotebooksView {
         self.shared.state.lock().unwrap().views.notebooks.clone()
+    }
+
+    pub fn nbk_list(&self) -> NbkListView {
+        self.shared.state.lock().unwrap().views.nbk_list.clone()
+    }
+
+    pub fn nbk(&self) -> NbkView {
+        self.shared.state.lock().unwrap().views.nbk.clone()
+    }
+
+    pub fn nbk_add_bitcoin(&self) -> NbkAddBitcoinView {
+        self.shared.state.lock().unwrap().views.nbk_add_bitcoin.clone()
     }
 
     // --- spike demo ---

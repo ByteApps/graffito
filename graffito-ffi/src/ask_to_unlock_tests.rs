@@ -10,7 +10,7 @@ fn launch(dir: &std::path::Path, host: &Arc<RecHost>, cancel_boot_unlock: bool) 
         network: Some("testnet4".into()),
         block_screenshots_default: false,
         can_ask_to_unlock: true,
-        asks_import_questions: false,
+        asks_import_questions: false, new_notebooks: false,
     };
     start_app(config, host.clone(), RealOpts { offline: true, cancel_boot_unlock, ..Default::default() }).expect("launch")
 }
@@ -103,7 +103,7 @@ fn a_value_sent_before_the_return_counts_for_it() {
         network: Some("testnet4".into()),
         block_screenshots_default: false,
         can_ask_to_unlock: false,
-        asks_import_questions: false,
+        asks_import_questions: false, new_notebooks: false,
     };
     let app = start_app(config, f.host.clone(), RealOpts { offline: true, ..Default::default() }).expect("launch");
     app.entered_background();

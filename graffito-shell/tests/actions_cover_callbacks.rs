@@ -115,7 +115,9 @@ fn every_global_with_callbacks_has_a_complete_action_enum() {
 
 #[test]
 fn top_level_action_wraps_every_action_enum() {
-    let top = variants("Action");
+    let mut top = variants("Action");
+    // The one group of pages that Slint does not have.
+    assert!(top.remove("Nbk") && ACTIONS.contains("pub enum NbkAction {"), "Action::Nbk");
     let expected: BTreeSet<String> = all_globals()
         .into_iter()
         .filter(|g| !callbacks(g).is_empty())

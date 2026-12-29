@@ -30,7 +30,8 @@ extension Route {
         switch self {
         case .onboarding, .entropySource, .dice, .backupWords, .quiz, .importKey:
             return .flow
-        case .notebooks, .home, .note, .compose, .contacts, .payFrom, .change, .confirm:
+        case .notebooks, .home, .note, .compose, .contacts, .payFrom, .change, .confirm,
+             .nbkList, .nbkNotebook, .nbkAddBitcoin:
             return .notes
         case .coins, .activity, .sweep, .fundingWallets, .fundingWallet, .exportPsbt, .importSignedPsbt:
             return .wallet
@@ -57,7 +58,7 @@ enum AppSection: Hashable, CaseIterable {
     var roots: [Route] {
         switch self {
         case .flow: [.onboarding]
-        case .notes: [.notebooks]
+        case .notes: [.notebooks, .nbkList]
         case .wallet: [.coins, .activity]
         case .settings: [.settings]
         }

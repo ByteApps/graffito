@@ -1199,6 +1199,12 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     
     func modals()  -> ModalsView
     
+    func nbk()  -> NbkView
+    
+    func nbkAddBitcoin()  -> NbkAddBitcoinView
+    
+    func nbkList()  -> NbkListView
+    
     func note()  -> NoteView
     
     func notebooks()  -> NotebooksView
@@ -1711,6 +1717,33 @@ open func modals() -> ModalsView  {
     return try!  FfiConverterTypeModalsView_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_graffitoapp_modals(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbk() -> NbkView  {
+    return try!  FfiConverterTypeNbkView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkAddBitcoin() -> NbkAddBitcoinView  {
+    return try!  FfiConverterTypeNbkAddBitcoinView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_add_bitcoin(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkList() -> NbkListView  {
+    return try!  FfiConverterTypeNbkListView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_list(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -2955,6 +2988,11 @@ public struct AppConfig: Equatable, Hashable {
      * none is raised and an import goes on as before.
      */
     public var asksImportQuestions: Bool
+    /**
+     * Offers the new notebooks (`NbkListView::offered`). `false` (the default) in
+     * every build until they are done; no store build may set it.
+     */
+    public var newNotebooks: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2992,12 +3030,17 @@ public struct AppConfig: Equatable, Hashable {
          * (`ImportQuestion::ReplaceKey`, after the first). `false` (the default)
          * for a screen that does not know the question: it could not answer, so
          * none is raised and an import goes on as before.
-         */asksImportQuestions: Bool = false) {
+         */asksImportQuestions: Bool = false, 
+        /**
+         * Offers the new notebooks (`NbkListView::offered`). `false` (the default) in
+         * every build until they are done; no store build may set it.
+         */newNotebooks: Bool = false) {
         self.dataDir = dataDir
         self.network = network
         self.blockScreenshotsDefault = blockScreenshotsDefault
         self.canAskToUnlock = canAskToUnlock
         self.asksImportQuestions = asksImportQuestions
+        self.newNotebooks = newNotebooks
     }
 
     
@@ -3020,7 +3063,8 @@ public struct FfiConverterTypeAppConfig: FfiConverterRustBuffer {
                 network: FfiConverterOptionString.read(from: &buf), 
                 blockScreenshotsDefault: FfiConverterBool.read(from: &buf), 
                 canAskToUnlock: FfiConverterBool.read(from: &buf), 
-                asksImportQuestions: FfiConverterBool.read(from: &buf)
+                asksImportQuestions: FfiConverterBool.read(from: &buf), 
+                newNotebooks: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3030,6 +3074,7 @@ public struct FfiConverterTypeAppConfig: FfiConverterRustBuffer {
         FfiConverterBool.write(value.blockScreenshotsDefault, into: &buf)
         FfiConverterBool.write(value.canAskToUnlock, into: &buf)
         FfiConverterBool.write(value.asksImportQuestions, into: &buf)
+        FfiConverterBool.write(value.newNotebooks, into: &buf)
     }
 }
 
@@ -3690,6 +3735,12 @@ public enum ViewSection: Equatable, Hashable {
      * afterwards `is_alive()` is false and `dispatch` is dropped. Not a view.
      */
     case failed
+    /**
+     * The new notebooks: the list, the open one, "Add bitcoin".
+     */
+    case nbkList
+    case nbk
+    case nbkAddBitcoin
 
 
 
@@ -3772,6 +3823,12 @@ public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
         case 30: return .notebooks
         
         case 31: return .failed
+        
+        case 32: return .nbkList
+        
+        case 33: return .nbk
+        
+        case 34: return .nbkAddBitcoin
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -3903,6 +3960,18 @@ public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
         
         case .failed:
             writeInt(&buf, Int32(31))
+        
+        
+        case .nbkList:
+            writeInt(&buf, Int32(32))
+        
+        
+        case .nbk:
+            writeInt(&buf, Int32(33))
+        
+        
+        case .nbkAddBitcoin:
+            writeInt(&buf, Int32(34))
         
         }
     }
@@ -4266,7 +4335,7 @@ public func contractVersion() -> UInt32  {
 }
 /**
  * Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
- * the 28 screens, then the modals.
+ * the 31 screens, then the modals.
  */
 public func fixtureNames() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
@@ -4309,7 +4378,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_func_contract_version() != 53584) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_func_fixture_names() != 36366) {
+    if (uniffi_graffito_ffi_checksum_func_fixture_names() != 37579) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 42134) {
@@ -4406,6 +4475,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_modals() != 59847) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk() != 28578) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_add_bitcoin() != 60258) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_list() != 50927) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_note() != 33317) {

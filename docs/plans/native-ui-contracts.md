@@ -131,7 +131,7 @@ view types through the generated typealiases):
 The one list every platform sets on its elements and every flow names. It is
 generated, never typed per platform: `graffito-shell/src/ids.rs`.
 
-- `screen.<route>`: one per `Route` (28), kebab-case fixture name.
+- `screen.<route>`: one per `Route` (31), kebab-case fixture name.
 - `modal.<name>`: one per `Modal` (16), kebab-case without `modal-`.
 - `<global>.<action>`: one per variant of every `…Action` enum in
   `action.rs`, both kebab-case (`onboarding.door-create`,

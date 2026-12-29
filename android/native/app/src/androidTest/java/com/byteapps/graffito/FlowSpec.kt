@@ -250,8 +250,19 @@ val stateVariantFixtures: Set<String> = setOf(
     "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
     "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
     "welcome-restore-ended", "welcome-restore-not-stored", "welcome-restore-stored-not-opened",
+    "nbk-list-empty", "nbk-list-searching", "nbk-list-search-stopped", "nbk-list-states",
+    "nbk-list-locked", "nbk-list-two-unused", "nbk-list-making", "nbk-list-archived", "nbk-list-long",
+    "nbk-notebook-empty", "nbk-notebook-searching", "nbk-notebook-search-stopped",
+    "nbk-notebook-server-searching", "nbk-notebook-unreachable", "nbk-notebook-node-too-old",
+    "nbk-notebook-node-deleted-blocks", "nbk-notebook-locked", "nbk-notebook-opening",
+    "nbk-notebook-newer-app", "nbk-notebook-file-missing", "nbk-notebook-file-set-aside",
+    "nbk-notebook-senders", "nbk-notebook-closed-notes", "nbk-notebook-waiting", "nbk-notebook-lost",
+    "nbk-notebook-waits-search", "nbk-notebook-waits-cards", "nbk-notebook-waits-file",
+    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
+    "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
+    "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
 )
 
-/** The fixtures that are one per route (the 28 screens). */
+/** The fixtures that are one per route (the 31 screens). */
 fun routeFixtureNames(): List<String> =
     uniffi.graffito_ffi.fixtureNames().filter { !it.startsWith("modal-") && it !in stateVariantFixtures }

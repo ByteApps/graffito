@@ -41,6 +41,7 @@ record AppConfig
   block_screenshots_default: bool
   can_ask_to_unlock: bool
   asks_import_questions: bool
+  new_notebooks: bool
 record BackupWordsView
   advanced_expanded: bool
   entropy_salt: Secret
@@ -240,6 +241,106 @@ record NbPickRow
   index: i32
   name: String
   addr: String
+record NbkAddBitcoinView
+  number: u32
+  name: String
+  state: NbkAddress
+  intro: String
+  address: String
+  address_qr: QrMatrix
+  address_note: String
+  notice: NbkNotice
+  old_address_button: String
+  copy_button: String
+  incoming: Vec<NbkIncoming>
+record NbkCard
+  key: String
+  number: Option<u8>
+  name: String
+record NbkIncoming
+  id: String
+  sats: u64
+  line: String
+record NbkListView
+  offered: bool
+  status: NbkStatus
+  notice: NbkNotice
+  rows: Vec<NbkRow>
+  archived: Vec<NbkRow>
+  empty_text: String
+  new_notebook: NbkNew
+  new_text: String
+record NbkLost
+  id: String
+  what: NbkSent
+  what_line: String
+  why: NbkWhyLost
+  text: String
+record NbkMissing
+  steps: Vec<String>
+  cards: Vec<NbkCard>
+  text: String
+record NbkNote
+  id: String
+  from: NbkFrom
+  not_sure: Option<NbkNotSure>
+  by_you: NbkByYou
+  from_line: String
+  from_detail: String
+  kind: NbkKind
+  kind_line: String
+  closed: Option<NbkClosed>
+  text: String
+  place: NbkPlace
+  place_line: String
+  unread: bool
+record NbkNotice
+  title: String
+  text: String
+  button: String
+  way_out: NbkWayOut
+record NbkPerson
+  contact: u32
+  name: String
+record NbkRow
+  number: u32
+  name: String
+  sats: Option<u64>
+  notes: Option<u32>
+  line: String
+  newest: NbkNewest
+  snippet: String
+  unread: Option<u32>
+  status: NbkStatus
+  status_line: String
+record NbkView
+  number: u32
+  name: String
+  status: NbkStatus
+  notice: NbkNotice
+  sats: Option<u64>
+  bitcoin_line: String
+  can_add_bitcoin: bool
+  notes: Vec<NbkNote>
+  empty: NbkNotice
+  unfinished: bool
+  waits_for: Vec<NbkWaitsFor>
+  waiting: Vec<NbkWaiting>
+  lost: Vec<NbkLost>
+  gone_cards: Vec<NbkCard>
+  gone_cards_text: String
+  missing: NbkMissing
+record NbkWaiting
+  id: String
+  what: NbkSent
+  what_line: String
+  sent: bool
+  text: String
+  give_up: NbkGiveUp
+record NbkWaitsFor
+  why: NbkWhy
+  stops: NbkStops
+  notice: NbkNotice
 record NoteItem
   id: String
   title: String
@@ -630,6 +731,7 @@ enum Action
   FundingWallets(FundingWalletsAction)
   ImportSignedPsbt(ImportSignedPsbtAction)
   Notebooks(NotebooksAction)
+  Nbk(NbkAction)
 enum ActivityAction
   ActBumpOpen(String, bool)
 enum ActivityKind
@@ -787,6 +889,167 @@ enum ModalsAction
   ResetIdentity
   OversizeBump
   NbRenameSave(String)
+enum NbkAction
+  RefreshList
+  Unlock
+  Open(u32)
+  Create(String)
+  RenameStart(u32)
+  Archive(u32, bool)
+  Refresh
+  SearchAgain(u32)
+  AddBitcoin
+  UseOldAddress
+  GiveUp(String)
+  ToldOfLost(Vec<String>)
+  ToldOfCards(Vec<String>)
+  LetGoMissing(Vec<String>, Vec<String>)
+  NameCard(String)
+enum NbkAddress
+  NotAsked
+  NotYet(why: NbkNoAddress)
+  New
+  ShownAgain
+  FreshAfterUsed
+  UsedAnyway
+enum NbkByYou
+  Nothing
+  Verified
+  Picked(person: NbkPerson)
+enum NbkClosed
+  Locked
+  PasswordNeeded
+  NoPairKeyYet
+  Damaged
+  NotForUs
+  NotYet
+enum NbkFrom
+  Unknown
+  Myself
+  Contact(person: NbkPerson, proof: NbkProof)
+  NotebookOf(person: NbkPerson)
+  SaysItIsFrom(person: NbkPerson)
+  NotOpen(notebook_of: Option<NbkPerson>)
+enum NbkGiveUp
+  NotOffered
+  Offered
+  AfterRestart
+enum NbkKind
+  Public
+  Private(password: bool)
+  Card
+  End
+  CannotRead
+enum NbkNew
+  NotAsked
+  Ready
+  Making
+  Refused(why: NbkWhyNoNew)
+enum NbkNewest
+  NotKnown
+  NoNotes
+  Private
+  Public
+enum NbkNoAddress
+  Locked
+  StillSearching
+  TooManyUnpaid
+  NewerApp
+  DiskRefused
+enum NbkNodeCannot
+  TooOld
+  OldBlocksDeleted
+enum NbkNotReadable
+  Locked
+  Opening
+  NewerApp
+  FileMissing
+  FileSetAside
+  DiskRefused
+enum NbkNotSure
+  Waiting
+  NotChecked
+  ServerContradictsItself
+  ChainBroken
+  ChainEnded
+  SeveralContacts
+  NotOnChain
+enum NbkPlace
+  Waiting
+  InBlock(height: u64, confirmations: Option<u32>)
+  Final(height: u64)
+enum NbkProof
+  SenderProof
+  Chain
+  ChainNamesAnotherCard
+enum NbkSent
+  Public
+  ToContacts(password: bool)
+  Myself(password: bool)
+  Card
+  CardHash
+  Payment
+  End
+enum NbkStatus
+  NotAsked
+  UpToDate
+  Searching(first: bool, own_node: bool)
+  SearchStopped(own_node: bool)
+  ServerUnreachable(own_node: bool)
+  NodeCannot(why: NbkNodeCannot)
+  NotReadable(why: NbkNotReadable)
+  NeedsOwner
+enum NbkStops
+  Nothing
+  UntilSeen
+  PrivateNotes
+  Everything
+enum NbkWayOut
+  Nothing
+  Unlock
+  TryAgain
+  SearchAgain
+  AddBitcoin
+  LookAtLost
+  NameCard
+  RecordCard
+enum NbkWhy
+  SentNotFound
+  TwoSpends
+  SignatureWrong
+  OrderNotKnown
+  ScanIncomplete
+  ChainEnded
+  ChainBroken
+  ChainPassedOn
+  CardsMadeAgain
+  CardNameNeeded
+  CardMissing
+  CardChainNotOpen
+  CardWithoutProof
+  DiskRefused
+  FilesBusy
+  BackupNotOff
+  FileChanged
+  EarlierNotSure
+  LostNotTold
+  ServerProofWrong
+  AddressesWrong
+  ProgramError
+enum NbkWhyLost
+  CoinSpent(confirmations: u32)
+  CoinNeverMade(confirmations: u32)
+  BuiltOnLost
+  GivenUp
+enum NbkWhyNoNew
+  TwoUnused
+  Locked
+  StillSearching
+  SearchStopped
+  ServerUnreachable
+  NodeCannot
+  NewerApp
+  DiskRefused
 enum NoteAction
   UnlockNote
   OpenNoteWeb
@@ -878,6 +1141,9 @@ enum Route
   EntropySource
   Dice
   QuantumKeys
+  NbkList
+  NbkNotebook
+  NbkAddBitcoin
 enum ScanPurpose
   ImportKey
   Contact
@@ -1150,6 +1416,9 @@ enum ViewSection
   ImportSignedPsbt
   Notebooks
   Failed
+  NbkList
+  Nbk
+  NbkAddBitcoin
 custom QrMatrix = QrMatrixData
 custom Secret = SecretText
 custom SecretList = SecretTextList
@@ -1193,6 +1462,9 @@ object GraffitoApp
   method is_alive() -> bool
   method load_fixture(name: String) throws GraffitoError
   method modals() -> ModalsView
+  method nbk() -> NbkView
+  method nbk_add_bitcoin() -> NbkAddBitcoinView
+  method nbk_list() -> NbkListView
   method note() -> NoteView
   method notebooks() -> NotebooksView
   method onboarding() -> OnboardingView

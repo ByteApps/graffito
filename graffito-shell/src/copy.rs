@@ -2,6 +2,8 @@
 //! (the Slint app and the native apps) show from the shared shell. One place,
 //! no dependencies, so the fixture builds the same text the real code does.
 
+pub mod notebooks;
+
 /// Group digits with thousands separators: 4603 -> "4,603".
 pub fn commas(n: u64) -> String {
     let s = n.to_string();

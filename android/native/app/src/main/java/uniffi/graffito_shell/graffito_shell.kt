@@ -966,6 +966,33 @@ object NoHandle
 /**
  * @suppress
  */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    fun lift(value: Int): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterUInt: FfiConverter<UInt, Int> {
     override fun lift(value: Int): UInt {
         return value.toUInt()
@@ -3480,6 +3507,967 @@ public object FfiConverterTypeNbPickRow: FfiConverterRustBuffer<NbPickRow> {
             FfiConverterInt.write(value.`index`, buf)
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`addr`, buf)
+    }
+}
+
+
+
+/**
+ * Page "Add bitcoin" (`Route::NbkAddBitcoin`).
+ */
+data class NbkAddBitcoinView (
+    var `number`: kotlin.UInt
+    , 
+    var `name`: kotlin.String
+    , 
+    var `state`: NbkAddress
+    , 
+    /**
+     * "Send bitcoin to this address to add it to “Diary”."
+     */
+    var `intro`: kotlin.String
+    , 
+    /**
+     * Empty while there is none. Copy with `UiAction::CopyText`; the client shares it.
+     */
+    var `address`: kotlin.String
+    , 
+    /**
+     * The address as a QR code, in capitals as on the old receive page.
+     */
+    var `addressQr`: QrMatrix
+    , 
+    /**
+     * Under the address.
+     */
+    var `addressNote`: kotlin.String
+    , 
+    /**
+     * About a used address, or why there is none.
+     */
+    var `notice`: NbkNotice
+    , 
+    /**
+     * Empty: not offered. `NbkAction::UseOldAddress`.
+     */
+    var `oldAddressButton`: kotlin.String
+    , 
+    /**
+     * "Copy address" or "Copy new address".
+     */
+    var `copyButton`: kotlin.String
+    , 
+    var `incoming`: List<NbkIncoming>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkAddBitcoinView: FfiConverterRustBuffer<NbkAddBitcoinView> {
+    override fun read(buf: ByteBuffer): NbkAddBitcoinView {
+        return NbkAddBitcoinView(
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkAddress.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeQrMatrix.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkIncoming.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkAddBitcoinView) = (
+            FfiConverterUInt.allocationSize(value.`number`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterTypeNbkAddress.allocationSize(value.`state`) +
+            FfiConverterString.allocationSize(value.`intro`) +
+            FfiConverterString.allocationSize(value.`address`) +
+            FfiConverterTypeQrMatrix.allocationSize(value.`addressQr`) +
+            FfiConverterString.allocationSize(value.`addressNote`) +
+            FfiConverterTypeNbkNotice.allocationSize(value.`notice`) +
+            FfiConverterString.allocationSize(value.`oldAddressButton`) +
+            FfiConverterString.allocationSize(value.`copyButton`) +
+            FfiConverterSequenceTypeNbkIncoming.allocationSize(value.`incoming`)
+    )
+
+    override fun write(value: NbkAddBitcoinView, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`number`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterTypeNbkAddress.write(value.`state`, buf)
+            FfiConverterString.write(value.`intro`, buf)
+            FfiConverterString.write(value.`address`, buf)
+            FfiConverterTypeQrMatrix.write(value.`addressQr`, buf)
+            FfiConverterString.write(value.`addressNote`, buf)
+            FfiConverterTypeNbkNotice.write(value.`notice`, buf)
+            FfiConverterString.write(value.`oldAddressButton`, buf)
+            FfiConverterString.write(value.`copyButton`, buf)
+            FfiConverterSequenceTypeNbkIncoming.write(value.`incoming`, buf)
+    }
+}
+
+
+
+/**
+ * An own contact card that is not on the chain any more, or not found.
+ */
+data class NbkCard (
+    /**
+     * Opaque. It goes back in `ToldOfCards` or `LetGoMissing`, and is never shown.
+     */
+    var `key`: kotlin.String
+    , 
+    /**
+     * `None`: the notebook knows neither its number nor its name.
+     */
+    var `number`: kotlin.UByte?
+    , 
+    var `name`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkCard: FfiConverterRustBuffer<NbkCard> {
+    override fun read(buf: ByteBuffer): NbkCard {
+        return NbkCard(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkCard) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterOptionalUByte.allocationSize(value.`number`) +
+            FfiConverterString.allocationSize(value.`name`)
+    )
+
+    override fun write(value: NbkCard, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterOptionalUByte.write(value.`number`, buf)
+            FfiConverterString.write(value.`name`, buf)
+    }
+}
+
+
+
+/**
+ * A payment to the notebook that is in no block.
+ */
+data class NbkIncoming (
+    var `id`: kotlin.String
+    , 
+    var `sats`: kotlin.ULong
+    , 
+    var `line`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkIncoming: FfiConverterRustBuffer<NbkIncoming> {
+    override fun read(buf: ByteBuffer): NbkIncoming {
+        return NbkIncoming(
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkIncoming) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterULong.allocationSize(value.`sats`) +
+            FfiConverterString.allocationSize(value.`line`)
+    )
+
+    override fun write(value: NbkIncoming, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterULong.write(value.`sats`, buf)
+            FfiConverterString.write(value.`line`, buf)
+    }
+}
+
+
+
+/**
+ * Page "Notebooks" (`Route::NbkList`).
+ */
+data class NbkListView (
+    /**
+     * This build shows the new notebooks (`AppConfig::new_notebooks`). False: none of their
+     * pages opens and the actions do nothing.
+     */
+    var `offered`: kotlin.Boolean
+    , 
+    /**
+     * Of the search for notebooks. Each row has its own.
+     */
+    var `status`: NbkStatus
+    , 
+    var `notice`: NbkNotice
+    , 
+    var `rows`: List<NbkRow>
+    , 
+    var `archived`: List<NbkRow>
+    , 
+    /**
+     * Shown instead of `rows` when there is none.
+     */
+    var `emptyText`: kotlin.String
+    , 
+    var `newNotebook`: NbkNew
+    , 
+    /**
+     * Under the button. Empty unless refused.
+     */
+    var `newText`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkListView: FfiConverterRustBuffer<NbkListView> {
+    override fun read(buf: ByteBuffer): NbkListView {
+        return NbkListView(
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeNbkStatus.read(buf),
+            FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterSequenceTypeNbkRow.read(buf),
+            FfiConverterSequenceTypeNbkRow.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkNew.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkListView) = (
+            FfiConverterBoolean.allocationSize(value.`offered`) +
+            FfiConverterTypeNbkStatus.allocationSize(value.`status`) +
+            FfiConverterTypeNbkNotice.allocationSize(value.`notice`) +
+            FfiConverterSequenceTypeNbkRow.allocationSize(value.`rows`) +
+            FfiConverterSequenceTypeNbkRow.allocationSize(value.`archived`) +
+            FfiConverterString.allocationSize(value.`emptyText`) +
+            FfiConverterTypeNbkNew.allocationSize(value.`newNotebook`) +
+            FfiConverterString.allocationSize(value.`newText`)
+    )
+
+    override fun write(value: NbkListView, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`offered`, buf)
+            FfiConverterTypeNbkStatus.write(value.`status`, buf)
+            FfiConverterTypeNbkNotice.write(value.`notice`, buf)
+            FfiConverterSequenceTypeNbkRow.write(value.`rows`, buf)
+            FfiConverterSequenceTypeNbkRow.write(value.`archived`, buf)
+            FfiConverterString.write(value.`emptyText`, buf)
+            FfiConverterTypeNbkNew.write(value.`newNotebook`, buf)
+            FfiConverterString.write(value.`newText`, buf)
+    }
+}
+
+
+
+/**
+ * An own transaction that was lost and of which the owner was not told. Any of them may still
+ * arrive.
+ */
+data class NbkLost (
+    var `id`: kotlin.String
+    , 
+    var `what`: NbkSent
+    , 
+    var `whatLine`: kotlin.String
+    , 
+    var `why`: NbkWhyLost
+    , 
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkLost: FfiConverterRustBuffer<NbkLost> {
+    override fun read(buf: ByteBuffer): NbkLost {
+        return NbkLost(
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkSent.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkWhyLost.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkLost) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeNbkSent.allocationSize(value.`what`) +
+            FfiConverterString.allocationSize(value.`whatLine`) +
+            FfiConverterTypeNbkWhyLost.allocationSize(value.`why`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: NbkLost, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeNbkSent.write(value.`what`, buf)
+            FfiConverterString.write(value.`whatLine`, buf)
+            FfiConverterTypeNbkWhyLost.write(value.`why`, buf)
+            FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
+/**
+ * What the book of the notebook has and a search of the whole notebook did not find.
+ */
+data class NbkMissing (
+    /**
+     * Ids of transactions.
+     */
+    var `steps`: List<kotlin.String>
+    , 
+    var `cards`: List<NbkCard>
+    , 
+    /**
+     * Empty: nothing is missing.
+     */
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkMissing: FfiConverterRustBuffer<NbkMissing> {
+    override fun read(buf: ByteBuffer): NbkMissing {
+        return NbkMissing(
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceTypeNbkCard.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkMissing) = (
+            FfiConverterSequenceString.allocationSize(value.`steps`) +
+            FfiConverterSequenceTypeNbkCard.allocationSize(value.`cards`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: NbkMissing, buf: ByteBuffer) {
+            FfiConverterSequenceString.write(value.`steps`, buf)
+            FfiConverterSequenceTypeNbkCard.write(value.`cards`, buf)
+            FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
+/**
+ * A note of the notebook.
+ */
+data class NbkNote (
+    /**
+     * The id of its transaction.
+     */
+    var `id`: kotlin.String
+    , 
+    var `from`: NbkFrom
+    , 
+    var `notSure`: NbkNotSure?
+    , 
+    var `byYou`: NbkByYou
+    , 
+    /**
+     * "From Ana", "Says it’s from Ana", "You". The only place where a sender is named.
+     */
+    var `fromLine`: kotlin.String
+    , 
+    /**
+     * The warning or the reason under it. Empty: none.
+     */
+    var `fromDetail`: kotlin.String
+    , 
+    var `kind`: NbkKind
+    , 
+    /**
+     * "Private" or "Public"; empty for the other kinds.
+     */
+    var `kindLine`: kotlin.String
+    , 
+    /**
+     * `Some`: `text` says why it is not open.
+     */
+    var `closed`: NbkClosed?
+    , 
+    /**
+     * The note, or what is shown in its place. The opened text of a private note is here too:
+     * hide the page from screenshots as the note page does.
+     */
+    var `text`: kotlin.String
+    , 
+    var `place`: NbkPlace
+    , 
+    /**
+     * "Pending" or "Block 231,408".
+     */
+    var `placeLine`: kotlin.String
+    , 
+    var `unread`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
+    override fun read(buf: ByteBuffer): NbkNote {
+        return NbkNote(
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkFrom.read(buf),
+            FfiConverterOptionalTypeNbkNotSure.read(buf),
+            FfiConverterTypeNbkByYou.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkKind.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalTypeNbkClosed.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkPlace.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkNote) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeNbkFrom.allocationSize(value.`from`) +
+            FfiConverterOptionalTypeNbkNotSure.allocationSize(value.`notSure`) +
+            FfiConverterTypeNbkByYou.allocationSize(value.`byYou`) +
+            FfiConverterString.allocationSize(value.`fromLine`) +
+            FfiConverterString.allocationSize(value.`fromDetail`) +
+            FfiConverterTypeNbkKind.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`kindLine`) +
+            FfiConverterOptionalTypeNbkClosed.allocationSize(value.`closed`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterTypeNbkPlace.allocationSize(value.`place`) +
+            FfiConverterString.allocationSize(value.`placeLine`) +
+            FfiConverterBoolean.allocationSize(value.`unread`)
+    )
+
+    override fun write(value: NbkNote, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeNbkFrom.write(value.`from`, buf)
+            FfiConverterOptionalTypeNbkNotSure.write(value.`notSure`, buf)
+            FfiConverterTypeNbkByYou.write(value.`byYou`, buf)
+            FfiConverterString.write(value.`fromLine`, buf)
+            FfiConverterString.write(value.`fromDetail`, buf)
+            FfiConverterTypeNbkKind.write(value.`kind`, buf)
+            FfiConverterString.write(value.`kindLine`, buf)
+            FfiConverterOptionalTypeNbkClosed.write(value.`closed`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterTypeNbkPlace.write(value.`place`, buf)
+            FfiConverterString.write(value.`placeLine`, buf)
+            FfiConverterBoolean.write(value.`unread`, buf)
+    }
+}
+
+
+
+/**
+ * A text with an optional button. Empty `title` and `text`: nothing to show. Empty `button`: none.
+ */
+data class NbkNotice (
+    var `title`: kotlin.String
+    , 
+    var `text`: kotlin.String
+    , 
+    var `button`: kotlin.String
+    , 
+    var `wayOut`: NbkWayOut
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNotice: FfiConverterRustBuffer<NbkNotice> {
+    override fun read(buf: ByteBuffer): NbkNotice {
+        return NbkNotice(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkWayOut.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkNotice) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterString.allocationSize(value.`button`) +
+            FfiConverterTypeNbkWayOut.allocationSize(value.`wayOut`)
+    )
+
+    override fun write(value: NbkNotice, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterString.write(value.`button`, buf)
+            FfiConverterTypeNbkWayOut.write(value.`wayOut`, buf)
+    }
+}
+
+
+
+/**
+ * A contact with the name that the owner gave.
+ */
+data class NbkPerson (
+    /**
+     * The app's own number for the contact.
+     */
+    var `contact`: kotlin.UInt
+    , 
+    var `name`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkPerson: FfiConverterRustBuffer<NbkPerson> {
+    override fun read(buf: ByteBuffer): NbkPerson {
+        return NbkPerson(
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkPerson) = (
+            FfiConverterUInt.allocationSize(value.`contact`) +
+            FfiConverterString.allocationSize(value.`name`)
+    )
+
+    override fun write(value: NbkPerson, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`contact`, buf)
+            FfiConverterString.write(value.`name`, buf)
+    }
+}
+
+
+
+/**
+ * A row of the list.
+ */
+data class NbkRow (
+    /**
+     * The number of the notebook: what the actions take. Never the place in the list.
+     */
+    var `number`: kotlin.UInt
+    , 
+    var `name`: kotlin.String
+    , 
+    /**
+     * `None`: never searched, so not known. Never shown as 0.
+     */
+    var `sats`: kotlin.ULong?
+    , 
+    /**
+     * `None` as for `sats`.
+     */
+    var `notes`: kotlin.UInt?
+    , 
+    /**
+     * "24,300 sats · 12 notes" or "Not known yet".
+     */
+    var `line`: kotlin.String
+    , 
+    var `newest`: NbkNewest
+    , 
+    /**
+     * Under the name: the text of a public note, "Private note" or "No notes yet".
+     */
+    var `snippet`: kotlin.String
+    , 
+    /**
+     * `None`: not known while Graffito is locked.
+     */
+    var `unread`: kotlin.UInt?
+    , 
+    var `status`: NbkStatus
+    , 
+    /**
+     * The status in a few words. Empty when up to date.
+     */
+    var `statusLine`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkRow: FfiConverterRustBuffer<NbkRow> {
+    override fun read(buf: ByteBuffer): NbkRow {
+        return NbkRow(
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkNewest.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterTypeNbkStatus.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkRow) = (
+            FfiConverterUInt.allocationSize(value.`number`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalULong.allocationSize(value.`sats`) +
+            FfiConverterOptionalUInt.allocationSize(value.`notes`) +
+            FfiConverterString.allocationSize(value.`line`) +
+            FfiConverterTypeNbkNewest.allocationSize(value.`newest`) +
+            FfiConverterString.allocationSize(value.`snippet`) +
+            FfiConverterOptionalUInt.allocationSize(value.`unread`) +
+            FfiConverterTypeNbkStatus.allocationSize(value.`status`) +
+            FfiConverterString.allocationSize(value.`statusLine`)
+    )
+
+    override fun write(value: NbkRow, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`number`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalULong.write(value.`sats`, buf)
+            FfiConverterOptionalUInt.write(value.`notes`, buf)
+            FfiConverterString.write(value.`line`, buf)
+            FfiConverterTypeNbkNewest.write(value.`newest`, buf)
+            FfiConverterString.write(value.`snippet`, buf)
+            FfiConverterOptionalUInt.write(value.`unread`, buf)
+            FfiConverterTypeNbkStatus.write(value.`status`, buf)
+            FfiConverterString.write(value.`statusLine`, buf)
+    }
+}
+
+
+
+/**
+ * Page of one notebook (`Route::NbkNotebook`).
+ */
+data class NbkView (
+    var `number`: kotlin.UInt
+    , 
+    var `name`: kotlin.String
+    , 
+    var `status`: NbkStatus
+    , 
+    var `notice`: NbkNotice
+    , 
+    /**
+     * `None`: never searched, so not known. Never shown as 0.
+     */
+    var `sats`: kotlin.ULong?
+    , 
+    /**
+     * "24,300 sats" or "Not known yet".
+     */
+    var `bitcoinLine`: kotlin.String
+    , 
+    var `canAddBitcoin`: kotlin.Boolean
+    , 
+    /**
+     * The newest first, so a waiting one is at the top. The engine gives the latest last.
+     */
+    var `notes`: List<NbkNote>
+    , 
+    /**
+     * Instead of the notes when there is none. Empty while that is not known.
+     */
+    var `empty`: NbkNotice
+    , 
+    /**
+     * Some received notes were not tried yet: refresh again.
+     */
+    var `unfinished`: kotlin.Boolean
+    , 
+    /**
+     * The most pressing first. Empty: it can write.
+     */
+    var `waitsFor`: List<NbkWaitsFor>
+    , 
+    var `waiting`: List<NbkWaiting>
+    , 
+    var `lost`: List<NbkLost>
+    , 
+    /**
+     * Own cards that are gone and of which the owner was not told. Each may still arrive.
+     */
+    var `goneCards`: List<NbkCard>
+    , 
+    /**
+     * Empty: none.
+     */
+    var `goneCardsText`: kotlin.String
+    , 
+    var `missing`: NbkMissing
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
+    override fun read(buf: ByteBuffer): NbkView {
+        return NbkView(
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkStatus.read(buf),
+            FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeNbkNote.read(buf),
+            FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeNbkWaitsFor.read(buf),
+            FfiConverterSequenceTypeNbkWaiting.read(buf),
+            FfiConverterSequenceTypeNbkLost.read(buf),
+            FfiConverterSequenceTypeNbkCard.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkMissing.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkView) = (
+            FfiConverterUInt.allocationSize(value.`number`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterTypeNbkStatus.allocationSize(value.`status`) +
+            FfiConverterTypeNbkNotice.allocationSize(value.`notice`) +
+            FfiConverterOptionalULong.allocationSize(value.`sats`) +
+            FfiConverterString.allocationSize(value.`bitcoinLine`) +
+            FfiConverterBoolean.allocationSize(value.`canAddBitcoin`) +
+            FfiConverterSequenceTypeNbkNote.allocationSize(value.`notes`) +
+            FfiConverterTypeNbkNotice.allocationSize(value.`empty`) +
+            FfiConverterBoolean.allocationSize(value.`unfinished`) +
+            FfiConverterSequenceTypeNbkWaitsFor.allocationSize(value.`waitsFor`) +
+            FfiConverterSequenceTypeNbkWaiting.allocationSize(value.`waiting`) +
+            FfiConverterSequenceTypeNbkLost.allocationSize(value.`lost`) +
+            FfiConverterSequenceTypeNbkCard.allocationSize(value.`goneCards`) +
+            FfiConverterString.allocationSize(value.`goneCardsText`) +
+            FfiConverterTypeNbkMissing.allocationSize(value.`missing`)
+    )
+
+    override fun write(value: NbkView, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`number`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterTypeNbkStatus.write(value.`status`, buf)
+            FfiConverterTypeNbkNotice.write(value.`notice`, buf)
+            FfiConverterOptionalULong.write(value.`sats`, buf)
+            FfiConverterString.write(value.`bitcoinLine`, buf)
+            FfiConverterBoolean.write(value.`canAddBitcoin`, buf)
+            FfiConverterSequenceTypeNbkNote.write(value.`notes`, buf)
+            FfiConverterTypeNbkNotice.write(value.`empty`, buf)
+            FfiConverterBoolean.write(value.`unfinished`, buf)
+            FfiConverterSequenceTypeNbkWaitsFor.write(value.`waitsFor`, buf)
+            FfiConverterSequenceTypeNbkWaiting.write(value.`waiting`, buf)
+            FfiConverterSequenceTypeNbkLost.write(value.`lost`, buf)
+            FfiConverterSequenceTypeNbkCard.write(value.`goneCards`, buf)
+            FfiConverterString.write(value.`goneCardsText`, buf)
+            FfiConverterTypeNbkMissing.write(value.`missing`, buf)
+    }
+}
+
+
+
+/**
+ * An own transaction that is in no block.
+ */
+data class NbkWaiting (
+    /**
+     * The id of the transaction.
+     */
+    var `id`: kotlin.String
+    , 
+    var `what`: NbkSent
+    , 
+    /**
+     * "Private note", "Payment".
+     */
+    var `whatLine`: kotlin.String
+    , 
+    /**
+     * False: it is not known whether it was sent, and nothing else can be sent.
+     */
+    var `sent`: kotlin.Boolean
+    , 
+    var `text`: kotlin.String
+    , 
+    var `giveUp`: NbkGiveUp
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
+    override fun read(buf: ByteBuffer): NbkWaiting {
+        return NbkWaiting(
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkSent.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkGiveUp.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkWaiting) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeNbkSent.allocationSize(value.`what`) +
+            FfiConverterString.allocationSize(value.`whatLine`) +
+            FfiConverterBoolean.allocationSize(value.`sent`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterTypeNbkGiveUp.allocationSize(value.`giveUp`)
+    )
+
+    override fun write(value: NbkWaiting, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeNbkSent.write(value.`what`, buf)
+            FfiConverterString.write(value.`whatLine`, buf)
+            FfiConverterBoolean.write(value.`sent`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterTypeNbkGiveUp.write(value.`giveUp`, buf)
+    }
+}
+
+
+
+data class NbkWaitsFor (
+    var `why`: NbkWhy
+    , 
+    var `stops`: NbkStops
+    , 
+    var `notice`: NbkNotice
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkWaitsFor: FfiConverterRustBuffer<NbkWaitsFor> {
+    override fun read(buf: ByteBuffer): NbkWaitsFor {
+        return NbkWaitsFor(
+            FfiConverterTypeNbkWhy.read(buf),
+            FfiConverterTypeNbkStops.read(buf),
+            FfiConverterTypeNbkNotice.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkWaitsFor) = (
+            FfiConverterTypeNbkWhy.allocationSize(value.`why`) +
+            FfiConverterTypeNbkStops.allocationSize(value.`stops`) +
+            FfiConverterTypeNbkNotice.allocationSize(value.`notice`)
+    )
+
+    override fun write(value: NbkWaitsFor, buf: ByteBuffer) {
+            FfiConverterTypeNbkWhy.write(value.`why`, buf)
+            FfiConverterTypeNbkStops.write(value.`stops`, buf)
+            FfiConverterTypeNbkNotice.write(value.`notice`, buf)
     }
 }
 
@@ -7163,6 +8151,15 @@ sealed class Action {
         companion object
     }
     
+    data class Nbk(
+        val v1: uniffi.graffito_shell.NbkAction) : Action()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -7262,6 +8259,9 @@ public object FfiConverterTypeAction : FfiConverterRustBuffer<Action>{
                 )
             28 -> Action.Notebooks(
                 FfiConverterTypeNotebooksAction.read(buf),
+                )
+            29 -> Action.Nbk(
+                FfiConverterTypeNbkAction.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -7464,6 +8464,13 @@ public object FfiConverterTypeAction : FfiConverterRustBuffer<Action>{
                 + FfiConverterTypeNotebooksAction.allocationSize(value.v1)
             )
         }
+        is Action.Nbk -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkAction.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: Action, buf: ByteBuffer) {
@@ -7606,6 +8613,11 @@ public object FfiConverterTypeAction : FfiConverterRustBuffer<Action>{
             is Action.Notebooks -> {
                 buf.putInt(28)
                 FfiConverterTypeNotebooksAction.write(value.v1, buf)
+                Unit
+            }
+            is Action.Nbk -> {
+                buf.putInt(29)
+                FfiConverterTypeNbkAction.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -10255,6 +11267,2319 @@ public object FfiConverterTypeModalsAction : FfiConverterRustBuffer<ModalsAction
 
 
 /**
+ * The new notebooks. Native-only: no Slint twin. NOTHING ANSWERS THESE YET: the shell takes them
+ * and changes no view, whatever `NbkListView::offered` says, until the engine is wired in.
+ * `number` is `NbkRow::number`, never a place in the list.
+ */
+sealed class NbkAction {
+    
+    /**
+     * Look for notebooks and new notes in all of them.
+     */
+    object RefreshList : NbkAction()
+    
+    
+    object Unlock : NbkAction()
+    
+    
+    data class Open(
+        val v1: kotlin.UInt) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A new notebook with this name.
+     */
+    data class Create(
+        val v1: kotlin.String) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Opens the rename dialog of the old notebooks (`Modal::NbRename`).
+     */
+    data class RenameStart(
+        val v1: kotlin.UInt) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Number, and true to archive or false to bring back.
+     */
+    data class Archive(
+        val v1: kotlin.UInt, 
+        val v2: kotlin.Boolean) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The open notebook: what is new.
+     */
+    object Refresh : NbkAction()
+    
+    
+    /**
+     * The whole notebook again. On an own node this can take more than an hour.
+     */
+    data class SearchAgain(
+        val v1: kotlin.UInt) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Opens "Add bitcoin" for the open notebook.
+     */
+    object AddBitcoin : NbkAction()
+    
+    
+    /**
+     * "Use the old address anyway".
+     */
+    object UseOldAddress : NbkAction()
+    
+    
+    /**
+     * `NbkWaiting::id`, after a question.
+     */
+    data class GiveUp(
+        val v1: kotlin.String) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The `NbkLost::id` of all that the owner has SEEN, no others.
+     */
+    data class ToldOfLost(
+        val v1: List<kotlin.String>) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The `NbkCard::key` of all gone cards that the owner has SEEN, no others.
+     */
+    data class ToldOfCards(
+        val v1: List<kotlin.String>) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * All of `NbkMissing::steps` and the keys of `NbkMissing::cards`, as they were shown. If that
+     * is not exactly what is missing by then, nothing is let go.
+     */
+    data class LetGoMissing(
+        val v1: List<kotlin.String>, 
+        val v2: List<kotlin.String>) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The name that the newest own contact card had.
+     */
+    data class NameCard(
+        val v1: kotlin.String) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
+    override fun read(buf: ByteBuffer): NbkAction {
+        return when(buf.getInt()) {
+            1 -> NbkAction.RefreshList
+            2 -> NbkAction.Unlock
+            3 -> NbkAction.Open(
+                FfiConverterUInt.read(buf),
+                )
+            4 -> NbkAction.Create(
+                FfiConverterString.read(buf),
+                )
+            5 -> NbkAction.RenameStart(
+                FfiConverterUInt.read(buf),
+                )
+            6 -> NbkAction.Archive(
+                FfiConverterUInt.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            7 -> NbkAction.Refresh
+            8 -> NbkAction.SearchAgain(
+                FfiConverterUInt.read(buf),
+                )
+            9 -> NbkAction.AddBitcoin
+            10 -> NbkAction.UseOldAddress
+            11 -> NbkAction.GiveUp(
+                FfiConverterString.read(buf),
+                )
+            12 -> NbkAction.ToldOfLost(
+                FfiConverterSequenceString.read(buf),
+                )
+            13 -> NbkAction.ToldOfCards(
+                FfiConverterSequenceString.read(buf),
+                )
+            14 -> NbkAction.LetGoMissing(
+                FfiConverterSequenceString.read(buf),
+                FfiConverterSequenceString.read(buf),
+                )
+            15 -> NbkAction.NameCard(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkAction): ULong = when(value) {
+        is NbkAction.RefreshList -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAction.Unlock -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAction.Open -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.v1)
+            )
+        }
+        is NbkAction.Create -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is NbkAction.RenameStart -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.v1)
+            )
+        }
+        is NbkAction.Archive -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.v1)
+                + FfiConverterBoolean.allocationSize(value.v2)
+            )
+        }
+        is NbkAction.Refresh -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAction.SearchAgain -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.v1)
+            )
+        }
+        is NbkAction.AddBitcoin -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAction.UseOldAddress -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAction.GiveUp -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is NbkAction.ToldOfLost -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.v1)
+            )
+        }
+        is NbkAction.ToldOfCards -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.v1)
+            )
+        }
+        is NbkAction.LetGoMissing -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.v1)
+                + FfiConverterSequenceString.allocationSize(value.v2)
+            )
+        }
+        is NbkAction.NameCard -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: NbkAction, buf: ByteBuffer) {
+        when(value) {
+            is NbkAction.RefreshList -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkAction.Unlock -> {
+                buf.putInt(2)
+                Unit
+            }
+            is NbkAction.Open -> {
+                buf.putInt(3)
+                FfiConverterUInt.write(value.v1, buf)
+                Unit
+            }
+            is NbkAction.Create -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is NbkAction.RenameStart -> {
+                buf.putInt(5)
+                FfiConverterUInt.write(value.v1, buf)
+                Unit
+            }
+            is NbkAction.Archive -> {
+                buf.putInt(6)
+                FfiConverterUInt.write(value.v1, buf)
+                FfiConverterBoolean.write(value.v2, buf)
+                Unit
+            }
+            is NbkAction.Refresh -> {
+                buf.putInt(7)
+                Unit
+            }
+            is NbkAction.SearchAgain -> {
+                buf.putInt(8)
+                FfiConverterUInt.write(value.v1, buf)
+                Unit
+            }
+            is NbkAction.AddBitcoin -> {
+                buf.putInt(9)
+                Unit
+            }
+            is NbkAction.UseOldAddress -> {
+                buf.putInt(10)
+                Unit
+            }
+            is NbkAction.GiveUp -> {
+                buf.putInt(11)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is NbkAction.ToldOfLost -> {
+                buf.putInt(12)
+                FfiConverterSequenceString.write(value.v1, buf)
+                Unit
+            }
+            is NbkAction.ToldOfCards -> {
+                buf.putInt(13)
+                FfiConverterSequenceString.write(value.v1, buf)
+                Unit
+            }
+            is NbkAction.LetGoMissing -> {
+                buf.putInt(14)
+                FfiConverterSequenceString.write(value.v1, buf)
+                FfiConverterSequenceString.write(value.v2, buf)
+                Unit
+            }
+            is NbkAction.NameCard -> {
+                buf.putInt(15)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What is known about the address that is shown.
+ */
+sealed class NbkAddress {
+    
+    object NotAsked : NbkAddress()
+    
+    
+    /**
+     * There is none, and no QR code.
+     */
+    data class NotYet(
+        val `why`: uniffi.graffito_shell.NbkNoAddress) : NbkAddress()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Nothing was ever paid to it.
+     */
+    object New : NbkAddress()
+    
+    
+    /**
+     * A payment to it was seen and is gone. It is shown again, because its place must be filled.
+     */
+    object ShownAgain : NbkAddress()
+    
+    
+    /**
+     * The one before received bitcoin. This is a fresh one. `NbkAction::UseOldAddress` goes back.
+     */
+    object FreshAfterUsed : NbkAddress()
+    
+    
+    /**
+     * The used one, because the owner wants it.
+     */
+    object UsedAnyway : NbkAddress()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkAddress : FfiConverterRustBuffer<NbkAddress>{
+    override fun read(buf: ByteBuffer): NbkAddress {
+        return when(buf.getInt()) {
+            1 -> NbkAddress.NotAsked
+            2 -> NbkAddress.NotYet(
+                FfiConverterTypeNbkNoAddress.read(buf),
+                )
+            3 -> NbkAddress.New
+            4 -> NbkAddress.ShownAgain
+            5 -> NbkAddress.FreshAfterUsed
+            6 -> NbkAddress.UsedAnyway
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkAddress): ULong = when(value) {
+        is NbkAddress.NotAsked -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAddress.NotYet -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkNoAddress.allocationSize(value.`why`)
+            )
+        }
+        is NbkAddress.New -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAddress.ShownAgain -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAddress.FreshAfterUsed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkAddress.UsedAnyway -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: NbkAddress, buf: ByteBuffer) {
+        when(value) {
+            is NbkAddress.NotAsked -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkAddress.NotYet -> {
+                buf.putInt(2)
+                FfiConverterTypeNbkNoAddress.write(value.`why`, buf)
+                Unit
+            }
+            is NbkAddress.New -> {
+                buf.putInt(3)
+                Unit
+            }
+            is NbkAddress.ShownAgain -> {
+                buf.putInt(4)
+                Unit
+            }
+            is NbkAddress.FreshAfterUsed -> {
+                buf.putInt(5)
+                Unit
+            }
+            is NbkAddress.UsedAnyway -> {
+                buf.putInt(6)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What the owner said about the sender. It proves nothing.
+ */
+sealed class NbkByYou {
+    
+    object Nothing : NbkByYou()
+    
+    
+    /**
+     * "Verified by you".
+     */
+    object Verified : NbkByYou()
+    
+    
+    /**
+     * The owner picked this contact.
+     */
+    data class Picked(
+        val `person`: uniffi.graffito_shell.NbkPerson) : NbkByYou()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkByYou : FfiConverterRustBuffer<NbkByYou>{
+    override fun read(buf: ByteBuffer): NbkByYou {
+        return when(buf.getInt()) {
+            1 -> NbkByYou.Nothing
+            2 -> NbkByYou.Verified
+            3 -> NbkByYou.Picked(
+                FfiConverterTypeNbkPerson.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkByYou): ULong = when(value) {
+        is NbkByYou.Nothing -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkByYou.Verified -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkByYou.Picked -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkPerson.allocationSize(value.`person`)
+            )
+        }
+    }
+
+    override fun write(value: NbkByYou, buf: ByteBuffer) {
+        when(value) {
+            is NbkByYou.Nothing -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkByYou.Verified -> {
+                buf.putInt(2)
+                Unit
+            }
+            is NbkByYou.Picked -> {
+                buf.putInt(3)
+                FfiConverterTypeNbkPerson.write(value.`person`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Why a private note is not open.
+ */
+
+enum class NbkClosed {
+    
+    LOCKED,
+    PASSWORD_NEEDED,
+    /**
+     * The first note, which brings the key, was not found or not opened yet.
+     */
+    NO_PAIR_KEY_YET,
+    DAMAGED,
+    NOT_FOR_US,
+    /**
+     * Not tried yet: see [`NbkView::unfinished`].
+     */
+    NOT_YET;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkClosed: FfiConverterRustBuffer<NbkClosed> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkClosed.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkClosed) = 4UL
+
+    override fun write(value: NbkClosed, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Who a note is from, as far as that is known. Only `Contact` is proven. Show
+ * [`NbkNote::from_line`], never a name out of here by itself.
+ */
+sealed class NbkFrom {
+    
+    object Unknown : NbkFrom()
+    
+    
+    /**
+     * This notebook.
+     */
+    object Myself : NbkFrom()
+    
+    
+    data class Contact(
+        val `person`: uniffi.graffito_shell.NbkPerson, 
+        val `proof`: uniffi.graffito_shell.NbkProof) : NbkFrom()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Sent from the notebook of the contact. The sender cannot be checked.
+     */
+    data class NotebookOf(
+        val `person`: uniffi.graffito_shell.NbkPerson) : NbkFrom()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The note says so. The sender cannot be checked.
+     */
+    data class SaysItIsFrom(
+        val `person`: uniffi.graffito_shell.NbkPerson) : NbkFrom()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Private and not open: what it says of its sender is not known yet.
+     */
+    data class NotOpen(
+        val `notebookOf`: uniffi.graffito_shell.NbkPerson?) : NbkFrom()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkFrom : FfiConverterRustBuffer<NbkFrom>{
+    override fun read(buf: ByteBuffer): NbkFrom {
+        return when(buf.getInt()) {
+            1 -> NbkFrom.Unknown
+            2 -> NbkFrom.Myself
+            3 -> NbkFrom.Contact(
+                FfiConverterTypeNbkPerson.read(buf),
+                FfiConverterTypeNbkProof.read(buf),
+                )
+            4 -> NbkFrom.NotebookOf(
+                FfiConverterTypeNbkPerson.read(buf),
+                )
+            5 -> NbkFrom.SaysItIsFrom(
+                FfiConverterTypeNbkPerson.read(buf),
+                )
+            6 -> NbkFrom.NotOpen(
+                FfiConverterOptionalTypeNbkPerson.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkFrom): ULong = when(value) {
+        is NbkFrom.Unknown -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkFrom.Myself -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkFrom.Contact -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkPerson.allocationSize(value.`person`)
+                + FfiConverterTypeNbkProof.allocationSize(value.`proof`)
+            )
+        }
+        is NbkFrom.NotebookOf -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkPerson.allocationSize(value.`person`)
+            )
+        }
+        is NbkFrom.SaysItIsFrom -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkPerson.allocationSize(value.`person`)
+            )
+        }
+        is NbkFrom.NotOpen -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalTypeNbkPerson.allocationSize(value.`notebookOf`)
+            )
+        }
+    }
+
+    override fun write(value: NbkFrom, buf: ByteBuffer) {
+        when(value) {
+            is NbkFrom.Unknown -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkFrom.Myself -> {
+                buf.putInt(2)
+                Unit
+            }
+            is NbkFrom.Contact -> {
+                buf.putInt(3)
+                FfiConverterTypeNbkPerson.write(value.`person`, buf)
+                FfiConverterTypeNbkProof.write(value.`proof`, buf)
+                Unit
+            }
+            is NbkFrom.NotebookOf -> {
+                buf.putInt(4)
+                FfiConverterTypeNbkPerson.write(value.`person`, buf)
+                Unit
+            }
+            is NbkFrom.SaysItIsFrom -> {
+                buf.putInt(5)
+                FfiConverterTypeNbkPerson.write(value.`person`, buf)
+                Unit
+            }
+            is NbkFrom.NotOpen -> {
+                buf.putInt(6)
+                FfiConverterOptionalTypeNbkPerson.write(value.`notebookOf`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Whether the owner can give up a transaction of which nothing is heard.
+ */
+
+enum class NbkGiveUp {
+    
+    NOT_OFFERED,
+    /**
+     * `NbkAction::GiveUp`, after a question: it may still arrive.
+     */
+    OFFERED,
+    /**
+     * The server had it since the app started, so it is refused until the next start.
+     */
+    AFTER_RESTART;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkGiveUp: FfiConverterRustBuffer<NbkGiveUp> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkGiveUp.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkGiveUp) = 4UL
+
+    override fun write(value: NbkGiveUp, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a row of the notes is.
+ */
+sealed class NbkKind {
+    
+    object Public : NbkKind()
+    
+    
+    data class Private(
+        val `password`: kotlin.Boolean) : NbkKind()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The own contact card, or its hash.
+     */
+    object Card : NbkKind()
+    
+    
+    /**
+     * The end of the notebook.
+     */
+    object End : NbkKind()
+    
+    
+    /**
+     * Of a later version of the format.
+     */
+    object CannotRead : NbkKind()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkKind : FfiConverterRustBuffer<NbkKind>{
+    override fun read(buf: ByteBuffer): NbkKind {
+        return when(buf.getInt()) {
+            1 -> NbkKind.Public
+            2 -> NbkKind.Private(
+                FfiConverterBoolean.read(buf),
+                )
+            3 -> NbkKind.Card
+            4 -> NbkKind.End
+            5 -> NbkKind.CannotRead
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkKind): ULong = when(value) {
+        is NbkKind.Public -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkKind.Private -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`password`)
+            )
+        }
+        is NbkKind.Card -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkKind.End -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkKind.CannotRead -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: NbkKind, buf: ByteBuffer) {
+        when(value) {
+            is NbkKind.Public -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkKind.Private -> {
+                buf.putInt(2)
+                FfiConverterBoolean.write(value.`password`, buf)
+                Unit
+            }
+            is NbkKind.Card -> {
+                buf.putInt(3)
+                Unit
+            }
+            is NbkKind.End -> {
+                buf.putInt(4)
+                Unit
+            }
+            is NbkKind.CannotRead -> {
+                buf.putInt(5)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Whether "New notebook" works.
+ */
+sealed class NbkNew {
+    
+    /**
+     * Not known yet: the button is off, without a reason.
+     */
+    object NotAsked : NbkNew()
+    
+    
+    object Ready : NbkNew()
+    
+    
+    /**
+     * One is being made.
+     */
+    object Making : NbkNew()
+    
+    
+    /**
+     * The button is off and [`NbkListView::new_text`] says why.
+     */
+    data class Refused(
+        val `why`: uniffi.graffito_shell.NbkWhyNoNew) : NbkNew()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNew : FfiConverterRustBuffer<NbkNew>{
+    override fun read(buf: ByteBuffer): NbkNew {
+        return when(buf.getInt()) {
+            1 -> NbkNew.NotAsked
+            2 -> NbkNew.Ready
+            3 -> NbkNew.Making
+            4 -> NbkNew.Refused(
+                FfiConverterTypeNbkWhyNoNew.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkNew): ULong = when(value) {
+        is NbkNew.NotAsked -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkNew.Ready -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkNew.Making -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkNew.Refused -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkWhyNoNew.allocationSize(value.`why`)
+            )
+        }
+    }
+
+    override fun write(value: NbkNew, buf: ByteBuffer) {
+        when(value) {
+            is NbkNew.NotAsked -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkNew.Ready -> {
+                buf.putInt(2)
+                Unit
+            }
+            is NbkNew.Making -> {
+                buf.putInt(3)
+                Unit
+            }
+            is NbkNew.Refused -> {
+                buf.putInt(4)
+                FfiConverterTypeNbkWhyNoNew.write(value.`why`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What the newest note of a notebook is, for its row.
+ */
+
+enum class NbkNewest {
+    
+    NOT_KNOWN,
+    NO_NOTES,
+    /**
+     * Its text is never in the list.
+     */
+    PRIVATE,
+    PUBLIC;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNewest: FfiConverterRustBuffer<NbkNewest> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkNewest.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkNewest) = 4UL
+
+    override fun write(value: NbkNewest, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Why there is no address to show.
+ */
+
+enum class NbkNoAddress {
+    
+    LOCKED,
+    /**
+     * It is not known yet which addresses were used.
+     */
+    STILL_SEARCHING,
+    /**
+     * As many as a restore searches were given out, and none is paid in a block.
+     */
+    TOO_MANY_UNPAID,
+    NEWER_APP,
+    DISK_REFUSED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNoAddress: FfiConverterRustBuffer<NbkNoAddress> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkNoAddress.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkNoAddress) = 4UL
+
+    override fun write(value: NbkNoAddress, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Why a node of the owner can never search for a notebook.
+ */
+
+enum class NbkNodeCannot {
+    
+    /**
+     * Older than Bitcoin Core 24.
+     */
+    TOO_OLD,
+    /**
+     * It has deleted old blocks.
+     */
+    OLD_BLOCKS_DELETED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNodeCannot: FfiConverterRustBuffer<NbkNodeCannot> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkNodeCannot.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkNodeCannot) = 4UL
+
+    override fun write(value: NbkNodeCannot, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Why a notebook cannot be read now.
+ */
+
+enum class NbkNotReadable {
+    
+    /**
+     * Graffito is locked.
+     */
+    LOCKED,
+    /**
+     * Unlocked, and its cards and keys are being made.
+     */
+    OPENING,
+    /**
+     * A newer version of the app wrote its file. It was not touched.
+     */
+    NEWER_APP,
+    /**
+     * This device has no file of it: it is searched on the chain first.
+     */
+    FILE_MISSING,
+    /**
+     * Its file could not be read and has another name now: it is searched on the chain first.
+     */
+    FILE_SET_ASIDE,
+    /**
+     * The disk refused, or did not answer.
+     */
+    DISK_REFUSED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNotReadable: FfiConverterRustBuffer<NbkNotReadable> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkNotReadable.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkNotReadable) = 4UL
+
+    override fun write(value: NbkNotReadable, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Why the sender is not proven.
+ */
+
+enum class NbkNotSure {
+    
+    /**
+     * In no block yet. The only one that can come with `NbkFrom::Contact`.
+     */
+    WAITING,
+    NOT_CHECKED,
+    SERVER_CONTRADICTS_ITSELF,
+    CHAIN_BROKEN,
+    CHAIN_ENDED,
+    SEVERAL_CONTACTS,
+    NOT_ON_CHAIN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNotSure: FfiConverterRustBuffer<NbkNotSure> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkNotSure.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkNotSure) = 4UL
+
+    override fun write(value: NbkNotSure, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Where a transaction stands.
+ */
+sealed class NbkPlace {
+    
+    /**
+     * In no block.
+     */
+    object Waiting : NbkPlace()
+    
+    
+    /**
+     * `confirmations`: `None` when the server did not say how long the chain is.
+     */
+    data class InBlock(
+        val `height`: kotlin.ULong, 
+        val `confirmations`: kotlin.UInt?) : NbkPlace()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Final(
+        val `height`: kotlin.ULong) : NbkPlace()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkPlace : FfiConverterRustBuffer<NbkPlace>{
+    override fun read(buf: ByteBuffer): NbkPlace {
+        return when(buf.getInt()) {
+            1 -> NbkPlace.Waiting
+            2 -> NbkPlace.InBlock(
+                FfiConverterULong.read(buf),
+                FfiConverterOptionalUInt.read(buf),
+                )
+            3 -> NbkPlace.Final(
+                FfiConverterULong.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkPlace): ULong = when(value) {
+        is NbkPlace.Waiting -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkPlace.InBlock -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`height`)
+                + FfiConverterOptionalUInt.allocationSize(value.`confirmations`)
+            )
+        }
+        is NbkPlace.Final -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`height`)
+            )
+        }
+    }
+
+    override fun write(value: NbkPlace, buf: ByteBuffer) {
+        when(value) {
+            is NbkPlace.Waiting -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkPlace.InBlock -> {
+                buf.putInt(2)
+                FfiConverterULong.write(value.`height`, buf)
+                FfiConverterOptionalUInt.write(value.`confirmations`, buf)
+                Unit
+            }
+            is NbkPlace.Final -> {
+                buf.putInt(3)
+                FfiConverterULong.write(value.`height`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * By what a contact was proven to be the sender.
+ */
+
+enum class NbkProof {
+    
+    /**
+     * The sender proof.
+     */
+    SENDER_PROOF,
+    /**
+     * The chain of the contact's notes alone.
+     */
+    CHAIN,
+    /**
+     * As `Chain`, and the note names another card. Shown with a warning; a reply goes to the
+     * contact, never to the named card.
+     */
+    CHAIN_NAMES_ANOTHER_CARD;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkProof: FfiConverterRustBuffer<NbkProof> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkProof.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkProof) = 4UL
+
+    override fun write(value: NbkProof, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What an own transaction was meant to be.
+ */
+sealed class NbkSent {
+    
+    object Public : NbkSent()
+    
+    
+    data class ToContacts(
+        val `password`: kotlin.Boolean) : NbkSent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Myself(
+        val `password`: kotlin.Boolean) : NbkSent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object Card : NbkSent()
+    
+    
+    object CardHash : NbkSent()
+    
+    
+    object Payment : NbkSent()
+    
+    
+    object End : NbkSent()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkSent : FfiConverterRustBuffer<NbkSent>{
+    override fun read(buf: ByteBuffer): NbkSent {
+        return when(buf.getInt()) {
+            1 -> NbkSent.Public
+            2 -> NbkSent.ToContacts(
+                FfiConverterBoolean.read(buf),
+                )
+            3 -> NbkSent.Myself(
+                FfiConverterBoolean.read(buf),
+                )
+            4 -> NbkSent.Card
+            5 -> NbkSent.CardHash
+            6 -> NbkSent.Payment
+            7 -> NbkSent.End
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkSent): ULong = when(value) {
+        is NbkSent.Public -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkSent.ToContacts -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`password`)
+            )
+        }
+        is NbkSent.Myself -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`password`)
+            )
+        }
+        is NbkSent.Card -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkSent.CardHash -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkSent.Payment -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkSent.End -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: NbkSent, buf: ByteBuffer) {
+        when(value) {
+            is NbkSent.Public -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkSent.ToContacts -> {
+                buf.putInt(2)
+                FfiConverterBoolean.write(value.`password`, buf)
+                Unit
+            }
+            is NbkSent.Myself -> {
+                buf.putInt(3)
+                FfiConverterBoolean.write(value.`password`, buf)
+                Unit
+            }
+            is NbkSent.Card -> {
+                buf.putInt(4)
+                Unit
+            }
+            is NbkSent.CardHash -> {
+                buf.putInt(5)
+                Unit
+            }
+            is NbkSent.Payment -> {
+                buf.putInt(6)
+                Unit
+            }
+            is NbkSent.End -> {
+                buf.putInt(7)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * How things stand with a notebook, or with the search for notebooks. `own_node`: the server is
+ * the owner's own node, which alone may be called "your node".
+ */
+sealed class NbkStatus {
+    
+    /**
+     * Nobody was asked since the app started.
+     */
+    object NotAsked : NbkStatus()
+    
+    
+    object UpToDate : NbkStatus()
+    
+    
+    /**
+     * `first`: the server never searched for it before. On an own node that can take more than
+     * an hour.
+     */
+    data class Searching(
+        val `first`: kotlin.Boolean, 
+        val `ownNode`: kotlin.Boolean) : NbkStatus()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The server ended the search before it was done. Sats and notes may be missing.
+     */
+    data class SearchStopped(
+        val `ownNode`: kotlin.Boolean) : NbkStatus()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * No answer. What is shown is from the last time.
+     */
+    data class ServerUnreachable(
+        val `ownNode`: kotlin.Boolean) : NbkStatus()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Trying again does not help.
+     */
+    data class NodeCannot(
+        val `why`: uniffi.graffito_shell.NbkNodeCannot) : NbkStatus()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NotReadable(
+        val `why`: uniffi.graffito_shell.NbkNotReadable) : NbkStatus()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The owner has to look at something or answer: see [`NbkView::waits_for`],
+     * [`NbkView::lost`], [`NbkView::gone_cards`] and [`NbkView::missing`].
+     */
+    object NeedsOwner : NbkStatus()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkStatus : FfiConverterRustBuffer<NbkStatus>{
+    override fun read(buf: ByteBuffer): NbkStatus {
+        return when(buf.getInt()) {
+            1 -> NbkStatus.NotAsked
+            2 -> NbkStatus.UpToDate
+            3 -> NbkStatus.Searching(
+                FfiConverterBoolean.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            4 -> NbkStatus.SearchStopped(
+                FfiConverterBoolean.read(buf),
+                )
+            5 -> NbkStatus.ServerUnreachable(
+                FfiConverterBoolean.read(buf),
+                )
+            6 -> NbkStatus.NodeCannot(
+                FfiConverterTypeNbkNodeCannot.read(buf),
+                )
+            7 -> NbkStatus.NotReadable(
+                FfiConverterTypeNbkNotReadable.read(buf),
+                )
+            8 -> NbkStatus.NeedsOwner
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkStatus): ULong = when(value) {
+        is NbkStatus.NotAsked -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkStatus.UpToDate -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkStatus.Searching -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`first`)
+                + FfiConverterBoolean.allocationSize(value.`ownNode`)
+            )
+        }
+        is NbkStatus.SearchStopped -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`ownNode`)
+            )
+        }
+        is NbkStatus.ServerUnreachable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`ownNode`)
+            )
+        }
+        is NbkStatus.NodeCannot -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkNodeCannot.allocationSize(value.`why`)
+            )
+        }
+        is NbkStatus.NotReadable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeNbkNotReadable.allocationSize(value.`why`)
+            )
+        }
+        is NbkStatus.NeedsOwner -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: NbkStatus, buf: ByteBuffer) {
+        when(value) {
+            is NbkStatus.NotAsked -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkStatus.UpToDate -> {
+                buf.putInt(2)
+                Unit
+            }
+            is NbkStatus.Searching -> {
+                buf.putInt(3)
+                FfiConverterBoolean.write(value.`first`, buf)
+                FfiConverterBoolean.write(value.`ownNode`, buf)
+                Unit
+            }
+            is NbkStatus.SearchStopped -> {
+                buf.putInt(4)
+                FfiConverterBoolean.write(value.`ownNode`, buf)
+                Unit
+            }
+            is NbkStatus.ServerUnreachable -> {
+                buf.putInt(5)
+                FfiConverterBoolean.write(value.`ownNode`, buf)
+                Unit
+            }
+            is NbkStatus.NodeCannot -> {
+                buf.putInt(6)
+                FfiConverterTypeNbkNodeCannot.write(value.`why`, buf)
+                Unit
+            }
+            is NbkStatus.NotReadable -> {
+                buf.putInt(7)
+                FfiConverterTypeNbkNotReadable.write(value.`why`, buf)
+                Unit
+            }
+            is NbkStatus.NeedsOwner -> {
+                buf.putInt(8)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What cannot be done as long as a notebook waits.
+ */
+
+enum class NbkStops {
+    
+    /**
+     * Nothing: the owner should know.
+     */
+    NOTHING,
+    /**
+     * Writing, until the owner has seen the text.
+     */
+    UNTIL_SEEN,
+    /**
+     * Private notes to contacts. Public ones can be written.
+     */
+    PRIVATE_NOTES,
+    /**
+     * Anything that is sent.
+     */
+    EVERYTHING;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkStops: FfiConverterRustBuffer<NbkStops> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkStops.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkStops) = 4UL
+
+    override fun write(value: NbkStops, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a notice offers. The client shows the button of [`NbkNotice::button`] for it.
+ */
+
+enum class NbkWayOut {
+    
+    /**
+     * Nothing to press: it ends by itself, or not here.
+     */
+    NOTHING,
+    /**
+     * `NbkAction::Unlock`.
+     */
+    UNLOCK,
+    /**
+     * `NbkAction::Refresh`, on the list `NbkAction::RefreshList`.
+     */
+    TRY_AGAIN,
+    /**
+     * `NbkAction::SearchAgain`: the whole notebook.
+     */
+    SEARCH_AGAIN,
+    /**
+     * `NbkAction::AddBitcoin`.
+     */
+    ADD_BITCOIN,
+    /**
+     * Shows [`NbkView::lost`], then `NbkAction::ToldOfLost`.
+     */
+    LOOK_AT_LOST,
+    /**
+     * Asks for the name that the card had: `NbkAction::NameCard`.
+     */
+    NAME_CARD,
+    /**
+     * Records the contact card again. No action yet: contact cards are a later part.
+     */
+    RECORD_CARD;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkWayOut: FfiConverterRustBuffer<NbkWayOut> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkWayOut.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkWayOut) = 4UL
+
+    override fun write(value: NbkWayOut, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a notebook waits for. In this order: what the last refresh found, the own contact cards,
+ * its file.
+ */
+
+enum class NbkWhy {
+    
+    /**
+     * A transaction that it sent is not found.
+     */
+    SENT_NOT_FOUND,
+    TWO_SPENDS,
+    SIGNATURE_WRONG,
+    ORDER_NOT_KNOWN,
+    SCAN_INCOMPLETE,
+    /**
+     * The next note starts a new chain, because of an end record.
+     */
+    CHAIN_ENDED,
+    /**
+     * The next note starts a new chain: another app used the newest coin.
+     */
+    CHAIN_BROKEN,
+    /**
+     * The next note starts a new chain: the change went to somebody else.
+     */
+    CHAIN_PASSED_ON,
+    /**
+     * The own cards were found again. The owner looks at them.
+     */
+    CARDS_MADE_AGAIN,
+    CARD_NAME_NEEDED,
+    CARD_MISSING,
+    /**
+     * The own card has to be recorded again: its chain is not open.
+     */
+    CARD_CHAIN_NOT_OPEN,
+    /**
+     * The own card has to be recorded again: it lacks the promise of a sender proof.
+     */
+    CARD_WITHOUT_PROOF,
+    DISK_REFUSED,
+    FILES_BUSY,
+    BACKUP_NOT_OFF,
+    FILE_CHANGED,
+    /**
+     * It is not sure whether an earlier transaction was sent.
+     */
+    EARLIER_NOT_SURE,
+    /**
+     * The owner was not told yet what was lost.
+     */
+    LOST_NOT_TOLD,
+    /**
+     * The server's proof for a lost transaction is wrong.
+     */
+    SERVER_PROOF_WRONG,
+    ADDRESSES_WRONG,
+    /**
+     * An error of the program.
+     */
+    PROGRAM_ERROR;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkWhy: FfiConverterRustBuffer<NbkWhy> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkWhy.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkWhy) = 4UL
+
+    override fun write(value: NbkWhy, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Why an own transaction was lost.
+ */
+sealed class NbkWhyLost {
+    
+    /**
+     * Another transaction used its bitcoin.
+     */
+    data class CoinSpent(
+        val `confirmations`: kotlin.UInt) : NbkWhyLost()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The payment that it uses never happened.
+     */
+    data class CoinNeverMade(
+        val `confirmations`: kotlin.UInt) : NbkWhyLost()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * It needs one that is lost or was replaced.
+     */
+    object BuiltOnLost : NbkWhyLost()
+    
+    
+    /**
+     * The owner gave it up. Nothing says that it cannot arrive.
+     */
+    object GivenUp : NbkWhyLost()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkWhyLost : FfiConverterRustBuffer<NbkWhyLost>{
+    override fun read(buf: ByteBuffer): NbkWhyLost {
+        return when(buf.getInt()) {
+            1 -> NbkWhyLost.CoinSpent(
+                FfiConverterUInt.read(buf),
+                )
+            2 -> NbkWhyLost.CoinNeverMade(
+                FfiConverterUInt.read(buf),
+                )
+            3 -> NbkWhyLost.BuiltOnLost
+            4 -> NbkWhyLost.GivenUp
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkWhyLost): ULong = when(value) {
+        is NbkWhyLost.CoinSpent -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`confirmations`)
+            )
+        }
+        is NbkWhyLost.CoinNeverMade -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`confirmations`)
+            )
+        }
+        is NbkWhyLost.BuiltOnLost -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkWhyLost.GivenUp -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: NbkWhyLost, buf: ByteBuffer) {
+        when(value) {
+            is NbkWhyLost.CoinSpent -> {
+                buf.putInt(1)
+                FfiConverterUInt.write(value.`confirmations`, buf)
+                Unit
+            }
+            is NbkWhyLost.CoinNeverMade -> {
+                buf.putInt(2)
+                FfiConverterUInt.write(value.`confirmations`, buf)
+                Unit
+            }
+            is NbkWhyLost.BuiltOnLost -> {
+                buf.putInt(3)
+                Unit
+            }
+            is NbkWhyLost.GivenUp -> {
+                buf.putInt(4)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Why there is no new notebook.
+ */
+
+enum class NbkWhyNoNew {
+    
+    /**
+     * The last two notebooks have nothing in a block. A restore stops after two like that, and
+     * would not find a third.
+     */
+    TWO_UNUSED,
+    LOCKED,
+    /**
+     * It is not known yet whether the last two are used.
+     */
+    STILL_SEARCHING,
+    SEARCH_STOPPED,
+    SERVER_UNREACHABLE,
+    NODE_CANNOT,
+    /**
+     * A newer version of the app wrote the list of notebooks.
+     */
+    NEWER_APP,
+    DISK_REFUSED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkWhyNoNew: FfiConverterRustBuffer<NbkWhyNoNew> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkWhyNoNew.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkWhyNoNew) = 4UL
+
+    override fun write(value: NbkWhyNoNew, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Callbacks of the Slint `Note` global.
  */
 
@@ -11519,7 +14844,8 @@ public object FfiConverterTypeQuizAction : FfiConverterRustBuffer<QuizAction>{
 
 
 /**
- * One variant per variant of `export enum Screen` in `ui/types.slint`, same order.
+ * One variant per variant of `export enum Screen` in `ui/types.slint`, same order, then the
+ * native-only pages.
  */
 
 enum class Route {
@@ -11551,7 +14877,13 @@ enum class Route {
     CONFIRM,
     ENTROPY_SOURCE,
     DICE,
-    QUANTUM_KEYS;
+    QUANTUM_KEYS,
+    /**
+     * Native-only, new notebooks: the list, one notebook, "Add bitcoin".
+     */
+    NBK_LIST,
+    NBK_NOTEBOOK,
+    NBK_ADD_BITCOIN;
 
     
 
@@ -16933,6 +20265,198 @@ public object FfiConverterTypeViewInput : FfiConverterRustBuffer<ViewInput>{
 /**
  * @suppress
  */
+public object FfiConverterOptionalUByte: FfiConverterRustBuffer<kotlin.UByte?> {
+    override fun read(buf: ByteBuffer): kotlin.UByte? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUByte.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UByte?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUByte.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UByte?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUByte.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
+    override fun read(buf: ByteBuffer): kotlin.UInt? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UInt?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UInt?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
+    override fun read(buf: ByteBuffer): kotlin.ULong? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterULong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ULong?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterULong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ULong?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterULong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeNbkPerson: FfiConverterRustBuffer<NbkPerson?> {
+    override fun read(buf: ByteBuffer): NbkPerson? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeNbkPerson.read(buf)
+    }
+
+    override fun allocationSize(value: NbkPerson?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeNbkPerson.allocationSize(value)
+        }
+    }
+
+    override fun write(value: NbkPerson?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeNbkPerson.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeNbkClosed: FfiConverterRustBuffer<NbkClosed?> {
+    override fun read(buf: ByteBuffer): NbkClosed? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeNbkClosed.read(buf)
+    }
+
+    override fun allocationSize(value: NbkClosed?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeNbkClosed.allocationSize(value)
+        }
+    }
+
+    override fun write(value: NbkClosed?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeNbkClosed.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeNbkNotSure: FfiConverterRustBuffer<NbkNotSure?> {
+    override fun read(buf: ByteBuffer): NbkNotSure? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeNbkNotSure.read(buf)
+    }
+
+    override fun allocationSize(value: NbkNotSure?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeNbkNotSure.allocationSize(value)
+        }
+    }
+
+    override fun write(value: NbkNotSure?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeNbkNotSure.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeScanPurpose: FfiConverterRustBuffer<ScanPurpose?> {
     override fun read(buf: ByteBuffer): ScanPurpose? {
         if (buf.get().toInt() == 0) {
@@ -17207,6 +20731,202 @@ public object FfiConverterSequenceTypeNbPickRow: FfiConverterRustBuffer<List<NbP
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeNbPickRow.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkCard: FfiConverterRustBuffer<List<NbkCard>> {
+    override fun read(buf: ByteBuffer): List<NbkCard> {
+        val len = buf.getInt()
+        return List<NbkCard>(len) {
+            FfiConverterTypeNbkCard.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkCard>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkCard.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkCard>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkCard.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkIncoming: FfiConverterRustBuffer<List<NbkIncoming>> {
+    override fun read(buf: ByteBuffer): List<NbkIncoming> {
+        val len = buf.getInt()
+        return List<NbkIncoming>(len) {
+            FfiConverterTypeNbkIncoming.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkIncoming>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkIncoming.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkIncoming>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkIncoming.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkLost: FfiConverterRustBuffer<List<NbkLost>> {
+    override fun read(buf: ByteBuffer): List<NbkLost> {
+        val len = buf.getInt()
+        return List<NbkLost>(len) {
+            FfiConverterTypeNbkLost.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkLost>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkLost.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkLost>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkLost.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkNote: FfiConverterRustBuffer<List<NbkNote>> {
+    override fun read(buf: ByteBuffer): List<NbkNote> {
+        val len = buf.getInt()
+        return List<NbkNote>(len) {
+            FfiConverterTypeNbkNote.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkNote>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkNote.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkNote>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkNote.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkRow: FfiConverterRustBuffer<List<NbkRow>> {
+    override fun read(buf: ByteBuffer): List<NbkRow> {
+        val len = buf.getInt()
+        return List<NbkRow>(len) {
+            FfiConverterTypeNbkRow.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkRow>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkRow.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkRow>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkRow.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkWaiting: FfiConverterRustBuffer<List<NbkWaiting>> {
+    override fun read(buf: ByteBuffer): List<NbkWaiting> {
+        val len = buf.getInt()
+        return List<NbkWaiting>(len) {
+            FfiConverterTypeNbkWaiting.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkWaiting>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkWaiting.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkWaiting>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkWaiting.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkWaitsFor: FfiConverterRustBuffer<List<NbkWaitsFor>> {
+    override fun read(buf: ByteBuffer): List<NbkWaitsFor> {
+        val len = buf.getInt()
+        return List<NbkWaitsFor>(len) {
+            FfiConverterTypeNbkWaitsFor.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkWaitsFor>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkWaitsFor.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkWaitsFor>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkWaitsFor.write(it, buf)
         }
     }
 }

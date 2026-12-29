@@ -30,6 +30,8 @@ android/native/app/src/main/java/com/byteapps/graffito/Ids.kt view-model plumbin
 graffito-shell/src/ids.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/copy.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/fixture.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
+graffito-shell/src/copy/notebooks.rs the texts of the new notebooks, no key and no crypto; the hits are words like unlock and password in sentences. It does word what is said about an unproven sender.
+graffito-shell/src/fixture_notebooks.rs invented states of the new notebooks; the hits are the names of typed reasons.
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/PublicKeysScreen.kt Android public-keys screen: shows public keys and fingerprints only. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/ScannerScreen.kt Android QR scanner: owns the camera and sends each frame to the shell's scan session, which decodes it (in the listed `graffito-ffi/src/scan.rs`); the decoded text never comes back to this file. Its window's FLAG_SECURE comes from the listed `SecureWindow.kt` (`scannerWindowProperties`).
 apple/Graffito/Screens/AccountPickerScreen.swift Apple account picker: shows the account rows and help text (the xprv and seed hits are a doc comment and that text); the switch runs in the shell's listed `account_picker.rs`. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
@@ -76,6 +78,7 @@ graffito-shell/src/route.rs route enum; the hits are route names.
 graffito-shell/src/view/entropy_source.rs view struct for the entropy-source screen; labels and choices only.
 graffito-shell/src/view/export_psbt.rs view struct for the unsigned-PSBT export screen; see screens/export_psbt.rs.
 graffito-shell/src/view/import_signed_psbt.rs view struct for the signed-PSBT import screen; the logic is the listed screens/import_signed_psbt.rs.
+graffito-shell/src/view/nbk.rs view structs of the new notebooks, no fn; they can hold the opened text of a private note, like items.rs, and never a key, a password or a card (tests/nbk_views.rs).
 graffito-shell/src/view/onboarding.rs view struct for onboarding; labels and choices only.
 src/camera_ios.rs iOS camera capture that hands scanned bytes to the shell; it parses, stores and logs nothing.
 src/effects.rs maps shell effects onto host calls; the hits are test imports and effect names.

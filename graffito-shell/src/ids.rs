@@ -25,7 +25,7 @@ use crate::route::Route;
 const ACTION_SRC: &str = include_str!("action.rs");
 
 /// Every route, in declaration order.
-pub const ROUTES: [Route; 28] = [
+pub const ROUTES: [Route; 31] = [
     Route::Onboarding,
     Route::ImportKey,
     Route::BackupWords,
@@ -54,6 +54,9 @@ pub const ROUTES: [Route; 28] = [
     Route::EntropySource,
     Route::Dice,
     Route::QuantumKeys,
+    Route::NbkList,
+    Route::NbkNotebook,
+    Route::NbkAddBitcoin,
 ];
 
 /// Elements that are not actions but that flows read or type into:
@@ -180,6 +183,19 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("quantum-keys.remove-confirm", "dialog: confirms removing the separate quantum key"),
     ("quantum-keys.remove-cancel", "button: keeps the separate quantum key"),
     ("modal.pq-imported-private.qr", "image: QR code of the exported quantum private key (secret)"),
+    // The new notebooks. <key> is the number of a notebook or the id of a transaction.
+    ("nbk.row.<key>", "row: one notebook in the list"),
+    ("nbk.new-reason", "label: why no new notebook can be made"),
+    ("nbk.status", "label: the status notice of the list or of a notebook"),
+    ("nbk.bitcoin", "label: the bitcoin in the notebook, or that it is not known yet"),
+    ("nbk.note.<key>", "row: one note"),
+    ("nbk.note.<key>.from", "label: who the note is from, as far as that is known"),
+    ("nbk.waits-for.<n>", "row: one thing the notebook waits for before it can write"),
+    ("nbk.waiting.<key>", "row: an own transaction in no block"),
+    ("nbk.lost.<key>", "row: an own transaction that was lost"),
+    ("nbk.address", "label: the address to add bitcoin to"),
+    ("nbk.address-notice", "label: about a used address, or why there is none"),
+    ("nbk.address-qr", "image: QR code of that address"),
 ];
 
 /// `Foo​Bar` to `foo-bar`.
@@ -317,7 +333,7 @@ mod tests {
         assert!(!names.contains(&"?"));
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 28);
+        assert_eq!(names.len(), 31);
     }
 
     #[test]

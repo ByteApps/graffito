@@ -28,16 +28,27 @@ let stateVariantFixtures: Set<String> = [
     "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
     "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
     "welcome-restore-ended", "welcome-restore-not-stored", "welcome-restore-stored-not-opened",
+    "nbk-list-empty", "nbk-list-searching", "nbk-list-search-stopped", "nbk-list-states",
+    "nbk-list-locked", "nbk-list-two-unused", "nbk-list-making", "nbk-list-archived", "nbk-list-long",
+    "nbk-notebook-empty", "nbk-notebook-searching", "nbk-notebook-search-stopped",
+    "nbk-notebook-server-searching", "nbk-notebook-unreachable", "nbk-notebook-node-too-old",
+    "nbk-notebook-node-deleted-blocks", "nbk-notebook-locked", "nbk-notebook-opening",
+    "nbk-notebook-newer-app", "nbk-notebook-file-missing", "nbk-notebook-file-set-aside",
+    "nbk-notebook-senders", "nbk-notebook-closed-notes", "nbk-notebook-waiting", "nbk-notebook-lost",
+    "nbk-notebook-waits-search", "nbk-notebook-waits-cards", "nbk-notebook-waits-file",
+    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
+    "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
+    "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
 ]
 
-/// The fixtures that are one per route (the 28 screens).
+/// The fixtures that are one per route (the 31 screens).
 func routeFixtureNames() -> [String] {
     fixtureNames().filter { !$0.hasPrefix("modal-") && !stateVariantFixtures.contains($0) }
 }
 
 /// Flow specs (docs/plans/native-ui-contracts.md, "Contract 4"): all 14 decode,
 /// every identifier is in the list the bridge exports, every route and modal
-/// is real, and F14 (the 28-screen tour) runs through the bridge's fixture
+/// is real, and F14 (the 31-screen tour) runs through the bridge's fixture
 /// mode. Flows F1 to F13 need the real state machine: they are decoded and
 /// validated here, and the runner reports their steps as unsupported.
 final class FlowSpecTests: XCTestCase {
@@ -67,7 +78,7 @@ final class FlowSpecTests: XCTestCase {
         let names = fixtureNames()
         let routes = Set(routeFixtureNames())
         let modals = Set(names.filter { $0.hasPrefix("modal-") }.map { String($0.dropFirst("modal-".count)) })
-        XCTAssertEqual(routes.count, 28)
+        XCTAssertEqual(routes.count, 31)
         var problems: [String] = []
         for f in try loadFlows() {
             for s in try f.expanded() {
@@ -96,8 +107,8 @@ final class FlowSpecTests: XCTestCase {
         let d = BridgeFixtureDriver()
         let r = Flows.run(tour, on: d)
         XCTAssertNil(r.failedAt, "\(r.results.first { if case .fail = $0.status { return true }; return false } as Any)")
-        XCTAssertEqual(r.passed, 112)
-        XCTAssertEqual(d.screenshots.count, 28)
+        XCTAssertEqual(r.passed, 124)
+        XCTAssertEqual(d.screenshots.count, 31)
     }
 
     /// A log that restarts after a relaunch must not hide new lines.

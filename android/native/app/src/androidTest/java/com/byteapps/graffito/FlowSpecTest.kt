@@ -12,7 +12,7 @@ import uniffi.graffito_ffi.fixtureNames
 /**
  * Flow specs (docs/plans/native-ui-contracts.md, "Contract 4"): all 14 decode,
  * every identifier is in the list the bridge exports, every route and modal
- * is real, and F14 (the 28-screen tour) runs through the bridge's fixture
+ * is real, and F14 (the 31-screen tour) runs through the bridge's fixture
  * mode. F1 to F13 need the real state machine: they are decoded and
  * validated here and the runner reports their steps as unsupported. The
  * specs and the checked-in id list are test assets (see build.gradle.kts,
@@ -45,7 +45,7 @@ class FlowSpecTest {
         val names = fixtureNames()
         val routes = routeFixtureNames().toSet()
         val modals = names.filter { it.startsWith("modal-") }.map { it.removePrefix("modal-") }.toSet()
-        assertEquals(28, routes.size)
+        assertEquals(31, routes.size)
         val problems = mutableListOf<String>()
         for (f in flows()) for (s in f.expanded()) {
             s.id?.let { if (!Flows.isKnown(ids, it)) problems += "${f.id}: unknown id $it" }
@@ -72,8 +72,8 @@ class FlowSpecTest {
         val d = BridgeFixtureDriver()
         val r = Flows.run(tour, d)
         assertNull("first failure: ${r.firstFailure()}", r.failedAt)
-        assertEquals(112, r.passed)
-        assertEquals(28, d.screenshots.size)
+        assertEquals(124, r.passed)
+        assertEquals(31, d.screenshots.size)
     }
 
     @Test

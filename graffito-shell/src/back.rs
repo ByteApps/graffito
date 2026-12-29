@@ -251,7 +251,13 @@ pub fn back_step(ui: &UiView) -> BackStep {
     if s == Route::Confirm {
         return Invoke(UiAction::ConfirmCancel);
     }
-    Reject // Onboarding / Notebooks
+    if s == Route::NbkAddBitcoin {
+        return go(Route::NbkNotebook);
+    }
+    if s == Route::NbkNotebook {
+        return go(Route::NbkList);
+    }
+    Reject // Onboarding / Notebooks / NbkList
 }
 
 #[cfg(test)]
@@ -327,6 +333,9 @@ mod tests {
             (Route::Change, set(vec![P::Screen(Route::Compose)])),
             (Route::Info, set(vec![P::Screen(Route::Settings)])),
             (Route::Confirm, Invoke(UiAction::ConfirmCancel)),
+            (Route::NbkAddBitcoin, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkNotebook, set(vec![P::Screen(Route::NbkList)])),
+            (Route::NbkList, Reject),
         ];
         for (r, want) in cases {
             assert_eq!(back_step(&at(r)), want, "{r:?}");
