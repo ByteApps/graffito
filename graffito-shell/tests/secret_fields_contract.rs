@@ -708,6 +708,8 @@ fn typed_fields_of_a_new_note_are_secrets() {
     for variant in ["AddAddress", "NoteText", "NotePassword", "CardText", "CardName", "ContactName", "CloseToAddress"] {
         assert_eq!(nbk_action_payload(src, variant), Some("Secret"), "NbkAction::{variant} must stay wipe-on-drop");
     }
+    // With the id of the note that it is for.
+    assert_eq!(nbk_action_payload(src, "OpenWithPassword"), Some("String, Secret"));
     // negative control: the scanner reads a plain String as a plain String
     let bad = "x\npub enum NbkAction {\n    /// A text.\n    NoteText(String),\n}\n";
     assert_eq!(nbk_action_payload(bad, "NoteText"), Some("String"));

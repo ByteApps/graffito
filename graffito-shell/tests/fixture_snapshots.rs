@@ -64,7 +64,7 @@ fn cards(v: &graffito_shell::Views) -> String {
         &add.card_name, &add.why_text, &add.same_name_text, &add.contact_name_note, &add.words_text, &add.words_detail,
         &add.without_text, &add.notice.text, &c.compared_text, &c.proposed_name, &c.proposed_name_text, &c.write_button,
         &c.stopped_notice.text, &c.notice.text, &c.question.text, &cmp.text, &cmp.if_different, &cmp.notice.text, &n.sender_title,
-        &n.sender_text, &n.note.from_line, &n.note.text, &n.about.write_button, &close.refused_notice.text, &step.what_line,
+        &n.sender_text, &n.note.from_line, &n.note.text, &n.about.write_button, &n.password_text, &n.password_error, &close.refused_notice.text, &step.what_line,
         &step.refused_notice.text, &got.refused_notice.text,
     ];
     for text in lines.chain(texts).filter(|t| !t.is_empty()) {

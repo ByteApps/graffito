@@ -25,7 +25,8 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-contacts-empty", "nbk-contacts-long",
     "nbk-add-contact-paste", "nbk-add-contact-looking", "nbk-add-contact-same-name", "nbk-add-contact-next-card",
     "nbk-add-contact-next-not-taken", "nbk-add-contact-own", "nbk-add-contact-held", "nbk-add-contact-old",
-    "nbk-add-contact-of-contact", "nbk-add-contact-takes", "nbk-add-contact-look-again",
+    "nbk-add-contact-of-contact", "nbk-add-contact-takes",
+    "nbk-add-contact-takes-not-compared", "nbk-add-contact-look-again",
     "nbk-add-contact-unreadable", "nbk-add-contact-waits", "nbk-add-contact-no-name", "nbk-add-contact-locked",
     "nbk-add-contact-long",
     "nbk-contact-compared", "nbk-contact-stopped", "nbk-contact-stopped-before", "nbk-contact-same-notebook",
@@ -35,6 +36,9 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-note-page-not-compared", "nbk-note-page-says", "nbk-note-page-unknown", "nbk-note-page-pick",
     "nbk-note-page-verified", "nbk-note-page-picked", "nbk-note-page-about", "nbk-note-page-about-unknown",
     "nbk-note-page-waiting", "nbk-note-page-names-another", "nbk-note-page-own", "nbk-note-page-locked",
+    "nbk-note-page-marked-waiting", "nbk-note-page-asks-password", "nbk-note-page-wrong-password",
+    "nbk-note-page-no-memory", "nbk-note-page-opening", "nbk-note-page-look-again",
+    "nbk-note-page-opened", "nbk-note-page-closed-again",
     "nbk-close-not-chosen", "nbk-close-address", "nbk-close-bad-address", "nbk-close-waiting", "nbk-close-join-first",
     "nbk-close-wait-for-a-block", "nbk-close-search-first", "nbk-close-locked",
     "nbk-step-review-hash", "nbk-step-review-asked", "nbk-step-review-note-and-card", "nbk-step-review-end",
@@ -51,10 +55,6 @@ const OTHER_WORDS: [&str; 8] = ["stone", "violin", "harbor", "mountain", "mushro
 const LONG_LINK: &str = "https://example.invalid/card#the-whole-card-would-stand-here";
 const SHORT_LINK: &str = "https://example.invalid/c#a-short-pointer";
 const HAS: u64 = 24_300;
-
-fn locked() -> NbkNoCard {
-    NbkNoCard::Refused { why: NbkRefused::Locked }
-}
 
 // --- the own card ---
 
@@ -129,6 +129,8 @@ fn own_card_state(name: &str) -> NbkOwnCardView {
             c.question = text::card_question(NbkCardAsk::FoundCard, "Diary", vec![found_card(301, "Sam")]);
         }
         "restored" => {
+            // The owner said "It is my card" about it.
+            (c.made_here, c.accepted) = (false, true);
             c.restored = vec![restored(0, "Sam", true), restored(1, "", false)];
             c.restored_text = text::LOOK_AT_RESTORED.into();
             c.not_made_here = ["Sam S.", ""]
@@ -146,7 +148,7 @@ fn own_card_state(name: &str) -> NbkOwnCardView {
             c = no_own_card(NbkNoCard::RecordFirst { why: NbkWhyRecord::ChainIsNotOpen }, text::RECORD_AGAIN);
             c.chain = Some(NbkOwnChain { stands: NbkStands::PassedOn, by: id(304), waits: true, text: text::own_chain(NbkStands::PassedOn, true) });
         }
-        "locked" => c = no_own_card(locked(), ""),
+        "locked" => c.lock(),
         "long" => {
             c = own_card(NbkCardForm::Hash, LONG_PERSON);
             c.name = LONG_NAME.into();
@@ -341,7 +343,8 @@ fn add_contact_state(name: &str) -> NbkAddContactView {
         "held" => looked(NbkLooked::AlreadyHeld { person: ana(), in_use: true }),
         "old" => looked(NbkLooked::AlreadyHeld { person: ana(), in_use: false }),
         "of-contact" => looked(NbkLooked::OfContact { person: ana() }),
-        "takes" => looked(NbkLooked::Takes { person: ana() }),
+        "takes" => looked(NbkLooked::Takes { person: ana(), compared: NbkCompared::Compared }),
+        "takes-not-compared" => looked(NbkLooked::Takes { person: ana(), compared: NbkCompared::NotCompared }),
         "look-again" => looked(NbkLooked::LookAgain),
         "unreadable" => looked(NbkLooked::NotAccepted { why: NbkNotAccepted::Unreadable }),
         "waits" => looked(NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock } }),
@@ -469,6 +472,21 @@ fn about(address: &str, proven: Option<&str>, behind: NbkCardBehind) -> NbkAbout
     }
 }
 
+/// Drafts 37 to 37c: a note with a password, before it is opened.
+fn asks_password(state: NbkNotePassword, typed: &str) -> NbkNoteView {
+    let kind = NbkKind::Private { password: true };
+    let closed = Some(NbkClosed::PasswordNeeded);
+    let from = NbkFrom::NotOpen { notebook_of: Some(person(1, "Ana")) };
+    let note = NbkNote { kind, closed, text: list_text::note_text(kind, closed, ""), ..sent_by(1, from, None, NbkByYou::Nothing) };
+    let mut n = page(note, NbkCompared::NoContact);
+    n.set_password(state, typed.into());
+    n
+}
+
+fn opened_with_password() -> NbkNoteView {
+    page(NbkNote { kind: NbkKind::Private { password: true }, ..from_list(1) }, NbkCompared::Compared)
+}
+
 fn note_state(name: &str) -> NbkNoteView {
     use NbkCompared::{Compared, NoContact, NotCompared};
     let ana = || person(1, "Ana");
@@ -495,6 +513,26 @@ fn note_state(name: &str) -> NbkNoteView {
             NbkNote { place: NbkPlace::Waiting, place_line: list_text::place_line(NbkPlace::Waiting), block_time: None, ..sent_by(1, contact(NbkProof::SenderProof), Some(NbkNotSure::Waiting), nothing) },
             Compared,
         ),
+        "marked-waiting" => page(
+            NbkNote {
+                place: NbkPlace::Waiting,
+                place_line: list_text::place_line(NbkPlace::Waiting),
+                block_time: None,
+                ..sent_by(1, contact(NbkProof::SenderProof), Some(NbkNotSure::Waiting), NbkByYou::Picked { person: person(2, "Ben") })
+            },
+            Compared,
+        ),
+        "asks-password" => asks_password(NbkNotePassword::Asked, ""),
+        "wrong-password" => asks_password(NbkNotePassword::Wrong, "blue kettle"),
+        "no-memory" => asks_password(NbkNotePassword::NotEnoughMemory, "blue kettle"),
+        "opening" => asks_password(NbkNotePassword::Working, "blue kettle"),
+        "look-again" => asks_password(NbkNotePassword::LookAgain, ""),
+        "opened" => opened_with_password(),
+        "closed-again" => {
+            let mut n = opened_with_password();
+            n.lock();
+            n
+        }
         "names-another" => page(sent_by(1, contact(NbkProof::ChainNamesAnotherCard), None, nothing), Compared),
         "own" => page(from_list(5), NoContact),
         "locked" => {
@@ -659,7 +697,7 @@ fn step_review_state(name: &str) -> (NbkStepReviewView, Route) {
         "wrong" => {
             let mut r = published_card();
             let why = NbkRefused::NotWhatWasMeant { problems: vec![NbkProblem::CardRecord] };
-            r.refused_notice = write_text::refused(&why, "");
+            r.refused_notice = text::no_card(&NbkNoCard::Refused { why: why.clone() });
             r.refused = Some(why);
             of_card(r, NbkContactsSee::NotKnown)
         }
@@ -743,7 +781,7 @@ fn received_state(name: &str) -> NbkReceivedSatsView {
         "wait-for-a-block" => {
             let why = NbkRefused::WaitForABlock;
             NbkReceivedSatsView {
-                refused_notice: write_text::refused(&why, ""),
+                refused_notice: text::move_refused(&why),
                 refused: Some(why),
                 ..received(NbkReceived::Refused, None, None)
             }
@@ -824,7 +862,8 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
         *v.nbk_contact = contact_state(rest);
     } else if name == "nbk-compare-locked" {
         v.ui.screen = Route::NbkCompare;
-        v.nbk_compare = NbkCompareView { notice: text::locked(), ..Default::default() };
+        v.nbk_compare = compare();
+        v.nbk_compare.lock();
     } else if let Some(rest) = rest("nbk-note-page-") {
         v.ui.screen = Route::NbkNotePage;
         *v.nbk_note_page = note_state(rest);

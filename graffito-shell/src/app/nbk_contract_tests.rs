@@ -39,9 +39,9 @@ pub(super) fn every_action() -> Vec<NbkAction> {
         AddContactCard(None), CardText("a".into()), CardFile, ContactName("a".into()), AddCard("a".into(), NbkAddAs::WordsMatch),
         OpenContact(1), SaveContactName(1), RemoveContact(1), CompareWords(1), WordsSaid(1, "a".into(), NbkWordsSaid::Match),
         AnswerContact(1, NbkContactAsk::Remove, NbkContactAnswer::Remove), WriteTo(1), OpenNote("a".into()),
-        AboutSender("a".into(), true), LookAtSenderCard("a".into()), PickSender("a".into(), true), MarkVerified("a".into()),
+        AboutSender("a".into(), true), LookAtSenderCard("a".into()), PickSender("a".into(), true), MarkVerified("a".into(), 1),
         MarkFrom("a".into(), 1), Unmark("a".into()), CloseNotebook, CloseToNotebook(1), CloseToAddress("a".into()), ReviewClose,
-        ReceivedSats, MoveReceived, SendStep("a".into()), AllBitcoin,
+        ReceivedSats, MoveReceived, SendStep("a".into()), AllBitcoin, OpenWithPassword("a".into(), "b".into()),
     ]
 }
 
@@ -240,7 +240,7 @@ fn not_sure(why: engine::NotSure) -> NbkNotSure {
     }
 }
 
-fn closed(why: engine::Closed) -> NbkClosed {
+pub(super) fn closed(why: engine::Closed) -> NbkClosed {
     match why {
         engine::Closed::Locked => NbkClosed::Locked,
         engine::Closed::PasswordNeeded => NbkClosed::PasswordNeeded,

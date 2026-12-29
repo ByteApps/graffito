@@ -507,7 +507,7 @@ impl State {
             | NbkAction::AboutSender(..)
             | NbkAction::LookAtSenderCard(_)
             | NbkAction::PickSender(..)
-            | NbkAction::MarkVerified(_)
+            | NbkAction::MarkVerified(..)
             | NbkAction::MarkFrom(..)
             | NbkAction::Unmark(_)
             | NbkAction::CloseNotebook
@@ -517,7 +517,8 @@ impl State {
             | NbkAction::ReceivedSats
             | NbkAction::MoveReceived
             | NbkAction::SendStep(_)
-            | NbkAction::AllBitcoin => {}
+            | NbkAction::AllBitcoin
+            | NbkAction::OpenWithPassword(..) => {}
         }
     }
 
@@ -533,6 +534,20 @@ impl State {
 }
 
 impl State {
+    /// Back from a page of cards, contacts, one note or closing takes with it what was typed or pasted
+    /// there: the next time the page starts anew.
+    fn forget_typed_nbk(&mut self, page: Route) {
+        let v = &mut self.view;
+        match page {
+            Route::NbkRecordCard => *v.nbk_record_card = Default::default(),
+            Route::NbkAddContact => *v.nbk_add_contact = Default::default(),
+            Route::NbkContact => *v.nbk_contact = Default::default(),
+            Route::NbkNotePage => *v.nbk_note_page = Default::default(),
+            Route::NbkClose => *v.nbk_close = Default::default(),
+            _ => {}
+        }
+    }
+
     /// Execute the decision `crate::back_step` makes for the current
     /// `Ui` view (ported from `AppWindow.nav-back()`); returns whether back
     /// was handled. Caller (`Ui.nav-back` registration in `run()`) brackets
@@ -568,6 +583,9 @@ impl State {
             // saved one starts with the question again.
             if self.view.ui.screen == Route::Onboarding {
                 self.forget_replace_consent();
+            }
+            if from != self.view.ui.screen {
+                self.forget_typed_nbk(from);
             }
             // Leaving Quantum keys drops its two secret fields: a pasted
             // private key and the extra entropy (both zeroize on drop).

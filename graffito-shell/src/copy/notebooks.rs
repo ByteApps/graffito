@@ -242,7 +242,7 @@ pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByY
         Some(NbkNotSure::NotChecked) => "Not checked yet.",
         Some(NbkNotSure::ServerContradictsItself) => "Not proven. The server’s answers do not fit together.",
         Some(NbkNotSure::ChainBroken) => "New notes from this notebook cannot be checked. Ask for the new card.",
-        Some(NbkNotSure::ChainEnded) => "This notebook was closed.",
+        Some(NbkNotSure::ChainEnded) => "The server shows this notebook as closed.",
         Some(NbkNotSure::SeveralContacts) => "It fits more than one of your contacts.",
         Some(NbkNotSure::NotOnChain) => "It does not come from the notebook of any contact card you have.",
     };
@@ -368,7 +368,7 @@ pub fn waits_for(why: NbkWhy, stops: NbkStops) -> NbkWaitsFor {
             SearchAgain,
         ),
         NbkWhy::ChainEnded => (
-            "This notebook was closed",
+            "The server shows this notebook as closed",
             "Your next note opens it again. Contacts then need your new contact card.",
             Nothing,
         ),

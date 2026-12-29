@@ -53,9 +53,9 @@ pub fn not_made_here_line(name: &str) -> String {
 pub fn own_chain(stands: NbkStands, waits: bool) -> String {
     let what = match stands {
         NbkStands::Open => return String::new(),
-        NbkStands::Ended => "This notebook was closed. Your contacts need your card again.",
-        NbkStands::Broken => "Another app used the newest bitcoin of this notebook. Your contacts need your card again.",
-        NbkStands::PassedOn => "Warning: what this notebook sent last gives its place to somebody else. Your contacts could take their notes for yours.",
+        NbkStands::Ended => "The server shows this notebook as closed. Your contacts need your card again.",
+        NbkStands::Broken => "The server shows that another app used the newest bitcoin of this notebook. Your contacts need your card again.",
+        NbkStands::PassedOn => "Warning: the server shows that what this notebook sent last gives its place to somebody else. Your contacts could take their notes for yours.",
     };
     let until = if waits { " It is in no block yet, so it can still be replaced." } else { "" };
     format!("{what}{until}")
@@ -91,20 +91,131 @@ fn fault(why: NbkCardFault) -> &'static str {
     }
 }
 
-pub fn no_card(why: &NbkNoCard) -> NbkNotice {
-    use NbkWayOut::*;
+/// The pages that ask for a transaction which is no note.
+#[derive(Clone, Copy)]
+enum Page {
+    Card,
+    Closing,
+    Moving,
+}
+
+/// A reason of another page. It cannot come up here, so it is said as what it would be.
+fn does_not_fit() -> NbkNotice {
+    let text = "It gave a reason that does not belong to this page. Nothing was sent. Close Graffito and open it again.";
+    notice("Something went wrong in Graffito", text, NbkWayOut::Nothing)
+}
+
+/// Why a card, the end of a notebook or a move inside of it was not made. The page of writing has
+/// its own texts: only those that say nothing of a note are used from there, each by its name.
+fn refused_on(page: Page, why: &NbkRefused) -> NbkNotice {
+    use NbkWayOut::{AddBitcoin, Nothing, TryAgain};
+    use Page::*;
+    let too_little = |of_a_card: NbkNotice| match page {
+        Card => of_a_card,
+        Closing => notice(
+            "This notebook cannot be closed now",
+            "Its bitcoin does not cover the network fee, or it waits for a block. Try again later, or when fees are lower.",
+            TryAgain,
+        ),
+        Moving => notice(
+            "The sats cannot be moved now",
+            "They do not cover the network fee, or they wait for a block. Try again later, or when fees are lower.",
+            TryAgain,
+        ),
+    };
     match why {
-        NbkNoCard::Refused { why: NbkRefused::Locked } => locked(),
-        NbkNoCard::Refused { why: NbkRefused::NotEnoughBitcoin } => {
-            notice("Not enough bitcoin", "This card costs more than this notebook has.", AddBitcoin)
+        NbkRefused::Locked => locked(),
+        NbkRefused::EmptyMailboxFirst
+        | NbkRefused::NoMoreCards
+        | NbkRefused::SearchFirst
+        | NbkRefused::JoinFirst
+        | NbkRefused::ServerMissing
+        | NbkRefused::TooFarBack
+        | NbkRefused::NotSigned
+        | NbkRefused::ProgramError => send_refused(why, ""),
+        NbkRefused::NotebookWaits { why } => waits_for(*why, NbkStops::Everything).notice,
+        NbkRefused::OwnCardsWait { why } => waits_for(*why, NbkStops::PrivateNotes).notice,
+        NbkRefused::RecordCardFirst => why_record(NbkWhyRecord::ChainIsNotOpen),
+        NbkRefused::LookAgain => {
+            let text = match page {
+                Card => "Look again before you make the card.",
+                Closing => "Look again before you close it.",
+                Moving => "Look again before you move anything.",
+            };
+            notice("This notebook has changed", text, TryAgain)
         }
-        NbkNoCard::Refused { why: NbkRefused::NoBitcoin } => {
-            notice("No bitcoin yet", "Recording a card costs a small network fee. Add bitcoin to this notebook first.", AddBitcoin)
+        NbkRefused::PayToNotebookFirst => notice(
+            "One step comes first",
+            "Your bitcoin has to move inside this notebook, which costs a network fee.",
+            Nothing,
+        ),
+        NbkRefused::WaitForABlock => match page {
+            Closing => notice(
+                "Wait for a block",
+                "Something this notebook sent has to be in a block before it can be closed. That can take a while.",
+                TryAgain,
+            ),
+            Card | Moving => send_refused(why, ""),
+        },
+        NbkRefused::NoBitcoin => too_little(notice(
+            "No bitcoin yet",
+            "Recording a card costs a small network fee. Add bitcoin to this notebook first.",
+            AddBitcoin,
+        )),
+        NbkRefused::NotEnoughBitcoin => {
+            too_little(notice("Not enough bitcoin", "This card costs more than this notebook has.", AddBitcoin))
         }
-        NbkNoCard::Refused { why: NbkRefused::NotWhatWasMeant { .. } } => {
-            notice("Nothing was sent", "What Graffito made is not the card you asked for. This is an error in Graffito, not yours.", Nothing)
+        NbkRefused::BitcoinNotReady => too_little(send_refused(why, "")),
+        NbkRefused::NobodyChosen => match page {
+            Closing => notice("", "Choose where the bitcoin goes.", Nothing),
+            Card | Moving => does_not_fit(),
+        },
+        NbkRefused::Recipients | NbkRefused::OtherNetwork => match page {
+            Closing => notice("This address cannot be paid", "Check that all of it is there, and that it is for this Bitcoin network.", Nothing),
+            Card | Moving => does_not_fit(),
+        },
+        NbkRefused::AmountsTooHigh => {
+            let text = "The server shows amounts that cannot be right. Nothing was sent. Look again, or use another server.";
+            notice("The sats do not add up", text, TryAgain)
         }
-        NbkNoCard::Refused { why } => send_refused(why, ""),
+        NbkRefused::TooLarge => {
+            notice("Too large", "The network does not pass on a transaction of this size. Nothing was sent.", Nothing)
+        }
+        NbkRefused::NoRandomNumbers => {
+            notice("This device gave no random numbers", "Without them nothing can be signed. Nothing was sent.", Nothing)
+        }
+        NbkRefused::NotWhatWasMeant { .. } => {
+            let text = match page {
+                Card => "What Graffito made is not the card you asked for. This is an error in Graffito, not yours.",
+                Closing | Moving => "What Graffito made is not what you asked for. This is an error in Graffito, not yours.",
+            };
+            notice("Nothing was sent", text, Nothing)
+        }
+        // Of a text, a password, a recipient or a higher fee: these pages have none.
+        NbkRefused::TextEmpty
+        | NbkRefused::TextNotAllowed
+        | NbkRefused::TextTooLong
+        | NbkRefused::PasswordEmpty
+        | NbkRefused::NoContactCard { .. }
+        | NbkRefused::TooLittle { .. }
+        | NbkRefused::NotEnoughMemory
+        | NbkRefused::NotTheNewest
+        | NbkRefused::InABlock
+        | NbkRefused::NotFromHere
+        | NbkRefused::FeeTooLow { .. }
+        | NbkRefused::NotReplaceable => does_not_fit(),
+    }
+}
+
+/// For the sats that came with notes.
+pub fn move_refused(why: &NbkRefused) -> NbkNotice {
+    refused_on(Page::Moving, why)
+}
+
+pub fn no_card(why: &NbkNoCard) -> NbkNotice {
+    use NbkWayOut::{Nothing, TryAgain};
+    match why {
+        NbkNoCard::Refused { why } => refused_on(Page::Card, why),
         NbkNoCard::CardsNotKnown { why } => waits_for(*why, NbkStops::PrivateNotes).notice,
         NbkNoCard::GoneCardNotTold => {
             notice("An earlier card may still arrive", "Look at it before you make another one.", Nothing)
@@ -201,21 +312,21 @@ pub fn contacts_see(see: NbkContactsSee) -> String {
         NbkContactsSee::NothingNew => "Contacts who have your card see nothing new.".into(),
         NbkContactsSee::TakesItsPlace { when_shared: false } => "Contacts who have your card get this one by themselves.".into(),
         NbkContactsSee::TakesItsPlace { when_shared: true } => {
-            "Contacts who have your card need this one from you. They do not have to compare the words again.".into()
+            "Contacts who have your card need this one from you. Their app then takes it without asking.".into()
         }
         NbkContactsSee::Asked { why } => {
             let because = match why {
                 NbkWhyAsked::NewContact => "it is new to them",
-                NbkWhyAsked::ChainBroken => "another app used the newest bitcoin of this notebook",
-                NbkWhyAsked::ChainEnded => "this notebook was closed",
+                NbkWhyAsked::ChainBroken => "the server shows that another app used the newest bitcoin of this notebook",
+                NbkWhyAsked::ChainEnded => "the server shows this notebook as closed",
                 NbkWhyAsked::OtherChain => "it does not follow from the card they have",
                 NbkWhyAsked::WithoutProof => "it has no sender proof, and the card they have has one",
                 NbkWhyAsked::NotTheNextCard => "it is not the next one after the card they have",
                 NbkWhyAsked::NotTaken { .. } => "their app does not accept it by itself",
             };
-            format!("Contacts have to compare the check words again: {because}. Give them this card.")
+            format!("Contacts have to compare the check words: {because}. Give them this card.")
         }
-        NbkContactsSee::NotKnown => "It is not known what contacts see. Expect that they have to compare the check words again.".into(),
+        NbkContactsSee::NotKnown => "It is not known what contacts see. Expect that they have to compare the check words.".into(),
     }
 }
 
@@ -341,7 +452,7 @@ pub fn why_asked(why: NbkWhyAsked, name: &str, other: &str) -> String {
         NbkWhyAsked::NotTheNextCard => format!("This is not the next card after the one you have of {name}."),
         NbkWhyAsked::NotTaken { why } => return not_taken(Some(why), name, other).text,
     };
-    format!("{found} Compare the words again before you use it.")
+    format!("{found} Compare the words before you use it.")
 }
 
 pub fn same_keys() -> &'static str {
@@ -415,9 +526,13 @@ pub fn looked(what: &NbkLooked, same_name: Option<&str>) -> (String, String) {
                 person.name, person.name
             ),
         ),
-        NbkLooked::Takes { person } => {
+        NbkLooked::Takes { person, compared: NbkCompared::Compared } => {
             ("A new card".into(), format!("It is the next card of {}. You do not have to compare the words again.", person.name))
         }
+        NbkLooked::Takes { person, compared: NbkCompared::NotCompared | NbkCompared::NoContact } => (
+            "A new card".into(),
+            format!("Words not compared. It is the next card of {0}, and you have not checked that the one you have is really from {0}.", person.name),
+        ),
         NbkLooked::Asks => match same_name {
             Some(name) => ("You already have a contact with this name".into(), self::same_name(name)),
             None => one(ADD_CONTACT, "You received a contact card."),
@@ -448,23 +563,25 @@ pub fn contact_chain(chain: NbkContactChain) -> &'static str {
         NbkContactChain::NotChecked => "Not checked yet.",
         NbkContactChain::Checked => "",
         NbkContactChain::Waiting => "Something of this notebook waits for a block.",
-        NbkContactChain::NotRecorded => "The card is not in its transaction. Ask for the card again.",
+        NbkContactChain::NotRecorded => "The server shows another card or none in its transaction. Ask for the card again.",
         NbkContactChain::ServerContradictsItself => "Not checked. The server’s answers do not fit together.",
         NbkContactChain::Broken => "New notes from this notebook cannot be checked. Ask for the new card.",
-        NbkContactChain::Ended => "This notebook was closed. Ask for the card of another one.",
+        NbkContactChain::Ended => "The server shows this notebook as closed. Ask for the card of another one.",
     }
 }
 
-/// The most pressing one.
+/// A doubt about the person comes first and is always there, then the most pressing of the rest.
 pub fn contact_line(compared: NbkCompared, chain: NbkContactChain, stopped: bool) -> String {
-    if stopped {
-        return "New cards are not taken over".into();
-    }
-    match (chain, compared) {
-        (NbkContactChain::Broken | NbkContactChain::NotRecorded, _) => "Ask for the new card".into(),
-        (NbkContactChain::Ended, _) => "This notebook was closed".into(),
-        (_, NbkCompared::NotCompared) => "Words not compared".into(),
-        (_, NbkCompared::Compared | NbkCompared::NoContact) => String::new(),
+    let of_chain = match chain {
+        NbkContactChain::Broken | NbkContactChain::NotRecorded => "Ask for the new card",
+        NbkContactChain::Ended => "Shown as closed",
+        NbkContactChain::NotChecked | NbkContactChain::Checked | NbkContactChain::Waiting | NbkContactChain::ServerContradictsItself => "",
+    };
+    let rest = if stopped { "New cards are not taken over" } else { of_chain };
+    match compared {
+        NbkCompared::NotCompared if rest.is_empty() => "Words not compared".into(),
+        NbkCompared::NotCompared => format!("Words not compared · {rest}"),
+        NbkCompared::Compared | NbkCompared::NoContact => rest.into(),
     }
 }
 
@@ -532,9 +649,15 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     let detail = from_detail(&note.from, note.not_sure, &note.by_you);
     let with = |text: String| if detail.is_empty() { text } else { format!("{detail} {text}").trim_end().to_string() };
     let own = |title: &str, text: String| (title.to_string(), text);
+    // After a doubt, never in its place.
+    let marked = match &note.by_you {
+        NbkByYou::Nothing => String::new(),
+        NbkByYou::Verified => " You marked this note yourself.".into(),
+        NbkByYou::Picked { person } => format!(" You marked this note as from {}.", person.name),
+    };
     let person = match &note.from {
         NbkFrom::Myself => return own("You", String::new()),
-        NbkFrom::NotOpen { .. } => return own("Not open yet", with("Open the note to see what it says of its sender.".into())),
+        NbkFrom::NotOpen { .. } => return own("Not open yet", with(format!("Open the note to see what it says of its sender.{marked}"))),
         NbkFrom::Unknown => None,
         NbkFrom::Contact { person, .. } | NbkFrom::NotebookOf { person } | NbkFrom::SaysItIsFrom { person } => Some(person),
     };
@@ -546,6 +669,15 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
                 own("Words not compared", with(format!("Sent from the notebook on the card of {name}. You have not checked that this card is really from {name}.")))
             }
         };
+    }
+    let doubt = |person: &NbkPerson| {
+        let name = &person.name;
+        let title = from_line(&note.from, note.not_sure, &note.by_you);
+        (title, with(format!("We can’t confirm this is from {name}. Ask {name} another way before you trust it.{marked}")))
+    };
+    // The engine says who it is and that it is not proven yet: no mark of the owner comes before that.
+    if let NbkFrom::Contact { person, .. } = &note.from {
+        return doubt(person);
     }
     match (&note.by_you, person) {
         (NbkByYou::Picked { person }, _) => {
@@ -559,11 +691,7 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
             };
             own("Unknown sender", with(format!("{what} If you think you know, ask that person another way before you trust it.")))
         }
-        (NbkByYou::Nothing, Some(person)) => {
-            let name = &person.name;
-            let title = from_line(&note.from, note.not_sure, &note.by_you);
-            (title, with(format!("We can’t confirm this is from {name}. Ask {name} another way before you trust it.")))
-        }
+        (NbkByYou::Nothing, Some(person)) => doubt(person),
     }
 }
 
@@ -585,6 +713,46 @@ pub fn card_behind(behind: NbkCardBehind) -> (&'static str, &'static str) {
         NbkCardBehind::OnlyTheHash => ("Not known. There is a card, and only its owner can show it.", ""),
         NbkCardBehind::NoCard => ("Not known. The notebook that sent it has no card.", ""),
         NbkCardBehind::NotChecked => ("Not checked. Something is missing, or it is too far back.", ""),
+    }
+}
+
+// --- a note with a password ---
+
+pub const NEEDS_PASSWORD: &str = "This note needs a password.";
+
+pub fn note_password(state: NbkNotePassword, note: &NbkNote) -> &'static str {
+    match state {
+        NbkNotePassword::NotNeeded => match (note.kind, note.closed) {
+            // Under "Unlock to read this note."
+            (NbkKind::Private { password: true }, Some(NbkClosed::Locked)) => "After that, this note needs its password again.",
+            _ => "",
+        },
+        NbkNotePassword::Asked | NbkNotePassword::Wrong | NbkNotePassword::NotEnoughMemory => {
+            if note.from == NbkFrom::Myself {
+                "You chose it when you wrote the note. Graffito does not have it."
+            } else {
+                "Ask whoever wrote the note for it. Graffito does not have it."
+            }
+        }
+        NbkNotePassword::Working => "Opening the note. This can take a moment.",
+        NbkNotePassword::LookAgain => "",
+        NbkNotePassword::Opened => "Opened with the password. The note closes again when Graffito locks.",
+    }
+}
+
+pub fn password_error(state: NbkNotePassword) -> &'static str {
+    match state {
+        NbkNotePassword::Wrong => "This password does not open the note. Check capital letters and spaces. If it is right, the note is damaged.",
+        NbkNotePassword::NotEnoughMemory => "This device does not have enough memory to open the note now. Close other apps and try again.",
+        NbkNotePassword::LookAgain => "This note is not here any more. Go back and look again.",
+        NbkNotePassword::NotNeeded | NbkNotePassword::Asked | NbkNotePassword::Working | NbkNotePassword::Opened => "",
+    }
+}
+
+pub fn open_button(state: NbkNotePassword) -> &'static str {
+    match state {
+        NbkNotePassword::Asked | NbkNotePassword::Wrong | NbkNotePassword::NotEnoughMemory => "Open note",
+        NbkNotePassword::NotNeeded | NbkNotePassword::Working | NbkNotePassword::LookAgain | NbkNotePassword::Opened => "",
     }
 }
 
@@ -621,28 +789,7 @@ pub fn close_stays(coins: usize, sum: u64) -> String {
 }
 
 pub fn close_refused(why: &NbkRefused) -> NbkNotice {
-    use NbkWayOut::Nothing;
-    match why {
-        NbkRefused::Locked => locked(),
-        NbkRefused::NobodyChosen => notice("", "Choose where the bitcoin goes.", Nothing),
-        NbkRefused::Recipients => notice("This address cannot be paid", "Check that all of it is there, and that it is for this Bitcoin network.", Nothing),
-        NbkRefused::NoBitcoin | NbkRefused::NotEnoughBitcoin | NbkRefused::BitcoinNotReady => notice(
-            "This notebook cannot be closed now",
-            "Its bitcoin does not cover the network fee, or it waits for a block. Try again later, or when fees are lower.",
-            NbkWayOut::TryAgain,
-        ),
-        NbkRefused::WaitForABlock => notice(
-            "Wait for a block",
-            "Something this notebook sent has to be in a block before it can be closed. That can take a while.",
-            NbkWayOut::TryAgain,
-        ),
-        NbkRefused::NotWhatWasMeant { .. } => notice(
-            "Nothing was sent",
-            "What Graffito made is not what you asked for. This is an error in Graffito, not yours.",
-            Nothing,
-        ),
-        other => send_refused(other, ""),
-    }
+    refused_on(Page::Closing, why)
 }
 
 pub fn sum_line(sum: NbkSum, known: Option<u64>) -> NbkSumLine {

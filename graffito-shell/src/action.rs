@@ -860,8 +860,10 @@ pub enum NbkAction {
     LookAtSenderCard(String),
     /// `NbkNote::id`: opens or closes "Who sent this note?".
     PickSender(String, bool),
-    /// `NbkNote::id`. THIS note only, never the others of the sender. It proves nothing.
-    MarkVerified(String),
+    /// `NbkNote::id`, and `NbkPerson::contact` of whom the note named when the owner SAW it. THIS note
+    /// only, never the others of the sender. If the note names somebody else by now it does nothing
+    /// (`NbkMark::verifies`). It proves nothing.
+    MarkVerified(String, u32),
     /// `NbkNote::id` and `NbkPerson::contact`. As above.
     MarkFrom(String, u32),
     /// `NbkNote::id`: takes the mark back.
@@ -884,6 +886,10 @@ pub enum NbkAction {
     SendStep(String),
     /// Opens the bitcoin of all notebooks.
     AllBitcoin,
+    /// `NbkNote::id` of the page that the owner SAW, and the whole password. It opens this note and no
+    /// other; for another page, or while one is being opened, it does nothing
+    /// (`NbkNoteView::takes_password`).
+    OpenWithPassword(String, Secret),
 }
 
 /// Every action of every global.

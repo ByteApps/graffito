@@ -3771,7 +3771,9 @@ data class NbkAddContactView (
     var `text`: kotlin.String
     , 
     /**
-     * Opaque: the card that is on the page. It goes back in `NbkAction::AddCard`. Empty unless `Asks`.
+     * The id of the card that is on the page, 64 hex digits (its hash). NEVER the card itself, its
+     * link or its name: `Debug` prints this field. It goes back in `NbkAction::AddCard`. Empty unless
+     * `Asks`.
      */
     var `card`: kotlin.String
     , 
@@ -4712,8 +4714,9 @@ data class NbkCompareView (
     var `person`: NbkPerson?
     , 
     /**
-     * Opaque: the card whose words these are. It goes back in `NbkAction::WordsSaid`, so that a card
-     * that came since is not taken for the compared one.
+     * The id of the card whose words these are: as [`NbkAddContactView::card`], NEVER the card itself.
+     * It goes back in `NbkAction::WordsSaid`, so that a card that came since is not taken for the
+     * compared one.
      */
     var `card`: kotlin.String
     , 
@@ -4882,7 +4885,7 @@ data class NbkContactRow (
     var `stopped`: kotlin.Boolean
     , 
     /**
-     * The most pressing of the three in a few words.
+     * "Words not compared" first, wherever that is so, then the most pressing of the other two.
      */
     var `line`: kotlin.String
     
@@ -5854,7 +5857,8 @@ data class NbkNoteView (
     var `name`: kotlin.String
     , 
     /**
-     * As [`super::NbkView::shows_private_text`]. Set only by [`Self::set_note`].
+     * As [`super::NbkView::shows_private_text`], and also while there is a field for the password. Set
+     * only by [`Self::set_note`] and [`Self::set_password`].
      */
     var `showsPrivateText`: kotlin.Boolean
     , 
@@ -5905,6 +5909,42 @@ data class NbkNoteView (
     var `pickText`: kotlin.String
     , 
     var `about`: NbkAboutSender
+    , 
+    /**
+     * This and all below are set only by [`Self::set_note`] and [`Self::set_password`].
+     */
+    var `passwordState`: NbkNotePassword
+    , 
+    /**
+     * `Clear` comes with an empty `password`: the client empties its field at once.
+     */
+    var `fields`: NbkFields
+    , 
+    /**
+     * What was sent with `NbkAction::OpenWithPassword`, only until the note is open, Graffito is locked
+     * or the owner goes back.
+     */
+    var `password`: Secret
+    , 
+    /**
+     * "This note needs a password." Empty: there is no field.
+     */
+    var `passwordTitle`: kotlin.String
+    , 
+    /**
+     * Whom to ask for it, or that the note closes again.
+     */
+    var `passwordText`: kotlin.String
+    , 
+    /**
+     * Why it is not open. Empty: nothing went wrong.
+     */
+    var `passwordError`: kotlin.String
+    , 
+    /**
+     * "Open note". Empty: not offered, and `OpenWithPassword` is refused.
+     */
+    var `openButton`: kotlin.String
     
 ){
     
@@ -5936,6 +5976,13 @@ public object FfiConverterTypeNbkNoteView: FfiConverterRustBuffer<NbkNoteView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNbkAboutSender.read(buf),
+            FfiConverterTypeNbkNotePassword.read(buf),
+            FfiConverterTypeNbkFields.read(buf),
+            FfiConverterTypeSecret.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -5954,7 +6001,14 @@ public object FfiConverterTypeNbkNoteView: FfiConverterRustBuffer<NbkNoteView> {
             FfiConverterSequenceTypeNbkPerson.allocationSize(value.`pick`) +
             FfiConverterString.allocationSize(value.`pickTitle`) +
             FfiConverterString.allocationSize(value.`pickText`) +
-            FfiConverterTypeNbkAboutSender.allocationSize(value.`about`)
+            FfiConverterTypeNbkAboutSender.allocationSize(value.`about`) +
+            FfiConverterTypeNbkNotePassword.allocationSize(value.`passwordState`) +
+            FfiConverterTypeNbkFields.allocationSize(value.`fields`) +
+            FfiConverterTypeSecret.allocationSize(value.`password`) +
+            FfiConverterString.allocationSize(value.`passwordTitle`) +
+            FfiConverterString.allocationSize(value.`passwordText`) +
+            FfiConverterString.allocationSize(value.`passwordError`) +
+            FfiConverterString.allocationSize(value.`openButton`)
     )
 
     override fun write(value: NbkNoteView, buf: ByteBuffer) {
@@ -5973,6 +6027,13 @@ public object FfiConverterTypeNbkNoteView: FfiConverterRustBuffer<NbkNoteView> {
             FfiConverterString.write(value.`pickTitle`, buf)
             FfiConverterString.write(value.`pickText`, buf)
             FfiConverterTypeNbkAboutSender.write(value.`about`, buf)
+            FfiConverterTypeNbkNotePassword.write(value.`passwordState`, buf)
+            FfiConverterTypeNbkFields.write(value.`fields`, buf)
+            FfiConverterTypeSecret.write(value.`password`, buf)
+            FfiConverterString.write(value.`passwordTitle`, buf)
+            FfiConverterString.write(value.`passwordText`, buf)
+            FfiConverterString.write(value.`passwordError`, buf)
+            FfiConverterString.write(value.`openButton`, buf)
     }
 }
 
@@ -6118,6 +6179,11 @@ data class NbkOwnCardView (
     var `madeHere`: kotlin.Boolean
     , 
     /**
+     * The owner said "It is my card" about THIS card. NO SOURCE yet: the engine does not keep it.
+     */
+    var `accepted`: kotlin.Boolean
+    , 
+    /**
      * Where its record is.
      */
     var `place`: NbkPlace
@@ -6214,6 +6280,7 @@ public object FfiConverterTypeNbkOwnCardView: FfiConverterRustBuffer<NbkOwnCardV
             FfiConverterTypeNbkCardForm.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterTypeNbkPlace.read(buf),
             FfiConverterTypeSecret.read(buf),
             FfiConverterSequenceTypeQrMatrix.read(buf),
@@ -6245,6 +6312,7 @@ public object FfiConverterTypeNbkOwnCardView: FfiConverterRustBuffer<NbkOwnCardV
             FfiConverterTypeNbkCardForm.allocationSize(value.`form`) +
             FfiConverterBoolean.allocationSize(value.`senderProof`) +
             FfiConverterBoolean.allocationSize(value.`madeHere`) +
+            FfiConverterBoolean.allocationSize(value.`accepted`) +
             FfiConverterTypeNbkPlace.allocationSize(value.`place`) +
             FfiConverterTypeSecret.allocationSize(value.`link`) +
             FfiConverterSequenceTypeQrMatrix.allocationSize(value.`qr`) +
@@ -6275,6 +6343,7 @@ public object FfiConverterTypeNbkOwnCardView: FfiConverterRustBuffer<NbkOwnCardV
             FfiConverterTypeNbkCardForm.write(value.`form`, buf)
             FfiConverterBoolean.write(value.`senderProof`, buf)
             FfiConverterBoolean.write(value.`madeHere`, buf)
+            FfiConverterBoolean.write(value.`accepted`, buf)
             FfiConverterTypeNbkPlace.write(value.`place`, buf)
             FfiConverterTypeSecret.write(value.`link`, buf)
             FfiConverterSequenceTypeQrMatrix.write(value.`qr`, buf)
@@ -15618,10 +15687,13 @@ sealed class NbkAction {
     }
     
     /**
-     * `NbkNote::id`. THIS note only, never the others of the sender. It proves nothing.
+     * `NbkNote::id`, and `NbkPerson::contact` of whom the note named when the owner SAW it. THIS note
+     * only, never the others of the sender. If the note names somebody else by now it does nothing
+     * (`NbkMark::verifies`). It proves nothing.
      */
     data class MarkVerified(
-        val v1: kotlin.String) : NbkAction()
+        val v1: kotlin.String, 
+        val v2: kotlin.UInt) : NbkAction()
         
     {
         
@@ -15721,6 +15793,21 @@ sealed class NbkAction {
      */
     object AllBitcoin : NbkAction()
     
+    
+    /**
+     * `NbkNote::id` of the page that the owner SAW, and the whole password. It opens this note and no
+     * other; for another page, or while one is being opened, it does nothing
+     * (`NbkNoteView::takes_password`).
+     */
+    data class OpenWithPassword(
+        val v1: kotlin.String, 
+        val v2: uniffi.graffito_shell.Secret) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
     
 
     
@@ -15907,6 +15994,7 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 )
             60 -> NbkAction.MarkVerified(
                 FfiConverterString.read(buf),
+                FfiConverterUInt.read(buf),
                 )
             61 -> NbkAction.MarkFrom(
                 FfiConverterString.read(buf),
@@ -15929,6 +16017,10 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 FfiConverterString.read(buf),
                 )
             70 -> NbkAction.AllBitcoin
+            71 -> NbkAction.OpenWithPassword(
+                FfiConverterString.read(buf),
+                FfiConverterTypeSecret.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -16355,6 +16447,7 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             (
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
+                + FfiConverterUInt.allocationSize(value.v2)
             )
         }
         is NbkAction.MarkFrom -> {
@@ -16421,6 +16514,14 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
+            )
+        }
+        is NbkAction.OpenWithPassword -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+                + FfiConverterTypeSecret.allocationSize(value.v2)
             )
         }
     }
@@ -16728,6 +16829,7 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             is NbkAction.MarkVerified -> {
                 buf.putInt(60)
                 FfiConverterString.write(value.v1, buf)
+                FfiConverterUInt.write(value.v2, buf)
                 Unit
             }
             is NbkAction.MarkFrom -> {
@@ -16774,6 +16876,12 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             }
             is NbkAction.AllBitcoin -> {
                 buf.putInt(70)
+                Unit
+            }
+            is NbkAction.OpenWithPassword -> {
+                buf.putInt(71)
+                FfiConverterString.write(value.v1, buf)
+                FfiConverterTypeSecret.write(value.v2, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -19072,10 +19180,12 @@ sealed class NbkLooked {
     }
     
     /**
-     * It is the next card of this contact, and nothing has to be asked.
+     * It is the next card of this contact, and nothing has to be asked. `compared`: of the contact.
+     * Taking the card does not change it, and the text begins with the doubt if there is one.
      */
     data class Takes(
-        val `person`: uniffi.graffito_shell.NbkPerson) : NbkLooked()
+        val `person`: uniffi.graffito_shell.NbkPerson, 
+        val `compared`: uniffi.graffito_shell.NbkCompared) : NbkLooked()
         
     {
         
@@ -19132,6 +19242,7 @@ public object FfiConverterTypeNbkLooked : FfiConverterRustBuffer<NbkLooked>{
                 )
             6 -> NbkLooked.Takes(
                 FfiConverterTypeNbkPerson.read(buf),
+                FfiConverterTypeNbkCompared.read(buf),
                 )
             7 -> NbkLooked.Asks
             8 -> NbkLooked.NotAccepted(
@@ -19181,6 +19292,7 @@ public object FfiConverterTypeNbkLooked : FfiConverterRustBuffer<NbkLooked>{
             (
                 4UL
                 + FfiConverterTypeNbkPerson.allocationSize(value.`person`)
+                + FfiConverterTypeNbkCompared.allocationSize(value.`compared`)
             )
         }
         is NbkLooked.Asks -> {
@@ -19232,6 +19344,7 @@ public object FfiConverterTypeNbkLooked : FfiConverterRustBuffer<NbkLooked>{
             is NbkLooked.Takes -> {
                 buf.putInt(6)
                 FfiConverterTypeNbkPerson.write(value.`person`, buf)
+                FfiConverterTypeNbkCompared.write(value.`compared`, buf)
                 Unit
             }
             is NbkLooked.Asks -> {
@@ -20252,6 +20365,66 @@ public object FfiConverterTypeNbkNotTaken : FfiConverterRustBuffer<NbkNotTaken>{
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Where it stands with the password of the note on the page.
+ */
+
+enum class NbkNotePassword {
+    
+    /**
+     * The note has none, or something else is missing.
+     */
+    NOT_NEEDED,
+    ASKED,
+    /**
+     * The note is being opened with it. That can take some seconds.
+     */
+    WORKING,
+    /**
+     * It does not open the note: it is wrong, or the note is damaged. That cannot be told apart.
+     */
+    WRONG,
+    /**
+     * This device could not work out the key now. That says nothing about the password.
+     */
+    NOT_ENOUGH_MEMORY,
+    /**
+     * The note is not there any more.
+     */
+    LOOK_AGAIN,
+    /**
+     * The note is open until Graffito locks. The password is kept nowhere.
+     */
+    OPENED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkNotePassword: FfiConverterRustBuffer<NbkNotePassword> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkNotePassword.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkNotePassword) = 4UL
+
+    override fun write(value: NbkNotePassword, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 

@@ -1456,6 +1456,7 @@ Views {
         form: Hash,
         sender_proof: false,
         made_here: false,
+        accepted: false,
         place: Waiting,
         link: <redacted, 0 bytes>,
         qr_text: "",
@@ -1694,6 +1695,13 @@ Views {
             behind_button: "",
             write_button_len: 0,
         },
+        password_state: NotNeeded,
+        fields: Clear,
+        password: <redacted, 0 bytes>,
+        password_title: "",
+        password_text: "",
+        password_error: "",
+        open_button: "",
         sender_title_len: 0,
         sender_text_len: 0,
     },
@@ -2014,7 +2022,7 @@ Views {
             ),
             refused_notice: NbkNotice {
                 title: "Nothing was sent",
-                text_len: 82,
+                text_len: 90,
                 button: "",
                 way_out: Nothing,
             },
@@ -2028,7 +2036,7 @@ Views {
         contacts_see: Some(
             NotKnown,
         ),
-        contacts_see_text: "It is not known what contacts see. Expect that they have to compare the check words again.",
+        contacts_see_text: "It is not known what contacts see. Expect that they have to compare the check words.",
         arrives: None,
         arrives_line: "",
         send_button: "Publish card",
@@ -2100,4 +2108,4 @@ says: "The note, 80 bytes"
 says: "The note, 80 bytes"
 says: "21,000 sats back to this notebook"
 says: "Your contact card. Anyone can read it, forever."
-says: "What Graffito made is not what you wrote. This is an error in Graffito, not yours."
+says: "What Graffito made is not the card you asked for. This is an error in Graffito, not yours."

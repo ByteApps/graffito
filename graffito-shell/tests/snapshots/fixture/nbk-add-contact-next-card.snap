@@ -1456,6 +1456,7 @@ Views {
         form: Hash,
         sender_proof: false,
         made_here: false,
+        accepted: false,
         place: Waiting,
         link: <redacted, 0 bytes>,
         qr_text: "",
@@ -1604,7 +1605,7 @@ Views {
         leave_button: "",
         text_len: 28,
         card_name_len: 3,
-        why_text_len: 102,
+        why_text_len: 96,
         same_name_text_len: 0,
         contact_name_note_len: 0,
         words_text_len: 90,
@@ -1712,6 +1713,13 @@ Views {
             behind_button: "",
             write_button_len: 0,
         },
+        password_state: NotNeeded,
+        fields: Clear,
+        password: <redacted, 0 bytes>,
+        password_title: "",
+        password_text: "",
+        password_error: "",
+        open_button: "",
         sender_title_len: 0,
         sender_text_len: 0,
     },
@@ -1864,7 +1872,7 @@ note: "You" / "" / "Happy birthday, Ben!"
 words: stone violin harbor mountain mushroom rocket island velvet / "These eight words are not a recovery phrase."
 says: "You received a contact card."
 says: "Ana"
-says: "The server shows that another app used the notebook of Ana. Compare the words again before you use it."
+says: "The server shows that another app used the notebook of Ana. Compare the words before you use it."
 says: "Ask Ana for the check words on their card, in person or by phone. Compare them with these:"
 says: "If they are different, go back. This card is not from Ana.\n\nA card alone does not show who a person is. Comparing the words does more than the name can."
 says: "Notes from Ana will then show “Words not compared”. You can compare later."

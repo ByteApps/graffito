@@ -226,6 +226,7 @@ nbk.note.<key>.from
 nbk.open
 nbk.open-contact
 nbk.open-note
+nbk.open-with-password
 nbk.output.<n>
 nbk.own-card
 nbk.password-cost

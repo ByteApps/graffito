@@ -606,7 +606,7 @@ fn decided(a: &NbkAction) -> (bool, bool) {
         // They make or read the own card, sign, send, or write in the book of the notebook.
         NbkAction::SaveCardFile | NbkAction::ReviewCard | NbkAction::SetSenderProof(_)
         | NbkAction::AnswerCard(..) | NbkAction::ReviewClose | NbkAction::MoveReceived | NbkAction::SendStep(_)
-        | NbkAction::MarkVerified(_) | NbkAction::MarkFrom(..) | NbkAction::Unmark(_) | NbkAction::OwnCard => (NOT_YET, true),
+        | NbkAction::OpenWithPassword(..) | NbkAction::MarkVerified(..) | NbkAction::MarkFrom(..) | NbkAction::Unmark(_) | NbkAction::OwnCard => (NOT_YET, true),
         // They open a page, which shows that Graffito is locked, or change what was typed or the contacts.
         NbkAction::RecordCard(..) | NbkAction::CardName(_) | NbkAction::CardSettings | NbkAction::Contacts
         | NbkAction::AddContactCard(_) | NbkAction::CardText(_) | NbkAction::CardFile

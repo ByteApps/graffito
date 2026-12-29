@@ -143,10 +143,11 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | NbkAction::OpenContact(_) | NbkAction::SaveContactName(_) | NbkAction::RemoveContact(_)
             | NbkAction::CompareWords(_) | NbkAction::WordsSaid(..) | NbkAction::AnswerContact(..)
             | NbkAction::WriteTo(_) | NbkAction::OpenNote(_) | NbkAction::AboutSender(..)
-            | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..) | NbkAction::MarkVerified(_)
+            | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..) | NbkAction::MarkVerified(..)
             | NbkAction::MarkFrom(..) | NbkAction::Unmark(_) | NbkAction::CloseNotebook
             | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_) | NbkAction::ReviewClose
-            | NbkAction::ReceivedSats | NbkAction::MoveReceived | NbkAction::SendStep(_) | NbkAction::AllBitcoin)
+            | NbkAction::ReceivedSats | NbkAction::MoveReceived | NbkAction::SendStep(_) | NbkAction::AllBitcoin
+            | NbkAction::OpenWithPassword(..))
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)

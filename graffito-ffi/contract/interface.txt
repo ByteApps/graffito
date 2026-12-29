@@ -507,6 +507,13 @@ record NbkNoteView
   pick_title: String
   pick_text: String
   about: NbkAboutSender
+  password_state: NbkNotePassword
+  fields: NbkFields
+  password: Secret
+  password_title: String
+  password_text: String
+  password_error: String
+  open_button: String
 record NbkNotice
   title: String
   text: String
@@ -527,6 +534,7 @@ record NbkOwnCardView
   form: NbkCardForm
   sender_proof: bool
   made_here: bool
+  accepted: bool
   place: NbkPlace
   link: Secret
   qr: Vec<QrMatrix>
@@ -1360,7 +1368,7 @@ enum NbkAction
   AboutSender(String, bool)
   LookAtSenderCard(String)
   PickSender(String, bool)
-  MarkVerified(String)
+  MarkVerified(String, u32)
   MarkFrom(String, u32)
   Unmark(String)
   CloseNotebook
@@ -1371,6 +1379,7 @@ enum NbkAction
   MoveReceived
   SendStep(String)
   AllBitcoin
+  OpenWithPassword(String, Secret)
 enum NbkAddAs
   WordsMatch
   WithoutComparing
@@ -1533,7 +1542,7 @@ enum NbkLooked
   YourOwn
   AlreadyHeld(person: NbkPerson, in_use: bool)
   OfContact(person: NbkPerson)
-  Takes(person: NbkPerson)
+  Takes(person: NbkPerson, compared: NbkCompared)
   Asks
   NotAccepted(why: NbkNotAccepted)
   LookAgain
@@ -1603,6 +1612,14 @@ enum NbkNotTaken
   NamedBy(contact: u32)
   OldKeys
   StoppedBefore
+enum NbkNotePassword
+  NotNeeded
+  Asked
+  Working
+  Wrong
+  NotEnoughMemory
+  LookAgain
+  Opened
 enum NbkOffer
   Nothing
   SendAgain

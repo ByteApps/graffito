@@ -4084,7 +4084,9 @@ public struct NbkAddContactView: Equatable, Hashable {
     public var title: String
     public var text: String
     /**
-     * Opaque: the card that is on the page. It goes back in `NbkAction::AddCard`. Empty unless `Asks`.
+     * The id of the card that is on the page, 64 hex digits (its hash). NEVER the card itself, its
+     * link or its name: `Debug` prints this field. It goes back in `NbkAction::AddCard`. Empty unless
+     * `Asks`.
      */
     public var card: String
     /**
@@ -4157,7 +4159,9 @@ public struct NbkAddContactView: Equatable, Hashable {
          * The pasted card or link.
          */cardText: Secret, looked: NbkLooked, title: String, text: String, 
         /**
-         * Opaque: the card that is on the page. It goes back in `NbkAction::AddCard`. Empty unless `Asks`.
+         * The id of the card that is on the page, 64 hex digits (its hash). NEVER the card itself, its
+         * link or its name: `Debug` prints this field. It goes back in `NbkAction::AddCard`. Empty unless
+         * `Asks`.
          */card: String, 
         /**
          * Written on the card by whoever made it. It proves nothing.
@@ -5299,8 +5303,9 @@ public func FfiConverterTypeNbkCloseView_lift(_ buf: RustBuffer) throws -> NbkCl
 public struct NbkCompareView: Equatable, Hashable {
     public var person: NbkPerson?
     /**
-     * Opaque: the card whose words these are. It goes back in `NbkAction::WordsSaid`, so that a card
-     * that came since is not taken for the compared one.
+     * The id of the card whose words these are: as [`NbkAddContactView::card`], NEVER the card itself.
+     * It goes back in `NbkAction::WordsSaid`, so that a card that came since is not taken for the
+     * compared one.
      */
     public var card: String
     public var words: NbkCheckWords
@@ -5317,8 +5322,9 @@ public struct NbkCompareView: Equatable, Hashable {
     // declare one manually.
     public init(person: NbkPerson?, 
         /**
-         * Opaque: the card whose words these are. It goes back in `NbkAction::WordsSaid`, so that a card
-         * that came since is not taken for the compared one.
+         * The id of the card whose words these are: as [`NbkAddContactView::card`], NEVER the card itself.
+         * It goes back in `NbkAction::WordsSaid`, so that a card that came since is not taken for the
+         * compared one.
          */card: String, words: NbkCheckWords, text: String, 
         /**
          * What to do if they differ, and what that means for notes that were sent.
@@ -5513,7 +5519,7 @@ public struct NbkContactRow: Equatable, Hashable {
      */
     public var stopped: Bool
     /**
-     * The most pressing of the three in a few words.
+     * "Words not compared" first, wherever that is so, then the most pressing of the other two.
      */
     public var line: String
 
@@ -5524,7 +5530,7 @@ public struct NbkContactRow: Equatable, Hashable {
          * The next card was not accepted, and nothing is taken over until the owner accepts one.
          */stopped: Bool, 
         /**
-         * The most pressing of the three in a few words.
+         * "Words not compared" first, wherever that is so, then the most pressing of the other two.
          */line: String) {
         self.person = person
         self.compared = compared
@@ -6751,7 +6757,8 @@ public struct NbkNoteView: Equatable, Hashable {
     public var number: UInt32
     public var name: String
     /**
-     * As [`super::NbkView::shows_private_text`]. Set only by [`Self::set_note`].
+     * As [`super::NbkView::shows_private_text`], and also while there is a field for the password. Set
+     * only by [`Self::set_note`] and [`Self::set_password`].
      */
     public var showsPrivateText: Bool
     /**
@@ -6790,12 +6797,42 @@ public struct NbkNoteView: Equatable, Hashable {
     public var pickTitle: String
     public var pickText: String
     public var about: NbkAboutSender
+    /**
+     * This and all below are set only by [`Self::set_note`] and [`Self::set_password`].
+     */
+    public var passwordState: NbkNotePassword
+    /**
+     * `Clear` comes with an empty `password`: the client empties its field at once.
+     */
+    public var fields: NbkFields
+    /**
+     * What was sent with `NbkAction::OpenWithPassword`, only until the note is open, Graffito is locked
+     * or the owner goes back.
+     */
+    public var password: Secret
+    /**
+     * "This note needs a password." Empty: there is no field.
+     */
+    public var passwordTitle: String
+    /**
+     * Whom to ask for it, or that the note closes again.
+     */
+    public var passwordText: String
+    /**
+     * Why it is not open. Empty: nothing went wrong.
+     */
+    public var passwordError: String
+    /**
+     * "Open note". Empty: not offered, and `OpenWithPassword` is refused.
+     */
+    public var openButton: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(number: UInt32, name: String, 
         /**
-         * As [`super::NbkView::shows_private_text`]. Set only by [`Self::set_note`].
+         * As [`super::NbkView::shows_private_text`], and also while there is a field for the password. Set
+         * only by [`Self::set_note`] and [`Self::set_password`].
          */showsPrivateText: Bool, 
         /**
          * Who it is from and whether that is proven stand here and nowhere else.
@@ -6820,7 +6857,29 @@ public struct NbkNoteView: Equatable, Hashable {
          */picking: Bool, pick: [NbkPerson], 
         /**
          * Only while it is open.
-         */pickTitle: String, pickText: String, about: NbkAboutSender) {
+         */pickTitle: String, pickText: String, about: NbkAboutSender, 
+        /**
+         * This and all below are set only by [`Self::set_note`] and [`Self::set_password`].
+         */passwordState: NbkNotePassword, 
+        /**
+         * `Clear` comes with an empty `password`: the client empties its field at once.
+         */fields: NbkFields, 
+        /**
+         * What was sent with `NbkAction::OpenWithPassword`, only until the note is open, Graffito is locked
+         * or the owner goes back.
+         */password: Secret, 
+        /**
+         * "This note needs a password." Empty: there is no field.
+         */passwordTitle: String, 
+        /**
+         * Whom to ask for it, or that the note closes again.
+         */passwordText: String, 
+        /**
+         * Why it is not open. Empty: nothing went wrong.
+         */passwordError: String, 
+        /**
+         * "Open note". Empty: not offered, and `OpenWithPassword` is refused.
+         */openButton: String) {
         self.number = number
         self.name = name
         self.showsPrivateText = showsPrivateText
@@ -6836,6 +6895,13 @@ public struct NbkNoteView: Equatable, Hashable {
         self.pickTitle = pickTitle
         self.pickText = pickText
         self.about = about
+        self.passwordState = passwordState
+        self.fields = fields
+        self.password = password
+        self.passwordTitle = passwordTitle
+        self.passwordText = passwordText
+        self.passwordError = passwordError
+        self.openButton = openButton
     }
 
     
@@ -6868,7 +6934,14 @@ public struct FfiConverterTypeNbkNoteView: FfiConverterRustBuffer {
                 pick: FfiConverterSequenceTypeNbkPerson.read(from: &buf), 
                 pickTitle: FfiConverterString.read(from: &buf), 
                 pickText: FfiConverterString.read(from: &buf), 
-                about: FfiConverterTypeNbkAboutSender.read(from: &buf)
+                about: FfiConverterTypeNbkAboutSender.read(from: &buf), 
+                passwordState: FfiConverterTypeNbkNotePassword.read(from: &buf), 
+                fields: FfiConverterTypeNbkFields.read(from: &buf), 
+                password: FfiConverterTypeSecret.read(from: &buf), 
+                passwordTitle: FfiConverterString.read(from: &buf), 
+                passwordText: FfiConverterString.read(from: &buf), 
+                passwordError: FfiConverterString.read(from: &buf), 
+                openButton: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -6888,6 +6961,13 @@ public struct FfiConverterTypeNbkNoteView: FfiConverterRustBuffer {
         FfiConverterString.write(value.pickTitle, into: &buf)
         FfiConverterString.write(value.pickText, into: &buf)
         FfiConverterTypeNbkAboutSender.write(value.about, into: &buf)
+        FfiConverterTypeNbkNotePassword.write(value.passwordState, into: &buf)
+        FfiConverterTypeNbkFields.write(value.fields, into: &buf)
+        FfiConverterTypeSecret.write(value.password, into: &buf)
+        FfiConverterString.write(value.passwordTitle, into: &buf)
+        FfiConverterString.write(value.passwordText, into: &buf)
+        FfiConverterString.write(value.passwordError, into: &buf)
+        FfiConverterString.write(value.openButton, into: &buf)
     }
 }
 
@@ -7069,6 +7149,10 @@ public struct NbkOwnCardView: Equatable, Hashable {
      */
     public var madeHere: Bool
     /**
+     * The owner said "It is my card" about THIS card. NO SOURCE yet: the engine does not keep it.
+     */
+    public var accepted: Bool
+    /**
      * Where its record is.
      */
     public var place: NbkPlace
@@ -7143,6 +7227,9 @@ public struct NbkOwnCardView: Equatable, Hashable {
          * False: a restore found it. Then [`NbkCardAsk::FoundCard`] is asked before it can be shared.
          */madeHere: Bool, 
         /**
+         * The owner said "It is my card" about THIS card. NO SOURCE yet: the engine does not keep it.
+         */accepted: Bool, 
+        /**
          * Where its record is.
          */place: NbkPlace, 
         /**
@@ -7188,6 +7275,7 @@ public struct NbkOwnCardView: Equatable, Hashable {
         self.form = form
         self.senderProof = senderProof
         self.madeHere = madeHere
+        self.accepted = accepted
         self.place = place
         self.link = link
         self.qr = qr
@@ -7233,6 +7321,7 @@ public struct FfiConverterTypeNbkOwnCardView: FfiConverterRustBuffer {
                 form: FfiConverterTypeNbkCardForm.read(from: &buf), 
                 senderProof: FfiConverterBool.read(from: &buf), 
                 madeHere: FfiConverterBool.read(from: &buf), 
+                accepted: FfiConverterBool.read(from: &buf), 
                 place: FfiConverterTypeNbkPlace.read(from: &buf), 
                 link: FfiConverterTypeSecret.read(from: &buf), 
                 qr: FfiConverterSequenceTypeQrMatrix.read(from: &buf), 
@@ -7264,6 +7353,7 @@ public struct FfiConverterTypeNbkOwnCardView: FfiConverterRustBuffer {
         FfiConverterTypeNbkCardForm.write(value.form, into: &buf)
         FfiConverterBool.write(value.senderProof, into: &buf)
         FfiConverterBool.write(value.madeHere, into: &buf)
+        FfiConverterBool.write(value.accepted, into: &buf)
         FfiConverterTypeNbkPlace.write(value.place, into: &buf)
         FfiConverterTypeSecret.write(value.link, into: &buf)
         FfiConverterSequenceTypeQrMatrix.write(value.qr, into: &buf)
@@ -17334,9 +17424,11 @@ public enum NbkAction: Equatable, Hashable {
     case pickSender(String,Bool
     )
     /**
-     * `NbkNote::id`. THIS note only, never the others of the sender. It proves nothing.
+     * `NbkNote::id`, and `NbkPerson::contact` of whom the note named when the owner SAW it. THIS note
+     * only, never the others of the sender. If the note names somebody else by now it does nothing
+     * (`NbkMark::verifies`). It proves nothing.
      */
-    case markVerified(String
+    case markVerified(String,UInt32
     )
     /**
      * `NbkNote::id` and `NbkPerson::contact`. As above.
@@ -17385,6 +17477,13 @@ public enum NbkAction: Equatable, Hashable {
      * Opens the bitcoin of all notebooks.
      */
     case allBitcoin
+    /**
+     * `NbkNote::id` of the page that the owner SAW, and the whole password. It opens this note and no
+     * other; for another page, or while one is being opened, it does nothing
+     * (`NbkNoteView::takes_password`).
+     */
+    case openWithPassword(String,Secret
+    )
 
 
 
@@ -17570,7 +17669,7 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
         case 59: return .pickSender(try FfiConverterString.read(from: &buf), try FfiConverterBool.read(from: &buf)
         )
         
-        case 60: return .markVerified(try FfiConverterString.read(from: &buf)
+        case 60: return .markVerified(try FfiConverterString.read(from: &buf), try FfiConverterUInt32.read(from: &buf)
         )
         
         case 61: return .markFrom(try FfiConverterString.read(from: &buf), try FfiConverterUInt32.read(from: &buf)
@@ -17597,6 +17696,9 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
         )
         
         case 70: return .allBitcoin
+        
+        case 71: return .openWithPassword(try FfiConverterString.read(from: &buf), try FfiConverterTypeSecret.read(from: &buf)
+        )
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -17904,9 +18006,10 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
             FfiConverterBool.write(v2, into: &buf)
             
         
-        case let .markVerified(v1):
+        case let .markVerified(v1,v2):
             writeInt(&buf, Int32(60))
             FfiConverterString.write(v1, into: &buf)
+            FfiConverterUInt32.write(v2, into: &buf)
             
         
         case let .markFrom(v1,v2):
@@ -17954,6 +18057,12 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
         case .allBitcoin:
             writeInt(&buf, Int32(70))
         
+        
+        case let .openWithPassword(v1,v2):
+            writeInt(&buf, Int32(71))
+            FfiConverterString.write(v1, into: &buf)
+            FfiConverterTypeSecret.write(v2, into: &buf)
+            
         }
     }
 }
@@ -20846,9 +20955,10 @@ public enum NbkLooked: Equatable, Hashable {
     case ofContact(person: NbkPerson
     )
     /**
-     * It is the next card of this contact, and nothing has to be asked.
+     * It is the next card of this contact, and nothing has to be asked. `compared`: of the contact.
+     * Taking the card does not change it, and the text begins with the doubt if there is one.
      */
-    case takes(person: NbkPerson
+    case takes(person: NbkPerson, compared: NbkCompared
     )
     /**
      * The owner decides, after comparing the words: see [`NbkAddContactView::why`].
@@ -20893,7 +21003,7 @@ public struct FfiConverterTypeNbkLooked: FfiConverterRustBuffer {
         case 5: return .ofContact(person: try FfiConverterTypeNbkPerson.read(from: &buf)
         )
         
-        case 6: return .takes(person: try FfiConverterTypeNbkPerson.read(from: &buf)
+        case 6: return .takes(person: try FfiConverterTypeNbkPerson.read(from: &buf), compared: try FfiConverterTypeNbkCompared.read(from: &buf)
         )
         
         case 7: return .asks
@@ -20934,9 +21044,10 @@ public struct FfiConverterTypeNbkLooked: FfiConverterRustBuffer {
             FfiConverterTypeNbkPerson.write(person, into: &buf)
             
         
-        case let .takes(person):
+        case let .takes(person,compared):
             writeInt(&buf, Int32(6))
             FfiConverterTypeNbkPerson.write(person, into: &buf)
+            FfiConverterTypeNbkCompared.write(compared, into: &buf)
             
         
         case .asks:
@@ -22052,6 +22163,128 @@ public func FfiConverterTypeNbkNotTaken_lift(_ buf: RustBuffer) throws -> NbkNot
 #endif
 @Sendable public func FfiConverterTypeNbkNotTaken_lower(_ value: NbkNotTaken) -> RustBuffer {
     return FfiConverterTypeNbkNotTaken.lower(value)
+}
+
+
+
+/**
+ * Where it stands with the password of the note on the page.
+ */
+
+public enum NbkNotePassword: Equatable, Hashable {
+    
+    /**
+     * The note has none, or something else is missing.
+     */
+    case notNeeded
+    case asked
+    /**
+     * The note is being opened with it. That can take some seconds.
+     */
+    case working
+    /**
+     * It does not open the note: it is wrong, or the note is damaged. That cannot be told apart.
+     */
+    case wrong
+    /**
+     * This device could not work out the key now. That says nothing about the password.
+     */
+    case notEnoughMemory
+    /**
+     * The note is not there any more.
+     */
+    case lookAgain
+    /**
+     * The note is open until Graffito locks. The password is kept nowhere.
+     */
+    case opened
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NbkNotePassword: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkNotePassword: FfiConverterRustBuffer {
+    typealias SwiftType = NbkNotePassword
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkNotePassword {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notNeeded
+        
+        case 2: return .asked
+        
+        case 3: return .working
+        
+        case 4: return .wrong
+        
+        case 5: return .notEnoughMemory
+        
+        case 6: return .lookAgain
+        
+        case 7: return .opened
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NbkNotePassword, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notNeeded:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .asked:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .working:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .wrong:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .notEnoughMemory:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .lookAgain:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .opened:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkNotePassword_lift(_ buf: RustBuffer) throws -> NbkNotePassword {
+    return try FfiConverterTypeNbkNotePassword.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkNotePassword_lower(_ value: NbkNotePassword) -> RustBuffer {
+    return FfiConverterTypeNbkNotePassword.lower(value)
 }
 
 

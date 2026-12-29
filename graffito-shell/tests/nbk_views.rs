@@ -4,7 +4,7 @@ use graffito_shell::*;
 
 fn all() -> Vec<(&'static str, Views)> {
     let out: Vec<_> = fixture_names().iter().filter(|n| n.starts_with("nbk-")).map(|n| (*n, fixture(n).unwrap())).collect();
-    assert_eq!(out.len(), 186);
+    assert_eq!(out.len(), 195);
     out
 }
 
@@ -108,7 +108,7 @@ impl Strings {
 
     fn own_card(&mut self, v: &Views) {
         let NbkOwnCardView {
-            number: _, name, state: _, intro, card_number: _, card_name, form: _, sender_proof: _, made_here: _, place: _, link, qr: _,
+            number: _, name, state: _, intro, card_number: _, card_name, form: _, sender_proof: _, made_here: _, accepted: _, place: _, link, qr: _,
             qr_text, words, can_share: _, waits: _, refused: _, notice, record_button, publish_button, publish_text, restored,
             restored_text, not_made_here, not_made_here_text, chain, question,
         } = &*v.nbk_own_card;
@@ -161,7 +161,7 @@ impl Strings {
         } = &*v.nbk_add_contact;
         whose.iter().chain(same_name).for_each(|p| self.person(p));
         match looked {
-            NbkLooked::AlreadyHeld { person, in_use: _ } | NbkLooked::OfContact { person } | NbkLooked::Takes { person } => self.person(person),
+            NbkLooked::AlreadyHeld { person, in_use: _ } | NbkLooked::OfContact { person } | NbkLooked::Takes { person, compared: _ } => self.person(person),
             NbkLooked::NotAsked | NbkLooked::Looking | NbkLooked::YourOwn | NbkLooked::Asks | NbkLooked::NotAccepted { why: _ }
             | NbkLooked::LookAgain => {}
         }
@@ -199,8 +199,10 @@ impl Strings {
     fn note_page(&mut self, n: &NbkNoteView) {
         let NbkNoteView {
             number: _, name, shows_private_text: _, note, compared: _, sender_title, sender_text, compare_button, mark: _, mark_button,
-            picking: _, pick, pick_title, pick_text, about,
+            picking: _, pick, pick_title, pick_text, about, password_state: _, fields: _, password, password_title, password_text,
+            password_error, open_button,
         } = n;
+        self.rest([&password.as_str().to_string(), password_title, password_text, password_error, open_button]);
         if !note.id.is_empty() {
             self.note(note);
         }
@@ -929,7 +931,7 @@ fn debug_of_cards_and_contacts_withholds_all_of_them() {
         }
         let typed = [
             &v.nbk_own_card.link, &v.nbk_record_card.card_name, &v.nbk_add_contact.card_text, &v.nbk_add_contact.contact_name,
-            &v.nbk_contact.name, &v.nbk_close.address,
+            &v.nbk_contact.name, &v.nbk_close.address, &v.nbk_note_page.password,
         ];
         for secret in typed.into_iter().filter(|s| !s.is_empty()) {
             assert!(absent(secret.as_str()), "{name}: what was typed");
@@ -945,6 +947,31 @@ fn debug_of_cards_and_contacts_withholds_all_of_them() {
         }
     }
     assert!(seen[0] >= 80 && seen[1] > 30 && seen[2] >= 2 && seen[3] > 60, "{seen:?}");
+}
+
+/// The id of a card is printed, so it is one: never the card, its link or its name.
+#[test]
+fn the_id_of_a_card_is_never_the_card() {
+    let mut seen = 0;
+    for (name, v) in all() {
+        for id in [&v.nbk_add_contact.card, &v.nbk_compare.card].into_iter().filter(|c| !c.is_empty()) {
+            assert!(id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "{name}");
+            assert!(format!("{v:?}").contains(id.as_str()), "{name}: Debug prints it");
+            seen += 1;
+        }
+        // Where the card itself is, it is a Secret.
+        assert!(v.nbk_add_contact.card_text.is_empty() || !format!("{v:?}").contains(v.nbk_add_contact.card_text.as_str()), "{name}");
+    }
+    assert!(seen > 6, "{seen}");
+}
+
+/// All of them are made and cloned by value: on the shell's thread (2 MiB), and on the thread of the
+/// client that starts or asks (about 1 MiB on Android, 512 KiB in the background on Apple). A debug
+/// build took less than 96 KiB for either when they had 9,984 bytes (2026-12-29).
+#[test]
+fn all_views_together_stay_small() {
+    let size = std::mem::size_of::<Views>();
+    assert!(size <= 11 * 1024, "{size} bytes: box the new view");
 }
 
 /// All eight words or none, and always with the line that they are no recovery phrase.
@@ -978,7 +1005,7 @@ fn nothing_is_shared_before_it_is_in_a_block() {
         assert_eq!(c.can_share, c.may_share(), "{name}");
         assert!([!c.link.is_empty(), !c.qr.is_empty(), !c.words.words.is_empty(), !c.qr_text.is_empty()] == [c.can_share; 4], "{name}");
         assert_eq!(c.qr_text.contains("moves"), c.qr.len() > 1, "{name}");
-        assert!(!c.can_share || (c.made_here && c.place != NbkPlace::Waiting), "{name}");
+        assert!(!c.can_share || ((c.made_here || c.accepted) && c.place != NbkPlace::Waiting), "{name}");
         if v.ui.screen == Route::NbkOwnCard {
             *(if c.can_share { &mut yes } else { &mut no }) += 1;
         }
@@ -1055,6 +1082,40 @@ fn a_lock_empties_the_pages_of_cards_too() {
     assert!(!public.picking && public.pick.is_empty() && public.note.text.contains("I can lend you"));
 }
 
+/// After a lock no page of cards names a contact or keeps a card. One exception: who sent a public note,
+/// as in the locked notebook.
+#[test]
+fn a_lock_leaves_no_contact_on_a_page() {
+    let mut named = 0;
+    for (name, mut v) in all() {
+        let people = ["Ana", "Ben", "Mia", "Noor", "Olga", "Alexandrina"];
+        let public = v.nbk_note_page.note.kind == NbkKind::Public;
+        (v.nbk, v.nbk_list, v.nbk_write, v.nbk_review) = Default::default();
+        (v.nbk_step_review, v.nbk_bitcoin, v.nbk_faster, v.nbk_sent) = Default::default();
+        // Names of notebooks, which a lock leaves.
+        for notebook in [&mut v.nbk_own_card.name, &mut v.nbk_record_card.name, &mut v.nbk_close.name, &mut v.nbk_note_page.name] {
+            notebook.clear();
+        }
+        let count = |v: &Views| Strings::of(v).rest.iter().filter(|t| people.iter().any(|p| t.contains(p))).count();
+        named += count(&v);
+        v.nbk_own_card.lock();
+        v.nbk_record_card.lock();
+        v.nbk_contacts.lock();
+        v.nbk_add_contact.lock();
+        v.nbk_contact.lock();
+        v.nbk_compare.lock();
+        v.nbk_note_page.lock();
+        v.nbk_close.lock();
+        assert!(count(&v) == 0 || public, "{name}");
+        assert!(v.nbk_note_page.pick.is_empty() && v.nbk_contacts.rows.is_empty(), "{name}");
+        assert!(v.nbk_own_card.link.is_empty() && v.nbk_own_card.qr.is_empty() && v.nbk_own_card.card_name.is_empty(), "{name}");
+        for words in [&v.nbk_own_card.words, &v.nbk_add_contact.words, &v.nbk_compare.words] {
+            assert!(words.words.is_empty(), "{name}");
+        }
+    }
+    assert!(named > 100, "{named}");
+}
+
 /// What is proven of a sender is `NbkNote::proven` alone. Everything else begins with the doubt.
 #[test]
 fn a_note_page_confirms_only_what_is_proven() {
@@ -1064,7 +1125,14 @@ fn a_note_page_confirms_only_what_is_proven() {
         assert_eq!(n.sender_title == "Sender confirmed", n.note.proven && n.compared == NbkCompared::Compared, "{name}");
         assert_eq!(n.mark, NbkMark::of(&n.note), "{name}");
         assert_eq!(n.mark == NbkMark::Nothing, n.mark_button.is_empty(), "{name}");
-        assert_eq!(n.shows_private_text, matches!(n.note.kind, NbkKind::Private { .. }) && n.note.closed.is_none(), "{name}");
+        let open = matches!(n.note.kind, NbkKind::Private { .. }) && n.note.closed.is_none();
+        assert_eq!(n.shows_private_text, open || n.fields == NbkFields::Typing, "{name}");
+        // A field for the password only where that is what is missing, and nothing typed beside "Clear".
+        let asked = n.note.closed == Some(NbkClosed::PasswordNeeded);
+        assert!(n.fields == NbkFields::Clear || asked, "{name}");
+        assert!(n.fields == NbkFields::Typing || n.password.is_empty(), "{name}");
+        assert_eq!(n.fields == NbkFields::Typing, !n.password_title.is_empty(), "{name}");
+        assert_eq!(n.takes_password(&n.note.id), !n.open_button.is_empty(), "{name}");
         assert_eq!(n.picking, !n.pick.is_empty(), "{name}");
         assert_eq!(n.about.address.is_some(), !n.about.address_note.is_empty(), "{name}");
         assert_eq!(!n.about.write_button.is_empty(), n.about.open && n.note.proven, "{name}");

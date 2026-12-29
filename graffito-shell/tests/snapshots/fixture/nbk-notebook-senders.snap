@@ -1343,7 +1343,7 @@ Views {
                 by_you: Nothing,
                 proven: false,
                 from_line_len: 20,
-                from_detail_len: 55,
+                from_detail_len: 71,
                 kind: Private {
                     password: false,
                 },
@@ -1706,6 +1706,7 @@ Views {
         form: Hash,
         sender_proof: false,
         made_here: false,
+        accepted: false,
         place: Waiting,
         link: <redacted, 0 bytes>,
         qr_text: "",
@@ -1944,6 +1945,13 @@ Views {
             behind_button: "",
             write_button_len: 0,
         },
+        password_state: NotNeeded,
+        fields: Clear,
+        password: <redacted, 0 bytes>,
+        password_title: "",
+        password_text: "",
+        password_error: "",
+        open_button: "",
         sender_title_len: 0,
         sender_text_len: 0,
     },
@@ -2095,7 +2103,7 @@ note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender c
 note: "Says it’s from Ana" / "The sender cannot be checked. Not checked yet." / "Hello."
 note: "Says it’s from Ana" / "The sender cannot be checked. Not proven. The server’s answers do not fit together." / "Hello."
 note: "Says it’s from Ana" / "The sender cannot be checked. New notes from this notebook cannot be checked. Ask for the new card." / "Hello."
-note: "Says it’s from Ana" / "The sender cannot be checked. This notebook was closed." / "Hello."
+note: "Says it’s from Ana" / "The sender cannot be checked. The server shows this notebook as closed." / "Hello."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Hello."
 note: "Unknown sender" / "It fits more than one of your contacts." / "Hello."
 note: "Picked by you: Ben" / "You picked this name. The sender cannot be checked." / "Hello."

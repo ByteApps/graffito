@@ -312,6 +312,23 @@ pub struct NbkCardQuestion {
     pub answers: Vec<NbkCardAnswerButton>,
 }
 
+impl NbkCardQuestion {
+    /// Whether `NbkAction::AnswerCard` with these is an answer to this question: the same question,
+    /// exactly the cards that were shown, and one of its answers. A question about cards without a
+    /// card takes none, since nobody could say what was answered.
+    pub fn takes(&self, ask: NbkCardAsk, keys: &[String], answer: NbkCardAnswer) -> bool {
+        let about_cards = match ask {
+            NbkCardAsk::Nothing => return false,
+            NbkCardAsk::TurnOffProof | NbkCardAsk::ProofAfterRestore => false,
+            NbkCardAsk::GoneCards | NbkCardAsk::FoundCard => true,
+        };
+        self.ask == ask
+            && about_cards != keys.is_empty()
+            && self.cards.iter().map(|c| &c.key).eq(keys)
+            && self.answers.iter().any(|a| a.answer == answer)
+    }
+}
+
 /// The names of the cards are withheld here, although [`NbkCard`] shows them.
 impl fmt::Debug for NbkCardQuestion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -359,6 +376,8 @@ pub struct NbkOwnCardView {
     pub sender_proof: bool,
     /// False: a restore found it. Then [`NbkCardAsk::FoundCard`] is asked before it can be shared.
     pub made_here: bool,
+    /// The owner said "It is my card" about THIS card. NO SOURCE yet: the engine does not keep it.
+    pub accepted: bool,
     /// Where its record is.
     pub place: NbkPlace,
     /// What is shared: the short or the long link. Empty unless [`Self::can_share`].
@@ -392,16 +411,32 @@ pub struct NbkOwnCardView {
     pub question: NbkCardQuestion,
 }
 debug_withholds!(NbkOwnCardView {
-    number, name, state, intro, card_number, form, sender_proof, made_here, place, link, qr_text, words, can_share, waits,
+    number, name, state, intro, card_number, form, sender_proof, made_here, accepted, place, link, qr_text, words, can_share, waits,
     refused, record_button, publish_button, publish_text, restored, restored_text, not_made_here, not_made_here_text, chain, question;
     card_name, qr;
     notice
 });
 
 impl NbkOwnCardView {
-    /// THE definition of [`Self::can_share`].
+    /// THE definition of [`Self::can_share`]. A card that is not known to be the owner's is not shared,
+    /// also when nothing is asked.
     pub fn may_share(&self) -> bool {
-        self.state == NbkOwnCardState::Ready && self.question.ask == NbkCardAsk::Nothing
+        self.state == NbkOwnCardState::Ready
+            && (self.made_here || self.accepted)
+            && self.question.ask == NbkCardAsk::Nothing
+    }
+
+    /// No link, no code, no check word and no name is left.
+    pub fn lock(&mut self) {
+        let why = locked_card();
+        *self = NbkOwnCardView {
+            number: self.number,
+            name: core::mem::take(&mut self.name),
+            state: NbkOwnCardState::Refused,
+            notice: text::no_card(&why),
+            refused: Some(why),
+            ..Default::default()
+        };
     }
 
     /// Settles [`Self::can_share`], and takes away what could be shared if it is not to be.
@@ -560,7 +595,7 @@ pub struct NbkContactRow {
     pub chain: NbkContactChain,
     /// The next card was not accepted, and nothing is taken over until the owner accepts one.
     pub stopped: bool,
-    /// The most pressing of the three in a few words.
+    /// "Words not compared" first, wherever that is so, then the most pressing of the other two.
     pub line: String,
 }
 
@@ -572,6 +607,13 @@ pub struct NbkContactsView {
     /// Instead of the rows when there is none.
     pub empty: NbkNotice,
     pub add_button: String,
+}
+
+impl NbkContactsView {
+    /// No name of a contact is left.
+    pub fn lock(&mut self) {
+        *self = NbkContactsView { empty: text::locked(), ..Default::default() };
+    }
 }
 
 /// Why a card that was given is not accepted. Nothing of it is kept.
@@ -618,8 +660,9 @@ pub enum NbkLooked {
     /// It has something of a card of this contact: one of the two is a copy, or both are the same
     /// notebook. Never said which. Without this contact the card is looked at again.
     OfContact { person: NbkPerson },
-    /// It is the next card of this contact, and nothing has to be asked.
-    Takes { person: NbkPerson },
+    /// It is the next card of this contact, and nothing has to be asked. `compared`: of the contact.
+    /// Taking the card does not change it, and the text begins with the doubt if there is one.
+    Takes { person: NbkPerson, compared: NbkCompared },
     /// The owner decides, after comparing the words: see [`NbkAddContactView::why`].
     Asks,
     NotAccepted { why: NbkNotAccepted },
@@ -658,7 +701,9 @@ pub struct NbkAddContactView {
     pub looked: NbkLooked,
     pub title: String,
     pub text: String,
-    /// Opaque: the card that is on the page. It goes back in `NbkAction::AddCard`. Empty unless `Asks`.
+    /// The id of the card that is on the page, 64 hex digits (its hash). NEVER the card itself, its
+    /// link or its name: `Debug` prints this field. It goes back in `NbkAction::AddCard`. Empty unless
+    /// `Asks`.
     pub card: String,
     /// Written on the card by whoever made it. It proves nothing.
     pub card_name: String,
@@ -809,8 +854,9 @@ pub enum NbkWordsSaid {
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkCompareView {
     pub person: Option<NbkPerson>,
-    /// Opaque: the card whose words these are. It goes back in `NbkAction::WordsSaid`, so that a card
-    /// that came since is not taken for the compared one.
+    /// The id of the card whose words these are: as [`NbkAddContactView::card`], NEVER the card itself.
+    /// It goes back in `NbkAction::WordsSaid`, so that a card that came since is not taken for the
+    /// compared one.
     pub card: String,
     pub words: NbkCheckWords,
     pub text: String,
@@ -823,6 +869,12 @@ pub struct NbkCompareView {
 debug_withholds!(NbkCompareView {
     person, card, words, match_button, differ_button ; text, if_different ; notice
 });
+
+impl NbkCompareView {
+    pub fn lock(&mut self) {
+        *self = NbkCompareView { notice: text::locked(), ..Default::default() };
+    }
+}
 
 // --- who sent a note ---
 
@@ -849,12 +901,25 @@ impl NbkMark {
             return NbkMark::Nothing;
         }
         match (&note.from, &note.by_you) {
-            // A contact is only not proven yet: a block settles it.
-            (NbkFrom::Myself | NbkFrom::Contact { .. } | NbkFrom::NotOpen { .. }, _) => NbkMark::Nothing,
+            (NbkFrom::Myself, _) => NbkMark::Nothing,
+            // A mark can always be taken back, whatever is known of the sender by now.
             (_, NbkByYou::Verified | NbkByYou::Picked { .. }) => NbkMark::Undo,
+            // A contact is only not proven yet: a block settles it.
+            (NbkFrom::Contact { .. } | NbkFrom::NotOpen { .. }, NbkByYou::Nothing) => NbkMark::Nothing,
             (NbkFrom::NotebookOf { .. } | NbkFrom::SaysItIsFrom { .. }, NbkByYou::Nothing) => NbkMark::Verify,
             (NbkFrom::Unknown, NbkByYou::Nothing) => NbkMark::Pick,
         }
+    }
+
+    /// Whether `NbkAction::MarkVerified` with these is about `note` as it is now. If the note names
+    /// somebody else than the owner saw, it does nothing.
+    pub fn verifies(note: &NbkNote, id: &str, contact: u32) -> bool {
+        use super::NbkFrom;
+        let named = match &note.from {
+            NbkFrom::NotebookOf { person } | NbkFrom::SaysItIsFrom { person } => Some(person.contact),
+            NbkFrom::Unknown | NbkFrom::Myself | NbkFrom::Contact { .. } | NbkFrom::NotOpen { .. } => None,
+        };
+        Self::of(note) == NbkMark::Verify && note.id == id && named == Some(contact)
     }
 }
 
@@ -911,13 +976,53 @@ impl fmt::Debug for NbkAboutSender {
     }
 }
 
+/// Where it stands with the password of the note on the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum NbkNotePassword {
+    /// The note has none, or something else is missing.
+    #[default]
+    NotNeeded,
+    Asked,
+    /// The note is being opened with it. That can take some seconds.
+    Working,
+    /// It does not open the note: it is wrong, or the note is damaged. That cannot be told apart.
+    Wrong,
+    /// This device could not work out the key now. That says nothing about the password.
+    NotEnoughMemory,
+    /// The note is not there any more.
+    LookAgain,
+    /// The note is open until Graffito locks. The password is kept nowhere.
+    Opened,
+}
+
+impl NbkNotePassword {
+    /// What follows from the note alone.
+    fn of(note: &NbkNote) -> Self {
+        match (note.kind, note.closed) {
+            (super::NbkKind::Private { .. }, Some(NbkClosed::PasswordNeeded)) => NbkNotePassword::Asked,
+            (super::NbkKind::Private { password: true }, None) => NbkNotePassword::Opened,
+            _ => NbkNotePassword::NotNeeded,
+        }
+    }
+
+    /// There is a field for it on the page.
+    fn is_typed(self) -> bool {
+        match self {
+            NbkNotePassword::Asked | NbkNotePassword::Working | NbkNotePassword::Wrong | NbkNotePassword::NotEnoughMemory => true,
+            NbkNotePassword::NotNeeded | NbkNotePassword::LookAgain | NbkNotePassword::Opened => false,
+        }
+    }
+}
+
 /// Page of one note (`Route::NbkNotePage`).
 #[derive(Clone, Default, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkNoteView {
     pub number: u32,
     pub name: String,
-    /// As [`super::NbkView::shows_private_text`]. Set only by [`Self::set_note`].
+    /// As [`super::NbkView::shows_private_text`], and also while there is a field for the password. Set
+    /// only by [`Self::set_note`] and [`Self::set_password`].
     pub shows_private_text: bool,
     /// Who it is from and whether that is proven stand here and nowhere else.
     pub note: NbkNote,
@@ -939,26 +1044,69 @@ pub struct NbkNoteView {
     pub pick_title: String,
     pub pick_text: String,
     pub about: NbkAboutSender,
+    /// This and all below are set only by [`Self::set_note`] and [`Self::set_password`].
+    pub password_state: NbkNotePassword,
+    /// `Clear` comes with an empty `password`: the client empties its field at once.
+    pub fields: NbkFields,
+    /// What was sent with `NbkAction::OpenWithPassword`, only until the note is open, Graffito is locked
+    /// or the owner goes back.
+    pub password: Secret,
+    /// "This note needs a password." Empty: there is no field.
+    pub password_title: String,
+    /// Whom to ask for it, or that the note closes again.
+    pub password_text: String,
+    /// Why it is not open. Empty: nothing went wrong.
+    pub password_error: String,
+    /// "Open note". Empty: not offered, and `OpenWithPassword` is refused.
+    pub open_button: String,
 }
 debug_withholds!(NbkNoteView {
     number, name, shows_private_text, note, compared, compare_button, mark, mark_button, picking, pick,
-    pick_title, pick_text, about;
+    pick_title, pick_text, about, password_state, fields, password, password_title, password_text, password_error, open_button;
     sender_title, sender_text;
 });
 
 impl NbkNoteView {
-    /// Sets the note and all that follows from it. The one way to set any of it.
+    /// Sets the note and all that follows from it. The one way to set any of it. What was typed stays
+    /// only if it is the same note and it still needs its password.
     pub fn set_note(&mut self, note: NbkNote, compared: NbkCompared) {
-        self.shows_private_text = note.is_private_and_open();
+        let same = self.note.id == note.id && self.password_state.is_typed() && NbkNotePassword::of(&note).is_typed();
+        let (state, typed) = if same {
+            (self.password_state, core::mem::take(&mut self.password))
+        } else {
+            (NbkNotePassword::of(&note), Secret::default())
+        };
         self.mark = NbkMark::of(&note);
         self.mark_button = text::mark_button(self.mark).into();
         (self.sender_title, self.sender_text) = text::sender(&note, compared);
         self.compare_button = text::compare_button(&note, compared).into();
         self.compared = compared;
         self.note = note;
+        self.set_password(state, typed);
     }
 
-    /// The text is gone, and so are the sheets. A public note stays.
+    /// How the opening goes on, and what was typed. A state that does not fit the note is not taken.
+    pub fn set_password(&mut self, state: NbkNotePassword, typed: Secret) {
+        let of_note = NbkNotePassword::of(&self.note);
+        let fits = of_note == NbkNotePassword::Asked && state != NbkNotePassword::Opened && state != NbkNotePassword::NotNeeded;
+        let state = if fits { state } else { of_note };
+        self.password_state = state;
+        self.password = if state.is_typed() { typed } else { Secret::default() };
+        self.fields = if state.is_typed() { NbkFields::Typing } else { NbkFields::Clear };
+        self.shows_private_text = self.note.is_private_and_open() || state.is_typed();
+        self.password_title = if state.is_typed() { text::NEEDS_PASSWORD.into() } else { String::new() };
+        self.password_text = text::note_password(state, &self.note).into();
+        self.password_error = text::password_error(state).into();
+        self.open_button = text::open_button(state).into();
+    }
+
+    /// Whether `NbkAction::OpenWithPassword` for `id` is about this page. For another note it does
+    /// nothing, and nothing while one is being opened.
+    pub fn takes_password(&self, id: &str) -> bool {
+        !self.open_button.is_empty() && self.note.id == id
+    }
+
+    /// The text and the password are gone, and so are the sheets. A public note stays.
     pub fn lock(&mut self) {
         self.picking = false;
         self.pick.clear();
