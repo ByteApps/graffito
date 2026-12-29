@@ -201,6 +201,16 @@ impl NotebookScan {
             == (notebook.number(), notebook.network(), &notebook.account_tag()?))
     }
 
+    /// The scripts of the addresses that the book can have given and that no scan asked for yet.
+    pub(crate) fn not_asked(&self, book: &AddressBook, notebook: &Notebook) -> Result<BTreeSet<Vec<u8>>, Error> {
+        let asked: BTreeSet<_> = self.addresses.values().map(|a| (a.place.chain, a.place.index)).collect();
+        let given = [RECEIVE, CHANGE].into_iter().flat_map(|chain| {
+            book.within_reach(chain).into_iter().map(move |index| (chain, index))
+        });
+        let missing = given.filter(|(chain, index)| !asked.contains(&(*chain as u32, *index)));
+        missing.map(|(chain, index)| Ok(notebook.address(chain, index)?.spk)).collect()
+    }
+
     /// A new book with every address that this result has as used: for a notebook whose book
     /// is lost.
     pub(crate) fn new_address_book(&self, notebook: &Notebook) -> Result<AddressBook, Error> {

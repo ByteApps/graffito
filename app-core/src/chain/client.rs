@@ -1,8 +1,10 @@
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use notes_core::address::address_to_script_pubkey;
 use notes_core::bundle::{BundleUtxo, FeeRates, OnchainTx, SyncBundle};
 use notes_core::note_format::parse::{Outpoint, Txid};
+use notes_core::note_format::walk::ChainSource;
 use notes_core::tx::op_return_payload;
 use notes_core::Network;
 
@@ -246,6 +248,15 @@ impl ChainClient<AnyTransport> {
 }
 
 impl<T: Transport> ChainClient<T> {
+    /// Which server this client asks, for results that say nothing about another one
+    /// (docs/NOTE-FORMAT.md 9.3). A transport without a name is another server each time.
+    pub fn source(&self) -> ChainSource {
+        static UNNAMED: AtomicU64 = AtomicU64::new(0);
+        let unnamed = || format!("unnamed {}", UNNAMED.fetch_add(1, Ordering::Relaxed));
+        let name = self.transport.source_name().unwrap_or_else(unnamed);
+        ChainSource::named(&format!("{:?} {name}", self.network))
+    }
+
     pub fn new(transport: T, network: Network) -> Self {
         ChainClient { transport, network }
     }
