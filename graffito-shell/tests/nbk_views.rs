@@ -78,6 +78,7 @@ fn rows_and_reasons_are_filled() {
         }
         for n in v.nbk.notes.iter() {
             assert!(!n.text.is_empty() && !n.from_line.is_empty() && !n.place_line.is_empty(), "{name}: {n:?}");
+            assert!(n.block_time.is_none() || n.place != NbkPlace::Waiting, "{name}: a time without a block");
         }
         for w in &v.nbk.waits_for {
             assert!(!w.notice.title.is_empty() && !w.notice.text.is_empty(), "{name}: {w:?}");

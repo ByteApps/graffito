@@ -1134,6 +1134,7 @@ Views {
                     height: 231390,
                 },
                 place_line: "Block 231,390",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1159,6 +1160,7 @@ Views {
                     height: 231389,
                 },
                 place_line: "Block 231,389",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1184,6 +1186,7 @@ Views {
                     height: 231388,
                 },
                 place_line: "Block 231,388",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1209,6 +1212,7 @@ Views {
                 text: "Hello.",
                 place: Waiting,
                 place_line: "Pending",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1233,6 +1237,7 @@ Views {
                     height: 231386,
                 },
                 place_line: "Block 231,386",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1259,6 +1264,7 @@ Views {
                     height: 231385,
                 },
                 place_line: "Block 231,385",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1285,6 +1291,7 @@ Views {
                     height: 231384,
                 },
                 place_line: "Block 231,384",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1311,6 +1318,7 @@ Views {
                     height: 231383,
                 },
                 place_line: "Block 231,383",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1337,6 +1345,7 @@ Views {
                     height: 231382,
                 },
                 place_line: "Block 231,382",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1363,6 +1372,7 @@ Views {
                     height: 231381,
                 },
                 place_line: "Block 231,381",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1384,6 +1394,7 @@ Views {
                     height: 231380,
                 },
                 place_line: "Block 231,380",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1408,6 +1419,7 @@ Views {
                     height: 231379,
                 },
                 place_line: "Block 231,379",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1427,6 +1439,7 @@ Views {
                     height: 231378,
                 },
                 place_line: "Block 231,378",
+                block_time: None,
                 unread: false,
             },
         ],

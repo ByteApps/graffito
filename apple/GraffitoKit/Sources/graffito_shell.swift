@@ -4318,6 +4318,12 @@ public struct NbkNote: Equatable, Hashable {
      * "Pending" or "Block 231,408".
      */
     public var placeLine: String
+    /**
+     * The time in the header of its block, in seconds since 1970 UTC. The client shows it in
+     * the phone's own time zone instead of `place_line`. `None`: in no block, or the server did
+     * not say; then `place_line` is shown. A miner sets it, so it can be an hour or two off.
+     */
+    public var blockTime: UInt64?
     public var unread: Bool
 
     // Default memberwise initializers are never public by default, so we
@@ -4344,7 +4350,12 @@ public struct NbkNote: Equatable, Hashable {
          */text: String, place: NbkPlace, 
         /**
          * "Pending" or "Block 231,408".
-         */placeLine: String, unread: Bool) {
+         */placeLine: String, 
+        /**
+         * The time in the header of its block, in seconds since 1970 UTC. The client shows it in
+         * the phone's own time zone instead of `place_line`. `None`: in no block, or the server did
+         * not say; then `place_line` is shown. A miner sets it, so it can be an hour or two off.
+         */blockTime: UInt64?, unread: Bool) {
         self.id = id
         self.from = from
         self.notSure = notSure
@@ -4357,6 +4368,7 @@ public struct NbkNote: Equatable, Hashable {
         self.text = text
         self.place = place
         self.placeLine = placeLine
+        self.blockTime = blockTime
         self.unread = unread
     }
 
@@ -4388,6 +4400,7 @@ public struct FfiConverterTypeNbkNote: FfiConverterRustBuffer {
                 text: FfiConverterString.read(from: &buf), 
                 place: FfiConverterTypeNbkPlace.read(from: &buf), 
                 placeLine: FfiConverterString.read(from: &buf), 
+                blockTime: FfiConverterOptionUInt64.read(from: &buf), 
                 unread: FfiConverterBool.read(from: &buf)
         )
     }
@@ -4405,6 +4418,7 @@ public struct FfiConverterTypeNbkNote: FfiConverterRustBuffer {
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterTypeNbkPlace.write(value.place, into: &buf)
         FfiConverterString.write(value.placeLine, into: &buf)
+        FfiConverterOptionUInt64.write(value.blockTime, into: &buf)
         FfiConverterBool.write(value.unread, into: &buf)
     }
 }

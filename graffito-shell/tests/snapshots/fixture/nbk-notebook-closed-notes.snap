@@ -1137,6 +1137,7 @@ Views {
                     height: 231300,
                 },
                 place_line: "Block 231,300",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1160,6 +1161,7 @@ Views {
                     height: 231299,
                 },
                 place_line: "Block 231,299",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1188,6 +1190,7 @@ Views {
                     height: 231298,
                 },
                 place_line: "Block 231,298",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1211,6 +1214,7 @@ Views {
                     height: 231297,
                 },
                 place_line: "Block 231,297",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1239,6 +1243,7 @@ Views {
                     height: 231296,
                 },
                 place_line: "Block 231,296",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1262,6 +1267,7 @@ Views {
                     height: 231295,
                 },
                 place_line: "Block 231,295",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1279,6 +1285,7 @@ Views {
                     height: 231290,
                 },
                 place_line: "Block 231,290",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1296,6 +1303,7 @@ Views {
                     height: 231289,
                 },
                 place_line: "Block 231,289",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1313,6 +1321,7 @@ Views {
                     height: 231288,
                 },
                 place_line: "Block 231,288",
+                block_time: None,
                 unread: false,
             },
         ],

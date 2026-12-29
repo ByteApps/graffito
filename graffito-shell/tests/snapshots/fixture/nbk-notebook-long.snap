@@ -1135,6 +1135,7 @@ Views {
                     height: 9999999,
                 },
                 place_line: "Block 9,999,999",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1160,6 +1161,7 @@ Views {
                 text: "DonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrt",
                 place: Waiting,
                 place_line: "Pending",
+                block_time: None,
                 unread: false,
             },
         ],

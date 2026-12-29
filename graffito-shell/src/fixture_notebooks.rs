@@ -113,6 +113,7 @@ fn note(n: u64, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou, k
         text: text::note_text(kind, None, body),
         place,
         place_line: text::place_line(place),
+        block_time: None,
         unread: false,
     }
 }
@@ -151,6 +152,11 @@ fn notebook() -> NbkView {
         note(4, NbkFrom::SaysItIsFrom { person: ana }, Some(NbkNotSure::NotOnChain), NbkByYou::Verified, PRIVATE, "Dinner moved to eight.", block(231_282)),
         note(5, NbkFrom::Myself, None, nothing, NbkKind::Public, "Happy birthday, Ben!", block(230_990)),
     ];
+    // Dec 27, 14:05 and 11:20, Dec 26, 20:02 and 16:45, Dec 24, 18:12, UTC. The first one waits.
+    let times = [1_798_380_300, 1_798_370_400, 1_798_315_320, 1_798_303_500, 1_798_135_920];
+    for (note, time) in b.notes.iter_mut().skip(1).zip(times) {
+        note.block_time = Some(time);
+    }
     set_status(&mut b, NbkStatus::UpToDate);
     b
 }
@@ -327,7 +333,7 @@ fn notebook_state(name: &str) -> NbkView {
                         NbkFrom::Myself => NbkFrom::Myself,
                         _ => NbkFrom::NotOpen { notebook_of: None },
                     };
-                    *n = NbkNote { id: n.id.clone(), ..note(0, from, None, NbkByYou::Nothing, n.kind, "", n.place) };
+                    *n = NbkNote { id: n.id.clone(), block_time: n.block_time, ..note(0, from, None, NbkByYou::Nothing, n.kind, "", n.place) };
                     n.closed = Some(NbkClosed::Locked);
                     n.text = text::note_text(n.kind, n.closed, "");
                 }

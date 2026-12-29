@@ -311,6 +311,10 @@ pub struct NbkNote {
     pub place: NbkPlace,
     /// "Pending" or "Block 231,408".
     pub place_line: String,
+    /// The time in the header of its block, in seconds since 1970 UTC. The client shows it in
+    /// the phone's own time zone instead of `place_line`. `None`: in no block, or the server did
+    /// not say; then `place_line` is shown. A miner sets it, so it can be an hour or two off.
+    pub block_time: Option<u64>,
     pub unread: bool,
 }
 

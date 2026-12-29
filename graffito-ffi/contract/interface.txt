@@ -293,6 +293,7 @@ record NbkNote
   text: String
   place: NbkPlace
   place_line: String
+  block_time: Option<u64>
   unread: bool
 record NbkNotice
   title: String

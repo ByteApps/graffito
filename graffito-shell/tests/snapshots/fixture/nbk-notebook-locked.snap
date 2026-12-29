@@ -1130,6 +1130,7 @@ Views {
                 text: "Unlock to read this note.",
                 place: Waiting,
                 place_line: "Pending",
+                block_time: None,
                 unread: false,
             },
             NbkNote {
@@ -1156,6 +1157,9 @@ Views {
                     ),
                 },
                 place_line: "Block 231,408",
+                block_time: Some(
+                    1798380300,
+                ),
                 unread: false,
             },
             NbkNote {
@@ -1179,6 +1183,9 @@ Views {
                     height: 231390,
                 },
                 place_line: "Block 231,390",
+                block_time: Some(
+                    1798370400,
+                ),
                 unread: false,
             },
             NbkNote {
@@ -1196,6 +1203,9 @@ Views {
                     height: 231301,
                 },
                 place_line: "Block 231,301",
+                block_time: Some(
+                    1798315320,
+                ),
                 unread: false,
             },
             NbkNote {
@@ -1219,6 +1229,9 @@ Views {
                     height: 231282,
                 },
                 place_line: "Block 231,282",
+                block_time: Some(
+                    1798303500,
+                ),
                 unread: false,
             },
             NbkNote {
@@ -1236,6 +1249,9 @@ Views {
                     height: 230990,
                 },
                 place_line: "Block 230,990",
+                block_time: Some(
+                    1798135920,
+                ),
                 unread: false,
             },
         ],

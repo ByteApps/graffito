@@ -3960,6 +3960,13 @@ data class NbkNote (
      */
     var `placeLine`: kotlin.String
     , 
+    /**
+     * The time in the header of its block, in seconds since 1970 UTC. The client shows it in
+     * the phone's own time zone instead of `place_line`. `None`: in no block, or the server did
+     * not say; then `place_line` is shown. A miner sets it, so it can be an hour or two off.
+     */
+    var `blockTime`: kotlin.ULong?
+    , 
     var `unread`: kotlin.Boolean
     
 ){
@@ -3989,6 +3996,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterString.read(buf),
             FfiConverterTypeNbkPlace.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalULong.read(buf),
             FfiConverterBoolean.read(buf),
         )
     }
@@ -4006,6 +4014,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterTypeNbkPlace.allocationSize(value.`place`) +
             FfiConverterString.allocationSize(value.`placeLine`) +
+            FfiConverterOptionalULong.allocationSize(value.`blockTime`) +
             FfiConverterBoolean.allocationSize(value.`unread`)
     )
 
@@ -4022,6 +4031,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterString.write(value.`text`, buf)
             FfiConverterTypeNbkPlace.write(value.`place`, buf)
             FfiConverterString.write(value.`placeLine`, buf)
+            FfiConverterOptionalULong.write(value.`blockTime`, buf)
             FfiConverterBoolean.write(value.`unread`, buf)
     }
 }
