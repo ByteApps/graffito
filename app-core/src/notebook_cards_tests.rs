@@ -1194,14 +1194,19 @@ fn a_contact_who_names_the_card_too_does_not_hide_whose_it_is() {
             }
         }
     }
-    // The next step of the only chain that names it waits.
+    // The next step of a chain that names it waits. The card is in a block, so it is not after that
+    // step, and nobody can hold it up by letting a step wait: the person is asked, and told who.
     let after = cy.cards[0].card.carrier;
     let step = split_outpoint(&world.tx(&copy).inputs()[0].spends).0;
     assert_eq!(step, after);
     world.is_at(&copy, None);
-    let mut bo = Looks { contacts: vec![cy], ..Looks::new() };
-    let looked = bo.at(&world.server(), Given::Transaction(real), For::NewContact(6));
-    assert_eq!(looked.unwrap_err(), unfinished(Unfinished::ChainWaits));
+    let named = WhyAsked::NotTaken(NotTaken::NamedBy(7));
+    for (contacts, whose) in [(vec![cy.clone()], For::NewContact(6)), (vec![cy, ana], For::Contact(8))] {
+        let mut bo = Looks { contacts, ..Looks::new() };
+        let asked = asks(bo.at(&world.server(), Given::Transaction(real), whose));
+        assert_eq!((asked.whose(), asked.why()), (whose, named));
+        asked.by_hand(&mut bo.contacts).unwrap();
+    }
 }
 
 // --- one result, whatever the way ---

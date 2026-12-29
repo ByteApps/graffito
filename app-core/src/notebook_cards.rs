@@ -1247,7 +1247,8 @@ pub fn look_at_card<T: Transport>(
             end if end.proves(&new.carrier) => return Ok(Looked::OfContact(*other)),
             WalkEnd::NotChecked => Some(Unfinished::ChainNotChecked),
             WalkEnd::SourceContradictsItself => Some(Unfinished::ServerContradictsItself),
-            WalkEnd::WaitingForConfirmation => Some(Unfinished::ChainWaits),
+            // Also a chain whose next step waits: the card is in a block, so it is not after that
+            // step. Else a contact who only names the card could hold it up for ever.
             _ => None,
         });
     }
