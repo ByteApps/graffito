@@ -41,14 +41,44 @@ pub fn erase_incomplete(seed_gone: bool, quantum_gone: bool) -> &'static str {
 /// did not open for the look before the erase, or is not the one the record is for.
 pub const ERASE_LEFT_BACKUP: &str = "Graffito couldn't check your saved key, so if this phone's Google backup holds a copy of it, that copy was left there.";
 
-/// Whether `status` is a line of [`erase_incomplete`], with [`ERASE_LEFT_BACKUP`] or that alone.
+/// Behind both, or alone: a file with the notes of this wallet is left, or the folder could
+/// not be read. They have the text of private notes.
+pub const NOTE_FILES_LEFT: &str = "Graffito could not make sure that your saved notes are deleted. Their text may still be saved on this device.";
+
+/// Behind all of them, or alone: a file of the new notebooks is left, or the folder could
+/// not be read, and then it is not known whether there was one.
+pub const NOTEBOOK_FILES_LEFT: &str = "Graffito could not make sure that all notebook files are deleted. Some may still be saved on this device.";
+
+/// All that an erase left, or may have left.
+#[derive(Clone, Copy, Default)]
+pub struct ErasedLeft {
+    pub seed: bool,
+    pub quantum: bool,
+    /// [`ERASE_LEFT_BACKUP`]
+    pub backup: bool,
+    /// [`NOTE_FILES_LEFT`]
+    pub notes: bool,
+    /// [`NOTEBOOK_FILES_LEFT`]
+    pub notebooks: bool,
+}
+
+impl ErasedLeft {
+    /// Every one of them, one text behind the other. Empty when everything is gone.
+    pub fn said(self) -> String {
+        let ErasedLeft { seed, quantum, backup, notes, notebooks } = self;
+        let mut lines = vec![erase_incomplete(!seed, !quantum)];
+        lines.extend(backup.then_some(ERASE_LEFT_BACKUP));
+        lines.extend(notes.then_some(NOTE_FILES_LEFT));
+        lines.extend(notebooks.then_some(NOTEBOOK_FILES_LEFT));
+        lines.retain(|line| !line.is_empty());
+        lines.join(" ")
+    }
+}
+
+/// Whether `status` is what [`ErasedLeft::said`] says when something is left.
 pub fn is_erase_incomplete(status: &str) -> bool {
-    let status = match status.strip_suffix(ERASE_LEFT_BACKUP) {
-        Some("") => return true,
-        Some(before) => before.trim_end(),
-        None => status,
-    };
-    [(false, true), (true, false), (false, false)].iter().any(|&(seed, quantum)| status == erase_incomplete(seed, quantum))
+    let left = |n: u8| ErasedLeft { seed: n & 1 != 0, quantum: n & 2 != 0, backup: n & 4 != 0, notes: n & 8 != 0, notebooks: n & 16 != 0 };
+    !status.is_empty() && (0..32).any(|n| left(n).said() == status)
 }
 
 /// The same about the quantum key, once a new wallet is open.

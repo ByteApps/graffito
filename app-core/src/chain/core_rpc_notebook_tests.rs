@@ -157,7 +157,7 @@ impl Node {
     }
 
     /// Through a new client each time, as the app does it.
-    fn register(&self, numbers: &[u32], since: u64) -> Result<(), Error> {
+    fn register(&self, numbers: &[u32], since: u64) -> Result<(), NotWatched> {
         let notebooks: Vec<Notebook> = numbers.iter().map(|n| notebook(*n)).collect();
         client(&self.0).register_notebooks(&notebooks.iter().collect::<Vec<_>>(), since)
     }
@@ -209,7 +209,7 @@ fn a_node_that_lists_no_moves_is_refused_and_says_why() {
         for number in [0, 1] {
             let why = node.register(&[number], 0).unwrap_err();
             if version["version"].is_u64() {
-                assert!(matches!(&why, Error::Http(text) if text.contains("Bitcoin Core 24")), "{why}");
+                assert!(matches!(why, NotWatched::NodeTooOld), "{why:?}");
             }
         }
         assert_eq!(node.imports().len(), 1);
@@ -225,7 +225,7 @@ fn a_node_that_still_reads_its_mempool_is_scanned_later() {
     let node = Node::start();
     for info in [json!({"loaded": false}), json!({})] {
         node.0.set("getmempoolinfo", MockResponse::Ok(info));
-        assert!(matches!(node.register(&[0], 0), Err(Error::Transport(_))));
+        assert!(matches!(node.register(&[0], 0), Err(NotWatched::StillLoading)));
     }
     node.0.set("getmempoolinfo", MockResponse::Ok(json!({"loaded": true})));
     node.register(&[0], 0).unwrap();
@@ -237,7 +237,7 @@ fn a_failed_search_is_an_error_every_time_until_one_succeeds() {
         let node = Node::start();
         node.set(|w| w.import = fails);
         for tries in 1..=3 {
-            assert!(node.register(&[0, 1], 0).is_err());
+            assert!(matches!(node.register(&[0, 1], 0), Err(NotWatched::SearchStopped(_))));
             assert_eq!(node.imports().len(), tries);
         }
         node.set(|w| w.import = Import::Works);
@@ -263,9 +263,9 @@ fn a_descriptor_that_the_node_has_without_a_finished_search_is_imported_again() 
 fn a_search_whose_answer_was_lost_is_waited_for() {
     let node = Node::start();
     node.set(|w| w.import = Import::AnswerLostWhileSearching);
-    assert!(matches!(node.register(&[0], 0), Err(Error::Transport(_))));
+    assert!(matches!(node.register(&[0], 0), Err(NotWatched::StillSearching)));
     // While it goes on nothing is imported, and no scan may start.
-    assert!(matches!(node.register(&[0], 0), Err(Error::Transport(m)) if m.contains("searching")));
+    assert!(matches!(node.register(&[0], 0), Err(NotWatched::StillSearching)));
     node.set(|w| w.searching = false);
     node.register(&[0], 0).unwrap();
     assert_eq!(node.imports().len(), 1);
@@ -404,7 +404,7 @@ fn a_pruned_node_is_refused_unless_it_has_searched_before() {
     node.register(&[0], 0).unwrap();
     node.set(|w| w.pruned = true);
     node.register(&[0], 0).unwrap();
-    assert!(matches!(node.register(&[1], 0), Err(Error::Http(m)) if m.contains("deleted old blocks")));
+    assert!(matches!(node.register(&[1], 0), Err(NotWatched::OldBlocksDeleted)));
     assert_eq!(node.imports().len(), 1);
     node.register(&[1], 1_800_000_000).unwrap();
 }

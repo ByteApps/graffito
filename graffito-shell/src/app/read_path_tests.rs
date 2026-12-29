@@ -1161,6 +1161,8 @@ static FEE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 /// Open an own pending note on the Note screen, price a speed-up through the
 /// real handlers and stop on the confirm screen. Returns the note id.
 fn bump_to_confirm(st: &mut State, id: &str) {
+    // The queue is shared by all tests of this process.
+    let _g = super::funding_activation_tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // The fee rates now load off the shell thread and the dialog opens when
     // they land (never at a fallback rate): serve real rates and wait for
     // the posted result, like the app's event loop does.

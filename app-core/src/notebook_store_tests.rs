@@ -2,7 +2,7 @@
 //! transactions of a made-up chain.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use notes_core::note_format::build::{payment, pay_to_notebook, Draft, FeeRate, Payment, Unsigned};
@@ -754,6 +754,53 @@ fn a_second_writer_reads_again_first() {
     std::fs::remove_file(dir.at(BOOK)).unwrap();
     assert_eq!(one.set_proof(keys(), false), Err(StoreError::Changed));
     assert!(!dir.at(BOOK).exists());
+}
+
+/// Behind a shut gate nothing is read or written, by a book that was opened before either. Once a
+/// writer is in, whoever holds the gate waits until the file is written.
+#[test]
+fn a_shut_gate_stops_every_file_and_an_open_one_is_held() {
+    static DISK: Mutex<()> = Mutex::new(());
+    let dir = Dir::new();
+    let mut other = new_book(&dir);
+    let shut = Arc::new(AtomicBool::new(false));
+    let is_shut = shut.clone();
+    let gate = move || (!is_shut.load(Ordering::SeqCst)).then(|| DISK.lock().unwrap());
+    let files = dir.files().only_through(Arc::new(gate));
+    let Ok(Opened::Good(mut book)) = files.open_book(keys(), own()) else { panic!() };
+    let Ok(Read::Good(index, mut slot)) = files.read_index() else { panic!() };
+    let Ok(Read::NoneYet(mut scan_slot)) = files.read_scan(keys().notebook()) else { panic!() };
+    let scan = World::new(&[10_000]).scan().into_scan();
+
+    let local = dir.files().local();
+    let held = hold(&local).unwrap();
+    std::thread::scope(|threads| {
+        let writer = threads.spawn(|| book.set_proof(keys(), false));
+        let until = Instant::now() + Duration::from_secs(1);
+        while DISK.try_lock().is_ok() {
+            assert!(Instant::now() < until, "the gate is not held during the write");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(DISK.try_lock().is_err(), "the gate is free before the file is written");
+        drop(held);
+        writer.join().unwrap().unwrap();
+    });
+
+    shut.store(true, Ordering::SeqCst);
+    let before = dir.names();
+    let bytes = |dir: &Dir| dir.names().iter().map(|name| std::fs::read(dir.at(name)).ok()).collect::<Vec<_>>();
+    let were = bytes(&dir);
+    assert_eq!(book.set_proof(keys(), true), Err(StoreError::Shut));
+    assert!(!book.proof().is_on());
+    assert_eq!(files.write_index(&mut slot, &index), Err(StoreError::Shut));
+    assert_eq!(files.write_scan(&mut scan_slot, &scan), Err(StoreError::Shut));
+    assert_eq!(files.read_index().err(), Some(StoreError::Shut));
+    assert_eq!(files.read_scan(keys().notebook()).err(), Some(StoreError::Shut));
+    assert_eq!(files.open_book(keys(), own()).err(), Some(StoreError::Shut));
+    assert_eq!((dir.names(), bytes(&dir)), (before, were));
+    // Without a gate all is as before.
+    assert_eq!(other.set_proof(keys(), true), Err(StoreError::Changed));
 }
 
 #[test]
@@ -2129,4 +2176,49 @@ fn a_book_sends_nothing_of_another_notebook() {
     let facts = World::new(&[60_000]).moved(0, r.index, 2);
     let result = book.save_send(&theirs, &facts, Change::Reserved(r), None);
     assert_eq!(result.unwrap_err(), StoreError::Refused("a transaction of another notebook"));
+}
+
+/// Every file of each phrase is gone, also what was set aside or not finished, and a book that is
+/// still open somewhere writes nothing afterwards: not without a folder, and not into the folder of
+/// the next wallet, which can be of the same phrase.
+#[test]
+fn erase_leaves_no_file_and_a_late_write_makes_none() {
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let kept = dir.0.join("config.json");
+    std::fs::write(&kept, "{}").unwrap();
+    for name in ["nbk-index-main-00000000.json", "nbk-index-regtest-73c5da0a.json.aside-1", "nbk-index-regtest-73c5da0a.json.tmp"] {
+        std::fs::write(dir.0.join(name), "x").unwrap();
+    }
+    std::fs::write(dir.at("nbk-scan-regtest-73c5da0a-0.json.tmp"), "x").unwrap();
+    erase_all(&dir.0).unwrap();
+    let left = |dir: &Dir| -> Vec<_> { std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).collect() };
+    assert_eq!(left(&dir), ["config.json"]);
+    let id = [7; 32];
+    let read = Marks { read: true, ..Marks::default() };
+    assert_eq!(book.set_marks(keys(), id, read.clone()).unwrap_err(), StoreError::Disk(ErrorKind::NotFound));
+    assert_eq!(left(&dir), ["config.json"]);
+    let _next = dir.files();
+    assert_eq!(book.set_marks(keys(), id, read).unwrap_err(), StoreError::Changed);
+    std::fs::remove_file(&kept).unwrap();
+    assert_eq!(dir.names(), Vec::<String>::new());
+    // Nothing there is no error.
+    erase_all(&dir.0).unwrap();
+    erase_all(&dir.0).unwrap();
+}
+
+/// After the short wait the files go, also under a process that never lets go.
+#[test]
+fn erase_does_not_stop_at_a_lock_of_another_process() {
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let theirs = File::options().write(true).open(dir.at(LOCK)).unwrap();
+    theirs.lock().unwrap();
+    let start = Instant::now();
+    erase_all(&dir.0).unwrap();
+    assert!((PATIENCE..PATIENCE * 5).contains(&start.elapsed()), "{:?}", start.elapsed());
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+    drop(theirs);
+    assert_eq!(book.set_proof(keys(), false), Err(StoreError::Disk(ErrorKind::NotFound)));
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
 }

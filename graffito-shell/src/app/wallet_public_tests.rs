@@ -391,7 +391,8 @@ fn a_late_worker_result_never_reaches_the_next_wallet() {
     assert!(!include_str!("screens/confirm.rs").contains(" post(&"), "a broadcast result without the wallet check");
 }
 
-/// Every place outside the tests that names the session key, with how often.
+/// Every place outside the tests that names the session key, or reads a seed
+/// cell or a held answer through a handle of any name, with how often.
 /// Each one signs, reveals, activates or decrypts. A screen, a check or a scan
 /// that only needs addresses reads `wallet_public()`; a new line here needs a
 /// reason, and a removed read is removed here.
@@ -400,8 +401,10 @@ fn only_listed_places_read_the_session_key() {
     const LISTED: &[(&str, usize)] = &[
         ("away.rs", 6),                   // the cell the driver made, whether the app is away (two), can it ask, the boot unlock again
         ("boot_keys.rs", 1),              // never the seed: whether the app is away
-        ("cloud_key.rs", 1),              // never the seed: a restored key waits in a slot that the background empties
-        ("key_state.rs", 14),             // the cell's own functions, activate, the test copy
+        ("cloud_key.rs", 2),              // never the seed: a restored key waits in a slot that the background empties, and is copied from there
+        ("key_state.rs", 16),             // the cell's own functions, activate, the test copy; its two copies count twice
+        ("nbk.rs", 2),                    // opens the notebooks for a worker: is it here, the cell to watch
+        ("nbk_work.rs", 1),               // the keys of the notebooks, at the opening and for a new one
         ("pending.rs", 1),                // scan results of other notebooks: private notes
         ("person.rs", 4),                 // never the seed: a handle for the worker, whether the app is away
         ("screens/account_picker.rs", 4), // other accounts (hardened, two), create, switch
@@ -411,11 +414,13 @@ fn only_listed_places_read_the_session_key() {
         ("screens/modals.rs", 1),         // Speed up of a sweep
         ("screens/notebooks.rs", 1),      // open a notebook
         ("screens/quantum_keys.rs", 1),   // Private keys, without an open reveal
-        ("screens/settings.rs", 5),       // account list, network switch, public keys; a reveal while away (two)
+        ("screens/settings.rs", 6),       // account list, network switch, public keys (its copy counts twice); a reveal while away (two)
         ("screens/sweep.rs", 1),          // signing
         ("screens/ui.rs", 1),             // the iCloud switch stores the key
+        ("seed_cell.rs", 1),              // whether a held answer is empty
         ("unlock.rs", 5),                 // fills the cell with a checked key; handles for the workers, whether away
     ];
+    const NAMES: &[&str] = &["keys.material", ".seed_for(", ".seed_or_say_unlock(", ".copy()", ".copy_with_origin()"];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
     let mut found = Vec::new();
     for dir in ["", "screens/"] {
@@ -433,7 +438,7 @@ fn only_listed_places_read_the_session_key() {
                 .filter(|l| !l.trim_start().starts_with("//"))
                 .flat_map(|l| l.split_whitespace())
                 .collect();
-            let n: usize = ["keys.material", ".seed_for(", ".seed_or_say_unlock("].iter().map(|t| code.matches(t).count()).sum();
+            let n: usize = NAMES.iter().map(|t| code.matches(t).count()).sum();
             if n > 0 {
                 found.push((format!("{dir}{name}"), n));
             }

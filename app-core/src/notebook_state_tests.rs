@@ -2,8 +2,8 @@
 //! and a server that can be told to lie. The tests of `notebook_send` use the same world.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bitcoin::hashes::Hash;
 use notes_core::note_format::build::{end, pay_to_notebook, payment, Draft, FeeRate, Payment};
@@ -1080,6 +1080,32 @@ fn a_card_on_the_chain_gets_into_the_book_once() {
     assert_eq!(app.sees(&world).cards, CardList::Known);
     let state = App { session: Session::new(&who(ANA).keys), ..app }.asks_with(&world.scan(ANA), &world.server(), None);
     assert_eq!(state.cards, CardList::Known);
+}
+
+/// The wallet is locked or erased while a refresh waits for the server: it writes nothing more, of
+/// what is final or of the cards, and says why.
+#[test]
+fn a_refresh_that_ends_after_the_lock_writes_nothing() {
+    static DISK: Mutex<()> = Mutex::new(());
+    let mut world = World::new();
+    world.records(ANA, Some((200, 1)), &card(ANA, 0, true), true);
+    let mut app = App::new(ANA);
+    let shut = Arc::new(AtomicBool::new(false));
+    let is_shut = shut.clone();
+    let gate = move || (!is_shut.load(Ordering::SeqCst)).then(|| DISK.lock().unwrap());
+    let who = who(ANA);
+    let files = Files::new(&app._dir.0, NET, &index_fp8(&who.material, NET).unwrap(), |_| Ok(())).unwrap();
+    let OpenedBook::Good(book) = files.only_through(Arc::new(gate)).open_book(&who.keys, &who.own).unwrap() else { panic!() };
+    app.book = *book;
+    shut.store(true, Ordering::SeqCst);
+    let state = app.sees(&world);
+    assert_eq!(state.cards, CardList::NotKnown(CardsNotKnown::Store(StoreError::Shut)));
+    for book in [&app.book, &app.open_again()] {
+        assert!(book.settled().steps.is_empty() && book.cards().cards().next().is_none());
+    }
+    shut.store(false, Ordering::SeqCst);
+    assert_eq!(app.sees(&world).cards, CardList::MadeAgain);
+    assert!(!app.open_again().settled().steps.is_empty());
 }
 
 /// A card hash names no name. Without the right one nothing is written, and it can be typed

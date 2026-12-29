@@ -336,6 +336,11 @@ impl AddressBook {
         self.used.get(chain).is_some_and(|used| used.contains_key(&index))
     }
 
+    /// Every address of [`Self::is_used`]: chain and index.
+    pub(crate) fn used(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        [RECEIVE, CHANGE].into_iter().flat_map(|chain| self.used[chain].keys().map(move |&index| (chain, index)))
+    }
+
     fn last_confirmed(&self, chain: usize) -> i64 {
         last_found(self.used[chain].iter().filter(|(_, u)| **u == Use::Confirmed).map(|(i, _)| *i))
     }

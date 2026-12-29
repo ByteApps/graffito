@@ -75,6 +75,7 @@ fn every_secret_field_is_dropped_or_kept_for_a_reason() {
         core_rpc_session_creds, core_rpc_login_dropped, pq_passphrase_generated, pq_imported, pq_look,
         pending_unlock, reveal_asked, material, pending_import, pending_mnemonic, dice_rolls, reveal_formats,
         person_ask, person_pass: _, import_asked, cloud: _,
+        nbk: _, // nbk_tests.rs
     } = &app.st.keys;
     #[rustfmt::skip]
     let table = [

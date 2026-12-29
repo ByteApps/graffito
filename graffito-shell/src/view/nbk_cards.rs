@@ -12,6 +12,7 @@
 //! whose words were compared, a mark of the owner and a card behind a note do not prove it.
 //!
 //! Nothing fills these views yet outside of fixtures.
+//! A lock already empties them (`app/nbk.rs`).
 
 use super::nbk_write::NoticeShape;
 use super::{

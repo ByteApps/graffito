@@ -56,13 +56,14 @@ fn the_flag_is_off_by_default_and_sets_only_its_own_field() {
     assert!(on.view == off.view, "the flag changed something else");
 }
 
-/// Also with the flag on.
+/// Without the flag none does anything. With it, and no wallet open, none does either.
 #[test]
-fn no_action_answers_yet() {
+fn no_action_answers_without_the_flag_or_a_wallet() {
     let names: Vec<_> = crate::ids::action_variants().into_iter().filter(|(e, _)| e == "Nbk").flat_map(|(_, v)| v).collect();
     assert_eq!(every_action().len(), names.len(), "every_action is not every action: {names:?}");
     for on in [false, true] {
         let mut st = boot(on);
+        st.settle_screens(); // the driver's step before the first publish
         let before = st.view.clone();
         for action in every_action() {
             st.dispatch_nbk(action.clone());
@@ -99,7 +100,8 @@ pub(super) fn no_answer(why: engine::NoAnswer) -> NbkWhy {
 pub(super) fn store_refused(why: &store::StoreError) -> NbkWhy {
     match why {
         store::StoreError::Disk(_) => NbkWhy::DiskRefused,
-        store::StoreError::Busy => NbkWhy::FilesBusy,
+        // Shut: at a lock, when nobody hears it any more.
+        store::StoreError::Busy | store::StoreError::Shut => NbkWhy::FilesBusy,
         store::StoreError::Backup(_) => NbkWhy::BackupNotOff,
         store::StoreError::Changed => NbkWhy::FileChanged,
         store::StoreError::Waits => NbkWhy::EarlierNotSure,
@@ -127,6 +129,7 @@ fn card_store_stops(why: &store::StoreError) -> NbkStops {
         store::StoreError::Waits | store::StoreError::TellFirst => NbkStops::Everything,
         store::StoreError::Disk(_)
         | store::StoreError::Busy
+        | store::StoreError::Shut
         | store::StoreError::Backup(_)
         | store::StoreError::Changed
         | store::StoreError::NotShown(_)

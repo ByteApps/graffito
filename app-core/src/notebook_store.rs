@@ -76,7 +76,7 @@ use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bitcoin::hashes::{hash160, Hash};
@@ -136,6 +136,8 @@ pub enum StoreError {
     Backup(ErrorKind),
     /// The file is no longer the one that was read: read it again.
     Changed,
+    /// The [`Gate`] of the files is shut. Nothing was read or written.
+    Shut,
     /// It is not sure whether an earlier transaction of this notebook was sent
     /// ([`Book::not_sure`]). Nothing else is sent before that is known.
     Waits,
@@ -157,6 +159,7 @@ impl core::fmt::Display for StoreError {
             StoreError::Busy => f.write_str("the notebook files are in use"),
             StoreError::Backup(kind) => write!(f, "the notebook files are not kept out of the backup: {kind}"),
             StoreError::Changed => f.write_str("the notebook file was changed meanwhile"),
+            StoreError::Shut => f.write_str("the notebook files are closed"),
             StoreError::Waits => f.write_str("it is not known whether an earlier transaction was sent"),
             StoreError::Refused(why) => f.write_str(why),
             StoreError::TellFirst => f.write_str("first see which earlier transactions may not have been sent"),
@@ -241,12 +244,17 @@ fn check_version(text: &str, known: u64) -> Result<(), Bad> {
     }
 }
 
+/// Asked before each read and each write, and what it gives is held until that is done. `None`:
+/// nothing more is read or written.
+pub type Gate = Arc<dyn Fn() -> Option<MutexGuard<'static, ()>> + Send + Sync>;
+
 /// The files of one phrase on one network. Holds no secret.
 #[derive(Clone)]
 pub struct Files {
     dir: PathBuf,
     network: Network,
     phrase: String,
+    gate: Option<Gate>,
 }
 
 /// The folders that a thread of this process works in. One at a time: [`write_atomic`] has one
@@ -298,6 +306,39 @@ fn hold(local: &Path) -> Result<Held, StoreError> {
     Ok(held)
 }
 
+/// Deletes every notebook file in `dir`, of each phrase and network: the lists, the folder with
+/// the books and the scans, what was set aside and what was not finished. A writer that comes
+/// later finds no folder, and makes none. An error, with all the rest deleted, if something is
+/// left.
+///
+/// The erase is never refused. Another process that holds the folder is waited for, [`PATIENCE`]
+/// at most, and then the files are deleted under it: what it still writes has no folder. If one
+/// that it makes in that moment keeps the folder, that is the error, and the owner is told.
+pub fn erase_all(dir: &Path) -> Result<(), StoreError> {
+    let local = dir.join(LOCAL);
+    let held = hold(&local).ok();
+    let mut left = Ok(());
+    for entry in std::fs::read_dir(dir).map_err(disk)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(why) => {
+                left = Err(disk(why));
+                continue;
+            }
+        };
+        if !entry.file_name().to_string_lossy().starts_with("nbk-") {
+            continue;
+        }
+        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let gone = if is_dir { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) };
+        if let Err(why) = gone.or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+            left = Err(disk(why));
+        }
+    }
+    drop(held);
+    left
+}
+
 impl Files {
     /// `phrase` is the fingerprint of [`crate::identity::index_fp8`]. This makes the folder
     /// `nbk-local` in `dir` if there is none, and `no_backup` takes it out of the backup of the
@@ -322,7 +363,17 @@ impl Files {
         }
         no_backup(&local).map_err(|e| StoreError::Backup(e.kind()))?;
         sync_dir(&local)?;
-        Ok(Files { dir: dir.into(), network, phrase: phrase.into() })
+        Ok(Files { dir: dir.into(), network, phrase: phrase.into(), gate: None })
+    }
+
+    /// These files, and every book that comes from them, behind `gate`. So a refresh that waits
+    /// for a server when the wallet is locked or erased cannot write any more.
+    pub fn only_through(self, gate: Gate) -> Self {
+        Files { gate: Some(gate), ..self }
+    }
+
+    fn enter(&self) -> Result<Option<MutexGuard<'static, ()>>, StoreError> {
+        self.gate.as_ref().map(|gate| gate().ok_or(StoreError::Shut)).transpose()
     }
 
     fn slot<T>(&self, kind: &str, number: Option<u32>) -> Slot<T> {
@@ -361,6 +412,7 @@ impl Files {
         mut slot: Slot<T>,
         parse: impl FnOnce(&[u8]) -> Result<T, Bad>,
     ) -> Result<Read<T>, StoreError> {
+        let _entered = self.enter()?;
         let _held = hold(&self.local())?;
         let Some(bytes) = read_file(&slot.path)? else {
             return Ok(Read::NoneYet(slot));
@@ -380,6 +432,7 @@ impl Files {
 
     /// The one way of a notebook file to the disk.
     fn write<T>(&self, slot: &mut Slot<T>, bytes: &[u8]) -> Result<(), StoreError> {
+        let _entered = self.enter()?;
         let _held = hold(&self.local())?;
         let there = read_file(&slot.path)?.map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)));
         if there != slot.seen {
