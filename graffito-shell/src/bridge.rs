@@ -138,6 +138,19 @@ mod tests {
             rt(&v.nbk_review);
             rt(&v.nbk_sent);
             rt(&v.nbk_faster);
+            rt(&*v.nbk_own_card);
+            rt(&*v.nbk_record_card);
+            rt(&*v.nbk_card_settings);
+            rt(&v.nbk_contacts);
+            rt(&*v.nbk_add_contact);
+            rt(&*v.nbk_contact);
+            rt(&v.nbk_compare);
+            rt(&*v.nbk_note_page);
+            rt(&*v.nbk_close);
+            rt(&*v.nbk_step_review);
+            rt(&v.nbk_bitcoin);
+            rt(&*v.nbk_received_sats);
+            rt(&v.nbk_phrase);
         }
     }
 
@@ -193,6 +206,12 @@ mod tests {
             Action::Nbk(crate::NbkAction::RecipientSats("a".into(), 294)),
             Action::Nbk(crate::NbkAction::SetReaders(crate::NbkReaders::Contacts)),
             Action::Nbk(crate::NbkAction::Answer("a".into(), crate::NbkAsk::PayAgain, crate::NbkAnswer::PayAgain)),
+            Action::Nbk(crate::NbkAction::RecordCard(crate::NbkWhichCard::Again, crate::NbkCardForm::Whole)),
+            Action::Nbk(crate::NbkAction::CardText("a card".into())),
+            Action::Nbk(crate::NbkAction::AddContactCard(Some(3))),
+            Action::Nbk(crate::NbkAction::AnswerCard(1, crate::NbkCardAsk::GoneCards, vec!["a".into()], crate::NbkCardAnswer::AllTheSame)),
+            Action::Nbk(crate::NbkAction::WordsSaid(1, "a".into(), crate::NbkWordsSaid::Differ)),
+            Action::Nbk(crate::NbkAction::SendStep("a".into())),
             Action::Nbk(crate::NbkAction::Archive(7, true)),
             Action::Nbk(crate::NbkAction::ToldOfLost(vec!["a".into(), "b".into()])),
             Action::Nbk(crate::NbkAction::LetGoMissing(vec!["a".into()], Vec::new())),

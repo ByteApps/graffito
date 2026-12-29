@@ -1,6 +1,6 @@
 {
   "id": "F14",
-  "title": "The 35-screen screenshot tour",
+  "title": "The 47-screen screenshot tour",
   "preconditions": {
     "fixture": "home",
     "fresh_identity": false,
@@ -149,6 +149,54 @@
       {
         "fixture": "nbk-faster",
         "route": "nbk-faster"
+      },
+      {
+        "fixture": "nbk-own-card",
+        "route": "nbk-own-card"
+      },
+      {
+        "fixture": "nbk-record-card",
+        "route": "nbk-record-card"
+      },
+      {
+        "fixture": "nbk-card-settings",
+        "route": "nbk-card-settings"
+      },
+      {
+        "fixture": "nbk-contacts",
+        "route": "nbk-contacts"
+      },
+      {
+        "fixture": "nbk-add-contact",
+        "route": "nbk-add-contact"
+      },
+      {
+        "fixture": "nbk-contact",
+        "route": "nbk-contact"
+      },
+      {
+        "fixture": "nbk-compare",
+        "route": "nbk-compare"
+      },
+      {
+        "fixture": "nbk-note-page",
+        "route": "nbk-note-page"
+      },
+      {
+        "fixture": "nbk-close",
+        "route": "nbk-close"
+      },
+      {
+        "fixture": "nbk-step-review",
+        "route": "nbk-step-review"
+      },
+      {
+        "fixture": "nbk-bitcoin",
+        "route": "nbk-bitcoin"
+      },
+      {
+        "fixture": "nbk-received-sats",
+        "route": "nbk-received-sats"
       }
     ]
   },

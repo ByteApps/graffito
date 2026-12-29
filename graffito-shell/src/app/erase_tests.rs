@@ -371,6 +371,20 @@ fn an_erase_empties_the_new_notebooks_and_keeps_that_they_are_offered() {
         v.nbk_review = fixture("nbk-review").unwrap().nbk_review;
         v.nbk_sent = fixture("nbk-sent").unwrap().nbk_sent;
         v.nbk_faster = fixture("nbk-faster").unwrap().nbk_faster;
+        let page = |name: &str| fixture(name).unwrap();
+        v.nbk_own_card = page("nbk-own-card").nbk_own_card;
+        v.nbk_record_card = page("nbk-record-card").nbk_record_card;
+        v.nbk_card_settings = page("nbk-card-settings").nbk_card_settings;
+        v.nbk_contacts = page("nbk-contacts").nbk_contacts;
+        v.nbk_add_contact = page("nbk-add-contact").nbk_add_contact;
+        v.nbk_contact = page("nbk-contact").nbk_contact;
+        v.nbk_compare = page("nbk-compare").nbk_compare;
+        v.nbk_note_page = page("nbk-note-page").nbk_note_page;
+        v.nbk_close = page("nbk-close-address").nbk_close;
+        v.nbk_step_review = page("nbk-step-review").nbk_step_review;
+        v.nbk_bitcoin = page("nbk-bitcoin").nbk_bitcoin;
+        v.nbk_received_sats = page("nbk-received-sats").nbk_received_sats;
+        v.nbk_phrase = page("nbk-backup-words").nbk_phrase;
         v.nbk_list.offered = offered;
         assert!(!v.nbk_list.rows.is_empty() && !v.nbk.notes.is_empty() && !v.nbk_add_bitcoin.address.is_empty());
         app.erase();
@@ -380,5 +394,14 @@ fn an_erase_empties_the_new_notebooks_and_keeps_that_they_are_offered() {
         assert!(v.nbk_write == NbkWriteView::default() && v.nbk_review == NbkReviewView::default(), "{offered}");
         assert!(v.nbk_sent == NbkSentView::default() && v.nbk_faster == NbkFasterView::default(), "{offered}");
         assert_eq!(v.nbk_write.fields, NbkFields::Clear, "the client empties what was typed");
+        assert!(*v.nbk_own_card == NbkOwnCardView::default() && *v.nbk_record_card == NbkRecordCardView::default(), "{offered}");
+        assert!(*v.nbk_card_settings == NbkCardSettingsView::default() && v.nbk_contacts == NbkContactsView::default(), "{offered}");
+        assert!(*v.nbk_add_contact == NbkAddContactView::default() && *v.nbk_contact == NbkContactView::default(), "{offered}");
+        assert!(v.nbk_compare == NbkCompareView::default() && *v.nbk_note_page == NbkNoteView::default(), "{offered}");
+        assert!(*v.nbk_close == NbkCloseView::default() && *v.nbk_step_review == NbkStepReviewView::default(), "{offered}");
+        assert!(v.nbk_bitcoin == NbkBitcoinView::default() && *v.nbk_received_sats == NbkReceivedSatsView::default(), "{offered}");
+        assert!(v.nbk_phrase == NbkPhraseView::default(), "{offered}");
+        let typed = [v.nbk_record_card.fields, v.nbk_add_contact.fields, v.nbk_contact.fields, v.nbk_close.fields];
+        assert_eq!(typed, [NbkFields::Clear; 4]);
     }
 }

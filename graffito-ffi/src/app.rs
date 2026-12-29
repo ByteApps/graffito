@@ -51,7 +51,7 @@ pub fn contract_version() -> u32 {
 }
 
 /// Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
-/// the 35 screens, then the modals.
+/// the 47 screens, then the modals.
 #[uniffi::export]
 pub fn fixture_names() -> Vec<String> {
     graffito_shell::fixture_names().iter().map(|s| s.to_string()).collect()
@@ -102,6 +102,21 @@ pub enum ViewSection {
     NbkReview,
     NbkSent,
     NbkFaster,
+    /// Contact cards, contacts, one note, closing, the bitcoin of all of them, and what the page with the
+    /// recovery phrase says besides.
+    NbkOwnCard,
+    NbkRecordCard,
+    NbkCardSettings,
+    NbkContacts,
+    NbkAddContact,
+    NbkContact,
+    NbkCompare,
+    NbkNotePage,
+    NbkClose,
+    NbkStepReview,
+    NbkBitcoin,
+    NbkReceivedSats,
+    NbkPhrase,
 }
 
 /// The sections a late subscriber is replayed: every section that differs
@@ -250,6 +265,45 @@ pub fn diff_sections(old: &Views, new: &Views) -> Vec<ViewSection> {
     }
     if old.nbk_faster != new.nbk_faster {
         out.push(ViewSection::NbkFaster);
+    }
+    if old.nbk_own_card != new.nbk_own_card {
+        out.push(ViewSection::NbkOwnCard);
+    }
+    if old.nbk_record_card != new.nbk_record_card {
+        out.push(ViewSection::NbkRecordCard);
+    }
+    if old.nbk_card_settings != new.nbk_card_settings {
+        out.push(ViewSection::NbkCardSettings);
+    }
+    if old.nbk_contacts != new.nbk_contacts {
+        out.push(ViewSection::NbkContacts);
+    }
+    if old.nbk_add_contact != new.nbk_add_contact {
+        out.push(ViewSection::NbkAddContact);
+    }
+    if old.nbk_contact != new.nbk_contact {
+        out.push(ViewSection::NbkContact);
+    }
+    if old.nbk_compare != new.nbk_compare {
+        out.push(ViewSection::NbkCompare);
+    }
+    if old.nbk_note_page != new.nbk_note_page {
+        out.push(ViewSection::NbkNotePage);
+    }
+    if old.nbk_close != new.nbk_close {
+        out.push(ViewSection::NbkClose);
+    }
+    if old.nbk_step_review != new.nbk_step_review {
+        out.push(ViewSection::NbkStepReview);
+    }
+    if old.nbk_bitcoin != new.nbk_bitcoin {
+        out.push(ViewSection::NbkBitcoin);
+    }
+    if old.nbk_received_sats != new.nbk_received_sats {
+        out.push(ViewSection::NbkReceivedSats);
+    }
+    if old.nbk_phrase != new.nbk_phrase {
+        out.push(ViewSection::NbkPhrase);
     }
     out
 }
@@ -987,6 +1041,58 @@ impl GraffitoApp {
 
     pub fn nbk_faster(&self) -> NbkFasterView {
         self.shared.state.lock().unwrap().views.nbk_faster.clone()
+    }
+
+    pub fn nbk_own_card(&self) -> NbkOwnCardView {
+        (*self.shared.state.lock().unwrap().views.nbk_own_card).clone()
+    }
+
+    pub fn nbk_record_card(&self) -> NbkRecordCardView {
+        (*self.shared.state.lock().unwrap().views.nbk_record_card).clone()
+    }
+
+    pub fn nbk_card_settings(&self) -> NbkCardSettingsView {
+        (*self.shared.state.lock().unwrap().views.nbk_card_settings).clone()
+    }
+
+    pub fn nbk_contacts(&self) -> NbkContactsView {
+        self.shared.state.lock().unwrap().views.nbk_contacts.clone()
+    }
+
+    pub fn nbk_add_contact(&self) -> NbkAddContactView {
+        (*self.shared.state.lock().unwrap().views.nbk_add_contact).clone()
+    }
+
+    pub fn nbk_contact(&self) -> NbkContactView {
+        (*self.shared.state.lock().unwrap().views.nbk_contact).clone()
+    }
+
+    pub fn nbk_compare(&self) -> NbkCompareView {
+        self.shared.state.lock().unwrap().views.nbk_compare.clone()
+    }
+
+    pub fn nbk_note_page(&self) -> NbkNoteView {
+        (*self.shared.state.lock().unwrap().views.nbk_note_page).clone()
+    }
+
+    pub fn nbk_close(&self) -> NbkCloseView {
+        (*self.shared.state.lock().unwrap().views.nbk_close).clone()
+    }
+
+    pub fn nbk_step_review(&self) -> NbkStepReviewView {
+        (*self.shared.state.lock().unwrap().views.nbk_step_review).clone()
+    }
+
+    pub fn nbk_bitcoin(&self) -> NbkBitcoinView {
+        self.shared.state.lock().unwrap().views.nbk_bitcoin.clone()
+    }
+
+    pub fn nbk_received_sats(&self) -> NbkReceivedSatsView {
+        (*self.shared.state.lock().unwrap().views.nbk_received_sats).clone()
+    }
+
+    pub fn nbk_phrase(&self) -> NbkPhraseView {
+        self.shared.state.lock().unwrap().views.nbk_phrase.clone()
     }
 
     // --- spike demo ---

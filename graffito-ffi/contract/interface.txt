@@ -241,6 +241,15 @@ record NbPickRow
   index: i32
   name: String
   addr: String
+record NbkAboutSender
+  open: bool
+  address: Option<String>
+  address_label: String
+  address_note: String
+  behind: NbkCardBehind
+  behind_text: String
+  behind_button: String
+  write_button: String
 record NbkAddBitcoinView
   number: u32
   name: String
@@ -253,13 +262,161 @@ record NbkAddBitcoinView
   old_address_button: String
   copy_button: String
   incoming: Vec<NbkIncoming>
+record NbkAddButton
+  add: NbkAddAs
+  label: String
+record NbkAddContactView
+  whose: Option<NbkPerson>
+  fields: NbkFields
+  card_text: Secret
+  looked: NbkLooked
+  title: String
+  text: String
+  card: String
+  card_name: String
+  card_has_proof: Option<bool>
+  why: Option<NbkWhyAsked>
+  why_text: String
+  same_keys: bool
+  same_name: Option<NbkPerson>
+  same_name_text: String
+  contact_name: Secret
+  contact_name_note: String
+  words: NbkCheckWords
+  words_title: String
+  words_text: String
+  words_detail: String
+  buttons: Vec<NbkAddButton>
+  without_text: String
+  leave_button: String
+  notice: NbkNotice
 record NbkAnswerButton
   answer: NbkAnswer
   label: String
+record NbkBitcoinRow
+  number: u32
+  name: String
+  sats: Option<u64>
+  line: String
+  archived: bool
+record NbkBitcoinView
+  total: Option<u64>
+  total_line: String
+  not_known: u32
+  not_known_text: String
+  rows: Vec<NbkBitcoinRow>
+  empty_text: String
 record NbkCard
   key: String
   number: Option<u8>
   name: String
+record NbkCardAnswerButton
+  answer: NbkCardAnswer
+  label: String
+record NbkCardNotMadeHere
+  id: String
+  name: String
+  line: String
+record NbkCardQuestion
+  ask: NbkCardAsk
+  title: String
+  text: String
+  cards: Vec<NbkCard>
+  answers: Vec<NbkCardAnswerButton>
+record NbkCardSettingsView
+  number: u32
+  name: String
+  sender_proof: NbkSenderProof
+  proof_text: String
+  card_has_proof: Option<bool>
+  about: Option<u64>
+  about_per_note: Option<u64>
+  cost_text: String
+  record_first: Option<NbkWhyRecord>
+  record_first_notice: NbkNotice
+  new_card_text: String
+  new_card_button: String
+  can_make_card: bool
+  refused: Option<NbkNoCard>
+  refused_notice: NbkNotice
+  question: NbkCardQuestion
+record NbkCheckWords
+  words: Vec<String>
+  not_a_phrase: String
+record NbkCloseChoice
+  number: u32
+  name: String
+record NbkCloseView
+  number: u32
+  name: String
+  title: String
+  intro: String
+  to: NbkCloseTo
+  notebooks: Vec<NbkCloseChoice>
+  fields: NbkFields
+  address: Secret
+  in_notebook: Option<u64>
+  fee: Option<u64>
+  arrives: Option<u64>
+  lines: Vec<NbkSumLine>
+  stays: NbkStays
+  stays_detail: String
+  waiting_text: String
+  arriving_text: String
+  contacts_text: String
+  review_button: String
+  can_review: bool
+  refused: Option<NbkRefused>
+  refused_notice: NbkNotice
+record NbkCompareView
+  person: Option<NbkPerson>
+  card: String
+  words: NbkCheckWords
+  text: String
+  if_different: String
+  match_button: String
+  differ_button: String
+  notice: NbkNotice
+record NbkContactAnswerButton
+  answer: NbkContactAnswer
+  label: String
+record NbkContactQuestion
+  ask: NbkContactAsk
+  title: String
+  text: String
+  answers: Vec<NbkContactAnswerButton>
+record NbkContactRow
+  person: NbkPerson
+  compared: NbkCompared
+  chain: NbkContactChain
+  stopped: bool
+  line: String
+record NbkContactView
+  person: Option<NbkPerson>
+  fields: NbkFields
+  name: Secret
+  compared: NbkCompared
+  compared_text: String
+  compare_button: String
+  card_has_proof: bool
+  proposed_name: String
+  proposed_name_text: String
+  chain: NbkContactChain
+  chain_text: String
+  stopped: bool
+  not_taken: Option<NbkNotTaken>
+  other: Option<NbkPerson>
+  stopped_notice: NbkNotice
+  new_card_button: String
+  can_get_private: Option<NbkHasCard>
+  write_button: String
+  remove_button: String
+  notice: NbkNotice
+  question: NbkContactQuestion
+record NbkContactsView
+  rows: Vec<NbkContactRow>
+  empty: NbkNotice
+  add_button: String
 record NbkCostLine
   kind: NbkCostKind
   label: String
@@ -334,6 +491,29 @@ record NbkNote
   place_line: String
   block_time: Option<u64>
   unread: bool
+record NbkNoteView
+  number: u32
+  name: String
+  shows_private_text: bool
+  note: NbkNote
+  compared: NbkCompared
+  sender_title: String
+  sender_text: String
+  compare_button: String
+  mark: NbkMark
+  mark_button: String
+  picking: bool
+  pick: Vec<NbkPerson>
+  pick_title: String
+  pick_text: String
+  about: NbkAboutSender
+  password_state: NbkNotePassword
+  fields: NbkFields
+  password: Secret
+  password_title: String
+  password_text: String
+  password_error: String
+  open_button: String
 record NbkNotice
   title: String
   text: String
@@ -344,6 +524,40 @@ record NbkOutput
   sats: u64
   address: String
   line: String
+record NbkOwnCardView
+  number: u32
+  name: String
+  state: NbkOwnCardState
+  intro: String
+  card_number: Option<u8>
+  card_name: String
+  form: NbkCardForm
+  sender_proof: bool
+  made_here: bool
+  accepted: bool
+  place: NbkPlace
+  link: Secret
+  qr: Vec<QrMatrix>
+  qr_text: String
+  words: NbkCheckWords
+  can_share: bool
+  waits: Vec<NbkStillWaits>
+  refused: Option<NbkNoCard>
+  notice: NbkNotice
+  record_button: String
+  publish_button: String
+  publish_text: String
+  restored: Vec<NbkRestoredCard>
+  restored_text: String
+  not_made_here: Vec<NbkCardNotMadeHere>
+  not_made_here_text: String
+  chain: Option<NbkOwnChain>
+  question: NbkCardQuestion
+record NbkOwnChain
+  stands: NbkStands
+  by: String
+  waits: bool
+  text: String
 record NbkPaid
   person: Option<NbkPerson>
   address: String
@@ -352,11 +566,35 @@ record NbkPaid
 record NbkPerson
   contact: u32
   name: String
+record NbkPhraseLine
+  fact: NbkPhraseFact
+  title: String
+  text: String
+record NbkPhraseView
+  lines: Vec<NbkPhraseLine>
 record NbkQuestion
   ask: NbkAsk
   title: String
   text: String
   answers: Vec<NbkAnswerButton>
+record NbkReceivedSatsView
+  number: u32
+  name: String
+  state: NbkReceived
+  title: String
+  intro: String
+  notes: Option<u32>
+  sats: Option<u64>
+  fee: Option<u64>
+  added: Option<u64>
+  lines: Vec<NbkSumLine>
+  stays: NbkStays
+  warning: String
+  detail: String
+  move_button: String
+  leave_button: String
+  refused: Option<NbkRefused>
+  refused_notice: NbkNotice
 record NbkRecipient
   key: String
   person: Option<NbkPerson>
@@ -364,6 +602,30 @@ record NbkRecipient
   card: NbkHasCard
   sats: u64
   used_before: bool
+record NbkRecordCardView
+  number: u32
+  name: String
+  which: NbkWhichCard
+  form: NbkCardForm
+  title: String
+  intro: String
+  what_you_get: Vec<String>
+  fields: NbkFields
+  card_name: Secret
+  sender_proof: NbkSenderProof
+  about: Option<u64>
+  cost_line: String
+  permanent: String
+  review_button: String
+  can_review: bool
+  refused: Option<NbkNoCard>
+  refused_notice: NbkNotice
+  question: NbkCardQuestion
+record NbkRestoredCard
+  number: u8
+  name: String
+  sender_proof: bool
+  line: String
 record NbkReviewView
   number: u32
   name: String
@@ -424,6 +686,18 @@ record NbkStays
   sats: u64
   coins: Vec<NbkStayingCoin>
   text: String
+record NbkStepReviewView
+  review: NbkReviewView
+  contacts_see: Option<NbkContactsSee>
+  contacts_see_text: String
+  arrives: Option<u64>
+  arrives_line: String
+  send_button: String
+  can_send: bool
+record NbkSumLine
+  sum: NbkSum
+  label: String
+  amount: String
 record NbkView
   number: u32
   name: String
@@ -1070,6 +1344,46 @@ enum NbkAction
   Answer(String, NbkAsk, NbkAnswer)
   SendAgain(String)
   Faster(String)
+  OwnCard
+  SaveCardFile
+  RecordCard(NbkWhichCard, NbkCardForm)
+  CardName(Secret)
+  ReviewCard
+  CardSettings
+  SetSenderProof(bool)
+  AnswerCard(u32, NbkCardAsk, Vec<String>, NbkCardAnswer)
+  Contacts
+  AddContactCard(Option<u32>)
+  CardText(Secret)
+  CardFile
+  ContactName(Secret)
+  AddCard(String, NbkAddAs)
+  OpenContact(u32)
+  SaveContactName(u32)
+  RemoveContact(u32)
+  CompareWords(u32)
+  WordsSaid(u32, String, NbkWordsSaid)
+  AnswerContact(u32, NbkContactAsk, NbkContactAnswer)
+  WriteTo(u32)
+  OpenNote(String)
+  AboutSender(String, bool)
+  LookAtSenderCard(String)
+  PickSender(String, bool)
+  MarkVerified(String, u32)
+  MarkFrom(String, u32)
+  Unmark(String)
+  CloseNotebook
+  CloseToNotebook(u32)
+  CloseToAddress(Secret)
+  ReviewClose
+  ReceivedSats
+  MoveReceived
+  SendStep(String)
+  AllBitcoin
+  OpenWithPassword(String, Secret)
+enum NbkAddAs
+  WordsMatch
+  WithoutComparing
 enum NbkAddress
   NotAsked
   NotYet(why: NbkNoAddress)
@@ -1113,6 +1427,40 @@ enum NbkCannotSend
   NotANote
   CannotRead
   BadCard
+enum NbkCardAnswer
+  NotNow
+  KeepOn
+  TurnOff
+  AllTheSame
+  ItIsMine
+enum NbkCardAsk
+  Nothing
+  TurnOffProof
+  ProofAfterRestore
+  GoneCards
+  FoundCard
+enum NbkCardBehind
+  NotAsked
+  SameNotebook
+  Hint
+  OnlyTheHash
+  NoCard
+  NotChecked
+enum NbkCardFault
+  Length
+  OtherNetwork
+  PrivacyKey
+  ProofKey
+  NextCard
+  Name
+enum NbkCardForm
+  Hash
+  Whole
+  HashBehindNote
+enum NbkCloseTo
+  NotChosen
+  Notebook(number: u32)
+  Address
 enum NbkClosed
   Locked
   PasswordNeeded
@@ -1120,6 +1468,31 @@ enum NbkClosed
   Damaged
   NotForUs
   NotYet
+enum NbkCompared
+  NoContact
+  NotCompared
+  Compared
+enum NbkContactAnswer
+  NotNow
+  Remove
+enum NbkContactAsk
+  Nothing
+  Remove
+  WordsDiffer
+enum NbkContactChain
+  NotChecked
+  Checked
+  Waiting
+  NotRecorded
+  ServerContradictsItself
+  Broken
+  Ended
+enum NbkContactsSee
+  FirstCard
+  NothingNew
+  TakesItsPlace(when_shared: bool)
+  Asked(why: NbkWhyAsked)
+  NotKnown
 enum NbkCostKind
   NetworkFee
   SentTo
@@ -1164,6 +1537,21 @@ enum NbkLockTime
   Nothing
   Height(height: u32)
   Time(time: u32)
+enum NbkLooked
+  NotAsked
+  Looking
+  YourOwn
+  AlreadyHeld(person: NbkPerson, in_use: bool)
+  OfContact(person: NbkPerson)
+  Takes(person: NbkPerson, compared: NbkCompared)
+  Asks
+  NotAccepted(why: NbkNotAccepted)
+  LookAgain
+enum NbkMark
+  Nothing
+  Verify
+  Pick
+  Undo
 enum NbkNew
   NotAsked
   Ready
@@ -1180,9 +1568,30 @@ enum NbkNoAddress
   TooManyUnpaid
   NewerApp
   DiskRefused
+enum NbkNoCard
+  Refused(why: NbkRefused)
+  CardsNotKnown(why: NbkWhy)
+  GoneCardNotTold
+  ProofSetting
+  PayAddressFirst(index: u32, least: u64)
+  PaymentWaits(index: u32)
+  Fault(why: NbkCardFault)
+  NoCardYet
+  RecordFirst(why: NbkWhyRecord)
+  NotThisCard
 enum NbkNodeCannot
   TooOld
   OldBlocksDeleted
+enum NbkNotAccepted
+  Unreadable
+  Fault(why: NbkCardFault)
+  NotThatTransaction
+  NotRecorded
+  NotSigned
+  OwnAddress
+  Unfinished(why: NbkUnfinished)
+  WrongContact
+  MixedUp
 enum NbkNotReadable
   Locked
   Opening
@@ -1198,6 +1607,20 @@ enum NbkNotSure
   ChainEnded
   SeveralContacts
   NotOnChain
+enum NbkNotTaken
+  Ours
+  OfContact(contact: u32)
+  NamedBy(contact: u32)
+  OldKeys
+  StoppedBefore
+enum NbkNotePassword
+  NotNeeded
+  Asked
+  Working
+  Wrong
+  NotEnoughMemory
+  LookAgain
+  Opened
 enum NbkOffer
   Nothing
   SendAgain
@@ -1208,6 +1631,11 @@ enum NbkOutputRole
   Change
   Own(notebook: u32)
   Unknown
+enum NbkOwnCardState
+  NotKnown
+  Refused
+  Waits
+  Ready
 enum NbkPasswordCost
   Standard
   Strong
@@ -1217,6 +1645,9 @@ enum NbkPasswordState
   Empty
   Weak
   Typed
+enum NbkPhraseFact
+  OnlyInGraffito
+  OnlyWayBack
 enum NbkPlace
   Waiting
   InBlock(height: u64, confirmations: Option<u32>)
@@ -1253,6 +1684,12 @@ enum NbkReaders
   Everyone
   Contacts
   Myself
+enum NbkReceived
+  NotAsked
+  CanMove(more: u32)
+  TooSmall
+  Nothing
+  Refused
 enum NbkRefused
   Locked
   NobodyChosen
@@ -1295,6 +1732,10 @@ enum NbkReviewOf
   NewNote
   SendAgain(id: String)
   HigherFee(id: String, old_fee: u64)
+enum NbkSenderProof
+  On
+  Off
+  OnAskOnce
 enum NbkSending
   Nothing
   Sending
@@ -1309,6 +1750,11 @@ enum NbkSent
   CardHash
   Payment
   End
+enum NbkStands
+  Open
+  Ended
+  Broken
+  PassedOn
 enum NbkStatus
   NotAsked
   UpToDate
@@ -1318,15 +1764,33 @@ enum NbkStatus
   NodeCannot(why: NbkNodeCannot)
   NotReadable(why: NbkNotReadable)
   NeedsOwner
+enum NbkStillWaits
+  CardInABlock
+  PaymentInABlock(index: u32)
 enum NbkStops
   Nothing
   UntilSeen
   PrivateNotes
   Everything
+enum NbkSum
+  InNotebook
+  NetworkFee
+  StaysBehind
+  Arrives
+  FromReceived
+  AddedToTheRest
 enum NbkTextFrom
   NotShown
   SignedBytes
   OpenedAgain
+enum NbkUnfinished
+  NotFound
+  NoAnswer
+  WrongAnswer
+  WaitsForABlock
+  ChainNotChecked
+  ChainWaits
+  ServerContradictsItself
 enum NbkWarn
   HighFee
   LockedUntilHeight(height: u32)
@@ -1357,6 +1821,9 @@ enum NbkWhat
   Payment(keeps_chain: bool)
   End
   CannotSend(why: NbkCannotSend)
+enum NbkWhichCard
+  Next
+  Again
 enum NbkWhy
   SentNotFound
   TwoSpends
@@ -1380,6 +1847,14 @@ enum NbkWhy
   ServerProofWrong
   AddressesWrong
   ProgramError
+enum NbkWhyAsked
+  NewContact
+  ChainBroken
+  ChainEnded
+  OtherChain
+  WithoutProof
+  NotTheNextCard
+  NotTaken(why: NbkNotTaken)
 enum NbkWhyLost
   CoinSpent(confirmations: u32)
   CoinNeverMade(confirmations: u32)
@@ -1394,6 +1869,10 @@ enum NbkWhyNoNew
   NodeCannot
   NewerApp
   DiskRefused
+enum NbkWhyRecord
+  ChainIsNotOpen
+  WithoutProof
+  CannotName
 enum NbkWhyStays
   TooSmall
   NotInABlock
@@ -1401,6 +1880,9 @@ enum NbkWhyStays
   BeingSpent
   LaterCard
   OnlyAtTheEnd
+enum NbkWordsSaid
+  Match
+  Differ
 enum NoteAction
   UnlockNote
   OpenNoteWeb
@@ -1499,6 +1981,18 @@ enum Route
   NbkReview
   NbkSent
   NbkFaster
+  NbkOwnCard
+  NbkRecordCard
+  NbkCardSettings
+  NbkContacts
+  NbkAddContact
+  NbkContact
+  NbkCompare
+  NbkNotePage
+  NbkClose
+  NbkStepReview
+  NbkBitcoin
+  NbkReceivedSats
 enum ScanPurpose
   ImportKey
   Contact
@@ -1778,6 +2272,19 @@ enum ViewSection
   NbkReview
   NbkSent
   NbkFaster
+  NbkOwnCard
+  NbkRecordCard
+  NbkCardSettings
+  NbkContacts
+  NbkAddContact
+  NbkContact
+  NbkCompare
+  NbkNotePage
+  NbkClose
+  NbkStepReview
+  NbkBitcoin
+  NbkReceivedSats
+  NbkPhrase
 custom QrMatrix = QrMatrixData
 custom Secret = SecretText
 custom SecretList = SecretTextList
@@ -1823,10 +2330,23 @@ object GraffitoApp
   method modals() -> ModalsView
   method nbk() -> NbkView
   method nbk_add_bitcoin() -> NbkAddBitcoinView
+  method nbk_add_contact() -> NbkAddContactView
+  method nbk_bitcoin() -> NbkBitcoinView
+  method nbk_card_settings() -> NbkCardSettingsView
+  method nbk_close() -> NbkCloseView
+  method nbk_compare() -> NbkCompareView
+  method nbk_contact() -> NbkContactView
+  method nbk_contacts() -> NbkContactsView
   method nbk_faster() -> NbkFasterView
   method nbk_list() -> NbkListView
+  method nbk_note_page() -> NbkNoteView
+  method nbk_own_card() -> NbkOwnCardView
+  method nbk_phrase() -> NbkPhraseView
+  method nbk_received_sats() -> NbkReceivedSatsView
+  method nbk_record_card() -> NbkRecordCardView
   method nbk_review() -> NbkReviewView
   method nbk_sent() -> NbkSentView
+  method nbk_step_review() -> NbkStepReviewView
   method nbk_write() -> NbkWriteView
   method note() -> NoteView
   method notebooks() -> NotebooksView

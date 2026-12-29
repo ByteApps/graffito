@@ -793,7 +793,8 @@ pub enum NbkAction {
     /// Signs the note or the higher fee and opens the review. Nothing leaves the device.
     ReviewNote,
     /// `NbkReviewView::id` of the page that the owner SAW. Another one is not sent, and nothing is
-    /// while a question is on the page (`NbkReviewView::can_send`). The only action that sends.
+    /// while a question is on the page (`NbkReviewView::can_send`). The only action that sends a note.
+    /// Never what is on `Route::NbkStepReview`: that is `SendStep`.
     Send(String),
     /// `NbkReviewView::id` of the page with the question (empty on the page of writing, which has
     /// no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
@@ -804,6 +805,91 @@ pub enum NbkAction {
     SendAgain(String),
     /// Opens "Speed up" for the transaction with this id.
     Faster(String),
+    // Contact cards, contacts, who sent a note, closing, the bitcoin of all notebooks.
+    /// Opens "My contact card" for the open notebook.
+    OwnCard,
+    /// "Save as file": the present own card. Refused unless `NbkOwnCardView::can_share`.
+    SaveCardFile,
+    /// Opens the page to record an own card.
+    RecordCard(crate::NbkWhichCard, crate::NbkCardForm),
+    /// The whole name for the card, after each change.
+    CardName(Secret),
+    /// Signs the card of that page and opens the review. Nothing leaves the device. Refused while
+    /// a question is open.
+    ReviewCard,
+    CardSettings,
+    /// True sets it on. False only asks `NbkCardAsk::TurnOffProof`.
+    SetSenderProof(bool),
+    /// The number of the notebook, `NbkCardQuestion::ask`, the keys of `NbkCardQuestion::cards` as they
+    /// were shown, and the answer. For another notebook, another question or other cards it does
+    /// nothing. It NEVER sends and never records a card.
+    AnswerCard(u32, crate::NbkCardAsk, Vec<String>, crate::NbkCardAnswer),
+    /// Opens the contacts.
+    Contacts,
+    /// Opens the page for a card that came in: for this contact, or for somebody new.
+    AddContactCard(Option<u32>),
+    /// The pasted, typed or scanned card or link, whole. It is looked at and nothing is added.
+    CardText(Secret),
+    /// "Open a file" with a card.
+    CardFile,
+    /// The whole name for the contact, after each change: on the page of a card and of a contact.
+    ContactName(Secret),
+    /// `NbkAddContactView::card` that the owner SAW, and how. Another card is not added.
+    AddCard(String, crate::NbkAddAs),
+    /// `NbkPerson::contact`.
+    OpenContact(u32),
+    /// Takes the typed name for this contact.
+    SaveContactName(u32),
+    /// Only asks `NbkContactAsk::Remove`.
+    RemoveContact(u32),
+    /// Opens "Compare words" for this contact.
+    CompareWords(u32),
+    /// The contact, `NbkCompareView::card` that the owner SAW, and what they said. For another card it
+    /// does nothing. `Differ` only asks `NbkContactAsk::WordsDiffer`.
+    WordsSaid(u32, String, crate::NbkWordsSaid),
+    /// The contact, `NbkContactQuestion::ask`, and the answer. For another contact or another question
+    /// it does nothing.
+    AnswerContact(u32, crate::NbkContactAsk, crate::NbkContactAnswer),
+    /// Opens the page of writing with this contact as the recipient.
+    WriteTo(u32),
+    /// `NbkNote::id`.
+    OpenNote(String),
+    /// `NbkNote::id`: opens or closes "About the sender".
+    AboutSender(String, bool),
+    /// `NbkNote::id`: looks at the card behind it, on the page for a card that came in.
+    LookAtSenderCard(String),
+    /// `NbkNote::id`: opens or closes "Who sent this note?".
+    PickSender(String, bool),
+    /// `NbkNote::id`, and `NbkPerson::contact` of whom the note named when the owner SAW it. THIS note
+    /// only, never the others of the sender. If the note names somebody else by now it does nothing
+    /// (`NbkMark::verifies`). It proves nothing.
+    MarkVerified(String, u32),
+    /// `NbkNote::id` and `NbkPerson::contact`. As above.
+    MarkFrom(String, u32),
+    /// `NbkNote::id`: takes the mark back.
+    Unmark(String),
+    /// Opens "Close notebook" for the open one.
+    CloseNotebook,
+    /// The number of the notebook that takes the bitcoin.
+    CloseToNotebook(u32),
+    /// The whole address, as typed or pasted: that can be a key by mistake.
+    CloseToAddress(Secret),
+    /// Signs the next step or the end and opens the review. Nothing leaves the device.
+    ReviewClose,
+    /// Opens the page about the sats that came with notes.
+    ReceivedSats,
+    /// Signs their next step and opens the review. Nothing leaves the device.
+    MoveReceived,
+    /// `NbkReviewView::id` in `NbkStepReviewView::review` of the page that the owner SAW. Another one is
+    /// not sent, and nothing is while `NbkStepReviewView::can_send` is false. With `Send` the only
+    /// action that sends.
+    SendStep(String),
+    /// Opens the bitcoin of all notebooks.
+    AllBitcoin,
+    /// `NbkNote::id` of the page that the owner SAW, and the whole password. It opens this note and no
+    /// other; for another page, or while one is being opened, it does nothing
+    /// (`NbkNoteView::takes_password`).
+    OpenWithPassword(String, Secret),
 }
 
 /// Every action of every global.
