@@ -30,7 +30,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -253,39 +252,15 @@ private fun ChoiceRow(
     }
 }
 
-/**
- * One switch; the whole row is the target. Not [enabled] dims the title and the switch, never [summary], which then says
- * why. [warning] puts the warning icon before it. [summaryLines] keeps room for that many lines of it.
- */
 @Composable
-internal fun SwitchRow(
-    title: String,
-    summary: String?,
-    checked: Boolean,
-    onChange: (Boolean) -> Unit,
-    tag: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    warning: Boolean = false,
-    summaryLines: Int = 1,
-    colors: ListItemColors = ListItemDefaults.colors(),
-) {
+private fun SwitchRow(title: String, summary: String?, checked: Boolean, onChange: (Boolean) -> Unit, tag: String) {
     ListItem(
-        headlineContent = { if (enabled) Text(title) else Text(title, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
-        supportingContent = summary?.let {
-            {
-                val text = @Composable { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = summaryLines) }
-                if (warning) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
-                    text()
-                } else text()
-            }
-        },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
-        colors = colors,
+        headlineContent = { Text(title) },
+        supportingContent = summary?.let { { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .selectable(selected = checked, enabled = enabled, role = Role.Switch, onClick = { onChange(!checked) })
-            .then(modifier).testTag(tag),
+            .selectable(selected = checked, role = Role.Switch, onClick = { onChange(!checked) })
+            .testTag(tag),
     )
 }
 
@@ -297,10 +272,10 @@ private fun Hint(text: String, color: androidx.compose.ui.graphics.Color = Mater
 
 /** One sentence under a row, and an info button that opens the rest in a dialog. */
 @Composable
-internal fun InfoHint(text: String, title: String, detail: String) {
+internal fun InfoHint(text: String, title: String, detail: String, textBottom: Dp = 0.dp) {
     var open by rememberSaveable(text) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, Modifier.weight(1f).padding(bottom = textBottom), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         IconButton(onClick = { open = true }, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Outlined.Info, contentDescription = "More about $title")
         }

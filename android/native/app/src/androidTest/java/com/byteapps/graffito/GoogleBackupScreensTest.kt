@@ -40,7 +40,12 @@ class GoogleBackupScreensTest {
     @get:Rule(order = 1) val rule = createEmptyComposeRule()
     private val s = BackupScreen(rule)
 
-    @After fun stop() { s.close() }
+    private val previousHardKeyboardIme = TestEnv.getSetting("secure", "show_ime_with_hard_keyboard")
+
+    @After fun stop() {
+        s.close()
+        TestEnv.restoreSetting("secure", "show_ime_with_hard_keyboard", previousHardKeyboardIme)
+    }
 
     private fun ui(a: UiAction) = Action.Ui(a)
     private fun inside(root: String, text: String) = rule.onNode(hasText(text) and hasAnyAncestor(hasTestTag(root)), useUnmergedTree = true)
@@ -52,13 +57,7 @@ class GoogleBackupScreensTest {
         return r.first().layoutInput.style.color.alpha
     }
 
-    private val switchFixtures = listOf(
-        "backup-words-google-checking", "backup-words-google-on", "backup-words-google-no-lock", "backup-words-google-not-ready",
-        "import-google-no-play-services", "import-google-off", "import-google-not-ready", "settings-google-on",
-        "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
-        "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
-        "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
-    )
+    private val switchFixtures = listOf("backup-words-google-checking") + WORDS_SWITCHES + IMPORT_SWITCHES + SETTINGS_SWITCHES
 
     @Test fun theSwitchShowsWhatTheShellSaysInEveryState() {
         s.launch(s.fixture(switchFixtures.first()))
@@ -106,21 +105,21 @@ class GoogleBackupScreensTest {
         }
     }
 
-    /** The first answer brings a longer text and may turn the switch on. Neither the words nor the row's title move. */
+    /** The first answer brings a longer text and may turn the switch on. Neither the words nor the switch move. */
     @Test fun theFirstAnswerMovesNothing() {
         s.launch(s.fixture("backup-words-google-checking"))
-        fun places() = listOf(
-            rule.onNodeWithTag(Ids.BACKUP_WORDS).fetchSemanticsNode(), rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).fetchSemanticsNode(),
-            rule.onNodeWithText(BACKUP_LABEL, useUnmergedTree = true).fetchSemanticsNode(),
-        ).map { it.positionInRoot }
-        for (scrolled in listOf(false, true)) {
-            s.show(s.fixture("backup-words-google-checking"))
-            if (scrolled) rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).performScrollTo()
-            rule.waitForIdle()
-            val before = places()
-            s.show(s.fixture("backup-words-google-on"))
-            assertEquals("scrolled: $scrolled", before, places())
-        }
+        val words = { rule.onNodeWithTag(Ids.BACKUP_WORDS).fetchSemanticsNode().positionInRoot }
+        val before = words()
+        s.show(s.fixture("backup-words-google-on"))
+        assertEquals(before, words())
+        s.assertTheSwitchStays("backup-words-google-on", WORDS_SWITCHES)
+    }
+
+    @Test fun noAnswerMovesTheSwitchOnTheImportPageOrInSettings() {
+        s.launch(s.fixture("import-google-off"))
+        s.assertTheSwitchStays("import-google-off", IMPORT_SWITCHES)
+        s.launch(s.fixture("settings-google-off"))
+        s.assertTheSwitchStays("settings-google-off", SETTINGS_SWITCHES)
     }
 
     @Test fun theHintInSettingsOpensTheDetail() {
@@ -172,7 +171,12 @@ class GoogleBackupScreensTest {
             val v = s.fixture(name)
             s.show(v)
             rule.onNodeWithText(v.ui.status).assertExists()
-            assertEquals(name, LiveRegionMode.Polite, live(rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode()))
+            val line = rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode()
+            assertEquals(name, LiveRegionMode.Polite, live(line))
+            // The warning icon and its gap are before the text: 28 dp in from the button under it.
+            val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+            val left = rule.onNodeWithTag(Ids.RESTORE_SAVED_KEY).fetchSemanticsNode().positionInRoot.x
+            assertEquals("$name: the icon", 28f, (line.positionInRoot.x - left) / density, 1f)
             // Stored: it is this phone's own key from then on.
             assertEquals(name, if (v.onboarding.savedKeyFromBackup) 0 else 1, texts("A saved key was found on this phone."))
             s.tap(Ids.RESTORE_SAVED_KEY, Action.Onboarding(OnboardingAction.RestoreSavedKey))
@@ -195,7 +199,9 @@ class GoogleBackupScreensTest {
         for (name in listOf("modal-ask-google-backup", "modal-ask-google-backup-copy-there")) {
             val v = s.fixture(name)
             s.launch(v)
-            inside(Ids.MODAL_ASK_GOOGLE_BACKUP, v.ui.cloudBackupAskBody).assertExists()
+            val body = paragraphs(v.ui.cloudBackupAskBody)
+            assertEquals("$name: what No thanks removes is a paragraph of its own", if ("copy-there" in name) 2 else 1, body.size)
+            for (text in body) inside(Ids.MODAL_ASK_GOOGLE_BACKUP, text).assertExists()
             assertEquals("the question sends nothing by itself", emptyList<Action>(), s.actions())
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.BACK_UP)), "Back up")
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.NO_THANKS)), "No thanks")
@@ -241,6 +247,7 @@ class GoogleBackupScreensTest {
     }
 
     @Test fun theRestoreStartsWithTheShellsNetworkAndSendsThePicks() {
+        TestEnv.shell("settings put secure show_ime_with_hard_keyboard 1") // an emulator can have a hard one
         for ((name, start) in listOf("modal-restore-from-backup" to "mainnet", "modal-restore-from-backup-test-key" to "testnet4")) {
             val v = s.fixture(name)
             s.launch(v)
@@ -251,7 +258,9 @@ class GoogleBackupScreensTest {
         rule.onNodeWithTag(Ids.restoreNetwork("signet")).assertIsSelected()
         // As typed: the shell says what it refuses.
         rule.onNodeWithTag(Ids.RESTORE_ACCOUNT_FIELD).performTextReplacement("007")
+        rule.waitUntil(WAIT_MS) { TestEnv.keyboardShown() }
         s.tap(Ids.CONFIRM_RESTORE, ui(UiAction.ConfirmRestore("signet", "007")))
+        s.awaitKeyboardGone() // or it covers the refusal
         // The refusal leaves both picks as they are.
         s.show(s.fixture("modal-restore-from-backup-test-key").let { it.copy(ui = it.ui.copy(restoreRefused = s.fixture("modal-restore-from-backup-account-refused").ui.restoreRefused)) })
         rule.onNodeWithTag(Ids.restoreNetwork("signet")).assertIsSelected()

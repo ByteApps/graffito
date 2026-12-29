@@ -2019,8 +2019,8 @@ Keychain; Android: Block Store".
   - `cloud_backup_info` empty, so the text shows in full under the row;
   - `cloud_backup_note`, one text in all three places: **"Google backup
     isn't ready yet. Lock this phone, then unlock it with your PIN, pattern
-    or password. If this message stays, check that backup is on in the
-    phone's settings."** When the last read found a key record for this
+    or password. If this message stays, check that Google backup is on in
+    the phone's settings."** When the last read found a key record for this
     key's id (the case right after a restore), Settings adds: **"Graffito
     leaves your key's copy there as it is."** (It does not know what Google
     did with the copy.)
@@ -2157,7 +2157,7 @@ The switch is labelled **Back up to your Google Account**.
 | Off, nothing found (intent missing, no key record for this id, `cloud_backup_other_key` false, and `key_backup_unsettled` is `Write`: an old save may still land, so nothing says "never backed up") | Settings | Google backup is off for this key. Turn it on to back it up. Keep your recovery phrase or key backup safe. (new, for design review) |
 | No screen lock (intent off, or pre-save) | first-run pages | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password now, or turn it on later in Settings. |
 | No screen lock (intent off) | Settings | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key. |
-| Not ready yet: lock present, check says no (any intent, or pre-save) | all three | Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that backup is on in the phone's settings. (In Settings, with a key record for this id, then: Graffito leaves your key's copy there as it is.) (new, for design review; section 5) |
+| Not ready yet: lock present, check says no (any intent, or pre-save) | all three | Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that Google backup is on in the phone's settings. (In Settings, with a key record for this id, then: Graffito leaves your key's copy there as it is.) (new, for design review; section 5) |
 | Intent on, Play services missing | Settings | Graffito can't reach Google backup: Google Play services is missing, turned off or out of date on this phone. Graffito leaves your key's copy there as it is. |
 | No Play services (intent off, or pre-save) | all three | Google backup is off: it needs Google Play services, which is missing, turned off or out of date on this phone. |
 | Check failed (only after a probe has actually failed) | first-run pages | Couldn't check Google backup. You can turn it on later in Settings. |
@@ -2247,8 +2247,8 @@ no Play services, and check failed (N7).
     so keep it safe. You can change this in Settings at any time."
   - Buttons: "Back up" and "No thanks".
   - Second body, when the last read found a key record for this key (a late
-    landing): the same text, ending with "No thanks removes the copy that is
-    already there." Only under this body does "No thanks" remove anything;
+    landing): the same text, then as a paragraph of its own "No thanks removes the
+    copy that is already there." Only under this body does "No thanks" remove anything;
     Back and a tap outside never do.
   - The words "locked with your screen lock" stand or fall with the on note.
     The notes on the copy above have the body without them.

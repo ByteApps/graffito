@@ -14,6 +14,8 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
@@ -37,7 +39,44 @@ class BackupScreen(private val rule: ComposeTestRule) {
     /** Taps on "Set screen lock": the phone's own setting is not opened. */
     val lockTaps = AtomicInteger()
 
-    fun close() { scenario?.close(); scenario = null }
+    /**
+     * Closes the screen, its keyboard first: a keyboard still up when its activity goes leaves its own back handler with
+     * the next window, which then takes that window's first Back (the log says `ImeBackAnimationController`).
+     */
+    fun close() {
+        if (scenario != null && TestEnv.keyboardShown()) {
+            TestEnv.systemBack()
+            awaitKeyboardGone()
+        }
+        scenario?.close()
+        scenario = null
+    }
+
+    fun awaitKeyboardGone() = rule.waitUntil(WAIT_MS) { !TestEnv.keyboardShown() }
+
+    /** Where the switch is on the page, to the pixel, wherever the page is scrolled to: the row, and the title in it. */
+    fun switchPlaces() = listOf(
+        rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP), rule.onNodeWithText(BACKUP_LABEL, useUnmergedTree = true),
+    ).map { it.fetchSemanticsNode().positionInRoot }
+
+    /**
+     * Shows "Checking Google backup…" and then every other state of the same page, at the top and with the switch
+     * scrolled into view: neither the row nor its title moves.
+     */
+    fun assertTheSwitchStays(first: String, others: List<String>) {
+        val checking = fixture("backup-words-google-checking").ui
+        val before = fixture(first).let {
+            it.copy(ui = it.ui.copy(cloudBackupNote = checking.cloudBackupNote, cloudBackupInfo = "", icloudEnabled = checking.icloudEnabled, icloudBackup = checking.icloudBackup, cloudBackupRemoving = false))
+        }
+        for (scrolled in listOf(false, true)) for (name in others) {
+            show(before)
+            if (scrolled) rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).performScrollTo()
+            rule.waitForIdle()
+            val places = switchPlaces()
+            show(fixture(name))
+            assertEquals("$name, scrolled: $scrolled", places, switchPlaces())
+        }
+    }
 
     fun fixture(name: String): ScreenViews = GraffitoApp.newFixture(name).let { ScreenViews.of(it).also { _ -> it.close() } }
 
@@ -124,3 +163,13 @@ class BackupScreen(private val rule: ComposeTestRule) {
 
 /** The bodies and titles that a test looks for by their words. */
 internal const val BACKUP_LABEL = "Back up to your Google Account"
+
+/** A shell text's paragraphs, each a text of its own on the screen. */
+internal fun paragraphs(text: String) = text.split("\n\n")
+
+internal val WORDS_SWITCHES = listOf("on", "no-lock", "not-ready").map { "backup-words-google-$it" }
+internal val IMPORT_SWITCHES = listOf("no-play-services", "off", "not-ready").map { "import-google-$it" }
+internal val SETTINGS_SWITCHES = listOf(
+    "on", "on-no-play-services", "on-not-ready", "off", "off-no-lock", "off-not-ready", "copy-from-before", "saving", "removing", "removing-unknown",
+    "removing-no-lock", "removed", "different-key",
+).map { "settings-google-$it" }

@@ -191,7 +191,7 @@ fun OnboardingScreen(
                         Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                    StatusLine(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    WelcomeStatus(view, status)
                     if (busy && showProgress) {
                         Row(
                             Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(Ids.WELCOME_PROGRESS),

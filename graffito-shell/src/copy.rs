@@ -586,7 +586,7 @@ pub const GOOGLE_NO_LOCK_FIRST_RUN: &str = "Google backup is off: this phone has
 
 pub const GOOGLE_NO_LOCK_SETTINGS: &str = "Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key.";
 
-pub const GOOGLE_NOT_READY: &str = "Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that backup is on in the phone's settings.";
+pub const GOOGLE_NOT_READY: &str = "Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that Google backup is on in the phone's settings.";
 
 /// Settings adds this after [`GOOGLE_NOT_READY`] with a key record for this id.
 pub const GOOGLE_NOT_READY_COPY_KEPT: &str = "Graffito leaves your key's copy there as it is.";
@@ -621,7 +621,7 @@ pub const GOOGLE_ASK_TITLE: &str = "Back up your key to your Google Account?";
 pub const GOOGLE_ASK_BODY: &str = "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. You can change this in Settings at any time.";
 
 /// The body when the last read found a key record for this key.
-pub const GOOGLE_ASK_BODY_COPY_THERE: &str = "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. You can change this in Settings at any time. No thanks removes the copy that is already there.";
+pub const GOOGLE_ASK_BODY_COPY_THERE: &str = "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. You can change this in Settings at any time.\n\nNo thanks removes the copy that is already there.";
 
 pub const GOOGLE_ASK_YES: &str = "Back up";
 
@@ -656,14 +656,14 @@ pub const GOOGLE_REMOVE_OTHER_QUESTION: &str = "Remove the other key from this p
 // The restore from the backup: what Confirm says when it does not open the key.
 
 /// While it still waits: the account is not one that can be derived.
-pub const RESTORE_ACCOUNT_REFUSED: &str = "Enter a whole number from 0 to 2147483647. If you never chose an account, it is 0.";
+pub const RESTORE_ACCOUNT_REFUSED: &str = "That account number doesn't work. Enter a whole number. If you never chose an account, it is 0.";
 
 /// While it still waits: the key was made for mainnet and a test network was
 /// chosen, or the other way round.
 pub const RESTORE_NETWORK_REFUSED: &str = "This key doesn't work on that network. Choose another one.";
 
 /// `ui.status`: the key no longer waits (the time limit, or the app was away).
-pub const RESTORE_ENDED: &str = "Nothing was restored: the key is held only for a few minutes, and only while Graffito is open. Tap Continue with saved key to start again.";
+pub const RESTORE_ENDED: &str = "Nothing was restored: it took too long, or you left Graffito. Tap Continue with saved key to start again.";
 
 /// `ui.status`: it is in this phone's key store, and only the notebooks did not open.
 pub const RESTORE_STORED_NOT_OPENED: &str = "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again.";

@@ -76,7 +76,6 @@ internal fun RestoreFromBackupDialog(ui: UiView, onConfirm: (network: String, ac
     var account by rememberSaveable { mutableStateOf("0") }
     val running = ui.restoreConfirming
     val refusal = restoreRefusal(ui.restoreRefused)
-    val focus = LocalFocusManager.current
     val networkLine = remember { BringIntoViewRequester() }
     val accountLine = remember { BringIntoViewRequester() }
     val otherLine = remember { BringIntoViewRequester() }
@@ -98,7 +97,7 @@ internal fun RestoreFromBackupDialog(ui: UiView, onConfirm: (network: String, ac
         text = {
             ExcludeFromAutofill()
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Choose the network and account you used with this key.", style = MaterialTheme.typography.bodyMedium)
+                Text("Choose the network and account you used with this key. If you're not sure, keep what is selected.", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     "Network", Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() },
                     style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
@@ -119,6 +118,9 @@ internal fun RestoreFromBackupDialog(ui: UiView, onConfirm: (network: String, ac
             }
         },
         confirmButton = {
+            // The dialog's own, read in here: the one outside belongs to the window under it and leaves the keyboard up,
+            // over the refusal.
+            val focus = LocalFocusManager.current
             val live = if (running) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
             TextButton(
                 onClick = { focus.clearFocus(); onConfirm(network, account) }, enabled = !running,
@@ -128,7 +130,7 @@ internal fun RestoreFromBackupDialog(ui: UiView, onConfirm: (network: String, ac
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                     Text("One moment…", Modifier.padding(start = 8.dp))
                 } else {
-                    Text("Confirm")
+                    Text("Open key")
                 }
             }
         },

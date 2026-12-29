@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -21,13 +22,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,9 +40,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -75,7 +76,8 @@ internal object GoogleBackupWords {
     /** One text in the shell; the dialog shows its first sentence as the title. */
     const val GOOGLE_REMOVE_OTHER_QUESTION = "Remove the other key from this phone's Google backup? Make sure you still have its recovery phrase or key backup."
     const val USE_DIFFERENT_KEY_GOOGLE_ADDS = "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back."
-    const val RESTORE_ACCOUNT_REFUSED = "Enter a whole number from 0 to 2147483647. If you never chose an account, it is 0."
+    const val RESTORE_ACCOUNT_REFUSED = "That account number doesn't work. Enter a whole number. If you never chose an account, it is 0."
+    const val RESTORE_STORED_NOT_OPENED = "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again."
     const val RESTORE_NETWORK_REFUSED = "This key doesn't work on that network. Choose another one."
 }
 
@@ -88,20 +90,37 @@ internal fun openScreenLockSetting(context: Context): Boolean =
 /** Whether this build and phone have the switch at all: without its label the shell offers nothing. */
 private fun offered(ui: UiView): Boolean = ui.cloudBackupLabel.isNotEmpty()
 
-/** The switch itself, as the shell shows it. Its state is the shell's, not the tap's. */
+/**
+ * The switch itself, as the shell shows it. Its state is the shell's, not the tap's. The whole row is the target.
+ *
+ * Not a ListItem: that one moves its title and switch when the text under it goes from one line to two, or away, and
+ * here the text changes under the reader's eyes. This row hangs from its top, so only what is under the title changes.
+ */
 @Composable
-private fun BackupSwitch(ui: UiView, dispatch: (Action) -> Unit, inCard: Boolean) {
-    SwitchRow(
-        ui.cloudBackupLabel, ui.cloudBackupNote.takeIf { it.isNotEmpty() && ui.cloudBackupInfo.isEmpty() },
-        ui.icloudBackup, { dispatch(Action.Ui(UiAction.SetIcloudBackup(it))) }, Ids.SET_CLOUD_BACKUP,
-        enabled = ui.icloudEnabled, warning = ui.cloudBackupRemoving,
-        // Two lines from the start: "Checking…" has one and every answer has more, and the title and the switch sit
-        // elsewhere in a row with a one-line text.
-        summaryLines = 2,
-        colors = if (inCard) ListItemDefaults.colors(containerColor = Color.Transparent) else ListItemDefaults.colors(),
-        // TalkBack says "Selected" of a selectable; a switch is on or off.
-        modifier = Modifier.semantics { stateDescription = if (ui.icloudBackup) "On" else "Off" },
-    )
+private fun BackupSwitch(ui: UiView, dispatch: (Action) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .selectable(
+                selected = ui.icloudBackup, enabled = ui.icloudEnabled, role = Role.Switch,
+                onClick = { dispatch(Action.Ui(UiAction.SetIcloudBackup(!ui.icloudBackup))) },
+            )
+            // TalkBack says "Selected" of a selectable; a switch is on or off.
+            .semantics { stateDescription = if (ui.icloudBackup) "On" else "Off" }
+            .testTag(Ids.SET_CLOUD_BACKUP).padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top,
+    ) {
+        Column(Modifier.weight(1f)) {
+            // Not available: the title and the switch are dim, the reason under them never is.
+            Text(ui.cloudBackupLabel, style = MaterialTheme.typography.bodyLarge, color = if (ui.icloudEnabled) scheme.onSurface else scheme.onSurface.copy(alpha = 0.38f))
+            // With more to say, the text is in the hint under the row.
+            if (ui.cloudBackupNote.isNotEmpty() && ui.cloudBackupInfo.isEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (ui.cloudBackupRemoving) Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = scheme.onSurface)
+                Text(ui.cloudBackupNote, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            }
+        }
+        Switch(checked = ui.icloudBackup, onCheckedChange = null, enabled = ui.icloudEnabled)
+    }
 }
 
 /**
@@ -112,7 +131,7 @@ private fun BackupSwitch(ui: UiView, dispatch: (Action) -> Unit, inCard: Boolean
 internal fun GoogleBackupCard(ui: UiView, dispatch: (Action) -> Unit) {
     if (!offered(ui)) return
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        BackupSwitch(ui, dispatch, inCard = true)
+        BackupSwitch(ui, dispatch)
     }
 }
 
@@ -120,8 +139,8 @@ internal fun GoogleBackupCard(ui: UiView, dispatch: (Action) -> Unit) {
 @Composable
 internal fun GoogleBackupSettings(ui: UiView, dispatch: (Action) -> Unit, onSetScreenLock: () -> Unit) {
     if (!offered(ui)) return
-    BackupSwitch(ui, dispatch, inCard = false)
-    if (ui.cloudBackupInfo.isNotEmpty()) InfoHint(ui.cloudBackupNote, GoogleBackupWords.GOOGLE_INFO_TITLE, ui.cloudBackupInfo)
+    BackupSwitch(ui, dispatch)
+    if (ui.cloudBackupInfo.isNotEmpty()) InfoHint(ui.cloudBackupNote, GoogleBackupWords.GOOGLE_INFO_TITLE, ui.cloudBackupInfo, textBottom = 12.dp)
     // The text of a TextButton starts 12 dp inside it: it lines up with the row's own 16.
     Column(Modifier.padding(horizontal = 4.dp)) {
         val button = Modifier.heightIn(min = 48.dp)
@@ -159,6 +178,19 @@ internal fun SavedKeyNote(view: OnboardingView) {
             note.ifEmpty { "A saved key was found on this phone." }, style = MaterialTheme.typography.bodyMedium,
             color = if (view.savedKeyDamaged) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Welcome's status line, read out when it appears. How a restore from the backup went wrong has the warning icon too. */
+@Composable
+internal fun WelcomeStatus(view: OnboardingView, status: String) {
+    if (status.isEmpty()) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Once stored, the key is this phone's own, and only the text tells where it came from.
+        if (view.savedKeyFromBackup || status == GoogleBackupWords.RESTORE_STORED_NOT_OPENED) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+        }
+        StatusLine(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 

@@ -52,6 +52,13 @@ class GoogleBackupLargeFontTest {
     private fun launch(v: ScreenViews) = s.launch(v) { Math.abs(it.fontScale - 2.0f) < 0.01f && it.screenWidthDp == 360 }
     private fun ui(a: UiAction) = Action.Ui(a)
 
+    @Test fun noAnswerMovesTheSwitch() {
+        for ((first, others) in listOf("backup-words-google-on" to WORDS_SWITCHES, "import-google-off" to IMPORT_SWITCHES, "settings-google-off" to SETTINGS_SWITCHES)) {
+            launch(first)
+            s.assertTheSwitchStays(first, others)
+        }
+    }
+
     @Test fun theSwitchInSettings() {
         launch("settings-google-removing-no-lock")
         s.tapSetScreenLock()
@@ -63,6 +70,12 @@ class GoogleBackupLargeFontTest {
         val on = s.fixture("settings-google-on")
         s.show(on)
         s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(false)))
+        // The hint's last line keeps its distance from the divider over the next row.
+        val hint = rule.onNodeWithText(on.ui.cloudBackupNote, useUnmergedTree = true).fetchSemanticsNode()
+        val next = rule.onNodeWithTag(Ids.OPEN_ACCOUNT_PICKER).fetchSemanticsNode()
+        val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        val gap = (next.positionInRoot.y - hint.positionInRoot.y - hint.size.height) / density
+        org.junit.Assert.assertTrue("$gap dp under the hint", gap >= 12f)
         rule.onNode(hasContentDescription("More about Google backup")).settledClick(rule)
         // The detail has no id of its own: the dialog is found as one.
         rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasScrollAction() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().size == 1 }
@@ -116,7 +129,7 @@ class GoogleBackupLargeFontTest {
         for (name in listOf("modal-ask-google-backup", "modal-ask-google-backup-copy-there")) {
             val v = s.fixture(name)
             launch(v)
-            s.scrollToTheEnd(Ids.MODAL_ASK_GOOGLE_BACKUP, v.ui.cloudBackupAskBody)
+            s.scrollToTheEnd(Ids.MODAL_ASK_GOOGLE_BACKUP, paragraphs(v.ui.cloudBackupAskBody).last())
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.BACK_UP)), "Back up")
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.NO_THANKS)), "No thanks")
         }
