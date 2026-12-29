@@ -1277,6 +1277,29 @@ impl Chains {
         world
     }
 
+    /// The cards up to the last one that has another behind it and only its hash on the chain are
+    /// handed over: else nobody could go on. Gives how many of each.
+    fn hand_over_hidden(&mut self, chains: [&[Part]; 3]) -> [usize; 3] {
+        let server = self.world.server();
+        let mut bo = Looks { contacts: self.contacts.clone(), ..Looks::new() };
+        let mut handed = [0; 3];
+        for (at, parts) in chains.into_iter().enumerate() {
+            let n = THREE[at];
+            handed[at] = parts[..parts.len() - 1].iter().rposition(|part| *part == Part::OwnHash).unwrap_or(0);
+            for (number, part) in parts.iter().enumerate().take(handed[at] + 1).skip(1) {
+                let id = self.later[at][number - 1];
+                let card = match part {
+                    Part::OwnHash => self.world.placed(n, number as u8, &id),
+                    _ => placed_at(&self.world, &id),
+                };
+                let looked = bo.at(&server, Given::Card(&card), For::Contact(n as u32));
+                takes(looked).put(&mut bo.contacts).unwrap();
+            }
+        }
+        self.contacts = bo.contacts;
+        handed
+    }
+
     fn in_order(&self, order: &[usize]) -> Vec<Contact> {
         order.iter().map(|at| self.contacts[*at].clone()).collect()
     }
@@ -1311,12 +1334,32 @@ fn refresh_once(app: &mut App, server: &Server, contacts: &mut [Contact]) -> Vec
     why
 }
 
+/// A refresh finds for each contact what a look along the chain of that one finds.
+fn same_as_followed(app: &mut App, server: &Server, contacts: &[Contact]) -> Result<(), String> {
+    app.session = crate::notebook_state::Session::new(keys(BO));
+    app.contacts = contacts.to_vec();
+    let state = app.asks(bos_scan(), server);
+    let mut bo = Looks { contacts: contacts.to_vec(), ..Looks::new() };
+    let ids = |cards: &[PlacedCard]| cards.iter().map(|card| card.carrier).collect::<Vec<_>>();
+    for found in &state.contacts {
+        let followed = bo.follows(server, found.contact);
+        let there = followed.takes.as_ref().map(|takes| ids(takes.cards())).unwrap_or_default();
+        let (one, other) =
+            ((found.chain, ids(&found.taken), found.not_taken), (followed.chain, there, followed.not_taken));
+        if one != other {
+            return Err(format!("contact {}: a refresh finds {one:?}, a look {other:?}", found.contact));
+        }
+    }
+    Ok(())
+}
+
 const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 
 /// Every way through one world has to take what one refresh takes. Gives in how many orders of
 /// arrival a card came before what speaks against it.
 fn every_way(app: &mut App, parts: [&[Part]; 3]) -> Result<usize, String> {
-    let chains = Chains::new(parts);
+    let mut chains = Chains::new(parts);
+    let handed = chains.hand_over_hidden(parts);
     let all = [0, 1, 2].map(|n| chains.later[n].len());
     let mut known: BTreeMap<[usize; 3], Held> = BTreeMap::new();
     let mut at_once = |app: &mut App, shown: [usize; 3]| {
@@ -1333,6 +1376,7 @@ fn every_way(app: &mut App, parts: [&[Part]; 3]) -> Result<usize, String> {
         if *held == right { Ok(()) } else { Err(format!("{parts:?}, {way}: {held:?}, not {right:?}")) }
     };
     let mut why = None;
+    let mut compared = Vec::new();
     for order in ORDERS {
         let mut contacts = chains.in_order(&order);
         let found = refresh_once(app, &server, &mut contacts);
@@ -1352,7 +1396,12 @@ fn every_way(app: &mut App, parts: [&[Part]; 3]) -> Result<usize, String> {
         // Handed over one by one. A refusal is not remembered here.
         let mut bo = Looks { contacts: chains.in_order(&order), ..Looks::new() };
         for at in order {
-            for id in &chains.later[at] {
+            for id in &chains.later[at][handed[at]..] {
+                let now = what_they_hold(&bo.contacts);
+                if !compared.contains(&now) {
+                    same_as_followed(app, &server, &bo.contacts).map_err(|wrong| format!("{parts:?}: {wrong}"))?;
+                    compared.push(now);
+                }
                 match bo.at(&server, Given::Transaction(*id), For::Contact(THREE[at] as u32)) {
                     Ok(Looked::Takes(takes)) => takes.put(&mut bo.contacts).unwrap(),
                     Ok(Looked::Asks(_) | Looked::OfContact(_)) | Err(NotAccepted::Refused(_)) => break,
@@ -1370,7 +1419,7 @@ fn every_way(app: &mut App, parts: [&[Part]; 3]) -> Result<usize, String> {
     for (i, order) in ORDERS.into_iter().enumerate() {
         let one_each: Vec<usize> = [order, order].concat();
         let in_a_row = order.iter().flat_map(|at| [*at, *at]).collect();
-        let (mut shown, mut contacts) = ([0; 3], chains.contacts.clone());
+        let (mut shown, mut contacts) = (handed, chains.contacts.clone());
         let (mut before, mut is_taken_back) = (at_once(app, shown), false);
         for at in if i % 2 == 0 { one_each } else { in_a_row } {
             if shown[at] == all[at] {
@@ -1399,7 +1448,7 @@ fn every_way(app: &mut App, parts: [&[Part]; 3]) -> Result<usize, String> {
 #[test]
 fn every_way_takes_the_same_cards() {
     use Part::{Copy, Mailbox, Own, OwnHash};
-    let worlds: [[&[Part]; 3]; 8] = [
+    let worlds: [[&[Part]; 3]; 12] = [
         [&[Own, Own, OwnHash], &[Own, Own, Own], &[Own, Own, Own]],
         [&[Own, Own, OwnHash], &[Own, Own, Copy(ANA)], &[Own, Own, Own]],
         [&[Own, Own, OwnHash], &[Own, Own, Own], &[Own, Own, Copy(ANA)]],
@@ -1408,11 +1457,16 @@ fn every_way_takes_the_same_cards() {
         [&[Own, Own, Own], &[Own, Copy(ANA), Copy(ANA)], &[Own, Copy(CY)]],
         [&[Own, Own, Own], &[Own, Mailbox(ANA, 1), Own], &[Own, Mailbox(CY, 2), Own]],
         [&[Own, Own, Own], &[Own, Own, Mailbox(ANA, 1)], &[Own, Mailbox(CY, 1)]],
+        // A card is on the way of which the chain has only the hash.
+        [&[Own, OwnHash, Own], &[Own, OwnHash, OwnHash, Own], &[Own, Own, OwnHash, Own]],
+        [&[Own, OwnHash, Own], &[Own, Own, Copy(ANA)], &[Own, Own, Own]],
+        [&[Own, OwnHash, Own, Own], &[Own, Own, Mailbox(ANA, 2)], &[Own, OwnHash, Own]],
+        [&[Own, OwnHash, Own], &[Own, Mailbox(ANA, 2), Own], &[Own, Own, Copy(ANA)]],
     ];
     let mut app = App::new(BO);
     let too_late = worlds.map(|parts| every_way(&mut app, parts).unwrap_or_else(|wrong| panic!("{wrong}")));
     // Without a quarrel none is. In most worlds both happen.
-    assert_eq!(too_late[0], 0);
+    assert_eq!((too_late[0], too_late[8]), (0, 0));
     assert!(too_late.iter().sum::<usize>() > 0 && too_late.iter().any(|late| (1..6).contains(late)), "{too_late:?}");
 }
 
@@ -1823,6 +1877,30 @@ fn a_card_that_the_walk_has_passed_is_found() {
             assert!(bo.follows(&server, 7).chain == ContactChain::Checked);
         }
     }
+}
+
+/// Card 1 came as a file, and the chain has only its hash. A refresh starts from it and finds card 2.
+#[test]
+fn a_card_behind_a_hash_is_taken_over() {
+    let (mut world, mut app, first) = with_card(true);
+    let mut bo = Looks::with(world.placed(ANA, 0, &first));
+    records(&mut world, &mut app, &new(Which::Next, RecordAs::Hash), Some((230, 1)));
+    let given = ready(&world, &mut app);
+    takes(bo.at(&world.server(), Given::Text(text_of(&given)), AS_ANA)).put(&mut bo.contacts).unwrap();
+    assert_eq!(bo.held(7), [(0, true), (1, false)]);
+
+    let (third, _) = records(&mut world, &mut app, &NEXT, Some((240, 1)));
+    let note = world_note_to_bo(&mut world, &mut app);
+    let (mut bo_app, state) = refreshed(&world, &bo.contacts);
+    let taken: Vec<_> = state.contacts[0].taken.iter().map(|card| card.carrier).collect();
+    assert_eq!((taken, state.contacts[0].not_taken), (vec![third], None));
+    same_as_followed(&mut bo_app, &world.server(), &bo.contacts).unwrap();
+    // It names card 2, which the contact gets now.
+    let row = state.notes.iter().find(|row| row.txid == note).unwrap();
+    assert!(matches!(row.sender, Sender::Contact { contact: 7, by: crate::notebook_state::By::Tag }));
+    state.take_over(&mut bo.contacts).unwrap();
+    assert_eq!(bo.held(7), [(0, true), (1, false), (2, false)]);
+    assert!(refreshed(&world, &bo.contacts).1.contacts[0].taken.is_empty());
 }
 
 /// What a server made up is no part of the next look, also not when it tells the truth again.

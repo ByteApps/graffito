@@ -311,6 +311,7 @@ record NbkLost
   id: String
   what: NbkSent
   what_line: String
+  paid: Vec<NbkPaid>
   why: NbkWhyLost
   text: String
 record NbkMissing
@@ -322,6 +323,7 @@ record NbkNote
   from: NbkFrom
   not_sure: Option<NbkNotSure>
   by_you: NbkByYou
+  proven: bool
   from_line: String
   from_detail: String
   kind: NbkKind
@@ -342,6 +344,11 @@ record NbkOutput
   sats: u64
   address: String
   line: String
+record NbkPaid
+  person: Option<NbkPerson>
+  address: String
+  sats: u64
+  line: String
 record NbkPerson
   contact: u32
   name: String
@@ -360,7 +367,7 @@ record NbkRecipient
 record NbkReviewView
   number: u32
   name: String
-  private_text: bool
+  shows_private_text: bool
   of: NbkReviewOf
   of_text: String
   id: String
@@ -378,7 +385,9 @@ record NbkReviewView
   lock_time: NbkLockTime
   details_line: String
   warnings: Vec<NbkWarning>
+  first: NbkFirstNote
   first_note: NbkNotice
+  brings_card: NbkGoesAlong
   brings_card_text: String
   stays: NbkStays
   after: NbkAfter
@@ -425,6 +434,7 @@ record NbkView
   can_add_bitcoin: bool
   notes: Vec<NbkNote>
   empty: NbkNotice
+  shows_private_text: bool
   unfinished: bool
   waits_for: Vec<NbkWaitsFor>
   waiting: Vec<NbkWaiting>
@@ -436,6 +446,7 @@ record NbkWaiting
   id: String
   what: NbkSent
   what_line: String
+  paid: Vec<NbkPaid>
   sent: bool
   text: String
   give_up: NbkGiveUp
@@ -451,12 +462,13 @@ record NbkWarning
 record NbkWriteView
   number: u32
   name: String
-  private_text: bool
+  shows_private_text: bool
   recipients: Vec<NbkRecipient>
   readers: NbkReaders
   readers_line: String
   readers_detail: String
   ask_card_button: String
+  fields: NbkFields
   text: Secret
   password_state: NbkPasswordState
   password: Secret
@@ -1040,7 +1052,7 @@ enum NbkAction
   NameCard(String)
   WriteNote
   AddContact(u32)
-  AddAddress(String)
+  AddAddress(Secret)
   RemoveRecipient(String)
   RecipientSats(String, u64)
   SetReaders(NbkReaders)
@@ -1054,7 +1066,7 @@ enum NbkAction
   AskForCard(String)
   ReviewNote
   Send(String)
-  Answer(NbkAsk, NbkAnswer)
+  Answer(String, NbkAsk, NbkAnswer)
   SendAgain(String)
   Faster(String)
 enum NbkAddress
@@ -1117,6 +1129,12 @@ enum NbkFeeSpeed
   Normal
   Fast
   Custom
+enum NbkFields
+  Clear
+  Typing
+enum NbkFirstNote
+  No
+  Yes(later: Option<u64>)
 enum NbkFrom
   Unknown
   Myself
@@ -1128,6 +1146,9 @@ enum NbkGiveUp
   NotOffered
   Offered
   AfterRestart
+enum NbkGoesAlong
+  Nothing
+  OwnCard
 enum NbkHasCard
   No
   Yes

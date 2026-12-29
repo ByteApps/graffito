@@ -192,7 +192,7 @@ mod tests {
             Action::Nbk(crate::NbkAction::NotePassword("a password".into())),
             Action::Nbk(crate::NbkAction::RecipientSats("a".into(), 294)),
             Action::Nbk(crate::NbkAction::SetReaders(crate::NbkReaders::Contacts)),
-            Action::Nbk(crate::NbkAction::Answer(crate::NbkAsk::PayAgain, crate::NbkAnswer::PayAgain)),
+            Action::Nbk(crate::NbkAction::Answer("a".into(), crate::NbkAsk::PayAgain, crate::NbkAnswer::PayAgain)),
             Action::Nbk(crate::NbkAction::Archive(7, true)),
             Action::Nbk(crate::NbkAction::ToldOfLost(vec!["a".into(), "b".into()])),
             Action::Nbk(crate::NbkAction::LetGoMissing(vec!["a".into()], Vec::new())),

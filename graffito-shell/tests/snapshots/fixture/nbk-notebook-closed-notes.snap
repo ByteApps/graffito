@@ -1117,14 +1117,15 @@ Views {
                     notebook_of: Some(
                         NbkPerson {
                             contact: 1,
-                            name: "Ana",
+                            name_len: 3,
                         },
                     ),
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Sent from Ana’s notebook",
-                from_detail: "The sender cannot be checked.",
+                proven: false,
+                from_line_len: 28,
+                from_detail_len: 57,
                 kind: Private {
                     password: false,
                 },
@@ -1132,7 +1133,7 @@ Views {
                 closed: Some(
                     Locked,
                 ),
-                text: "Unlock to read this note.",
+                text_len: 25,
                 place: Final {
                     height: 231300,
                 },
@@ -1147,8 +1148,9 @@ Views {
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Private {
                     password: true,
                 },
@@ -1156,7 +1158,7 @@ Views {
                 closed: Some(
                     PasswordNeeded,
                 ),
-                text: "This note needs a password.",
+                text_len: 27,
                 place: Final {
                     height: 231299,
                 },
@@ -1170,14 +1172,15 @@ Views {
                     notebook_of: Some(
                         NbkPerson {
                             contact: 1,
-                            name: "Ana",
+                            name_len: 3,
                         },
                     ),
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Sent from Ana’s notebook",
-                from_detail: "The sender cannot be checked.",
+                proven: false,
+                from_line_len: 28,
+                from_detail_len: 57,
                 kind: Private {
                     password: false,
                 },
@@ -1185,7 +1188,7 @@ Views {
                 closed: Some(
                     NoPairKeyYet,
                 ),
-                text: "It cannot be read before the first note of this contact is found.",
+                text_len: 65,
                 place: Final {
                     height: 231298,
                 },
@@ -1200,8 +1203,9 @@ Views {
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
@@ -1209,7 +1213,7 @@ Views {
                 closed: Some(
                     Damaged,
                 ),
-                text: "This note is damaged and cannot be read.",
+                text_len: 40,
                 place: Final {
                     height: 231297,
                 },
@@ -1223,14 +1227,15 @@ Views {
                     notebook_of: Some(
                         NbkPerson {
                             contact: 1,
-                            name: "Ana",
+                            name_len: 3,
                         },
                     ),
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Sent from Ana’s notebook",
-                from_detail: "The sender cannot be checked.",
+                proven: false,
+                from_line_len: 28,
+                from_detail_len: 57,
                 kind: Private {
                     password: false,
                 },
@@ -1238,7 +1243,7 @@ Views {
                 closed: Some(
                     NotForUs,
                 ),
-                text: "No contact card of this notebook opens this note.",
+                text_len: 49,
                 place: Final {
                     height: 231296,
                 },
@@ -1253,8 +1258,9 @@ Views {
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
@@ -1262,7 +1268,7 @@ Views {
                 closed: Some(
                     NotYet,
                 ),
-                text: "Not opened yet.",
+                text_len: 15,
                 place: Final {
                     height: 231295,
                 },
@@ -1275,12 +1281,13 @@ Views {
                 from: Unknown,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: CannotRead,
                 kind_line: "",
                 closed: None,
-                text: "A note this version cannot read.",
+                text_len: 32,
                 place: Final {
                     height: 231290,
                 },
@@ -1293,12 +1300,13 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: Card,
                 kind_line: "",
                 closed: None,
-                text: "Your contact card",
+                text_len: 17,
                 place: Final {
                     height: 231289,
                 },
@@ -1311,12 +1319,13 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: End,
                 kind_line: "",
                 closed: None,
-                text: "You closed this notebook",
+                text_len: 24,
                 place: Final {
                     height: 231288,
                 },
@@ -1331,6 +1340,7 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        shows_private_text: false,
         unfinished: true,
         waits_for: [],
         waiting: [],
@@ -1364,12 +1374,13 @@ Views {
     nbk_write: NbkWriteView {
         number: 0,
         name: "",
-        private_text: false,
+        shows_private_text: false,
         recipients: [],
         readers: NotChosen,
-        readers_line: "",
-        readers_detail: "",
+        readers_line_len: 0,
+        readers_detail_len: 0,
         ask_card_button: "",
+        fields: Clear,
         text: <redacted, 0 bytes>,
         password_state: Off,
         password: <redacted, 0 bytes>,
@@ -1387,33 +1398,33 @@ Views {
             lines: [],
         },
         cost_line: "",
-        cost_detail: "",
+        cost_detail_len: 0,
         warnings: [],
         review_button: "",
         can_review: false,
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
         question: NbkQuestion {
             ask: Nothing,
             title: "",
-            text: "",
+            text_len: 0,
             answers: [],
         },
     },
     nbk_review: NbkReviewView {
         number: 0,
         name: "",
-        private_text: false,
+        shows_private_text: false,
         of: NewNote,
         of_text: "",
         id: "",
         what: Nothing,
-        what_line: "",
+        what_line_len: 0,
         what_detail: "",
         text_from: NotShown,
         text_label: "",
@@ -1433,12 +1444,14 @@ Views {
         lock_time: Nothing,
         details_line: "",
         warnings: [],
+        first: No,
         first_note: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
+        brings_card: Nothing,
         brings_card_text: "",
         stays: NbkStays {
             sats: 0,
@@ -1452,14 +1465,14 @@ Views {
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
         question: NbkQuestion {
             ask: Nothing,
             title: "",
-            text: "",
+            text_len: 0,
             answers: [],
         },
     },
@@ -1498,9 +1511,18 @@ Views {
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
     },
 }
+note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "Unlock to read this note."
+note: "Unknown sender" / "" / "This note needs a password."
+note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "It cannot be read before the first note of this contact is found."
+note: "Unknown sender" / "" / "This note is damaged and cannot be read."
+note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "No contact card of this notebook opens this note."
+note: "Unknown sender" / "" / "Not opened yet."
+note: "Unknown sender" / "" / "A note this version cannot read."
+note: "You" / "" / "Your contact card"
+note: "You" / "" / "You closed this notebook"

@@ -58,14 +58,14 @@ fn settle(w: &mut NbkWriteView, fee: Option<u64>, has: Option<u64>) {
     };
     let (without, to_compare) = (with(NbkHasCard::No), with(NbkHasCard::HasToBeCompared));
     let unlocked = [without.clone(), to_compare.clone()].concat();
-    w.private_text = text::hides_write(w.readers);
     w.readers_line = text::readers_line(w.readers, &names, &unlocked);
     w.readers_detail = text::readers_detail(w.readers, &without, &to_compare);
     w.ask_card_button = if without.is_empty() || w.readers != NbkReaders::Everyone { String::new() } else { text::ASK_FOR_CARD.into() };
     w.password_text = text::password_text(w.password_state).into();
     w.bring_card_text = text::bring_card_text(w.bring_card);
     let per_kvb = Some(if fee.is_some_and(|f| f > 100_000) { text::HIGH_FEE_PER_KVB } else { RATE });
-    w.costs = text::costs(fee, per_kvb, &names, Some(w.recipients.iter().map(|r| r.sats).sum()), has);
+    let theirs = w.recipients.iter().map(|r| r.sats).sum::<u64>();
+    w.costs = text::costs(fee, per_kvb, &names, Some(theirs), fee.map(|f| f + theirs), has);
     w.cost_line = text::cost_line(&w.costs);
     w.cost_detail = text::cost_detail(&w.costs, &names);
     w.warnings.clear();
@@ -83,7 +83,9 @@ fn settle(w: &mut NbkWriteView, fee: Option<u64>, has: Option<u64>) {
 }
 
 fn write(readers: NbkReaders, recipients: Vec<NbkRecipient>, body: &str, fee: Option<u64>) -> NbkWriteView {
-    let mut w = NbkWriteView { number: 0, name: "Diary".into(), readers, recipients, text: body.into(), ..Default::default() };
+    let mut w = NbkWriteView { number: 0, name: "Diary".into(), recipients, text: body.into(), ..Default::default() };
+    w.set_readers(readers);
+    w.fields = NbkFields::Typing;
     settle(&mut w, fee, Some(HAS));
     w
 }
@@ -149,8 +151,7 @@ fn write_state(name: &str) -> NbkWriteView {
         "no-bitcoin" => refuse(&mut w, NbkRefused::NoBitcoin, Some(632), Some(0)),
         "waits" => refuse(&mut w, NbkRefused::NotebookWaits { why: NbkWhy::EarlierNotSure }, Some(632), Some(HAS)),
         "locked" => {
-            // The draft is not on the page while Graffito is locked.
-            w = write(NbkReaders::NotChosen, Vec::new(), "", None);
+            w.lock();
             refuse(&mut w, NbkRefused::Locked, None, None);
         }
         // Draft 20.
@@ -192,10 +193,9 @@ fn review(what: NbkWhat, to: &[(&str, &str)], body: &str, data_outputs: usize, f
         outputs.push(output(NbkOutputRole::Recipient { name: Some(name.to_string()) }, DUST, address));
     }
     outputs.push(output(NbkOutputRole::Change, HAS - fee - given, A1));
-    NbkReviewView {
+    let mut r = NbkReviewView {
         number: 0,
         name: "Diary".into(),
-        private_text: text::hides_review(&what),
         id: id(200),
         what_line: text::what_line(&what, &names),
         what_detail: text::what_detail(&what).into(),
@@ -203,16 +203,17 @@ fn review(what: NbkWhat, to: &[(&str, &str)], body: &str, data_outputs: usize, f
         text_label: text::text_label(&what, from).into(),
         text: body.into(),
         permanent: text::PERMANENT.into(),
-        costs: text::costs(Some(fee), Some(RATE), &names, Some(given), Some(HAS)),
+        costs: text::costs(Some(fee), Some(RATE), &names, Some(given), Some(fee + given), Some(HAS)),
         inputs: vec![NbkInput { id: id(201), output: 0, ours: true, sats: Some(HAS) }],
         details_line: text::details_line(1, outputs.len()),
         outputs,
         vsize: fee * 1_000 / RATE,
         send_button: text::send_button(&what).into(),
-        can_send: true,
-        what,
         ..Default::default()
-    }
+    };
+    r.set_what(what);
+    r.can_send = r.may_send();
+    r
 }
 
 fn private(password: bool, with_earlier_key: bool) -> NbkWhat {
@@ -246,7 +247,8 @@ fn review_state(name: &str) -> NbkReviewView {
         // Draft 06b.
         "first" => {
             r = review(private(false, false), &[("Ana", A3)], TO_ANA, 18, 3_574);
-            r.first_note = text::first_note("Ana", Some(926));
+            r.first = NbkFirstNote::Yes { later: Some(926) };
+            r.first_note = text::first_note(r.first, "Ana");
         }
         "public" => r = review_ben(),
         "public-nobody" => r = review(PUBLIC, &[], "The shop is closed for repairs.", 1, 466),
@@ -259,10 +261,11 @@ fn review_state(name: &str) -> NbkReviewView {
         "password" => r = review(private(true, true), &[("Ana", A3)], TO_ANA, 2, 666),
         "brings-card" => {
             r = review(private(false, false), &[("Ana", A3)], TO_ANA, 34, 6_194);
-            r.brings_card_text = text::BRINGS_CARD.into();
+            r.brings_card = NbkGoesAlong::OwnCard;
+            r.brings_card_text = text::brings_card(r.brings_card).into();
         }
         "high-fee" => {
-            r.costs = text::costs(Some(158_000), Some(text::HIGH_FEE_PER_KVB), &said(&["Ana"]), Some(DUST), Some(1_000_000));
+            r.costs = text::costs(Some(158_000), Some(text::HIGH_FEE_PER_KVB), &said(&["Ana"]), Some(DUST), Some(158_294), Some(1_000_000));
             r.inputs[0].sats = Some(1_000_000);
             *r.outputs.last_mut().unwrap() = output(NbkOutputRole::Change, 841_706, A1);
             warn(&mut r, &[NbkWarn::HighFee]);
@@ -297,7 +300,6 @@ fn review_state(name: &str) -> NbkReviewView {
             r.after_text = text::after_text(r.after);
         }
         "problem" => {
-            r.can_send = false;
             let why = NbkRefused::NotWhatWasMeant { problems: vec![NbkProblem::PublicNotPrivate, NbkProblem::UnknownAddress { output: 2 }] };
             r.refused_notice = text::refused(&why, "");
             r.refused = Some(why);
@@ -315,6 +317,7 @@ fn review_state(name: &str) -> NbkReviewView {
         }
         _ => unreachable!("{name} is in STATES"),
     }
+    r.can_send = r.may_send();
     r
 }
 
@@ -348,7 +351,7 @@ fn faster(why: Option<NbkRefused>) -> NbkFasterView {
         old_fee_per_kvb: Some(RATE),
         least_per_kvb: Some(3_000),
         fee_speed: NbkFeeSpeed::Fast,
-        costs: text::costs(fee, fee.map(|_| 4_000), &names, Some(DUST), Some(HAS)),
+        costs: text::costs(fee, fee.map(|_| 4_000), &names, Some(DUST), fee.map(|f| f + DUST), Some(HAS)),
         same_text: text::ONLY_THE_FEE.into(),
         warnings: Vec::new(),
         review_button: text::REVIEW_FEE.into(),
@@ -416,7 +419,7 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
         }));
     } else {
         v.ui.screen = Route::NbkNotebook;
-        let mut one = waiting(40, NbkSent::Myself { password: false }, true, NbkGiveUp::NotOffered);
+        let mut one = waiting(40, NbkSent::Myself { password: false }, Vec::new(), true, NbkGiveUp::NotOffered);
         one.offer = NbkOffer::Faster;
         v.nbk.waiting = vec![one];
     }

@@ -580,6 +580,51 @@ fn notebook_sends_scans_and_public_screens_ask_nothing() {
     assert_eq!(include_str!("unlock.rs").matches("unlock_for_tap(").count(), 1);
 }
 
+/// For each action of the new notebooks: whether anything answers it yet, and whether the key is
+/// asked for once something does. Without a rest arm: a new action has to be decided here. Whoever
+/// wires one in sets its first value, and then `needs_seed` has to say what the second one says.
+fn decided(a: &NbkAction) -> (bool, bool) {
+    const NOT_YET: bool = false;
+    match a {
+        NbkAction::Unlock => (NOT_YET, true),
+        // The secrets of the notebook make its account, open its book or sign for it.
+        NbkAction::Create(_) | NbkAction::UseOldAddress | NbkAction::GiveUp(_) | NbkAction::ToldOfLost(_)
+        | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_) => (NOT_YET, true),
+        // Their page shows that Graffito is locked, with the button for `Unlock`.
+        NbkAction::RefreshList | NbkAction::Open(_) | NbkAction::Refresh | NbkAction::SearchAgain(_)
+        | NbkAction::AddBitcoin => (NOT_YET, false),
+        // Only the list of notebooks.
+        NbkAction::RenameStart(_) | NbkAction::Archive(..) => (NOT_YET, false),
+        // These make a note and sign it, or open the book of what was sent.
+        NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_) => (NOT_YET, true),
+        // They change only the draft, and `ReviewNote` comes after them. The pages show that Graffito
+        // is locked.
+        NbkAction::WriteNote | NbkAction::AddContact(_) | NbkAction::AddAddress(_) | NbkAction::RemoveRecipient(_)
+        | NbkAction::RecipientSats(..) | NbkAction::SetReaders(_) | NbkAction::NoteText(_) | NbkAction::PasswordOn(_)
+        | NbkAction::NotePassword(_) | NbkAction::PasswordCost(_) | NbkAction::BringCard(_) | NbkAction::FeeSpeed(_)
+        | NbkAction::FeeRate(_) | NbkAction::AskForCard(_) | NbkAction::Answer(..) | NbkAction::Faster(_) => (NOT_YET, false),
+    }
+}
+
+/// `Unlock` asks for nothing now, because nothing would come of the prompt. It must not stay so
+/// when it is wired in.
+#[test]
+fn each_action_of_the_new_notebooks_has_a_decision_about_the_key() {
+    let mut app = App::locked(on(funded(), Route::NbkList));
+    app.st.view.nbk_list.offered = true;
+    app.effects();
+    assert!(needs_seed(&NotebooksAction::OpenNotebook(0).into(), &app.st), "a wallet that is locked");
+    for a in super::nbk_contract_tests::every_action() {
+        let (answers, asks) = decided(&a);
+        assert_eq!(needs_seed(&a.clone().into(), &app.st), answers && asks, "{a:?}");
+        if !answers {
+            let before = app.st.view.clone();
+            app.tap(a.clone());
+            assert!(app.asked() == 0 && app.st.view == before, "{a:?} does something: decide about the key");
+        }
+    }
+}
+
 /// The cloud backup's two answers that will save the key ask for it, from their own
 /// dialog and only if a backup can be written; the ones that remove a copy, look or
 /// close do not. None of them does anything yet, asked or not.

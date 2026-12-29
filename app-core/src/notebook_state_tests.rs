@@ -2175,6 +2175,63 @@ fn a_replaced_card_counts_up_to_the_new_one() {
     assert!(!matches!(row(&state, &by_old).sender, Sender::Contact { .. }));
 }
 
+/// A contact's card of which the chain has only the hash, taken without asking: its promise counts
+/// for the notes after it, and it is the one that a first note names.
+#[test]
+fn a_held_card_behind_a_hash_counts_for_the_notes_after_it() {
+    let mut world = World::new();
+    let bo = card(BO, 0, false);
+    let first = world.records(ANA, Some((200, 1)), &card(ANA, 0, false), true);
+    let ana = world.placed(ANA, 0, &first);
+    let before = world.public(ANA, Some((205, 1)), &[BO], "before the promise");
+    let second = world.records(ANA, Some((206, 1)), &card(ANA, 1, true), false);
+    let new = world.placed(ANA, 1, &second);
+    let setup = world.setup(ANA, Some((207, 1)), bo.card(), "the first");
+    let pair = world.pair(ANA, Some((208, 1)), (&setup, bo.card()), "the second", None);
+    // Somebody with only the spending key of Ana goes on.
+    world.sides[ANA].written = WrittenCards::new(NET);
+    let unproven = world.private(ANA, Some((209, 1)), &[bo.card()], "I am Ana", None);
+    let state = App::new(BO).knows(7, &[(&ana, true), (&new, false)]).sees(&world);
+    let senders = [&before, &setup, &pair, &unproven].map(|id| row(&state, id).sender);
+    assert_eq!(senders, [from_chain(7), from_tag(7), from_tag(7), Sender::NotebookOf(7)]);
+
+    // After another card by hand the one behind the hash proves only what stands before that.
+    let coin = world.newest(ANA);
+    world.sides[ANA].chain = OpenChain::None;
+    world.sides[ANA].coins.retain(|c| c.outpoint != coin);
+    let other = world.records(ANA, Some((208, 2)), &card(ANA, 2, true), true);
+    let other = world.placed(ANA, 2, &other);
+    let state = App::new(BO).knows(7, &[(&ana, true), (&new, false), (&other, true)]).sees(&world);
+    let senders = [&before, &setup, &pair, &unproven].map(|id| row(&state, id).sender);
+    assert_eq!(senders, [from_chain(7), from_tag(7), from_tag(7), Sender::Unknown]);
+}
+
+/// The block of a card that was taken without asking goes, and the card is recorded again
+/// elsewhere on the chain. The contact gets it from the card before it.
+#[test]
+fn a_card_whose_block_goes_is_taken_again() {
+    let mut world = World::new();
+    let first = world.records(ANA, Some((200, 1)), &card(ANA, 0, true), true);
+    let ana = world.placed(ANA, 0, &first);
+    let mut old = world.clone();
+    let gone = old.records(ANA, Some((205, 1)), &card(ANA, 1, true), true);
+    let gone = old.placed(ANA, 1, &gone);
+    world.public(ANA, Some((205, 1)), &[], "instead of it");
+    let state = App::new(BO).knows(7, &[(&ana, true), (&gone, false)]).sees(&world);
+    assert_eq!((state.contacts[0].chain, state.contacts[0].taken.len()), (ContactChain::NotRecorded, 0));
+
+    let again = world.records(ANA, Some((206, 1)), &card(ANA, 1, true), true);
+    let again = world.placed(ANA, 1, &again);
+    let state = App::new(BO).knows(7, &[(&ana, true), (&gone, false)]).sees(&world);
+    assert_eq!(state.contacts[0].chain, ContactChain::Checked);
+    assert!(state.contacts[0].taken == [again.clone()] && state.contacts[0].not_taken.is_none());
+    let state = App::new(BO).knows(7, &[(&ana, true), (&gone, false), (&again, false)]).sees(&world);
+    assert!(state.contacts[0].chain == ContactChain::Checked && state.contacts[0].taken.is_empty());
+    // One that was taken by hand never goes back to the chain before it.
+    let state = App::new(BO).knows(7, &[(&ana, true), (&gone, true)]).sees(&world);
+    assert_eq!((state.contacts[0].chain, state.contacts[0].taken.len()), (ContactChain::NotRecorded, 0));
+}
+
 /// Every card from before one that the user took by hand proves only what stands before that
 /// one, also those that were replaced without asking, and before each further one taken by
 /// hand. The places are those of the vectors.

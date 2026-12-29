@@ -9,8 +9,10 @@ use super::*;
 use crate::copy::notebooks as text;
 use crate::view::*;
 use crate::{NbkAction, TestHost};
+use app_core::notebook_cards::WhyRecord;
 use app_core::notebook_state as engine;
 use app_core::notebook_store as store;
+use app_core::notes_core::note_format::parse::ParsedTx;
 use std::sync::Arc;
 
 pub(super) fn boot(new_notebooks: bool) -> State {
@@ -30,7 +32,7 @@ pub(super) fn every_action() -> Vec<NbkAction> {
         WriteNote, AddContact(1), AddAddress("a".into()), RemoveRecipient("a".into()), RecipientSats("a".into(), 294),
         SetReaders(NbkReaders::Everyone), NoteText("a".into()), PasswordOn(true), NotePassword("a".into()),
         PasswordCost(NbkPasswordCost::Maximum), BringCard(true), FeeSpeed(NbkFeeSpeed::Fast), FeeRate(2_000),
-        AskForCard("a".into()), ReviewNote, Send("a".into()), Answer(NbkAsk::PayAgain, NbkAnswer::PayAgain),
+        AskForCard("a".into()), ReviewNote, Send("a".into()), Answer("a".into(), NbkAsk::PayAgain, NbkAnswer::PayAgain),
         SendAgain("a".into()), Faster("a".into()),
     ]
 }
@@ -110,6 +112,31 @@ fn goes_on(so: &engine::GoesOn) -> Option<(NbkWhy, NbkStops)> {
     }
 }
 
+/// What a refused store stops. After `Waits` and `TellFirst` the engine sends nothing at all
+/// (`Book::may_go`), whatever it was asked for; the rest here is about the cards.
+fn card_store_stops(why: &store::StoreError) -> NbkStops {
+    match why {
+        store::StoreError::Waits | store::StoreError::TellFirst => NbkStops::Everything,
+        store::StoreError::Disk(_)
+        | store::StoreError::Busy
+        | store::StoreError::Backup(_)
+        | store::StoreError::Changed
+        | store::StoreError::NotShown(_)
+        | store::StoreError::Refused(_)
+        | store::StoreError::Addresses(_) => NbkStops::PrivateNotes,
+    }
+}
+
+/// `notebook_cards::record_first`: the own card is of no use to a contact.
+fn record_first(why: WhyRecord) -> (NbkWhy, NbkStops) {
+    let why = match why {
+        WhyRecord::ChainIsNotOpen => NbkWhy::CardChainNotOpen,
+        WhyRecord::WithoutProof => NbkWhy::CardWithoutProof,
+        WhyRecord::CannotName => NbkWhy::CardNameNeeded,
+    };
+    (why, NbkStops::PrivateNotes)
+}
+
 fn cards(list: &engine::CardList) -> Option<(NbkWhy, NbkStops)> {
     let why = match list {
         engine::CardList::Known => return None,
@@ -118,14 +145,14 @@ fn cards(list: &engine::CardList) -> Option<(NbkWhy, NbkStops)> {
             engine::CardsNotKnown::NoAnswer(why) => no_answer(*why),
             engine::CardsNotKnown::CannotName => NbkWhy::CardNameNeeded,
             engine::CardsNotKnown::LacksOne => NbkWhy::CardMissing,
-            engine::CardsNotKnown::Store(why) => store_refused(why),
+            engine::CardsNotKnown::Store(why) => return Some((store_refused(why), card_store_stops(why))),
         },
     };
     Some((why, NbkStops::PrivateNotes))
 }
 
-/// `GoesOn`, `CardList` and a refused store: each reason has its own fact, and each fact but the
-/// two of the contact card (`notebook_cards::WhyRecord`, on a branch of its own) comes from one.
+/// `GoesOn`, `CardList`, a refused store and `WhyRecord`: each reason has its own fact, and each
+/// fact comes from one. Only that a card cannot be named is said by two parts of the engine.
 #[test]
 fn each_reason_of_the_engine_has_one_fact() {
     use engine::{CardList, CardsNotKnown, GoesOn, NoAnswer, WhyNew};
@@ -149,6 +176,18 @@ fn each_reason_of_the_engine_has_one_fact() {
     shown.dedup();
     assert_eq!((all, shown.len()), (20, 20), "two reasons share a fact");
 
+    let record = [WhyRecord::ChainIsNotOpen, WhyRecord::WithoutProof, WhyRecord::CannotName].map(record_first);
+    assert!(record.iter().all(|(_, stops)| *stops == NbkStops::PrivateNotes));
+    assert_eq!(Some(record[2]), cards(&CardList::NotKnown(CardsNotKnown::CannotName)), "one question, twice asked for");
+    shown.extend(record.iter().map(|(why, _)| format!("{why:?}")));
+    shown.sort();
+    shown.dedup();
+    let source = include_str!("../view/nbk.rs");
+    let body = source.split("pub enum NbkWhy {\n").nth(1).unwrap().split("\n}\n").next().unwrap();
+    let mut listed: Vec<_> = body.lines().map(str::trim).filter(|l| !l.starts_with("//")).map(|l| l.trim_end_matches(',')).collect();
+    listed.sort();
+    assert_eq!(shown, listed, "a fact that no reason of the engine leads to");
+
     assert_eq!(goes_on(&GoesOn::NewChain(WhyNew::First)), None);
     assert_eq!(cards(&CardList::Known), None);
     // The same reason stops less when it is only about the cards.
@@ -157,7 +196,9 @@ fn each_reason_of_the_engine_has_one_fact() {
     }
     for why in refused() {
         let fact = store_refused(&why);
-        assert_eq!(cards(&CardList::NotKnown(CardsNotKnown::Store(why))), Some((fact, NbkStops::PrivateNotes)));
+        let nothing_goes = matches!(fact, NbkWhy::EarlierNotSure | NbkWhy::LostNotTold);
+        let stops = if nothing_goes { NbkStops::Everything } else { NbkStops::PrivateNotes };
+        assert_eq!(cards(&CardList::NotKnown(CardsNotKnown::Store(why))), Some((fact, stops)));
     }
 }
 
@@ -241,36 +282,136 @@ fn why_lost(why: store::WhyLost) -> NbkWhyLost {
     }
 }
 
-/// What a row says of each sender of the engine. Only a proven one is named alone.
-#[test]
-fn a_name_stands_alone_only_for_a_proven_sender() {
-    use engine::{By, NotSure, Sender};
-    let person = |contact| NbkPerson { contact, name: "Ana".into() };
-    let line = |s: Sender, why: Option<NotSure>, by_you: NbkByYou| text::from_line(&from(&s, person), why.map(not_sure), &by_you);
-    let nothing = || NbkByYou::Nothing;
-    let by_tag = Sender::Contact { contact: 1, by: By::Tag };
-    assert_eq!(line(by_tag, None, nothing()), "From Ana");
-    let by_chain = |names_another_card| Sender::Contact { contact: 1, by: By::Chain { names_another_card } };
-    assert_eq!(line(by_chain(false), None, nothing()), "From Ana");
-    assert_eq!(line(by_chain(false), Some(NotSure::Waiting), nothing()), "From Ana · not proven yet");
-    assert!(text::from_detail(&from(&by_chain(true), person), None).contains("another contact card"));
-
-    let why = [
-        NotSure::Waiting, NotSure::NotChecked, NotSure::ServerContradictsItself, NotSure::ChainBroken, NotSure::ChainEnded,
-        NotSure::SeveralContacts, NotSure::NotOnChain,
+/// Every sender that the engine can name, of the contact 1.
+fn every_sender() -> Vec<engine::Sender> {
+    use engine::{By, Sender};
+    let by = |by| Sender::Contact { contact: 1, by };
+    let all = vec![
+        by(By::Tag), by(By::Chain { names_another_card: false }), by(By::Chain { names_another_card: true }), Sender::Myself,
+        Sender::NotebookOf(1), Sender::SaysItIsFrom(1), Sender::Unknown, Sender::NotOpen { notebook_of: Some(1) },
+        Sender::NotOpen { notebook_of: None },
     ];
-    for unproven in [
-        || Sender::NotebookOf(1), || Sender::SaysItIsFrom(1), || Sender::Unknown, || Sender::NotOpen { notebook_of: Some(1) },
-        || Sender::NotOpen { notebook_of: None },
-    ] {
-        for why in why.iter().copied().map(Some).chain([None]) {
-            for by_you in [nothing(), NbkByYou::Verified, NbkByYou::Picked { person: person(1) }] {
-                let said = line(unproven(), why, by_you);
-                assert!(said != "From Ana" && said != "Ana", "{said}");
+    // A new sender stops here from compiling, and joins the list.
+    for sender in &all {
+        match sender {
+            Sender::Contact { by: By::Tag | By::Chain { .. }, .. } | Sender::Myself | Sender::NotebookOf(_)
+            | Sender::SaysItIsFrom(_) | Sender::Unknown | Sender::NotOpen { .. } => {}
+        }
+    }
+    all
+}
+
+fn every_doubt() -> Vec<Option<engine::NotSure>> {
+    use engine::NotSure::*;
+    let all = [Waiting, NotChecked, ServerContradictsItself, ChainBroken, ChainEnded, SeveralContacts, NotOnChain];
+    for why in all {
+        match why {
+            Waiting | NotChecked | ServerContradictsItself | ChainBroken | ChainEnded | SeveralContacts | NotOnChain => {}
+        }
+    }
+    all.into_iter().map(Some).chain([None]).collect()
+}
+
+/// What stands before a name that is not proven. Each says so by itself, without what follows.
+const DOUBTS: [&str; 5] = ["Not proven yet: ", "Not proven: ", "Says it’s from ", "Verified by you: ", "Picked by you: "];
+
+/// All combinations: only a proven sender begins like one, any other name comes after the doubt
+/// (so a row that is cut off still has it), and there is a reason under it.
+#[test]
+fn a_name_that_is_not_proven_comes_after_the_doubt() {
+    let person = |contact| NbkPerson { contact, name: if contact == 1 { "Ana" } else { "Ben" }.into() };
+    let mut seen = std::collections::BTreeMap::<&str, u32>::new();
+    for sender in every_sender() {
+        for why in every_doubt() {
+            for by_you in [NbkByYou::Nothing, NbkByYou::Verified, NbkByYou::Picked { person: person(2) }] {
+                let n = NbkNote::sent_by(from(&sender, person), why.map(not_sure), by_you.clone());
+                let case = format!("{sender:?} {why:?} {by_you:?}: {:?}, {:?}", n.from_line, n.from_detail);
+                let proven = matches!(sender, engine::Sender::Contact { .. }) && why.is_none();
+                assert_eq!(n.proven, proven, "{case}");
+                assert_eq!(n.from_line.starts_with("From"), proven, "{case}");
+                if let Some(why) = why {
+                    let reason = text::from_detail(&NbkFrom::Unknown, Some(not_sure(why)), &NbkByYou::Nothing);
+                    assert!(!reason.is_empty() && n.from_detail.ends_with(&reason), "{case}: the reason");
+                }
+                if proven {
+                    assert_eq!(n.from_line, "From Ana", "{case}");
+                    *seen.entry("proven").or_default() += 1;
+                } else if sender == engine::Sender::Myself {
+                    assert_eq!(n.from_line, "You", "{case}");
+                } else if n.from_line != "Unknown sender" {
+                    let doubt = DOUBTS.iter().find(|d| n.from_line.starts_with(**d)).unwrap_or_else(|| panic!("{case}"));
+                    let name = n.from_line.strip_prefix(doubt).unwrap();
+                    assert!(name.starts_with(if *doubt == "Picked by you: " { "Ben" } else { "Ana" }), "{case}");
+                    assert!(!n.from_detail.is_empty(), "{case}: no reason");
+                    *seen.entry(doubt).or_default() += 1;
+                } else {
+                    assert!(!n.from_detail.contains("Ana") && !n.from_detail.contains("Ben"), "{case}");
+                }
             }
         }
     }
-    assert_eq!(line(Sender::SaysItIsFrom(1), None, NbkByYou::Verified), "From Ana · verified by you");
+    assert_eq!(seen.len(), DOUBTS.len() + 1, "{seen:?}");
+}
+
+/// The rest that a sender is said with.
+#[test]
+fn the_warnings_about_a_sender_say_what_the_engine_found() {
+    use engine::{By, NotSure, Sender};
+    let person = |contact| NbkPerson { contact, name: "Ana".into() };
+    let detail = |s: Sender, why: Option<NotSure>, by_you| NbkNote::sent_by(from(&s, person), why.map(not_sure), by_you).from_detail;
+    let other_card = Sender::Contact { contact: 1, by: By::Chain { names_another_card: true } };
+    assert!(detail(other_card, None, NbkByYou::Nothing).contains("another contact card"));
+    assert_eq!(detail(Sender::NotebookOf(1), None, NbkByYou::Nothing), "Sent from Ana’s notebook. The sender cannot be checked.");
+    let picked = NbkByYou::Picked { person: person(2) };
+    assert_eq!(detail(Sender::Unknown, None, picked), "You picked this name. The sender cannot be checked.");
+    // Only a holder of the phrase can have done these, so it says what else that can mean.
+    for why in [NbkWhy::ChainBroken, NbkWhy::ChainPassedOn, NbkWhy::CardWithoutProof] {
+        let said = text::waits_for(why, NbkStops::Nothing).notice.text;
+        assert!(said.contains("If ") && said.contains("somebody else may have your"), "{why:?}: {said}");
+    }
+}
+
+/// Whom an own transaction pays: each output but the data and what comes back to the owner.
+fn paid(
+    tx: &ParsedTx,
+    network: bitcoin::Network,
+    is_own: impl Fn(&[u8]) -> bool,
+    contact: impl Fn(&[u8]) -> Option<NbkPerson>,
+) -> Vec<NbkPaid> {
+    let others = tx.outputs().iter().filter(|o| !o.script_pubkey.starts_with(&[0x6a]) && !is_own(&o.script_pubkey));
+    others
+        .map(|o| {
+            let script = bitcoin::Script::from_bytes(&o.script_pubkey);
+            let address = bitcoin::Address::from_script(script, network).map(|a| a.to_string()).unwrap_or_default();
+            let person = contact(&o.script_pubkey);
+            NbkPaid { line: text::paid_line(person.as_ref(), &address, o.value), person, address, sats: o.value }
+        })
+        .collect()
+}
+
+/// The engine has whom a waiting or a lost transaction pays: in the transaction that it keeps.
+#[test]
+fn whom_a_waiting_or_lost_transaction_pays_is_in_the_journal() {
+    use bitcoin::{Amount, ScriptBuf, TxOut};
+    // This compiles: both carry the transaction.
+    let _of_waiting = |e: &store::Entry| paid(e.transaction(), bitcoin::Network::Regtest, |_| false, |_| None);
+    let _of_lost = |l: &store::Lost| paid(l.entry.transaction(), bitcoin::Network::Regtest, |_| false, |_| None);
+
+    let script = |n: u8| ScriptBuf::from_bytes([&[0, 20][..], &[n; 20]].concat());
+    let out = |sats, script_pubkey| TxOut { value: Amount::from_sat(sats), script_pubkey };
+    let tx = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn::default()],
+        output: vec![out(0, ScriptBuf::from_bytes(vec![0x6a, 1, 7])), out(1_000, script(1)), out(330, script(2)), out(9_000, script(3))],
+    };
+    let tx = ParsedTx::parse(&bitcoin::consensus::serialize(&tx)).unwrap();
+    let ana = |s: &[u8]| (s == script(1).as_bytes()).then(|| NbkPerson { contact: 1, name: "Ana".into() });
+    let found = paid(&tx, bitcoin::Network::Regtest, |s| s == script(3).as_bytes(), ana);
+    let lines: Vec<_> = found.iter().map(|p| p.line.as_str()).collect();
+    let nobody = bitcoin::Address::from_script(&script(2), bitcoin::Network::Regtest).unwrap().to_string();
+    assert_eq!(lines, ["1,000 sats to Ana".to_string(), format!("330 sats to {nobody}")]);
+    assert_eq!(found.iter().map(|p| p.sats).collect::<Vec<_>>(), [1_000, 330]);
 }
 
 /// The rest of a row of the engine: nothing is lost on the way.

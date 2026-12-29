@@ -292,6 +292,15 @@ fn the_numbers_are_those_of_the_engine() {
     }
 }
 
+/// The total is what the engine says leaves, also where that is more than the fee and the
+/// recipients.
+#[test]
+fn the_total_is_not_added_up_from_its_parts() {
+    let of = |leaving| text::costs(Some(600), Some(2_000), &[], Some(294), leaving, Some(10_000));
+    assert_eq!((of(Some(1_000)).total, of(Some(1_000)).stays), (Some(1_000), Some(9_000)));
+    assert_eq!((of(None).total, of(None).stays), (None, None));
+}
+
 /// No two problems of the engine look the same here, and each says that nothing was sent.
 #[test]
 fn each_problem_of_the_engine_has_one_fact() {
@@ -353,22 +362,26 @@ fn each_refusal_of_the_engine_has_a_text() {
 fn what_the_bytes_say_decides_the_words_and_the_button() {
     use confirm::What as W;
     let line = |is: &W, to: &[&str]| text::what_line(&what(is), &to.iter().map(|t| t.to_string()).collect::<Vec<_>>());
-    let contacts = |password| W::ToContacts { recipients: 2, password, with_earlier_key: true };
+    let contacts = |password| W::ToContacts { recipients: 2, password, with_earlier_key: false };
     assert_eq!(line(&contacts(false), &["Ana", "Ben"]), "Private note to Ana and Ben. Only you, Ana and Ben can read it.");
     assert!(line(&contacts(true), &["Ana", "Ben"]).ends_with("They need the password too."));
+    // A key that is used again is said, and what the password still does.
+    let again = |password| line(&W::ToContacts { recipients: 1, password, with_earlier_key: true }, &["Ana"]);
+    assert!(again(false).starts_with("Private note to Ana. ") && again(false).ends_with("can read this one too."));
+    assert!(again(true).contains("They need the password too. It uses the key") && again(true).ends_with("needs only the password to read this one."));
     for private in [contacts(false), contacts(true), W::Myself { password: false }, W::Myself { password: true }] {
         assert_eq!(text::send_button(&what(&private)), "Send private note");
-        assert!(text::hides_review(&what(&private)));
+        assert!(what(&private).hides_page());
     }
     // These are sent from other pages, or not at all.
     for other in [W::Payment { keeps_chain: true }, W::End, W::CannotSend(confirm::CannotSend::NotANote), W::CannotSend(confirm::CannotSend::BadCard)] {
         assert_eq!(text::send_button(&what(&other)), "");
-        assert!(text::hides_review(&what(&other)));
+        assert!(what(&other).hides_page());
     }
     // Nobody can make a `PublicText` out of the engine, so the public one is named here.
     let public = |behind| NbkWhat::Public { behind };
     assert_eq!(text::send_button(&public(NbkBehind::Nothing)), "Publish public note");
-    assert!(!text::hides_review(&public(NbkBehind::Nothing)));
+    assert!(!public(NbkBehind::Nothing).hides_page());
     let pointer = behind(&Some(confirm::Behind::CardPointer(std::array::from_fn(|i| i as u8))));
     assert!(matches!(&pointer, NbkBehind::CardPointer { id } if id.starts_with("1f1e") && id.ends_with("0100")));
     assert!(text::what_detail(&public(pointer)).contains("contact card"));
@@ -430,7 +443,7 @@ fn each_kind_of_note_has_its_button() {
     ] {
         let page = readers(&note);
         assert_eq!(text::review_button(page), button);
-        assert_eq!(text::hides_write(page), button == "Review private note");
+        assert_eq!(page.hides_page(), button == "Review private note");
     }
 }
 
@@ -455,25 +468,19 @@ fn back_leaves_each_page_to_where_it_came_from() {
     }
 }
 
-/// Text and password are in the actions, and `Debug` of an action, as a log would print it, has
-/// neither.
+/// Text, password and a pasted address (which can be anything that was in the clipboard) are in the
+/// actions, and `Debug` of an action, as a log would print it, has none of them.
 #[test]
 fn no_action_prints_the_text_or_the_password() {
-    let typed = [NbkAction::NoteText("PRIVATE WORDS".into()), NbkAction::NotePassword("PRIVATE WORDS".into())];
+    let typed = [
+        NbkAction::NoteText("PRIVATE WORDS".into()),
+        NbkAction::NotePassword("PRIVATE WORDS".into()),
+        NbkAction::AddAddress("PRIVATE WORDS".into()),
+    ];
     for action in typed {
         assert!(every_action().iter().any(|a| std::mem::discriminant(a) == std::mem::discriminant(&action)));
         for said in [format!("{action:?}"), format!("{:?}", crate::Action::Nbk(action.clone())), format!("{action:#?}")] {
             assert!(!said.contains("PRIVATE") && said.contains("redacted"), "{said}");
         }
-    }
-}
-
-/// Nothing answers yet, so none of them asks for the key. A list without a rest arm is in
-/// `unlock.rs`; when one is wired, this test has to change with it.
-#[test]
-fn no_action_asks_for_the_key_yet() {
-    let st = boot(true);
-    for action in every_action() {
-        assert!(!super::unlock::needs_seed(&crate::Action::Nbk(action.clone()), &st), "{action:?}");
     }
 }

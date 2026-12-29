@@ -1116,14 +1116,15 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Idea for the garden: beans along the wall.",
+                text_len: 42,
                 place: Waiting,
                 place_line: "Pending",
                 block_time: None,
@@ -1134,20 +1135,21 @@ Views {
                 from: Contact {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                     proof: SenderProof,
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "From Ana",
-                from_detail: "",
+                proven: true,
+                from_line_len: 8,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "The keys are under the blue pot.",
+                text_len: 32,
                 place: InBlock {
                     height: 231408,
                     confirmations: Some(
@@ -1165,21 +1167,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     NotOnChain,
                 ),
                 by_you: Nothing,
-                from_line: "Says it’s from Ana",
-                from_detail: "The sender cannot be checked. It does not come from the notebook of any contact card you have.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 94,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Can you bring the ladder?",
+                text_len: 25,
                 place: Final {
                     height: 231390,
                 },
@@ -1194,12 +1197,13 @@ Views {
                 from: Unknown,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Public,
                 kind_line: "Public",
                 closed: None,
-                text: "I can lend you the 50 until Friday.",
+                text_len: 35,
                 place: Final {
                     height: 231301,
                 },
@@ -1214,21 +1218,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     NotOnChain,
                 ),
                 by_you: Verified,
-                from_line: "From Ana · verified by you",
-                from_detail: "The sender cannot be checked. It does not come from the notebook of any contact card you have.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 94,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Dinner moved to eight.",
+                text_len: 22,
                 place: Final {
                     height: 231282,
                 },
@@ -1243,12 +1248,13 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: Public,
                 kind_line: "Public",
                 closed: None,
-                text: "Happy birthday, Ben!",
+                text_len: 20,
                 place: Final {
                     height: 230990,
                 },
@@ -1265,6 +1271,7 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        shows_private_text: true,
         unfinished: false,
         waits_for: [],
         waiting: [],
@@ -1298,12 +1305,13 @@ Views {
     nbk_write: NbkWriteView {
         number: 0,
         name: "",
-        private_text: false,
+        shows_private_text: false,
         recipients: [],
         readers: NotChosen,
-        readers_line: "",
-        readers_detail: "",
+        readers_line_len: 0,
+        readers_detail_len: 0,
         ask_card_button: "",
+        fields: Clear,
         text: <redacted, 0 bytes>,
         password_state: Off,
         password: <redacted, 0 bytes>,
@@ -1321,28 +1329,28 @@ Views {
             lines: [],
         },
         cost_line: "",
-        cost_detail: "",
+        cost_detail_len: 0,
         warnings: [],
         review_button: "",
         can_review: false,
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
         question: NbkQuestion {
             ask: Nothing,
             title: "",
-            text: "",
+            text_len: 0,
             answers: [],
         },
     },
     nbk_review: NbkReviewView {
         number: 0,
         name: "Everything I want to remember about the winter we walked along the coast",
-        private_text: true,
+        shows_private_text: true,
         of: NewNote,
         of_text: "",
         id: "5583e3d7d2c8e911484df4c26bd56f3779e771ce2e12313ef0db375fe7a4a659",
@@ -1351,7 +1359,7 @@ Views {
             password: true,
             with_earlier_key: false,
         },
-        what_line: "Private note to Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh. Only you, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh can read it. They need the password too.",
+        what_line_len: 567,
         what_detail: "Anyone can still see that this notebook sent something to an address, and when.",
         text_from: OpenedAgain,
         text_label: "Your note",
@@ -1376,25 +1384,25 @@ Views {
             lines: [
                 NbkCostLine {
                     kind: NetworkFee,
-                    label: "Network fee",
+                    label_len: 11,
                     amount: "9,876 sats",
                     fiat: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
-                    label: "Sent to Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh",
+                    label_len: 257,
                     amount: "2,352 sats",
                     fiat: "",
                 },
                 NbkCostLine {
                     kind: Total,
-                    label: "Total",
+                    label_len: 5,
                     amount: "12,228 sats",
                     fiat: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
-                    label: "Stays in your notebook",
+                    label_len: 22,
                     amount: "12,072 sats",
                     fiat: "",
                 },
@@ -1418,8 +1426,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1428,8 +1436,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1438,8 +1446,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1448,8 +1456,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1458,8 +1466,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1468,8 +1476,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1478,8 +1486,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1488,8 +1496,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1498,8 +1506,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1508,8 +1516,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1518,8 +1526,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1528,8 +1536,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1538,8 +1546,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1548,8 +1556,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1558,8 +1566,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1568,8 +1576,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1578,8 +1586,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1588,8 +1596,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1598,8 +1606,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1608,8 +1616,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1618,8 +1626,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1628,8 +1636,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1638,8 +1646,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1648,8 +1656,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1658,8 +1666,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1668,8 +1676,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1678,8 +1686,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1688,8 +1696,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1698,8 +1706,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1708,8 +1716,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1718,8 +1726,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1728,8 +1736,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1738,8 +1746,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1748,8 +1756,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1758,8 +1766,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1768,8 +1776,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1778,8 +1786,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1788,8 +1796,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1798,8 +1806,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1808,8 +1816,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1818,8 +1826,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1828,8 +1836,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1838,8 +1846,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1848,8 +1856,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1858,8 +1866,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1868,8 +1876,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1878,8 +1886,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1888,8 +1896,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1898,8 +1906,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1908,8 +1916,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1918,8 +1926,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1928,8 +1936,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1938,8 +1946,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1948,8 +1956,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1958,8 +1966,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1968,8 +1976,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1978,8 +1986,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1988,8 +1996,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -1998,8 +2006,8 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Data {
@@ -2008,106 +2016,108 @@ Views {
                     ),
                 },
                 sats: 0,
-                address: "",
-                line: "The note, 80 bytes",
+                address_len: 0,
+                line_len: 18,
             },
             NbkOutput {
                 role: Recipient {
-                    name: Some(
-                        "Alexandrina Featherstonehaugh",
+                    name_len: Some(
+                        29,
                     ),
                 },
                 sats: 294,
-                address: "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj",
-                line: "294 sats to Alexandrina Featherstonehaugh",
+                address_len: 44,
+                line_len: 41,
             },
             NbkOutput {
                 role: Recipient {
-                    name: Some(
-                        "Alexandrina Featherstonehaugh",
+                    name_len: Some(
+                        29,
                     ),
                 },
                 sats: 294,
-                address: "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj",
-                line: "294 sats to Alexandrina Featherstonehaugh",
+                address_len: 44,
+                line_len: 41,
             },
             NbkOutput {
                 role: Recipient {
-                    name: Some(
-                        "Alexandrina Featherstonehaugh",
+                    name_len: Some(
+                        29,
                     ),
                 },
                 sats: 294,
-                address: "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj",
-                line: "294 sats to Alexandrina Featherstonehaugh",
+                address_len: 44,
+                line_len: 41,
             },
             NbkOutput {
                 role: Recipient {
-                    name: Some(
-                        "Alexandrina Featherstonehaugh",
+                    name_len: Some(
+                        29,
                     ),
                 },
                 sats: 294,
-                address: "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj",
-                line: "294 sats to Alexandrina Featherstonehaugh",
+                address_len: 44,
+                line_len: 41,
             },
             NbkOutput {
                 role: Recipient {
-                    name: Some(
-                        "Alexandrina Featherstonehaugh",
+                    name_len: Some(
+                        29,
                     ),
                 },
                 sats: 294,
-                address: "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj",
-                line: "294 sats to Alexandrina Featherstonehaugh",
+                address_len: 44,
+                line_len: 41,
             },
             NbkOutput {
                 role: Recipient {
-                    name: Some(
-                        "Alexandrina Featherstonehaugh",
+                    name_len: Some(
+                        29,
                     ),
                 },
                 sats: 294,
-                address: "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj",
-                line: "294 sats to Alexandrina Featherstonehaugh",
+                address_len: 44,
+                line_len: 41,
             },
             NbkOutput {
                 role: Recipient {
-                    name: Some(
-                        "Alexandrina Featherstonehaugh",
+                    name_len: Some(
+                        29,
                     ),
                 },
                 sats: 294,
-                address: "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj",
-                line: "294 sats to Alexandrina Featherstonehaugh",
+                address_len: 44,
+                line_len: 41,
             },
             NbkOutput {
                 role: Recipient {
-                    name: Some(
-                        "Alexandrina Featherstonehaugh",
+                    name_len: Some(
+                        29,
                     ),
                 },
                 sats: 294,
-                address: "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj",
-                line: "294 sats to Alexandrina Featherstonehaugh",
+                address_len: 44,
+                line_len: 41,
             },
             NbkOutput {
                 role: Change,
                 sats: 12072,
-                address: "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh",
-                line: "12,072 sats back to this notebook",
+                address_len: 44,
+                line_len: 33,
             },
         ],
         vsize: 4938,
         lock_time: Nothing,
         details_line: "1 in, 69 out",
         warnings: [],
+        first: No,
         first_note: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
+        brings_card: Nothing,
         brings_card_text: "",
         stays: NbkStays {
             sats: 0,
@@ -2121,14 +2131,14 @@ Views {
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
         question: NbkQuestion {
             ask: Nothing,
             title: "",
-            text: "",
+            text_len: 0,
             answers: [],
         },
     },
@@ -2167,9 +2177,89 @@ Views {
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
     },
 }
+note: "You" / "" / "Idea for the garden: beans along the wall."
+note: "From Ana" / "" / "The keys are under the blue pot."
+note: "Says it’s from Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Can you bring the ladder?"
+note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
+note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
+note: "You" / "" / "Happy birthday, Ben!"
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "294 sats to Alexandrina Featherstonehaugh" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+output: "294 sats to Alexandrina Featherstonehaugh" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+output: "294 sats to Alexandrina Featherstonehaugh" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+output: "294 sats to Alexandrina Featherstonehaugh" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+output: "294 sats to Alexandrina Featherstonehaugh" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+output: "294 sats to Alexandrina Featherstonehaugh" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+output: "294 sats to Alexandrina Featherstonehaugh" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+output: "294 sats to Alexandrina Featherstonehaugh" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+output: "12,072 sats back to this notebook" / "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh"
+cost: "Network fee"
+cost: "Sent to Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh"
+cost: "Total"
+cost: "Stays in your notebook"
+says: "Private note to Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh. Only you, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh can read it. They need the password too."

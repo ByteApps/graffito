@@ -102,11 +102,6 @@ pub(crate) fn list() -> NbkListView {
 fn note(n: u64, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou, kind: NbkKind, body: &str, place: NbkPlace) -> NbkNote {
     NbkNote {
         id: id(n),
-        from_line: text::from_line(&from, not_sure, &by_you),
-        from_detail: text::from_detail(&from, not_sure),
-        from,
-        not_sure,
-        by_you,
         kind,
         kind_line: text::kind_line(kind).into(),
         closed: None,
@@ -115,6 +110,7 @@ fn note(n: u64, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou, k
         place_line: text::place_line(place),
         block_time: None,
         unread: false,
+        ..NbkNote::sent_by(from, not_sure, by_you)
     }
 }
 
@@ -141,7 +137,7 @@ pub(crate) fn notebook() -> NbkView {
     let ana = person(1, "Ana");
     let mut b = NbkView { number: 0, name: "Diary".into(), can_add_bitcoin: true, ..Default::default() };
     set_sats(&mut b, Some(24_300));
-    b.notes = vec![
+    let mut notes = vec![
         note(6, NbkFrom::Myself, None, nothing.clone(), PRIVATE, "Idea for the garden: beans along the wall.", NbkPlace::Waiting),
         note(1, NbkFrom::Contact { person: ana.clone(), proof: NbkProof::SenderProof }, None, nothing.clone(), PRIVATE, "The keys are under the blue pot.", NbkPlace::InBlock { height: 231_408, confirmations: Some(3) }),
         NbkNote {
@@ -154,9 +150,10 @@ pub(crate) fn notebook() -> NbkView {
     ];
     // Dec 27, 14:05 and 11:20, Dec 26, 20:02 and 16:45, Dec 24, 18:12, UTC. The first one waits.
     let times = [1_798_380_300, 1_798_370_400, 1_798_315_320, 1_798_303_500, 1_798_135_920];
-    for (note, time) in b.notes.iter_mut().skip(1).zip(times) {
+    for (note, time) in notes.iter_mut().skip(1).zip(times) {
         note.block_time = Some(time);
     }
+    b.set_notes(notes);
     set_status(&mut b, NbkStatus::UpToDate);
     b
 }
@@ -174,14 +171,18 @@ fn needs_owner(b: &mut NbkView, waits_for: Vec<NbkWaitsFor>) {
     b.waits_for = waits_for;
 }
 
-pub(crate) fn waiting(n: u64, what: NbkSent, sent: bool, give_up: NbkGiveUp) -> NbkWaiting {
-    let what_line = text::sent_line(what).into();
-    let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
-    NbkWaiting { id: id(n), what, what_line, sent, text: text::waiting_text(sent, give_up).into(), give_up, offer }
+fn paid(who: Option<NbkPerson>, address: &str, sats: u64) -> NbkPaid {
+    NbkPaid { line: text::paid_line(who.as_ref(), address, sats), person: who, address: address.into(), sats }
 }
 
-fn lost(n: u64, what: NbkSent, why: NbkWhyLost) -> NbkLost {
-    NbkLost { id: id(n), what, what_line: text::sent_line(what).into(), why, text: text::lost_text(why) }
+pub(crate) fn waiting(n: u64, what: NbkSent, paid: Vec<NbkPaid>, sent: bool, give_up: NbkGiveUp) -> NbkWaiting {
+    let what_line = text::sent_line(what).into();
+    let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
+    NbkWaiting { id: id(n), what, what_line, paid, sent, text: text::waiting_text(sent, give_up).into(), give_up, offer }
+}
+
+fn lost(n: u64, what: NbkSent, paid: Vec<NbkPaid>, why: NbkWhyLost) -> NbkLost {
+    NbkLost { id: id(n), what, what_line: text::sent_line(what).into(), paid, why, text: text::lost_text(why) }
 }
 
 fn card(n: u64, known: Option<(u8, &str)>) -> NbkCard {
@@ -314,6 +315,7 @@ fn notebook_state(name: &str) -> NbkView {
     use NbkStops::*;
     let mut b = notebook();
     let own_node = true;
+    let (ana, ben) = (|| Some(person(1, "Ana")), || Some(person(2, "Ben")));
     let because = |stops, why: &[NbkWhy]| why.iter().map(|w| text::waits_for(*w, stops)).collect::<Vec<_>>();
     match name {
         "empty" => {
@@ -328,7 +330,8 @@ fn notebook_state(name: &str) -> NbkView {
         "node-too-old" => b = not_known(NbkStatus::NodeCannot { why: NbkNodeCannot::TooOld }),
         "node-deleted-blocks" => b = not_known(NbkStatus::NodeCannot { why: NbkNodeCannot::OldBlocksDeleted }),
         "locked" => {
-            for n in &mut b.notes {
+            let mut notes = std::mem::take(&mut b.notes);
+            for n in &mut notes {
                 if matches!(n.kind, NbkKind::Private { .. }) {
                     let from = match n.from {
                         NbkFrom::Myself => NbkFrom::Myself,
@@ -339,6 +342,7 @@ fn notebook_state(name: &str) -> NbkView {
                     n.text = text::note_text(n.kind, n.closed, "");
                 }
             }
+            b.set_notes(notes);
             b.can_add_bitcoin = false;
             set_status(&mut b, NbkStatus::NotReadable { why: NbkNotReadable::Locked });
         }
@@ -346,27 +350,27 @@ fn notebook_state(name: &str) -> NbkView {
         "newer-app" => b = not_known(NbkStatus::NotReadable { why: NbkNotReadable::NewerApp }),
         "file-missing" => b = not_known(NbkStatus::NotReadable { why: NbkNotReadable::FileMissing }),
         "file-set-aside" => b = not_known(NbkStatus::NotReadable { why: NbkNotReadable::FileSetAside }),
-        "senders" => b.notes = every_sender(),
+        "senders" => b.set_notes(every_sender()),
         "closed-notes" => {
-            b.notes = every_closed();
+            b.set_notes(every_closed());
             b.unfinished = true;
         }
         "waiting" => {
             needs_owner(&mut b, because(Everything, &[NbkWhy::EarlierNotSure]));
             b.waiting = vec![
-                waiting(40, NbkSent::ToContacts { password: false }, true, NbkGiveUp::NotOffered),
-                waiting(41, NbkSent::Public, false, NbkGiveUp::Offered),
-                waiting(42, NbkSent::Payment, false, NbkGiveUp::AfterRestart),
-                waiting(43, NbkSent::CardHash, false, NbkGiveUp::NotOffered),
+                waiting(40, NbkSent::ToContacts { password: false }, vec![paid(ana(), A3, 1_000), paid(ben(), A5, 330)], true, NbkGiveUp::NotOffered),
+                waiting(41, NbkSent::Public, Vec::new(), false, NbkGiveUp::Offered),
+                waiting(42, NbkSent::Payment, vec![paid(None, A5, 12_500)], false, NbkGiveUp::AfterRestart),
+                waiting(43, NbkSent::CardHash, Vec::new(), false, NbkGiveUp::NotOffered),
             ];
         }
         "lost" => {
-            needs_owner(&mut b, because(UntilSeen, &[NbkWhy::LostNotTold]));
+            needs_owner(&mut b, because(Everything, &[NbkWhy::LostNotTold]));
             b.lost = vec![
-                lost(50, NbkSent::ToContacts { password: true }, NbkWhyLost::CoinSpent { confirmations: 1 }),
-                lost(51, NbkSent::Myself { password: false }, NbkWhyLost::CoinNeverMade { confirmations: 144 }),
-                lost(52, NbkSent::Card, NbkWhyLost::BuiltOnLost),
-                lost(53, NbkSent::End, NbkWhyLost::GivenUp),
+                lost(50, NbkSent::ToContacts { password: true }, vec![paid(ana(), A3, 1_000)], NbkWhyLost::CoinSpent { confirmations: 1 }),
+                lost(51, NbkSent::Myself { password: false }, Vec::new(), NbkWhyLost::CoinNeverMade { confirmations: 144 }),
+                lost(52, NbkSent::Card, Vec::new(), NbkWhyLost::BuiltOnLost),
+                lost(53, NbkSent::End, vec![paid(None, A5, 24_180)], NbkWhyLost::GivenUp),
             ];
         }
         "waits-search" => {
@@ -404,10 +408,10 @@ fn notebook_state(name: &str) -> NbkView {
             b.name = LONG_NAME.into();
             set_sats(&mut b, Some(ALL_SATS));
             let long = person(9, LONG_PERSON);
-            b.notes = vec![
+            b.set_notes(vec![
                 note(80, NbkFrom::SaysItIsFrom { person: long.clone() }, Some(NbkNotSure::ServerContradictsItself), NbkByYou::Nothing, PRIVATE, &"A long note that goes on and on. ".repeat(40), block(9_999_999)),
                 note(81, NbkFrom::Contact { person: long, proof: NbkProof::ChainNamesAnotherCard }, Some(NbkNotSure::Waiting), NbkByYou::Nothing, PRIVATE, &"Donaudampfschifffahrt".repeat(12), NbkPlace::Waiting),
-            ];
+            ]);
         }
         _ => unreachable!("{name} is in STATES"),
     }
@@ -433,6 +437,8 @@ fn every_sender() -> Vec<NbkNote> {
         (NbkFrom::Unknown, Some(NbkNotSure::SeveralContacts), nothing()),
         (NbkFrom::Unknown, None, NbkByYou::Picked { person: person(2, "Ben") }),
         (NbkFrom::Myself, None, nothing()),
+        (NbkFrom::NotebookOf { person: ana() }, None, NbkByYou::Verified),
+        (NbkFrom::SaysItIsFrom { person: ana() }, Some(NbkNotSure::NotOnChain), NbkByYou::Picked { person: person(2, "Ben") }),
     ];
     (10..)
         .zip(from)

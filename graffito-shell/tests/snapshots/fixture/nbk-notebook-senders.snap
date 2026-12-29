@@ -1116,20 +1116,21 @@ Views {
                 from: Contact {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                     proof: SenderProof,
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "From Ana",
-                from_detail: "",
+                proven: true,
+                from_line_len: 8,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231390,
                 },
@@ -1142,20 +1143,21 @@ Views {
                 from: Contact {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                     proof: Chain,
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "From Ana",
-                from_detail: "",
+                proven: true,
+                from_line_len: 8,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231389,
                 },
@@ -1168,20 +1170,21 @@ Views {
                 from: Contact {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                     proof: ChainNamesAnotherCard,
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "From Ana",
-                from_detail: "This note names another contact card. A reply goes to Ana, not to that card.",
+                proven: true,
+                from_line_len: 8,
+                from_detail_len: 76,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231388,
                 },
@@ -1194,7 +1197,7 @@ Views {
                 from: Contact {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                     proof: SenderProof,
                 },
@@ -1202,14 +1205,15 @@ Views {
                     Waiting,
                 ),
                 by_you: Nothing,
-                from_line: "From Ana · not proven yet",
-                from_detail: "Not proven before it is in a block.",
+                proven: false,
+                from_line_len: 19,
+                from_detail_len: 35,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Waiting,
                 place_line: "Pending",
                 block_time: None,
@@ -1220,19 +1224,20 @@ Views {
                 from: NotebookOf {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Sent from Ana’s notebook",
-                from_detail: "The sender cannot be checked.",
+                proven: false,
+                from_line_len: 28,
+                from_detail_len: 57,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231386,
                 },
@@ -1245,21 +1250,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     NotChecked,
                 ),
                 by_you: Nothing,
-                from_line: "Says it’s from Ana",
-                from_detail: "The sender cannot be checked. Not checked yet.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 46,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231385,
                 },
@@ -1272,21 +1278,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     ServerContradictsItself,
                 ),
                 by_you: Nothing,
-                from_line: "Says it’s from Ana",
-                from_detail: "The sender cannot be checked. Not proven. The server’s answers do not fit together.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 85,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231384,
                 },
@@ -1299,21 +1306,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     ChainBroken,
                 ),
                 by_you: Nothing,
-                from_line: "Says it’s from Ana",
-                from_detail: "The sender cannot be checked. New notes from this notebook cannot be checked. Ask for the new card.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 99,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231383,
                 },
@@ -1326,21 +1334,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     ChainEnded,
                 ),
                 by_you: Nothing,
-                from_line: "Says it’s from Ana",
-                from_detail: "The sender cannot be checked. This notebook was closed.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 55,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231382,
                 },
@@ -1353,21 +1362,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     NotOnChain,
                 ),
                 by_you: Verified,
-                from_line: "From Ana · verified by you",
-                from_detail: "The sender cannot be checked. It does not come from the notebook of any contact card you have.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 94,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231381,
                 },
@@ -1382,14 +1392,15 @@ Views {
                     SeveralContacts,
                 ),
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "It fits more than one of your contacts.",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 39,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231380,
                 },
@@ -1404,17 +1415,18 @@ Views {
                 by_you: Picked {
                     person: NbkPerson {
                         contact: 2,
-                        name: "Ben",
+                        name_len: 3,
                     },
                 },
-                from_line: "From Ben · picked by you",
-                from_detail: "",
+                proven: false,
+                from_line_len: 18,
+                from_detail_len: 51,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231379,
                 },
@@ -1427,18 +1439,78 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Hello.",
+                text_len: 6,
                 place: Final {
                     height: 231378,
                 },
                 place_line: "Block 231,378",
+                block_time: None,
+                unread: false,
+            },
+            NbkNote {
+                id: "b7b823e3a763ce2fea10cbe1a4e8235f9bd74eeac1eb4067e002a12a2a854a58",
+                from: NotebookOf {
+                    person: NbkPerson {
+                        contact: 1,
+                        name_len: 3,
+                    },
+                },
+                not_sure: None,
+                by_you: Verified,
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 57,
+                kind: Private {
+                    password: false,
+                },
+                kind_line: "Private",
+                closed: None,
+                text_len: 6,
+                place: Final {
+                    height: 231377,
+                },
+                place_line: "Block 231,377",
+                block_time: None,
+                unread: false,
+            },
+            NbkNote {
+                id: "ea10cbe1a4e8235f9bd74eeac1eb4067e002a12a2a854a584d90565bb292a526",
+                from: SaysItIsFrom {
+                    person: NbkPerson {
+                        contact: 1,
+                        name_len: 3,
+                    },
+                },
+                not_sure: Some(
+                    NotOnChain,
+                ),
+                by_you: Picked {
+                    person: NbkPerson {
+                        contact: 2,
+                        name_len: 3,
+                    },
+                },
+                proven: false,
+                from_line_len: 18,
+                from_detail_len: 116,
+                kind: Private {
+                    password: false,
+                },
+                kind_line: "Private",
+                closed: None,
+                text_len: 6,
+                place: Final {
+                    height: 231376,
+                },
+                place_line: "Block 231,376",
                 block_time: None,
                 unread: false,
             },
@@ -1449,6 +1521,7 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        shows_private_text: true,
         unfinished: false,
         waits_for: [],
         waiting: [],
@@ -1482,12 +1555,13 @@ Views {
     nbk_write: NbkWriteView {
         number: 0,
         name: "",
-        private_text: false,
+        shows_private_text: false,
         recipients: [],
         readers: NotChosen,
-        readers_line: "",
-        readers_detail: "",
+        readers_line_len: 0,
+        readers_detail_len: 0,
         ask_card_button: "",
+        fields: Clear,
         text: <redacted, 0 bytes>,
         password_state: Off,
         password: <redacted, 0 bytes>,
@@ -1505,33 +1579,33 @@ Views {
             lines: [],
         },
         cost_line: "",
-        cost_detail: "",
+        cost_detail_len: 0,
         warnings: [],
         review_button: "",
         can_review: false,
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
         question: NbkQuestion {
             ask: Nothing,
             title: "",
-            text: "",
+            text_len: 0,
             answers: [],
         },
     },
     nbk_review: NbkReviewView {
         number: 0,
         name: "",
-        private_text: false,
+        shows_private_text: false,
         of: NewNote,
         of_text: "",
         id: "",
         what: Nothing,
-        what_line: "",
+        what_line_len: 0,
         what_detail: "",
         text_from: NotShown,
         text_label: "",
@@ -1551,12 +1625,14 @@ Views {
         lock_time: Nothing,
         details_line: "",
         warnings: [],
+        first: No,
         first_note: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
+        brings_card: Nothing,
         brings_card_text: "",
         stays: NbkStays {
             sats: 0,
@@ -1570,14 +1646,14 @@ Views {
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
         question: NbkQuestion {
             ask: Nothing,
             title: "",
-            text: "",
+            text_len: 0,
             answers: [],
         },
     },
@@ -1616,9 +1692,24 @@ Views {
         refused: None,
         refused_notice: NbkNotice {
             title: "",
-            text: "",
+            text_len: 0,
             button: "",
             way_out: Nothing,
         },
     },
 }
+note: "From Ana" / "" / "Hello."
+note: "From Ana" / "" / "Hello."
+note: "From Ana" / "This note names another contact card. A reply goes to Ana, not to that card." / "Hello."
+note: "Not proven yet: Ana" / "Not proven before it is in a block." / "Hello."
+note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "Hello."
+note: "Says it’s from Ana" / "The sender cannot be checked. Not checked yet." / "Hello."
+note: "Says it’s from Ana" / "The sender cannot be checked. Not proven. The server’s answers do not fit together." / "Hello."
+note: "Says it’s from Ana" / "The sender cannot be checked. New notes from this notebook cannot be checked. Ask for the new card." / "Hello."
+note: "Says it’s from Ana" / "The sender cannot be checked. This notebook was closed." / "Hello."
+note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Hello."
+note: "Unknown sender" / "It fits more than one of your contacts." / "Hello."
+note: "Picked by you: Ben" / "You picked this name. The sender cannot be checked." / "Hello."
+note: "You" / "" / "Hello."
+note: "Verified by you: Ana" / "Sent from Ana’s notebook. The sender cannot be checked." / "Hello."
+note: "Picked by you: Ben" / "You picked this name. The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Hello."

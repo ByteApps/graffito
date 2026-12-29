@@ -33,29 +33,6 @@ fn you_and(all: &[String]) -> String {
     names(&with_you)
 }
 
-/// Whether the page is hidden from screenshots.
-pub fn hides_write(readers: NbkReaders) -> bool {
-    match readers {
-        NbkReaders::Everyone => false,
-        NbkReaders::NotChosen | NbkReaders::Contacts | NbkReaders::Myself => true,
-    }
-}
-
-/// As [`hides_write`]. What cannot be named is hidden too.
-pub fn hides_review(what: &NbkWhat) -> bool {
-    match what {
-        NbkWhat::Public { .. } => false,
-        NbkWhat::Nothing
-        | NbkWhat::ToContacts { .. }
-        | NbkWhat::Myself { .. }
-        | NbkWhat::Card { .. }
-        | NbkWhat::CardHash { .. }
-        | NbkWhat::Payment { .. }
-        | NbkWhat::End
-        | NbkWhat::CannotSend { .. } => true,
-    }
-}
-
 // --- writing ---
 
 /// `unlocked`: the recipients of whom there is no card that can be used. With one of them a note
@@ -155,10 +132,16 @@ fn cost_label(kind: NbkCostKind, to: &[String]) -> String {
     }
 }
 
-/// The whole cost, with its lines. The total is `None` if one part is. No line for recipients
-/// when there is none.
-pub fn costs(fee: Option<u64>, per_kvb: Option<u64>, to: &[String], to_recipients: Option<u64>, has: Option<u64>) -> NbkCosts {
-    let total = fee.zip(to_recipients).and_then(|(f, r)| f.checked_add(r));
+/// The whole cost, with its lines. `total` is what the owner has less afterwards: `Facts::leaving`
+/// on a review, never added up here. No line for recipients when there is none.
+pub fn costs(
+    fee: Option<u64>,
+    per_kvb: Option<u64>,
+    to: &[String],
+    to_recipients: Option<u64>,
+    total: Option<u64>,
+    has: Option<u64>,
+) -> NbkCosts {
     let stays = has.zip(total).and_then(|(h, t)| h.checked_sub(t));
     let line = |kind, amount: Option<u64>| NbkCostLine {
         kind,
@@ -397,6 +380,15 @@ pub fn question(ask: NbkAsk, without: &[String]) -> NbkQuestion {
 
 // --- reviewing ---
 
+/// What it means that one key is used again (NOTE-FORMAT 8.10).
+fn earlier_key(password: bool) -> &'static str {
+    if password {
+        " It uses the key of an earlier note again: whoever gets that key or opens that note needs only the password to read this one."
+    } else {
+        " It uses the key of an earlier note again: whoever gets that key or opens that note can read this one too."
+    }
+}
+
 /// `to`: the names out of the outputs, or the address in short where there is no name.
 pub fn what_line(what: &NbkWhat, to: &[String]) -> String {
     let locked = |password: bool| if password { " They need the password too." } else { "" };
@@ -404,8 +396,9 @@ pub fn what_line(what: &NbkWhat, to: &[String]) -> String {
         NbkWhat::Nothing => String::new(),
         NbkWhat::Public { .. } if to.is_empty() => "Public note. Anyone can read it, forever.".into(),
         NbkWhat::Public { .. } => format!("Public note to {}. Anyone can read it, forever.", names(to)),
-        NbkWhat::ToContacts { password, .. } => {
-            format!("Private note to {}. Only {} can read it.{}", names(to), you_and(to), locked(*password))
+        NbkWhat::ToContacts { recipients: _, password, with_earlier_key } => {
+            let again = if *with_earlier_key { earlier_key(*password) } else { "" };
+            format!("Private note to {}. Only {} can read it.{}{again}", names(to), you_and(to), locked(*password))
         }
         NbkWhat::Myself { password: false } => "Private note to yourself. Only you can read it.".into(),
         NbkWhat::Myself { password: true } => {
@@ -491,8 +484,11 @@ pub fn details_line(inputs: usize, outputs: usize) -> String {
     format!("{inputs} in, {outputs} out")
 }
 
-/// `name`: of the contact; `later`: what a later note costs, if that is known.
-pub fn first_note(name: &str, later: Option<u64>) -> NbkNotice {
+/// `name`: of the contact.
+pub fn first_note(first: NbkFirstNote, name: &str) -> NbkNotice {
+    let NbkFirstNote::Yes { later } = first else {
+        return NbkNotice::default();
+    };
     let later = later.map_or_else(|| "Later ones cost less.".into(), |n| format!("Later ones cost about {}.", sats(n)));
     let text = format!(
         "The first private note to {name} costs more, because it also carries what {name} needs to read your notes. {later}\n\n\
@@ -502,7 +498,12 @@ pub fn first_note(name: &str, later: Option<u64>) -> NbkNotice {
     NbkNotice { text, ..Default::default() }
 }
 
-pub const BRINGS_CARD: &str = "Your contact card goes along in this note. That is part of the network fee.";
+pub fn brings_card(what: NbkGoesAlong) -> &'static str {
+    match what {
+        NbkGoesAlong::Nothing => "",
+        NbkGoesAlong::OwnCard => "Your contact card goes along in this note. That is part of the network fee.",
+    }
+}
 
 /// Empty if none stays behind.
 pub fn stays_text(sum: u64, being_spent: bool) -> String {

@@ -3720,7 +3720,8 @@ data class NbkCostLine (
     var `amount`: kotlin.String
     , 
     /**
-     * "about $0.41". Empty: the price is not known.
+     * "about $0.41", from the price that a server gave: never from the bytes. Empty: it is not
+     * known.
      */
     var `fiat`: kotlin.String
     
@@ -3780,12 +3781,13 @@ data class NbkCosts (
     var `toRecipients`: kotlin.ULong?
     , 
     /**
-     * Fee and recipients: what the owner has less afterwards.
+     * What the owner has less afterwards. On a review it is `Facts::leaving` and is never added up
+     * from the two above: something else could leave too.
      */
     var `total`: kotlin.ULong?
     , 
     /**
-     * What the notebook has afterwards.
+     * What the notebook has afterwards. Not from the bytes: from what the notebook had.
      */
     var `stays`: kotlin.ULong?
     , 
@@ -4160,6 +4162,11 @@ data class NbkLost (
     , 
     var `whatLine`: kotlin.String
     , 
+    /**
+     * As [`NbkWaiting::paid`]. Show it before the owner sends anything again: both could be paid.
+     */
+    var `paid`: List<NbkPaid>
+    , 
     var `why`: NbkWhyLost
     , 
     var `text`: kotlin.String
@@ -4182,6 +4189,7 @@ public object FfiConverterTypeNbkLost: FfiConverterRustBuffer<NbkLost> {
             FfiConverterString.read(buf),
             FfiConverterTypeNbkSent.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkPaid.read(buf),
             FfiConverterTypeNbkWhyLost.read(buf),
             FfiConverterString.read(buf),
         )
@@ -4191,6 +4199,7 @@ public object FfiConverterTypeNbkLost: FfiConverterRustBuffer<NbkLost> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterTypeNbkSent.allocationSize(value.`what`) +
             FfiConverterString.allocationSize(value.`whatLine`) +
+            FfiConverterSequenceTypeNbkPaid.allocationSize(value.`paid`) +
             FfiConverterTypeNbkWhyLost.allocationSize(value.`why`) +
             FfiConverterString.allocationSize(value.`text`)
     )
@@ -4199,6 +4208,7 @@ public object FfiConverterTypeNbkLost: FfiConverterRustBuffer<NbkLost> {
             FfiConverterString.write(value.`id`, buf)
             FfiConverterTypeNbkSent.write(value.`what`, buf)
             FfiConverterString.write(value.`whatLine`, buf)
+            FfiConverterSequenceTypeNbkPaid.write(value.`paid`, buf)
             FfiConverterTypeNbkWhyLost.write(value.`why`, buf)
             FfiConverterString.write(value.`text`, buf)
     }
@@ -4259,7 +4269,7 @@ public object FfiConverterTypeNbkMissing: FfiConverterRustBuffer<NbkMissing> {
 
 
 /**
- * A note of the notebook.
+ * A note of the notebook. `Debug` withholds its text and who it is from.
  */
 data class NbkNote (
     /**
@@ -4274,7 +4284,15 @@ data class NbkNote (
     var `byYou`: NbkByYou
     , 
     /**
-     * "From Ana", "Says it’s from Ana", "You". The only place where a sender is named.
+     * The sender is proven to be the contact in `from`. The only fact to show a note as proven by;
+     * never work it out from `from`, `not_sure` or a text. False for the owner's own notes too:
+     * "You" needs no mark. A proven note can still have a warning in `from_detail`.
+     */
+    var `proven`: kotlin.Boolean
+    , 
+    /**
+     * "From Ana" if `proven`. Otherwise the doubt is first, so that a row that is cut off still has
+     * it: "Not proven: …", "Says it’s from …". The only place where a sender is named.
      */
     var `fromLine`: kotlin.String
     , 
@@ -4296,8 +4314,8 @@ data class NbkNote (
     var `closed`: NbkClosed?
     , 
     /**
-     * The note, or what is shown in its place. The opened text of a private note is here too:
-     * hide the page from screenshots as the note page does.
+     * The note, or what is shown in its place. The opened text of a private note is here too: see
+     * [`NbkView::shows_private_text`].
      */
     var `text`: kotlin.String
     , 
@@ -4336,6 +4354,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterTypeNbkFrom.read(buf),
             FfiConverterOptionalTypeNbkNotSure.read(buf),
             FfiConverterTypeNbkByYou.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNbkKind.read(buf),
@@ -4354,6 +4373,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterTypeNbkFrom.allocationSize(value.`from`) +
             FfiConverterOptionalTypeNbkNotSure.allocationSize(value.`notSure`) +
             FfiConverterTypeNbkByYou.allocationSize(value.`byYou`) +
+            FfiConverterBoolean.allocationSize(value.`proven`) +
             FfiConverterString.allocationSize(value.`fromLine`) +
             FfiConverterString.allocationSize(value.`fromDetail`) +
             FfiConverterTypeNbkKind.allocationSize(value.`kind`) +
@@ -4371,6 +4391,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterTypeNbkFrom.write(value.`from`, buf)
             FfiConverterOptionalTypeNbkNotSure.write(value.`notSure`, buf)
             FfiConverterTypeNbkByYou.write(value.`byYou`, buf)
+            FfiConverterBoolean.write(value.`proven`, buf)
             FfiConverterString.write(value.`fromLine`, buf)
             FfiConverterString.write(value.`fromDetail`, buf)
             FfiConverterTypeNbkKind.write(value.`kind`, buf)
@@ -4489,7 +4510,67 @@ public object FfiConverterTypeNbkOutput: FfiConverterRustBuffer<NbkOutput> {
 
 
 /**
- * A contact with the name that the owner gave.
+ * Somebody whom an own transaction pays. `Debug` shows the amount, not to whom.
+ */
+data class NbkPaid (
+    /**
+     * The contact who has the address. `None`: it is of no contact.
+     */
+    var `person`: NbkPerson?
+    , 
+    /**
+     * Empty: what is paid has no address.
+     */
+    var `address`: kotlin.String
+    , 
+    var `sats`: kotlin.ULong
+    , 
+    /**
+     * "1,000 sats to Ana", or with the address if it is of no contact.
+     */
+    var `line`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkPaid: FfiConverterRustBuffer<NbkPaid> {
+    override fun read(buf: ByteBuffer): NbkPaid {
+        return NbkPaid(
+            FfiConverterOptionalTypeNbkPerson.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkPaid) = (
+            FfiConverterOptionalTypeNbkPerson.allocationSize(value.`person`) +
+            FfiConverterString.allocationSize(value.`address`) +
+            FfiConverterULong.allocationSize(value.`sats`) +
+            FfiConverterString.allocationSize(value.`line`)
+    )
+
+    override fun write(value: NbkPaid, buf: ByteBuffer) {
+            FfiConverterOptionalTypeNbkPerson.write(value.`person`, buf)
+            FfiConverterString.write(value.`address`, buf)
+            FfiConverterULong.write(value.`sats`, buf)
+            FfiConverterString.write(value.`line`, buf)
+    }
+}
+
+
+
+/**
+ * A contact with the name that the owner gave. `Debug` withholds the name.
  */
 data class NbkPerson (
     /**
@@ -4666,10 +4747,13 @@ data class NbkReviewView (
     var `name`: kotlin.String
     , 
     /**
-     * As [`NbkWriteView::private_text`]. False only for `NbkWhat::Public`.
+     * As [`NbkWriteView::shows_private_text`]. Set only by [`Self::set_what`].
      */
-    var `privateText`: kotlin.Boolean
+    var `showsPrivateText`: kotlin.Boolean
     , 
+    /**
+     * Not from the bytes: from what the owner tapped.
+     */
     var `of`: NbkReviewOf
     , 
     /**
@@ -4732,19 +4816,34 @@ data class NbkReviewView (
     var `warnings`: List<NbkWarning>
     , 
     /**
-     * Why the first private note to somebody costs more, and what that means later. Empty: it
-     * is none. The bytes do not show this: it is what the builder was asked.
+     * Not from the bytes: it is what the builder was asked.
+     */
+    var `first`: NbkFirstNote
+    , 
+    /**
+     * Why the first private note to somebody costs more, and what that means later. Empty for
+     * `NbkFirstNote::No`.
      */
     var `firstNote`: NbkNotice
     , 
     /**
-     * The note brings the own contact card. Empty: it does not. The bytes do not show this
-     * either.
+     * Not from the bytes: it is what the builder was asked.
+     */
+    var `bringsCard`: NbkGoesAlong
+    , 
+    /**
+     * Empty for `NbkGoesAlong::Nothing`.
      */
     var `bringsCardText`: kotlin.String
     , 
+    /**
+     * Not from the bytes: from the coins of the notebook.
+     */
     var `stays`: NbkStays
     , 
+    /**
+     * Not from the bytes: from the chain of the notebook.
+     */
     var `after`: NbkAfter
     , 
     /**
@@ -4758,7 +4857,7 @@ data class NbkReviewView (
     var `sendButton`: kotlin.String
     , 
     /**
-     * False if there is any problem: then nothing is sent, in no form.
+     * [`Self::may_send`]. While it is false `NbkAction::Send` is refused, whatever its id.
      */
     var `canSend`: kotlin.Boolean
     , 
@@ -4803,7 +4902,9 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterTypeNbkLockTime.read(buf),
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeNbkWarning.read(buf),
+            FfiConverterTypeNbkFirstNote.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterTypeNbkGoesAlong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNbkStays.read(buf),
             FfiConverterTypeNbkAfter.read(buf),
@@ -4819,7 +4920,7 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
     override fun allocationSize(value: NbkReviewView) = (
             FfiConverterUInt.allocationSize(value.`number`) +
             FfiConverterString.allocationSize(value.`name`) +
-            FfiConverterBoolean.allocationSize(value.`privateText`) +
+            FfiConverterBoolean.allocationSize(value.`showsPrivateText`) +
             FfiConverterTypeNbkReviewOf.allocationSize(value.`of`) +
             FfiConverterString.allocationSize(value.`ofText`) +
             FfiConverterString.allocationSize(value.`id`) +
@@ -4837,7 +4938,9 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterTypeNbkLockTime.allocationSize(value.`lockTime`) +
             FfiConverterString.allocationSize(value.`detailsLine`) +
             FfiConverterSequenceTypeNbkWarning.allocationSize(value.`warnings`) +
+            FfiConverterTypeNbkFirstNote.allocationSize(value.`first`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`firstNote`) +
+            FfiConverterTypeNbkGoesAlong.allocationSize(value.`bringsCard`) +
             FfiConverterString.allocationSize(value.`bringsCardText`) +
             FfiConverterTypeNbkStays.allocationSize(value.`stays`) +
             FfiConverterTypeNbkAfter.allocationSize(value.`after`) +
@@ -4852,7 +4955,7 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
     override fun write(value: NbkReviewView, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`number`, buf)
             FfiConverterString.write(value.`name`, buf)
-            FfiConverterBoolean.write(value.`privateText`, buf)
+            FfiConverterBoolean.write(value.`showsPrivateText`, buf)
             FfiConverterTypeNbkReviewOf.write(value.`of`, buf)
             FfiConverterString.write(value.`ofText`, buf)
             FfiConverterString.write(value.`id`, buf)
@@ -4870,7 +4973,9 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterTypeNbkLockTime.write(value.`lockTime`, buf)
             FfiConverterString.write(value.`detailsLine`, buf)
             FfiConverterSequenceTypeNbkWarning.write(value.`warnings`, buf)
+            FfiConverterTypeNbkFirstNote.write(value.`first`, buf)
             FfiConverterTypeNbkNotice.write(value.`firstNote`, buf)
+            FfiConverterTypeNbkGoesAlong.write(value.`bringsCard`, buf)
             FfiConverterString.write(value.`bringsCardText`, buf)
             FfiConverterTypeNbkStays.write(value.`stays`, buf)
             FfiConverterTypeNbkAfter.write(value.`after`, buf)
@@ -5189,6 +5294,12 @@ data class NbkView (
     var `empty`: NbkNotice
     , 
     /**
+     * The opened text of a private note is in `notes`: hide the page from screenshots, screen
+     * recording and the app switcher, as the note page does. False while Graffito is locked.
+     */
+    var `showsPrivateText`: kotlin.Boolean
+    , 
+    /**
      * Some received notes were not tried yet: refresh again.
      */
     var `unfinished`: kotlin.Boolean
@@ -5239,6 +5350,7 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterSequenceTypeNbkNote.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeNbkWaitsFor.read(buf),
             FfiConverterSequenceTypeNbkWaiting.read(buf),
             FfiConverterSequenceTypeNbkLost.read(buf),
@@ -5258,6 +5370,7 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterBoolean.allocationSize(value.`canAddBitcoin`) +
             FfiConverterSequenceTypeNbkNote.allocationSize(value.`notes`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`empty`) +
+            FfiConverterBoolean.allocationSize(value.`showsPrivateText`) +
             FfiConverterBoolean.allocationSize(value.`unfinished`) +
             FfiConverterSequenceTypeNbkWaitsFor.allocationSize(value.`waitsFor`) +
             FfiConverterSequenceTypeNbkWaiting.allocationSize(value.`waiting`) +
@@ -5277,6 +5390,7 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterBoolean.write(value.`canAddBitcoin`, buf)
             FfiConverterSequenceTypeNbkNote.write(value.`notes`, buf)
             FfiConverterTypeNbkNotice.write(value.`empty`, buf)
+            FfiConverterBoolean.write(value.`showsPrivateText`, buf)
             FfiConverterBoolean.write(value.`unfinished`, buf)
             FfiConverterSequenceTypeNbkWaitsFor.write(value.`waitsFor`, buf)
             FfiConverterSequenceTypeNbkWaiting.write(value.`waiting`, buf)
@@ -5306,6 +5420,11 @@ data class NbkWaiting (
     var `whatLine`: kotlin.String
     , 
     /**
+     * Whom it pays and how much, without what comes back to the owner. Empty: nobody else.
+     */
+    var `paid`: List<NbkPaid>
+    , 
+    /**
      * False: it is not known whether it was sent, and nothing else can be sent.
      */
     var `sent`: kotlin.Boolean
@@ -5314,6 +5433,9 @@ data class NbkWaiting (
     , 
     var `giveUp`: NbkGiveUp
     , 
+    /**
+     * `SendAgain` exactly while `sent` is false. Both open the review, which shows whom it pays.
+     */
     var `offer`: NbkOffer
     
 ){
@@ -5334,6 +5456,7 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterString.read(buf),
             FfiConverterTypeNbkSent.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkPaid.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNbkGiveUp.read(buf),
@@ -5345,6 +5468,7 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterTypeNbkSent.allocationSize(value.`what`) +
             FfiConverterString.allocationSize(value.`whatLine`) +
+            FfiConverterSequenceTypeNbkPaid.allocationSize(value.`paid`) +
             FfiConverterBoolean.allocationSize(value.`sent`) +
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterTypeNbkGiveUp.allocationSize(value.`giveUp`) +
@@ -5355,6 +5479,7 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterString.write(value.`id`, buf)
             FfiConverterTypeNbkSent.write(value.`what`, buf)
             FfiConverterString.write(value.`whatLine`, buf)
+            FfiConverterSequenceTypeNbkPaid.write(value.`paid`, buf)
             FfiConverterBoolean.write(value.`sent`, buf)
             FfiConverterString.write(value.`text`, buf)
             FfiConverterTypeNbkGiveUp.write(value.`giveUp`, buf)
@@ -5462,10 +5587,11 @@ data class NbkWriteView (
     var `name`: kotlin.String
     , 
     /**
-     * What is on this page is not for everybody: hide it from screenshots and the app switcher.
-     * False only while `readers` is `Everyone`.
+     * What is on this page is not for everybody: hide it from screenshots, screen recording and the
+     * app switcher, as [`super::NbkView::shows_private_text`] says it for the notebook. Set only by
+     * [`Self::set_readers`].
      */
-    var `privateText`: kotlin.Boolean
+    var `showsPrivateText`: kotlin.Boolean
     , 
     /**
      * In the order in which they were chosen.
@@ -5488,6 +5614,11 @@ data class NbkWriteView (
      * "Ask for their card". Empty: not offered.
      */
     var `askCardButton`: kotlin.String
+    , 
+    /**
+     * `Clear` comes with an empty `text` and `password`: see [`Self::lock`].
+     */
+    var `fields`: NbkFields
     , 
     /**
      * What was typed.
@@ -5573,6 +5704,7 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeNbkFields.read(buf),
             FfiConverterTypeSecret.read(buf),
             FfiConverterTypeNbkPasswordState.read(buf),
             FfiConverterTypeSecret.read(buf),
@@ -5596,12 +5728,13 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
     override fun allocationSize(value: NbkWriteView) = (
             FfiConverterUInt.allocationSize(value.`number`) +
             FfiConverterString.allocationSize(value.`name`) +
-            FfiConverterBoolean.allocationSize(value.`privateText`) +
+            FfiConverterBoolean.allocationSize(value.`showsPrivateText`) +
             FfiConverterSequenceTypeNbkRecipient.allocationSize(value.`recipients`) +
             FfiConverterTypeNbkReaders.allocationSize(value.`readers`) +
             FfiConverterString.allocationSize(value.`readersLine`) +
             FfiConverterString.allocationSize(value.`readersDetail`) +
             FfiConverterString.allocationSize(value.`askCardButton`) +
+            FfiConverterTypeNbkFields.allocationSize(value.`fields`) +
             FfiConverterTypeSecret.allocationSize(value.`text`) +
             FfiConverterTypeNbkPasswordState.allocationSize(value.`passwordState`) +
             FfiConverterTypeSecret.allocationSize(value.`password`) +
@@ -5624,12 +5757,13 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
     override fun write(value: NbkWriteView, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`number`, buf)
             FfiConverterString.write(value.`name`, buf)
-            FfiConverterBoolean.write(value.`privateText`, buf)
+            FfiConverterBoolean.write(value.`showsPrivateText`, buf)
             FfiConverterSequenceTypeNbkRecipient.write(value.`recipients`, buf)
             FfiConverterTypeNbkReaders.write(value.`readers`, buf)
             FfiConverterString.write(value.`readersLine`, buf)
             FfiConverterString.write(value.`readersDetail`, buf)
             FfiConverterString.write(value.`askCardButton`, buf)
+            FfiConverterTypeNbkFields.write(value.`fields`, buf)
             FfiConverterTypeSecret.write(value.`text`, buf)
             FfiConverterTypeNbkPasswordState.write(value.`passwordState`, buf)
             FfiConverterTypeSecret.write(value.`password`, buf)
@@ -12618,10 +12752,10 @@ sealed class NbkAction {
     }
     
     /**
-     * An address without a contact.
+     * An address without a contact, as it was typed or pasted: that can be a key by mistake.
      */
     data class AddAddress(
-        val v1: kotlin.String) : NbkAction()
+        val v1: uniffi.graffito_shell.Secret) : NbkAction()
         
     {
         
@@ -12764,7 +12898,8 @@ sealed class NbkAction {
     
     
     /**
-     * `NbkReviewView::id` of the page that the owner SAW. Another one is not sent.
+     * `NbkReviewView::id` of the page that the owner SAW. Another one is not sent, and nothing is
+     * while a question is on the page (`NbkReviewView::can_send`). The only action that sends.
      */
     data class Send(
         val v1: kotlin.String) : NbkAction()
@@ -12776,12 +12911,14 @@ sealed class NbkAction {
     }
     
     /**
-     * `NbkQuestion::ask` that was on the page, and the answer. An answer to another question
-     * counts for nothing.
+     * `NbkReviewView::id` of the page with the question (empty on the page of writing, which has
+     * no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
+     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send`.
      */
     data class Answer(
-        val v1: uniffi.graffito_shell.NbkAsk, 
-        val v2: uniffi.graffito_shell.NbkAnswer) : NbkAction()
+        val v1: kotlin.String, 
+        val v2: uniffi.graffito_shell.NbkAsk, 
+        val v3: uniffi.graffito_shell.NbkAnswer) : NbkAction()
         
     {
         
@@ -12872,7 +13009,7 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 FfiConverterUInt.read(buf),
                 )
             18 -> NbkAction.AddAddress(
-                FfiConverterString.read(buf),
+                FfiConverterTypeSecret.read(buf),
                 )
             19 -> NbkAction.RemoveRecipient(
                 FfiConverterString.read(buf),
@@ -12913,6 +13050,7 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 FfiConverterString.read(buf),
                 )
             32 -> NbkAction.Answer(
+                FfiConverterString.read(buf),
                 FfiConverterTypeNbkAsk.read(buf),
                 FfiConverterTypeNbkAnswer.read(buf),
                 )
@@ -13046,7 +13184,7 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.v1)
+                + FfiConverterTypeSecret.allocationSize(value.v1)
             )
         }
         is NbkAction.RemoveRecipient -> {
@@ -13144,8 +13282,9 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterTypeNbkAsk.allocationSize(value.v1)
-                + FfiConverterTypeNbkAnswer.allocationSize(value.v2)
+                + FfiConverterString.allocationSize(value.v1)
+                + FfiConverterTypeNbkAsk.allocationSize(value.v2)
+                + FfiConverterTypeNbkAnswer.allocationSize(value.v3)
             )
         }
         is NbkAction.SendAgain -> {
@@ -13249,7 +13388,7 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             }
             is NbkAction.AddAddress -> {
                 buf.putInt(18)
-                FfiConverterString.write(value.v1, buf)
+                FfiConverterTypeSecret.write(value.v1, buf)
                 Unit
             }
             is NbkAction.RemoveRecipient -> {
@@ -13319,8 +13458,9 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             }
             is NbkAction.Answer -> {
                 buf.putInt(32)
-                FfiConverterTypeNbkAsk.write(value.v1, buf)
-                FfiConverterTypeNbkAnswer.write(value.v2, buf)
+                FfiConverterString.write(value.v1, buf)
+                FfiConverterTypeNbkAsk.write(value.v2, buf)
+                FfiConverterTypeNbkAnswer.write(value.v3, buf)
                 Unit
             }
             is NbkAction.SendAgain -> {
@@ -13651,8 +13791,10 @@ public object FfiConverterTypeNbkAfter : FfiConverterRustBuffer<NbkAfter>{
 enum class NbkAnswer {
     
     /**
-     * Nothing is sent and nothing changes. After `NoLongerPrivate` the draft stays private and
-     * cannot be reviewed.
+     * Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
+     * After the other two the review is closed and what was signed is dropped: back to the page it
+     * came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
+     * review asks again.
      */
     NOT_NOW,
     /**
@@ -13666,7 +13808,8 @@ enum class NbkAnswer {
      */
     UNDERSTOOD,
     /**
-     * Both could go through.
+     * Both could go through. The warning stays on the review, and `NbkAction::Send` is still up to
+     * the owner.
      */
     PAY_AGAIN;
 
@@ -13699,7 +13842,8 @@ public object FfiConverterTypeNbkAnswer: FfiConverterRustBuffer<NbkAnswer> {
 
 
 /**
- * A question over the page. It is answered with `NbkAction::Answer`; back is `NotNow`.
+ * A question over the page. It is answered with `NbkAction::Answer`; back is `NotNow`. No answer
+ * ever sends: it takes the question away, and only then `NbkAction::Send` is taken.
  */
 
 enum class NbkAsk {
@@ -13967,7 +14111,7 @@ sealed class NbkByYou {
     
     
     /**
-     * "Verified by you".
+     * "Verified by you: Ana".
      */
     object Verified : NbkByYou()
     
@@ -14224,8 +14368,134 @@ public object FfiConverterTypeNbkFeeSpeed: FfiConverterRustBuffer<NbkFeeSpeed> {
 
 
 /**
- * Who a note is from, as far as that is known. Only `Contact` is proven. Show
- * [`NbkNote::from_line`], never a name out of here by itself.
+ * What the client does with its two fields, for the text and for the password. It never writes a
+ * later snapshot over what is typed, so without this a lock would leave both on the page.
+ */
+
+enum class NbkFields {
+    
+    /**
+     * Empty BOTH fields at once, also what an undo or the keyboard could bring back, and take
+     * nothing in. While Graffito is locked, and after an erase: this is what an empty view says.
+     */
+    CLEAR,
+    /**
+     * The fields own what is typed. They take `text` and `password` once, when the page opens or
+     * when this comes after `Clear`.
+     */
+    TYPING;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkFields: FfiConverterRustBuffer<NbkFields> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkFields.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkFields) = 4UL
+
+    override fun write(value: NbkFields, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Whether it is the first private note to somebody, which carries the key for later ones.
+ */
+sealed class NbkFirstNote {
+    
+    object No : NbkFirstNote()
+    
+    
+    /**
+     * `later`: what a later note to them costs. `None`: not known.
+     */
+    data class Yes(
+        val `later`: kotlin.ULong?) : NbkFirstNote()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkFirstNote : FfiConverterRustBuffer<NbkFirstNote>{
+    override fun read(buf: ByteBuffer): NbkFirstNote {
+        return when(buf.getInt()) {
+            1 -> NbkFirstNote.No
+            2 -> NbkFirstNote.Yes(
+                FfiConverterOptionalULong.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NbkFirstNote): ULong = when(value) {
+        is NbkFirstNote.No -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkFirstNote.Yes -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalULong.allocationSize(value.`later`)
+            )
+        }
+    }
+
+    override fun write(value: NbkFirstNote, buf: ByteBuffer) {
+        when(value) {
+            is NbkFirstNote.No -> {
+                buf.putInt(1)
+                Unit
+            }
+            is NbkFirstNote.Yes -> {
+                buf.putInt(2)
+                FfiConverterOptionalULong.write(value.`later`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Who a note is from, as far as that is known. This alone does not say that it is proven, not
+ * even `Contact`: that is [`NbkNote::proven`]. Show [`NbkNote::from_line`], never a name out of
+ * here by itself.
  */
 sealed class NbkFrom {
     
@@ -14438,6 +14708,46 @@ public object FfiConverterTypeNbkGiveUp: FfiConverterRustBuffer<NbkGiveUp> {
     override fun allocationSize(value: NbkGiveUp) = 4UL
 
     override fun write(value: NbkGiveUp, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What goes along with a private note besides its text.
+ */
+
+enum class NbkGoesAlong {
+    
+    NOTHING,
+    /**
+     * The own contact card.
+     */
+    OWN_CARD;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkGoesAlong: FfiConverterRustBuffer<NbkGoesAlong> {
+    override fun read(buf: ByteBuffer) = try {
+        NbkGoesAlong.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NbkGoesAlong) = 4UL
+
+    override fun write(value: NbkGoesAlong, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -15027,7 +15337,8 @@ public object FfiConverterTypeNbkNotReadable: FfiConverterRustBuffer<NbkNotReada
 enum class NbkNotSure {
     
     /**
-     * In no block yet. The only one that can come with `NbkFrom::Contact`.
+     * In no block yet. The only one that can come with `NbkFrom::Contact`, which is not proven
+     * then either.
      */
     WAITING,
     NOT_CHECKED,
@@ -25673,6 +25984,34 @@ public object FfiConverterSequenceTypeNbkOutput: FfiConverterRustBuffer<List<Nbk
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeNbkOutput.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkPaid: FfiConverterRustBuffer<List<NbkPaid>> {
+    override fun read(buf: ByteBuffer): List<NbkPaid> {
+        val len = buf.getInt()
+        return List<NbkPaid>(len) {
+            FfiConverterTypeNbkPaid.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkPaid>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkPaid.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkPaid>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkPaid.write(it, buf)
         }
     }
 }
