@@ -1118,8 +1118,9 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
@@ -1127,7 +1128,7 @@ Views {
                 closed: Some(
                     Locked,
                 ),
-                text: "Unlock to read this note.",
+                text_len: 25,
                 place: Waiting,
                 place_line: "Pending",
                 block_time: None,
@@ -1140,8 +1141,9 @@ Views {
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
@@ -1149,7 +1151,7 @@ Views {
                 closed: Some(
                     Locked,
                 ),
-                text: "Unlock to read this note.",
+                text_len: 25,
                 place: InBlock {
                     height: 231408,
                     confirmations: Some(
@@ -1169,8 +1171,9 @@ Views {
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
@@ -1178,7 +1181,7 @@ Views {
                 closed: Some(
                     Locked,
                 ),
-                text: "Unlock to read this note.",
+                text_len: 25,
                 place: Final {
                     height: 231390,
                 },
@@ -1193,12 +1196,13 @@ Views {
                 from: Unknown,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Public,
                 kind_line: "Public",
                 closed: None,
-                text: "I can lend you the 50 until Friday.",
+                text_len: 35,
                 place: Final {
                     height: 231301,
                 },
@@ -1215,8 +1219,9 @@ Views {
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
@@ -1224,7 +1229,7 @@ Views {
                 closed: Some(
                     Locked,
                 ),
-                text: "Unlock to read this note.",
+                text_len: 25,
                 place: Final {
                     height: 231282,
                 },
@@ -1239,12 +1244,13 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: Public,
                 kind_line: "Public",
                 closed: None,
-                text: "Happy birthday, Ben!",
+                text_len: 20,
                 place: Final {
                     height: 230990,
                 },
@@ -1261,6 +1267,7 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        shows_private_text: false,
         unfinished: false,
         waits_for: [],
         waiting: [],
@@ -1292,3 +1299,9 @@ Views {
         incoming: [],
     },
 }
+note: "You" / "" / "Unlock to read this note."
+note: "Unknown sender" / "" / "Unlock to read this note."
+note: "Unknown sender" / "" / "Unlock to read this note."
+note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
+note: "Unknown sender" / "" / "Unlock to read this note."
+note: "You" / "" / "Happy birthday, Ben!"

@@ -1116,21 +1116,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 9,
-                        name: "Alexandrina Featherstonehaugh",
+                        name_len: 29,
                     },
                 },
                 not_sure: Some(
                     ServerContradictsItself,
                 ),
                 by_you: Nothing,
-                from_line: "Says it’s from Alexandrina Featherstonehaugh",
-                from_detail: "The sender cannot be checked. Not proven. The server’s answers do not fit together.",
+                proven: false,
+                from_line_len: 46,
+                from_detail_len: 85,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. ",
+                text_len: 1320,
                 place: Final {
                     height: 9999999,
                 },
@@ -1143,7 +1144,7 @@ Views {
                 from: Contact {
                     person: NbkPerson {
                         contact: 9,
-                        name: "Alexandrina Featherstonehaugh",
+                        name_len: 29,
                     },
                     proof: ChainNamesAnotherCard,
                 },
@@ -1151,14 +1152,15 @@ Views {
                     Waiting,
                 ),
                 by_you: Nothing,
-                from_line: "From Alexandrina Featherstonehaugh · not proven yet",
-                from_detail: "This note names another contact card. A reply goes to Alexandrina Featherstonehaugh, not to that card. Not proven before it is in a block.",
+                proven: false,
+                from_line_len: 45,
+                from_detail_len: 138,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "DonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrt",
+                text_len: 252,
                 place: Waiting,
                 place_line: "Pending",
                 block_time: None,
@@ -1171,6 +1173,7 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        shows_private_text: true,
         unfinished: false,
         waits_for: [],
         waiting: [],
@@ -1202,3 +1205,5 @@ Views {
         incoming: [],
     },
 }
+note: "Says it’s from Alexandrina Featherstonehaugh" / "The sender cannot be checked. Not proven. The server’s answers do not fit together." / "A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. "
+note: "Not proven yet: Alexandrina Featherstonehaugh" / "This note names another contact card. A reply goes to Alexandrina Featherstonehaugh, not to that card. Not proven before it is in a block." / "DonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrt"

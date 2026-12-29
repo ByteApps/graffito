@@ -1117,6 +1117,7 @@ Views {
             button: "Add bitcoin",
             way_out: AddBitcoin,
         },
+        shows_private_text: false,
         unfinished: false,
         waits_for: [],
         waiting: [],

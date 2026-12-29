@@ -3812,6 +3812,11 @@ data class NbkLost (
     , 
     var `whatLine`: kotlin.String
     , 
+    /**
+     * As [`NbkWaiting::paid`]. Show it before the owner sends anything again: both could be paid.
+     */
+    var `paid`: List<NbkPaid>
+    , 
     var `why`: NbkWhyLost
     , 
     var `text`: kotlin.String
@@ -3834,6 +3839,7 @@ public object FfiConverterTypeNbkLost: FfiConverterRustBuffer<NbkLost> {
             FfiConverterString.read(buf),
             FfiConverterTypeNbkSent.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkPaid.read(buf),
             FfiConverterTypeNbkWhyLost.read(buf),
             FfiConverterString.read(buf),
         )
@@ -3843,6 +3849,7 @@ public object FfiConverterTypeNbkLost: FfiConverterRustBuffer<NbkLost> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterTypeNbkSent.allocationSize(value.`what`) +
             FfiConverterString.allocationSize(value.`whatLine`) +
+            FfiConverterSequenceTypeNbkPaid.allocationSize(value.`paid`) +
             FfiConverterTypeNbkWhyLost.allocationSize(value.`why`) +
             FfiConverterString.allocationSize(value.`text`)
     )
@@ -3851,6 +3858,7 @@ public object FfiConverterTypeNbkLost: FfiConverterRustBuffer<NbkLost> {
             FfiConverterString.write(value.`id`, buf)
             FfiConverterTypeNbkSent.write(value.`what`, buf)
             FfiConverterString.write(value.`whatLine`, buf)
+            FfiConverterSequenceTypeNbkPaid.write(value.`paid`, buf)
             FfiConverterTypeNbkWhyLost.write(value.`why`, buf)
             FfiConverterString.write(value.`text`, buf)
     }
@@ -3911,7 +3919,7 @@ public object FfiConverterTypeNbkMissing: FfiConverterRustBuffer<NbkMissing> {
 
 
 /**
- * A note of the notebook.
+ * A note of the notebook. `Debug` withholds its text and who it is from.
  */
 data class NbkNote (
     /**
@@ -3926,7 +3934,15 @@ data class NbkNote (
     var `byYou`: NbkByYou
     , 
     /**
-     * "From Ana", "Says it’s from Ana", "You". The only place where a sender is named.
+     * The sender is proven to be the contact in `from`. The only fact to show a note as proven by;
+     * never work it out from `from`, `not_sure` or a text. False for the owner's own notes too:
+     * "You" needs no mark. A proven note can still have a warning in `from_detail`.
+     */
+    var `proven`: kotlin.Boolean
+    , 
+    /**
+     * "From Ana" if `proven`. Otherwise the doubt is first, so that a row that is cut off still has
+     * it: "Not proven: …", "Says it’s from …". The only place where a sender is named.
      */
     var `fromLine`: kotlin.String
     , 
@@ -3948,8 +3964,8 @@ data class NbkNote (
     var `closed`: NbkClosed?
     , 
     /**
-     * The note, or what is shown in its place. The opened text of a private note is here too:
-     * hide the page from screenshots as the note page does.
+     * The note, or what is shown in its place. The opened text of a private note is here too: see
+     * [`NbkView::shows_private_text`].
      */
     var `text`: kotlin.String
     , 
@@ -3988,6 +4004,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterTypeNbkFrom.read(buf),
             FfiConverterOptionalTypeNbkNotSure.read(buf),
             FfiConverterTypeNbkByYou.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNbkKind.read(buf),
@@ -4006,6 +4023,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterTypeNbkFrom.allocationSize(value.`from`) +
             FfiConverterOptionalTypeNbkNotSure.allocationSize(value.`notSure`) +
             FfiConverterTypeNbkByYou.allocationSize(value.`byYou`) +
+            FfiConverterBoolean.allocationSize(value.`proven`) +
             FfiConverterString.allocationSize(value.`fromLine`) +
             FfiConverterString.allocationSize(value.`fromDetail`) +
             FfiConverterTypeNbkKind.allocationSize(value.`kind`) +
@@ -4023,6 +4041,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterTypeNbkFrom.write(value.`from`, buf)
             FfiConverterOptionalTypeNbkNotSure.write(value.`notSure`, buf)
             FfiConverterTypeNbkByYou.write(value.`byYou`, buf)
+            FfiConverterBoolean.write(value.`proven`, buf)
             FfiConverterString.write(value.`fromLine`, buf)
             FfiConverterString.write(value.`fromDetail`, buf)
             FfiConverterTypeNbkKind.write(value.`kind`, buf)
@@ -4090,7 +4109,67 @@ public object FfiConverterTypeNbkNotice: FfiConverterRustBuffer<NbkNotice> {
 
 
 /**
- * A contact with the name that the owner gave.
+ * Somebody whom an own transaction pays. `Debug` shows the amount, not to whom.
+ */
+data class NbkPaid (
+    /**
+     * The contact who has the address. `None`: it is of no contact.
+     */
+    var `person`: NbkPerson?
+    , 
+    /**
+     * Empty: what is paid has no address.
+     */
+    var `address`: kotlin.String
+    , 
+    var `sats`: kotlin.ULong
+    , 
+    /**
+     * "1,000 sats to Ana", or with the address if it is of no contact.
+     */
+    var `line`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkPaid: FfiConverterRustBuffer<NbkPaid> {
+    override fun read(buf: ByteBuffer): NbkPaid {
+        return NbkPaid(
+            FfiConverterOptionalTypeNbkPerson.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkPaid) = (
+            FfiConverterOptionalTypeNbkPerson.allocationSize(value.`person`) +
+            FfiConverterString.allocationSize(value.`address`) +
+            FfiConverterULong.allocationSize(value.`sats`) +
+            FfiConverterString.allocationSize(value.`line`)
+    )
+
+    override fun write(value: NbkPaid, buf: ByteBuffer) {
+            FfiConverterOptionalTypeNbkPerson.write(value.`person`, buf)
+            FfiConverterString.write(value.`address`, buf)
+            FfiConverterULong.write(value.`sats`, buf)
+            FfiConverterString.write(value.`line`, buf)
+    }
+}
+
+
+
+/**
+ * A contact with the name that the owner gave. `Debug` withholds the name.
  */
 data class NbkPerson (
     /**
@@ -4270,6 +4349,12 @@ data class NbkView (
     var `empty`: NbkNotice
     , 
     /**
+     * The opened text of a private note is in `notes`: hide the page from screenshots, screen
+     * recording and the app switcher, as the note page does. False while Graffito is locked.
+     */
+    var `showsPrivateText`: kotlin.Boolean
+    , 
+    /**
      * Some received notes were not tried yet: refresh again.
      */
     var `unfinished`: kotlin.Boolean
@@ -4320,6 +4405,7 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterSequenceTypeNbkNote.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeNbkWaitsFor.read(buf),
             FfiConverterSequenceTypeNbkWaiting.read(buf),
             FfiConverterSequenceTypeNbkLost.read(buf),
@@ -4339,6 +4425,7 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterBoolean.allocationSize(value.`canAddBitcoin`) +
             FfiConverterSequenceTypeNbkNote.allocationSize(value.`notes`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`empty`) +
+            FfiConverterBoolean.allocationSize(value.`showsPrivateText`) +
             FfiConverterBoolean.allocationSize(value.`unfinished`) +
             FfiConverterSequenceTypeNbkWaitsFor.allocationSize(value.`waitsFor`) +
             FfiConverterSequenceTypeNbkWaiting.allocationSize(value.`waiting`) +
@@ -4358,6 +4445,7 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterBoolean.write(value.`canAddBitcoin`, buf)
             FfiConverterSequenceTypeNbkNote.write(value.`notes`, buf)
             FfiConverterTypeNbkNotice.write(value.`empty`, buf)
+            FfiConverterBoolean.write(value.`showsPrivateText`, buf)
             FfiConverterBoolean.write(value.`unfinished`, buf)
             FfiConverterSequenceTypeNbkWaitsFor.write(value.`waitsFor`, buf)
             FfiConverterSequenceTypeNbkWaiting.write(value.`waiting`, buf)
@@ -4387,6 +4475,11 @@ data class NbkWaiting (
     var `whatLine`: kotlin.String
     , 
     /**
+     * Whom it pays and how much, without what comes back to the owner. Empty: nobody else.
+     */
+    var `paid`: List<NbkPaid>
+    , 
+    /**
      * False: it is not known whether it was sent, and nothing else can be sent.
      */
     var `sent`: kotlin.Boolean
@@ -4413,6 +4506,7 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterString.read(buf),
             FfiConverterTypeNbkSent.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkPaid.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNbkGiveUp.read(buf),
@@ -4423,6 +4517,7 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterTypeNbkSent.allocationSize(value.`what`) +
             FfiConverterString.allocationSize(value.`whatLine`) +
+            FfiConverterSequenceTypeNbkPaid.allocationSize(value.`paid`) +
             FfiConverterBoolean.allocationSize(value.`sent`) +
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterTypeNbkGiveUp.allocationSize(value.`giveUp`)
@@ -4432,6 +4527,7 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterString.write(value.`id`, buf)
             FfiConverterTypeNbkSent.write(value.`what`, buf)
             FfiConverterString.write(value.`whatLine`, buf)
+            FfiConverterSequenceTypeNbkPaid.write(value.`paid`, buf)
             FfiConverterBoolean.write(value.`sent`, buf)
             FfiConverterString.write(value.`text`, buf)
             FfiConverterTypeNbkGiveUp.write(value.`giveUp`, buf)
@@ -11830,7 +11926,7 @@ sealed class NbkByYou {
     
     
     /**
-     * "Verified by you".
+     * "Verified by you: Ana".
      */
     object Verified : NbkByYou()
     
@@ -11965,8 +12061,9 @@ public object FfiConverterTypeNbkClosed: FfiConverterRustBuffer<NbkClosed> {
 
 
 /**
- * Who a note is from, as far as that is known. Only `Contact` is proven. Show
- * [`NbkNote::from_line`], never a name out of here by itself.
+ * Who a note is from, as far as that is known. This alone does not say that it is proven, not
+ * even `Contact`: that is [`NbkNote::proven`]. Show [`NbkNote::from_line`], never a name out of
+ * here by itself.
  */
 sealed class NbkFrom {
     
@@ -12624,7 +12721,8 @@ public object FfiConverterTypeNbkNotReadable: FfiConverterRustBuffer<NbkNotReada
 enum class NbkNotSure {
     
     /**
-     * In no block yet. The only one that can come with `NbkFrom::Contact`.
+     * In no block yet. The only one that can come with `NbkFrom::Contact`, which is not proven
+     * then either.
      */
     WAITING,
     NOT_CHECKED,
@@ -20853,6 +20951,34 @@ public object FfiConverterSequenceTypeNbkNote: FfiConverterRustBuffer<List<NbkNo
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeNbkNote.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkPaid: FfiConverterRustBuffer<List<NbkPaid>> {
+    override fun read(buf: ByteBuffer): List<NbkPaid> {
+        val len = buf.getInt()
+        return List<NbkPaid>(len) {
+            FfiConverterTypeNbkPaid.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkPaid>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkPaid.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkPaid>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkPaid.write(it, buf)
         }
     }
 }

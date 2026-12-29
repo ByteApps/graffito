@@ -1077,6 +1077,7 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        shows_private_text: false,
         unfinished: false,
         waits_for: [],
         waiting: [],

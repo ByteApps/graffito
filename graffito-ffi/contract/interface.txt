@@ -274,6 +274,7 @@ record NbkLost
   id: String
   what: NbkSent
   what_line: String
+  paid: Vec<NbkPaid>
   why: NbkWhyLost
   text: String
 record NbkMissing
@@ -285,6 +286,7 @@ record NbkNote
   from: NbkFrom
   not_sure: Option<NbkNotSure>
   by_you: NbkByYou
+  proven: bool
   from_line: String
   from_detail: String
   kind: NbkKind
@@ -300,6 +302,11 @@ record NbkNotice
   text: String
   button: String
   way_out: NbkWayOut
+record NbkPaid
+  person: Option<NbkPerson>
+  address: String
+  sats: u64
+  line: String
 record NbkPerson
   contact: u32
   name: String
@@ -324,6 +331,7 @@ record NbkView
   can_add_bitcoin: bool
   notes: Vec<NbkNote>
   empty: NbkNotice
+  shows_private_text: bool
   unfinished: bool
   waits_for: Vec<NbkWaitsFor>
   waiting: Vec<NbkWaiting>
@@ -335,6 +343,7 @@ record NbkWaiting
   id: String
   what: NbkSent
   what_line: String
+  paid: Vec<NbkPaid>
   sent: bool
   text: String
   give_up: NbkGiveUp

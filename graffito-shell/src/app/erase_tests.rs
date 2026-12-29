@@ -355,3 +355,21 @@ fn the_ask_to_unlock_answer_after_an_erase_changes_nothing() {
         assert!(app.st.asks_to_unlock() && !app.st.prompt_is_up());
     }
 }
+
+/// What this build offers is known at boot only, so it outlives an erase. The names, notes and
+/// addresses of the erased wallet do not.
+#[test]
+fn an_erase_empties_the_new_notebooks_and_keeps_that_they_are_offered() {
+    for offered in [true, false] {
+        let mut app = launched(false, Ok(None));
+        let full = fixture("nbk-add-bitcoin-used").unwrap();
+        let v = &mut app.st.view;
+        (v.nbk_list, v.nbk, v.nbk_add_bitcoin) = (full.nbk_list, full.nbk, full.nbk_add_bitcoin);
+        v.nbk_list.offered = offered;
+        assert!(!v.nbk_list.rows.is_empty() && !v.nbk.notes.is_empty() && !v.nbk_add_bitcoin.address.is_empty());
+        app.erase();
+        let v = &app.st.view;
+        assert_eq!(v.nbk_list, NbkListView { offered, ..Default::default() });
+        assert!(v.nbk == NbkView::default() && v.nbk_add_bitcoin == NbkAddBitcoinView::default(), "{offered}");
+    }
+}

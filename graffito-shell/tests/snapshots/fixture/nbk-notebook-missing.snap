@@ -1116,14 +1116,15 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Idea for the garden: beans along the wall.",
+                text_len: 42,
                 place: Waiting,
                 place_line: "Pending",
                 block_time: None,
@@ -1134,20 +1135,21 @@ Views {
                 from: Contact {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                     proof: SenderProof,
                 },
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "From Ana",
-                from_detail: "",
+                proven: true,
+                from_line_len: 8,
+                from_detail_len: 0,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "The keys are under the blue pot.",
+                text_len: 32,
                 place: InBlock {
                     height: 231408,
                     confirmations: Some(
@@ -1165,21 +1167,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     NotOnChain,
                 ),
                 by_you: Nothing,
-                from_line: "Says it’s from Ana",
-                from_detail: "The sender cannot be checked. It does not come from the notebook of any contact card you have.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 94,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Can you bring the ladder?",
+                text_len: 25,
                 place: Final {
                     height: 231390,
                 },
@@ -1194,12 +1197,13 @@ Views {
                 from: Unknown,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "Unknown sender",
-                from_detail: "",
+                proven: false,
+                from_line_len: 14,
+                from_detail_len: 0,
                 kind: Public,
                 kind_line: "Public",
                 closed: None,
-                text: "I can lend you the 50 until Friday.",
+                text_len: 35,
                 place: Final {
                     height: 231301,
                 },
@@ -1214,21 +1218,22 @@ Views {
                 from: SaysItIsFrom {
                     person: NbkPerson {
                         contact: 1,
-                        name: "Ana",
+                        name_len: 3,
                     },
                 },
                 not_sure: Some(
                     NotOnChain,
                 ),
                 by_you: Verified,
-                from_line: "From Ana · verified by you",
-                from_detail: "The sender cannot be checked. It does not come from the notebook of any contact card you have.",
+                proven: false,
+                from_line_len: 20,
+                from_detail_len: 94,
                 kind: Private {
                     password: false,
                 },
                 kind_line: "Private",
                 closed: None,
-                text: "Dinner moved to eight.",
+                text_len: 22,
                 place: Final {
                     height: 231282,
                 },
@@ -1243,12 +1248,13 @@ Views {
                 from: Myself,
                 not_sure: None,
                 by_you: Nothing,
-                from_line: "You",
-                from_detail: "",
+                proven: false,
+                from_line_len: 3,
+                from_detail_len: 0,
                 kind: Public,
                 kind_line: "Public",
                 closed: None,
-                text: "Happy birthday, Ben!",
+                text_len: 20,
                 place: Final {
                     height: 230990,
                 },
@@ -1265,6 +1271,7 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        shows_private_text: true,
         unfinished: false,
         waits_for: [
             NbkWaitsFor {
@@ -1322,3 +1329,9 @@ Views {
         incoming: [],
     },
 }
+note: "You" / "" / "Idea for the garden: beans along the wall."
+note: "From Ana" / "" / "The keys are under the blue pot."
+note: "Says it’s from Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Can you bring the ladder?"
+note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
+note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
+note: "You" / "" / "Happy birthday, Ben!"

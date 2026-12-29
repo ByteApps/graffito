@@ -3,11 +3,16 @@
 //!
 //! What a screen has to decide on is a typed fact here. The texts next to it come from
 //! `crate::copy::notebooks` and are ready to show. Nothing in these views is a key, a
-//! descriptor or the bytes of a transaction; an address is only in [`NbkAddBitcoinView`].
+//! descriptor or the bytes of a transaction. An own address is only in [`NbkAddBitcoinView`], and
+//! an address that was paid only in [`NbkPaid`]. `Debug` of [`NbkNote`],
+//! [`NbkPerson`] and [`NbkPaid`] withholds the text, the name and to whom something was paid. That
+//! of the other types here prints all, also the names of notebooks and of own cards.
 //!
 //! Until the engine is wired in, only `NbkListView::offered` is ever set outside of fixtures.
 
+use crate::copy::notebooks as text;
 use crate::qr::QrMatrix;
+use core::fmt;
 
 /// Why a notebook cannot be read now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,13 +185,20 @@ pub struct NbkListView {
     pub new_text: String,
 }
 
-/// A contact with the name that the owner gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A contact with the name that the owner gave. `Debug` withholds the name.
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkPerson {
     /// The app's own number for the contact.
     pub contact: u32,
     pub name: String,
+}
+
+impl fmt::Debug for NbkPerson {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NbkPerson { contact, name } = self;
+        f.debug_struct("NbkPerson").field("contact", contact).field("name_len", &name.len()).finish()
+    }
 }
 
 /// By what a contact was proven to be the sender.
@@ -202,8 +214,9 @@ pub enum NbkProof {
     ChainNamesAnotherCard,
 }
 
-/// Who a note is from, as far as that is known. Only `Contact` is proven. Show
-/// [`NbkNote::from_line`], never a name out of here by itself.
+/// Who a note is from, as far as that is known. This alone does not say that it is proven, not
+/// even `Contact`: that is [`NbkNote::proven`]. Show [`NbkNote::from_line`], never a name out of
+/// here by itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NbkFrom {
@@ -220,11 +233,27 @@ pub enum NbkFrom {
     NotOpen { notebook_of: Option<NbkPerson> },
 }
 
+impl NbkFrom {
+    /// THE definition of [`NbkNote::proven`]: a contact was proven to be the sender, and nothing is
+    /// left open. What the owner said about the sender does not count.
+    pub fn is_proven(&self, not_sure: Option<NbkNotSure>) -> bool {
+        match self {
+            NbkFrom::Contact { .. } => not_sure.is_none(),
+            NbkFrom::Unknown
+            | NbkFrom::Myself
+            | NbkFrom::NotebookOf { .. }
+            | NbkFrom::SaysItIsFrom { .. }
+            | NbkFrom::NotOpen { .. } => false,
+        }
+    }
+}
+
 /// Why the sender is not proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NbkNotSure {
-    /// In no block yet. The only one that can come with `NbkFrom::Contact`.
+    /// In no block yet. The only one that can come with `NbkFrom::Contact`, which is not proven
+    /// then either.
     Waiting,
     NotChecked,
     ServerContradictsItself,
@@ -240,7 +269,7 @@ pub enum NbkNotSure {
 pub enum NbkByYou {
     #[default]
     Nothing,
-    /// "Verified by you".
+    /// "Verified by you: Ana".
     Verified,
     /// The owner picked this contact.
     Picked { person: NbkPerson },
@@ -287,8 +316,8 @@ pub enum NbkClosed {
     NotYet,
 }
 
-/// A note of the notebook.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A note of the notebook. `Debug` withholds its text and who it is from.
+#[derive(Clone, Default, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkNote {
     /// The id of its transaction.
@@ -296,7 +325,12 @@ pub struct NbkNote {
     pub from: NbkFrom,
     pub not_sure: Option<NbkNotSure>,
     pub by_you: NbkByYou,
-    /// "From Ana", "Says it’s from Ana", "You". The only place where a sender is named.
+    /// The sender is proven to be the contact in `from`. The only fact to show a note as proven by;
+    /// never work it out from `from`, `not_sure` or a text. False for the owner's own notes too:
+    /// "You" needs no mark. A proven note can still have a warning in `from_detail`.
+    pub proven: bool,
+    /// "From Ana" if `proven`. Otherwise the doubt is first, so that a row that is cut off still has
+    /// it: "Not proven: …", "Says it’s from …". The only place where a sender is named.
     pub from_line: String,
     /// The warning or the reason under it. Empty: none.
     pub from_detail: String,
@@ -305,8 +339,8 @@ pub struct NbkNote {
     pub kind_line: String,
     /// `Some`: `text` says why it is not open.
     pub closed: Option<NbkClosed>,
-    /// The note, or what is shown in its place. The opened text of a private note is here too:
-    /// hide the page from screenshots as the note page does.
+    /// The note, or what is shown in its place. The opened text of a private note is here too: see
+    /// [`NbkView::shows_private_text`].
     pub text: String,
     pub place: NbkPlace,
     /// "Pending" or "Block 231,408".
@@ -316,6 +350,53 @@ pub struct NbkNote {
     /// not say; then `place_line` is shown. A miner sets it, so it can be an hour or two off.
     pub block_time: Option<u64>,
     pub unread: bool,
+}
+
+impl NbkNote {
+    /// A note with all that is said of its sender, and nothing else yet. The one way to fill these
+    /// six fields, so that they cannot say different things.
+    pub fn sent_by(from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou) -> Self {
+        NbkNote {
+            proven: from.is_proven(not_sure),
+            from_line: text::from_line(&from, not_sure, &by_you),
+            from_detail: text::from_detail(&from, not_sure, &by_you),
+            from,
+            not_sure,
+            by_you,
+            ..Default::default()
+        }
+    }
+
+    /// Whether `text` is the opened text of a private note.
+    pub fn is_private_and_open(&self) -> bool {
+        matches!(self.kind, NbkKind::Private { .. }) && self.closed.is_none()
+    }
+}
+
+impl fmt::Debug for NbkNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NbkNote {
+            id, from, not_sure, by_you, proven, from_line, from_detail, kind, kind_line, closed, text, place, place_line,
+            block_time, unread,
+        } = self;
+        f.debug_struct("NbkNote")
+            .field("id", id)
+            .field("from", from)
+            .field("not_sure", not_sure)
+            .field("by_you", by_you)
+            .field("proven", proven)
+            .field("from_line_len", &from_line.len())
+            .field("from_detail_len", &from_detail.len())
+            .field("kind", kind)
+            .field("kind_line", kind_line)
+            .field("closed", closed)
+            .field("text_len", &text.len())
+            .field("place", place)
+            .field("place_line", place_line)
+            .field("block_time", block_time)
+            .field("unread", unread)
+            .finish()
+    }
 }
 
 /// What an own transaction was meant to be.
@@ -343,6 +424,31 @@ pub enum NbkGiveUp {
     AfterRestart,
 }
 
+/// Somebody whom an own transaction pays. `Debug` shows the amount, not to whom.
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NbkPaid {
+    /// The contact who has the address. `None`: it is of no contact.
+    pub person: Option<NbkPerson>,
+    /// Empty: what is paid has no address.
+    pub address: String,
+    pub sats: u64,
+    /// "1,000 sats to Ana", or with the address if it is of no contact.
+    pub line: String,
+}
+
+impl fmt::Debug for NbkPaid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NbkPaid { person, address, sats, line } = self;
+        f.debug_struct("NbkPaid")
+            .field("person", person)
+            .field("address_len", &address.len())
+            .field("sats", sats)
+            .field("line_len", &line.len())
+            .finish()
+    }
+}
+
 /// An own transaction that is in no block.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -352,6 +458,8 @@ pub struct NbkWaiting {
     pub what: NbkSent,
     /// "Private note", "Payment".
     pub what_line: String,
+    /// Whom it pays and how much, without what comes back to the owner. Empty: nobody else.
+    pub paid: Vec<NbkPaid>,
     /// False: it is not known whether it was sent, and nothing else can be sent.
     pub sent: bool,
     pub text: String,
@@ -380,6 +488,8 @@ pub struct NbkLost {
     pub id: String,
     pub what: NbkSent,
     pub what_line: String,
+    /// As [`NbkWaiting::paid`]. Show it before the owner sends anything again: both could be paid.
+    pub paid: Vec<NbkPaid>,
     pub why: NbkWhyLost,
     pub text: String,
 }
@@ -485,6 +595,9 @@ pub struct NbkView {
     pub notes: Vec<NbkNote>,
     /// Instead of the notes when there is none. Empty while that is not known.
     pub empty: NbkNotice,
+    /// The opened text of a private note is in `notes`: hide the page from screenshots, screen
+    /// recording and the app switcher, as the note page does. False while Graffito is locked.
+    pub shows_private_text: bool,
     /// Some received notes were not tried yet: refresh again.
     pub unfinished: bool,
     /// The most pressing first. Empty: it can write.
@@ -496,6 +609,14 @@ pub struct NbkView {
     /// Empty: none.
     pub gone_cards_text: String,
     pub missing: NbkMissing,
+}
+
+impl NbkView {
+    /// Sets the notes, and with them [`Self::shows_private_text`]. The one way to set either.
+    pub fn set_notes(&mut self, notes: Vec<NbkNote>) {
+        self.shows_private_text = notes.iter().any(NbkNote::is_private_and_open);
+        self.notes = notes;
+    }
 }
 
 /// Why there is no address to show.
