@@ -1417,9 +1417,13 @@ conditions hold again.
   records the intent **missing**. Nothing is stored or cleared, also when a
   record for this id lands while the dialog is open or later. An off would
   clear that record without a word to the user.
-- **Back, or a tap outside** (dismissed), is no choice to delete anything: one
-  save drops the field and records the intent **missing**, whichever body was
-  shown. Nothing is stored or cleared.
+- **Back** (dismissed) is no choice to delete anything: one save drops the
+  field and records the intent **missing**, whichever body was shown. Nothing
+  is stored or cleared.
+- **A tap outside is no answer**: the dialog stays. It opens by itself over
+  the list and is asked only once, so a tap meant for a row would answer it
+  for good. For the same reason the buttons and Back count only once the
+  dialog has been up for half a second.
 
 With the intent missing, backup stays off, and Settings shows "copy from
 before" if a record for this id is there, with "Keep Google backup off" to
@@ -1948,8 +1952,8 @@ Keychain; Android: Block Store".
     `BackUp` runs the path of `SetIcloudBackup(true)`, its person check
     included; `NoThanks` is the button, and runs the path of
     `SetIcloudBackup(false)` only if the body shown named a copy, else it
-    records the intent missing; `Dismissed` is `NavBack` and a tap outside,
-    and always records it missing (section 3);
+    records the intent missing; `Dismissed` is `NavBack`, and always records
+    it missing. A tap outside sends nothing (section 3);
   - `KeepCloudBackupOff`, which saves the intent off while the switch is
     disabled (or in the copy-from-before state, section 4, step 5), bumps
     the generation and queues a clear (section 3);
@@ -2249,7 +2253,7 @@ no Play services, and check failed (N7).
   - Second body, when the last read found a key record for this key (a late
     landing): the same text, then as a paragraph of its own "No thanks removes the
     copy that is already there." Only under this body does "No thanks" remove anything;
-    Back and a tap outside never do.
+    Back never does, and a tap outside leaves the dialog open.
   - The words "locked with your screen lock" stand or fall with the on note.
     The notes on the copy above have the body without them.
 - **Create or import while only a backup exists:** the guard warning
@@ -2271,7 +2275,8 @@ no Play services, and check failed (N7).
     still have its recovery phrase or key backup." (revised for removal
     scope; for design re-review)
   - Buttons: "Replace key" in the error colour, and "Cancel".
-- **"Use a different key…" with backup on** adds: "This removes the key from
+- **"Use a different key…" with backup on, or with a copy that can still be
+  there** (Open findings, U3b), adds: "This removes the key from
   this phone now. Graffito then removes it from this phone's Google backup;
   keep Graffito installed until Welcome stops saying so. Your notes and
   funds stay on the chain; import the same key to get them back." (revised
@@ -2500,7 +2505,7 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     check: intent missing and zero stores, the record left in place, also
     when it lands while the dialog is open or after the answer, over later
     probes and a restart. Settings then shows "copy from before". `NavBack`
-    and a tap outside both send `Dismissed`.
+    sends `Dismissed`; a tap outside sends nothing.
   - **Nothing is cleared before the answer:** an import under `NotReady` with
     no record found, then a record for that id lands: boot, resume and unlock
     probes, under every answered result, make zero `storeBytes` calls
@@ -3348,6 +3353,13 @@ reviewer sees these again with those diffs.
   showed the off of a moment before, so the intent is saved as missing and
   `key_backup_ask` is not set. Nobody is asked later. Decide whether the one
   question, which now needs a save under `NotReady`, should cover this case too.
+- **What "Use a different key…" says of the backup (U3b):** the dialog adds
+  its sentence about the backup while the switch shows on or "Keep Google
+  backup off" is offered. A copy can also be there when neither is so. The
+  full condition is that a record of this key was found, or that the state
+  is not known; it needs a field of the shell. The sentence promises that
+  Graffito removes the copy, and nothing does yet: U3b must build that clear
+  together with the field, before the feature is turned on.
 - **O12 (U1/U3b; the tests of U3a are fixed):** some section 7 tests cannot fail as written; fix each
   so that reverting its rule turns it red. Drop the `KEY_NOT_FOUND`
   `deleteEntry` test unless a phone shows that error: on both emulators

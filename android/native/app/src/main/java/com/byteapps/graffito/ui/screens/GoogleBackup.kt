@@ -48,8 +48,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.KeyIcon
+import com.byteapps.graffito.ui.LocalOverlaySecurity
 import com.byteapps.graffito.ui.secureDialogProperties
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.CloudBackupAskAnswer
@@ -220,6 +222,7 @@ internal fun DialogText(text: String, style: TextStyle = MaterialTheme.typograph
 /**
  * True once a question has been up for [QUESTION_PAUSE_MS]. "Replace key" can open where "Back up" was tapped, and the
  * one question opens without a tap: the second half of a double tap, or a tap meant for the list, must not answer it.
+ * That goes for a dismissal too.
  */
 @Composable
 private fun rememberQuestionReady(): Boolean {
@@ -228,13 +231,16 @@ private fun rememberQuestionReady(): Boolean {
     return ready
 }
 
-/** The one question (Modal.ASK_GOOGLE_BACKUP). Back and a tap outside are no answer, and remove nothing. */
+/**
+ * The one question (Modal.ASK_GOOGLE_BACKUP). It is asked once and opens by itself over the list, so a tap outside
+ * does nothing at all: it was meant for a row. Back closes it for good, and removes nothing.
+ */
 @Composable
 internal fun AskGoogleBackupDialog(body: String, onAnswer: (CloudBackupAskAnswer) -> Unit) {
     val ready = rememberQuestionReady()
     AlertDialog(
-        onDismissRequest = { onAnswer(CloudBackupAskAnswer.DISMISSED) },
-        properties = secureDialogProperties(),
+        onDismissRequest = { if (ready) onAnswer(CloudBackupAskAnswer.DISMISSED) },
+        properties = DialogProperties(dismissOnClickOutside = false, securePolicy = LocalOverlaySecurity.current.policy()),
         modifier = Modifier.testTag(Ids.MODAL_ASK_GOOGLE_BACKUP),
         title = { Text(GoogleBackupWords.GOOGLE_ASK_TITLE) },
         text = { DialogText(body) },
@@ -273,7 +279,7 @@ internal fun RemoveOtherGoogleBackupDialog(onConfirm: () -> Unit, onCancel: () -
 private fun TakesAKeyAwayDialog(tag: String, title: String, body: String, confirm: String, confirmTag: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
     val ready = rememberQuestionReady()
     AlertDialog(
-        onDismissRequest = onCancel,
+        onDismissRequest = { if (ready) onCancel() },
         properties = secureDialogProperties(),
         modifier = Modifier.testTag(tag),
         title = { Text(title) },

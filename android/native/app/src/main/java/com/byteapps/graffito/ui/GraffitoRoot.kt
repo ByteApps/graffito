@@ -757,8 +757,9 @@ fun GraffitoContent(
         ResetConfirmDialog(
             onConfirm = { dispatch(Action.Modals(ModalsAction.ResetIdentity)) },
             onCancel = { dispatch(Action.Ui(UiAction.NavBack)) },
-            // Without a label the switch is not offered, and its value says nothing.
-            googleBackup = ui.cloudBackupLabel.isNotEmpty() && ui.icloudBackup,
+            // Without a label the switch is not offered, and its value says nothing. A copy can be there while it shows
+            // off ("Keep Google backup off" is offered); the full condition needs a field of the shell (plan, U3b).
+            googleBackup = ui.cloudBackupLabel.isNotEmpty() && (ui.icloudBackup || ui.cloudBackupCanKeepOff),
         )
     }
     if (Modal.ASK_GOOGLE_BACKUP in modals) {

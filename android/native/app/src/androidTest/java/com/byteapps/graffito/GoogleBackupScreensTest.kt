@@ -205,10 +205,10 @@ class GoogleBackupScreensTest {
             assertEquals("the question sends nothing by itself", emptyList<Action>(), s.actions())
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.BACK_UP)), "Back up")
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.NO_THANKS)), "No thanks")
-            // Back and a tap outside must never be "No thanks", which can remove the copy.
-            val dismissed = listOf(ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.DISMISSED)))
-            s.sentBy(dismissed) { TestEnv.systemBack() }
-            s.sentBy(dismissed) { tapOutside() }
+            // The question comes once: a tap outside, meant for the list, is no answer to it.
+            s.sentBy(emptyList()) { tapOutside() }
+            // Back must never be "No thanks", which can remove the copy.
+            s.sentBy(listOf(ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.DISMISSED)))) { TestEnv.systemBack() }
         }
     }
 
@@ -228,6 +228,7 @@ class GoogleBackupScreensTest {
             val cancel = ui(UiAction.CancelCloudBackupQuestion)
             s.tap(Ids.CANCEL_CLOUD_BACKUP_QUESTION, cancel)
             s.sentBy(listOf(cancel)) { TestEnv.systemBack() }
+            s.sentBy(listOf(cancel)) { tapOutside() }
         }
     }
 
@@ -244,6 +245,28 @@ class GoogleBackupScreensTest {
         rule.waitForIdle()
         rule.onNodeWithTag(Ids.CONFIRM_REPLACE_CLOUD_BACKUP).assertIsEnabled()
         rule.mainClock.autoAdvance = true
+    }
+
+    /** Nor closed at once, by back or beside it. The clock stands still for the last back too, so that one proves the first. */
+    @Test fun aQuestionCannotBeDismissedAtOnce() {
+        for ((name, dismissal) in listOf(
+            "modal-ask-google-backup" to UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.DISMISSED),
+            "modal-replace-google-backup" to UiAction.CancelCloudBackupQuestion,
+            "modal-remove-other-google-backup" to UiAction.CancelCloudBackupQuestion,
+        )) {
+            val v = s.fixture(name)
+            s.launch(v.copy(modals = emptyList()))
+            rule.mainClock.autoAdvance = false
+            s.show(v)
+            repeat(10) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+            assertEquals("$name is up", 1, rule.onAllNodes(androidx.compose.ui.test.isDialog()).fetchSemanticsNodes().size)
+            s.sentBy(emptyList()) { TestEnv.systemBack() }
+            s.sentBy(emptyList()) { tapOutside() }
+            rule.mainClock.advanceTimeBy(600)
+            rule.waitForIdle()
+            s.sentBy(listOf(ui(dismissal))) { TestEnv.systemBack() }
+            rule.mainClock.autoAdvance = true
+        }
     }
 
     @Test fun theRestoreStartsWithTheShellsNetworkAndSendsThePicks() {
@@ -325,13 +348,20 @@ class GoogleBackupScreensTest {
         assertEquals(0, rule.onAllNodes(hasText("Set screen lock") and hasAnyAncestor(hasTestTag(Ids.MODAL_TOAST))).fetchSemanticsNodes().size)
     }
 
-    @Test fun aDifferentKeySaysMoreWhileTheBackupIsOn() {
+    @Test fun aDifferentKeySaysMoreWhileACopyCanBeInTheBackup() {
         val on = s.fixture("settings-google-on")
         fun reset(v: ScreenViews) = v.copy(modals = listOf(Modal.RESET_CONFIRM))
         val adds = "keep Graffito installed until Welcome stops saying so"
         s.launch(reset(on))
         fun said() = rule.onAllNodes(hasText(adds, substring = true), useUnmergedTree = true).fetchSemanticsNodes().size
         assertEquals(1, said())
+        // The switch shows off, and a copy of this key can be there.
+        for (name in listOf("copy-from-before", "on-no-play-services", "on-not-ready", "removing-no-lock")) {
+            val v = s.fixture("settings-google-$name")
+            assertEquals("$name shows off", false, v.ui.icloudBackup)
+            s.show(reset(v))
+            assertEquals(name, 1, said())
+        }
         for (off in listOf(s.fixture("settings-google-off"), s.fixture("settings"), on.copy(ui = on.ui.copy(cloudBackupLabel = "")))) {
             s.show(reset(off))
             assertEquals(0, said())
