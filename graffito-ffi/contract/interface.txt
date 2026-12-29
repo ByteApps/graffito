@@ -253,14 +253,51 @@ record NbkAddBitcoinView
   old_address_button: String
   copy_button: String
   incoming: Vec<NbkIncoming>
+record NbkAnswerButton
+  answer: NbkAnswer
+  label: String
 record NbkCard
   key: String
   number: Option<u8>
   name: String
+record NbkCostLine
+  kind: NbkCostKind
+  label: String
+  amount: String
+  fiat: String
+record NbkCosts
+  fee: Option<u64>
+  fee_per_kvb: Option<u64>
+  to_recipients: Option<u64>
+  total: Option<u64>
+  stays: Option<u64>
+  lines: Vec<NbkCostLine>
+record NbkFasterView
+  number: u32
+  name: String
+  id: String
+  what: Option<NbkSent>
+  what_line: String
+  old_fee: Option<u64>
+  old_fee_per_kvb: Option<u64>
+  least_per_kvb: Option<u64>
+  fee_speed: NbkFeeSpeed
+  costs: NbkCosts
+  same_text: String
+  warnings: Vec<NbkWarning>
+  review_button: String
+  can_review: bool
+  refused: Option<NbkRefused>
+  refused_notice: NbkNotice
 record NbkIncoming
   id: String
   sats: u64
   line: String
+record NbkInput
+  id: String
+  output: u32
+  ours: bool
+  sats: Option<u64>
 record NbkListView
   offered: bool
   status: NbkStatus
@@ -300,9 +337,57 @@ record NbkNotice
   text: String
   button: String
   way_out: NbkWayOut
+record NbkOutput
+  role: NbkOutputRole
+  sats: u64
+  address: String
+  line: String
 record NbkPerson
   contact: u32
   name: String
+record NbkQuestion
+  ask: NbkAsk
+  title: String
+  text: String
+  answers: Vec<NbkAnswerButton>
+record NbkRecipient
+  key: String
+  person: Option<NbkPerson>
+  line: String
+  card: NbkHasCard
+  sats: u64
+  used_before: bool
+record NbkReviewView
+  number: u32
+  name: String
+  private_text: bool
+  of: NbkReviewOf
+  of_text: String
+  id: String
+  what: NbkWhat
+  what_line: String
+  what_detail: String
+  text_from: NbkTextFrom
+  text_label: String
+  text: Secret
+  permanent: String
+  costs: NbkCosts
+  inputs: Vec<NbkInput>
+  outputs: Vec<NbkOutput>
+  vsize: u64
+  lock_time: NbkLockTime
+  details_line: String
+  warnings: Vec<NbkWarning>
+  first_note: NbkNotice
+  brings_card_text: String
+  stays: NbkStays
+  after: NbkAfter
+  after_text: String
+  send_button: String
+  can_send: bool
+  refused: Option<NbkRefused>
+  refused_notice: NbkNotice
+  question: NbkQuestion
 record NbkRow
   number: u32
   name: String
@@ -314,6 +399,22 @@ record NbkRow
   unread: Option<u32>
   status: NbkStatus
   status_line: String
+record NbkSentView
+  number: u32
+  name: String
+  id: String
+  what: Option<NbkSent>
+  state: NbkSending
+  title: String
+  text: String
+  again_button: String
+record NbkStayingCoin
+  sats: u64
+  why: NbkWhyStays
+record NbkStays
+  sats: u64
+  coins: Vec<NbkStayingCoin>
+  text: String
 record NbkView
   number: u32
   name: String
@@ -338,10 +439,41 @@ record NbkWaiting
   sent: bool
   text: String
   give_up: NbkGiveUp
+  offer: NbkOffer
 record NbkWaitsFor
   why: NbkWhy
   stops: NbkStops
   notice: NbkNotice
+record NbkWarning
+  why: NbkWarn
+  title: String
+  text: String
+record NbkWriteView
+  number: u32
+  name: String
+  private_text: bool
+  recipients: Vec<NbkRecipient>
+  readers: NbkReaders
+  readers_line: String
+  readers_detail: String
+  ask_card_button: String
+  text: Secret
+  password_state: NbkPasswordState
+  password: Secret
+  password_cost: NbkPasswordCost
+  password_text: String
+  bring_card: NbkBringCard
+  bring_card_text: String
+  fee_speed: NbkFeeSpeed
+  costs: NbkCosts
+  cost_line: String
+  cost_detail: String
+  warnings: Vec<NbkWarning>
+  review_button: String
+  can_review: bool
+  refused: Option<NbkRefused>
+  refused_notice: NbkNotice
+  question: NbkQuestion
 record NoteItem
   id: String
   title: String
@@ -906,6 +1038,25 @@ enum NbkAction
   ToldOfCards(Vec<String>)
   LetGoMissing(Vec<String>, Vec<String>)
   NameCard(String)
+  WriteNote
+  AddContact(u32)
+  AddAddress(String)
+  RemoveRecipient(String)
+  RecipientSats(String, u64)
+  SetReaders(NbkReaders)
+  NoteText(Secret)
+  PasswordOn(bool)
+  NotePassword(Secret)
+  PasswordCost(NbkPasswordCost)
+  BringCard(bool)
+  FeeSpeed(NbkFeeSpeed)
+  FeeRate(u64)
+  AskForCard(String)
+  ReviewNote
+  Send(String)
+  Answer(NbkAsk, NbkAnswer)
+  SendAgain(String)
+  Faster(String)
 enum NbkAddress
   NotAsked
   NotYet(why: NbkNoAddress)
@@ -913,10 +1064,42 @@ enum NbkAddress
   ShownAgain
   FreshAfterUsed
   UsedAnyway
+enum NbkAfter
+  ChainGoesOn
+  ChainAsBefore
+  ChainStops
+  AskAgain
+  ThenCard(more: u32)
+  ThenEnd(more: u32)
+  Ended
+enum NbkAnswer
+  NotNow
+  KeepPrivate
+  AskForCard
+  MakePublic
+  Understood
+  PayAgain
+enum NbkAsk
+  Nothing
+  NoLongerPrivate
+  FirstPublicNote
+  PayAgain
+enum NbkBehind
+  Nothing
+  CardHash(known: bool)
+  CardPointer(id: String)
+enum NbkBringCard
+  NotOffered
+  Offered(extra: Option<u64>)
+  Chosen(extra: Option<u64>)
 enum NbkByYou
   Nothing
   Verified
   Picked(person: NbkPerson)
+enum NbkCannotSend
+  NotANote
+  CannotRead
+  BadCard
 enum NbkClosed
   Locked
   PasswordNeeded
@@ -924,6 +1107,16 @@ enum NbkClosed
   Damaged
   NotForUs
   NotYet
+enum NbkCostKind
+  NetworkFee
+  SentTo
+  Total
+  StaysInNotebook
+enum NbkFeeSpeed
+  Economy
+  Normal
+  Fast
+  Custom
 enum NbkFrom
   Unknown
   Myself
@@ -935,12 +1128,20 @@ enum NbkGiveUp
   NotOffered
   Offered
   AfterRestart
+enum NbkHasCard
+  No
+  Yes
+  HasToBeCompared
 enum NbkKind
   Public
   Private(password: bool)
   Card
   End
   CannotRead
+enum NbkLockTime
+  Nothing
+  Height(height: u32)
+  Time(time: u32)
 enum NbkNew
   NotAsked
   Ready
@@ -975,14 +1176,109 @@ enum NbkNotSure
   ChainEnded
   SeveralContacts
   NotOnChain
+enum NbkOffer
+  Nothing
+  SendAgain
+  Faster
+enum NbkOutputRole
+  Data(bytes: Option<u32>)
+  Recipient(name: Option<String>)
+  Change
+  Own(notebook: u32)
+  Unknown
+enum NbkPasswordCost
+  Standard
+  Strong
+  Maximum
+enum NbkPasswordState
+  Off
+  Empty
+  Weak
+  Typed
 enum NbkPlace
   Waiting
   InBlock(height: u64, confirmations: Option<u32>)
   Final(height: u64)
+enum NbkProblem
+  NotWhatWasBuilt
+  PublicNotPrivate
+  OtherKind
+  PaymentRecord
+  CannotSend(why: NbkCannotSend)
+  Password
+  Text
+  CardRecord
+  DataOutput(output: u32)
+  RecipientMissing(recipient: u32)
+  NotMeant(output: u32)
+  RecipientOrder
+  RecipientAmount(recipient: u32)
+  UnknownAddress(output: u32)
+  Change(output: u32)
+  CoinTwice(input: u32)
+  NotOurCoin(input: u32)
+  AmountUnknown(input: u32)
+  Amount(input: u32)
+  Signature(input: u32)
+  NewestCoin
+  Amounts
 enum NbkProof
   SenderProof
   Chain
   ChainNamesAnotherCard
+enum NbkReaders
+  NotChosen
+  Everyone
+  Contacts
+  Myself
+enum NbkRefused
+  Locked
+  NobodyChosen
+  TextEmpty
+  TextNotAllowed
+  TextTooLong
+  PasswordEmpty
+  NotebookWaits(why: NbkWhy)
+  OwnCardsWait(why: NbkWhy)
+  LookAgain
+  RecordCardFirst
+  PayToNotebookFirst
+  EmptyMailboxFirst
+  NoMoreCards
+  SearchFirst
+  JoinFirst
+  WaitForABlock
+  NoContactCard(recipient: u32)
+  TooLittle(recipient: u32, least: u64)
+  Recipients
+  OtherNetwork
+  NoBitcoin
+  BitcoinNotReady
+  NotEnoughBitcoin
+  AmountsTooHigh
+  TooLarge
+  ServerMissing
+  TooFarBack
+  NoRandomNumbers
+  NotEnoughMemory
+  NotTheNewest
+  InABlock
+  NotFromHere
+  FeeTooLow(least: u64)
+  NotReplaceable
+  NotSigned
+  NotWhatWasMeant(problems: Vec<NbkProblem>)
+  ProgramError
+enum NbkReviewOf
+  NewNote
+  SendAgain(id: String)
+  HigherFee(id: String, old_fee: u64)
+enum NbkSending
+  Nothing
+  Sending
+  Taken
+  NotSure
+  ServerRefused
 enum NbkSent
   Public
   ToContacts(password: bool)
@@ -1005,6 +1301,21 @@ enum NbkStops
   UntilSeen
   PrivateNotes
   Everything
+enum NbkTextFrom
+  NotShown
+  SignedBytes
+  OpenedAgain
+enum NbkWarn
+  HighFee
+  LockedUntilHeight(height: u32)
+  LockedUntilTime(time: u32)
+  InputWaitsOnOwn
+  InputWaitsOnOthers
+  ChainEnded
+  ChainBroken
+  ChainPassedOn
+  AddressUsedBefore(recipient: u32)
+  BothCouldGoThrough
 enum NbkWayOut
   Nothing
   Unlock
@@ -1014,6 +1325,16 @@ enum NbkWayOut
   LookAtLost
   NameCard
   RecordCard
+enum NbkWhat
+  Nothing
+  Public(behind: NbkBehind)
+  ToContacts(recipients: u32, password: bool, with_earlier_key: bool)
+  Myself(password: bool)
+  Card(number: u8, name: String, sender_proof: bool)
+  CardHash(known: bool)
+  Payment(keeps_chain: bool)
+  End
+  CannotSend(why: NbkCannotSend)
 enum NbkWhy
   SentNotFound
   TwoSpends
@@ -1051,6 +1372,13 @@ enum NbkWhyNoNew
   NodeCannot
   NewerApp
   DiskRefused
+enum NbkWhyStays
+  TooSmall
+  NotInABlock
+  TooMany
+  BeingSpent
+  LaterCard
+  OnlyAtTheEnd
 enum NoteAction
   UnlockNote
   OpenNoteWeb
@@ -1145,6 +1473,10 @@ enum Route
   NbkList
   NbkNotebook
   NbkAddBitcoin
+  NbkWrite
+  NbkReview
+  NbkSent
+  NbkFaster
 enum ScanPurpose
   ImportKey
   Contact
@@ -1420,6 +1752,10 @@ enum ViewSection
   NbkList
   Nbk
   NbkAddBitcoin
+  NbkWrite
+  NbkReview
+  NbkSent
+  NbkFaster
 custom QrMatrix = QrMatrixData
 custom Secret = SecretText
 custom SecretList = SecretTextList
@@ -1465,7 +1801,11 @@ object GraffitoApp
   method modals() -> ModalsView
   method nbk() -> NbkView
   method nbk_add_bitcoin() -> NbkAddBitcoinView
+  method nbk_faster() -> NbkFasterView
   method nbk_list() -> NbkListView
+  method nbk_review() -> NbkReviewView
+  method nbk_sent() -> NbkSentView
+  method nbk_write() -> NbkWriteView
   method note() -> NoteView
   method notebooks() -> NotebooksView
   method onboarding() -> OnboardingView

@@ -462,7 +462,26 @@ impl State {
             | NbkAction::ToldOfLost(_)
             | NbkAction::ToldOfCards(_)
             | NbkAction::LetGoMissing(..)
-            | NbkAction::NameCard(_) => {}
+            | NbkAction::NameCard(_)
+            | NbkAction::WriteNote
+            | NbkAction::AddContact(_)
+            | NbkAction::AddAddress(_)
+            | NbkAction::RemoveRecipient(_)
+            | NbkAction::RecipientSats(..)
+            | NbkAction::SetReaders(_)
+            | NbkAction::NoteText(_)
+            | NbkAction::PasswordOn(_)
+            | NbkAction::NotePassword(_)
+            | NbkAction::PasswordCost(_)
+            | NbkAction::BringCard(_)
+            | NbkAction::FeeSpeed(_)
+            | NbkAction::FeeRate(_)
+            | NbkAction::AskForCard(_)
+            | NbkAction::ReviewNote
+            | NbkAction::Send(_)
+            | NbkAction::Answer(..)
+            | NbkAction::SendAgain(_)
+            | NbkAction::Faster(_) => {}
         }
     }
 

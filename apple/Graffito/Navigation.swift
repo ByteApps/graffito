@@ -31,7 +31,7 @@ extension Route {
         case .onboarding, .entropySource, .dice, .backupWords, .quiz, .importKey:
             return .flow
         case .notebooks, .home, .note, .compose, .contacts, .payFrom, .change, .confirm,
-             .nbkList, .nbkNotebook, .nbkAddBitcoin:
+             .nbkList, .nbkNotebook, .nbkAddBitcoin, .nbkWrite, .nbkReview, .nbkSent, .nbkFaster:
             return .notes
         case .coins, .activity, .sweep, .fundingWallets, .fundingWallet, .exportPsbt, .importSignedPsbt:
             return .wallet

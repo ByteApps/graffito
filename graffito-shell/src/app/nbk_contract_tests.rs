@@ -13,20 +13,25 @@ use app_core::notebook_state as engine;
 use app_core::notebook_store as store;
 use std::sync::Arc;
 
-fn boot(new_notebooks: bool) -> State {
+pub(super) fn boot(new_notebooks: bool) -> State {
     let dir = test_dir("nbk-contract-tests");
     let options =
         BootOptions { data_dir: Some(dir), network: Some("regtest".into()), new_notebooks, ..Default::default() };
     boot_state(Arc::new(TestHost::new()), options)
 }
 
-fn every_action() -> Vec<NbkAction> {
+pub(super) fn every_action() -> Vec<NbkAction> {
     use NbkAction::*;
     let some = || vec!["a".to_string()];
     vec![
         RefreshList, Unlock, Open(0), Create("Diary".into()), RenameStart(0), Archive(0, true), Refresh, SearchAgain(0),
         AddBitcoin, UseOldAddress, GiveUp("a".into()), ToldOfLost(some()), ToldOfCards(some()),
         LetGoMissing(some(), some()), NameCard("Mia".into()),
+        WriteNote, AddContact(1), AddAddress("a".into()), RemoveRecipient("a".into()), RecipientSats("a".into(), 294),
+        SetReaders(NbkReaders::Everyone), NoteText("a".into()), PasswordOn(true), NotePassword("a".into()),
+        PasswordCost(NbkPasswordCost::Maximum), BringCard(true), FeeSpeed(NbkFeeSpeed::Fast), FeeRate(2_000),
+        AskForCard("a".into()), ReviewNote, Send("a".into()), Answer(NbkAsk::PayAgain, NbkAnswer::PayAgain),
+        SendAgain("a".into()), Faster("a".into()),
     ]
 }
 
@@ -71,7 +76,7 @@ fn back_goes_to_the_notebook_and_then_to_the_list() {
     assert_eq!(back(), (false, Route::NbkList));
 }
 
-fn no_answer(why: engine::NoAnswer) -> NbkWhy {
+pub(super) fn no_answer(why: engine::NoAnswer) -> NbkWhy {
     match why {
         engine::NoAnswer::NotInScan => NbkWhy::SentNotFound,
         engine::NoAnswer::TwoSpends => NbkWhy::TwoSpends,
@@ -81,7 +86,7 @@ fn no_answer(why: engine::NoAnswer) -> NbkWhy {
     }
 }
 
-fn store_refused(why: &store::StoreError) -> NbkWhy {
+pub(super) fn store_refused(why: &store::StoreError) -> NbkWhy {
     match why {
         store::StoreError::Disk(_) => NbkWhy::DiskRefused,
         store::StoreError::Busy => NbkWhy::FilesBusy,

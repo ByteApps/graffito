@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-const ROUTES: usize = 31;
+const ROUTES: usize = 35;
 const LISTS: [&str; 2] = [
     "../apple/GraffitoTests/FlowSpecTests.swift",
     "../android/native/app/src/androidTest/java/com/byteapps/graffito/FlowSpec.kt",

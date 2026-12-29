@@ -62,10 +62,10 @@ def wait_text(sock, needle, timeout=8.0):
 
 
 def main(review, accept, shots):
-    # --- F14: the 31-screen tour (load_fixture, wait_for, expect_route, screenshot)
+    # --- F14: the 35-screen tour (load_fixture, wait_for, expect_route, screenshot)
     f14 = [f for f in os.listdir(f"{ROOT}/graffito-shell/flows") if f.startswith("F14-")][0]
     tour = json.load(open(f"{ROOT}/graffito-shell/flows/{f14}"))["tables"]["tour"]
-    check("tour has 31 rows", len(tour) == 31)
+    check("tour has 35 rows", len(tour) == 35)
     steps = 0
     for row in tour:
         r = send(review, {"cmd": "load_fixture", "name": row["fixture"]})
@@ -76,7 +76,7 @@ def main(review, accept, shots):
             check("tour entropy-source shows back", wait_for(review, "ui.nav-back"))
         steps += 4 if ok else 0
         check(f"tour {row['route']}", ok, str(r))
-    check("tour steps 124", steps == 124, str(steps))
+    check("tour steps 140", steps == 140, str(steps))
 
     # --- info
     send(review, {"cmd": "load_fixture", "name": "info"})

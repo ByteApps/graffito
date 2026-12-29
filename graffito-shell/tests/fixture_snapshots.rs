@@ -91,10 +91,11 @@ fn every_route_has_a_fixture_named_after_it() {
             | Route::FundingWallets | Route::Sweep | Route::Notebooks | Route::PublicKeys | Route::PrivateKeys
             | Route::PayFrom | Route::Change | Route::Terms | Route::Info | Route::Confirm
             | Route::EntropySource | Route::Dice | Route::QuantumKeys
-            | Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin => r,
+            | Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin
+            | Route::NbkWrite | Route::NbkReview | Route::NbkSent | Route::NbkFaster => r,
         }
     }
-    assert_eq!(SCREENS.len(), 31);
+    assert_eq!(SCREENS.len(), 35);
     let mut seen = HashSet::new();
     for (r, name) in SCREENS {
         assert!(seen.insert(all(r)), "route listed twice: {name}");

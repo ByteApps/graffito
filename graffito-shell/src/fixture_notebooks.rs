@@ -7,13 +7,13 @@ use crate::qr::qr_matrix;
 use crate::route::Route;
 use crate::view::*;
 
-const A1: &str = "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh";
-const A3: &str = "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj";
-const A5: &str = "bcrt1qr7scvm07ta0ldzlrmk7rnmc9lk356yarcts3za";
-const LONG_NAME: &str = "Everything I want to remember about the winter we walked along the coast";
-const LONG_PERSON: &str = "Alexandrina Featherstonehaugh";
+pub(crate) const A1: &str = "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh";
+pub(crate) const A3: &str = "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj";
+pub(crate) const A5: &str = "bcrt1qr7scvm07ta0ldzlrmk7rnmc9lk356yarcts3za";
+pub(crate) const LONG_NAME: &str = "Everything I want to remember about the winter we walked along the coast";
+pub(crate) const LONG_PERSON: &str = "Alexandrina Featherstonehaugh";
 /// All the bitcoin there will ever be.
-const ALL_SATS: u64 = 2_100_000_000_000_000;
+pub(crate) const ALL_SATS: u64 = 2_100_000_000_000_000;
 
 /// The states next to the three drafts that have a route of their own. In the order of
 /// `fixture::VARIANTS`.
@@ -32,7 +32,7 @@ pub(crate) const STATES: &[&str] = &[
 ];
 
 /// An invented transaction id. With 5000 none of them looks like an address ("bc1").
-fn id(n: u64) -> String {
+pub(crate) fn id(n: u64) -> String {
     let mut x = (5000 + n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     (0..4)
         .map(|_| {
@@ -44,7 +44,7 @@ fn id(n: u64) -> String {
         .collect()
 }
 
-fn person(contact: u32, name: &str) -> NbkPerson {
+pub(crate) fn person(contact: u32, name: &str) -> NbkPerson {
     NbkPerson { contact, name: name.into() }
 }
 
@@ -86,7 +86,7 @@ fn set_list_status(l: &mut NbkListView, status: NbkStatus) {
 }
 
 /// Draft 01.
-fn list() -> NbkListView {
+pub(crate) fn list() -> NbkListView {
     let mut l = NbkListView { offered: true, empty_text: text::NO_NOTEBOOKS_YET.into(), ..Default::default() };
     set_list_status(&mut l, NbkStatus::UpToDate);
     set_new(&mut l, NbkNew::Ready);
@@ -136,7 +136,7 @@ fn set_sats(b: &mut NbkView, sats: Option<u64>) {
 }
 
 /// Draft 02.
-fn notebook() -> NbkView {
+pub(crate) fn notebook() -> NbkView {
     let nothing = NbkByYou::Nothing;
     let ana = person(1, "Ana");
     let mut b = NbkView { number: 0, name: "Diary".into(), can_add_bitcoin: true, ..Default::default() };
@@ -174,9 +174,10 @@ fn needs_owner(b: &mut NbkView, waits_for: Vec<NbkWaitsFor>) {
     b.waits_for = waits_for;
 }
 
-fn waiting(n: u64, what: NbkSent, sent: bool, give_up: NbkGiveUp) -> NbkWaiting {
+pub(crate) fn waiting(n: u64, what: NbkSent, sent: bool, give_up: NbkGiveUp) -> NbkWaiting {
     let what_line = text::sent_line(what).into();
-    NbkWaiting { id: id(n), what, what_line, sent, text: text::waiting_text(sent, give_up).into(), give_up }
+    let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
+    NbkWaiting { id: id(n), what, what_line, sent, text: text::waiting_text(sent, give_up).into(), give_up, offer }
 }
 
 fn lost(n: u64, what: NbkSent, why: NbkWhyLost) -> NbkLost {
