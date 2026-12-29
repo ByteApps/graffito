@@ -101,8 +101,8 @@ fn env_switch_alone_keeps_every_entry_point_in_memory() {
     assert_eq!(keychain::backup_stamp_cached(acct), unasked);
     let id = keychain::backup_id(secret);
     let not_here = CloudAvailability::NoPlayServices;
-    assert_eq!(keychain::cloud_backup_write(acct, secret, None, &[]), BackupWrite::NotNow(not_here));
-    assert_eq!(keychain::cloud_backup_clear(acct, id, ClearFor::TurnedOff, true), BackupClear::NotNow(not_here));
+    assert_eq!(keychain::cloud_backup_write(acct, secret, None, &[], || true), BackupWrite::NotNow(not_here));
+    assert_eq!(keychain::cloud_backup_clear(acct, id, ClearFor::TurnedOff, true, || true), BackupClear::NotNow(not_here));
     assert_eq!(keychain::cloud_backup_late_store(), LateStore::None);
     assert!(keychain::cloud_backup_read_verified(acct, &[]).is_err());
     no_real_calls("a Block Store function");

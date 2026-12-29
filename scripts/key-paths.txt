@@ -117,6 +117,9 @@ graffito-shell/src/app/seed_cell_tests.rs
 # Which key the saved choice about its cloud backup is for, and the restore from there; with its tests.
 graffito-shell/src/app/cloud_key.rs
 graffito-shell/src/app/cloud_key_tests.rs
+# What is stored in that backup and cleared from it, and when; with its tests.
+graffito-shell/src/app/cloud_key/write.rs
+graffito-shell/src/app/cloud_key_tests/write_tests.rs
 # The app in the background: what leaves memory and when, and its tests, here and through the bridge.
 graffito-shell/src/app/away.rs
 graffito-shell/src/app/away_tests.rs

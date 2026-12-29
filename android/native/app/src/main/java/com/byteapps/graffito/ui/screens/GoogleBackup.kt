@@ -4,6 +4,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,10 +84,16 @@ internal object GoogleBackupWords {
     const val RESTORE_NETWORK_REFUSED = "This key doesn't work on that network. Choose another one."
 }
 
-/** Opens the phone's own screen lock setting; false when the phone has none to open. */
+/**
+ * Opens the phone's own screen lock setting; false when the phone has none to open. It names the system's app, so that
+ * no other app that answers the same action can stand there and ask for a new PIN. The manifest's `queries` let it be seen.
+ */
 internal fun openScreenLockSetting(context: Context): Boolean =
     listOf(DevicePolicyManager.ACTION_SET_NEW_PASSWORD, Settings.ACTION_SECURITY_SETTINGS).any { action ->
-        try { context.startActivity(Intent(action)); true } catch (e: ActivityNotFoundException) { false } catch (e: SecurityException) { false }
+        val flags = PackageManager.ResolveInfoFlags.of((PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY).toLong())
+        val own = context.packageManager.queryIntentActivities(Intent(action), flags).firstOrNull()?.activityInfo ?: return@any false
+        val intent = Intent(action).setClassName(own.packageName, own.name)
+        try { context.startActivity(intent); true } catch (e: ActivityNotFoundException) { false } catch (e: SecurityException) { false }
     }
 
 /** Whether this build and phone have the switch at all: without its label the shell offers nothing. */

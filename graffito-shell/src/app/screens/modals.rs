@@ -287,6 +287,11 @@ pub fn on_reset_identity(&mut self) {
             return;
         }
         println!("cb: reset-identity");
+        if !self.give_up_backup_key() {
+            self.view.ui.show_reset_confirm = false;
+            self.view.ui.status = crate::copy::ERASE_NOT_STARTED.into();
+            return;
+        }
         let seed_gone = boot_keys::delete_saved_seed();
         // Imported or made here, it is the old wallet's: the next one starts
         // with none.
@@ -307,6 +312,7 @@ pub fn on_reset_identity(&mut self) {
             }
         }
         self.forget_wallet();
+        self.note_local_key(!seed_gone);
         self.keys.pq_look.left = !quantum_gone;
         self.refresh_key_protection(); // no key, so nothing to say about one
         self.icloud_backup = false;

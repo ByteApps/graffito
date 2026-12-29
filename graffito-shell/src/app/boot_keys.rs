@@ -354,7 +354,23 @@ pub(in crate::app) fn refresh_backup(poster: &Poster, vault: Vault, entry: bool)
 fn ask_backup(poster: &Poster, alive: &Arc<AtomicBool>, delay: Duration, vault: Vault, entry: bool) {
     // A worker that failed says nothing: the last stamp stands.
     let ask = move || on_backup_worker(|| vault.refresh(entry));
-    answered(poster, alive, delay, ask, |s, _| s.backup_asked());
+    answered(poster, alive, delay, ask, |s, r| s.backup_asked(r.is_ok()));
+}
+
+/// One write or clear, on a worker. `None`: the worker failed.
+pub(in crate::app) fn run_backup_job<T: Send + 'static>(
+    poster: &Poster,
+    run: impl FnOnce() -> T + Send + 'static,
+    apply: impl FnOnce(&mut State, Option<T>) + Send + 'static,
+) {
+    let alive = Arc::new(AtomicBool::new(true)); // as above
+    answered(poster, &alive, Duration::ZERO, move || on_backup_worker(run), |s, r| apply(s, r.ok()));
+}
+
+/// Look at the backup again after `wait`: a store is held.
+pub(in crate::app) fn look_at_backup_after(poster: &Poster, wait: Duration) {
+    let alive = Arc::new(AtomicBool::new(true)); // as above
+    answered(poster, &alive, wait, || (), |s, _| s.on_refresh_cloud_backup());
 }
 
 /// A restored key waits no longer than `wait` for its network and account.

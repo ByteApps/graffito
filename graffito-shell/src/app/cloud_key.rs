@@ -1,8 +1,9 @@
-//! The key and its cloud backup, on the reading side: what Welcome offers, the
-//! restore, and which key the saved choice belongs to. All of it is for Google
-//! Block Store (`CloudBackupKind::BlockStore`); with any other kind every
-//! function here returns at once, asks nothing and changes nothing. The design is
-//! `docs/plans/android-cloud-backup.md`; writes and clears are not built yet.
+//! The key and its cloud backup: here the reading side (what Welcome offers, the
+//! restore, and which key the saved choice belongs to), in [`write`] the writes, the
+//! clears and the choices. All of it is for Google Block Store
+//! (`CloudBackupKind::BlockStore`); with any other kind every function here returns
+//! at once, asks nothing and changes nothing. The design is
+//! `docs/plans/android-cloud-backup.md`.
 //!
 //! No call to Block Store is made on the shell thread: it reads the last stamp,
 //! and workers ask ([`on_backup_worker`], one at a time). The first question is
@@ -17,6 +18,9 @@ use keychain::{
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
+
+pub(in crate::app) mod write;
+use write::{Ended, Job, Queue};
 
 /// How long a key read from the backup waits for its network and account.
 const RESTORE_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -110,6 +114,24 @@ impl Vault {
         keychain::cloud_backup_read_verified(self.account, removed)
     }
 
+    /// WORKER. One store: `wanted` is asked right before it. For a write the key comes
+    /// from this phone's own key store, without a prompt, and is wiped here.
+    fn run(&self, job: Job, removed: &[BackupId], wanted: impl FnOnce() -> bool) -> Ended {
+        match job {
+            Job::Write { id, ack } => match keychain::load_secret_protected(self.account, boot_keys::BOOT_REASON) {
+                Ok(Some(text)) if backup_id(&text) == id => {
+                    in_a_test!(self, f => Ended::Wrote(f.write(&text, ack, removed, wanted)));
+                    Ended::Wrote(keychain::cloud_backup_write(self.account, &text, ack, removed, wanted))
+                }
+                _ => Ended::KeyNotOpen,
+            },
+            Job::Clear { id, why, anyway } => {
+                in_a_test!(self, f => Ended::Cleared(f.clear(self.account, id, why, anyway, wanted)));
+                Ended::Cleared(keychain::cloud_backup_clear(self.account, id, why, anyway, wanted))
+            }
+        }
+    }
+
     fn remove_invalidated(&self) -> Result<bool, String> {
         in_a_test!(self, f => f.remove_invalidated());
         keychain::remove_invalidated_key(self.account)
@@ -117,7 +139,7 @@ impl Vault {
 }
 
 /// Run `ask` when no other call to the backup is running: the platform wants one
-/// at a time. On a worker; the queue of writes and clears will take its place.
+/// at a time. On a worker.
 pub(in crate::app) fn on_backup_worker<T>(ask: impl FnOnce() -> T) -> T {
     static ONE: Mutex<()> = Mutex::new(());
     let _turn = ONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -158,6 +180,8 @@ enum Probe {
     Running {
         /// Asked for once more meanwhile.
         again: bool,
+        /// It reads the entry too; a job always does.
+        entry: bool,
     },
 }
 
@@ -205,11 +229,14 @@ pub(in crate::app) struct CloudKey {
     /// The entry as it was when a tap could not open it.
     unopened: Option<Entry>,
     probe: Probe,
+    queue: Queue,
 }
 
 impl CloudKey {
     pub(in crate::app) fn from_config(config: &serde_json::Value) -> CloudKey {
-        CloudKey { fields: BackupFields::load(config), ..Default::default() }
+        let fields = BackupFields::load(config);
+        let queue = Queue::of(&fields);
+        CloudKey { fields, queue, ..Default::default() }
     }
 
     /// The wallet is forgotten; what is on disk stays.
@@ -266,10 +293,12 @@ pub(in crate::app) fn bound(f: &BackupFields, id: BackupId, how: Bind, availabil
         _ if keeps_off => Some(false),
         // Shown off and not moved, from before a backup could be written: nobody chose.
         Bind::New { switch, touched, .. } if available => (switch || touched).then_some(switch),
+        Bind::New { switch: true, touched: true, .. } => Some(true),
         Bind::New { may_be_there: true, .. } => None,
-        // Off is what the user chose, or what the one question is about. Else nobody
+        // Moved on by hand: written once a backup can be. Off is what the user chose, or
+        // what the one question is about. Else nobody
         // chose, and a later import of this key must not take it for a choice.
-        Bind::New { switch, touched, .. } => (if touched { !switch } else { not_ready }).then_some(false),
+        Bind::New { touched, .. } => (touched || not_ready).then_some(false),
         Bind::Restored => (available || not_ready).then_some(true),
         Bind::Unlocked => None,
     };
@@ -290,7 +319,7 @@ pub(in crate::app) fn bound(f: &BackupFields, id: BackupId, how: Bind, availabil
     });
     let there = matches!(how, Bind::New { may_be_there: true, .. });
     let unsettled = match on {
-        // A restore that is not ready stores nothing yet.
+        // Not ready, nothing is stored yet.
         Some(true) if available => Some(Unsettled::Write(id)),
         _ if replaced.is_some() => replaced.map(Unsettled::Clear),
         Some(false) if keeps_off || there => Some(Unsettled::Clear(id)),
@@ -384,6 +413,7 @@ impl State {
         }
         self.write_config(&config)?;
         self.keys.cloud.fields = fields;
+        self.keys.cloud.queue.bind_is_due = false;
         Ok(())
     }
 
@@ -470,6 +500,9 @@ impl State {
         (cloud.touched, cloud.touched_for) = (false, None);
         cloud.replace_ok = None;
         cloud.unopened = None;
+        cloud.queue.start_anew();
+        cloud.queue.by_user = false;
+        cloud.queue.bind_is_due = true;
         true
     }
 
@@ -481,6 +514,7 @@ impl State {
             return;
         }
         let id = backup_id(text);
+        self.keys.cloud.queue.key_opened(self.keys.cloud.verified != Some(id));
         self.keys.cloud.verified = Some(id);
         self.keys.cloud.no_local_key = false;
         let fields = bound(&self.keys.cloud.fields, id, Bind::Unlocked, vault.stamp().availability);
@@ -524,7 +558,7 @@ impl State {
         }
         match self.keys.cloud.probe {
             Probe::Early => {}
-            Probe::Running { .. } => self.keys.cloud.probe = Probe::Running { again: true },
+            Probe::Running { entry, .. } => self.keys.cloud.probe = Probe::Running { again: true, entry },
             Probe::Idle => {
                 // Reading the entry brings the key into this process: only while
                 // Welcome looks for one, or when it was never read.
@@ -536,15 +570,20 @@ impl State {
     }
 
     fn ask_backup(&mut self, vault: Vault, entry: bool) {
-        self.keys.cloud.probe = Probe::Running { again: false };
+        self.keys.cloud.probe = Probe::Running { again: false, entry };
         boot_keys::refresh_backup(&self.poster, vault, entry);
     }
 
-    /// A worker has asked the backup, well or not: the stamp says what is known.
-    pub(in crate::app) fn backup_asked(&mut self) {
-        let again = self.keys.cloud.probe == Probe::Running { again: true };
+    /// A worker has asked the backup: the stamp says what is known. `well`: it did not
+    /// fail itself, which leaves the stamp as it was.
+    pub(in crate::app) fn backup_asked(&mut self, well: bool) {
+        let (again, entry) = match self.keys.cloud.probe {
+            Probe::Running { again, entry } => (again, entry),
+            Probe::Early | Probe::Idle => (false, true),
+        };
         self.keys.cloud.probe = Probe::Idle;
         println!("cb: cloud backup {}", Vault::here().stamp().availability.as_str());
+        self.backup_question_answered(Vault::here(), entry, well);
         if again {
             self.on_refresh_cloud_backup();
         }
@@ -568,8 +607,7 @@ impl State {
     }
 
     /// The switch, where the backup is Google's: `true` when it was handled. It
-    /// never touches the saved key. With a wallet open it goes back: saving that
-    /// choice, and the write or clear after it, are not built yet.
+    /// never touches the saved key.
     pub(in crate::app) fn set_google_backup(&mut self, on: bool) -> bool {
         if !self.shows_google_backup() {
             return false;
@@ -580,6 +618,8 @@ impl State {
             let import = &self.view.import_key;
             let named = self.view.ui.screen == Route::ImportKey && import.import_ready;
             self.keys.cloud.touched_for = named.then(|| backup_id(import.import_text.as_str()));
+        } else {
+            self.switch_backup(on);
         }
         self.view.ui.icloud_backup = self.icloud_backup;
         true
@@ -595,10 +635,9 @@ impl State {
     }
 
     /// Whether the switch needs the key when it is moved: iCloud stores the item anew
-    /// both ways. Google's goes back while a wallet is open
-    /// ([`State::set_google_backup`]); once "on" writes a copy it needs the key too.
-    pub(in crate::app) fn backup_switch_needs_key(&self) -> bool {
-        !self.shows_google_backup()
+    /// both ways, Google's gets a copy of the key when it is turned on.
+    pub(in crate::app) fn backup_switch_needs_key(&self, on: bool) -> bool {
+        !self.shows_google_backup() || (on && self.backup_available())
     }
 
     // ---- what the screens show ----
@@ -644,6 +683,7 @@ impl State {
         self.settle_restore();
         self.show_restore();
         let stamp = vault.stamp();
+        self.drive_backup(&vault, stamp);
         self.show_offer(stamp);
         self.show_backup_switch(stamp);
     }
@@ -666,6 +706,7 @@ impl State {
         let offered = self.offered_record(stamp).is_some();
         let damaged = offered && self.keys.cloud.unopened.is_some();
         let locked_out = offered && !damaged && stamp.availability == Availability::NoScreenLock;
+        let removing = !offered && self.removes_previous_key(stamp);
         let o = &mut self.view.onboarding;
         if offered || o.saved_key_from_backup {
             o.saved_key_present = offered;
@@ -673,6 +714,7 @@ impl State {
         o.saved_key_from_backup = offered;
         o.saved_key_damaged = damaged;
         o.saved_key_note = match (offered, damaged) {
+            (false, _) if removing => crate::copy::GOOGLE_REMOVING_PREVIOUS,
             (false, _) => "",
             (true, true) => crate::copy::SAVED_KEY_BACKUP_DAMAGED,
             (true, false) => crate::copy::SAVED_KEY_FROM_BACKUP_NOTE,
@@ -698,36 +740,20 @@ impl State {
     fn show_backup_switch(&mut self, stamp: BackupStamp) {
         let cloud = &self.keys.cloud;
         let available = stamp.availability == Availability::Available;
-        let mut enabled = available;
-        let mut copy_from_before = false;
-        let on = if self.ident.is_some() {
-            // Only a choice for the key that was seen in this process counts.
-            let of_this = |id: Option<BackupId>| id.is_some() && id == cloud.verified;
-            let ours = of_this(cloud.fields.key_backup_id);
-            let there = matches!(stamp.state, Entry::Live(id) if of_this(Some(id)));
-            copy_from_before =
-                ours && there && (cloud.fields.key_cloud_backup.is_none() || of_this(cloud.fields.key_backup_ask));
-            enabled = false; // until a choice can be saved ([`State::set_google_backup`])
-            available && ours && there && cloud.fields.key_cloud_backup == Some(true)
-        } else {
-            match self.view.ui.screen {
+        let mut off_before = false;
+        let on = self.ident.is_none()
+            && match self.view.ui.screen {
                 Route::BackupWords | Route::Quiz | Route::ImportKey if cloud.touched => self.icloud_backup,
                 Route::BackupWords | Route::Quiz => available,
                 // Turned off for this very key before: never shown on and then saved off.
                 Route::ImportKey if available && self.view.import_key.import_ready => {
-                    !turned_off(&cloud.fields, backup_id(self.view.import_key.import_text.as_str()))
+                    off_before = turned_off(&cloud.fields, backup_id(self.view.import_key.import_text.as_str()));
+                    !off_before
                 }
                 Route::ImportKey => available,
                 _ => return,
-            }
-        };
-        self.icloud_backup = on;
-        let ui = &mut self.view.ui;
-        ui.icloud_backup = on;
-        ui.icloud_enabled = enabled;
-        ui.cloud_backup_label = crate::copy::GOOGLE_BACKUP_SWITCH.into();
-        ui.cloud_backup_note = if copy_from_before { crate::copy::GOOGLE_COPY_FROM_BEFORE } else { "" }.into();
-        ui.cloud_backup_can_keep_off = copy_from_before;
+            };
+        self.show_backup_state(stamp, on, off_before);
     }
 
     // ---- the restore ----
@@ -852,8 +878,13 @@ impl State {
         if !self.keys.cloud.stored {
             (self.network, self.account, self.nb_index) = before;
         }
-        if let Err(payload) = done {
-            resume_unwind(payload);
+        match done {
+            Ok(_) => {}
+            Err(payload) if !self.keys.cloud.stored => resume_unwind(payload),
+            Err(payload) => {
+                drop(payload);
+                self.key_saved_wallet_shut();
+            }
         }
         if !self.keys.cloud.stored {
             return Err(RestoreRefused::NotStored);
@@ -867,6 +898,33 @@ impl State {
             return Err(RestoreRefused::StoredNotOpened);
         }
         Ok(())
+    }
+
+    pub(in crate::app) fn forget_seed_stored(&mut self) {
+        self.keys.cloud.stored = false;
+    }
+
+    /// The key store took the running change's key.
+    pub(in crate::app) fn seed_was_stored(&self) -> bool {
+        self.keys.cloud.stored
+    }
+
+    /// Something panicked after the key store took the key: the key is saved, and no
+    /// wallet may stay half open. Welcome says so and has the door to the saved key;
+    /// opening it binds the key if that had not happened yet.
+    pub(in crate::app) fn key_saved_wallet_shut(&mut self) {
+        eprintln!("cb: stored, then panicked");
+        self.clear_pending_mnemonic();
+        self.view.import_key.import_text = "".into();
+        // Where the saved key is to open, as the config has it.
+        let place = (self.account, self.nb_index);
+        self.forget_wallet();
+        (self.account, self.nb_index) = place;
+        self.saved_key_present = true;
+        self.view.onboarding.saved_key_present = true;
+        self.view.onboarding.saved_key_from_backup = false;
+        self.view.ui.screen = Route::Onboarding;
+        self.view.ui.status = crate::copy::RESTORE_STORED_NOT_OPENED.into();
     }
 
     /// Cancel, and Back: the key is wiped, and nothing else has changed. `false`:

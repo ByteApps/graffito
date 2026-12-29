@@ -36,6 +36,9 @@ pub use backup_state::*;
 mod block_store;
 #[cfg(any(feature = "block-store", test))]
 pub use block_store::*;
+// Beside the module and not in it: the shell's tests include `block_store.rs`.
+#[cfg(test)]
+mod block_store_tests;
 // For tests, here and in the shell; never in an app for a phone.
 #[cfg(all(any(feature = "block-store", test), not(target_os = "android")))]
 mod block_store_mem;

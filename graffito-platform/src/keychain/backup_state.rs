@@ -147,6 +147,8 @@ pub enum BackupWrite {
     OtherRecord(BackupId),
     /// Nothing was sent: this text cannot be kept in a record.
     NotAKeyText,
+    /// Nothing was sent: right before the store the caller no longer wanted it.
+    Overtaken,
     /// The store ended well, but the entry does not read back as written, or
     /// could not be read.
     NotReadBack,
@@ -170,6 +172,8 @@ pub enum BackupClear {
     /// Nothing was sent: the saved key of this phone did not open, or is not the
     /// one the clear is for, so the record may be the only copy.
     OwnKeyNotOpen,
+    /// Nothing was sent: right before the store the caller no longer wanted it.
+    Overtaken,
     /// Nothing was sent: no answer, or a clear for [`ClearFor::LockGone`] on a phone
     /// that has a screen lock.
     NotNow(CloudAvailability),
