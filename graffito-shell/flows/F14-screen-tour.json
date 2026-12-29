@@ -1,6 +1,6 @@
 {
   "id": "F14",
-  "title": "The 28-screen screenshot tour",
+  "title": "The 31-screen screenshot tour",
   "preconditions": {
     "fixture": "home",
     "fresh_identity": false,
@@ -121,6 +121,18 @@
       {
         "fixture": "quantum-keys",
         "route": "quantum-keys"
+      },
+      {
+        "fixture": "nbk-list",
+        "route": "nbk-list"
+      },
+      {
+        "fixture": "nbk-notebook",
+        "route": "nbk-notebook"
+      },
+      {
+        "fixture": "nbk-add-bitcoin",
+        "route": "nbk-add-bitcoin"
       }
     ]
   },

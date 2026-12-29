@@ -35,7 +35,7 @@
 //!   still goes through `dispatch_compose` (`ComposeAction::PqPassphraseChanged`).
 
 use crate::app::*;
-use crate::{ShellTab, UiAction, ModalsAction, TermsAction, SettingsAction, BackupWordsAction, ImportKeyAction, QuizAction, HomeAction, NoteAction, ComposeAction, ChangeAction, PayFromAction, SweepAction, FundingWalletScreenAction, ExportPsbtAction, ConfirmAction, CoinsAction, AccountPickerAction, PrivateKeysAction, QuantumKeysAction, ActivityAction, OnboardingAction, DiceAction, EntropySourceAction, ContactsAction, FundingWalletsAction, ImportSignedPsbtAction, NotebooksAction};
+use crate::{ShellTab, UiAction, ModalsAction, TermsAction, SettingsAction, BackupWordsAction, ImportKeyAction, QuizAction, HomeAction, NoteAction, ComposeAction, ChangeAction, PayFromAction, SweepAction, FundingWalletScreenAction, ExportPsbtAction, ConfirmAction, CoinsAction, AccountPickerAction, PrivateKeysAction, QuantumKeysAction, ActivityAction, OnboardingAction, DiceAction, EntropySourceAction, ContactsAction, FundingWalletsAction, ImportSignedPsbtAction, NotebooksAction, NbkAction};
 
 impl State {
     pub fn dispatch_ui(&mut self, a: UiAction) {
@@ -439,6 +439,28 @@ impl State {
         match a {
             ImportSignedPsbtAction::PsbtImportFile => self.on_psbt_import_file(),
             ImportSignedPsbtAction::PsbtImportScan => self.begin_scan(crate::ScanPurpose::SignedPsbt),
+        }
+    }
+
+    /// The new notebooks. Nothing answers yet: every action is taken and changes nothing, also
+    /// with `BootOptions::new_notebooks`. The list is written out, so that a new one is seen here.
+    pub fn dispatch_nbk(&mut self, a: NbkAction) {
+        match a {
+            NbkAction::RefreshList
+            | NbkAction::Unlock
+            | NbkAction::Open(_)
+            | NbkAction::Create(_)
+            | NbkAction::RenameStart(_)
+            | NbkAction::Archive(..)
+            | NbkAction::Refresh
+            | NbkAction::SearchAgain(_)
+            | NbkAction::AddBitcoin
+            | NbkAction::UseOldAddress
+            | NbkAction::GiveUp(_)
+            | NbkAction::ToldOfLost(_)
+            | NbkAction::ToldOfCards(_)
+            | NbkAction::LetGoMissing(..)
+            | NbkAction::NameCard(_) => {}
         }
     }
 

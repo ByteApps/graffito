@@ -40,6 +40,8 @@ mod import_key;
 pub use import_key::*;
 mod import_signed_psbt;
 pub use import_signed_psbt::*;
+mod nbk;
+pub use nbk::*;
 mod note;
 pub use note::*;
 mod notebooks;
@@ -639,4 +641,8 @@ pub struct Views {
     pub funding_wallets: FundingWalletsView,
     pub import_signed_psbt: ImportSignedPsbtView,
     pub notebooks: NotebooksView,
+    /// Native-only: the new notebooks.
+    pub nbk_list: NbkListView,
+    pub nbk: NbkView,
+    pub nbk_add_bitcoin: NbkAddBitcoinView,
 }

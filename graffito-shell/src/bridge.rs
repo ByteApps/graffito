@@ -131,6 +131,9 @@ mod tests {
             rt(&v.funding_wallets);
             rt(&v.import_signed_psbt);
             rt(&v.notebooks);
+            rt(&v.nbk_list);
+            rt(&v.nbk);
+            rt(&v.nbk_add_bitcoin);
         }
     }
 
@@ -180,6 +183,10 @@ mod tests {
             Action::Ui(UiAction::CancelCloudBackupQuestion),
             Action::Ui(UiAction::ConfirmRestore("signet".into(), "2".into())),
             Action::Ui(UiAction::CancelRestore),
+            Action::Nbk(crate::NbkAction::Open(7)),
+            Action::Nbk(crate::NbkAction::Archive(7, true)),
+            Action::Nbk(crate::NbkAction::ToldOfLost(vec!["a".into(), "b".into()])),
+            Action::Nbk(crate::NbkAction::LetGoMissing(vec!["a".into()], Vec::new())),
             Action::Onboarding(crate::OnboardingAction::DoorCreateDiceMixed),
             Action::Dice(crate::DiceAction::DiceUseOnly),
             Action::Dice(crate::DiceAction::DiceUseMixed),

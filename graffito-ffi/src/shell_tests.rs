@@ -142,6 +142,9 @@ fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         assert_eq!(app.funding_wallets(), v.funding_wallets, "{name}: funding_wallets");
         assert_eq!(app.import_signed_psbt(), v.import_signed_psbt, "{name}: import_signed_psbt");
         assert_eq!(app.notebooks(), v.notebooks, "{name}: notebooks");
+        assert_eq!(app.nbk_list(), v.nbk_list, "{name}: nbk_list");
+        assert_eq!(app.nbk(), v.nbk, "{name}: nbk");
+        assert_eq!(app.nbk_add_bitcoin(), v.nbk_add_bitcoin, "{name}: nbk_add_bitcoin");
         assert_eq!(app.route(), v.ui.screen);
         assert_eq!(app.open_modals(), graffito_shell::open_modals(&v), "{name}");
         assert!(app.dispatched().is_empty());

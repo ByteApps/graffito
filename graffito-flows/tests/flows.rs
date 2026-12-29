@@ -174,8 +174,8 @@ fn f14_runs_green_headless() {
     let r = run_flow(&f, &mut d, &BTreeMap::new());
     assert_eq!(r.failed_at, None, "{:?}", r.first_failure());
     assert_eq!(r.unsupported() + r.todo(), 0);
-    assert_eq!(r.passed(), 28 * 4);
-    assert_eq!(d.screenshots.len(), 28);
+    assert_eq!(r.passed(), 31 * 4);
+    assert_eq!(d.screenshots.len(), 31);
 }
 
 #[test]

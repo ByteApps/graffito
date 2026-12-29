@@ -66,6 +66,10 @@ pub struct AppConfig {
     /// none is raised and an import goes on as before.
     #[uniffi(default = false)]
     pub asks_import_questions: bool,
+    /// Offers the new notebooks (`NbkListView::offered`). `false` (the default) in
+    /// every build until they are done; no store build may set it.
+    #[uniffi(default = false)]
+    pub new_notebooks: bool,
 }
 
 /// Services only the native UI layer can provide, implemented in Swift and

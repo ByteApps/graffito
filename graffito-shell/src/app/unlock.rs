@@ -124,6 +124,11 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | UiAction::KeepCloudBackupOff | UiAction::CancelCloudBackupQuestion
             // The restored key was read already, after its own prompt, and waits.
             | UiAction::ConfirmRestore(..) | UiAction::CancelRestore)
+        // Nothing answers these yet: no prompt. Each is looked at again when it is wired.
+        | Action::Nbk(NbkAction::RefreshList | NbkAction::Unlock | NbkAction::Open(_) | NbkAction::Create(_)
+            | NbkAction::RenameStart(_) | NbkAction::Archive(..) | NbkAction::Refresh | NbkAction::SearchAgain(_)
+            | NbkAction::AddBitcoin | NbkAction::UseOldAddress | NbkAction::GiveUp(_) | NbkAction::ToldOfLost(_)
+            | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_))
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)

@@ -27,6 +27,7 @@ pub mod driver;
 pub mod bridge;
 pub mod effect;
 pub mod fixture;
+mod fixture_notebooks;
 pub mod host;
 pub mod ids;
 pub mod input;

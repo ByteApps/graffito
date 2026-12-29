@@ -41,7 +41,7 @@ final class NativeSkeletonTests: XCTestCase {
     func testEveryRouteHasAGeneratedScreenID() throws {
         let ids = Set(accessibilityIds())
         let slugs = Set(routeFixtureNames())
-        XCTAssertEqual(slugs.count, 28)
+        XCTAssertEqual(slugs.count, 31)
         for r in allRoutes { XCTAssertTrue(ids.contains(r.screenID), r.screenID); XCTAssertTrue(slugs.contains(r.slug), r.slug) }
         XCTAssertEqual(Set(allRoutes.map(\.slug)), slugs)
     }

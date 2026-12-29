@@ -18,6 +18,7 @@ fn launch_with(f: &Fixture, can_ask: bool, asks_import_questions: bool) -> Arc<G
         block_screenshots_default: false,
         can_ask_to_unlock: can_ask,
         asks_import_questions,
+        new_notebooks: false,
     };
     start_app(config, f.host.clone(), RealOpts { offline: true, cancel_boot_unlock: true, ..Default::default() }).expect("launch")
 }
