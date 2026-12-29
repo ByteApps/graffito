@@ -28,7 +28,6 @@ use app_core::notebook_store::{Answer, Book, Files, Index, Read};
 use app_core::notes_core::note_format::build::FeeRate;
 use app_core::notes_core::note_format::own_cards::OwnCards;
 use app_core::notes_core::note_format::parse::{split_outpoint, Txid};
-use app_core::notes_core::note_format::walk::ChainSource;
 use app_core::notes_core::Network;
 use serde_json::{json, Value};
 
@@ -179,8 +178,7 @@ impl Person {
         let answers = answers(&net, &self.book);
         self.book.answer(&self.keys, &answers).unwrap();
         let unlocked = Unlocked { keys: &self.keys, own: &self.own, book: &mut self.book };
-        let source = ChainSource::named("the node of this test");
-        let state = self.session.refresh(&net, source, &scan, unlocked, &[], None).unwrap();
+        let state = self.session.refresh(&net, &scan, unlocked, &[], None).unwrap();
         Now { scan, state }
     }
 

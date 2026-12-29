@@ -7,7 +7,7 @@ use zeroize::Zeroizing;
 
 use crate::Error;
 
-use super::core_rpc::{userinfo_end, CoreRpcTransport};
+use super::core_rpc::{split_url_userinfo, userinfo_end, CoreRpcTransport};
 use super::electrum::ElectrumTransport;
 use super::http_client::{http_client, is_loopback_base};
 use super::places::{self, Spender, TxPlace};
@@ -34,6 +34,13 @@ pub trait Transport {
     /// [`super::ChainClient::tx_places`].
     fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
         places::esplora_places(self, txids)
+    }
+
+    /// Which server answers: the kind of node and its address, without a login. The same name
+    /// means the same server. `None`: it does not say, and then what one client heard counts
+    /// for no other one ([`super::ChainClient::source`]).
+    fn source_name(&self) -> Option<String> {
+        None
     }
 
     /// Count of `get_text`/`post_text` calls made through this transport
@@ -187,6 +194,10 @@ fn trim_error_body(status: u16, body: &str) -> String {
 }
 
 impl Transport for HttpTransport {
+    fn source_name(&self) -> Option<String> {
+        Some(format!("esplora {}", split_url_userinfo(&self.base).0))
+    }
+
     // `.send()` failing means the request never reached a server at all
     // (DNS, connection refused/reset, timeout) — `Error::Transport`, the
     // class `ChainClient::broadcast` retries once. A `.text()` failure
@@ -348,6 +359,13 @@ impl AnyTransport {
 }
 
 impl Transport for AnyTransport {
+    fn source_name(&self) -> Option<String> {
+        match self {
+            AnyTransport::Esplora(t) => t.source_name(),
+            AnyTransport::Core(t) => t.source_name(),
+            AnyTransport::Electrum(t) => t.source_name(),
+        }
+    }
     fn get_text(&self, path: &str) -> Result<String, Error> {
         match self {
             AnyTransport::Esplora(t) => t.get_text(path),
@@ -656,6 +674,45 @@ mod tests {
             AnyTransport::Core(_) => panic!("expected Esplora"),
             AnyTransport::Electrum(_) => panic!("expected Esplora"),
         }
+    }
+
+    /// Two servers never have one name, and a login is not in it.
+    #[test]
+    fn each_server_has_its_own_name() {
+        use super::super::ChainClient;
+        use notes_core::Network::{Regtest, Testnet4};
+        let source = |base: &str, network| ChainClient::new(AnyTransport::new(base, None).unwrap(), network).source();
+        let all = [
+            source("http://127.0.0.1:8332", Regtest),
+            source("http://127.0.0.1:8332", Testnet4),
+            source("http://127.0.0.1:8333", Regtest),
+            source("https://127.0.0.1:8332", Regtest),
+            source("bitcoind+http://127.0.0.1:8332", Regtest),
+            source("bitcoind+http://127.0.0.1:8333", Regtest),
+            source("electrum+tcp://127.0.0.1:8332", Regtest),
+            source("electrum+tcp://127.0.0.2:8332", Regtest),
+        ];
+        for (i, one) in all.iter().enumerate() {
+            assert!(!all[..i].contains(one), "{i}");
+        }
+        assert_eq!(source("http://127.0.0.1:8332", Regtest), all[0]);
+        for login in ["http://ana:secret@127.0.0.1:8332", "bitcoind+http://ana:secret@127.0.0.1:8332"] {
+            let name = AnyTransport::new(login, None).unwrap().source_name().unwrap();
+            assert!(!name.contains("secret") && !name.contains("ana"), "{login}");
+        }
+        assert_eq!(source("http://ana:secret@127.0.0.1:8332", Regtest), all[0]);
+
+        struct Nameless;
+        impl Transport for Nameless {
+            fn get_text(&self, _: &str) -> Result<String, Error> {
+                Err(Error::Http("404".into()))
+            }
+            fn post_text(&self, _: &str, _: String) -> Result<String, Error> {
+                Err(Error::Http("404".into()))
+            }
+        }
+        let nameless = ChainClient::new(Nameless, Regtest);
+        assert_ne!(nameless.source(), nameless.source());
     }
 
     #[test]

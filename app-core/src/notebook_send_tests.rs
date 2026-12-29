@@ -121,7 +121,7 @@ pub(crate) fn check_with_bitcoin(world: &World, raw: &[u8]) -> (u64, u64) {
 
 fn knows(app: App, card: &notes_core::note_format::contact::PlacedCard) -> App {
     let mut app = app;
-    app.contacts.push(Contact { number: 7, cards: vec![HeldCard { card: card.clone(), by_hand: true }] });
+    app.contacts.push(Contact { number: 7, cards: vec![HeldCard { card: card.clone(), by_hand: true }], trust: Default::default() });
     app
 }
 
@@ -306,6 +306,25 @@ fn without_an_answer_nothing_is_written() {
     }
     assert!(now.server.asked.borrow().is_empty());
     assert_eq!((app.book.journal().len(), app.book.addresses().pending_change().count()), (1, 0));
+}
+
+/// The owner turned the sender proof on, and the present card does not promise it: a note without
+/// the proof would go out, and nobody would say so.
+#[test]
+fn no_private_note_without_the_proof_that_is_on() {
+    let mut world = World::new();
+    world.records(ANA, Some((200, 1)), &card(ANA, 0, false), true);
+    let mut app = App::new(ANA);
+    let bo = card(BO, 0, true);
+    let to_bo = [to(bo.card())];
+    for (on, introduce, password) in [(true, false, None), (true, true, PASSWORD), (false, false, None)] {
+        app.book.set_proof(keys(ANA), on).unwrap();
+        let note = NewNote::Private { text: SECRET, to: &to_bo, password, introduce };
+        let written = write_now(&world, &mut app, &note);
+        assert_eq!(written.err(), on.then_some(Refusal::RecordCardFirst), "{on} {introduce}");
+    }
+    app.book.set_proof(keys(ANA), true).unwrap();
+    assert!(write_now(&world, &mut app, &myself("mine")).is_ok());
 }
 
 /// A contact without a card, and an own card that is not known, or not on this chain.

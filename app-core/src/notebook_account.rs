@@ -340,6 +340,19 @@ impl AddressBook {
         last_found(self.used[chain].iter().filter(|(_, u)| **u == Use::Confirmed).map(|(i, _)| *i))
     }
 
+    /// Whether this is the book of that notebook, of the same phrase.
+    pub(crate) fn is_of(&self, notebook: &Notebook) -> Result<bool, Error> {
+        Ok((self.network, self.notebook, &self.account)
+            == (notebook.network, notebook.number, &notebook.account_tag()?))
+    }
+
+    /// Every index of a chain that this book has given or can give now, and more.
+    pub(crate) fn within_reach(&self, chain: usize) -> BTreeSet<u32> {
+        let reach = u32::try_from(self.last_confirmed(chain) + i64::from(GAP)).unwrap_or(MAX_INDEX);
+        let pending = self.pending.keys().filter(|_| chain == CHANGE);
+        (0..=reach.min(MAX_INDEX)).chain(self.used[chain].keys().chain(pending).copied()).collect()
+    }
+
     /// The next index: the lowest free one, else the lowest one whose payment is gone.
     /// Coins on an address that a scan of the phrase does not reach would be lost in a
     /// restore, so an index beyond is refused. Only confirmed payments count for that:
