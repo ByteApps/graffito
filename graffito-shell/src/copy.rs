@@ -36,8 +36,9 @@ pub fn erase_incomplete(seed_gone: bool, quantum_gone: bool) -> &'static str {
     }
 }
 
-/// Behind [`erase_incomplete`], or alone: a file of the new notebooks is left.
-pub const NOTEBOOK_FILES_LEFT: &str = "Some notebook files could not be deleted. They may still be saved on this device.";
+/// Behind [`erase_incomplete`], or alone: a file of the new notebooks is left, or the folder could
+/// not be read, and then it is not known whether there was one.
+pub const NOTEBOOK_FILES_LEFT: &str = "Graffito could not make sure that all notebook files are deleted. Some may still be saved on this device.";
 
 /// Whether `status` is a line of [`erase_incomplete`], with or without [`NOTEBOOK_FILES_LEFT`].
 pub fn is_erase_incomplete(status: &str) -> bool {

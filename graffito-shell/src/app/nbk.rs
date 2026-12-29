@@ -9,17 +9,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use app_core::notebook_account::Notebook;
 
 use super::nbk_facts::{set_row_status, set_status, Facts};
 use super::nbk_work::{hold_disk, About, End, Job, News, Open, Server};
-use super::pending::{open_client, scan_lane_submit, NetOpGuard};
+use super::pending::{open_client, post, scan_lane_submit, NetOpGuard};
 use super::screens::core_node_key;
 use super::State;
 use crate::copy::notebooks as text;
 use crate::view::*;
 use crate::{NbkAction, Route};
+
+/// How long a job waits before it asks a node again that searches or loads.
+const ASK_AGAIN: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
 
 /// A notebook that the list shows.
 struct Row {
@@ -43,6 +47,11 @@ pub(in crate::app) struct Notebooks {
     failed: Option<NbkStatus>,
     /// Asked for and not ended.
     busy: BTreeSet<Job>,
+    /// They come again when the owner's node has searched further. Nothing of them runs or keeps
+    /// keys meanwhile. With the number of the wait: a job that was started again by hand is not
+    /// started by an earlier wait too.
+    waiting: BTreeMap<Job, u64>,
+    waits: u64,
     /// The server that `open` works with.
     server: Option<String>,
     rows: BTreeMap<u32, Row>,
@@ -76,6 +85,7 @@ impl Notebooks {
         self.server = None;
         self.wanted.clear();
         self.busy.clear();
+        self.waiting.clear();
         for row in self.rows.values_mut() {
             row.looking = None;
             row.facts.lock();
@@ -245,18 +255,16 @@ impl State {
         let (open, network) = (open.clone(), open.about.network);
         let Some(url) = self.base_url() else {
             let status = NbkStatus::ServerUnreachable { own_node: false };
-            match what {
-                Job::List => self.keys.nbk.list = status,
-                Job::One { number, .. } => self.keys.nbk.set_status(number, status),
-            }
+            self.keys.nbk.did_not_run(what, status);
             self.keys.nbk.stale = true;
             return;
         };
         let login = self.core_rpc_login_source(network);
         let own_node = core_node_key(&url).is_some();
         self.keys.nbk.busy.insert(what);
+        self.keys.nbk.waiting.remove(&what);
         self.keys.nbk.stale = true;
-        let mut end = End { poster: self.poster.clone(), id: open.id, job: what, list: None };
+        let mut end = End { poster: self.poster.clone(), id: open.id, job: what, list: None, waits: false };
         let key = format!("nbk{}/{what:?}", open.id);
         // A job that waits behind another one does not keep the keys.
         let open = Arc::downgrade(&open);
@@ -307,8 +315,27 @@ impl State {
             News::Ended(job, list) => {
                 nbk.busy.remove(&job);
                 nbk.list = list.unwrap_or(nbk.list);
-                if nbk.busy.is_empty() {
+                if nbk.busy.is_empty() && nbk.waiting.is_empty() {
                     nbk.rows.values_mut().for_each(|row| row.looking = None);
+                }
+            }
+            News::Waits(job) => {
+                nbk.busy.remove(&job);
+                nbk.waits += 1;
+                let (wait, poster) = (nbk.waits, self.poster.clone());
+                nbk.waiting.insert(job, wait);
+                let sleep = move || {
+                    std::thread::sleep(ASK_AGAIN);
+                    post(&poster, move |st| st.notebooks_said(id, News::AskAgain(job, wait)));
+                };
+                if std::thread::Builder::new().name("nbk-wait".into()).spawn(sleep).is_err() {
+                    nbk.waiting.remove(&job);
+                    nbk.did_not_run(job, NbkStatus::SearchStopped { own_node: true });
+                }
+            }
+            News::AskAgain(job, wait) => {
+                if nbk.waiting.get(&job) == Some(&wait) {
+                    self.look_at_notebooks(job);
                 }
             }
         }
@@ -326,7 +353,7 @@ impl State {
         };
         let status = match closed {
             Some(why) => why,
-            None if nbk.busy.contains(&Job::List) => NbkStatus::Searching { first: nbk.rows.is_empty(), own_node },
+            None if nbk.busy.contains(&Job::List) || nbk.waiting.contains_key(&Job::List) => NbkStatus::Searching { first: nbk.rows.is_empty(), own_node },
             None => nbk.list,
         };
         let mut list = NbkListView { offered: true, status, notice: text::list_notice(status), ..Default::default() };
@@ -352,6 +379,13 @@ impl State {
 }
 
 impl Notebooks {
+    fn did_not_run(&mut self, job: Job, status: NbkStatus) {
+        match job {
+            Job::List => self.list = status,
+            Job::One { number, .. } => self.set_status(number, status),
+        }
+    }
+
     fn set_status(&mut self, number: u32, status: NbkStatus) {
         if let Some(row) = self.rows.get_mut(&number) {
             row.looking = None;

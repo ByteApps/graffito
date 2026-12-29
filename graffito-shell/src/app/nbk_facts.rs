@@ -41,7 +41,8 @@ fn no_answer(why: engine::NoAnswer) -> NbkWhy {
 pub(in crate::app) fn store_refused(why: &store::StoreError) -> NbkWhy {
     match why {
         store::StoreError::Disk(_) => NbkWhy::DiskRefused,
-        store::StoreError::Busy => NbkWhy::FilesBusy,
+        // Shut: at a lock, when nobody hears it any more.
+        store::StoreError::Busy | store::StoreError::Shut => NbkWhy::FilesBusy,
         store::StoreError::Backup(_) => NbkWhy::BackupNotOff,
         store::StoreError::Changed => NbkWhy::FileChanged,
         store::StoreError::Waits => NbkWhy::EarlierNotSure,

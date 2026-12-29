@@ -92,7 +92,8 @@ pub(super) fn no_answer(why: engine::NoAnswer) -> NbkWhy {
 pub(super) fn store_refused(why: &store::StoreError) -> NbkWhy {
     match why {
         store::StoreError::Disk(_) => NbkWhy::DiskRefused,
-        store::StoreError::Busy => NbkWhy::FilesBusy,
+        // Shut: at a lock, when nobody hears it any more.
+        store::StoreError::Busy | store::StoreError::Shut => NbkWhy::FilesBusy,
         store::StoreError::Backup(_) => NbkWhy::BackupNotOff,
         store::StoreError::Changed => NbkWhy::FileChanged,
         store::StoreError::Waits => NbkWhy::EarlierNotSure,
@@ -120,6 +121,7 @@ fn card_store_stops(why: &store::StoreError) -> NbkStops {
         store::StoreError::Waits | store::StoreError::TellFirst => NbkStops::Everything,
         store::StoreError::Disk(_)
         | store::StoreError::Busy
+        | store::StoreError::Shut
         | store::StoreError::Backup(_)
         | store::StoreError::Changed
         | store::StoreError::NotShown(_)
