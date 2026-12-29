@@ -2,7 +2,7 @@
 //! of `view/nbk_write.rs`. Everything is invented, as in [`crate::fixture_notebooks`].
 
 use crate::copy::notebooks_write as text;
-use crate::fixture_notebooks::{id, list, notebook, person, waiting, A1, A3, A5, ALL_SATS, LONG_NAME, LONG_PERSON};
+use crate::fixture_notebooks::{id, list, notebook, person, wait_for_not_sure, waiting, A1, A3, A5, ALL_SATS, LONG_NAME, LONG_PERSON};
 use crate::route::Route;
 use crate::view::*;
 
@@ -395,7 +395,10 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
         v.nbk_review = review_state(rest);
         match v.nbk_review.of {
             NbkReviewOf::NewNote => {}
-            NbkReviewOf::SendAgain { .. } => v.ui.return_screen = Route::NbkNotebook,
+            NbkReviewOf::SendAgain { .. } => {
+                v.ui.return_screen = Route::NbkNotebook;
+                wait_for_not_sure(&mut v.nbk, 41, NbkSent::ToContacts { password: false }, person(1, "Ana"), A3, DUST);
+            }
             NbkReviewOf::HigherFee { .. } => {
                 v.ui.return_screen = Route::NbkFaster;
                 v.nbk_faster = faster(None);

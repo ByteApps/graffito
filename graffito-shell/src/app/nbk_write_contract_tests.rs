@@ -468,6 +468,25 @@ fn back_leaves_each_page_to_where_it_came_from() {
     }
 }
 
+/// "Send again" and then no: the earlier entry is as it was, the notebook waits for it, and only
+/// that one can be sent. With the real answer and the real back; whoever wires `Answer` keeps this.
+#[test]
+fn leaving_a_send_again_review_leaves_the_earlier_entry_not_sure() {
+    let mut st = boot(true);
+    st.view = crate::fixture("nbk-review-send-again").unwrap();
+    let NbkReviewOf::SendAgain { id: earlier } = st.view.nbk_review.of.clone() else { panic!("not a send-again") };
+    let review = st.view.nbk_review.id.clone();
+    assert_ne!(review, earlier, "the new bytes are others than the stored ones");
+    let before = st.view.nbk.clone();
+    st.dispatch_nbk(NbkAction::Answer(review, NbkAsk::FirstPublicNote, NbkAnswer::NotNow));
+    assert!(st.view.ui.screen == Route::NbkNotebook || st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+    let v = &st.view;
+    assert!(v.ui.screen == Route::NbkNotebook && v.nbk == before);
+    let [one] = &v.nbk.waiting[..] else { panic!("one entry waits") };
+    assert!(one.id == earlier && !one.sent && one.offer == NbkOffer::SendAgain);
+    assert!(v.nbk.waits_for.iter().any(|w| w.why == NbkWhy::EarlierNotSure && w.stops == NbkStops::Everything));
+}
+
 /// Text, password and a pasted address (which can be anything that was in the clipboard) are in the
 /// actions, and `Debug` of an action, as a log would print it, has none of them.
 #[test]

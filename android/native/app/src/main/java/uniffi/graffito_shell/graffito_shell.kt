@@ -13794,7 +13794,8 @@ enum class NbkAnswer {
      * Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
      * After the other two the review is closed and what was signed is dropped: back to the page it
      * came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
-     * review asks again.
+     * review asks again. On a review of `NbkReviewOf::SendAgain` only the new bytes are dropped:
+     * see there.
      */
     NOT_NOW,
     /**
@@ -17011,6 +17012,11 @@ sealed class NbkReviewOf {
     /**
      * The same note again, from the same coins, because it is not known whether it was sent:
      * `id` is the earlier transaction. Only one of the two can get into a block.
+     *
+     * Leaving this review, by back or `NbkAnswer::NotNow`, settles nothing about the earlier one:
+     * it stays not-sure (`NbkWaiting::sent` is false), the notebook goes on waiting, its stored
+     * signed bytes are NOT dropped, and all that can be sent is `NbkAction::SendAgain` of that
+     * `id`. `NbkAsk::PayAgain` never stands on this review: it pays from the same coins.
      */
     data class SendAgain(
         val `id`: kotlin.String) : NbkReviewOf()

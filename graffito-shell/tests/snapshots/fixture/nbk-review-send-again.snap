@@ -1098,7 +1098,7 @@ Views {
     nbk: NbkView {
         number: 0,
         name: "Diary",
-        status: UpToDate,
+        status: NeedsOwner,
         notice: NbkNotice {
             title: "",
             text: "",
@@ -1273,8 +1273,44 @@ Views {
         },
         shows_private_text: true,
         unfinished: false,
-        waits_for: [],
-        waiting: [],
+        waits_for: [
+            NbkWaitsFor {
+                why: EarlierNotSure,
+                stops: Everything,
+                notice: NbkNotice {
+                    title: "Something you sent is not sure yet",
+                    text: "It is not known whether it was sent. You can send again when that is known.",
+                    button: "Try again",
+                    way_out: TryAgain,
+                },
+            },
+        ],
+        waiting: [
+            NbkWaiting {
+                id: "6d6b7812c6c0fd3948faf7f981c6a6b2cc000e28eb3ac1ade5d1d07c127707cf",
+                what: ToContacts {
+                    password: false,
+                },
+                what_line: "Private note",
+                paid: [
+                    NbkPaid {
+                        person: Some(
+                            NbkPerson {
+                                contact: 1,
+                                name_len: 3,
+                            },
+                        ),
+                        address_len: 44,
+                        sats: 294,
+                        line_len: 15,
+                    },
+                ],
+                sent: false,
+                text: "It is not known whether this was sent.",
+                give_up: NotOffered,
+                offer: SendAgain,
+            },
+        ],
         lost: [],
         gone_cards: [],
         gone_cards_text: "",
@@ -1541,6 +1577,7 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
+paid: "294 sats to Ana" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
 output: "The note, 80 bytes" / ""
 output: "The note, 80 bytes" / ""
 output: "294 sats to Ana" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"

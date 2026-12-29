@@ -171,6 +171,12 @@ fn needs_owner(b: &mut NbkView, waits_for: Vec<NbkWaitsFor>) {
     b.waits_for = waits_for;
 }
 
+/// The notebook waits for one entry of which it is not known whether it was sent.
+pub(crate) fn wait_for_not_sure(b: &mut NbkView, n: u64, what: NbkSent, who: NbkPerson, address: &str, sats: u64) {
+    needs_owner(b, vec![text::waits_for(NbkWhy::EarlierNotSure, NbkStops::Everything)]);
+    b.waiting = vec![waiting(n, what, vec![paid(Some(who), address, sats)], false, NbkGiveUp::NotOffered)];
+}
+
 fn paid(who: Option<NbkPerson>, address: &str, sats: u64) -> NbkPaid {
     NbkPaid { line: text::paid_line(who.as_ref(), address, sats), person: who, address: address.into(), sats }
 }

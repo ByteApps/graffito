@@ -401,6 +401,11 @@ fn debug_of_writing_withholds_who_a_note_goes_to() {
         assert!(!["Ana", "Ben", "Mia"].iter().any(|n| printed.iter().any(|p| has_word(p, &n.to_lowercase()))), "{name}");
     }
     assert!(names > 40 && addresses > 40, "{names} {addresses}");
+    let card = NbkWhat::Card { number: 2, name: "Xerxes-Quill".into(), sender_proof: true };
+    let review = NbkReviewView { what: card, ..Default::default() };
+    for printed in [format!("{review:?}"), format!("{review:#?}")] {
+        assert!(!printed.contains("Xerxes") && printed.contains("name_len: 12"), "{printed}");
+    }
 }
 
 /// `proven` and `shows_private_text` are what the types say, in every fixture.
@@ -664,6 +669,7 @@ fn questions_have_a_way_back() {
 /// "Send again" is offered exactly where it is not known whether something arrived.
 #[test]
 fn send_again_only_when_it_is_not_sure() {
+    let mut reviews = 0;
     for (name, v) in all() {
         let s = &v.nbk_sent;
         let unsure = matches!(s.state, NbkSending::NotSure | NbkSending::ServerRefused);
@@ -672,7 +678,15 @@ fn send_again_only_when_it_is_not_sure() {
         for w in &v.nbk.waiting {
             assert_eq!(w.offer == NbkOffer::SendAgain, !w.sent, "{name}");
         }
+        // That uses the same coins, so it is no second payment.
+        if let NbkReviewOf::SendAgain { id } = &v.nbk_review.of {
+            let r = &v.nbk_review;
+            assert!(r.question.ask != NbkAsk::PayAgain && !r.warnings.iter().any(|w| w.why == NbkWarn::BothCouldGoThrough), "{name}");
+            assert!(v.nbk.waiting.iter().any(|w| w.id == *id && !w.sent), "{name}: the earlier one still waits");
+            reviews += 1;
+        }
     }
+    assert_eq!(reviews, 1);
 }
 
 /// The first version signs here, with the coins of the notebook: no field says anything else.

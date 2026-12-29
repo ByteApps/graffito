@@ -234,7 +234,8 @@ pub enum NbkAnswer {
     /// Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
     /// After the other two the review is closed and what was signed is dropped: back to the page it
     /// came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
-    /// review asks again.
+    /// review asks again. On a review of `NbkReviewOf::SendAgain` only the new bytes are dropped:
+    /// see there.
     NotNow,
     /// Takes back what made it impossible: the recipient without a card, or the card.
     KeepPrivate,
@@ -517,7 +518,7 @@ pub enum NbkBehind {
 }
 
 /// What the signed bytes are (`notebook_confirm::What`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NbkWhat {
     /// There are none.
@@ -538,6 +539,32 @@ pub enum NbkWhat {
     Payment { keeps_chain: bool },
     End,
     CannotSend { why: NbkCannotSend },
+}
+
+impl fmt::Debug for NbkWhat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NbkWhat::Nothing => f.write_str("Nothing"),
+            NbkWhat::Public { behind } => f.debug_struct("Public").field("behind", behind).finish(),
+            NbkWhat::ToContacts { recipients, password, with_earlier_key } => f
+                .debug_struct("ToContacts")
+                .field("recipients", recipients)
+                .field("password", password)
+                .field("with_earlier_key", with_earlier_key)
+                .finish(),
+            NbkWhat::Myself { password } => f.debug_struct("Myself").field("password", password).finish(),
+            NbkWhat::Card { number, name, sender_proof } => f
+                .debug_struct("Card")
+                .field("number", number)
+                .field("name_len", &name.len())
+                .field("sender_proof", sender_proof)
+                .finish(),
+            NbkWhat::CardHash { known } => f.debug_struct("CardHash").field("known", known).finish(),
+            NbkWhat::Payment { keeps_chain } => f.debug_struct("Payment").field("keeps_chain", keeps_chain).finish(),
+            NbkWhat::End => f.write_str("End"),
+            NbkWhat::CannotSend { why } => f.debug_struct("CannotSend").field("why", why).finish(),
+        }
+    }
 }
 
 impl NbkWhat {
@@ -742,6 +769,11 @@ pub enum NbkReviewOf {
     NewNote,
     /// The same note again, from the same coins, because it is not known whether it was sent:
     /// `id` is the earlier transaction. Only one of the two can get into a block.
+    ///
+    /// Leaving this review, by back or `NbkAnswer::NotNow`, settles nothing about the earlier one:
+    /// it stays not-sure (`NbkWaiting::sent` is false), the notebook goes on waiting, its stored
+    /// signed bytes are NOT dropped, and all that can be sent is `NbkAction::SendAgain` of that
+    /// `id`. `NbkAsk::PayAgain` never stands on this review: it pays from the same coins.
     SendAgain { id: String },
     /// It replaces `id` with a higher fee. Text and recipients are the same.
     HigherFee { id: String, old_fee: u64 },

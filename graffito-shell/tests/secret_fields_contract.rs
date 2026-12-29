@@ -692,3 +692,23 @@ fn android_keychain_wipes_the_java_arrays_of_a_secret() {
         assert_eq!(unwiped_java_arrays(&src.replacen(used, early, 1)), vec![name], "{early}");
     }
 }
+
+/// What `variant` of `enum NbkAction` carries, as it is written.
+fn nbk_action_payload<'a>(src: &'a str, variant: &str) -> Option<&'a str> {
+    let body = src.split("\npub enum NbkAction {").nth(1)?;
+    let body = &body[..body.find("\n}\n")?];
+    body.lines().find_map(|l| l.trim().strip_prefix(variant)?.strip_prefix('(')?.strip_suffix("),"))
+}
+
+/// What is typed or pasted while a note is written goes to the shell wipe-on-drop: the text, the
+/// password, and an address, which can be a key that was pasted by mistake.
+#[test]
+fn typed_fields_of_a_new_note_are_secrets() {
+    let src = include_str!("../src/action.rs");
+    for variant in ["AddAddress", "NoteText", "NotePassword"] {
+        assert_eq!(nbk_action_payload(src, variant), Some("Secret"), "NbkAction::{variant} must stay wipe-on-drop");
+    }
+    // negative control: the scanner reads a plain String as a plain String
+    let bad = "x\npub enum NbkAction {\n    /// A text.\n    NoteText(String),\n}\n";
+    assert_eq!(nbk_action_payload(bad, "NoteText"), Some("String"));
+}
