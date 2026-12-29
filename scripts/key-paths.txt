@@ -302,6 +302,7 @@ android/native/app/src/main/java/com/byteapps/graffito/ui/screens/ExternalWallet
 app-core/src/ur.rs
 app-core/src/funding.rs
 android/native/app/src/main/AndroidManifest.xml
+android/native/app/src/main/res/xml/data_extraction_rules.xml
 android/play/app/src/main/AndroidManifest.xml
 graffito-ios.entitlements
 graffito-mac.entitlements

@@ -614,7 +614,24 @@ pub const GOOGLE_ON_FIRST_RUN: &str = concat!("Your key goes with this phone's G
 
 pub const GOOGLE_ON_SETTINGS: &str = "Saved at this phone's next Google backup. Graffito can't see when that happens.";
 
-pub const GOOGLE_ON_SETTINGS_DETAIL: &str = concat!("To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. ", google_risk!());
+pub const GOOGLE_ON_SETTINGS_DETAIL: &str = concat!("To get your key back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn Google backup off first, and wait until it says the copy was removed.\n\n", google_risk!());
+
+/// In its place while the phone has no screen lock and the copy is being removed for that: the
+/// backup is off already, so nothing asks to turn it off.
+pub const GOOGLE_ON_NO_LOCK_DETAIL: &str = concat!("Uninstalling Graffito doesn't remove the copy in this phone's Google backup: wait until Graffito says the copy was removed. The online copy goes with the phone's next backup after that. Once Google backup is on again, you'll need the same Google Account and this phone's screen lock to get your key back on a new phone.\n\n", google_risk!());
+
+/// The same where the copy stays ([`GOOGLE_NOT_READY_COPY_KEPT`]), because the saved key
+/// doesn't open: nothing says to wait for a removal.
+pub const GOOGLE_ON_NO_LOCK_KEPT_DETAIL: &str = concat!("Uninstalling Graffito doesn't remove the copy in this phone's Google backup, and Graffito can't remove it while the key saved on this phone can't be opened. Once Google backup is on again, you'll need the same Google Account and this phone's screen lock to get your key back on a new phone.\n\n", google_risk!());
+
+/// In its place while the choice is on, the switch shows off and no copy was seen there: it
+/// can be moved, or the phone has no screen lock. Nothing speaks of a copy, or of turning the
+/// backup off.
+pub const GOOGLE_ON_NOT_THERE_DETAIL: &str = concat!("Graffito hasn't seen your key in this phone's Google backup yet. The switch shows on once it has. If you uninstall Graffito before that, a copy may still end up there. To get your key back on a new phone you'll need the same Google Account and this phone's screen lock.\n\n", google_risk!());
+
+/// The same once a copy of this key was removed on this phone, for the screen lock or by hand:
+/// Graffito has seen one there.
+pub const GOOGLE_ON_REMOVED_BEFORE_DETAIL: &str = concat!("Your key's copy was removed from this phone's Google backup, and Graffito hasn't seen a new one there yet. The switch shows on once it has. The copy online goes the next time this phone backs up. If you uninstall Graffito before the switch shows on, a copy may still end up there. To get your key back on a new phone you'll need the same Google Account and this phone's screen lock.\n\n", google_risk!());
 
 pub const GOOGLE_INFO_TITLE: &str = "Google backup";
 
@@ -738,8 +755,16 @@ pub const SAVED_WALLET_COPY_STAYS: &str = "If this phone's Google backup holds a
 /// Its own first paragraph on a phone with no screen lock.
 pub const SAVED_KEY_BACKUP_REPLACE_NO_LOCK: &str = "To keep the saved key instead, tap Cancel and set a screen lock.";
 
-/// "Use a different key…" with backup on adds this.
-pub const USE_DIFFERENT_KEY_GOOGLE_ADDS: &str = "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back.";
+/// "Use a different key…" says this where a copy may be in the backup
+/// (`UiView::cloud_backup_copy_may_be_there`). It promises no removal: some copies stay.
+pub const USE_DIFFERENT_KEY_GOOGLE_ADDS: &str = "Keep Graffito installed until Welcome no longer says it's removing the key. Graffito removes this key's copy from this phone's Google backup if it can; the online copy goes with the phone's next backup. A copy Graffito can't read stays, and so does the copy of a saved key that doesn't open.\n\nYour notes and funds stay on the chain. Import the same key to get them back.";
+
+/// Whether `status` says that a confirmed erase failed before it removed anything
+/// (`UiView::status_erase_failed`): not one that still checks, nor one that the owner did not
+/// confirm.
+pub fn is_failed_erase(status: &str) -> bool {
+    [ERASE_CHECK_TOO_LONG, ERASE_NOT_STARTED].contains(&status)
+}
 
 /// `ui.status` while a confirmed erase looks at the saved key.
 pub const ERASE_CHECKING: &str = "Graffito is checking your saved key before it removes it…";

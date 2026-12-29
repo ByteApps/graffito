@@ -343,7 +343,9 @@ pub(in crate::app) fn bound(f: &BackupFields, id: BackupId, how: Bind, availabil
         key_backup_written_here: f.key_backup_written_here.filter(|_| same && how != Bind::Restored),
         key_backup_removed: removed,
         key_backup_replacing: None,
-        key_backup_cleared_here: f.key_backup_cleared_here.filter(|_| same && on != Some(true)),
+        // About a copy that Google may still have online, so it outlives an erase and any
+        // choice: a write that lands takes it off, and another key drops it.
+        key_backup_cleared_here: f.key_backup_cleared_here.filter(|cleared| same || *cleared == id),
         key_backup_suspended_off: None,
         key_backup_unsettled: unsettled,
         key_backup_ask: ask.then_some(id),
