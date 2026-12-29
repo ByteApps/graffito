@@ -17,7 +17,7 @@ use crate::route::Route;
 use crate::view::Views;
 
 /// Every route with its fixture name (the names `--render` has always used).
-pub const SCREENS: [(Route, &str); 31] = [
+pub const SCREENS: [(Route, &str); 35] = [
     (Route::Onboarding, "onboarding"),
     (Route::ImportKey, "import-key"),
     (Route::BackupWords, "backup-words"),
@@ -49,6 +49,10 @@ pub const SCREENS: [(Route, &str); 31] = [
     (Route::NbkList, "nbk-list"),
     (Route::NbkNotebook, "nbk-notebook"),
     (Route::NbkAddBitcoin, "nbk-add-bitcoin"),
+    (Route::NbkWrite, "nbk-write"),
+    (Route::NbkReview, "nbk-review"),
+    (Route::NbkSent, "nbk-sent"),
+    (Route::NbkFaster, "nbk-faster"),
 ];
 
 /// Every modal fixture name, in the order `ui/app.slint` stacks them, plus
@@ -260,6 +264,18 @@ pub const VARIANTS: &[&str] = &[
     "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
     "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
     "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
+    // Writing, reviewing, sending: `fixture_notebooks_write::STATES`.
+    "nbk-notebook-faster", "nbk-write-empty", "nbk-write-several", "nbk-write-public",
+    "nbk-write-one-without-card", "nbk-write-address", "nbk-write-myself", "nbk-write-password",
+    "nbk-write-password-weak", "nbk-write-bring-card", "nbk-write-high-fee", "nbk-write-used-before",
+    "nbk-write-too-long", "nbk-write-no-bitcoin", "nbk-write-waits", "nbk-write-locked",
+    "nbk-write-no-longer-private", "nbk-write-long", "nbk-review-first", "nbk-review-public",
+    "nbk-review-public-nobody", "nbk-review-first-public", "nbk-review-myself", "nbk-review-password",
+    "nbk-review-brings-card", "nbk-review-high-fee", "nbk-review-waits-own", "nbk-review-waits-others",
+    "nbk-review-new-chain", "nbk-review-pay-again", "nbk-review-locked-until", "nbk-review-send-again",
+    "nbk-review-higher-fee", "nbk-review-stays", "nbk-review-problem", "nbk-review-text-not-shown",
+    "nbk-review-long", "nbk-sent-sending", "nbk-sent-not-sure", "nbk-sent-server-refused",
+    "nbk-faster-too-low", "nbk-faster-in-a-block", "nbk-faster-not-the-newest",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -272,7 +288,7 @@ pub fn route_by_name(name: &str) -> Option<Route> {
     SCREENS.iter().find(|(_, n)| *n == name).map(|(r, _)| *r)
 }
 
-/// All fixture names: the 31 screens, then the modals, then [`VARIANTS`].
+/// All fixture names: the 35 screens, then the modals, then [`VARIANTS`].
 pub fn fixture_names() -> &'static [&'static str] {
     NAMES
 }
@@ -327,6 +343,18 @@ const NAMES: &[&str] = &[
     "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
     "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
     "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
+    "nbk-write", "nbk-review", "nbk-sent", "nbk-faster", "nbk-notebook-faster", "nbk-write-empty",
+    "nbk-write-several", "nbk-write-public", "nbk-write-one-without-card", "nbk-write-address",
+    "nbk-write-myself", "nbk-write-password", "nbk-write-password-weak", "nbk-write-bring-card",
+    "nbk-write-high-fee", "nbk-write-used-before", "nbk-write-too-long", "nbk-write-no-bitcoin",
+    "nbk-write-waits", "nbk-write-locked", "nbk-write-no-longer-private", "nbk-write-long",
+    "nbk-review-first", "nbk-review-public", "nbk-review-public-nobody", "nbk-review-first-public",
+    "nbk-review-myself", "nbk-review-password", "nbk-review-brings-card", "nbk-review-high-fee",
+    "nbk-review-waits-own", "nbk-review-waits-others", "nbk-review-new-chain", "nbk-review-pay-again",
+    "nbk-review-locked-until", "nbk-review-send-again", "nbk-review-higher-fee", "nbk-review-stays",
+    "nbk-review-problem", "nbk-review-text-not-shown", "nbk-review-long", "nbk-sent-sending",
+    "nbk-sent-not-sure", "nbk-sent-server-refused", "nbk-faster-too-low", "nbk-faster-in-a-block",
+    "nbk-faster-not-the-newest",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -623,7 +651,7 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
 /// The screen-state variants after `terms-accept` (see [`VARIANTS`]).
 fn variant(name: &str) -> Option<Views> {
     let mut v = base();
-    if crate::fixture_notebooks::state(&mut v, name) {
+    if crate::fixture_notebooks::state(&mut v, name) || crate::fixture_notebooks_write::state(&mut v, name) {
         return Some(v);
     }
     match name {
@@ -1848,6 +1876,7 @@ fn modal(name: &str) -> Option<Views> {
 fn screen_data(v: &mut Views) {
     match v.ui.screen {
         Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin => crate::fixture_notebooks::draft(v),
+        Route::NbkWrite | Route::NbkReview | Route::NbkSent | Route::NbkFaster => crate::fixture_notebooks_write::draft(v),
         Route::Settings => {
             let s = &mut v.settings;
             if s.settings_network.is_empty() {

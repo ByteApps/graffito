@@ -424,6 +424,18 @@ pub enum NbkGiveUp {
     AfterRestart,
 }
 
+/// What can be done about an own transaction that waits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum NbkOffer {
+    #[default]
+    Nothing,
+    /// "Send again": `NbkAction::SendAgain`. It is not known whether it was sent.
+    SendAgain,
+    /// "Speed up": `NbkAction::Faster`. Only for the newest one.
+    Faster,
+}
+
 /// Somebody whom an own transaction pays. `Debug` shows the amount, not to whom.
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -464,6 +476,8 @@ pub struct NbkWaiting {
     pub sent: bool,
     pub text: String,
     pub give_up: NbkGiveUp,
+    /// `SendAgain` exactly while `sent` is false. Both open the review, which shows whom it pays.
+    pub offer: NbkOffer,
 }
 
 /// Why an own transaction was lost.

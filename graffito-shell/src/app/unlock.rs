@@ -128,7 +128,13 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         | Action::Nbk(NbkAction::RefreshList | NbkAction::Unlock | NbkAction::Open(_) | NbkAction::Create(_)
             | NbkAction::RenameStart(_) | NbkAction::Archive(..) | NbkAction::Refresh | NbkAction::SearchAgain(_)
             | NbkAction::AddBitcoin | NbkAction::UseOldAddress | NbkAction::GiveUp(_) | NbkAction::ToldOfLost(_)
-            | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_))
+            | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_)
+            // When these are wired, `ReviewNote`, `SendAgain` and `Send` will need the key.
+            | NbkAction::WriteNote | NbkAction::AddContact(_) | NbkAction::AddAddress(_) | NbkAction::RemoveRecipient(_)
+            | NbkAction::RecipientSats(..) | NbkAction::SetReaders(_) | NbkAction::NoteText(_) | NbkAction::PasswordOn(_)
+            | NbkAction::NotePassword(_) | NbkAction::PasswordCost(_) | NbkAction::BringCard(_) | NbkAction::FeeSpeed(_)
+            | NbkAction::FeeRate(_) | NbkAction::AskForCard(_) | NbkAction::ReviewNote | NbkAction::Send(_)
+            | NbkAction::Answer(..) | NbkAction::SendAgain(_) | NbkAction::Faster(_))
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)

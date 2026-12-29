@@ -251,7 +251,15 @@ pub fn back_step(ui: &UiView) -> BackStep {
     if s == Route::Confirm {
         return Invoke(UiAction::ConfirmCancel);
     }
-    if s == Route::NbkAddBitcoin {
+    if s == Route::NbkReview {
+        // `return_screen` names the page only when the review was not opened from writing.
+        return go(match ui.return_screen {
+            Route::NbkFaster => Route::NbkFaster,
+            Route::NbkNotebook => Route::NbkNotebook,
+            _ => Route::NbkWrite,
+        });
+    }
+    if matches!(s, Route::NbkAddBitcoin | Route::NbkWrite | Route::NbkSent | Route::NbkFaster) {
         return go(Route::NbkNotebook);
     }
     if s == Route::NbkNotebook {
@@ -334,6 +342,10 @@ mod tests {
             (Route::Info, set(vec![P::Screen(Route::Settings)])),
             (Route::Confirm, Invoke(UiAction::ConfirmCancel)),
             (Route::NbkAddBitcoin, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkWrite, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkReview, set(vec![P::Screen(Route::NbkWrite)])),
+            (Route::NbkSent, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkFaster, set(vec![P::Screen(Route::NbkNotebook)])),
             (Route::NbkNotebook, set(vec![P::Screen(Route::NbkList)])),
             (Route::NbkList, Reject),
         ];
