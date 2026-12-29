@@ -620,6 +620,10 @@ pub const GOOGLE_ON_SETTINGS_DETAIL: &str = concat!("To get it back on a new pho
 /// seen there, so nothing speaks of one, or of turning this off.
 pub const GOOGLE_ON_NOT_THERE_DETAIL: &str = concat!("Graffito hasn't seen your key in this phone's Google backup yet. The switch shows on once it has. If you uninstall Graffito before that, a copy may still end up there. To get your key back on a new phone you'll need the same Google Account and this phone's screen lock.\n\n", google_risk!());
 
+/// The same once a copy of this key was removed on this phone, for the screen lock or by hand:
+/// Graffito has seen one there.
+pub const GOOGLE_ON_REMOVED_BEFORE_DETAIL: &str = concat!("Your key's copy was removed from this phone's Google backup, and Graffito hasn't seen a new one there yet. The switch shows on once it has. The copy online goes the next time this phone backs up. If you uninstall Graffito before the switch shows on, a copy may still end up there. To get your key back on a new phone you'll need the same Google Account and this phone's screen lock.\n\n", google_risk!());
+
 pub const GOOGLE_INFO_TITLE: &str = "Google backup";
 
 pub const GOOGLE_OFF_NEVER: &str = "Your key stays only on this phone. Keep your recovery phrase or key backup safe.";

@@ -1253,6 +1253,64 @@ fn a_copy_removed_here_still_counts() {
     assert!(p.st.ident.is_none() && !may(&p));
 }
 
+/// An erase removes the copy, and then a key is imported. For the same key it still counts that
+/// its copy was removed here, whatever its switch says; for another one it does not.
+#[test]
+fn a_key_that_comes_back_after_an_erase_keeps_its_mark() {
+    let settings = |p: &mut Phone| {
+        p.tap(UiAction::SelectTab(ShellTab::Settings));
+        p.work();
+        assert!(p.st.ident.is_some() && p.st.view.ui.screen == Route::Settings);
+        (p.fields().key_backup_cleared_here, p.st.view.ui.cloud_backup_copy_may_be_there)
+    };
+    let erased = || {
+        let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+        p.erase();
+        (p, mem)
+    };
+    for settled_before in [true, false] {
+        for (text, cleared, may, note) in [(X, Some(id(X)), true, copy::GOOGLE_REMOVED), (Y, None, false, copy::GOOGLE_OFF_NEVER)] {
+            let case = format!("{text}, settled before the import: {settled_before}");
+            let (mut p, mem) = erased();
+            if settled_before {
+                p.work();
+                assert!(is_cleared(&mem), "{case}");
+                assert_eq!((p.fields().key_backup_cleared_here, p.fields().key_backup_unsettled), (Some(id(X)), None), "{case}");
+            }
+            p.open_import(text);
+            p.tap(UiAction::SetIcloudBackup(false));
+            p.tap(ImportKeyAction::ImportConfirm(Secret::from(text)));
+            let found = settings(&mut p);
+            assert!(is_cleared(&mem), "{case}");
+            assert_eq!(p.fields().key_cloud_backup, Some(false), "{case}");
+            if !settled_before && text == Y {
+                // The clear ended after the import: the mark names the erased key, not this one.
+                assert_eq!((found, p.note()), ((Some(id(X)), false), note), "{case}");
+                continue;
+            }
+            assert_eq!((found, p.note()), ((cleared, may), note), "{case}");
+            // It is on disk.
+            let mut p = p.restart();
+            p.st.apply_unlock_result(Ok(Some(text.to_string().into())));
+            p.probe();
+            assert_eq!((settings(&mut p), p.note()), ((cleared, may), note), "{case}, after a restart");
+        }
+    }
+    // Switched on while no backup can be written: nothing is there, but the one online may be.
+    let (mut p, mem) = erased();
+    p.work();
+    p.check_says(&mem, NotReady);
+    p.open_import(X);
+    p.tap(UiAction::SetIcloudBackup(true));
+    p.tap(ImportKeyAction::ImportConfirm(Secret::from(X)));
+    assert_eq!(settings(&mut p), (Some(id(X)), true));
+    assert!(is_cleared(&mem) && p.fields().key_cloud_backup == Some(true));
+    // Only the copy that is there again takes the mark off.
+    p.check_says(&mem, Available);
+    assert!(holds(&mem, X) && p.st.view.ui.icloud_backup);
+    assert_eq!(p.fields().key_backup_cleared_here, None);
+}
+
 /// What runs by itself reads the key without a line in the log: only the load that the
 /// user asked for ([`Vault::read_local`]) is the one that writes its length there.
 #[test]
@@ -1298,16 +1356,18 @@ fn after_a_restore_settings_says_the_risk_while_not_ready() {
 }
 
 /// The choice is on, no copy was seen, and the switch shows off and can be moved: a tap turns
-/// it on, so the detail neither says "turn this off" nor speaks of a copy that is there.
+/// it on, so the detail neither says "turn this off" nor speaks of a copy that is there. Where
+/// one was removed on this phone, it does not say that none was ever seen.
 #[test]
 fn the_detail_of_a_switch_that_shows_off_is_its_own() {
     let mut seen = 0;
     let off = BackupFields { key_cloud_backup: None, key_backup_written_here: None, ..on(X) };
-    let mut check = |p: &Phone, case: &str| {
+    let (never, before) = (copy::GOOGLE_ON_NOT_THERE_DETAIL, copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL);
+    let mut check = |p: &Phone, case: &str, detail: &str| {
         let u = &p.st.view.ui;
         assert!(!u.icloud_backup && u.icloud_enabled, "{case}: {}", p.note());
         assert_eq!(p.fields().key_cloud_backup, Some(true), "{case}");
-        assert_eq!(u.cloud_backup_info, copy::GOOGLE_ON_NOT_THERE_DETAIL, "{case}");
+        assert_eq!(u.cloud_backup_info, detail, "{case}");
         seen += 1;
     };
     // The key does not open for the write.
@@ -1315,23 +1375,44 @@ fn the_detail_of_a_switch_that_shows_off_is_its_own() {
     keychain::delete_secret(p.account).unwrap();
     p.switch(true);
     assert_eq!(p.note(), copy::GOOGLE_KEY_NOT_OPEN);
-    check(&p, "not open");
+    check(&p, "not open", never);
     // It is being saved, and nothing was seen yet.
     let (mut p, _mem) = Phone::open(X, off, |_| ());
     p.tap(UiAction::SetIcloudBackup(true));
     assert_eq!(p.note(), copy::GOOGLE_SAVING);
-    check(&p, "saving");
+    check(&p, "saving", never);
     p.work();
     assert!(p.st.view.ui.icloud_backup, "{}", p.note());
     assert_eq!(p.st.view.ui.cloud_backup_info, copy::GOOGLE_ON_SETTINGS_DETAIL, "seen");
     // Another key's record is in its place.
     let (p, _mem) = Phone::open(X, on(X), |mem| mem.put(&record(Y), true));
     assert_eq!(p.note(), copy::GOOGLE_DIFFERENT_KEY);
-    check(&p, "another key's");
-    assert_eq!(seen, 3);
+    check(&p, "another key's", never);
+    // The same with the removal of another key's copy: nothing of this one was there.
+    let (p, _mem) = Phone::open(X, BackupFields { key_backup_cleared_here: Some(id(Y)), ..on(X) }, |mem| mem.put(&record(Y), true));
+    check(&p, "another key's was removed", never);
+    // Paused for the screen lock, a lock again, and the key does not open: it stays like this.
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    p.check_says(&mem, NoScreenLock);
+    assert!(is_cleared(&mem));
+    keychain::delete_secret(p.account).unwrap();
+    p.check_says(&mem, Available);
+    p.resume();
+    assert_eq!(p.note(), copy::GOOGLE_KEY_NOT_OPEN);
+    check(&p, "paused, then not open", before);
+    // Turned off and on again by hand, and nothing was seen yet.
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    p.switch(false);
+    assert!(is_cleared(&mem));
+    p.tap(UiAction::SetIcloudBackup(true));
+    check(&p, "on again, saving", before);
+    p.work();
+    assert_eq!(p.st.view.ui.cloud_backup_info, copy::GOOGLE_ON_SETTINGS_DETAIL, "seen again");
+    assert_eq!(seen, 6);
     for claims in ["turn this off", "Uninstalling Graffito doesn't remove the copy", "Keep Google backup off"] {
-        assert!(!copy::GOOGLE_ON_NOT_THERE_DETAIL.contains(claims), "{claims}");
+        assert!(!never.contains(claims) && !before.contains(claims), "{claims}");
     }
+    assert!(before.contains("The copy online goes the next time this phone backs up."));
 }
 
 /// Every way that opens a wallet in the app names its key, so the risk is said in Settings
@@ -1370,13 +1451,13 @@ fn every_way_to_a_wallet_says_the_risk() {
 #[test]
 fn every_text_that_turns_it_on_names_both_risks() {
     let ask = [copy::GOOGLE_ASK_BODY, copy::GOOGLE_ASK_BODY_COPY_THERE];
-    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL]) {
+    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL, copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL]) {
         for part in ["without end-to-end encryption", "remove this phone's screen lock", "while Google backup isn't ready"] {
             assert!(text.contains(part), "{part}: {text}");
         }
     }
     // In the detail it is a paragraph of its own.
-    for text in [copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL] {
+    for text in [copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL, copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL] {
         let (_, risk) = text.split_once("\n\n").expect("two paragraphs");
         assert!(risk.starts_with("If you remove this phone's screen lock") && !risk.contains("\n"), "{text}");
     }

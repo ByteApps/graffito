@@ -800,10 +800,13 @@ impl State {
             false => first_run_words(stamp, on, off_before, kept_out),
         };
         // By the choice, not by what the switch shows: the risk is there while it shows off.
-        let chosen_on = self.backup_key().is_some_and(|id| choice(&self.keys.cloud.fields) == Some((id, true)));
+        let fields = &self.keys.cloud.fields;
+        let chosen_on = self.backup_key().is_some_and(|id| choice(fields) == Some((id, true)));
+        let removed_before = fields.key_backup_cleared_here.is_some() && fields.key_backup_cleared_here == fields.key_backup_id;
         let info = match chosen_on {
             false => "",
             // Off and free to move: no copy was seen, and a tap turns it on, not off.
+            true if shown.enabled && !shown.on && removed_before => copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL,
             true if shown.enabled && !shown.on => copy::GOOGLE_ON_NOT_THERE_DETAIL,
             true => copy::GOOGLE_ON_SETTINGS_DETAIL,
         };
