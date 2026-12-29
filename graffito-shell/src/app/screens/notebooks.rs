@@ -269,6 +269,7 @@ pub fn on_create_notebook(&mut self) {
     }
 
 pub fn on_nb_rename_start(&mut self, index: i32, _display: String) {
+        self.not_renaming_new_notebook();
         // Prefill the RAW local name (the display name may be the address
         // short form, which must not become a name by accident).
         let raw = self

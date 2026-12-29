@@ -336,6 +336,11 @@ impl AddressBook {
         self.used.get(chain).is_some_and(|used| used.contains_key(&index))
     }
 
+    /// Whether a payment to the address is in a block or on its way. Not one that is gone.
+    pub fn is_paid(&self, chain: usize, index: u32) -> bool {
+        self.used.get(chain).and_then(|used| used.get(&index)).is_some_and(|known| *known != Use::Gone)
+    }
+
     /// Every address of [`Self::is_used`]: chain and index.
     pub(crate) fn used(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
         [RECEIVE, CHANGE].into_iter().flat_map(|chain| self.used[chain].keys().map(move |&index| (chain, index)))

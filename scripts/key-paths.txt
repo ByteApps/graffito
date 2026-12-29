@@ -130,8 +130,10 @@ graffito-ffi/src/away_tests.rs
 # The new notebooks: opens their keys and cards at the unlock, drops them at the lock, and shows opened notes.
 graffito-shell/src/app/nbk.rs
 graffito-shell/src/app/nbk_work.rs
+graffito-shell/src/app/nbk_acts.rs
 graffito-shell/src/app/nbk_facts.rs
 graffito-shell/src/app/nbk_tests.rs
+graffito-shell/src/app/nbk_acts_tests.rs
 # The setting that puts the system prompt before the boot read of the saved key, here and through the bridge.
 graffito-shell/src/app/ask_to_unlock_tests.rs
 graffito-ffi/src/ask_to_unlock_tests.rs

@@ -15056,8 +15056,8 @@ public object FfiConverterTypeModalsAction : FfiConverterRustBuffer<ModalsAction
 
 /**
  * The new notebooks. Native-only: no Slint twin. Without
- * `NbkListView::offered` none of them does anything. With it, `RefreshList`, `Unlock`, `Open`,
- * `Refresh` and `SearchAgain` have an effect; the others are taken and change no view yet. The
+ * `NbkListView::offered` none of them does anything. With it, those down to
+ * `NameCard` and `LookFurther` have an effect; the others are taken and change no view yet. The
  * client sends `RefreshList` when it shows the list: nothing is asked of a server by itself.
  * `number` is `NbkRow::number`, never a place in the list.
  */
@@ -15829,6 +15829,14 @@ sealed class NbkAction {
         companion object
     }
     
+    /**
+     * A search for notebooks stopped with many new ones (`NbkWayOut::LookFurther`): look for more.
+     * `RefreshList` looks at what is there and adds no further ones, because a server can make up
+     * as many as it likes.
+     */
+    object LookFurther : NbkAction()
+    
+    
 
     
 
@@ -16041,6 +16049,7 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 FfiConverterString.read(buf),
                 FfiConverterTypeSecret.read(buf),
                 )
+            72 -> NbkAction.LookFurther
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -16544,6 +16553,12 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 + FfiConverterTypeSecret.allocationSize(value.v2)
             )
         }
+        is NbkAction.LookFurther -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: NbkAction, buf: ByteBuffer) {
@@ -16902,6 +16917,10 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 buf.putInt(71)
                 FfiConverterString.write(value.v1, buf)
                 FfiConverterTypeSecret.write(value.v2, buf)
+                Unit
+            }
+            is NbkAction.LookFurther -> {
+                buf.putInt(72)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -23447,7 +23466,11 @@ enum class NbkWayOut {
     /**
      * Records the contact card again: `NbkAction::RecordCard`.
      */
-    RECORD_CARD;
+    RECORD_CARD,
+    /**
+     * Only on the list: `NbkAction::LookFurther`.
+     */
+    LOOK_FURTHER;
 
     
 

@@ -1308,7 +1308,7 @@ Views {
                     name: "",
                 },
             ],
-            text: "A search of the whole notebook did not find these. Let them go only if another server does not have them either.",
+            text: "A search of the whole notebook did not find these. Let them go only if another server does not have them either. Your contacts may need your new contact card after that.",
         },
     },
     nbk_add_bitcoin: NbkAddBitcoinView {

@@ -591,16 +591,17 @@ fn notebook_sends_scans_and_public_screens_ask_nothing() {
 /// wires one in sets its first value, and then `needs_seed` has to say what the second one says.
 fn decided(a: &NbkAction) -> (bool, bool) {
     const NOT_YET: bool = false;
+    const WIRED: bool = true;
     match a {
-        NbkAction::Unlock => (NOT_YET, true),
+        NbkAction::Unlock => (WIRED, true),
         // The secrets of the notebook make its account, open its book or sign for it.
         NbkAction::Create(_) | NbkAction::UseOldAddress | NbkAction::GiveUp(_) | NbkAction::ToldOfLost(_)
-        | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_) => (NOT_YET, true),
+        | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_) => (WIRED, true),
         // Their page shows that Graffito is locked, with the button for `Unlock`.
-        NbkAction::RefreshList | NbkAction::Open(_) | NbkAction::Refresh | NbkAction::SearchAgain(_)
-        | NbkAction::AddBitcoin => (NOT_YET, false),
+        NbkAction::RefreshList | NbkAction::LookFurther | NbkAction::Open(_) | NbkAction::Refresh | NbkAction::SearchAgain(_)
+        | NbkAction::AddBitcoin => (WIRED, false),
         // Only the list of notebooks.
-        NbkAction::RenameStart(_) | NbkAction::Archive(..) => (NOT_YET, false),
+        NbkAction::RenameStart(_) | NbkAction::Archive(..) => (WIRED, false),
         // These make a note and sign it, or open the book of what was sent.
         NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_) => (NOT_YET, true),
         // They change only the draft, and `ReviewNote` comes after them. The pages show that Graffito
@@ -625,21 +626,25 @@ fn decided(a: &NbkAction) -> (bool, bool) {
     }
 }
 
-/// `Unlock` asks for nothing now, because nothing would come of the prompt. It must not stay so
-/// when it is wired in.
+/// Without the flag nothing would come of a prompt, so none asks. With it, those that are wired in
+/// ask as decided, and the others still do nothing.
 #[test]
 fn each_action_of_the_new_notebooks_has_a_decision_about_the_key() {
-    let mut app = App::locked(on(funded(), Route::NbkList));
-    app.st.view.nbk_list.offered = true;
-    app.effects();
-    assert!(needs_seed(&NotebooksAction::OpenNotebook(0).into(), &app.st), "a wallet that is locked");
-    for a in super::nbk_contract_tests::every_action() {
-        let (answers, asks) = decided(&a);
-        assert_eq!(needs_seed(&a.clone().into(), &app.st), answers && asks, "{a:?}");
-        if !answers {
-            let before = app.st.view.clone();
-            app.tap(a.clone());
-            assert!(app.asked() == 0 && app.st.view == before, "{a:?} does something: decide about the key");
+    for on_here in [false, true] {
+        let mut app = App::locked(on(funded(), Route::NbkList));
+        app.st.keys.nbk = super::nbk::Notebooks::new(on_here);
+        app.st.view.nbk_list.offered = true;
+        app.effects();
+        assert!(needs_seed(&NotebooksAction::OpenNotebook(0).into(), &app.st), "a wallet that is locked");
+        for a in super::nbk_contract_tests::every_action() {
+            let (answers, asks) = decided(&a);
+            let answers = answers && on_here;
+            assert_eq!(needs_seed(&a.clone().into(), &app.st), answers && asks, "{a:?}");
+            if !answers {
+                let before = app.st.view.clone();
+                app.tap(a.clone());
+                assert!(app.asked() == 0 && app.st.view == before, "{a:?} does something: decide about the key");
+            }
         }
     }
 }

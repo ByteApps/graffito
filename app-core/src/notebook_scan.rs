@@ -26,7 +26,8 @@ use crate::notebook_account::{
 use crate::Error;
 
 /// The version of the saved result that this code reads and writes. Version 1, which
-/// no released app wrote, had the address of every mailbox and is refused.
+/// no released app wrote, had the address of every mailbox and is refused. No app wrote version 2
+/// without the time of the blocks, so that came without a new one.
 pub const SCAN_VERSION: u32 = 2;
 
 /// A server that reports history on every address would keep a scan going for
@@ -91,6 +92,9 @@ pub struct ScannedTx {
     pub tx: ParsedTx,
     /// `None`: waiting.
     pub height: Option<u64>,
+    /// The time in the header of its block, in seconds since 1970, if the server says it with the
+    /// history. A miner sets it.
+    pub time: Option<u64>,
     pub whose: Whose,
     pub class: Class,
 }
@@ -302,7 +306,7 @@ pub fn scan_notebook(
 }
 
 /// A result with [`Reach::Everything`] that the server gave just now, never one that was
-/// read from a file. Only [`search_notebook`] and [`find_notebooks`] make one.
+/// read from a file. Only [`search_notebook`], [`search_again`] and [`find_notebooks`] make one.
 ///
 /// ```compile_fail,E0308
 /// use app_core::notebook_scan::{FullScan, NotebookScan};
@@ -315,6 +319,17 @@ pub struct FullScan(NotebookScan);
 impl FullScan {
     pub fn into_scan(self) -> NotebookScan {
         self.0
+    }
+
+    /// For a new notebook with this number: `None` if it has a history.
+    pub fn never_used(&self) -> Option<NeverUsed> {
+        let FullScan(scan) = self;
+        (!scan.has_history()).then(|| NeverUsed {
+            first: false,
+            network: scan.network,
+            number: scan.number,
+            account: scan.account.clone(),
+        })
     }
 }
 
@@ -334,6 +349,18 @@ pub fn search_notebook(
     let mut book = AddressBook::new(notebook)?;
     let scan = scan_notebook(source, notebook, &mut book, None, Reach::Everything)?;
     Ok((FullScan(scan), book))
+}
+
+/// Everything of a notebook that has a book, again. As [`scan_notebook`] with [`Reach::Everything`],
+/// and the result says that it was made like that:
+/// `what_is_missing` takes nothing else.
+pub fn search_again(
+    source: &impl NotebookSource,
+    notebook: &Notebook,
+    book: &mut AddressBook,
+    before: Option<&NotebookScan>,
+) -> Result<FullScan, Error> {
+    scan_notebook(source, notebook, book, before, Reach::Everything).map(FullScan)
 }
 
 /// That a notebook was never used: where the number of a new one comes from. For one
@@ -399,13 +426,7 @@ impl FoundNotebooks {
 
     /// For a new notebook: `None` if the number has history, or was not searched.
     pub fn never_used(&self, number: u32) -> Option<NeverUsed> {
-        let (scan, _) = self.0.iter().find(|(scan, _)| scan.number == number)?;
-        (!scan.has_history()).then(|| NeverUsed {
-            first: false,
-            network: scan.network,
-            number,
-            account: scan.account.clone(),
-        })
+        self.0.iter().find(|(scan, _)| scan.number == number)?.0.never_used()
     }
 }
 
@@ -441,6 +462,9 @@ fn history_in(stats: &AddrStats) -> History {
     }
 }
 
+/// The block of a transaction: its height, and its time if the server said it. `None`: it waits.
+type Block = Option<(u64, Option<u64>)>;
+
 /// One scan while it runs.
 struct Walk<'a, S> {
     source: &'a S,
@@ -455,7 +479,7 @@ struct Walk<'a, S> {
     /// The scripts asked in this scan.
     asked: BTreeSet<Vec<u8>>,
     /// What the histories of this scan say of each transaction's block.
-    listed: BTreeMap<Txid, Option<u64>>,
+    listed: BTreeMap<Txid, Block>,
     fetched: BTreeMap<Txid, (Vec<u8>, ParsedTx)>,
     /// The search of everything came to its end.
     whole: bool,
@@ -626,7 +650,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
     }
 
     /// The transactions of an address, each with its block.
-    fn list(&self, address: &str, stats: &AddrStats) -> Result<Vec<(Txid, Option<u64>)>, Error> {
+    fn list(&self, address: &str, stats: &AddrStats) -> Result<Vec<(Txid, Block)>, Error> {
         let list = self.source.history(address)?;
         // A cut history would hide spends and notes. Some backends only say 1
         // where there are more, none says too many.
@@ -638,7 +662,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         for tx in list {
             let height = match (tx.status.confirmed, tx.status.block_height) {
                 (false, _) => None,
-                (true, Some(height)) => Some(height),
+                (true, Some(height)) => Some((height, tx.status.block_time)),
                 (true, None) => return Err(Error::Json("a confirmed transaction without its block".into())),
             };
             found.push((txid_from_hex(&tx.txid)?, height));
@@ -647,7 +671,7 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
     }
 
     /// How much of the address's coins the waiting transactions of a list spend.
-    fn listed_spend(&mut self, list: &[(Txid, Option<u64>)], spk: &[u8]) -> Result<u64, Error> {
+    fn listed_spend(&mut self, list: &[(Txid, Block)], spk: &[u8]) -> Result<u64, Error> {
         self.hold(&list.iter().map(|(id, _)| *id).collect())?;
         let mut coins = BTreeMap::new();
         for (id, _) in list.iter().filter(|(_, height)| height.is_none()) {
@@ -722,11 +746,11 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
             let Some((raw, tx)) = self.fetched.remove(id) else {
                 continue;
             };
-            let height = match self.listed.get(id) {
-                Some(height) => *height,
-                None => self.before.and_then(|b| b.transactions.get(id)).and_then(|t| t.height),
+            let block = match self.listed.get(id) {
+                Some(block) => *block,
+                None => self.before.and_then(|b| b.transactions.get(id)).and_then(|t| Some((t.height?, t.time))),
             };
-            transactions.insert(*id, unread(raw, tx, height));
+            transactions.insert(*id, unread(raw, tx, block));
         }
         let mut scan = NotebookScan {
             number: self.notebook.number(),
@@ -750,9 +774,10 @@ fn lists_all(stats: &AddrStats, listed: usize) -> bool {
 }
 
 /// Whose it is needs all transactions: [`read`] fills it in.
-fn unread(raw: Vec<u8>, tx: ParsedTx, height: Option<u64>) -> ScannedTx {
+fn unread(raw: Vec<u8>, tx: ParsedTx, block: Block) -> ScannedTx {
     let class = classify(&tx);
-    ScannedTx { raw, tx, height, whose: Whose::Other, class }
+    let (height, time) = (block.map(|(height, _)| height), block.and_then(|(_, time)| time));
+    ScannedTx { raw, tx, height, time, whose: Whose::Other, class }
 }
 
 /// A list with an answer missing or too many says nothing about any of them.
@@ -875,6 +900,8 @@ struct SavedTx {
     raw: String,
     #[serde(deserialize_with = "Option::deserialize")]
     height: Option<u64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    time: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -893,7 +920,7 @@ impl NotebookScan {
         let transactions = self
             .transactions
             .values()
-            .map(|t| SavedTx { raw: hex::encode(&t.raw), height: t.height })
+            .map(|t| SavedTx { raw: hex::encode(&t.raw), height: t.height, time: t.time })
             .collect();
         let mut addresses = Vec::new();
         let mut unused_mailboxes = Vec::new();
@@ -952,10 +979,10 @@ impl NotebookScan {
         }
 
         let mut transactions = BTreeMap::new();
-        for SavedTx { raw, height } in saved.transactions {
+        for SavedTx { raw, height, time } in saved.transactions {
             let raw = hex::decode(raw).map_err(|_| unreadable())?;
             let tx = ParsedTx::parse(&raw).map_err(|_| unreadable())?;
-            if transactions.insert(tx.txid(), unread(raw, tx, height)).is_some() {
+            if transactions.insert(tx.txid(), unread(raw, tx, height.map(|height| (height, time)))).is_some() {
                 return Err(unreadable());
             }
         }

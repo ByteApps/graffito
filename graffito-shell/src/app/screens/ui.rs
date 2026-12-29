@@ -699,6 +699,7 @@ pub fn on_open_pq_backup_confirm(&mut self) {
     }
 
 pub fn on_nb_rename_cancel(&mut self) {
+        self.not_renaming_new_notebook();
         self.view.ui.nb_rename_index = -1;
         self.view.modals.nb_rename_input = "".into();
     }

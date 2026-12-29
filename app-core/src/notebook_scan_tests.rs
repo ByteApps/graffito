@@ -87,6 +87,11 @@ fn spend(from: &Transaction, vout: u32, chain: u32, index: u32, output: Vec<TxOu
     tx
 }
 
+/// The time in the header of a made-up block.
+fn time_of(height: u64) -> u64 {
+    1_790_000_000 + height * 600
+}
+
 /// An Esplora server over a list of transactions.
 #[derive(Default)]
 struct Chain {
@@ -205,7 +210,8 @@ impl Transport for &Chain {
                 })
                 .take(self.shows_only.unwrap_or(usize::MAX))
                 .map(|(t, height)| {
-                    let status = serde_json::json!({"confirmed": height.is_some(), "block_height": height});
+                    let time = height.map(time_of);
+                    let status = serde_json::json!({"confirmed": height.is_some(), "block_height": height, "block_time": time});
                     serde_json::json!({"txid": shown(t), "vin": [], "vout": [], "status": status})
                 })
                 .collect();
@@ -1080,6 +1086,37 @@ fn a_script_leads_to_its_place_and_to_its_notebook() {
     assert_eq!(ask(&own, mine(CHANGE, 2).as_bytes()), Some(Place { chain: 1, index: 2 }));
 }
 
+/// What the last result had and the server does not is not in it, and it is as good as a search from
+/// nothing for all that takes a [`FullScan`].
+#[test]
+fn a_search_again_has_nothing_of_the_last_result() {
+    let chain = confirmed(&three_notes());
+    let (last, mut book) = scan(&chain);
+    let mut now = confirmed(&three_notes());
+    now.txs.pop().unwrap();
+    let again = search_again(&client(&now), &notebook(), &mut book, Some(&last)).unwrap();
+    let (new, _) = search_notebook(&client(&now), &notebook()).unwrap();
+    assert!(again.is_whole() && again.transactions.len() < last.transactions.len());
+    assert_eq!(again.to_json().unwrap(), new.to_json().unwrap());
+    assert!(again.never_used().is_none());
+    let empty = search_again(&client(&Chain::default()), &notebook(), &mut book, Some(&last)).unwrap();
+    assert!(!empty.has_history() && empty.is_whole());
+}
+
+/// The time is that of the block, and a transaction that waits has none.
+#[test]
+fn the_time_of_a_block_comes_with_the_history_and_is_saved() {
+    let mut chain = confirmed(&three_notes());
+    let (first, _) = scan(&chain);
+    let times = |scan: &NotebookScan| scan.transactions.values().map(|t| (t.height, t.time)).collect::<Vec<_>>();
+    assert!(!times(&first).is_empty());
+    assert!(times(&first).iter().all(|(height, time)| *time == height.map(time_of) && time.is_some()));
+    let again = NotebookScan::from_json(&first.to_json().unwrap(), &notebook()).unwrap();
+    assert_eq!(times(&again), times(&first));
+    chain.txs.iter_mut().for_each(|(_, height)| *height = None);
+    assert!(times(&scan(&chain).0).iter().all(|both| *both == (None, None)));
+}
+
 #[test]
 fn a_saved_result_that_is_not_as_written_is_refused() {
     let (first, _) = scan(&confirmed(&three_notes()));
@@ -1102,6 +1139,7 @@ fn a_saved_result_that_is_not_as_written_is_refused() {
     damaged(&|v| v["transactions"][0]["raw"] = "00".into());
     damaged(&|v| v["transactions"][0]["raw"] = "no hex".into());
     damaged(&|v| drop(v["transactions"][0].as_object_mut().unwrap().remove("height")));
+    damaged(&|v| drop(v["transactions"][0].as_object_mut().unwrap().remove("time")));
     damaged(&|v| drop(v["transactions"].as_array_mut().unwrap().remove(0)));
     damaged(&|v| {
         let again = v["transactions"][0].clone();

@@ -729,8 +729,8 @@ pub enum NotebooksAction {
 }
 
 /// The new notebooks. Native-only: no Slint twin. Without
-/// `NbkListView::offered` none of them does anything. With it, `RefreshList`, `Unlock`, `Open`,
-/// `Refresh` and `SearchAgain` have an effect; the others are taken and change no view yet. The
+/// `NbkListView::offered` none of them does anything. With it, those down to
+/// `NameCard` and `LookFurther` have an effect; the others are taken and change no view yet. The
 /// client sends `RefreshList` when it shows the list: nothing is asked of a server by itself.
 /// `number` is `NbkRow::number`, never a place in the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -892,6 +892,10 @@ pub enum NbkAction {
     /// other; for another page, or while one is being opened, it does nothing
     /// (`NbkNoteView::takes_password`).
     OpenWithPassword(String, Secret),
+    /// A search for notebooks stopped with many new ones (`NbkWayOut::LookFurther`): look for more.
+    /// `RefreshList` looks at what is there and adds no further ones, because a server can make up
+    /// as many as it likes.
+    LookFurther,
 }
 
 /// Every action of every global.

@@ -28,6 +28,9 @@ mod mock_rpc;
 #[allow(dead_code)]
 #[path = "../../tests/common/nbk_strings.rs"]
 mod nbk_strings;
+/// What the owner does with a notebook.
+#[path = "nbk_acts_tests.rs"]
+mod acts;
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const LONG: Duration = Duration::from_secs(20);
@@ -78,7 +81,39 @@ fn payment_to(number: u32, address: u32) -> bitcoin::Transaction {
     }
 }
 
-fn answer(chain: &[Tx], path: &str) -> String {
+/// The time in the header of a made-up block.
+fn time_of(height: u64) -> u64 {
+    1_790_000_000 + height * 600
+}
+
+/// `None`: not found.
+fn answer(chain: &[Tx], path: &str) -> Option<String> {
+    let status = |height: &Option<u64>| serde_json::json!({
+        "confirmed": height.is_some(), "block_height": height,
+        "block_hash": height.map(|height| format!("{height:064x}")), "block_time": height.map(time_of),
+    });
+    if let Some(rest) = path.strip_prefix("/tx/").filter(|rest| !rest.ends_with("/hex")) {
+        let (id, what) = rest.split_once('/').unwrap_or((rest, ""));
+        let (tx, height) = chain.iter().find(|(tx, _)| tx.compute_txid().to_string() == id)?;
+        return match what {
+            "" => Some(serde_json::json!({"txid": id, "status": status(height)}).to_string()),
+            "outspends" => {
+                let spender = |vout| chain.iter().map(|(by, _)| by).find(|by| {
+                    by.input.iter().any(|i| i.previous_output == bitcoin::OutPoint { txid: tx.compute_txid(), vout })
+                });
+                let spends = (0..tx.output.len() as u32).map(|vout| match spender(vout) {
+                    Some(by) => serde_json::json!({"spent": true, "txid": by.compute_txid().to_string()}),
+                    None => serde_json::json!({"spent": false}),
+                });
+                Some(serde_json::Value::Array(spends.collect()).to_string())
+            }
+            _ => None,
+        };
+    }
+    Some(found_in(chain, path, &status))
+}
+
+fn found_in(chain: &[Tx], path: &str, status: &dyn Fn(&Option<u64>) -> serde_json::Value) -> String {
     if path == TIP {
         return "110".into();
     }
@@ -103,7 +138,7 @@ fn answer(chain: &[Tx], path: &str) -> String {
     if rest.ends_with("/txs") {
         let one = |(tx, height): &&Tx| serde_json::json!({
             "txid": tx.compute_txid().to_string(), "vin": [], "vout": [],
-            "status": {"confirmed": height.is_some(), "block_height": height},
+            "status": status(height),
         });
         return serde_json::Value::Array(touches.iter().map(one).collect()).to_string();
     }
@@ -147,9 +182,11 @@ impl Server {
                     while held() && Instant::now() < until {
                         std::thread::sleep(Duration::from_millis(5));
                     }
-                    let (code, body) = match broken.load(Ordering::SeqCst) {
-                        true => ("500 no", "no".into()),
-                        false => ("200 OK", answer(&chain.lock().unwrap().clone(), path)),
+                    let found = answer(&chain.lock().unwrap().clone(), path);
+                    let (code, body) = match (broken.load(Ordering::SeqCst), found) {
+                        (true, _) => ("500 no", "no".into()),
+                        (false, None) => ("404 no", "no".into()),
+                        (false, Some(body)) => ("200 OK", body),
                     };
                     let _ = write!(c, "HTTP/1.1 {code}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
                 });
@@ -170,6 +207,10 @@ impl Server {
         let mut chain = self.chain.lock().unwrap();
         chain.retain(|(there, _)| *there != tx);
         chain.push((tx, height));
+    }
+
+    fn lacks(&self, tx: &bitcoin::Transaction) {
+        self.chain.lock().unwrap().retain(|(there, _)| there != tx);
     }
 
     fn asked(&self) -> usize {
@@ -371,12 +412,40 @@ const SECRET: &str = "the spare key is under the blue pot";
 
 /// A private note that the owner wrote to themselves on another device, with the coin of notebook 0.
 fn own_note(server: &Server) -> bitcoin::Transaction {
+    use app_core::notebook_send::{write, NewNote};
+    made_elsewhere(server, |writer, _, book| {
+        let note = NewNote::Myself { text: SECRET, password: None };
+        let Ok(prepared) = write(writer, book, &note, two_sats()) else { panic!() };
+        prepared.send(book, writer.keys).unwrap().into_bytes()
+    })
+}
+
+/// The first contact card, made there too.
+fn own_card(server: &Server, record: app_core::notebook_cards::RecordAs<'_>) -> bitcoin::Transaction {
+    use app_core::notebook_cards::{record_card, NewCard, SenderProof, Which};
+    made_elsewhere(server, |writer, own, book| {
+        let new = NewCard { which: Which::Next, name: "Mia", record, proof: SenderProof::On, despite_gone: &[] };
+        let Ok(prepared) = record_card(writer, own, book, &new, two_sats()) else { panic!() };
+        prepared.send(book, writer.keys).unwrap().into_bytes()
+    })
+}
+
+fn two_sats() -> app_core::notes_core::note_format::build::FeeRate {
+    app_core::notes_core::note_format::build::FeeRate::per_vb(2).unwrap()
+}
+
+type OnOther<'a> = &'a app_core::notebook_send::Writer<'a, AnyTransport>;
+
+/// What another device of the owner signs with the coin of notebook 0.
+fn made_elsewhere(
+    server: &Server,
+    make: impl FnOnce(OnOther<'_>, &app_core::notes_core::note_format::own_cards::OwnCards, &mut app_core::notebook_store::Book) -> Vec<u8>,
+) -> bitcoin::Transaction {
     use app_core::notebook_keys::{CardsToMake, NotebookKeys};
     use app_core::notebook_scan::search_notebook;
-    use app_core::notebook_send::{write, NewNote, Writer};
+    use app_core::notebook_send::Writer;
     use app_core::notebook_state::{cards_after_restore, Session, Unlocked};
     use app_core::notebook_store::{Files, Opened};
-    use app_core::notes_core::note_format::build::FeeRate;
     let net = open_client(&server.url, Network::Regtest, None).unwrap();
     let material = parse_key_material(PHRASE, Network::Regtest).unwrap();
     let keys = NotebookKeys::from_key(&material, Network::Regtest, 0).unwrap();
@@ -394,9 +463,7 @@ fn own_note(server: &Server) -> bitcoin::Transaction {
         net: &net, material: &material, keys: &keys, session: &session, state: &state, scan: &scan,
         own: &is_own, contact: &|_| None,
     };
-    let note = NewNote::Myself { text: SECRET, password: None };
-    let Ok(prepared) = write(&writer, &mut book, &note, FeeRate::per_vb(2).unwrap()) else { panic!() };
-    bitcoin::consensus::deserialize(&prepared.send(&mut book, &keys).unwrap().into_bytes()).unwrap()
+    bitcoin::consensus::deserialize(&make(&writer, &own, &mut book)).unwrap()
 }
 
 // --- the flag ---
@@ -829,6 +896,7 @@ fn a_node_that_still_searches_does_not_keep_the_lane() {
     // A tap starts it now, and not twice from then on.
     for _ in 0..5 {
         c.app.tap(NbkAction::RefreshList);
+        assert!(c.app.st.keys.nbk.busy.contains(&Job::List), "a tap does not wait");
         c.until("it waits", |c| c.app.st.keys.nbk.busy.is_empty());
     }
     let id = c.app.st.keys.nbk.open.as_ref().unwrap().0.id;
@@ -869,7 +937,7 @@ fn what_a_node_says_before_a_scan() {
     let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()));
     let net = open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap();
     fn node<'a>(net: &'a ChainClient<AnyTransport>, watch: &'a dyn Fn(&[&Notebook]) -> Result<(), NotWatched>) -> super::super::nbk_work::Server<'a> {
-        super::super::nbk_work::Server { net, watch, own_node: true }
+        super::super::nbk_work::Server { net, watch, own_node: true, chosen: true }
     }
     let of = notebook(3);
     for why in [NotWatched::StillSearching, NotWatched::StillLoading] {
@@ -909,7 +977,7 @@ fn a_search_that_waited_asks_first_for_what_it_waited_for() {
         asked.lock().unwrap().push(numbers.clone());
         if numbers.contains(&1) { Err(NotWatched::StillSearching) } else { Ok(()) }
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, own_node: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, own_node: true, chosen: true };
     for seen in [vec![vec![], vec![0], vec![1, 2]], vec![vec![1, 2]]] {
         let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::List, list: None, waits: false };
         open.run(&server, &mut end);
@@ -921,18 +989,64 @@ fn a_search_that_waited_asks_first_for_what_it_waited_for() {
 
 // --- what a server can bring about ---
 
-/// The search ends when enough is found, says that there may be more, and the next one goes on.
+/// Searches add only so many, however often the list is shown and also after a restart. Then only
+/// the owner's own wish goes on, and for as many again.
 #[test]
-fn one_search_adds_only_so_many_notebooks() {
+fn searches_add_only_so_many_notebooks_until_the_owner_asks_for_more() {
     let mut c = opened();
-    let there = NEW_ONES as u32 + 1;
-    (0..there).for_each(|number| c.server.has(payment(number), Some(100)));
+    let most = NEW_ONES as usize;
+    (0..2 * NEW_ONES + 1).for_each(|number| c.server.has(payment(number), Some(100)));
+    c.app.tap(NbkAction::LookFurther);
+    assert!(c.app.st.keys.nbk.busy.is_empty(), "nothing stopped yet");
+    let stopped = |c: &Case, there| {
+        assert_eq!((c.list().rows.len(), c.list().status), (there, NbkStatus::SearchStopped { own_node: false }));
+        assert_eq!((c.list().notice.way_out, c.list().notice.button.as_str()), (NbkWayOut::LookFurther, "Look for more"));
+        assert_eq!(c.list().new_notebook, NbkNew::Refused { why: NbkWhyNoNew::SearchStopped });
+    };
+    for _ in 0..3 {
+        c.looks(NbkAction::RefreshList);
+        stopped(&c, most);
+    }
+    c.leaves();
+    c.comes_back();
+    c.unlocks();
+    c.app.tap(NbkAction::LookFurther);
+    assert!(c.app.st.keys.nbk.busy.is_empty(), "nothing is said to be there");
     c.looks(NbkAction::RefreshList);
-    assert_eq!(c.list().rows.len(), NEW_ONES);
-    let more = c.list().notice.clone();
-    assert_eq!((c.list().status, more.way_out), (NbkStatus::SearchStopped { own_node: false }, NbkWayOut::TryAgain));
+    stopped(&c, most);
+    c.looks(NbkAction::LookFurther);
+    stopped(&c, 2 * most);
     c.looks(NbkAction::RefreshList);
-    assert_eq!((c.list().rows.len(), c.list().status), (NEW_ONES + 1, NbkStatus::UpToDate));
+    stopped(&c, 2 * most);
+    c.looks(NbkAction::LookFurther);
+    assert_eq!((c.list().rows.len(), c.list().status), (2 * most + 1, NbkStatus::UpToDate));
+    assert!(c.list().notice.way_out == NbkWayOut::Nothing && c.list().new_notebook == NbkNew::Ready);
+}
+
+/// The owner's node still searches when the owner asks for more. The job comes back by itself, and
+/// that is no new wish: the count goes on.
+#[test]
+fn a_wait_does_not_start_the_count_again() {
+    let mut c = opened();
+    (0..4 * NEW_ONES).for_each(|number| c.server.has(payment(number), Some(100)));
+    c.looks(NbkAction::RefreshList);
+    let open = c.app.st.keys.nbk.open.as_ref().unwrap().0.clone();
+    let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
+    let watch = |of: &[&Notebook]| match of.iter().any(|n| n.number() == NEW_ONES) {
+        true => Err(NotWatched::StillSearching),
+        false => Ok(()),
+    };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, own_node: true, chosen: true };
+    let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::Further, list: None, waits: false };
+    open.run(&server, &mut end);
+    assert!(end.waits);
+    drop((end, open));
+    c.step();
+    let nbk = &c.app.st.keys.nbk;
+    assert!(!nbk.waiting.contains_key(&Job::Further) && !nbk.busy.contains(&Job::Further));
+    c.until("it came back", |c| c.list().rows.len() == 2 * NEW_ONES as usize && c.app.st.keys.nbk.busy.is_empty());
+    c.looks(NbkAction::RefreshList);
+    assert_eq!(c.list().rows.len(), 2 * NEW_ONES as usize);
 }
 
 /// What only waits costs its sender nothing. It is shown, and the search does not go on for it.
