@@ -25,6 +25,22 @@ pub use level::*;
 // Platform-independent: what still counts as saved while the phone is locked.
 mod proof;
 pub use proof::*;
+// Platform-independent: the format of a key's cloud backup, and its words.
+mod backup_record;
+pub use backup_record::*;
+mod backup_state;
+pub use backup_state::*;
+// Platform-independent: one write, clear or read of the backup in Block Store. The
+// tests compile it always, so they run without the feature.
+#[cfg(any(feature = "block-store", test))]
+mod block_store;
+#[cfg(any(feature = "block-store", test))]
+pub use block_store::*;
+// For tests, here and in the shell; never in an app for a phone.
+#[cfg(all(any(feature = "block-store", test), not(target_os = "android")))]
+mod block_store_mem;
+#[cfg(all(any(feature = "block-store", test), not(target_os = "android")))]
+pub use block_store_mem::*;
 
 /// A Bitcoin Core RPC login with the node it was entered for, kept as one item
 /// so that no write can change one without the other. No `Debug`: it would
@@ -70,7 +86,6 @@ fn decode_rpc_creds(blob: &str) -> Option<RpcLogin> {
 /// The bytes of a stored secret as text, in the same buffer (no copy). The
 /// buffer is wiped on drop, also when it is not UTF-8, and the error does not
 /// show any of it.
-#[cfg(any(target_vendor = "apple", target_os = "android", test))]
 fn secret_text(mut bytes: zeroize::Zeroizing<Vec<u8>>) -> Result<zeroize::Zeroizing<String>, String> {
     match String::from_utf8(std::mem::take(&mut *bytes)) {
         Ok(s) => Ok(zeroize::Zeroizing::new(s)),
@@ -109,6 +124,18 @@ pub use apple::*;
 mod android;
 #[cfg(target_os = "android")]
 pub use android::*;
+
+#[cfg(all(target_os = "android", feature = "block-store"))]
+mod block_store_jni;
+#[cfg(all(target_os = "android", feature = "block-store"))]
+pub use block_store_jni::register_block_store_bridge;
+#[cfg(all(target_os = "android", feature = "block-store", feature = "ui-test-hooks"))]
+pub use block_store_jni::test_block_store_calls;
+
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
+mod cloud_backup;
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
+pub use cloud_backup::*;
 
 /// Only Android reports where a key is kept; see `android::seed_security_level`.
 #[cfg(not(target_os = "android"))]

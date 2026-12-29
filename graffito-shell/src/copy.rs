@@ -549,3 +549,106 @@ pub const KEY_WARNING_BODY_ANDROID: &str = "This device reports that your key is
 /// The same on Apple, where the state means something else.
 pub const KEY_WARNING_TITLE_APPLE: &str = "Key not protected by this device";
 pub const KEY_WARNING_BODY_APPLE: &str = "Your key is stored without the operating system's Face ID / Touch ID lock, so the app is guarding it on its own. This normally means an unsigned development build. If you see this in an App Store build, move your funds using your recovery phrase and reinstall.";
+
+// Android's Google backup of the key (docs/plans/android-cloud-backup.md, section 6). Nothing shows these yet.
+// Each is the plan's text; design review may still change the wording.
+
+/// The switch's label.
+pub const GOOGLE_BACKUP_SWITCH: &str = "Back up to your Google Account";
+
+/// All three places, until the first probe answers.
+pub const GOOGLE_CHECKING: &str = "Checking Google backup…";
+
+pub const GOOGLE_ON_FIRST_RUN: &str = "Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock.";
+
+pub const GOOGLE_ON_SETTINGS: &str = "Saved at this phone's next Google backup. Graffito can't see when that happens.";
+
+pub const GOOGLE_ON_SETTINGS_DETAIL: &str = "To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed.";
+
+pub const GOOGLE_INFO_TITLE: &str = "Google backup";
+
+pub const GOOGLE_OFF_NEVER: &str = "Your key stays only on this phone. Keep your recovery phrase or key backup safe.";
+
+pub const GOOGLE_REMOVING: &str = "Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes.";
+
+pub const GOOGLE_REMOVED: &str = "Your key's copy was removed from this phone's Google backup. The copy online goes the next time this phone backs up. Keep your recovery phrase or key backup safe.";
+
+pub const GOOGLE_DIFFERENT_KEY: &str = "This phone's Google backup holds a different key. Remove it only if you still have that key's recovery phrase or key backup.";
+
+/// Only with the intent on and the check `Available`, while a `Write` is unsettled.
+pub const GOOGLE_SAVING: &str = "Saving your key to this phone's Google backup…";
+
+pub const GOOGLE_COPY_FROM_BEFORE: &str = "This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it.";
+
+pub const GOOGLE_NOTHING_FOUND: &str = "Google backup is off for this key. Turn it on to back it up. Keep your recovery phrase or key backup safe.";
+
+pub const GOOGLE_NO_LOCK_FIRST_RUN: &str = "Google backup is off: this phone has no screen lock. Set a PIN, pattern or password now, or turn it on later in Settings.";
+
+pub const GOOGLE_NO_LOCK_SETTINGS: &str = "Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key.";
+
+pub const GOOGLE_NOT_READY: &str = "Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that backup is on in the phone's settings.";
+
+/// Settings adds this after [`GOOGLE_NOT_READY`] with a key record for this id.
+pub const GOOGLE_NOT_READY_COPY_KEPT: &str = "Graffito leaves your key's copy there as it is.";
+
+pub const GOOGLE_NO_PLAY_SERVICES_INTENT_ON: &str = "Graffito can't reach Google backup: Google Play services is missing, turned off or out of date on this phone. Graffito leaves your key's copy there as it is.";
+
+pub const GOOGLE_NO_PLAY_SERVICES: &str = "Google backup is off: it needs Google Play services, which is missing, turned off or out of date on this phone.";
+
+pub const GOOGLE_CHECK_FAILED_FIRST_RUN: &str = "Couldn't check Google backup. You can turn it on later in Settings.";
+
+pub const GOOGLE_CHECK_FAILED_SETTINGS: &str = "Couldn't check Google backup. Graffito checks again when you reopen it.";
+
+pub const GOOGLE_REMOVING_NO_LOCK: &str = "Google backup is off: this phone has no screen lock, so your key's copy in this phone's Google backup is being removed. Set a screen lock and it turns back on.";
+
+/// Once the tombstone is read back.
+pub const GOOGLE_REMOVED_NO_LOCK: &str = "Google backup is off: this phone has no screen lock, so your key's copy in this phone's Google backup was removed. Set a screen lock and it turns back on.";
+
+pub const GOOGLE_NO_LOCK_SNACKBAR: &str = "Google backup turned off: no screen lock";
+
+pub const SET_SCREEN_LOCK: &str = "Set screen lock";
+
+pub const KEEP_GOOGLE_BACKUP_OFF: &str = "Keep Google backup off";
+
+pub const REMOVE_IT: &str = "Remove it";
+
+pub const GOOGLE_BACK_ON: &str = "Google backup is on again.";
+
+pub const GOOGLE_TURN_ON_FAILED: &str = "Couldn't turn on Google backup. Your key is still saved on this phone.";
+
+pub const GOOGLE_ASK_TITLE: &str = "Back up your key to your Google Account?";
+
+pub const GOOGLE_ASK_BODY: &str = "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. You can change this in Settings at any time.";
+
+/// The body when the last read found a key record for this key.
+pub const GOOGLE_ASK_BODY_COPY_THERE: &str = "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. You can change this in Settings at any time. No thanks removes the copy that is already there.";
+
+pub const GOOGLE_ASK_YES: &str = "Back up";
+
+pub const GOOGLE_ASK_NO: &str = "No thanks";
+
+pub const GOOGLE_REPLACE_TITLE: &str = "Replace the key in Google backup?";
+
+pub const GOOGLE_REPLACE_BODY: &str = "This phone's Google backup holds a different key. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.";
+
+pub const GOOGLE_REPLACE_CONFIRM: &str = "Replace key";
+
+pub const SAVED_KEY_FROM_BACKUP_NOTE: &str = "A saved key was found in your backup.";
+
+pub const SAVED_KEY_BACKUP_NO_LOCK: &str = "Set a screen lock (PIN, pattern or password) to continue.";
+
+pub const SAVED_KEY_BACKUP_DAMAGED: &str = "Couldn't open the saved key from your backup. Tap \"I already have a key\" and enter your recovery phrase or key backup.";
+
+/// Create or import while only a backup exists.
+pub const SAVED_KEY_BACKUP_REPLACE_WARNING: &str = "Your backup holds a saved key. A new key replaces it in this phone's backup too. After that, this phone can only bring the old key back from its recovery phrase or key backup.";
+
+/// Its own first paragraph on a phone with no screen lock.
+pub const SAVED_KEY_BACKUP_REPLACE_NO_LOCK: &str = "To keep the saved key instead, tap Cancel and set a screen lock.";
+
+/// "Use a different key…" with backup on adds this.
+pub const USE_DIFFERENT_KEY_GOOGLE_ADDS: &str = "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back.";
+
+pub const GOOGLE_REMOVING_PREVIOUS: &str = "Removing the previous key from this phone's Google backup…";
+
+/// The question of "Remove it" (section 3).
+pub const GOOGLE_REMOVE_OTHER_QUESTION: &str = "Remove the other key from this phone's Google backup? Make sure you still have its recovery phrase or key backup.";

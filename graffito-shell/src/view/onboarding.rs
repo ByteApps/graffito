@@ -81,6 +81,18 @@ pub struct OnboardingView {
     /// and the Slint shell start false. Table: "Welcome busy" in
     /// `docs/plans/native-ui-contracts.md`.
     pub welcome_busy: bool,
+    /// `in`. The saved key came from the phone's cloud backup. This field and
+    /// the three below are Android's; false or empty while that is not built.
+    pub saved_key_from_backup: bool,
+    /// `in`. The line about the saved key; it replaces the client's own when
+    /// it is not empty.
+    pub saved_key_note: String,
+    /// `in`. Why Continue with the saved key is disabled (no screen lock).
+    /// When it is not empty Welcome also shows "Set screen lock".
+    pub saved_key_blocked_reason: String,
+    /// `in`. The saved key cannot be opened: Continue is hidden and "I already
+    /// have a key" is the main action.
+    pub saved_key_damaged: bool,
 }
 
 impl Default for OnboardingView {
@@ -98,6 +110,10 @@ impl Default for OnboardingView {
             pending_create_words: Default::default(),
             welcome_answers: Default::default(),
             welcome_busy: Default::default(),
+            saved_key_from_backup: Default::default(),
+            saved_key_note: Default::default(),
+            saved_key_blocked_reason: Default::default(),
+            saved_key_damaged: Default::default(),
         }
     }
 }

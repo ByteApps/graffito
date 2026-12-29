@@ -243,6 +243,12 @@ val stateVariantFixtures: Set<String> = setOf(
     "compose-self-ready", "compose-self-off", "compose-self-checking", "compose-self-unread", "compose-self-lost",
     "quantum-keys-lost",
     "import-question-repeated", "import-question-replace", "dice-mixed-empty", "dice-mixed", "dice-only", "dice-only-pattern",
+    "welcome-removing-previous-key", "welcome-saved-key-from-backup", "welcome-saved-key-backup-no-lock", "welcome-saved-key-backup-damaged",
+    "backup-words-google-checking", "backup-words-google-on", "backup-words-google-no-lock", "backup-words-google-not-ready",
+    "import-google-no-play-services", "import-google-off", "import-google-not-ready", "settings-google-on",
+    "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
+    "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
+    "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
 )
 
 /** The fixtures that are one per route (the 28 screens). */

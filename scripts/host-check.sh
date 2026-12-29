@@ -53,6 +53,7 @@ cargo_steps=(
   "cargo test -p notes-core -p graffito-core"
   "cargo test -p app-core --lib"
   "cargo test -p graffito-platform -p graffito-shell -p graffito-ffi"
+  "cargo test -p graffito-platform --features block-store"
   "cargo test -p graffito-shell --features app --lib"
   "cargo test -p graffito --lib --test qr_roundtrip --test type_scale_contract"
   "cargo test -p graffito-flows"

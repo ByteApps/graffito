@@ -419,8 +419,8 @@ pub(crate) fn store_quantum_key(armor: &str) -> Result<(), String> {
 }
 
 /// Run `delete` on the item of `account`; whether the item is gone. `present`
-/// decides, after every delete, because `Ok` does not prove it: Android's
-/// `delete_secret` drops the error of the file. No answer is "not gone".
+/// decides, after every delete, because neither `Ok` nor an error proves
+/// anything about the item. No answer is "not gone".
 fn is_gone_after(
     account: &str,
     delete: impl FnOnce() -> Result<(), String>,
@@ -464,8 +464,8 @@ thread_local! {
 }
 
 /// Test seam for the Slint app's tests: while set, a delete of the quantum key
-/// on this thread leaves the item in the store and still returns `Ok`, as
-/// Android's can. The probe after it is the real one.
+/// on this thread leaves the item in the store and still returns `Ok`. The
+/// probe after it is the real one.
 #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
 impl State {
     #[doc(hidden)]
@@ -486,7 +486,7 @@ fn delete_quantum_item() -> Result<(), String> {
             if !q.keeps {
                 q.item = Ok(None);
             }
-            Ok(()) // also when it keeps the item, as on Android
+            Ok(()) // also when it keeps the item
         })
     }) {
         return r;

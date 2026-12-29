@@ -4501,6 +4501,26 @@ public struct OnboardingView: Equatable, Hashable {
      * `docs/plans/native-ui-contracts.md`.
      */
     public var welcomeBusy: Bool
+    /**
+     * `in`. The saved key came from the phone's cloud backup. This field and
+     * the three below are Android's; false or empty while that is not built.
+     */
+    public var savedKeyFromBackup: Bool
+    /**
+     * `in`. The line about the saved key; it replaces the client's own when
+     * it is not empty.
+     */
+    public var savedKeyNote: String
+    /**
+     * `in`. Why Continue with the saved key is disabled (no screen lock).
+     * When it is not empty Welcome also shows "Set screen lock".
+     */
+    public var savedKeyBlockedReason: String
+    /**
+     * `in`. The saved key cannot be opened: Continue is hidden and "I already
+     * have a key" is the main action.
+     */
+    public var savedKeyDamaged: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4593,7 +4613,23 @@ public struct OnboardingView: Equatable, Hashable {
          * can run before boot: `driver::pre_boot_views`); `Views::default()`
          * and the Slint shell start false. Table: "Welcome busy" in
          * `docs/plans/native-ui-contracts.md`.
-         */welcomeBusy: Bool) {
+         */welcomeBusy: Bool, 
+        /**
+         * `in`. The saved key came from the phone's cloud backup. This field and
+         * the three below are Android's; false or empty while that is not built.
+         */savedKeyFromBackup: Bool, 
+        /**
+         * `in`. The line about the saved key; it replaces the client's own when
+         * it is not empty.
+         */savedKeyNote: String, 
+        /**
+         * `in`. Why Continue with the saved key is disabled (no screen lock).
+         * When it is not empty Welcome also shows "Set screen lock".
+         */savedKeyBlockedReason: String, 
+        /**
+         * `in`. The saved key cannot be opened: Continue is hidden and "I already
+         * have a key" is the main action.
+         */savedKeyDamaged: Bool) {
         self.savedKeyPresent = savedKeyPresent
         self.keyLost = keyLost
         self.keyLostTitle = keyLostTitle
@@ -4606,6 +4642,10 @@ public struct OnboardingView: Equatable, Hashable {
         self.pendingCreateWords = pendingCreateWords
         self.welcomeAnswers = welcomeAnswers
         self.welcomeBusy = welcomeBusy
+        self.savedKeyFromBackup = savedKeyFromBackup
+        self.savedKeyNote = savedKeyNote
+        self.savedKeyBlockedReason = savedKeyBlockedReason
+        self.savedKeyDamaged = savedKeyDamaged
     }
 
     
@@ -4635,7 +4675,11 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
                 createGuardPending: FfiConverterBool.read(from: &buf), 
                 pendingCreateWords: FfiConverterInt32.read(from: &buf), 
                 welcomeAnswers: FfiConverterUInt64.read(from: &buf), 
-                welcomeBusy: FfiConverterBool.read(from: &buf)
+                welcomeBusy: FfiConverterBool.read(from: &buf), 
+                savedKeyFromBackup: FfiConverterBool.read(from: &buf), 
+                savedKeyNote: FfiConverterString.read(from: &buf), 
+                savedKeyBlockedReason: FfiConverterString.read(from: &buf), 
+                savedKeyDamaged: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -4652,6 +4696,10 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
         FfiConverterInt32.write(value.pendingCreateWords, into: &buf)
         FfiConverterUInt64.write(value.welcomeAnswers, into: &buf)
         FfiConverterBool.write(value.welcomeBusy, into: &buf)
+        FfiConverterBool.write(value.savedKeyFromBackup, into: &buf)
+        FfiConverterString.write(value.savedKeyNote, into: &buf)
+        FfiConverterString.write(value.savedKeyBlockedReason, into: &buf)
+        FfiConverterBool.write(value.savedKeyDamaged, into: &buf)
     }
 }
 
@@ -6684,7 +6732,8 @@ public struct UiView: Equatable, Hashable {
      */
     public var safeBottom: Float
     /**
-     * `in-out`.
+     * `in-out`. Apple: iCloud Keychain; Android: Block Store (as `icloud_enabled` and
+     * `UiAction::SetIcloudBackup`, whose names are kept).
      */
     public var icloudBackup: Bool
     /**
@@ -7094,6 +7143,58 @@ public struct UiView: Equatable, Hashable {
      * `in`. Its text.
      */
     public var importQuestionText: String
+    /**
+     * `in`. The cloud backup switch's label. Empty: not offered.
+     */
+    public var cloudBackupLabel: String
+    /**
+     * `in`. The switch's supporting text.
+     */
+    public var cloudBackupNote: String
+    /**
+     * `in`. The detail of Settings' info hint for the row; empty on the first-run
+     * pages. When it is non-empty the row has no supporting text.
+     */
+    public var cloudBackupInfo: String
+    /**
+     * `in`. True while the switch is off and disabled because a missing screen lock
+     * cleared the copy and the choice is still on. The row shows a warning icon.
+     */
+    public var cloudBackupRemoving: Bool
+    /**
+     * `in`. True only when the switch is disabled for a missing screen lock: Settings
+     * shows "Set screen lock".
+     */
+    public var cloudBackupCanSetLock: Bool
+    /**
+     * `in`. True while Settings shows "Keep Google backup off"
+     * (`UiAction::KeepCloudBackupOff`).
+     */
+    public var cloudBackupCanKeepOff: Bool
+    /**
+     * `in`. The "Replace the key in Google backup?" dialog is open
+     * (`UiAction::ConfirmReplaceCloudBackup`, `CancelCloudBackupQuestion`).
+     */
+    public var showReplaceCloudBackup: Bool
+    /**
+     * `in`. The backup holds another key's record: Settings shows that text and
+     * "Remove it" (`UiAction::RemoveOtherCloudBackup`).
+     */
+    public var cloudBackupOtherKey: Bool
+    /**
+     * `in`. The confirmation of "Remove it" is open
+     * (`UiAction::ConfirmRemoveOtherCloudBackup`, `CancelCloudBackupQuestion`).
+     */
+    public var showRemoveOtherCloudBackup: Bool
+    /**
+     * `in`. The one question about the backup, over the notebooks list
+     * (`UiAction::AnswerCloudBackupAsk`).
+     */
+    public var showCloudBackupAsk: Bool
+    /**
+     * `in`. Its body, fixed while the dialog is open.
+     */
+    public var cloudBackupAskBody: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7135,7 +7236,8 @@ public struct UiView: Equatable, Hashable {
          * `in`.
          */safeBottom: Float, 
         /**
-         * `in-out`.
+         * `in-out`. Apple: iCloud Keychain; Android: Block Store (as `icloud_enabled` and
+         * `UiAction::SetIcloudBackup`, whose names are kept).
          */icloudBackup: Bool, 
         /**
          * `in`.
@@ -7443,7 +7545,48 @@ public struct UiView: Equatable, Hashable {
          */importQuestionTitle: String, 
         /**
          * `in`. Its text.
-         */importQuestionText: String) {
+         */importQuestionText: String, 
+        /**
+         * `in`. The cloud backup switch's label. Empty: not offered.
+         */cloudBackupLabel: String, 
+        /**
+         * `in`. The switch's supporting text.
+         */cloudBackupNote: String, 
+        /**
+         * `in`. The detail of Settings' info hint for the row; empty on the first-run
+         * pages. When it is non-empty the row has no supporting text.
+         */cloudBackupInfo: String, 
+        /**
+         * `in`. True while the switch is off and disabled because a missing screen lock
+         * cleared the copy and the choice is still on. The row shows a warning icon.
+         */cloudBackupRemoving: Bool, 
+        /**
+         * `in`. True only when the switch is disabled for a missing screen lock: Settings
+         * shows "Set screen lock".
+         */cloudBackupCanSetLock: Bool, 
+        /**
+         * `in`. True while Settings shows "Keep Google backup off"
+         * (`UiAction::KeepCloudBackupOff`).
+         */cloudBackupCanKeepOff: Bool, 
+        /**
+         * `in`. The "Replace the key in Google backup?" dialog is open
+         * (`UiAction::ConfirmReplaceCloudBackup`, `CancelCloudBackupQuestion`).
+         */showReplaceCloudBackup: Bool, 
+        /**
+         * `in`. The backup holds another key's record: Settings shows that text and
+         * "Remove it" (`UiAction::RemoveOtherCloudBackup`).
+         */cloudBackupOtherKey: Bool, 
+        /**
+         * `in`. The confirmation of "Remove it" is open
+         * (`UiAction::ConfirmRemoveOtherCloudBackup`, `CancelCloudBackupQuestion`).
+         */showRemoveOtherCloudBackup: Bool, 
+        /**
+         * `in`. The one question about the backup, over the notebooks list
+         * (`UiAction::AnswerCloudBackupAsk`).
+         */showCloudBackupAsk: Bool, 
+        /**
+         * `in`. Its body, fixed while the dialog is open.
+         */cloudBackupAskBody: String) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
@@ -7556,6 +7699,17 @@ public struct UiView: Equatable, Hashable {
         self.importQuestion = importQuestion
         self.importQuestionTitle = importQuestionTitle
         self.importQuestionText = importQuestionText
+        self.cloudBackupLabel = cloudBackupLabel
+        self.cloudBackupNote = cloudBackupNote
+        self.cloudBackupInfo = cloudBackupInfo
+        self.cloudBackupRemoving = cloudBackupRemoving
+        self.cloudBackupCanSetLock = cloudBackupCanSetLock
+        self.cloudBackupCanKeepOff = cloudBackupCanKeepOff
+        self.showReplaceCloudBackup = showReplaceCloudBackup
+        self.cloudBackupOtherKey = cloudBackupOtherKey
+        self.showRemoveOtherCloudBackup = showRemoveOtherCloudBackup
+        self.showCloudBackupAsk = showCloudBackupAsk
+        self.cloudBackupAskBody = cloudBackupAskBody
     }
 
     
@@ -7685,7 +7839,18 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 statusFeeTooLow: FfiConverterBool.read(from: &buf), 
                 importQuestion: FfiConverterTypeImportQuestion.read(from: &buf), 
                 importQuestionTitle: FfiConverterString.read(from: &buf), 
-                importQuestionText: FfiConverterString.read(from: &buf)
+                importQuestionText: FfiConverterString.read(from: &buf), 
+                cloudBackupLabel: FfiConverterString.read(from: &buf), 
+                cloudBackupNote: FfiConverterString.read(from: &buf), 
+                cloudBackupInfo: FfiConverterString.read(from: &buf), 
+                cloudBackupRemoving: FfiConverterBool.read(from: &buf), 
+                cloudBackupCanSetLock: FfiConverterBool.read(from: &buf), 
+                cloudBackupCanKeepOff: FfiConverterBool.read(from: &buf), 
+                showReplaceCloudBackup: FfiConverterBool.read(from: &buf), 
+                cloudBackupOtherKey: FfiConverterBool.read(from: &buf), 
+                showRemoveOtherCloudBackup: FfiConverterBool.read(from: &buf), 
+                showCloudBackupAsk: FfiConverterBool.read(from: &buf), 
+                cloudBackupAskBody: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -7802,6 +7967,17 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterTypeImportQuestion.write(value.importQuestion, into: &buf)
         FfiConverterString.write(value.importQuestionTitle, into: &buf)
         FfiConverterString.write(value.importQuestionText, into: &buf)
+        FfiConverterString.write(value.cloudBackupLabel, into: &buf)
+        FfiConverterString.write(value.cloudBackupNote, into: &buf)
+        FfiConverterString.write(value.cloudBackupInfo, into: &buf)
+        FfiConverterBool.write(value.cloudBackupRemoving, into: &buf)
+        FfiConverterBool.write(value.cloudBackupCanSetLock, into: &buf)
+        FfiConverterBool.write(value.cloudBackupCanKeepOff, into: &buf)
+        FfiConverterBool.write(value.showReplaceCloudBackup, into: &buf)
+        FfiConverterBool.write(value.cloudBackupOtherKey, into: &buf)
+        FfiConverterBool.write(value.showRemoveOtherCloudBackup, into: &buf)
+        FfiConverterBool.write(value.showCloudBackupAsk, into: &buf)
+        FfiConverterString.write(value.cloudBackupAskBody, into: &buf)
     }
 }
 
@@ -8583,6 +8759,91 @@ public func FfiConverterTypeChangeAction_lift(_ buf: RustBuffer) throws -> Chang
 #endif
 @Sendable public func FfiConverterTypeChangeAction_lower(_ value: ChangeAction) -> RustBuffer {
     return FfiConverterTypeChangeAction.lower(value)
+}
+
+
+
+/**
+ * The answer to the one question about the cloud backup on the notebooks list.
+ */
+
+public enum CloudBackupAskAnswer: Equatable, Hashable {
+    
+    /**
+     * The "Back up" button.
+     */
+    case backUp
+    /**
+     * The "No thanks" button.
+     */
+    case noThanks
+    /**
+     * Back, or a tap outside the dialog.
+     */
+    case dismissed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CloudBackupAskAnswer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudBackupAskAnswer: FfiConverterRustBuffer {
+    typealias SwiftType = CloudBackupAskAnswer
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudBackupAskAnswer {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .backUp
+        
+        case 2: return .noThanks
+        
+        case 3: return .dismissed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudBackupAskAnswer, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .backUp:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .noThanks:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .dismissed:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupAskAnswer_lift(_ buf: RustBuffer) throws -> CloudBackupAskAnswer {
+    return try FfiConverterTypeCloudBackupAskAnswer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCloudBackupAskAnswer_lower(_ value: CloudBackupAskAnswer) -> RustBuffer {
+    return FfiConverterTypeCloudBackupAskAnswer.lower(value)
 }
 
 
@@ -10378,6 +10639,18 @@ public enum Modal: Equatable, Hashable {
      * The question an import has stopped at (`UiView::import_question`).
      */
     case importQuestion
+    /**
+     * The one question about the cloud backup (`UiView::show_cloud_backup_ask`).
+     */
+    case askGoogleBackup
+    /**
+     * "Replace the key in Google backup?" (`UiView::show_replace_cloud_backup`).
+     */
+    case replaceGoogleBackup
+    /**
+     * The question of "Remove it" (`UiView::show_remove_other_cloud_backup`).
+     */
+    case removeOtherGoogleBackup
 
 
 
@@ -10434,6 +10707,12 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         case 17: return .onboardingReplaceConfirm
         
         case 18: return .importQuestion
+        
+        case 19: return .askGoogleBackup
+        
+        case 20: return .replaceGoogleBackup
+        
+        case 21: return .removeOtherGoogleBackup
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -10513,6 +10792,18 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         
         case .importQuestion:
             writeInt(&buf, Int32(18))
+        
+        
+        case .askGoogleBackup:
+            writeInt(&buf, Int32(19))
+        
+        
+        case .replaceGoogleBackup:
+            writeInt(&buf, Int32(20))
+        
+        
+        case .removeOtherGoogleBackup:
+            writeInt(&buf, Int32(21))
         
         }
     }
@@ -13387,6 +13678,41 @@ public enum UiAction: Equatable, Hashable {
      * same. Native-only.
      */
     case importQuestionCancel
+    /**
+     * The app is in front again: look at the cloud backup afresh. Native-only,
+     * like the six below (Android). All seven do nothing until the cloud backup
+     * is built.
+     */
+    case refreshCloudBackup
+    /**
+     * Yes to "Replace the key in Google backup?"
+     * (`UiView::show_replace_cloud_backup`).
+     */
+    case confirmReplaceCloudBackup
+    /**
+     * "Remove it", for another key's copy (`UiView::cloud_backup_other_key`).
+     */
+    case removeOtherCloudBackup
+    /**
+     * Yes to its question (`UiView::show_remove_other_cloud_backup`).
+     */
+    case confirmRemoveOtherCloudBackup
+    /**
+     * The answer to `UiView::show_cloud_backup_ask`. System back and a tap
+     * outside send `Dismissed`.
+     */
+    case answerCloudBackupAsk(CloudBackupAskAnswer
+    )
+    /**
+     * "Keep Google backup off" (`UiView::cloud_backup_can_keep_off`).
+     */
+    case keepCloudBackupOff
+    /**
+     * No to `UiView::show_replace_cloud_backup` or
+     * `UiView::show_remove_other_cloud_backup`, whichever is open. System back
+     * does the same.
+     */
+    case cancelCloudBackupQuestion
 
 
 
@@ -13535,6 +13861,21 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         )
         
         case 54: return .importQuestionCancel
+        
+        case 55: return .refreshCloudBackup
+        
+        case 56: return .confirmReplaceCloudBackup
+        
+        case 57: return .removeOtherCloudBackup
+        
+        case 58: return .confirmRemoveOtherCloudBackup
+        
+        case 59: return .answerCloudBackupAsk(try FfiConverterTypeCloudBackupAskAnswer.read(from: &buf)
+        )
+        
+        case 60: return .keepCloudBackupOff
+        
+        case 61: return .cancelCloudBackupQuestion
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -13784,6 +14125,35 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case .importQuestionCancel:
             writeInt(&buf, Int32(54))
+        
+        
+        case .refreshCloudBackup:
+            writeInt(&buf, Int32(55))
+        
+        
+        case .confirmReplaceCloudBackup:
+            writeInt(&buf, Int32(56))
+        
+        
+        case .removeOtherCloudBackup:
+            writeInt(&buf, Int32(57))
+        
+        
+        case .confirmRemoveOtherCloudBackup:
+            writeInt(&buf, Int32(58))
+        
+        
+        case let .answerCloudBackupAsk(v1):
+            writeInt(&buf, Int32(59))
+            FfiConverterTypeCloudBackupAskAnswer.write(v1, into: &buf)
+            
+        
+        case .keepCloudBackupOff:
+            writeInt(&buf, Int32(60))
+        
+        
+        case .cancelCloudBackupQuestion:
+            writeInt(&buf, Int32(61))
         
         }
     }

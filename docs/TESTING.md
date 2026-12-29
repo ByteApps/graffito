@@ -205,6 +205,13 @@ Tests: `android/native/app/src/androidTest/java/com/byteapps/graffito/`.
 They drive the real activity on an emulator against the hooks-on `.so`
 (`scripts/build-bridge.sh --android --test-hooks`).
 
+`BlockStoreBridgeTest` (in `src/androidTestBlockStore`) is the one that no build
+runs yet, because the cloud backup is off. It needs an emulator with Google Play
+services and both halves of the backup switched on:
+
+    NATIVE_VERIFY_BLOCK_STORE=1 NATIVE_VERIFY_ANDROID_TESTS=BlockStoreBridgeTest \
+      scripts/native-verify.sh --only preflight,android
+
 Run the whole suite, or a subset by class name:
 
     scripts/native-verify.sh --only preflight,bridge,android
