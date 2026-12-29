@@ -1000,26 +1000,6 @@ fn the_line_about_an_erase_stays_in_settings() {
     }
 }
 
-#[test]
-fn zz_probe() {
-    type Leave = fn(&mut Phone);
-    let ways: [(&str, Leave); 6] = [
-        ("pq", |p| p.tap(SettingsAction::OpenPqKeys)),
-        ("info", |p| p.tap(SettingsAction::OpenInfo("about".into()))),
-        ("info+back", |p| { p.tap(SettingsAction::OpenInfo("about".into())); p.back(); }),
-        ("chunk", |p| p.tap(SettingsAction::SetChunk("80".into()))),
-        ("question", |p| p.tap(UiAction::OpenResetConfirm)),
-        ("sweep", |p| p.tap(SettingsAction::SweepOpen)),
-    ];
-    for (way, leave) in ways {
-        let mut p = Phone::open(true, SAVED);
-        p.erase();
-        p.answer(false);
-        leave(&mut p);
-        eprintln!("PROBE {way}: {:?} {:?}", p.at(), p.st.view.ui.status);
-    }
-}
-
 /// Left, away, or another wallet by the time of the answer.
 #[test]
 fn a_late_answer_erases_nothing() {

@@ -72,7 +72,7 @@ fn both_sides_use_the_same_numbers() {
         ("NONE = 0", "0 => Ok(Peek::None),"),
         ("KEY = 1", "1 => Ok(Peek::Key(id)),"),
         ("CLEARED = 2", "2 => Ok(Peek::Cleared),"),
-        ("DAMAGED = 3", "3 => Ok(Peek::Damaged),"),
+        ("DAMAGED = 3", "3 => Ok(Peek::Damaged(id)),"),
         ("FOREIGN = 4", "4 => Ok(Peek::Foreign(id)),"),
     ] {
         assert!(record.contains(&format!("const val {kt}\n")) && jni.contains(rs), "{kt} / {rs}");

@@ -1121,11 +1121,9 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zero
 /// backup id? What a clear of the cloud backup of this phone's own key asks right
 /// before it sends anything (the backup turned off, or the screen lock removed):
 /// `false`, for whatever reason, means that the backup may be the only copy.
-/// The text and the Java array it came in are wiped here, and a load like this
-/// leaves no line in the log.
+/// The text and the Java array it came in are wiped here.
 pub(super) fn saved_key_has_id(account: &str, id: super::BackupId) -> bool {
-    let read = PROOFS.read(account, PROOFS.turn(account), || read_item(account, false), phone_is_locked).0;
-    matches!(read, Ok(Some(text)) if super::backup_id(&text) == id)
+    matches!(load_secret_quiet(account), Ok(Some(text)) if super::backup_id(&text) == id)
 }
 
 /// One read. A refusal as locked is not judged here: [`Proofs::read`] does, and
@@ -1168,6 +1166,12 @@ fn read_item(account: &str, log: bool) -> Result<Option<Zeroizing<String>>, Stri
         SEED_LEVEL.record(account, level);
     }
     Ok(Some(s))
+}
+
+/// [`load_secret_protected`] for the jobs of the cloud backup, which run by themselves
+/// and often: a read that goes well leaves no line in the log, so not the length either.
+pub fn load_secret_quiet(account: &str) -> Result<Option<Zeroizing<String>>, String> {
+    PROOFS.read(account, PROOFS.turn(account), || read_item(account, false), phone_is_locked).0
 }
 
 /// What came of opening a blob: the outcome, the bytes with the level of the key,

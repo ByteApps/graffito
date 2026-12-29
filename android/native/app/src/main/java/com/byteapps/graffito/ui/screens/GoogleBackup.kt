@@ -4,6 +4,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -73,20 +74,26 @@ internal object GoogleBackupWords {
     const val GOOGLE_ASK_YES = "Back up"
     const val GOOGLE_ASK_NO = "No thanks"
     const val GOOGLE_REPLACE_TITLE = "Replace the key in Google backup?"
-    const val GOOGLE_REPLACE_BODY = "This phone's Google backup holds a different key. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup."
+    const val GOOGLE_REPLACE_BODY = "This phone's Google backup holds a different key, or a copy Graffito can't read. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup."
     const val GOOGLE_REPLACE_CONFIRM = "Replace key"
     /** One text in the shell; the dialog shows its first sentence as the title. */
-    const val GOOGLE_REMOVE_OTHER_QUESTION = "Remove the other key from this phone's Google backup? Make sure you still have its recovery phrase or key backup."
+    const val GOOGLE_REMOVE_OTHER_QUESTION = "Remove that copy from this phone's Google backup? Make sure you still have its recovery phrase or key backup."
     const val USE_DIFFERENT_KEY_GOOGLE_ADDS = "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back."
     const val RESTORE_ACCOUNT_REFUSED = "That account number doesn't work. Enter a whole number. If you never chose an account, it is 0."
     const val RESTORE_STORED_NOT_OPENED = "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again."
     const val RESTORE_NETWORK_REFUSED = "This key doesn't work on that network. Choose another one."
 }
 
-/** Opens the phone's own screen lock setting; false when the phone has none to open. */
+/**
+ * Opens the phone's own screen lock setting; false when the phone has none to open. It names the system's app, so that
+ * no other app that answers the same action can stand there and ask for a new PIN. The manifest's `queries` let it be seen.
+ */
 internal fun openScreenLockSetting(context: Context): Boolean =
     listOf(DevicePolicyManager.ACTION_SET_NEW_PASSWORD, Settings.ACTION_SECURITY_SETTINGS).any { action ->
-        try { context.startActivity(Intent(action)); true } catch (e: ActivityNotFoundException) { false } catch (e: SecurityException) { false }
+        val flags = PackageManager.ResolveInfoFlags.of((PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY).toLong())
+        val own = context.packageManager.queryIntentActivities(Intent(action), flags).firstOrNull()?.activityInfo ?: return@any false
+        val intent = Intent(action).setClassName(own.packageName, own.name)
+        try { context.startActivity(intent); true } catch (e: ActivityNotFoundException) { false } catch (e: SecurityException) { false }
     }
 
 /** Whether this build and phone have the switch at all: without its label the shell offers nothing. */

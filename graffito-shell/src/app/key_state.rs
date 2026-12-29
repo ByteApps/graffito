@@ -487,12 +487,31 @@ impl State {
         let before = (self.account, self.nb_index);
         self.keep_place(Some(before));
         (self.account, self.nb_index) = (account, index);
-        let r = self.activate_from(text, source);
+        let r = match source {
+            SeedSource::Save => self.activate_new(text),
+            _ => self.activate_from(text, source),
+        };
         self.keep_place(None);
-        if r.is_err() {
+        if r.is_err() && !(source == SeedSource::Save && self.seed_was_stored()) {
             (self.account, self.nb_index) = before;
         }
         r
+    }
+
+    /// A created or imported key. A panic after the key store took it ends on Welcome
+    /// with a line and the door to the saved key, not on a page that cannot go on.
+    fn activate_new(&mut self, text: &str) -> Result<(), String> {
+        self.forget_seed_stored();
+        let run = std::panic::AssertUnwindSafe(|| self.activate_from(text, SeedSource::Save));
+        match std::panic::catch_unwind(run) {
+            Ok(r) => r,
+            Err(payload) if !self.seed_was_stored() => std::panic::resume_unwind(payload),
+            Err(payload) => {
+                drop(payload);
+                self.key_saved_wallet_shut();
+                Err(crate::copy::stored_not_opened().to_string())
+            }
+        }
     }
 
     /// [`State::activate`], with where the text comes from: the one place that

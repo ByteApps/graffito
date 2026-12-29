@@ -680,6 +680,9 @@ pub fn on_select_tab_settings(&mut self) {
     }
 
 pub fn on_open_reset_confirm(&mut self) {
+        if self.erase_is_waiting() {
+            return;
+        }
         self.view.ui.show_reset_confirm = true;
     }
 

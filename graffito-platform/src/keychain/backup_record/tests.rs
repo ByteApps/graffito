@@ -40,6 +40,7 @@ fn golden_ids_and_records() {
 /// Every kind of record, whole and broken. Kotlin's test reads the same lines.
 #[test]
 fn golden_peeks() {
+    let tokens: std::collections::BTreeMap<_, _> = lines("token").iter().map(|l| (l[1], l[2])).collect();
     for l in lines("record") {
         let [_, name, kind, id, record] = l[..] else { panic!("{l:?}") };
         let record = unhex(record);
@@ -47,7 +48,7 @@ fn golden_peeks() {
         let expected = match kind {
             "key" => Peek::Key(id()),
             "cleared" => Peek::Cleared,
-            "damaged" => Peek::Damaged,
+            "damaged" => Peek::Damaged(BackupId::from_hex(tokens[name]).unwrap()),
             "foreign" => Peek::Foreign(id()),
             _ => panic!("{kind}"),
         };

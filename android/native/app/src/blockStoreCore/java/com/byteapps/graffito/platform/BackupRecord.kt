@@ -31,7 +31,7 @@ internal object BackupRecord {
     private val ID_AT = FIRST_LINE.size + ID_LABEL.size
     private val HEADER = ID_AT + 2 * ID_BYTES + 1
 
-    /** The kind of [record]; for [KEY] its id and for [FOREIGN] its token go into [id]. */
+    /** The kind of [record]; for [KEY] its id and for [FOREIGN] and [DAMAGED] its token go into [id]. */
     fun peek(record: ByteArray, id: ByteArray): Int {
         id.fill(0)
         if (!has(record, 0, FIRST_LINE)) {
@@ -39,7 +39,7 @@ internal object BackupRecord {
             return FOREIGN
         }
         if (record.size == FIRST_LINE.size + CLEARED_LINE.size && has(record, FIRST_LINE.size, CLEARED_LINE)) return CLEARED
-        return if (isKey(record, id)) KEY else DAMAGED.also { id.fill(0) }
+        return if (isKey(record, id)) KEY else DAMAGED.also { hash(FOREIGN_DOMAIN, record, 0, id) }
     }
 
     private fun isKey(record: ByteArray, id: ByteArray): Boolean {

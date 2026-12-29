@@ -25,7 +25,7 @@ fn the_shells_functions_over_a_memory_block_store() {
     // The saved key was typed in capitals: its item keeps its bytes, the backup has one spelling.
     let typed = PHRASE.to_uppercase();
     kc::store_secret_protected(acct, &typed, false).unwrap();
-    assert_eq!(kc::cloud_backup_write(acct, &typed, None, &[]), BackupWrite::Stored);
+    assert_eq!(kc::cloud_backup_write(acct, &typed, None, &[], || true), BackupWrite::Stored);
     let id = kc::backup_id(PHRASE);
     assert_eq!(kc::backup_stamp_cached(acct).state, BackupEntryState::Live(id));
     assert_eq!(kc::presence_gate("why"), Ok(()));
@@ -34,17 +34,17 @@ fn the_shells_functions_over_a_memory_block_store() {
 
     // A clear for the own key opens the saved item: another key there, or none, stops it.
     kc::store_secret_protected(acct, WIF, false).unwrap();
-    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false), BackupClear::OwnKeyNotOpen);
+    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false, || true), BackupClear::OwnKeyNotOpen);
     kc::delete_secret(acct).unwrap();
-    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false), BackupClear::OwnKeyNotOpen);
+    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false, || true), BackupClear::OwnKeyNotOpen);
     assert_eq!(kc::backup_stamp_refresh(acct).state, BackupEntryState::Live(id));
     kc::store_secret_protected(acct, &typed, false).unwrap();
-    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false), BackupClear::Cleared);
+    assert_eq!(kc::cloud_backup_clear(acct, id, ClearFor::TurnedOff, false, || true), BackupClear::Cleared);
     assert_eq!(kc::backup_stamp_cached(acct).state, BackupEntryState::Cleared);
     // One the user removed needs no saved key.
     kc::delete_secret(acct).unwrap();
-    kc::cloud_backup_write(acct, WIF, None, &[]);
-    assert_eq!(kc::cloud_backup_clear(acct, kc::backup_id(WIF), ClearFor::Removed, false), BackupClear::Cleared);
+    kc::cloud_backup_write(acct, WIF, None, &[], || true);
+    assert_eq!(kc::cloud_backup_clear(acct, kc::backup_id(WIF), ClearFor::Removed, false, || true), BackupClear::Cleared);
 
     // A check without a read keeps what was read.
     mem.set_end_to_end(Ok(false));
@@ -53,7 +53,7 @@ fn the_shells_functions_over_a_memory_block_store() {
     mem.set_end_to_end(Ok(true));
 
     mem.next_store(StoreMode::Late { after: 9, lands: true, end: Ok(()) });
-    assert_eq!(kc::cloud_backup_write(acct, PHRASE, None, &[]), BackupWrite::Pending);
+    assert_eq!(kc::cloud_backup_write(acct, PHRASE, None, &[], || true), BackupWrite::Pending);
     assert_eq!(kc::cloud_backup_late_store(), LateStore::Pending);
     mem.settle();
     assert_eq!(kc::cloud_backup_late_store(), LateStore::Ended { well: true });

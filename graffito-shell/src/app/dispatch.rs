@@ -96,14 +96,12 @@ impl State {
             UiAction::SetCanAskToUnlock(can) => self.on_set_can_ask_to_unlock(can),
             UiAction::ImportQuestionAccept(question) => self.on_import_question_accept(question),
             UiAction::ImportQuestionCancel => self.on_import_question_cancel(),
-            // The cloud backup is not built: nothing is offered, so there is
-            // nothing to do.
-            UiAction::ConfirmReplaceCloudBackup
-            | UiAction::RemoveOtherCloudBackup
-            | UiAction::ConfirmRemoveOtherCloudBackup
-            | UiAction::AnswerCloudBackupAsk(_)
-            | UiAction::KeepCloudBackupOff
-            | UiAction::CancelCloudBackupQuestion => {}
+            UiAction::ConfirmReplaceCloudBackup => self.on_confirm_replace_backup(),
+            UiAction::RemoveOtherCloudBackup => self.on_remove_other_backup(),
+            UiAction::ConfirmRemoveOtherCloudBackup => self.on_confirm_remove_other_backup(),
+            UiAction::AnswerCloudBackupAsk(answer) => self.on_answer_backup_ask(answer),
+            UiAction::KeepCloudBackupOff => self.on_keep_backup_off(),
+            UiAction::CancelCloudBackupQuestion => self.on_cancel_backup_question(),
             // Hand-wired in `run()`; see the header.
             UiAction::SyncBusyToast
             | UiAction::CancelScan

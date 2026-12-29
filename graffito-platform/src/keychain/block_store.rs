@@ -5,8 +5,8 @@
 //! clear is the shell's.
 //!
 //! - A write and a clear are ONE store each, then one read-back of the exact bytes.
-//! - A record is replaced only if it is this key's own, damaged, the tombstone, or
-//!   one the user agreed to replace.
+//! - A record is replaced only if it is this key's own, the tombstone, or one the
+//!   user agreed to replace: one that cannot be read may be of a newer build.
 //! - A clear for this phone's own key opens the saved key right before its store.
 //! - A store without an answer is held by the calls, which then refuse everything
 //!   else, so no store can land after a later one of the same process.
@@ -103,8 +103,7 @@ impl BlockStore {
             Peek::None => BackupEntryState::None,
             Peek::Key(id) => BackupEntryState::Live(id),
             Peek::Cleared => BackupEntryState::Cleared,
-            Peek::Damaged => BackupEntryState::Damaged,
-            Peek::Foreign(token) => BackupEntryState::Foreign(token),
+            Peek::Damaged(token) | Peek::Foreign(token) => BackupEntryState::Foreign(token),
         })
     }
 
@@ -130,15 +129,29 @@ impl BlockStore {
     /// Store the record of `material`, with the cloud flag on, and read it back.
     /// Sent only while [`CloudAvailability::Available`], asked anew here. Another
     /// key's or a foreign record is replaced only if it is `ack_replace` or in
-    /// `removed`. The stamp is what is known of the entry afterwards.
-    pub fn write(&self, material: &str, ack_replace: Option<BackupId>, removed: &[BackupId]) -> (BackupWrite, BackupStamp) {
+    /// `removed`. `wanted` is asked as the last thing before the store: the checks
+    /// take seconds, and the user may have decided otherwise. The stamp is what is
+    /// known of the entry afterwards.
+    pub fn write(
+        &self,
+        material: &str,
+        ack_replace: Option<BackupId>,
+        removed: &[BackupId],
+        wanted: impl FnOnce() -> bool,
+    ) -> (BackupWrite, BackupStamp) {
         let _turn = self.turn();
-        let (did, stamp) = self.write_now(material, ack_replace, removed);
+        let (did, stamp) = self.write_now(material, ack_replace, removed, wanted);
         eprintln!("cb: cloud-backup write {} entry={}", word(did), entry_word(stamp.state));
         (did, stamp)
     }
 
-    fn write_now(&self, material: &str, ack_replace: Option<BackupId>, removed: &[BackupId]) -> (BackupWrite, BackupStamp) {
+    fn write_now(
+        &self,
+        material: &str,
+        ack_replace: Option<BackupId>,
+        removed: &[BackupId],
+        wanted: impl FnOnce() -> bool,
+    ) -> (BackupWrite, BackupStamp) {
         let availability = self.availability();
         let now = self.stamp(availability);
         if now.availability != CloudAvailability::Available {
@@ -156,6 +169,9 @@ impl BlockStore {
             }
             _ => {}
         }
+        if !wanted() {
+            return (BackupWrite::Overtaken, now);
+        }
         let sent = self.calls.store(record.clone(), RECORD_TO_CLOUD);
         match self.after_store(sent, record, BackupEntryState::Live(id), availability) {
             (Ended::ReadBack, stamp) => (BackupWrite::Stored, stamp),
@@ -168,21 +184,34 @@ impl BlockStore {
     }
 
     /// Store the tombstone over the record `target` names, and read it back.
-    /// Nothing is sent when the entry is not that record. A damaged entry counts
-    /// for this phone's own key alone. `anyway`: also over no entry and over a
+    /// Nothing is sent when the entry is not that record. `anyway`: also over no entry and over a
     /// tombstone, for a store an earlier process may have left behind. `own_key`
     /// opens the saved key of this phone and says whether it is `target`; it runs
-    /// for its own key only, as the last thing before the store.
+    /// for its own key only, right before the store. `wanted`: as for a write.
     /// [`ClearFor::LockGone`] sends nothing unless the check made here finds no
     /// screen lock.
-    pub fn clear(&self, target: BackupId, why: ClearFor, anyway: bool, own_key: impl FnOnce() -> bool) -> (BackupClear, BackupStamp) {
+    pub fn clear(
+        &self,
+        target: BackupId,
+        why: ClearFor,
+        anyway: bool,
+        own_key: impl FnOnce() -> bool,
+        wanted: impl FnOnce() -> bool,
+    ) -> (BackupClear, BackupStamp) {
         let _turn = self.turn();
-        let (did, stamp) = self.clear_now(target, why, anyway, own_key);
+        let (did, stamp) = self.clear_now(target, why, anyway, own_key, wanted);
         eprintln!("cb: cloud-backup clear {} entry={}", clear_word(did), entry_word(stamp.state));
         (did, stamp)
     }
 
-    fn clear_now(&self, target: BackupId, why: ClearFor, anyway: bool, own_key: impl FnOnce() -> bool) -> (BackupClear, BackupStamp) {
+    fn clear_now(
+        &self,
+        target: BackupId,
+        why: ClearFor,
+        anyway: bool,
+        own_key: impl FnOnce() -> bool,
+        wanted: impl FnOnce() -> bool,
+    ) -> (BackupClear, BackupStamp) {
         let availability = self.availability();
         let now = self.stamp(availability);
         if !now.availability.answered() {
@@ -193,7 +222,6 @@ impl BlockStore {
         }
         let meant = match now.state {
             BackupEntryState::Live(id) | BackupEntryState::Foreign(id) => id == target,
-            BackupEntryState::Damaged => why.own_key(),
             BackupEntryState::None | BackupEntryState::Cleared => anyway,
             BackupEntryState::Unread | BackupEntryState::Synced => false,
         };
@@ -202,6 +230,9 @@ impl BlockStore {
         }
         if why.own_key() && !own_key() {
             return (BackupClear::OwnKeyNotOpen, now);
+        }
+        if !wanted() {
+            return (BackupClear::Overtaken, now);
         }
         let sent = self.send_tombstone();
         match self.after_store(sent, tombstone(), BackupEntryState::Cleared, availability) {
@@ -298,6 +329,7 @@ fn word(did: BackupWrite) -> &'static str {
         BackupWrite::NotNow(a) => a.as_str(),
         BackupWrite::OtherRecord(_) => "other-record",
         BackupWrite::NotAKeyText => "not-a-key-text",
+        BackupWrite::Overtaken => "overtaken",
         BackupWrite::NotReadBack => "not-read-back",
         BackupWrite::Pending => "pending",
         BackupWrite::Unsettled => "unsettled",
@@ -310,6 +342,7 @@ fn clear_word(did: BackupClear) -> &'static str {
         BackupClear::Cleared => "cleared",
         BackupClear::NothingToClear => "nothing",
         BackupClear::OwnKeyNotOpen => "own-key-not-open",
+        BackupClear::Overtaken => "overtaken",
         BackupClear::NotNow(a) => a.as_str(),
         BackupClear::NotReadBack => "not-read-back",
         BackupClear::Pending => "pending",
@@ -325,10 +358,6 @@ fn entry_word(state: BackupEntryState) -> &'static str {
         BackupEntryState::Live(_) => "key",
         BackupEntryState::Foreign(_) => "foreign",
         BackupEntryState::Cleared => "cleared",
-        BackupEntryState::Damaged => "damaged",
         BackupEntryState::Synced => "synced",
     }
 }
-
-#[cfg(test)]
-mod tests;

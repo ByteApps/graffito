@@ -27,6 +27,7 @@ let stateVariantFixtures: Set<String> = [
     "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
     "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
     "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
+    "settings-google-unreadable", "settings-erase-checking", "settings-erase-too-long", "settings-erase-not-saved", "settings-erase-not-confirmed",
     "welcome-restore-ended", "welcome-restore-not-stored", "welcome-restore-stored-not-opened",
     "nbk-list-empty", "nbk-list-searching", "nbk-list-search-stopped", "nbk-list-states",
     "nbk-list-locked", "nbk-list-two-unused", "nbk-list-making", "nbk-list-archived", "nbk-list-long",

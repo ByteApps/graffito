@@ -8,8 +8,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -143,19 +146,34 @@ class BackupScreen(private val rule: ComposeTestRule) {
      * Scrolls the one scrolling body in [root] to its end and checks that it got there, with room to read, and that
      * [last] ends inside it.
      */
-    fun scrollToTheEnd(root: String, last: String) {
+    fun scrollToTheEnd(root: String, last: String) = scrollToTheEnd(hasTestTag(root), last)
+
+    fun scrollToTheEnd(root: SemanticsMatcher, last: String) {
         // By its range: a one-line text field has a scroll action too.
-        val body = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(hasTestTag(root)))
+        val body = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(root))
         body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
         rule.waitForIdle()
         val range = { body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange] }
         rule.waitUntil(WAIT_MS) { range().value() >= range().maxValue() }
         val view = body.fetchSemanticsNode().boundsInWindow
         val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
-        assertTrue("$root leaves ${view.height / density} dp to read", view.height / density >= 48.dp.value)
-        val text = rule.onNode(hasText(last) and hasAnyAncestor(hasTestTag(root)), useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("${root.description} leaves ${view.height / density} dp to read", view.height / density >= 48.dp.value)
+        val text = rule.onNode(hasText(last) and hasAnyAncestor(root), useUnmergedTree = true).fetchSemanticsNode()
         val end = text.positionInWindow.y + text.size.height
-        assertTrue("$root: \"$last\" ends at $end, the body at ${view.bottom}", end <= view.bottom + 1f)
+        assertTrue("${root.description}: \"$last\" ends at $end, the body at ${view.bottom}", end <= view.bottom + 1f)
+    }
+
+    /** The dialog with the detail of the switch, by its hint. It has no id of its own. */
+    fun openBackupInfo() {
+        rule.onNode(hasContentDescription("More about Google backup")).performScrollTo()
+        rule.onNode(hasContentDescription("More about Google backup")).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasScrollAction() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().size == 1 }
+    }
+
+    /** All of [text] is in sight: nothing around it cuts it off. */
+    fun assertWhollyShown(text: String) {
+        val node = rule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals("all of \"$text\" is in sight", node.size.height.toFloat(), node.boundsInWindow.height, 1f)
     }
 
     fun assertTagShown(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().let { assertTrue("$tag is in view", it.boundsInWindow.height > 0f) }
@@ -171,5 +189,5 @@ internal val WORDS_SWITCHES = listOf("on", "no-lock", "not-ready").map { "backup
 internal val IMPORT_SWITCHES = listOf("no-play-services", "off", "not-ready").map { "import-google-$it" }
 internal val SETTINGS_SWITCHES = listOf(
     "on", "on-no-play-services", "on-not-ready", "off", "off-no-lock", "off-not-ready", "copy-from-before", "saving", "removing", "removing-unknown",
-    "removing-no-lock", "removed", "different-key",
+    "removing-no-lock", "removed", "different-key", "unreadable",
 ).map { "settings-google-$it" }
