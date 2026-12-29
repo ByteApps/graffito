@@ -40,7 +40,7 @@ use notes_core::note_format::card_record::{
     in_order, own_card_records, CardRecord, OwnCardRecords, Present, Recorded, WrittenCards,
 };
 use notes_core::note_format::coins::{
-    as_input_0, newest_coin, AsInput0, ChainState, Facts, OpenChain, Spend, STEPS_BACK,
+    as_input_0, newest_coin, AsInput0, ChainState, Coin, Facts, OpenChain, Spend, STEPS_BACK,
 };
 use notes_core::note_format::contact::{tag_still_counts, taken_over, PlacedCard, Standing};
 use notes_core::note_format::contact_note::{
@@ -926,12 +926,18 @@ impl<'s> OwnTxs<'s> {
         }
     }
 
-    /// What was final once and is not an own step of the scan: whether a step is, and a card.
-    fn lacks(&self, before: &Settled) -> (bool, bool) {
+    /// What was final once and is not an own step of the scan.
+    fn lacking(&self, before: &Settled) -> Settled {
         let steps: BTreeSet<Txid> = self.own_steps().map(|(id, _)| *id).collect();
         let record = |(_, t): (&Txid, &ScannedTx)| CardRecord::of(&t.tx, self.scan.network());
         let cards: BTreeSet<CardHash> = self.own_steps().filter_map(record).map(|r| r.hash()).collect();
-        (!before.steps.is_subset(&steps), !before.cards.is_subset(&cards))
+        Settled { steps: &before.steps - &steps, cards: &before.cards - &cards }
+    }
+
+    /// Whether it lacks a step, and a card.
+    fn lacks(&self, before: &Settled) -> (bool, bool) {
+        let lacking = self.lacking(before);
+        (!lacking.steps.is_empty(), !lacking.cards.is_empty())
     }
 
     /// The order of [`NotebookState::notes`].
@@ -981,6 +987,32 @@ impl<'s> OwnTxs<'s> {
             (Class::Step { note, .. } | Class::End { note }, _) => Some((id, t, note)),
         })
     }
+}
+
+/// What a scan lacks of all that the book says was final once. An error while there is another
+/// reason why nothing can be said: that one ends first.
+pub(crate) fn lacking(scan: &NotebookScan, book: &Book) -> Result<Settled, NoAnswer> {
+    let txs = OwnTxs::new(scan, book.journal());
+    txs.trouble(book.journal()).map_or_else(|| Ok(txs.lacking(book.settled())), Err)
+}
+
+/// The coins that a transaction made now can spend, by the rules of [`OwnTxs`]. `replaced`: as if
+/// this waiting transaction had not been made. An error if the scan and the journal do not fit
+/// together, as after a send that the scan does not have yet.
+pub(crate) fn coins_to_spend(
+    scan: &NotebookScan,
+    book: &Book,
+    replaced: Option<&Txid>,
+) -> Result<Vec<Coin>, NoAnswer> {
+    let mut txs = OwnTxs::new(scan, book.journal());
+    if let Some(why) = txs.trouble(book.journal()) {
+        return Err(why);
+    }
+    txs.left_out.extend(replaced);
+    let is_there = |coin: &Coin| !txs.left_out.contains(&split_outpoint(&coin.outpoint).0);
+    let is_unspent = |coin: &Coin| txs.spends(&coin.outpoint).is_some_and(|spends| spends.is_empty());
+    let coins = scan.coins.iter().map(|found| found.coin);
+    Ok(coins.filter(|coin| is_there(coin) && is_unspent(coin)).collect())
 }
 
 /// What the phrase says of the own card records on the chain, for
@@ -1194,6 +1226,9 @@ impl Session {
     /// has an own card that the book lacks, and when a search of the whole notebook
     /// ([`NotebookScan::is_whole`]) does not find one that was never final.
     ///
+    /// If another chain goes on now than at the last refresh, or the book changed, a note that is
+    /// prepared and not sent is late ([`Prepared::send`](crate::notebook_send::Prepared::send)).
+    ///
     /// An error only if scan, book, keys and cards are not of one notebook.
     pub fn refresh<T: Transport>(
         &mut self,
@@ -1252,6 +1287,7 @@ impl Session {
             Ok((goes_on, latest)) => (goes_on, latest),
             Err(why) => (GoesOn::NoAnswer(why), None),
         };
+        book.now_goes_on(goes_on);
 
         self.forget_what_is_gone(scan);
         let not_yet = self.open_all(&txs, keys, &mut answers);
@@ -1315,7 +1351,13 @@ impl Session {
         }
     }
 
-    fn check(&self, scan: &NotebookScan, keys: &NotebookKeys) -> Result<(), Error> {
+    /// The own first notes with a pair key, each with its transaction, in the order in which they
+    /// were opened. That of a note that was replaced is among them.
+    pub(crate) fn sent_setups(&self) -> impl Iterator<Item = (&Txid, &SentSetup)> {
+        self.sent_setups.iter().map(|(id, setup)| (id, &**setup))
+    }
+
+    pub(crate) fn check(&self, scan: &NotebookScan, keys: &NotebookKeys) -> Result<(), Error> {
         let theirs = keys.notebook();
         let same = theirs.network() == self.notebook.network()
             && theirs.number() == self.notebook.number()
@@ -1967,4 +2009,4 @@ pub fn while_locked(scan: &NotebookScan) -> Vec<NoteRow> {
 
 #[cfg(test)]
 #[path = "notebook_state_tests.rs"]
-mod tests;
+pub(crate) mod tests;

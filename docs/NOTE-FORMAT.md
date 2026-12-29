@@ -1435,6 +1435,9 @@ notebook is searched again.
 *Final* is a block with 6 confirmations. The app remembers its latest own step that was final, with or without a card, and
 every own card that was. An older step never takes the place of a later one. As long as one of these is missing in a scan,
 there is no answer, whatever the scan has in its place. After a restore the app takes them from the scan of the restore.
+Only the owner can end that: after a search of the whole notebook on a server the owner chose, the app names the missing
+steps and cards, says that contacts may need a new card, and forgets exactly these if the owner agrees. It never does so
+by itself, on a change of the server or after some time: a server that hides steps would get its second chain that way.
 
 A card that was never final can be lost: its transaction only waited, or its block was replaced. If it is not in the
 journal, and a search of the **whole** notebook finds neither its transaction nor one that spends from it, the app makes its

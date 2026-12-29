@@ -75,11 +75,25 @@ pub fn coin(found: &FundingUtxo) -> Result<Coin, Error> {
 /// [`notebook_confirm::read`]. Who makes this public for them has to close that way first.
 pub(crate) fn psbt(notebook: &Notebook, tx: &Unsigned, change_index: u32) -> Result<Psbt, Error> {
     let bytes = tx.transaction().serialize_legacy();
+    let mut psbt = with_coins(notebook, &bytes, tx.inputs())?;
+    if let Some(change) = tx.change() {
+        if change.script_pubkey != notebook.address(CHANGE, change_index)?.spk {
+            return Err(err("the change does not go to the notebook"));
+        }
+        psbt.outputs[tx.recipients().len()]
+            .update_with_descriptor_unchecked(&notebook.source().definite(CHANGE, change_index)?)
+            .map_err(|_| err("no key origin for the change"))?;
+    }
+    Ok(psbt)
+}
+
+/// `coins` are those of the inputs, in the same order.
+fn with_coins(notebook: &Notebook, bytes: &[u8], coins: &[Coin]) -> Result<Psbt, Error> {
     let unsigned: bitcoin::Transaction =
-        bitcoin::consensus::deserialize(&bytes).map_err(|_| err("not a transaction"))?;
+        bitcoin::consensus::deserialize(bytes).map_err(|_| err("not a transaction"))?;
     let mut psbt =
         Psbt::from_unsigned_tx(unsigned).map_err(|_| err("not an unsigned transaction"))?;
-    for (input, coin) in psbt.inputs.iter_mut().zip(tx.inputs()) {
+    for (input, coin) in psbt.inputs.iter_mut().zip(coins) {
         let (chain, index) = place(coin)?;
         input.witness_utxo = Some(bitcoin::TxOut {
             value: bitcoin::Amount::from_sat(coin.sats),
@@ -88,14 +102,6 @@ pub(crate) fn psbt(notebook: &Notebook, tx: &Unsigned, change_index: u32) -> Res
         input
             .update_with_descriptor_unchecked(&notebook.source().definite(chain, index)?)
             .map_err(|_| err("no key origin for a coin"))?;
-    }
-    if let Some(change) = tx.change() {
-        if change.script_pubkey != notebook.address(CHANGE, change_index)?.spk {
-            return Err(err("the change does not go to the notebook"));
-        }
-        psbt.outputs[tx.recipients().len()]
-            .update_with_descriptor_unchecked(&notebook.source().definite(CHANGE, change_index)?)
-            .map_err(|_| err("no key origin for the change"))?;
     }
     Ok(psbt)
 }
@@ -183,9 +189,37 @@ pub fn sign(
     tx: &Unsigned,
     change_index: u32,
 ) -> Result<Signed, Error> {
-    let mut psbt = psbt(notebook, tx, change_index)?;
-    let mut coins = Vec::with_capacity(tx.inputs().len());
-    for coin in tx.inputs() {
+    let (raw, txid) = signed_bytes(notebook, material, psbt(notebook, tx, change_index)?, tx.inputs())?;
+    tx.check_signed(&raw)
+        .map_err(|e| Error::Funding(e.to_string()))?;
+    Ok(Signed { raw, txid })
+}
+
+/// The size in vB of a transaction that this notebook has signed before, by its bytes without
+/// witnesses and the coins of its inputs in the same order. Its signatures are made again, the
+/// same as then: a signature has no random part. Only the size leaves this function.
+pub(crate) fn signed_vsize(
+    notebook: &Notebook,
+    material: &KeyMaterial,
+    unsigned: &[u8],
+    coins: &[Coin],
+) -> Result<u64, Error> {
+    let psbt = with_coins(notebook, unsigned, coins)?;
+    let (raw, _) = signed_bytes(notebook, material, psbt, coins)?;
+    let tx: bitcoin::Transaction =
+        bitcoin::consensus::deserialize(&raw).map_err(|_| err("not a transaction"))?;
+    Ok(tx.vsize() as u64)
+}
+
+/// The whole transaction and its id.
+fn signed_bytes(
+    notebook: &Notebook,
+    material: &KeyMaterial,
+    mut psbt: Psbt,
+    inputs: &[Coin],
+) -> Result<(Vec<u8>, String), Error> {
+    let mut coins = Vec::with_capacity(inputs.len());
+    for coin in inputs {
         let (chain, index) = place(coin)?;
         let (txid, vout) = split_outpoint(&coin.outpoint);
         coins.push(FundingUtxo {
@@ -209,15 +243,13 @@ pub fn sign(
         notebook.number(),
         &coins,
     )?;
-    if signed != coins.len() {
+    if signed != coins.len() || signed != psbt.inputs.len() {
         return Err(err("not every coin was signed for"));
     }
     // Checks each signature against the script and the amount of its coin.
     let (raw_hex, txid, _) = finalize_extract(psbt)?;
     let raw = hex::decode(&raw_hex).map_err(|_| err("not a transaction"))?;
-    tx.check_signed(&raw)
-        .map_err(|e| Error::Funding(e.to_string()))?;
-    Ok(Signed { raw, txid })
+    Ok((raw, txid))
 }
 
 #[cfg(test)]
