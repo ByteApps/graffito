@@ -898,6 +898,10 @@ fn scripthash(script: &[u8]) -> String {
 }
 
 impl Transport for ElectrumTransport {
+    fn source_name(&self) -> Option<String> {
+        Some(self.node_key())
+    }
+
     fn get_text(&self, path: &str) -> Result<String, Error> {
         self.count_get(path);
         if path == "/blocks/tip/height" {

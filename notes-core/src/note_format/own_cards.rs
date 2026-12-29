@@ -241,6 +241,18 @@ impl OwnCards {
         (card.head() == &self.heads[usize::from(card.number())]).then(|| OwnCard(card.clone()))
     }
 
+    /// Whether `card` has the mailbox or a key of one of our 256 cards, whatever else is in
+    /// it. Nothing is derived for this.
+    pub fn shares_a_key(&self, card: &Card) -> bool {
+        let theirs = card.head();
+        let same = |own: &[u8; HEAD_LEN], from, to| own[from..to] == theirs[from..to];
+        self.heads.iter().any(|own| {
+            same(own, MAILBOX_AT, RECEIVE_KEY_AT)
+                || same(own, RECEIVE_KEY_AT, PROOF_KEY_AT)
+                || same(own, PROOF_KEY_AT, NEXT_AT)
+        })
+    }
+
     /// The card behind an own card-hash record (7.8): all 256 numbers, with each of
     /// `names`, with the promise and without.
     fn find(&self, hash: &CardHash, origin: &Outpoint, names: &[&str]) -> Option<OwnCard> {
