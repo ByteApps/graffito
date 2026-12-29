@@ -12,7 +12,7 @@ use crate::notebook_scan::search_notebook;
 use crate::notebook_send::tests::{is_too_late, keys, public, sends, untouched, with_card, Now};
 use crate::notebook_send::{NewNote, To};
 use crate::notebook_state::tests::{
-    card, rate, script, stranger, who, App, Server, Where, World, ANA, BO, CY, NET,
+    card, rate, script, stranger, who, App, Named, Server, Where, World, ANA, ANA2, BO, CY, NET,
 };
 use crate::notebook_state::{NoAnswer, Sender};
 use crate::notebook_store::Proof;
@@ -124,6 +124,22 @@ fn breaks(world: &mut World, app: &mut App, at: Where) {
 
 // --- Bo looks ---
 
+/// Accepted by hand, and not compared yet.
+fn contact(number: u32, card: PlacedCard) -> Contact {
+    Contact { number, cards: vec![HeldCard { card, by_hand: true }], trust: Trust::default() }
+}
+
+/// Bo's notebook before anybody wrote to it.
+fn bos_scan() -> &'static NotebookScan {
+    static SCAN: std::sync::OnceLock<NotebookScan> = std::sync::OnceLock::new();
+    SCAN.get_or_init(|| World::new().scan(BO))
+}
+
+/// `own`, `scan` and `keys` are Bo's.
+fn bo_reads<'a>(net: &'a ChainClient<Named<'a>>, contacts: &'a [Contact]) -> Reader<'a, Named<'a>> {
+    Reader { net, keys: keys(BO), own: &who(BO).own, scan: bos_scan(), contacts }
+}
+
 struct Looks {
     contacts: Vec<Contact>,
     walks: CardWalks,
@@ -136,8 +152,7 @@ impl Looks {
 
     /// Bo has this card of Ana as contact 7.
     fn with(card: PlacedCard) -> Self {
-        let cards = vec![HeldCard { card, by_hand: true }];
-        Looks { contacts: vec![Contact { number: 7, cards }], ..Self::new() }
+        Looks { contacts: vec![contact(7, card)], ..Self::new() }
     }
 
     fn at(&mut self, server: &Server, given: Given<'_>, whose: For) -> Result<Looked, NotAccepted> {
@@ -145,17 +160,13 @@ impl Looks {
     }
 
     fn from(&mut self, source: &str, server: &Server, given: Given<'_>, whose: For) -> Result<Looked, NotAccepted> {
-        let net = ChainClient::new(server, NET);
-        let (source, contacts) = (ChainSource::named(source), &self.contacts[..]);
-        let reader = Reader { net: &net, source, keys: keys(BO), own: &who(BO).own, contacts };
-        look_at_card(&reader, &mut self.walks, given, whose)
+        let net = ChainClient::new(Named(source, server), NET);
+        look_at_card(&bo_reads(&net, &self.contacts), &mut self.walks, given, whose)
     }
 
     fn follows(&mut self, server: &Server, contact: u32) -> Followed {
-        let net = ChainClient::new(server, NET);
-        let (source, contacts) = (ChainSource::named("a"), &self.contacts[..]);
-        let reader = Reader { net: &net, source, keys: keys(BO), own: &who(BO).own, contacts };
-        follow_contact(&reader, &mut self.walks, contact).unwrap()
+        let net = ChainClient::new(Named("a", server), NET);
+        follow_contact(&bo_reads(&net, &self.contacts), &mut self.walks, contact).unwrap()
     }
 
     /// The numbers of the cards of a contact, and which were accepted by hand.
@@ -886,13 +897,20 @@ fn an_own_card_and_a_held_one_are_told_apart() {
         assert_eq!(bo.contacts.len(), contacts);
         assert_eq!(bo.at(&server, Given::Card(&next), whose).unwrap_err(), NotAccepted::Number);
     }
-    let reader = |own, keys| {
-        let net = ChainClient::new(&server, NET);
-        let reader = Reader { net: &net, source: ChainSource::named("a"), keys, own, contacts: &[] };
-        look_at_card(&reader, &mut CardWalks::new(), Given::Card(&next), AS_NEW).err()
-    };
-    assert_eq!(reader(&who(CY).own, keys(BO)), Some(NotAccepted::MixedUp));
-    assert_eq!(reader(&who(BO).own, keys(BO)), None);
+    let cys_scan = world.scan(CY);
+    let contacts = [contact(7, ana)];
+    for (own, scan, is_right) in [
+        (&who(CY).own, bos_scan(), false),
+        (&who(BO).own, &cys_scan, false),
+        (&who(BO).own, bos_scan(), true),
+    ] {
+        let net = ChainClient::new(Named("a", &server), NET);
+        let reader = Reader { own, scan, ..bo_reads(&net, &contacts) };
+        let looked = look_at_card(&reader, &mut CardWalks::new(), Given::Card(&next), AS_ANA);
+        assert_eq!(looked.err(), (!is_right).then_some(NotAccepted::MixedUp));
+        let followed = follow_contact(&reader, &mut CardWalks::new(), 7);
+        assert_eq!(followed.err(), (!is_right).then_some(NotAccepted::MixedUp));
+    }
 }
 
 /// A card with an address of this notebook as its mailbox and foreign keys: notes to it would come
@@ -911,13 +929,336 @@ fn a_card_with_an_own_mailbox_is_refused() {
 fn forged(world: &mut World, n: usize, bytes: &[u8]) -> Txid {
     let id = world.records(n, Some((300, 1)), &card(n, 9, true), true);
     let record = [&[0xff, 1, 3][..], bytes].concat();
-    world.made_wrong(n, &id, |tx| {
+    let forged = world.made_wrong(n, &id, |tx| {
         let data = tx.output.iter_mut().filter(|o| o.script_pubkey.is_op_return());
         for (output, part) in data.zip(record.chunks(80)) {
             let push = bitcoin::script::PushBytesBuf::try_from(part.to_vec()).unwrap();
             output.script_pubkey = bitcoin::ScriptBuf::new_op_return(push);
         }
-    })
+    });
+    // The chain goes on at the change of this one.
+    let (old, new) = (world.newest(n), passes_on_to(world.tx(&forged)).unwrap());
+    let side = &mut world.sides[n];
+    side.coins.iter_mut().filter(|coin| coin.outpoint == old).for_each(|coin| coin.outpoint = new);
+    side.chain = notes_core::note_format::coins::OpenChain::At(new);
+    forged
+}
+
+/// All cards of Cy, each with the commitment to the next, where these numbers name another
+/// mailbox: what a contact can prepare with a program of their own.
+fn cys_cards_with(mailboxes: &[(usize, Vec<u8>)]) -> OwnCards {
+    let mut all: Vec<[u8; 20]> =
+        (0..256).map(|number| script(CY, RECEIVE, 2 * number)[2..].try_into().unwrap()).collect();
+    for (number, mailbox) in mailboxes {
+        all[*number] = mailbox[2..].try_into().unwrap();
+    }
+    OwnCards::from_keys(keys(CY).cards(), &all.try_into().unwrap()).unwrap()
+}
+
+/// Bo has a card of Ana as contact 8 and one of Cy as contact 7. Cy's next card names a mailbox
+/// that is not Cy's, and Cy recorded it on Cy's own chain, as every next card is.
+fn cys_next_names(mailbox: Vec<u8>) -> (World, Looks, [Txid; 2]) {
+    let (mut world, _, first) = with_card(true);
+    let cards = cys_cards_with(&[(1, mailbox)]);
+    let mut record = |number, at| world.records(CY, Some((at, 1)), &cards.card(number, "Cy", true).unwrap(), true);
+    let (zero, one, two) = (record(0, 210), record(1, 220), record(2, 230));
+    let mut bo = Looks::with(placed_at(&world, &zero));
+    bo.contacts.push(contact(8, world.placed(ANA, 0, &first)));
+    (world, bo, [one, two])
+}
+
+/// Bo's app with these contacts, after one refresh.
+fn refreshed(world: &World, contacts: &[Contact]) -> (App, crate::notebook_state::NotebookState) {
+    let mut app = App::new(BO);
+    app.contacts = contacts.to_vec();
+    let state = app.sees(world);
+    (app, state)
+}
+
+/// What is taken over without asking passes what a card that is handed over has to pass. A card
+/// that was refused does not come back when the reason is gone.
+#[test]
+fn a_next_card_with_an_address_of_somebody_else_is_not_taken_over() {
+    let ours = (NotTaken::Ours, Some(NotAccepted::OwnMailbox));
+    let mailboxes = [
+        (script(BO, RECEIVE, 2), ours),
+        (script(BO, RECEIVE, 1), ours),
+        (script(BO, crate::notebook_account::CHANGE, 0), ours),
+        // The mailbox of card 200.
+        (script(BO, RECEIVE, 400), ours),
+        (script(ANA, RECEIVE, 0), (NotTaken::OfContact(8), None)),
+    ];
+    for (i, (mailbox, (why, by_hand))) in mailboxes.into_iter().enumerate() {
+        let (world, mut bo, [one, two]) = cys_next_names(mailbox);
+        let server = world.server();
+        match bo.at(&server, Given::Transaction(one), AS_ANA) {
+            Ok(Looked::OfContact(8)) => assert_eq!(by_hand, None, "{i}"),
+            looked => assert_eq!(looked.err(), by_hand, "{i}"),
+        }
+        let asked = asks(bo.at(&server, Given::Transaction(two), AS_ANA));
+        assert_eq!(asked.why(), WhyAsked::NotTaken(why), "{i}");
+
+        let zero = bo.contacts[0].cards[0].card.clone();
+        bo.contacts[0].code_was_compared(&zero.card.hash(&zero.origin)).unwrap();
+        let (mut app, state) = refreshed(&world, &bo.contacts);
+        assert_eq!((state.contacts[0].taken.len(), state.contacts[0].not_taken), (0, Some(why)), "{i}");
+        assert_eq!((state.contacts[1].taken.len(), state.contacts[1].not_taken), (0, None), "{i}");
+        let followed = bo.follows(&server, 7);
+        assert_eq!((followed.chain, followed.not_taken), (ContactChain::Checked, Some(why)), "{i}");
+
+        state.take_over(&mut app.contacts).unwrap();
+        followed.takes.unwrap().put(&mut bo.contacts).unwrap();
+        for contacts in [&mut app.contacts, &mut bo.contacts] {
+            assert!(contacts[0].cards.len() == 1 && contacts[0].is_stopped() && !contacts[1].is_stopped());
+            contacts.remove(1);
+        }
+        let again = app.sees(&world);
+        assert_eq!((again.contacts[0].taken.len(), again.contacts[0].not_taken), (0, Some(NotTaken::StoppedBefore)));
+        let followed = bo.follows(&server, 7);
+        assert!(followed.takes.is_none() && followed.not_taken == Some(NotTaken::StoppedBefore), "{i}");
+
+        // The way out: a person accepts a later one.
+        let asked = asks(bo.at(&server, Given::Transaction(two), AS_ANA));
+        assert_eq!(asked.why(), WhyAsked::NotTaken(NotTaken::StoppedBefore));
+        asked.by_hand(&mut bo.contacts).unwrap();
+        assert_eq!(bo.held(7), [(0, true), (2, true)], "{i}");
+        assert!(!bo.contacts[0].is_stopped() && !bo.contacts[0].is_compared());
+        let followed = bo.follows(&server, 7);
+        assert!(followed.takes.is_none() && followed.not_taken.is_none());
+    }
+}
+
+/// A key of this notebook in a card with another mailbox.
+#[test]
+fn a_card_with_an_own_key_is_refused() {
+    let own = card(BO, 3, true).card().as_bytes().to_vec();
+    for part in [22..22 + 1216, 1238..1270] {
+        let (mut world, ..) = with_card(true);
+        let mut bytes = card(CY, 1, true).card().as_bytes().to_vec();
+        bytes[part.clone()].copy_from_slice(&own[part]);
+        let forged = forged(&mut world, CY, &bytes);
+        let looked = Looks::new().at(&world.server(), Given::Transaction(forged), AS_NEW);
+        assert_eq!(looked.unwrap_err(), NotAccepted::OwnMailbox);
+    }
+}
+
+/// A card that has a key of an older one of the same contact is none that this format makes.
+#[test]
+fn a_next_card_with_an_old_mailbox_is_not_taken_over() {
+    let mut world = World::new();
+    let cards = cys_cards_with(&[(2, script(CY, RECEIVE, 0))]);
+    let mut record = |number, at| world.records(CY, Some((at, 1)), &cards.card(number, "Cy", true).unwrap(), true);
+    let (zero, _, two) = (record(0, 210), record(1, 220), record(2, 230));
+    let mut bo = Looks::with(placed_at(&world, &zero));
+    let (mut app, state) = refreshed(&world, &bo.contacts);
+    state.take_over(&mut app.contacts).unwrap();
+    let asked = asks(bo.at(&world.server(), Given::Transaction(two), AS_ANA));
+    assert_eq!(asked.why(), WhyAsked::NotTaken(NotTaken::OldKeys));
+    let followed = bo.follows(&world.server(), 7);
+    followed.takes.unwrap().put(&mut bo.contacts).unwrap();
+    for (contact, why) in [(&app.contacts[0], state.contacts[0].not_taken), (&bo.contacts[0], followed.not_taken)] {
+        assert_eq!(why, Some(NotTaken::OldKeys));
+        assert_eq!(contact.cards.last().unwrap().card.card.number(), 1);
+    }
+    // What came before the refused card comes with one by hand, and nothing else.
+    let mut bo = Looks::with(placed_at(&world, &zero));
+    let asked = asks(bo.at(&world.server(), Given::Transaction(two), AS_ANA));
+    asked.by_hand(&mut bo.contacts).unwrap();
+    assert_eq!(bo.held(7), [(0, true), (1, false), (2, true)]);
+}
+
+/// Cy's card says that Ana's card 1 comes next, as Ana's own card 0 does, and Cy records a copy of
+/// it on Cy's chain.
+fn cy_names_anas_next(anas_promise: bool) -> (World, PlacedCard, [Txid; 3]) {
+    let mut world = World::new();
+    let ana = world.records(ANA, Some((200, 1)), &card(ANA, 0, anas_promise), true);
+    let ana = world.placed(ANA, 0, &ana);
+    let mut bytes = card(CY, 0, true).card().as_bytes().to_vec();
+    bytes[1270..1302].copy_from_slice(&ana.card.as_bytes()[1270..1302]);
+    let cy = forged(&mut world, CY, &bytes);
+    let copy = world.records(CY, Some((310, 1)), &card(ANA, 1, anas_promise), true);
+    let real = world.records(ANA, Some((320, 1)), &card(ANA, 1, anas_promise), true);
+    (world, ana, [cy, copy, real])
+}
+
+/// Two contacts name the same card: neither gets it without asking, whatever their order, and the
+/// person can still accept the real one.
+#[test]
+fn a_card_that_two_contacts_name_is_asked_about() {
+    let (world, ana, [cy, copy, real]) = cy_names_anas_next(true);
+    let server = world.server();
+    let cy = contact(7, placed_at(&world, &cy));
+    let ana = contact(8, ana);
+    for contacts in [vec![cy.clone(), ana.clone()], vec![ana.clone(), cy.clone()]] {
+        let mut bo = Looks { contacts, ..Looks::new() };
+        let (mut app, state) = refreshed(&world, &bo.contacts);
+        for (found, contact) in state.contacts.iter().zip(&bo.contacts) {
+            let other = 15 - contact.number;
+            assert_eq!((found.taken.len(), found.not_taken), (0, Some(NotTaken::NamedBy(other))));
+        }
+        state.take_over(&mut app.contacts).unwrap();
+        assert!(app.contacts.iter().all(|contact| contact.is_stopped() && contact.cards.len() == 1));
+        assert_eq!(bo.follows(&server, 7).not_taken, Some(NotTaken::NamedBy(8)));
+        assert_eq!(bo.follows(&server, 8).not_taken, Some(NotTaken::NamedBy(7)));
+
+        // Each is on the chain of one of them.
+        assert!(matches!(bo.at(&server, Given::Transaction(copy), For::Contact(8)), Ok(Looked::OfContact(7))));
+        let asked = asks(bo.at(&server, Given::Transaction(real), For::Contact(8)));
+        assert_eq!(asked.why(), WhyAsked::NotTaken(NotTaken::NamedBy(7)));
+        asked.by_hand(&mut bo.contacts).unwrap();
+        assert_eq!(bo.held(8), [(0, true), (1, true)]);
+        assert_eq!(bo.follows(&server, 7).not_taken, Some(NotTaken::OfContact(8)));
+    }
+    // Ana is no contact yet: her card is not said to be Cy's, and Cy's copy is.
+    let mut bo = Looks { contacts: vec![cy], ..Looks::new() };
+    let asked = asks(bo.at(&server, Given::Transaction(real), For::NewContact(8)));
+    assert_eq!(asked.why(), WhyAsked::NotTaken(NotTaken::NamedBy(7)));
+    assert!(matches!(bo.at(&server, Given::Transaction(copy), For::NewContact(8)), Ok(Looked::OfContact(7))));
+    asked.by_hand(&mut bo.contacts).unwrap();
+    assert_eq!(bo.held(8), [(1, true)]);
+    // While the server does not say how Cy's chain goes on, there is no answer.
+    let quiet = Server { no_spenders: true, ..world.server() };
+    let mut bo = Looks { contacts: vec![bo.contacts[0].clone()], ..Looks::new() };
+    let looked = bo.at(&quiet, Given::Transaction(real), For::NewContact(8));
+    assert_eq!(looked.unwrap_err(), unfinished(Unfinished::ChainNotChecked));
+}
+
+/// Nobody can keep the promise of 7.8 from a contact by naming the card that is in use.
+#[test]
+fn the_promise_arrives_although_somebody_names_the_card() {
+    let (mut world, _, [cy, _, real]) = cy_names_anas_next(false);
+    let held = placed_at(&world, &real);
+    let promise = world.records(ANA, Some((330, 1)), &card(ANA, 1, true), false);
+    let mut bo = Looks { contacts: vec![contact(7, placed_at(&world, &cy)), contact(8, held)], ..Looks::new() };
+    let (_, state) = refreshed(&world, &bo.contacts);
+    assert_eq!((state.contacts[1].taken.len(), state.contacts[1].not_taken), (1, None));
+    let followed = bo.follows(&world.server(), 8);
+    assert_eq!((followed.takes.unwrap().cards()[0].carrier, followed.not_taken), (promise, None));
+}
+
+/// In one refresh two contacts would get cards with the same mailbox. The order decides nothing.
+#[test]
+fn two_contacts_do_not_get_one_mailbox_at_the_same_time() {
+    let (mut world, mut bo, _) = cys_next_names(script(ANA, RECEIVE, 2));
+    world.records(ANA, Some((300, 1)), &card(ANA, 1, true), true);
+    for _ in 0..2 {
+        let (_, state) = refreshed(&world, &bo.contacts);
+        for found in &state.contacts {
+            assert_eq!((found.taken.len(), found.not_taken), (0, Some(NotTaken::OfContact(15 - found.contact))));
+        }
+        bo.contacts.reverse();
+    }
+}
+
+/// The same person in two notebooks: nothing is refused. The same notebook as two contacts: the
+/// one with the older card stops before the card that the other one has, and is told; the other
+/// one goes on.
+#[test]
+fn a_person_can_be_two_contacts() {
+    let mut world = World::new();
+    let mut record = |n, number: u8| {
+        let at = 200 + 10 * u32::from(number) + n as u32;
+        world.records(n, Some((at, 1)), &card(n, number, true), true)
+    };
+    let ids: Vec<Txid> = (0..4).map(|number| record(ANA, number)).collect();
+    let others: Vec<Txid> = (0..2).map(|number| record(ANA2, number)).collect();
+    let server = world.server();
+    let mut bo = Looks::new();
+    for (number, id) in [(7, ids[0]), (8, others[0]), (9, ids[2])] {
+        let asked = asks(bo.at(&server, Given::Transaction(id), For::NewContact(number)));
+        assert_eq!(asked.why(), WhyAsked::NewContact);
+        asked.by_hand(&mut bo.contacts).unwrap();
+    }
+    let (mut app, state) = refreshed(&world, &bo.contacts);
+    state.take_over(&mut app.contacts).unwrap();
+    for number in 7..10 {
+        let followed = bo.follows(&server, number);
+        assert_eq!(followed.not_taken, (number == 7).then_some(NotTaken::OfContact(9)));
+        followed.takes.unwrap().put(&mut bo.contacts).unwrap();
+    }
+    assert_eq!(state.contacts.iter().map(|found| found.not_taken).collect::<Vec<_>>(), [
+        Some(NotTaken::OfContact(9)),
+        None,
+        None
+    ]);
+    let refreshed = Looks { contacts: app.contacts, ..Looks::new() };
+    for bo in [&bo, &refreshed] {
+        assert_eq!(bo.held(7), [(0, true), (1, false)]);
+        assert_eq!(bo.held(8), [(0, true), (1, false)]);
+        assert_eq!(bo.held(9), [(2, true), (3, false)]);
+        assert_eq!(bo.contacts.iter().map(Contact::is_stopped).collect::<Vec<_>>(), [true, false, false]);
+    }
+}
+
+/// What a refresh found is not put to contacts that changed since.
+#[test]
+fn an_old_refresh_changes_no_contact() {
+    let (mut world, mut app, first) = with_card(true);
+    let ana = contact(7, world.placed(ANA, 0, &first));
+    let (next, _) = records(&mut world, &mut app, &NEXT, Some((230, 1)));
+    let (_, state) = refreshed(&world, std::slice::from_ref(&ana));
+    let mut changed = vec![ana.clone(), contact(8, placed_at(&world, &next))];
+    assert_eq!(state.take_over(&mut changed), Err(Late));
+    let mut stopped = ana.clone();
+    stopped.trust.stopped = true;
+    assert_eq!(state.take_over(std::slice::from_mut(&mut stopped)), Err(Late));
+    assert!(changed[0].cards.len() == 1 && stopped.cards.len() == 1);
+    let mut same = [ana];
+    state.take_over(&mut same).unwrap();
+    assert_eq!(state.take_over(&mut same), Err(Late));
+    assert_eq!(same[0].cards.len(), 2);
+}
+
+// --- compared ---
+
+/// "Compared" is of one card. It stays with what comes without asking, and ends with a card by
+/// hand, also for one that got into the list in another way.
+#[test]
+fn compared_is_of_the_card_that_was_compared() {
+    let (mut world, mut app, first) = with_card(true);
+    let ana = world.placed(ANA, 0, &first);
+    let hash = |card: &PlacedCard| card.card.hash(&card.origin);
+    let mut bo = Looks::new();
+    asks(bo.at(&world.server(), Given::Card(&ana), AS_NEW)).by_hand(&mut bo.contacts).unwrap();
+    assert!(!bo.contacts[0].is_compared());
+    assert_eq!(bo.contacts[0].code_was_compared(&[7; 32]), Err(Late));
+    assert!(!bo.contacts[0].is_compared());
+    bo.contacts[0].code_was_compared(&hash(&ana)).unwrap();
+    assert!(bo.contacts[0].is_compared());
+
+    records(&mut world, &mut app, &NEXT, Some((220, 1)));
+    bo.follows(&world.server(), 7).takes.unwrap().put(&mut bo.contacts).unwrap();
+    assert!(bo.contacts[0].is_compared() && bo.contacts[0].cards.len() == 2);
+    // The old code was on the screen when the new card came.
+    assert_eq!(bo.contacts[0].code_was_compared(&hash(&ana)), Err(Late));
+
+    breaks(&mut world, &mut app, Some((230, 1)));
+    let (after, _) = records(&mut world, &mut app, &NEXT, Some((240, 1)));
+    let mut other = bo.contacts[0].clone();
+    other.cards.push(HeldCard { card: placed_at(&world, &after), by_hand: true });
+    assert!(!other.is_compared());
+    asks(bo.at(&world.server(), Given::Transaction(after), AS_ANA)).by_hand(&mut bo.contacts).unwrap();
+    assert!(!bo.contacts[0].is_compared());
+    assert!(bo.contacts[0].trust == Trust::default());
+    bo.contacts[0].code_was_compared(&hash(&placed_at(&world, &after))).unwrap();
+    assert!(bo.contacts[0].is_compared());
+
+    // Saved and read again, and what cannot be read.
+    let saved = serde_json::to_string(&bo.contacts[0].trust).unwrap();
+    let mut read = bo.contacts[0].clone();
+    read.trust = serde_json::from_str(&saved).unwrap();
+    assert!(read.is_compared() && !read.is_stopped());
+    for (text, stopped) in [
+        ("{}", false),
+        ("null", false),
+        ("true", false),
+        (r#"{"compared":true}"#, false),
+        (r#"{"compared":"yes","stopped":true}"#, true),
+        (r#"{"compared":"00","stopped":"maybe","new":1}"#, true),
+    ] {
+        read.trust = serde_json::from_str(text).unwrap();
+        assert_eq!((read.is_compared(), read.is_stopped()), (false, stopped), "{text}");
+    }
 }
 
 /// A card that belongs with one contact is not put to another, or two would share a chain and no
@@ -929,17 +1270,21 @@ fn the_card_of_one_contact_is_not_put_to_another() {
     let cys = world.records(CY, Some((202, 1)), &card(CY, 0, true), true);
     let cys = world.placed(CY, 0, &cys);
     let mut bo = Looks::with(ana);
-    bo.contacts.push(Contact { number: 9, cards: vec![HeldCard { card: cys, by_hand: true }] });
+    bo.contacts.push(contact(9, cys));
     let (next, _) = records(&mut world, &mut app, &NewCard { name: "Cy", ..NEXT }, Some((230, 1)));
     let server = world.server();
     for whose in [For::NewContact(8), For::Contact(9)] {
         assert!(matches!(bo.at(&server, Given::Transaction(next), whose), Ok(Looked::OfContact(7))));
     }
     assert!(bo.at(&server, Given::Transaction(next), AS_ANA).is_ok());
-    // Card 0 once more after a break, and one that only has a key in common.
+    // After a break: the next card, which no chain says is Ana's, and the same one once more.
     breaks(&mut world, &mut app, Some((240, 1)));
-    let (again, _) = records(&mut world, &mut app, &NEXT, Some((241, 1)));
+    let (after, _) = records(&mut world, &mut app, &NEXT, Some((241, 1)));
+    let (again, _) = records(&mut world, &mut app, &AGAIN, Some((242, 1)));
     bo.contacts[0].cards.push(HeldCard { card: placed_at(&world, &next), by_hand: false });
+    let asked = asks(bo.at(&world.server(), Given::Transaction(after), For::NewContact(8)));
+    assert_eq!(asked.why(), WhyAsked::NotTaken(NotTaken::NamedBy(7)));
+    bo.contacts[0].cards.push(HeldCard { card: placed_at(&world, &after), by_hand: true });
     let looked = bo.at(&world.server(), Given::Transaction(again), For::NewContact(8));
     assert!(matches!(looked, Ok(Looked::OfContact(7))), "{looked:?}");
     let mut bytes = card(2, 3, true).card().as_bytes().to_vec();
@@ -948,7 +1293,7 @@ fn the_card_of_one_contact_is_not_put_to_another() {
     let looked = bo.at(&world.server(), Given::Transaction(mixed), For::NewContact(8));
     assert!(matches!(looked, Ok(Looked::OfContact(7))), "{looked:?}");
     // The mailbox of the card in use, with other keys, is not the same card.
-    bytes[2..22].copy_from_slice(&script(ANA, RECEIVE, 2)[2..]);
+    bytes[2..22].copy_from_slice(&script(ANA, RECEIVE, 4)[2..]);
     let mixed = forged(&mut world, 2, &bytes);
     let asks = asks(bo.at(&world.server(), Given::Transaction(mixed), AS_ANA));
     assert!(!asks.same_keys());
@@ -970,12 +1315,30 @@ fn a_copied_card_is_never_taken_over() {
     let mut bo = Looks::with(ana.clone());
     for (id, same) in [(copy, true), (next, false)] {
         let looked = bo.at(&server, Given::Transaction(id), For::NewContact(8));
-        assert!(matches!(looked, Ok(Looked::OfContact(7))));
+        if same {
+            assert!(matches!(looked, Ok(Looked::OfContact(7))));
+        } else {
+            // Ana names this card, and it is not on Ana's chain: Ana can have copied it as well.
+            assert_eq!(asks(looked).why(), WhyAsked::NotTaken(NotTaken::NamedBy(7)));
+        }
         let asks = asks(bo.at(&server, Given::Transaction(id), AS_ANA));
         assert_eq!((asks.why(), asks.same_keys(), asks.card().name()), (WhyAsked::OtherChain, same, "Ana"));
         assert_ne!(asks.code(), short_code_words(&ana.card.hash(&ana.origin)));
     }
     assert!(bo.follows(&server, 7).takes.is_none());
+
+    // The person puts Cy's copy to a new contact all the same. Then Ana's real one goes to neither
+    // by itself, and is taken by hand once that contact is gone.
+    asks(bo.at(&server, Given::Transaction(next), For::NewContact(8))).by_hand(&mut bo.contacts).unwrap();
+    let real = world.records(ANA, Some((220, 1)), &card(ANA, 1, true), true);
+    let server = world.server();
+    assert!(matches!(bo.at(&server, Given::Transaction(real), AS_ANA), Ok(Looked::OfContact(8))));
+    let followed = bo.follows(&server, 7);
+    assert_eq!(followed.not_taken, Some(NotTaken::OfContact(8)));
+    followed.takes.unwrap().put(&mut bo.contacts).unwrap();
+    bo.contacts.pop();
+    asks(bo.at(&server, Given::Transaction(real), AS_ANA)).by_hand(&mut bo.contacts).unwrap();
+    assert_eq!(bo.held(7), [(0, true), (1, true)]);
 }
 
 /// Between the look and the yes the contacts changed.
@@ -1054,11 +1417,7 @@ fn a_server_that_hides_or_invents_moves_no_card() {
     let looked = {
         let mut server = world.server();
         server.spender.insert(coin(&first), told);
-        let net = ChainClient::new(&server, NET);
-        let contacts = Looks::with(ana.clone()).contacts;
-        let source = ChainSource::named("a");
-        let reader = Reader { net: &net, source, keys: keys(BO), own: &who(BO).own, contacts: &contacts };
-        look_at_card(&reader, &mut CardWalks::new(), Given::Transaction(next), AS_ANA)
+        Looks::with(ana.clone()).at(&server, Given::Transaction(next), AS_ANA)
     };
     assert_eq!(looked.unwrap_err(), unfinished(Unfinished::ChainNotChecked));
     // A step in a block before the one it spends from.
@@ -1188,7 +1547,7 @@ fn the_card_behind_a_note() {
         let mut server = world.server();
         change(&mut server);
         let net = ChainClient::new(&server, NET);
-        card_behind(&net, ChainSource::named("a"), world.tx(note), NET)
+        card_behind(&net, world.tx(note), NET)
     };
     let honest = |_: &mut Server| {};
     let (mut world, mut app, first) = with_card(true);
@@ -1237,7 +1596,7 @@ fn nothing_that_is_printed_shows_a_card() {
     shown.push(format!("{:?}", bo.at(&server, Given::Transaction(next), AS_ANA)));
     shown.push(format!("{:?}", bo.follows(&server, 7)));
     let net = ChainClient::new(&server, NET);
-    shown.push(format!("{:?}", card_behind(&net, ChainSource::named("a"), world.tx(&next), NET)));
+    shown.push(format!("{:?}", card_behind(&net, world.tx(&next), NET)));
     let mut file = PlacedCard { card: own.clone(), origin: [9; 36], carrier: next }.to_file();
     let why = bo.at(&server, Given::File(&file), AS_ANA).unwrap_err();
     shown.push(format!("{why:?} {why}"));

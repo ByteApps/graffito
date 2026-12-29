@@ -708,6 +708,19 @@ A reader that holds card `g` accepts a new card without asking only if **all** o
      it cannot bring in another key or mailbox, because condition 2 fixes them.
 5. If the promise of 7.8 is in force for the contact, the new card has it too.
 
+**Against the other cards.** `next` is only a hash that its owner chose, so the five conditions do not say that mailbox and
+keys are that owner's. A card that comes in passes these checks too, whether it is handed over or taken over without
+asking (here and in 7.8):
+
+- it has no mailbox, address or key of the reader's own notebook;
+- it has no mailbox and no key of a card that another contact has or had, or would get at the same time (then neither gets it);
+- without asking also: no newest card of another contact names it as `next` (7.8 brings the same keys and is free of this
+  one), and it has no mailbox and no key of another card that this contact had.
+
+The reader checks the cards in order. From the first that fails on it takes none, and it says that the contact's next card
+was not accepted. The card before it stays in use. This is remembered: nothing is taken over for that contact again before a
+person accepts a card by hand, also when the reason is gone.
+
 Then new notes go to the new mailbox and the new key, and "compared" carries over from the old card. If several cards
 followed each other, they are checked one after the other. If condition 3 gives *waiting for confirmation* or *not checked
 yet*, the old card stays in use until there is an answer.
@@ -807,7 +820,7 @@ a record that counts by 7.6 and is
   every byte of it, so this works too for a card that was only handed over; or
 - kind 03 with a card that passes 7.4, has the same first 1,302 bytes as the held one, and has bit 7 set.
 
-The held card is then the one with the promise, and "compared" stays. A card `g` + 1 accepted by 7.6 can bring the promise
+The held card is then the one with the promise, and "compared" stays, if the checks against the other cards in 7.6 pass. A card `g` + 1 accepted by 7.6 can bring the promise
 as well. To take these over in order, a reader looks at every record on its way.
 
 **In force at a note.** For each contact the reader keeps the cards it took over, with their transactions. The promise is

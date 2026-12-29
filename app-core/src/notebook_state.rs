@@ -68,6 +68,7 @@ use zeroize::Zeroizing;
 use crate::chain::places::{txid_hex, Spender, TxPlace};
 use crate::chain::{ChainClient, Transport};
 use crate::notebook_account::{Notebook, CHANGE, GAP, RECEIVE};
+use crate::notebook_cards::{Checks, NotTaken, Seen, Trust};
 use crate::notebook_keys::NotebookKeys;
 use crate::notebook_scan::{NotebookScan, ScannedTx, Whose};
 use crate::notebook_store::{Book, Entry, GoneCard, Marks, Settled, StoreError, FINAL};
@@ -356,8 +357,11 @@ pub struct ContactState {
     pub contact: u32,
     pub chain: ContactChain,
     /// Cards taken over without asking (7.6, 7.8) that [`Contact::cards`] does not have yet, in
-    /// order. The caller adds them with `by_hand: false`.
+    /// order. Only [`NotebookState::take_over`] adds them.
     pub taken: Vec<PlacedCard>,
+    /// Why the card after these was not taken over: "the next card of this contact was not
+    /// accepted". The card before it stays in use.
+    pub not_taken: Option<NotTaken>,
 }
 
 /// All that a refresh gives. No `Debug`: it has public texts of the owner.
@@ -380,6 +384,8 @@ pub struct NotebookState {
     pub gone_cards: Vec<GoneCard>,
     /// Some received notes were not tried yet, or a key could not be collected: refresh again.
     pub unfinished: bool,
+    /// The contacts it was made with.
+    pub(crate) of: Seen,
 }
 
 // --- what goes in ---
@@ -400,6 +406,8 @@ pub struct Contact {
     pub number: u32,
     /// Every card that was ever accepted for the contact, the oldest first (8.7).
     pub cards: Vec<HeldCard>,
+    /// Whether the code was compared. A new contact starts with the default.
+    pub trust: Trust,
 }
 
 /// What there is while the wallet is unlocked, all of one notebook.
@@ -1218,7 +1226,7 @@ impl Session {
         })
     }
 
-    /// What the notebook shows now. `source` names the server that `net` asks. `typed` is a name
+    /// What the notebook shows now. `source` is [`ChainClient::source`] of `net`. `typed` is a name
     /// that the owner says an own card had ([`CardsNotKnown::CannotName`]).
     ///
     /// The book is written for what is in final blocks ([`Book::settle`]) and for the list of own
@@ -1292,7 +1300,9 @@ impl Session {
         self.forget_what_is_gone(scan);
         let not_yet = self.open_all(&txs, keys, &mut answers);
         let lines = self.walk_all(&mut answers, source, contacts);
-        let known = known_cards(contacts, &lines);
+        let checks = Checks { own, scan, contacts };
+        let states = contact_states(&checks, &lines);
+        let known = known_cards(contacts, &lines, &states);
         let listed: BTreeMap<Txid, (&ScannedTx, &Note)> = txs.notes().map(|(id, t, note)| (*id, (t, note))).collect();
         let mut rows = Vec::new();
         for id in txs.list_order(listed.keys().copied()) {
@@ -1311,9 +1321,10 @@ impl Session {
             cards,
             not_made_here,
             notes: rows,
-            contacts: contacts.iter().map(|contact| contact_state(contact, &lines)).collect(),
+            contacts: states,
             gone_cards: book.gone_cards().cloned().collect(),
             unfinished: !not_yet.is_empty() || !self.to_collect.is_empty(),
+            of: Seen::of(contacts),
         })
     }
 
@@ -1947,9 +1958,9 @@ fn what_of(t: &ScannedTx, note: &Note, network: notes_core::Network, private: im
 }
 
 /// Every card that a contact has or had, and those that a walk takes over now.
-fn known_cards(contacts: &[Contact], all: &[Line<'_>]) -> Vec<(u32, KnownCard)> {
+fn known_cards(contacts: &[Contact], all: &[Line<'_>], states: &[ContactState]) -> Vec<(u32, KnownCard)> {
     let mut known = Vec::new();
-    for contact in contacts {
+    for (contact, state) in contacts.iter().zip(states) {
         // One line for each card taken by hand, in their order. It is the line of the cards after
         // it, too, up to the next one taken by hand, and so is its limit (8.7).
         let mut lines = all.iter().filter(|line| line.contact == contact.number);
@@ -1962,15 +1973,25 @@ fn known_cards(contacts: &[Contact], all: &[Line<'_>]) -> Vec<(u32, KnownCard)> 
             }
             known.push((contact.number, KnownCard { taken_instead, ..KnownCard::in_use(&held.card) }));
         }
-        let taken = contact_state(contact, all).taken;
-        known.extend(taken.iter().map(|card| (contact.number, KnownCard::in_use(card))));
+        known.extend(state.taken.iter().map(|card| (contact.number, KnownCard::in_use(card))));
     }
     known
 }
 
+/// One for each contact, in their order. No card is in it that does not pass the checks.
+fn contact_states(checks: &Checks<'_>, lines: &[Line<'_>]) -> Vec<ContactState> {
+    let mut states: Vec<_> = checks.contacts.iter().map(|contact| contact_state(contact, lines)).collect();
+    let refused = checks.cut_all(states.iter_mut().map(|state| &mut state.taken).collect());
+    states.iter_mut().zip(refused).for_each(|(state, why)| state.not_taken = why);
+    states
+}
+
+/// As the chain has it, before any check of the cards.
 fn contact_state(contact: &Contact, lines: &[Line<'_>]) -> ContactState {
-    let Some(line) = lines.iter().rev().find(|line| line.contact == contact.number) else {
-        return ContactState { contact: contact.number, chain: ContactChain::NotChecked, taken: Vec::new() };
+    let (contact_number, not_taken) = (contact.number, None);
+    let Some(line) = lines.iter().rev().find(|line| line.contact == contact_number) else {
+        let (chain, taken) = (ContactChain::NotChecked, Vec::new());
+        return ContactState { contact: contact_number, chain, taken, not_taken };
     };
     let chain = match line.end {
         // The walk went as far as the chain does.
@@ -1985,7 +2006,7 @@ fn contact_state(contact: &Contact, lines: &[Line<'_>]) -> ContactState {
     };
     let mut taken = taken_over(line.held, &line.whole.walk()).unwrap_or_default();
     taken.retain(|card| !contact.cards.iter().any(|held| held.card == *card));
-    ContactState { contact: contact.number, chain, taken }
+    ContactState { contact: contact_number, chain, taken, not_taken }
 }
 
 /// The list while the wallet is locked: from the saved scan, without a question to a server,

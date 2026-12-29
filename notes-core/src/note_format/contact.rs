@@ -147,6 +147,10 @@ fn with_the_promise(held: &Card, record: &CardRecord) -> Option<Card> {
 /// at the note or before it has it.
 ///
 /// It takes what `walk` has proven, however it ended.
+///
+/// THE CALLER CHECKS EACH, in order, against the other cards that the reader knows (7.6): what
+/// a card says of the next one is a hash that its owner chose. From the first one that fails
+/// on, none is taken over without asking.
 pub fn taken_over(held: &PlacedCard, walk: &Walk<'_>) -> Result<Vec<PlacedCard>, BuildError> {
     if walk.last().is_none() {
         return Ok(Vec::new());

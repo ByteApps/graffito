@@ -40,7 +40,7 @@ pub(crate) const PASSWORD: Option<(&str, PwCost)> = Some(("correct horse", PwCos
 pub(crate) const ANA: usize = 0;
 pub(crate) const BO: usize = 1;
 /// Ana's second notebook, and Bo's.
-const ANA2: usize = 2;
+pub(crate) const ANA2: usize = 2;
 pub(crate) const CY: usize = 3;
 
 pub(crate) struct Who {
@@ -562,6 +562,27 @@ impl Transport for &Server {
     }
 }
 
+/// The same server under a name.
+pub(crate) struct Named<'a>(pub(crate) &'a str, pub(crate) &'a Server);
+
+impl Transport for Named<'_> {
+    fn get_text(&self, path: &str) -> Result<String, Error> {
+        self.1.get_text(path)
+    }
+    fn post_text(&self, path: &str, body: String) -> Result<String, Error> {
+        self.1.post_text(path, body)
+    }
+    fn spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
+        self.1.spenders(coins)
+    }
+    fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
+        self.1.tx_places(txids)
+    }
+    fn source_name(&self) -> Option<String> {
+        Some(self.0.to_owned())
+    }
+}
+
 // --- the app of one of them ---
 
 struct Dir(PathBuf);
@@ -598,7 +619,7 @@ impl App {
 
     fn knows(mut self, number: u32, cards: &[(&PlacedCard, bool)]) -> Self {
         let cards = cards.iter().map(|(card, by_hand)| HeldCard { card: (*card).clone(), by_hand: *by_hand });
-        self.contacts.push(Contact { number, cards: cards.collect() });
+        self.contacts.push(Contact { number, cards: cards.collect(), trust: Trust::default() });
         self
     }
 
@@ -1988,8 +2009,13 @@ fn a_chain_that_fits_two_contacts_names_none() {
         let state = app.sees(&world);
         let is = |id: &Txid| (row(&state, id).sender, row(&state, id).not_sure);
         assert_eq!(is(&early), (from_chain(1), None), "{turned}");
-        for id in [&public, &tagged, &bare, &elsewhere] {
+        for id in [&public, &bare] {
             assert_eq!(is(id), none, "{turned}");
+        }
+        // The first contact does not get the card that the second one has, so its tag names one.
+        assert_eq!(state.contacts[usize::from(turned)].not_taken, Some(NotTaken::OfContact(2)));
+        for id in [&tagged, &elsewhere] {
+            assert_eq!(is(id), (from_tag(2), None), "{turned}");
         }
         assert_eq!(is(&locked), closed, "{turned}");
         assert_eq!(is(&claimed), (Sender::SaysItIsFrom(1), Some(NotSure::NotOnChain)), "{turned}");

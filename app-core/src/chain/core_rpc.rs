@@ -2311,6 +2311,10 @@ impl CoreRpcTransport {
 }
 
 impl Transport for CoreRpcTransport {
+    fn source_name(&self) -> Option<String> {
+        Some(format!("bitcoind {}", self.node_key()))
+    }
+
     /// "Nobody" is only what is in the node's set of unspent coins, with the waiting
     /// transactions counted. A coin that is not there was spent or never was.
     fn spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {

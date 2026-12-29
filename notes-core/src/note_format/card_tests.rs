@@ -912,3 +912,25 @@ fn a_received_note_is_tried_with_all_256_numbers() {
         assert_eq!(order, (0..=255).collect::<Vec<u8>>(), "{count}");
     }
 }
+
+/// A part of one of our cards in a card that is otherwise a stranger's: each part alone counts,
+/// under every number, and what is no mailbox and no key does not.
+#[test]
+fn a_part_of_an_own_card_is_known_in_a_strangers_one() {
+    let own = cards_of(0);
+    let theirs = cards_of(1).card(7, "", true).unwrap();
+    assert!(!own.shares_a_key(theirs.card()));
+    for number in [0, 7, 255] {
+        let ours = a_card(number, "", false);
+        assert!(own.shares_a_key(ours.card()));
+        for (part, counts) in [(2..22, true), (22..1_238, true), (1_238..1_270, true), (1_270..1_302, false)] {
+            // The last card names no next one, so that part of it makes no card.
+            if number == 255 && !counts {
+                continue;
+            }
+            let mut mixed = theirs.card().as_bytes().to_vec();
+            mixed[part.clone()].copy_from_slice(&ours.card().as_bytes()[part.clone()]);
+            assert_eq!(own.shares_a_key(&check(&mixed).unwrap()), counts, "{number} {part:?}");
+        }
+    }
+}

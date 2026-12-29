@@ -776,6 +776,10 @@ impl<T: Transport> Sealing<'_, '_, T> {
                     return Err(Refusal::RecordCardFirst);
                 }
                 let own = card.card().card();
+                // The note would go out without the proof that the owner wants (7.8).
+                if self.book.proof().is_on() && !own.has_promise() {
+                    return Err(Refusal::RecordCardFirst);
+                }
                 let keys = self.from.keys.cards().of_card(own.number());
                 let keys = keys.map_err(|_| BuildError::Seal(SealError::SenderProof))?;
                 let proof = own.has_promise().then_some(&keys.proof);
