@@ -54,6 +54,28 @@ object Ids {
     const val ENTROPY_DEVICE_ROW = "entropy-source.device-row"
     const val ENTROPY_DICE_ROW = "entropy-source.dice-row"
 
+    // The key's copy in the Google backup: the switch and its buttons, the questions about it, and the restore's two.
+    /** The switch, on the recovery phrase and import pages and in Settings (the action keeps its first name). */
+    const val SET_CLOUD_BACKUP = "ui.set-icloud-backup"
+    const val KEEP_CLOUD_BACKUP_OFF = "ui.keep-cloud-backup-off"
+    const val REMOVE_OTHER_CLOUD_BACKUP = "ui.remove-other-cloud-backup"
+    /** Opens the phone's own screen lock setting (Settings and Welcome). */
+    const val SET_SCREEN_LOCK = "ui.set-screen-lock"
+    const val MODAL_ASK_GOOGLE_BACKUP = "modal.ask-google-backup"
+    /** Both answers of the one question; a test picks one by its text. */
+    const val ANSWER_CLOUD_BACKUP_ASK = "ui.answer-cloud-backup-ask"
+    const val MODAL_REPLACE_GOOGLE_BACKUP = "modal.replace-google-backup"
+    const val CONFIRM_REPLACE_CLOUD_BACKUP = "ui.confirm-replace-cloud-backup"
+    const val MODAL_REMOVE_OTHER_GOOGLE_BACKUP = "modal.remove-other-google-backup"
+    const val CONFIRM_REMOVE_OTHER_CLOUD_BACKUP = "ui.confirm-remove-other-cloud-backup"
+    const val CANCEL_CLOUD_BACKUP_QUESTION = "ui.cancel-cloud-backup-question"
+    const val MODAL_RESTORE_FROM_BACKUP = "modal.restore-from-backup"
+    const val RESTORE_ACCOUNT_FIELD = "modal.restore-from-backup.account-field"
+    const val RESTORE_REFUSED = "modal.restore-from-backup.refused"
+    fun restoreNetwork(name: String) = "modal.restore-from-backup.network.$name"
+    const val CONFIRM_RESTORE = "ui.confirm-restore"
+    const val CANCEL_RESTORE = "ui.cancel-restore"
+
     // Dice.
     const val DICE_COUNT = "dice.count"
     /** The "Dice only" row, switch and words together. */
@@ -356,6 +378,9 @@ object Ids {
         OWN_RANDOMNESS, RANDOMNESS_FIELD, SAVED_KEY_NOTICE, KEY_LOST_CARD, KEY_LOST_RESTORE, KEY_LOST_CREATE, KEY_LOST_CONFIRM,
         KEY_LOST_CONFIRM_CREATE, ENTROPY_DEVICE_ROW, ENTROPY_DICE_ROW, QUIZ_WORD_1, QUIZ_WORD_2, QUIZ_WORD_3,
         IMPORT_FEEDBACK, ACCOUNTS_SHOW_MORE, ACCOUNT_NAME_FIELD,
+        SET_CLOUD_BACKUP, KEEP_CLOUD_BACKUP_OFF, REMOVE_OTHER_CLOUD_BACKUP, SET_SCREEN_LOCK, MODAL_ASK_GOOGLE_BACKUP, ANSWER_CLOUD_BACKUP_ASK,
+        MODAL_REPLACE_GOOGLE_BACKUP, CONFIRM_REPLACE_CLOUD_BACKUP, MODAL_REMOVE_OTHER_GOOGLE_BACKUP, CONFIRM_REMOVE_OTHER_CLOUD_BACKUP,
+        CANCEL_CLOUD_BACKUP_QUESTION, MODAL_RESTORE_FROM_BACKUP, RESTORE_ACCOUNT_FIELD, RESTORE_REFUSED, CONFIRM_RESTORE, CANCEL_RESTORE,
         DOOR_CREATE, DOOR_IMPORT, RESTORE_SAVED_KEY, STATUS, PICK_ENTROPY_SOURCE,
         DICE_COUNT, DICE_ONLY_SWITCH, DICE_FINGERPRINT, DICE_WARNING, DICE_UNDO, DICE_CONTINUE, DICE_CLEAR, OPEN_DICE_CLEAR_CONFIRM,
         BACKUP_WORDS, BACKUP_CONTINUE, REGENERATE_WORDS, COPY_TEXT, QUIZ_PROMPT, QUIZ_ANSWER, QUIZ_SUBMIT,

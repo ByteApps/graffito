@@ -1417,9 +1417,13 @@ conditions hold again.
   records the intent **missing**. Nothing is stored or cleared, also when a
   record for this id lands while the dialog is open or later. An off would
   clear that record without a word to the user.
-- **Back, or a tap outside** (dismissed), is no choice to delete anything: one
-  save drops the field and records the intent **missing**, whichever body was
-  shown. Nothing is stored or cleared.
+- **Back** (dismissed) is no choice to delete anything: one save drops the
+  field and records the intent **missing**, whichever body was shown. Nothing
+  is stored or cleared.
+- **A tap outside is no answer**: the dialog stays. It opens by itself over
+  the list and is asked only once, so a tap meant for a row would answer it
+  for good. For the same reason the buttons and Back count only once the
+  dialog has been up for half a second.
 
 With the intent missing, backup stays off, and Settings shows "copy from
 before" if a record for this id is there, with "Keep Google backup off" to
@@ -1948,8 +1952,8 @@ Keychain; Android: Block Store".
     `BackUp` runs the path of `SetIcloudBackup(true)`, its person check
     included; `NoThanks` is the button, and runs the path of
     `SetIcloudBackup(false)` only if the body shown named a copy, else it
-    records the intent missing; `Dismissed` is `NavBack` and a tap outside,
-    and always records it missing (section 3);
+    records the intent missing; `Dismissed` is `NavBack`, and always records
+    it missing. A tap outside sends nothing (section 3);
   - `KeepCloudBackupOff`, which saves the intent off while the switch is
     disabled (or in the copy-from-before state, section 4, step 5), bumps
     the generation and queues a clear (section 3);
@@ -2019,8 +2023,8 @@ Keychain; Android: Block Store".
   - `cloud_backup_info` empty, so the text shows in full under the row;
   - `cloud_backup_note`, one text in all three places: **"Google backup
     isn't ready yet. Lock this phone, then unlock it with your PIN, pattern
-    or password. If this message stays, check that backup is on in the
-    phone's settings."** When the last read found a key record for this
+    or password. If this message stays, check that Google backup is on in
+    the phone's settings."** When the last read found a key record for this
     key's id (the case right after a restore), Settings adds: **"Graffito
     leaves your key's copy there as it is."** (It does not know what Google
     did with the copy.)
@@ -2157,7 +2161,7 @@ The switch is labelled **Back up to your Google Account**.
 | Off, nothing found (intent missing, no key record for this id, `cloud_backup_other_key` false, and `key_backup_unsettled` is `Write`: an old save may still land, so nothing says "never backed up") | Settings | Google backup is off for this key. Turn it on to back it up. Keep your recovery phrase or key backup safe. (new, for design review) |
 | No screen lock (intent off, or pre-save) | first-run pages | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password now, or turn it on later in Settings. |
 | No screen lock (intent off) | Settings | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key. |
-| Not ready yet: lock present, check says no (any intent, or pre-save) | all three | Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that backup is on in the phone's settings. (In Settings, with a key record for this id, then: Graffito leaves your key's copy there as it is.) (new, for design review; section 5) |
+| Not ready yet: lock present, check says no (any intent, or pre-save) | all three | Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that Google backup is on in the phone's settings. (In Settings, with a key record for this id, then: Graffito leaves your key's copy there as it is.) (new, for design review; section 5) |
 | Intent on, Play services missing | Settings | Graffito can't reach Google backup: Google Play services is missing, turned off or out of date on this phone. Graffito leaves your key's copy there as it is. |
 | No Play services (intent off, or pre-save) | all three | Google backup is off: it needs Google Play services, which is missing, turned off or out of date on this phone. |
 | Check failed (only after a probe has actually failed) | first-run pages | Couldn't check Google backup. You can turn it on later in Settings. |
@@ -2247,9 +2251,9 @@ no Play services, and check failed (N7).
     so keep it safe. You can change this in Settings at any time."
   - Buttons: "Back up" and "No thanks".
   - Second body, when the last read found a key record for this key (a late
-    landing): the same text, ending with "No thanks removes the copy that is
-    already there." Only under this body does "No thanks" remove anything;
-    Back and a tap outside never do.
+    landing): the same text, then as a paragraph of its own "No thanks removes the
+    copy that is already there." Only under this body does "No thanks" remove anything;
+    Back never does, and a tap outside leaves the dialog open.
   - The words "locked with your screen lock" stand or fall with the on note.
     The notes on the copy above have the body without them.
 - **Create or import while only a backup exists:** the guard warning
@@ -2271,7 +2275,8 @@ no Play services, and check failed (N7).
     still have its recovery phrase or key backup." (revised for removal
     scope; for design re-review)
   - Buttons: "Replace key" in the error colour, and "Cancel".
-- **"Use a different key…" with backup on** adds: "This removes the key from
+- **"Use a different key…" with backup on, or with a copy that can still be
+  there** (Open findings, U3b), adds: "This removes the key from
   this phone now. Graffito then removes it from this phone's Google backup;
   keep Graffito installed until Welcome stops saying so. Your notes and
   funds stay on the chain; import the same key to get them back." (revised
@@ -2500,7 +2505,7 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     check: intent missing and zero stores, the record left in place, also
     when it lands while the dialog is open or after the answer, over later
     probes and a restart. Settings then shows "copy from before". `NavBack`
-    and a tap outside both send `Dismissed`.
+    sends `Dismissed`; a tap outside sends nothing.
   - **Nothing is cleared before the answer:** an import under `NotReady` with
     no record found, then a record for that id lands: boot, resume and unlock
     probes, under every answered result, make zero `storeBytes` calls
@@ -3348,6 +3353,13 @@ reviewer sees these again with those diffs.
   showed the off of a moment before, so the intent is saved as missing and
   `key_backup_ask` is not set. Nobody is asked later. Decide whether the one
   question, which now needs a save under `NotReady`, should cover this case too.
+- **What "Use a different key…" says of the backup (U3b):** the dialog adds
+  its sentence about the backup while the switch shows on or "Keep Google
+  backup off" is offered. A copy can also be there when neither is so. The
+  full condition is that a record of this key was found, or that the state
+  is not known; it needs a field of the shell. The sentence promises that
+  Graffito removes the copy, and nothing does yet: U3b must build that clear
+  together with the field, before the feature is turned on.
 - **O12 (U1/U3b; the tests of U3a are fixed):** some section 7 tests cannot fail as written; fix each
   so that reverting its rule turns it red. Drop the `KEY_NOT_FOUND`
   `deleteEntry` test unless a phone shows that error: on both emulators
