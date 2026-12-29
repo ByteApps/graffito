@@ -261,8 +261,19 @@ val stateVariantFixtures: Set<String> = setOf(
     "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
     "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
     "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
+    "nbk-notebook-faster", "nbk-write-empty", "nbk-write-several", "nbk-write-public",
+    "nbk-write-one-without-card", "nbk-write-address", "nbk-write-myself", "nbk-write-password",
+    "nbk-write-password-weak", "nbk-write-bring-card", "nbk-write-high-fee", "nbk-write-used-before",
+    "nbk-write-too-long", "nbk-write-no-bitcoin", "nbk-write-waits", "nbk-write-locked",
+    "nbk-write-no-longer-private", "nbk-write-long", "nbk-review-first", "nbk-review-public",
+    "nbk-review-public-nobody", "nbk-review-first-public", "nbk-review-myself", "nbk-review-password",
+    "nbk-review-brings-card", "nbk-review-high-fee", "nbk-review-waits-own", "nbk-review-waits-others",
+    "nbk-review-new-chain", "nbk-review-pay-again", "nbk-review-locked-until", "nbk-review-send-again",
+    "nbk-review-higher-fee", "nbk-review-stays", "nbk-review-problem", "nbk-review-text-not-shown",
+    "nbk-review-long", "nbk-sent-sending", "nbk-sent-not-sure", "nbk-sent-server-refused",
+    "nbk-faster-too-low", "nbk-faster-in-a-block", "nbk-faster-not-the-newest",
 )
 
-/** The fixtures that are one per route (the 31 screens). */
+/** The fixtures that are one per route (the 35 screens). */
 fun routeFixtureNames(): List<String> =
     uniffi.graffito_ffi.fixtureNames().filter { !it.startsWith("modal-") && it !in stateVariantFixtures }

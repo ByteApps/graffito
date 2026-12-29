@@ -134,6 +134,10 @@ mod tests {
             rt(&v.nbk_list);
             rt(&v.nbk);
             rt(&v.nbk_add_bitcoin);
+            rt(&v.nbk_write);
+            rt(&v.nbk_review);
+            rt(&v.nbk_sent);
+            rt(&v.nbk_faster);
         }
     }
 
@@ -184,6 +188,11 @@ mod tests {
             Action::Ui(UiAction::ConfirmRestore("signet".into(), "2".into())),
             Action::Ui(UiAction::CancelRestore),
             Action::Nbk(crate::NbkAction::Open(7)),
+            Action::Nbk(crate::NbkAction::NoteText("A note.".into())),
+            Action::Nbk(crate::NbkAction::NotePassword("a password".into())),
+            Action::Nbk(crate::NbkAction::RecipientSats("a".into(), 294)),
+            Action::Nbk(crate::NbkAction::SetReaders(crate::NbkReaders::Contacts)),
+            Action::Nbk(crate::NbkAction::Answer("a".into(), crate::NbkAsk::PayAgain, crate::NbkAnswer::PayAgain)),
             Action::Nbk(crate::NbkAction::Archive(7, true)),
             Action::Nbk(crate::NbkAction::ToldOfLost(vec!["a".into(), "b".into()])),
             Action::Nbk(crate::NbkAction::LetGoMissing(vec!["a".into()], Vec::new())),

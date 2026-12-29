@@ -46,7 +46,7 @@ pub fn snippet(newest: NbkNewest, text: &str) -> String {
     }
 }
 
-fn notice(title: &str, text: &str, way_out: NbkWayOut) -> NbkNotice {
+pub(super) fn notice(title: &str, text: &str, way_out: NbkWayOut) -> NbkNotice {
     let button = match way_out {
         NbkWayOut::Nothing => "",
         NbkWayOut::Unlock => "Unlock",

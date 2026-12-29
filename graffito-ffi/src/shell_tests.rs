@@ -145,6 +145,10 @@ fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         assert_eq!(app.nbk_list(), v.nbk_list, "{name}: nbk_list");
         assert_eq!(app.nbk(), v.nbk, "{name}: nbk");
         assert_eq!(app.nbk_add_bitcoin(), v.nbk_add_bitcoin, "{name}: nbk_add_bitcoin");
+        assert_eq!(app.nbk_write(), v.nbk_write, "{name}: nbk_write");
+        assert_eq!(app.nbk_review(), v.nbk_review, "{name}: nbk_review");
+        assert_eq!(app.nbk_sent(), v.nbk_sent, "{name}: nbk_sent");
+        assert_eq!(app.nbk_faster(), v.nbk_faster, "{name}: nbk_faster");
         assert_eq!(app.route(), v.ui.screen);
         assert_eq!(app.open_modals(), graffito_shell::open_modals(&v), "{name}");
         assert!(app.dispatched().is_empty());
