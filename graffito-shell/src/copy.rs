@@ -584,7 +584,11 @@ pub const GOOGLE_ON_FIRST_RUN: &str = concat!("Your key goes with this phone's G
 
 pub const GOOGLE_ON_SETTINGS: &str = "Saved at this phone's next Google backup. Graffito can't see when that happens.";
 
-pub const GOOGLE_ON_SETTINGS_DETAIL: &str = concat!("To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. ", google_risk!());
+pub const GOOGLE_ON_SETTINGS_DETAIL: &str = concat!("To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed.\n\n", google_risk!());
+
+/// In its place while the choice is on and the switch shows off but can be moved: no copy was
+/// seen there, so nothing speaks of one, or of turning this off.
+pub const GOOGLE_ON_NOT_THERE_DETAIL: &str = concat!("Graffito hasn't seen your key in this phone's Google backup yet. The switch shows on once it has. If you uninstall Graffito before that, a copy may still end up there. To get your key back on a new phone you'll need the same Google Account and this phone's screen lock.\n\n", google_risk!());
 
 pub const GOOGLE_INFO_TITLE: &str = "Google backup";
 
@@ -708,8 +712,9 @@ pub const SAVED_WALLET_COPY_STAYS: &str = "If this phone's Google backup holds a
 /// Its own first paragraph on a phone with no screen lock.
 pub const SAVED_KEY_BACKUP_REPLACE_NO_LOCK: &str = "To keep the saved key instead, tap Cancel and set a screen lock.";
 
-/// "Use a different key…" with backup on adds this.
-pub const USE_DIFFERENT_KEY_GOOGLE_ADDS: &str = "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back.";
+/// "Use a different key…" says this where a copy may be in the backup
+/// (`UiView::cloud_backup_copy_may_be_there`). It promises no removal: some copies stay.
+pub const USE_DIFFERENT_KEY_GOOGLE_ADDS: &str = "Graffito then removes this key's copy from this phone's Google backup if it can. The copy online goes the next time this phone backs up. A copy Graffito can't read, or one of a saved key that doesn't open, stays.\n\nKeep Graffito installed until Welcome no longer says it's removing the key. Your notes and funds stay on the chain. Import the same key to get them back.";
 
 /// `ui.status` while a confirmed erase looks at the saved key.
 pub const ERASE_CHECKING: &str = "Graffito is checking your saved key before it removes it…";

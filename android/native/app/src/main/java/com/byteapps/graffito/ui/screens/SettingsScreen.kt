@@ -147,7 +147,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsStatusBar(status: String) {
     if (status.isEmpty()) return
-    PinnedBar { PinnedStatus(status) }
+    PinnedBar { PinnedStatus(status, warning = isFailedErase(status)) }
 }
 
 // ---- building blocks ---------------------------------------------------------------------------
@@ -270,12 +270,15 @@ private fun Hint(text: String, color: androidx.compose.ui.graphics.Color = Mater
     Text(text, style = MaterialTheme.typography.bodySmall, color = color, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
-/** One sentence under a row, and an info button that opens the rest in a dialog. */
+/** One sentence under a row, after a warning icon with [warning], and an info button that opens the rest in a dialog. */
 @Composable
-internal fun InfoHint(text: String, title: String, detail: String, textBottom: Dp = 0.dp) {
+internal fun InfoHint(text: String, title: String, detail: String, textBottom: Dp = 0.dp, warning: Boolean = false) {
     var open by rememberSaveable(text) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f).padding(bottom = textBottom), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.weight(1f).padding(bottom = textBottom), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (warning) Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         IconButton(onClick = { open = true }, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Outlined.Info, contentDescription = "More about $title")
         }
@@ -709,11 +712,11 @@ private fun GeneralSection(dispatch: (Action) -> Unit) {
 /**
  * The reset confirmation (Modal.RESET_CONFIRM). Cancel is the shell's back; the confirmed step is `ResetIdentity`.
  * The protecting sentences come first. The words are kept short to fit at the largest font (GateSelfTest), and the
- * body scrolls so that nothing is cut off where they do not. With the Google backup on ([googleBackup]) it also says
- * that the copy there goes, and to keep the app until it has.
+ * body scrolls so that nothing is cut off where they do not. Where a copy of the key may be in the Google backup
+ * ([copyMayBeThere], the shell's answer) it also says what becomes of that one, and to keep the app until it is gone.
  */
 @Composable
-fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit, googleBackup: Boolean = false) {
+fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit, copyMayBeThere: Boolean = false) {
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.MODAL_RESET_CONFIRM),
@@ -727,10 +730,8 @@ fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit, googleBackup
                         Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                Text(
-                    if (googleBackup) GoogleBackupWords.USE_DIFFERENT_KEY_GOOGLE_ADDS else "Your notes and funds stay on the chain. Import the same keys to get them back.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val then = if (copyMayBeThere) GoogleBackupWords.USE_DIFFERENT_KEY_GOOGLE_ADDS else "Your notes and funds stay on the chain. Import the same keys to get them back."
+                for (paragraph in then.split("\n\n")) Text(paragraph, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {

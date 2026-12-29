@@ -728,8 +728,8 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
         }
         _ => return false,
     }
-    // As the shell says it: with a wallet open, unless the entry is known to hold no copy.
-    let no_copy = ["settings-google-off", "settings-google-off-no-lock", "settings-google-off-not-ready", "settings-google-removed",
+    // As the shell says it: with a wallet open, unless it is known that there is no copy and none was removed here.
+    let no_copy = ["settings-google-off", "settings-google-off-no-lock", "settings-google-off-not-ready",
         "settings-google-different-key", "modal-replace-google-backup", "modal-remove-other-google-backup", "modal-ask-google-backup"];
     v.ui.cloud_backup_copy_may_be_there = !matches!(v.ui.screen, BackupWords | ImportKey) && !no_copy.contains(&name);
     true

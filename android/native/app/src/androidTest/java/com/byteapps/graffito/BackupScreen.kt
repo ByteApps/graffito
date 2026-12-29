@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
@@ -163,6 +164,28 @@ class BackupScreen(private val rule: ComposeTestRule) {
         assertTrue("${root.description}: \"$last\" ends at $end, the body at ${view.bottom}", end <= view.bottom + 1f)
     }
 
+    /**
+     * Scrolls the page until [tag] ends where the page does and checks that the page ends above the pinned status line:
+     * all of the row's end can be read, however small the page is under a large title and over a long line.
+     */
+    fun assertEndsAboveTheStatus(tag: String) {
+        // By the row in it: the status line scrolls in itself too.
+        val page = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(tag)))
+        val row = { rule.onNodeWithTag(tag).fetchSemanticsNode() }
+        val end = { row().let { it.positionInWindow.y + it.size.height } }
+        val bottom = page.fetchSemanticsNode().boundsInWindow.bottom
+        val by = end() - bottom
+        page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
+        rule.waitUntil(WAIT_MS) { Math.abs(end() - bottom) <= 1.5f }
+        rule.waitForIdle()
+        val status = rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode().boundsInWindow
+        assertTrue("$tag ends at ${end()}, the page at $bottom, the status line starts at ${status.top}", end() <= bottom + 1.5f && bottom <= status.top)
+        val shown = row().boundsInWindow
+        assertEquals("the end of $tag is in sight", end(), shown.bottom, 1.5f)
+        val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        assertTrue("$tag shows ${shown.height / density} dp", shown.height / density >= 48.dp.value)
+    }
+
     /** The dialog with the detail of the switch, by its hint. It has no id of its own. */
     fun openBackupInfo() {
         rule.onNode(hasContentDescription("More about Google backup")).performScrollTo()
@@ -181,6 +204,12 @@ class BackupScreen(private val rule: ComposeTestRule) {
 
 /** The bodies and titles that a test looks for by their words. */
 internal const val BACKUP_LABEL = "Back up to your Google Account"
+
+/** What the question before an erase adds where a copy may be in the backup, by its paragraphs. */
+internal val RESET_WITH_A_COPY = listOf(
+    "Graffito then removes this key's copy from this phone's Google backup if it can. The copy online goes the next time this phone backs up. A copy Graffito can't read, or one of a saved key that doesn't open, stays.",
+    "Keep Graffito installed until Welcome no longer says it's removing the key. Your notes and funds stay on the chain. Import the same key to get them back.",
+)
 
 /** A shell text's paragraphs, each a text of its own on the screen. */
 internal fun paragraphs(text: String) = text.split("\n\n")

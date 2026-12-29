@@ -57,6 +57,8 @@ class GoogleBackupScreensTest {
         return r.first().layoutInput.style.color.alpha
     }
 
+    private val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+
     private val switchFixtures = listOf("backup-words-google-checking") + WORDS_SWITCHES + IMPORT_SWITCHES + SETTINGS_SWITCHES
 
     @Test fun theSwitchShowsWhatTheShellSaysInEveryState() {
@@ -74,11 +76,9 @@ class GoogleBackupScreensTest {
             assertEquals(name, 1f, alphaOf(v.ui.cloudBackupNote), 0.01f)
             assertEquals(name, if (v.ui.icloudEnabled) 1f else 0.38f, alphaOf(BACKUP_LABEL), 0.01f)
             // The warning icon (20 dp and a gap of 8) pushes the reason in from the title's edge, only while removing.
-            if (v.ui.cloudBackupInfo.isEmpty()) {
-                fun left(t: String) = rule.onNodeWithText(t, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
-                val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
-                assertEquals("$name: the icon", if (v.ui.cloudBackupRemoving) 28f else 0f, (left(v.ui.cloudBackupNote) - left(BACKUP_LABEL)) / density, 1f)
-            }
+            // The same where the reason is the hint's, under the row.
+            fun left(t: String) = rule.onNodeWithText(t, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+            assertEquals("$name: the icon", if (v.ui.cloudBackupRemoving) 28f else 0f, (left(v.ui.cloudBackupNote) - left(BACKUP_LABEL)) / density, 1f)
             if (v.ui.icloudEnabled) s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(!v.ui.icloudBackup))) else row.assertIsNotEnabled()
             // The buttons are in Settings only, each by its own field.
             val here = v.ui.screen == Route.SETTINGS
@@ -125,11 +125,39 @@ class GoogleBackupScreensTest {
     @Test fun theHintInSettingsOpensTheDetail() {
         val v = s.fixture("settings-google-on")
         s.launch(v)
-        assertEquals("the detail is behind the button", 0, texts(v.ui.cloudBackupInfo))
+        val (what, risk) = paragraphs(v.ui.cloudBackupInfo)
+        assertTrue(risk, risk.startsWith("If you remove this phone's screen lock"))
+        assertEquals("the detail is behind the button", 0, texts(what) + texts(risk))
         rule.onNode(androidx.compose.ui.test.hasContentDescription("More about Google backup")).settledClick(rule)
-        rule.waitUntil(WAIT_MS) { texts(v.ui.cloudBackupInfo) == 1 }
+        // The risk is a paragraph of its own.
+        rule.waitUntil(WAIT_MS) { texts(what) == 1 && texts(risk) == 1 }
+        val (first, second) = listOf(what, risk).map { rule.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode() }
+        assertEquals(12f, (second.positionInRoot.y - first.positionInRoot.y - first.size.height) / density, 1f)
         rule.onNodeWithText("Close").settledClick(rule)
-        rule.waitUntil(WAIT_MS) { texts(v.ui.cloudBackupInfo) == 0 }
+        rule.waitUntil(WAIT_MS) { texts(what) + texts(risk) == 0 }
+    }
+
+    /** The choice is on while the switch shows off: the risk is said there too. */
+    @Test fun theRiskIsSaidWhileTheSwitchShowsOff() {
+        val v = s.fixture("settings-google-on-not-ready")
+        s.launch(v)
+        rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).assertIsNotSelected()
+        s.openBackupInfo()
+        for (text in paragraphs(v.ui.cloudBackupInfo)) assertEquals(text, 1, texts(text))
+        rule.onNodeWithText("Close").settledClick(rule)
+    }
+
+    /** An erase that failed has the warning icon (20 dp and a gap of 8) before its line; the other two lines have none. */
+    @Test fun aFailedEraseHasTheWarningIcon() {
+        s.launch(s.fixture("settings-erase-checking"))
+        fun left(name: String): Float {
+            val v = s.fixture("settings-erase-$name")
+            s.show(v)
+            rule.onNodeWithText(v.ui.status).assertExists()
+            return rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode().positionInRoot.x / density
+        }
+        val plain = left("checking")
+        for ((name, icon) in listOf("too-long" to 28f, "not-saved" to 28f, "not-confirmed" to 0f)) assertEquals(name, icon, left(name) - plain, 1f)
     }
 
     @Test fun welcomeShowsTheShellsNoteAndItsDoors() {
@@ -351,20 +379,27 @@ class GoogleBackupScreensTest {
     @Test fun aDifferentKeySaysMoreWhileACopyCanBeInTheBackup() {
         val on = s.fixture("settings-google-on")
         fun reset(v: ScreenViews) = v.copy(modals = listOf(Modal.RESET_CONFIRM))
-        val adds = "keep Graffito installed until Welcome stops saying so"
+        val adds = RESET_WITH_A_COPY
+        val plain = "Your notes and funds stay on the chain. Import the same keys to get them back."
         s.launch(reset(on))
-        fun said() = rule.onAllNodes(hasText(adds, substring = true), useUnmergedTree = true).fetchSemanticsNodes().size
-        assertEquals(1, said())
-        // The switch shows off, and a copy of this key can be there.
-        for (name in listOf("copy-from-before", "on-no-play-services", "on-not-ready", "removing-no-lock")) {
+        fun inReset(text: String) = rule.onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag(Ids.MODAL_RESET_CONFIRM)), useUnmergedTree = true).fetchSemanticsNodes().size
+        fun said() = adds.sumOf(::inReset)
+        assertEquals(2, said())
+        // It promises no removal that may not happen.
+        assertTrue(adds.first(), "if it can" in adds.first() && "stays" in adds.first())
+        // The switch shows off, and a copy of this key can be there. By the shell's field alone: three of these offer
+        // no "Keep Google backup off".
+        for (name in listOf("copy-from-before", "on-no-play-services", "on-not-ready", "removing-no-lock", "removing", "removed", "unreadable")) {
             val v = s.fixture("settings-google-$name")
             assertEquals("$name shows off", false, v.ui.icloudBackup)
             s.show(reset(v))
-            assertEquals(name, 1, said())
+            assertEquals(name, 2, said())
+            assertEquals(name, 0, inReset(plain))
         }
-        for (off in listOf(s.fixture("settings-google-off"), s.fixture("settings"), on.copy(ui = on.ui.copy(cloudBackupLabel = "")))) {
+        for (off in listOf(s.fixture("settings-google-off"), s.fixture("settings"), on.copy(ui = on.ui.copy(cloudBackupCopyMayBeThere = false)))) {
             s.show(reset(off))
             assertEquals(0, said())
+            assertEquals(1, inReset(plain))
         }
     }
 }

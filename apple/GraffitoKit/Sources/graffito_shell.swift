@@ -13173,7 +13173,7 @@ public struct UiView: Equatable, Hashable {
     /**
      * `in`. The detail of Settings' info hint for the row, with the risk: there while the
      * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
-     * Empty on the first-run pages. When it is non-empty the row has no supporting text:
+     * Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
      * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
      * with it.
      */
@@ -13245,12 +13245,13 @@ public struct UiView: Equatable, Hashable {
     /**
      * `in`. A copy of the key saved on this phone may be in this phone's Google backup,
      * also while the switch shows off: for the question before an erase. Unknown counts
-     * as true, and so does a backup that is only paused: the copy was removed because the
-     * screen lock is gone, and the choice is still on. False: without Google's backup; with no wallet open; for a lost key, whose
-     * copy an erase leaves alone; and once a read showed no entry, a removed one or
-     * another key's, with no store about this key open. After a removal the copy online
-     * goes with the phone's next backup, which nobody can see. True is no promise that an
-     * erase removes it: a copy that Graffito can't read stays.
+     * as true, and so does a copy that was removed on this phone, by the owner or because
+     * the screen lock is gone: the one online goes with the phone's next backup, which
+     * nobody can see. False: without Google's backup; with no wallet open; for a lost key,
+     * whose copy an erase leaves alone; and once a read showed no copy of this key, with
+     * no store about it open and none removed here. True is no promise that an erase
+     * removes it: a copy that Graffito can't read stays, and so does the one of a saved
+     * key that doesn't open.
      */
     public var cloudBackupCopyMayBeThere: Bool
 
@@ -13613,7 +13614,7 @@ public struct UiView: Equatable, Hashable {
         /**
          * `in`. The detail of Settings' info hint for the row, with the risk: there while the
          * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
-         * Empty on the first-run pages. When it is non-empty the row has no supporting text:
+         * Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
          * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
          * with it.
          */cloudBackupInfo: String, 
@@ -13671,12 +13672,13 @@ public struct UiView: Equatable, Hashable {
         /**
          * `in`. A copy of the key saved on this phone may be in this phone's Google backup,
          * also while the switch shows off: for the question before an erase. Unknown counts
-         * as true, and so does a backup that is only paused: the copy was removed because the
-         * screen lock is gone, and the choice is still on. False: without Google's backup; with no wallet open; for a lost key, whose
-         * copy an erase leaves alone; and once a read showed no entry, a removed one or
-         * another key's, with no store about this key open. After a removal the copy online
-         * goes with the phone's next backup, which nobody can see. True is no promise that an
-         * erase removes it: a copy that Graffito can't read stays.
+         * as true, and so does a copy that was removed on this phone, by the owner or because
+         * the screen lock is gone: the one online goes with the phone's next backup, which
+         * nobody can see. False: without Google's backup; with no wallet open; for a lost key,
+         * whose copy an erase leaves alone; and once a read showed no copy of this key, with
+         * no store about it open and none removed here. True is no promise that an erase
+         * removes it: a copy that Graffito can't read stays, and so does the one of a saved
+         * key that doesn't open.
          */cloudBackupCopyMayBeThere: Bool) {
         self.screen = screen
         self.status = status

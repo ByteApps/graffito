@@ -78,7 +78,9 @@ internal object GoogleBackupWords {
     const val GOOGLE_REPLACE_CONFIRM = "Replace key"
     /** One text in the shell; the dialog shows its first sentence as the title. */
     const val GOOGLE_REMOVE_OTHER_QUESTION = "Remove that copy from this phone's Google backup? Make sure you still have its recovery phrase or key backup."
-    const val USE_DIFFERENT_KEY_GOOGLE_ADDS = "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back."
+    const val USE_DIFFERENT_KEY_GOOGLE_ADDS = "Graffito then removes this key's copy from this phone's Google backup if it can. The copy online goes the next time this phone backs up. A copy Graffito can't read, or one of a saved key that doesn't open, stays.\n\nKeep Graffito installed until Welcome no longer says it's removing the key. Your notes and funds stay on the chain. Import the same key to get them back."
+    const val ERASE_CHECK_TOO_LONG = "Checking your saved key took too long, so nothing was removed. Try again."
+    const val ERASE_NOT_STARTED = "Couldn't save the change, so nothing was removed. Try again."
     const val RESTORE_ACCOUNT_REFUSED = "That account number doesn't work. Enter a whole number. If you never chose an account, it is 0."
     const val RESTORE_STORED_NOT_OPENED = "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again."
     const val RESTORE_NETWORK_REFUSED = "This key doesn't work on that network. Choose another one."
@@ -95,6 +97,9 @@ internal fun openScreenLockSetting(context: Context): Boolean =
         val intent = Intent(action).setClassName(own.packageName, own.name)
         try { context.startActivity(intent); true } catch (e: ActivityNotFoundException) { false } catch (e: SecurityException) { false }
     }
+
+/** An erase that was confirmed and then failed, so the key is still here. Not a check that the owner did not pass. */
+internal fun isFailedErase(status: String): Boolean = status == GoogleBackupWords.ERASE_CHECK_TOO_LONG || status == GoogleBackupWords.ERASE_NOT_STARTED
 
 /** Whether this build and phone have the switch at all: without its label the shell offers nothing. */
 private fun offered(ui: UiView): Boolean = ui.cloudBackupLabel.isNotEmpty()
@@ -149,7 +154,8 @@ internal fun GoogleBackupCard(ui: UiView, dispatch: (Action) -> Unit) {
 internal fun GoogleBackupSettings(ui: UiView, dispatch: (Action) -> Unit, onSetScreenLock: () -> Unit) {
     if (!offered(ui)) return
     BackupSwitch(ui, dispatch)
-    if (ui.cloudBackupInfo.isNotEmpty()) InfoHint(ui.cloudBackupNote, GoogleBackupWords.GOOGLE_INFO_TITLE, ui.cloudBackupInfo, textBottom = 12.dp)
+    // The note is the hint's then, and so is its warning icon.
+    if (ui.cloudBackupInfo.isNotEmpty()) InfoHint(ui.cloudBackupNote, GoogleBackupWords.GOOGLE_INFO_TITLE, ui.cloudBackupInfo, textBottom = 12.dp, warning = ui.cloudBackupRemoving)
     // The text of a TextButton starts 12 dp inside it: it lines up with the row's own 16.
     Column(Modifier.padding(horizontal = 4.dp)) {
         val button = Modifier.heightIn(min = 48.dp)

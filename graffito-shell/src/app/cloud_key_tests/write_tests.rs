@@ -1059,12 +1059,13 @@ fn an_erase_of_a_lost_key_keeps_the_copy() {
 }
 
 /// `UiView::cloud_backup_copy_may_be_there`, by what is known: false only where a read
-/// showed that there is none.
+/// showed that there is none, and none was removed on this phone.
 #[test]
 fn whether_a_copy_can_be_there() {
     let none = BackupFields { key_backup_id: Some(id(X)), ..Default::default() };
     let off = BackupFields { key_cloud_backup: Some(false), ..none.clone() };
     let marked = |fields: &BackupFields, m| BackupFields { key_backup_unsettled: Some(m), ..fields.clone() };
+    let removed = |of: &str| BackupFields { key_backup_cleared_here: Some(id(of)), ..off.clone() };
     let paused = BackupFields { key_backup_cleared_here: Some(id(X)), key_backup_written_here: None, ..on(X) };
     let not_asked = BackupStamp { availability: Unknown, state: Entry::None, fresh: false };
     let (x, y, later) = (Entry::Live(id(X)), Entry::Live(id(Y)), Entry::Foreign(id("later")));
@@ -1086,11 +1087,15 @@ fn whether_a_copy_can_be_there() {
         ("unreadable", none.clone(), stamp(Available, later), false, true),
         ("nobody has asked", none.clone(), not_asked, false, true),
         ("off, nothing there", off.clone(), stamp(Available, Entry::None), false, false),
-        ("off, removed", off.clone(), stamp(Available, Entry::Cleared), false, false),
+        ("off, removed on this phone", removed(X), stamp(Available, Entry::Cleared), false, true),
+        ("off, removed, and nothing there", removed(X), stamp(Available, Entry::None), false, true),
+        ("no choice, removed on this phone", BackupFields { key_cloud_backup: None, ..removed(X) }, stamp(Available, Entry::Cleared), false, true),
+        ("another key's was removed, this one never had a copy", removed(Y), stamp(Available, Entry::Cleared), false, false),
+        ("no choice, another key's was removed", BackupFields { key_cloud_backup: None, ..removed(Y) }, stamp(Available, Entry::Cleared), false, false),
         ("on, not ready, nothing there", on(X), stamp(NotReady, Entry::None), false, false),
         ("paused, removed", paused.clone(), stamp(NoScreenLock, Entry::Cleared), false, true),
         ("a lock again, not ready yet", paused.clone(), stamp(NotReady, Entry::Cleared), false, true),
-        ("off after it was paused", BackupFields { key_cloud_backup: Some(false), ..paused.clone() }, stamp(NoScreenLock, Entry::Cleared), false, false),
+        ("off after it was paused", BackupFields { key_cloud_backup: Some(false), ..paused.clone() }, stamp(NoScreenLock, Entry::Cleared), false, true),
         ("another key's", none.clone(), stamp(Available, y), false, false),
         ("another key's is being removed", marked(&none, Unsettled::Clear(id(Y))), stamp(Unknown, y), false, false),
     ];
@@ -1135,10 +1140,11 @@ fn whether_a_copy_can_be_there() {
     }
 }
 
-/// The same through a real store: until a clear reads back the copy counts as there, and
+/// The same through a real store: a copy that this phone removed still counts, for the one
+/// online goes only with the phone's next backup. A key that never had one never does, and
 /// an erase takes the answer with the wallet.
 #[test]
-fn a_copy_counts_as_there_until_its_clear_reads_back() {
+fn a_copy_removed_here_still_counts() {
     let may = |p: &Phone| p.st.view.ui.cloud_backup_copy_may_be_there;
     let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
     mem.next_store(StoreMode::Late { after: 100, lands: true, end: Ok(()) });
@@ -1146,7 +1152,19 @@ fn a_copy_counts_as_there_until_its_clear_reads_back() {
     assert!(!p.st.view.ui.icloud_backup && holds(&mem, X) && may(&p));
     mem.settle();
     p.resume();
-    assert!(is_cleared(&mem) && !may(&p));
+    assert!(is_cleared(&mem) && may(&p) && p.note() == copy::GOOGLE_REMOVED);
+    let mut p = p.restart();
+    p.st.apply_unlock_result(Ok(Some(X.to_string().into())));
+    p.st.view.ui.screen = Route::Settings;
+    p.probe();
+    assert!(may(&p), "after a restart too");
+
+    // A new wallet with the backup off, over the tombstone of the one before.
+    for tombstone in [false, true] {
+        let none = BackupFields { key_cloud_backup: Some(false), key_backup_written_here: None, ..on(X) };
+        let (p, _mem) = Phone::open(X, none, |mem| if tombstone { mem.put(&keychain::tombstone(), false) });
+        assert!(!may(&p), "tombstone={tombstone}: it never had a copy");
+    }
 
     let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
     mem.set_screen_lock(Ok(false));
@@ -1155,7 +1173,7 @@ fn a_copy_counts_as_there_until_its_clear_reads_back() {
     assert!(is_cleared(&mem) && may(&p), "paused: it comes back with a lock");
     p.tap(UiAction::KeepCloudBackupOff);
     p.work();
-    assert!(is_cleared(&mem) && !may(&p), "off");
+    assert!(is_cleared(&mem) && may(&p), "off");
 
     let (mut p, _mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
     p.erase();
@@ -1203,7 +1221,75 @@ fn after_a_restore_settings_says_the_risk_while_not_ready() {
     p.tap(UiAction::KeepCloudBackupOff);
     p.work_past_the_limit();
     assert!(is_cleared(&mem));
-    assert_eq!((p.st.view.ui.cloud_backup_info.as_str(), p.st.view.ui.cloud_backup_copy_may_be_there), ("", false));
+    assert_eq!((p.st.view.ui.cloud_backup_info.as_str(), p.st.view.ui.cloud_backup_copy_may_be_there), ("", true));
+}
+
+/// The choice is on, no copy was seen, and the switch shows off and can be moved: a tap turns
+/// it on, so the detail neither says "turn this off" nor speaks of a copy that is there.
+#[test]
+fn the_detail_of_a_switch_that_shows_off_is_its_own() {
+    let mut seen = 0;
+    let off = BackupFields { key_cloud_backup: None, key_backup_written_here: None, ..on(X) };
+    let mut check = |p: &Phone, case: &str| {
+        let u = &p.st.view.ui;
+        assert!(!u.icloud_backup && u.icloud_enabled, "{case}: {}", p.note());
+        assert_eq!(p.fields().key_cloud_backup, Some(true), "{case}");
+        assert_eq!(u.cloud_backup_info, copy::GOOGLE_ON_NOT_THERE_DETAIL, "{case}");
+        seen += 1;
+    };
+    // The key does not open for the write.
+    let (mut p, _mem) = Phone::open(X, off.clone(), |_| ());
+    keychain::delete_secret(p.account).unwrap();
+    p.switch(true);
+    assert_eq!(p.note(), copy::GOOGLE_KEY_NOT_OPEN);
+    check(&p, "not open");
+    // It is being saved, and nothing was seen yet.
+    let (mut p, _mem) = Phone::open(X, off, |_| ());
+    p.tap(UiAction::SetIcloudBackup(true));
+    assert_eq!(p.note(), copy::GOOGLE_SAVING);
+    check(&p, "saving");
+    p.work();
+    assert!(p.st.view.ui.icloud_backup, "{}", p.note());
+    assert_eq!(p.st.view.ui.cloud_backup_info, copy::GOOGLE_ON_SETTINGS_DETAIL, "seen");
+    // Another key's record is in its place.
+    let (p, _mem) = Phone::open(X, on(X), |mem| mem.put(&record(Y), true));
+    assert_eq!(p.note(), copy::GOOGLE_DIFFERENT_KEY);
+    check(&p, "another key's");
+    assert_eq!(seen, 3);
+    for claims in ["turn this off", "Uninstalling Graffito doesn't remove the copy", "Keep Google backup off"] {
+        assert!(!copy::GOOGLE_ON_NOT_THERE_DETAIL.contains(claims), "{claims}");
+    }
+}
+
+/// Every way that opens a wallet in the app names its key, so the risk is said in Settings
+/// for each: an import, a restore, an unlock at the start, and a change of the network.
+#[test]
+fn every_way_to_a_wallet_says_the_risk() {
+    let said = |p: &mut Phone, way: &str| {
+        p.st.view.ui.screen = Route::Settings;
+        p.settle();
+        assert!(p.st.ident.is_some(), "{way}");
+        assert_ne!(p.st.view.ui.cloud_backup_info, "", "{way}");
+    };
+    let (mut p, _mem) = Phone::real(None, BackupFields::default());
+    p.probe();
+    p.import(X);
+    said(&mut p, "import");
+    let to = if p.st.network == Network::Signet { "regtest" } else { "signet" };
+    p.tap(SettingsAction::SetNetwork(to.into()));
+    said(&mut p, "another network");
+    let (mut p, _mem) = Phone::real(None, BackupFields::default());
+    p.probe();
+    let _ = p.create();
+    said(&mut p, "create");
+    let (mut p, mem) = Phone::real(None, BackupFields::default());
+    mem.put(&record(X), true);
+    p.probe();
+    p.continue_with_saved();
+    p.tap(UiAction::ConfirmRestore(NET.as_str().into(), "0".into()));
+    said(&mut p, "restore");
+    let (mut p, _mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    said(&mut p, "unlock");
 }
 
 /// Whoever turns the backup on has read when Google may get the copy as plain text:
@@ -1211,11 +1297,22 @@ fn after_a_restore_settings_says_the_risk_while_not_ready() {
 #[test]
 fn every_text_that_turns_it_on_names_both_risks() {
     let ask = [copy::GOOGLE_ASK_BODY, copy::GOOGLE_ASK_BODY_COPY_THERE];
-    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL]) {
+    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL]) {
         for part in ["without end-to-end encryption", "remove this phone's screen lock", "while Google backup isn't ready"] {
             assert!(text.contains(part), "{part}: {text}");
         }
     }
+    // In the detail it is a paragraph of its own.
+    for text in [copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL] {
+        let (_, risk) = text.split_once("\n\n").expect("two paragraphs");
+        assert!(risk.starts_with("If you remove this phone's screen lock") && !risk.contains("\n"), "{text}");
+    }
+    // An erase promises no removal that may not happen.
+    let (what, then) = copy::USE_DIFFERENT_KEY_GOOGLE_ADDS.split_once("\n\n").expect("two paragraphs");
+    for part in ["if it can", "The copy online goes the next time this phone backs up", "can't read", "doesn't open, stays"] {
+        assert!(what.contains(part), "{part}: {what}");
+    }
+    assert!(then.starts_with("Keep Graffito installed until Welcome"));
     // The restore turns it on too: a short line that names the page which has the rest.
     assert!(copy::RESTORE_KEEPS_BACKUP.contains("stays on. See Settings"));
     // What an answer removes is the first thing read.

@@ -81,9 +81,20 @@ class GoogleBackupLargeFontTest {
         s.openBackupInfo()
         // Its end is the sentence about the risk.
         org.junit.Assert.assertTrue("Google may get the copy without end-to-end encryption" in on.ui.cloudBackupInfo)
-        s.scrollToTheEnd(isDialog(), on.ui.cloudBackupInfo)
+        val risk = paragraphs(on.ui.cloudBackupInfo).last()
+        s.scrollToTheEnd(isDialog(), risk)
         rule.onNodeWithText("Close").settledClick(rule)
-        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasText(on.ui.cloudBackupInfo)).fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasText(risk)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** The choice is on and the switch shows off: the hint, its detail with the risk and the button under it. */
+    @Test fun theChoiceIsOnAndNotReady() {
+        val v = s.fixture("settings-google-on-not-ready")
+        launch(v)
+        s.openBackupInfo()
+        s.scrollToTheEnd(isDialog(), paragraphs(v.ui.cloudBackupInfo).last())
+        rule.onNodeWithText("Close").settledClick(rule)
+        s.tap(Ids.KEEP_CLOUD_BACKUP_OFF, ui(UiAction.KeepCloudBackupOff))
     }
 
     /** An erase says each of its lines in the bar at the bottom, and the list still ends above it. */
@@ -93,6 +104,7 @@ class GoogleBackupLargeFontTest {
             val v = s.fixture(name)
             s.show(v)
             s.assertWhollyShown(v.ui.status)
+            s.assertEndsAboveTheStatus(Ids.OPEN_ACCOUNT_PICKER)
             s.tap(Ids.OPEN_RESET_CONFIRM, ui(UiAction.OpenResetConfirm))
         }
     }
@@ -177,11 +189,13 @@ class GoogleBackupLargeFontTest {
         s.tap(Ids.CANCEL_CLOUD_BACKUP_QUESTION, ui(UiAction.CancelCloudBackupQuestion))
     }
 
-    @Test fun aDifferentKeyWithTheBackupOn() {
-        launch(s.fixture("settings-google-on").copy(modals = listOf(Modal.RESET_CONFIRM)))
-        s.scrollToTheEnd(Ids.MODAL_RESET_CONFIRM, "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back.")
-        s.tap(Ids.RESET_IDENTITY, Action.Modals(ModalsAction.ResetIdentity))
-        rule.onNode(hasText("Cancel")).settledClick(rule)
+    @Test fun aDifferentKeyWithACopyAndWithout() {
+        for ((name, last) in listOf("settings-google-on" to RESET_WITH_A_COPY.last(), "settings-google-off" to "Your notes and funds stay on the chain. Import the same keys to get them back.")) {
+            launch(s.fixture(name).copy(modals = listOf(Modal.RESET_CONFIRM)))
+            s.scrollToTheEnd(Ids.MODAL_RESET_CONFIRM, last)
+            s.tap(Ids.RESET_IDENTITY, Action.Modals(ModalsAction.ResetIdentity))
+            s.tap(Ids.NAV_BACK, ui(UiAction.NavBack), "Cancel")
+        }
     }
 
     /** With the keyboard up as well: the account is typed by a tap on the field. */

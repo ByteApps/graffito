@@ -746,7 +746,8 @@ impl State {
 
     /// `UiView::cloud_backup_copy_may_be_there`, for the question before an erase: false only
     /// if a read showed that no copy of the saved key is there, no store about it is open and
-    /// the backup is not merely paused.
+    /// none was removed on this phone: Google's copy online stays until the phone's next
+    /// backup, which nobody can see.
     /// Wider than [`Self::copy_of_saved_key_may_be_there`]: a record this build cannot read
     /// may be this key's, and so may any, while the id of the saved key is not known. No I/O.
     pub(super) fn backup_may_hold_saved_key(&self, stamp: BackupStamp) -> bool {
@@ -765,11 +766,9 @@ impl State {
             Entry::Live(there) => ours(there),
             Entry::Unread | Entry::Foreign(_) | Entry::Synced => true,
         };
-        // Cleared for the screen lock alone: the choice is still on, so it comes back by
-        // itself, and the copy online may not be gone yet.
-        let f = &self.keys.cloud.fields;
-        let paused = saved.is_some_and(|id| choice(f) == Some((id, true)) && f.key_backup_cleared_here == Some(id));
-        !stamp.fresh || found || open_store || paused
+        // Turned off, or paused for the screen lock: the copy online may not be gone yet.
+        let removed_here = saved.is_some() && self.keys.cloud.fields.key_backup_cleared_here == saved;
+        !stamp.fresh || found || open_store || removed_here
     }
 
     pub(super) fn copy_of_saved_key_may_be_there(&self) -> bool {
@@ -802,13 +801,19 @@ impl State {
         };
         // By the choice, not by what the switch shows: the risk is there while it shows off.
         let chosen_on = self.backup_key().is_some_and(|id| choice(&self.keys.cloud.fields) == Some((id, true)));
+        let info = match chosen_on {
+            false => "",
+            // Off and free to move: no copy was seen, and a tap turns it on, not off.
+            true if shown.enabled && !shown.on => copy::GOOGLE_ON_NOT_THERE_DETAIL,
+            true => copy::GOOGLE_ON_SETTINGS_DETAIL,
+        };
         self.icloud_backup = shown.on;
         let ui = &mut self.view.ui;
         ui.icloud_backup = shown.on;
         ui.icloud_enabled = shown.enabled;
         ui.cloud_backup_label = copy::GOOGLE_BACKUP_SWITCH.into();
         ui.cloud_backup_note = shown.note;
-        ui.cloud_backup_info = if chosen_on { copy::GOOGLE_ON_SETTINGS_DETAIL } else { "" }.into();
+        ui.cloud_backup_info = info.into();
         ui.cloud_backup_removing = shown.removing;
         ui.cloud_backup_can_set_lock = shown.no_lock;
         ui.cloud_backup_can_keep_off = shown.can_keep_off;

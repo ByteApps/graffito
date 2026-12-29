@@ -8,12 +8,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import com.byteapps.graffito.ui.addressLine
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -116,21 +118,22 @@ fun StatusLine(status: String, modifier: Modifier = Modifier) {
  * The shell's message inside a [PinnedBar]: always in view, above the keyboard. It wraps and takes the height it needs,
  * up to 40% of the screen ([PINNED_STATUS_MIN] with the keyboard up, so a large font still leaves room for the field).
  * A longer one scrolls in itself, with an arrow under it while more is below. Nothing without a message.
- * [error]: it is known to be one, and is coloured as [StatusLine] is.
+ * [error]: it is known to be one, and is coloured as [StatusLine] is. [warning]: a warning icon stands before it.
  */
 @Composable
-fun PinnedStatus(status: String, tag: String = Ids.STATUS, error: Boolean = false) {
+fun PinnedStatus(status: String, tag: String = Ids.STATUS, error: Boolean = false, warning: Boolean = false) {
     if (status.isEmpty()) return
     val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val share = (LocalConfiguration.current.screenHeightDp * 0.4f).dp
     val max = if (keyboardUp) PINNED_STATUS_MIN else maxOf(PINNED_STATUS_MIN, share)
     val scroll = rememberScrollState()
     Column {
-        Column(Modifier.heightIn(max = max).verticalScroll(scroll).padding(horizontal = screenMargin(), vertical = 12.dp)) {
+        Row(Modifier.heightIn(max = max).verticalScroll(scroll).padding(horizontal = screenMargin(), vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (warning) Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
             // Not [StatusLine]: that one is error-coloured, and the shell does not say which of its messages are errors
             // (a sync that finishes while Settings is open is one of them).
             Text(
-                status, Modifier.fillMaxWidth().testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
+                status, Modifier.weight(1f).testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
