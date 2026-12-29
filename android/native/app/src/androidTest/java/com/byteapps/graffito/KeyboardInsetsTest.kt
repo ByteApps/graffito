@@ -172,31 +172,33 @@ class KeyboardInsetsTest {
     @Test fun closingTheKeyboardOverTheImportFieldIsLeavingItOnce() {
         val left: Action = Action.ImportKey(ImportKeyAction.ImportFieldLeft)
         fun sent() = model.app.dispatched().count { it == left }
+        // The system moves the keyboard in real time, a `delay` in the app runs on the clock of the test: both have to pass.
+        fun quiet() { SystemClock.sleep(QUIET_MS); rule.mainClock.advanceTimeBy(QUIET_MS) }
         launch("import-key")
         rule.onNodeWithTag(Ids.IMPORT_FIELD).assertIsDisplayed()
-        SystemClock.sleep(QUIET_MS)
+        quiet()
         assertEquals("an open page", 0, sent())
         rule.onNodeWithTag(Ids.IMPORT_FIELD).settledClick(rule)
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextInput("abandon")
         forceKeyboardUp()
         assertTrue("the keyboard did not come up", imeVisibleNow())
-        SystemClock.sleep(QUIET_MS)
+        quiet()
         assertEquals("the keyboard is up", 0, sent())
         TestEnv.systemBack()
         rule.waitUntil(10_000) { sent() == 1 }
         rule.onNodeWithTag(Ids.IMPORT_FIELD).assertIsFocused()
-        SystemClock.sleep(QUIET_MS)
+        quiet()
         assertEquals("one closing", 1, sent())
         assertEquals("no text goes with it, and no other one was sent", 1, model.app.inputs().size)
 
         forceKeyboardUp()
         assertTrue("the keyboard did not come up again", imeVisibleNow())
-        SystemClock.sleep(QUIET_MS)
+        quiet()
         scenario!!.moveToState(Lifecycle.State.CREATED)
-        SystemClock.sleep(QUIET_MS)
+        quiet()
         assertEquals("the app went to the background", 1, sent())
         scenario!!.moveToState(Lifecycle.State.RESUMED)
-        SystemClock.sleep(QUIET_MS)
+        quiet()
         assertEquals("and came back", 1, sent())
     }
 
