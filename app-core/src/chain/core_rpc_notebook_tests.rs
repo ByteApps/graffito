@@ -92,6 +92,8 @@ impl Node {
         mock.set("createwallet", MockResponse::Ok(json!("w")));
         mock.set("getindexinfo", MockResponse::Ok(json!({"txindex": {}})));
         mock.set("getdescriptorinfo", MockResponse::Ok(json!({"checksum": "abc"})));
+        mock.set("getnetworkinfo", MockResponse::Ok(json!({"version": 310_100})));
+        mock.set("getmempoolinfo", MockResponse::Ok(json!({"loaded": true})));
         mock.script("getblockchaininfo", with(|w, _| {
             MockResponse::Ok(json!({"pruned": w.pruned, "pruneheight": 500, "blocks": 900, "initialblockdownload": false}))
         }));
@@ -194,6 +196,39 @@ fn notebooks_are_registered_in_one_import_and_only_once() {
     node.register(&[0, 3], 0).unwrap();
     assert_eq!(node.imports()[1].as_array().unwrap().len(), 1);
     node.register(&[], 0).unwrap();
+}
+
+/// Core older than 24 says nothing of a move inside a notebook. Nothing is imported there, also
+/// not if the notebook was searched for before.
+#[test]
+fn a_node_that_lists_no_moves_is_refused_and_says_why() {
+    let node = Node::start();
+    node.register(&[0], 0).unwrap();
+    for version in [json!({"version": 239_900}), json!({"version": "31"}), json!({})] {
+        node.0.set("getnetworkinfo", MockResponse::Ok(version.clone()));
+        for number in [0, 1] {
+            let why = node.register(&[number], 0).unwrap_err();
+            if version["version"].is_u64() {
+                assert!(matches!(&why, Error::Http(text) if text.contains("Bitcoin Core 24")), "{why}");
+            }
+        }
+        assert_eq!(node.imports().len(), 1);
+    }
+    node.0.set("getnetworkinfo", MockResponse::Ok(json!({"version": 240_000})));
+    node.register(&[1], 0).unwrap();
+}
+
+/// What waits may have come while the wallet was not open: the wallet learns of it once the node
+/// has read its mempool.
+#[test]
+fn a_node_that_still_reads_its_mempool_is_scanned_later() {
+    let node = Node::start();
+    for info in [json!({"loaded": false}), json!({})] {
+        node.0.set("getmempoolinfo", MockResponse::Ok(info));
+        assert!(matches!(node.register(&[0], 0), Err(Error::Transport(_))));
+    }
+    node.0.set("getmempoolinfo", MockResponse::Ok(json!({"loaded": true})));
+    node.register(&[0], 0).unwrap();
 }
 
 #[test]
@@ -420,6 +455,9 @@ fn node_with(unspent: &Made, waiting: &[&Made]) -> MockRpcServer {
     mock.set("getblockchaininfo", MockResponse::Ok(json!({"initialblockdownload": false, "blocks": 9})));
     mock.set("getindexinfo", MockResponse::Ok(json!({})));
     mock.set("getwalletinfo", code(-18));
+    mock.set("getmempoolinfo", MockResponse::Ok(json!({"loaded": true})));
+    mock.set("getnettotals", MockResponse::Ok(json!({"timemillis": 5_000_000})));
+    mock.set("uptime", MockResponse::Ok(json!(4_000)));
     let unspent = unspent.id.clone();
     mock.script("gettxout", move |p| {
         assert_eq!(p[2], true, "waiting spends count");
@@ -464,6 +502,34 @@ fn a_core_node_that_still_loads_the_chain_says_nothing() {
     let mock = node_with(&coins[0], &[]);
     mock.set("getblockchaininfo", MockResponse::Ok(json!({"initialblockdownload": true, "blocks": 9})));
     assert_eq!(client(&mock).who_spent(&[coins[0].coin(0)]).unwrap(), [Spender::NotKnown]);
+}
+
+/// While the saved mempool is read, a coin that a waiting transaction spends looks unspent, and
+/// the transaction itself unknown. Neither is said then.
+#[test]
+fn a_core_node_that_still_reads_its_mempool_says_neither_nobody_nor_not_known() {
+    let coins = strangers(2);
+    let mock = node_with(&coins[0], &[&coins[1]]);
+    mock.set("gettransaction", code(-5));
+    let nobody = || client(&mock).who_spent(&[coins[0].coin(0)]);
+    let place = |of: &Made| client(&mock).tx_places(&[of.txid]);
+    assert_eq!((nobody().unwrap(), place(&coins[0]).unwrap()), (vec![Spender::Nobody], vec![TxPlace::NotKnown]));
+    for info in [json!({"loaded": false}), json!({})] {
+        mock.set("getmempoolinfo", MockResponse::Ok(info));
+        assert!(matches!(nobody(), Err(Error::Transport(_))));
+        assert!(matches!(place(&coins[0]), Err(Error::Transport(_))));
+        // What is there is there.
+        assert_eq!(place(&coins[1]).unwrap(), [TxPlace::Waiting]);
+    }
+    // Started again after it said that it has read all.
+    mock.set("getmempoolinfo", MockResponse::Ok(json!({"loaded": true})));
+    let asked = AtomicU32::new(0);
+    mock.script("uptime", move |_| {
+        let again = asked.fetch_add(1, Ordering::Relaxed) % 2 == 1;
+        MockResponse::Ok(json!(if again { 10 } else { 4_000 }))
+    });
+    assert!(matches!(nobody(), Err(Error::Transport(_))));
+    assert!(matches!(place(&coins[0]), Err(Error::Transport(_))));
 }
 
 #[test]

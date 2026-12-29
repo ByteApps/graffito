@@ -1911,6 +1911,8 @@ fn core_rpc_notfound_requires_txindex_not_just_rpc_code_minus5() {
 #[test]
 fn core_rpc_confirmed_tx_json_is_cached_but_a_pending_one_is_never_served_stale() {
     let mock = common::mock_rpc::MockRpcServer::start();
+    // A node of before Core 24, which is asked with `listtransactions`.
+    mock.set("getnetworkinfo", common::mock_rpc::MockResponse::Ok(serde_json::json!({"version": 230_000})));
     let txid = "ab".repeat(32);
     let addr = "bcrt1pmockaddressfortxcachetest0000000000000000000000000000";
 
@@ -2008,6 +2010,8 @@ fn core_rpc_confirmed_tx_json_is_cached_but_a_pending_one_is_never_served_stale(
 #[test]
 fn core_rpc_tx_json_cache_is_bounded() {
     let mock = common::mock_rpc::MockRpcServer::start();
+    // A node of before Core 24, which is asked with `listtransactions`.
+    mock.set("getnetworkinfo", common::mock_rpc::MockResponse::Ok(serde_json::json!({"version": 230_000})));
     let addr = "bcrt1pmockaddressforcachecaptest0000000000000000000000000000000";
 
     mock.set("createwallet", common::mock_rpc::MockResponse::Ok(serde_json::json!({"name": "graffito-watch"})));

@@ -223,8 +223,12 @@ impl ChainClient<AnyTransport> {
     /// give as many as are known at once. `since` is 0 for every notebook that may have a
     /// history: only for one that was made just now is it another time.
     ///
-    /// [`Error::Transport`] while the node still searches, or gave no answer: ask again
-    /// later. A search that failed or was cut short starts again with the next call.
+    /// [`Error::Http`], with a text for the person, for a node that cannot carry a notebook
+    /// of this format: older than Core 24, whose wallet does not list a move inside a
+    /// notebook, or without the old blocks that must be searched.
+    ///
+    /// [`Error::Transport`] while the node still searches or loads its waiting
+    /// transactions, or gave no answer: ask again later. A search that failed or was cut short starts again with the next call.
     pub fn register_notebooks(&self, notebooks: &[&Notebook], since: u64) -> Result<(), Error> {
         let AnyTransport::Core(node) = &self.transport else {
             return Ok(());
@@ -487,7 +491,8 @@ impl<T: Transport> ChainClient<T> {
     /// block it knows only with its `txospenderindex` (Core 31, off by default);
     /// without it a coin spent in a block is [`Spender::NotKnown`], one of the
     /// notebook too: those spends are in [`crate::notebook_scan::NotebookScan::spends`].
-    /// A node that still loads the chain says nothing.
+    /// A node that still loads the chain says nothing, and one that still loads its waiting
+    /// transactions gives [`Error::Transport`].
     pub fn who_spent(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
         let found = self.transport.spenders(coins)?;
         one_each(found.len(), coins.len())?;
@@ -503,7 +508,8 @@ impl<T: Transport> ChainClient<T> {
     /// Esplora and Electrum give the position with a merkle proof, checked against the
     /// header that the same server gives. Core finds the transaction in its block, for
     /// which it needs its `txindex`; without one it knows only the transactions of the
-    /// watched addresses, and those that wait.
+    /// watched addresses, and those that wait. While it still loads those, a transaction
+    /// that it does not have is [`Error::Transport`].
     pub fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
         let found = self.transport.tx_places(txids)?;
         one_each(found.len(), txids.len())?;
