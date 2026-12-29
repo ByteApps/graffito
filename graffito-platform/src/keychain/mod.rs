@@ -116,6 +116,8 @@ const _: () = {
     wipes_on_drop(load_secret_protected);
     wipes_on_drop(load_secret_gated);
     wipes_on_drop(reveal_secret);
+    const fn quiet_too<T: zeroize::ZeroizeOnDrop>(_: fn(&str) -> Result<Option<T>, String>) {}
+    quiet_too(load_secret_quiet);
 };
 
 #[cfg(target_vendor = "apple")]

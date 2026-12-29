@@ -974,7 +974,7 @@ Views {
         welcome_answers: 0,
         welcome_busy: false,
         saved_key_from_backup: true,
-        saved_key_note: "A saved key was found in your backup.",
+        saved_key_note: "A saved key was found in your backup. If you restore it, its Google backup stays on. Google may get the copy without end-to-end encryption if you remove this phone's screen lock, or while Google backup isn't ready. If you remove the lock, open Graffito soon after, so that it can remove the copy.",
         saved_key_blocked_reason: "",
         saved_key_damaged: false,
     },

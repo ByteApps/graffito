@@ -118,7 +118,7 @@ impl Vault {
     /// from this phone's own key store, without a prompt, and is wiped here.
     fn run(&self, job: Job, removed: &[BackupId], wanted: impl FnOnce() -> bool) -> Ended {
         match job {
-            Job::Write { id, ack } => match keychain::load_secret_protected(self.account, boot_keys::BOOT_REASON) {
+            Job::Write { id, ack } => match keychain::load_secret_quiet(self.account) {
                 Ok(Some(text)) if backup_id(&text) == id => {
                     in_a_test!(self, f => Ended::Wrote(f.write(&text, ack, removed, wanted)));
                     Ended::Wrote(keychain::cloud_backup_write(self.account, &text, ack, removed, wanted))
@@ -130,6 +130,15 @@ impl Vault {
                 Ended::Cleared(keychain::cloud_backup_clear(self.account, id, why, anyway, wanted))
             }
         }
+    }
+
+    /// WORKER. The saved key opens, without a prompt, and is the one with this id.
+    fn opens(&self, id: BackupId) -> bool {
+        #[cfg(test)]
+        if let Some(f) = &self.fake {
+            f.opens(); // noted, and then the real one, with the keychain in memory
+        }
+        matches!(keychain::load_secret_quiet(self.account), Ok(Some(text)) if backup_id(&text) == id)
     }
 
     fn remove_invalidated(&self) -> Result<bool, String> {
@@ -230,6 +239,8 @@ pub(in crate::app) struct CloudKey {
     unopened: Option<Entry>,
     probe: Probe,
     queue: Queue,
+    /// A confirmed erase waits for the look at the saved key.
+    erasing: Option<person::EraseMark>,
 }
 
 impl CloudKey {
@@ -502,6 +513,7 @@ impl State {
         cloud.unopened = None;
         cloud.queue.start_anew();
         cloud.queue.by_user = false;
+        cloud.queue.tell_if_kept_out = matches!(how, Bind::New { .. });
         cloud.queue.bind_is_due = true;
         true
     }
@@ -707,6 +719,10 @@ impl State {
         let damaged = offered && self.keys.cloud.unopened.is_some();
         let locked_out = offered && !damaged && stamp.availability == Availability::NoScreenLock;
         let removing = !offered && self.removes_previous_key(stamp);
+        // The restore turns the backup on without another word.
+        let keeps_on = offered && self.offered_record(stamp).is_some_and(|id| {
+            bound(&self.keys.cloud.fields, id, Bind::Restored, stamp.availability).key_cloud_backup == Some(true)
+        });
         let o = &mut self.view.onboarding;
         if offered || o.saved_key_from_backup {
             o.saved_key_present = offered;
@@ -714,18 +730,22 @@ impl State {
         o.saved_key_from_backup = offered;
         o.saved_key_damaged = damaged;
         o.saved_key_note = match (offered, damaged) {
-            (false, _) if removing => crate::copy::GOOGLE_REMOVING_PREVIOUS,
-            (false, _) => "",
-            (true, true) => crate::copy::SAVED_KEY_BACKUP_DAMAGED,
-            (true, false) => crate::copy::SAVED_KEY_FROM_BACKUP_NOTE,
-        }
-        .into();
+            (false, _) if removing => crate::copy::GOOGLE_REMOVING_PREVIOUS.into(),
+            (false, _) => String::new(),
+            (true, true) => crate::copy::SAVED_KEY_BACKUP_DAMAGED.into(),
+            (true, false) => crate::copy::saved_key_from_backup_note(keeps_on),
+        };
         o.saved_key_blocked_reason = if locked_out { crate::copy::SAVED_KEY_BACKUP_NO_LOCK } else { "" }.into();
     }
 
-    /// The question before a new key replaces the one in the backup.
+    /// The question before a new key replaces the one in the backup, or this phone's own,
+    /// whose copy in the backup then stays.
     pub(in crate::app) fn show_backup_replace_warning(&mut self) {
+        let own = self.shows_google_backup() && !self.keys.cloud.no_local_key && self.copy_of_saved_key_may_be_there();
         let o = &mut self.view.onboarding;
+        if own && o.create_replaces_saved && !o.saved_key_from_backup {
+            o.create_replace_warning = format!("{}\n\n{}", o.create_replace_warning, crate::copy::SAVED_WALLET_COPY_STAYS);
+        }
         if !o.saved_key_from_backup || !o.create_replaces_saved || o.key_lost {
             return;
         }
@@ -753,7 +773,18 @@ impl State {
                 Route::ImportKey => available,
                 _ => return,
             };
-        self.show_backup_state(stamp, on, off_before);
+        // A record that the new key does not take the place of: nobody is asked about it.
+        let kept_out = self.ident.is_none()
+            && match (stamp.state, &self.view.import_key) {
+                (Entry::Live(there) | Entry::Foreign(there), import) => {
+                    // On the import page only once it names a key.
+                    let other = self.view.ui.screen != Route::ImportKey
+                        || (import.import_ready && backup_id(import.import_text.as_str()) != there);
+                    other && !self.keys.cloud.is_listed(there) && self.offered_record(stamp) != Some(there)
+                }
+                _ => false,
+            };
+        self.show_backup_state(stamp, on, off_before, kept_out);
     }
 
     // ---- the restore ----

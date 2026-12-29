@@ -67,10 +67,27 @@ impl Phone {
         &self.st.view.ui.cloud_backup_note
     }
 
-    fn erase(&mut self) {
+    /// Both taps, up to the look at the saved key.
+    fn confirm_erase(&mut self) {
         self.tap(UiAction::OpenResetConfirm);
         assert!(self.st.view.ui.show_reset_confirm);
         self.tap(ModalsAction::ResetIdentity);
+    }
+
+    fn erase(&mut self) {
+        self.confirm_erase();
+        assert!(self.st.ident.is_some(), "nothing goes before the look");
+        let job = self.ask_next();
+        assert_eq!(self.calls().last(), Some(&"opens"));
+        self.apply(job);
+    }
+
+    /// What the check says from now on, and the app has asked.
+    fn check_says(&mut self, mem: &MemBlockStore, availability: Availability) {
+        mem.set_screen_lock(Ok(availability != NoScreenLock));
+        mem.set_end_to_end(if availability == Unknown { Err(NO_ANSWER) } else { Ok(availability == Available) });
+        self.resume();
+        assert_eq!(self.backup.stamp().availability, availability);
     }
 }
 
@@ -108,7 +125,7 @@ fn one_look_gives_at_most_one_store() {
         assert_eq!(plain(f, Available, Entry::Unread), None);
     }
     // On: stored while the check says yes, and only then.
-    for state in [Entry::None, Entry::Cleared, Entry::Damaged] {
+    for state in [Entry::None, Entry::Cleared] {
         assert_eq!(plain(&on, Available, state), write, "{state:?}");
         assert_eq!(plain(&on, NotReady, state), None);
         assert_eq!(plain(&on, NoScreenLock, state), None);
@@ -283,19 +300,24 @@ fn a_failed_write_is_no_off() {
     }
 }
 
-/// Another build writes over every store: it gives up, and says it is not on.
+/// No store is seen to land: it gives up for this process, and says neither that the
+/// backup failed nor that it is off, for the record may be there.
 #[test]
 fn a_store_that_never_reads_back_is_given_up() {
-    let (mut p, mem) = Phone::open(X, on(X), |mem| {
-        for _ in 0..9 {
-            mem.next_store(StoreMode::Wrong(b"graffito-backup-v1\nid="));
+    let cleared = || StoreMode::Wrong(b"graffito-backup-v1\ncleared\n");
+    let lost = || StoreMode::Error { error: CallError::Suspended, lands: false };
+    for (what, mode) in [("another build clears it", &cleared as &dyn Fn() -> StoreMode), ("the connection is lost", &lost)] {
+        let (mut p, mem) = Phone::open(X, on(X), |mem| (0..9).for_each(|_| mem.next_store(mode())));
+        for _ in 0..6 {
+            assert_ne!(p.st.view.ui.toast_text, copy::GOOGLE_TURN_ON_FAILED, "{what}");
+            p.resume();
         }
-    });
-    for _ in 0..6 {
-        p.resume();
+        assert_eq!(stores(&mem).len(), 3, "{what}");
+        assert_eq!((p.note(), p.st.view.ui.icloud_backup), (copy::GOOGLE_NOT_KNOWN, false), "{what}");
+        assert_eq!(p.st.view.ui.toast_text, copy::GOOGLE_NOT_KNOWN, "{what}");
+        assert_eq!(p.fields().key_cloud_backup, Some(true), "{what}: the choice stands");
+        mem.settle();
     }
-    assert_eq!(stores(&mem).len(), 3);
-    assert_eq!((p.note(), p.st.view.ui.icloud_backup), (copy::GOOGLE_NOTHING_FOUND, false));
 }
 
 // ---- the check ----
@@ -408,6 +430,9 @@ fn a_removed_lock_clears_only_with_the_key_at_hand() {
         assert!(holds(&mem, X) && stores(&mem).is_empty(), "{other:?}");
         let tries = p.calls().iter().filter(|c| **c == "clear").count();
         assert!((1..=3).contains(&tries), "{tries} tries");
+        // It stays, so no line says that it is going.
+        assert_eq!(p.note(), format!("{} {}", copy::GOOGLE_NO_LOCK_SETTINGS, copy::GOOGLE_NOT_READY_COPY_KEPT), "{other:?}");
+        assert!(!p.st.view.ui.cloud_backup_removing && p.st.view.ui.cloud_backup_can_set_lock);
     }
 }
 
@@ -588,6 +613,138 @@ fn another_keys_record_needs_a_yes() {
     assert!(!p.st.view.ui.cloud_backup_other_key);
 }
 
+/// A new key over the one saved on this phone, whose copy is in the backup: the question
+/// before it says that the copy stays, the page of the new key that this one is not backed
+/// up yet, a line says so once it is open, and Settings has the way out.
+#[test]
+fn a_new_key_over_a_saved_one_says_what_stays() {
+    let off = BackupFields { key_cloud_backup: Some(false), key_backup_unsettled: Some(Unsettled::Clear(id(X))), ..on(X) };
+    for (fields, create, read) in [(on(X), true, true), (on(X), false, true), (off, false, true), (on(X), false, false)] {
+        let case = format!("on={:?} create={create} read={read}", fields.key_cloud_backup);
+        let (mut p, mem) = Phone::real(Some(X), fields);
+        mem.put(&record(X), true);
+        p.backup.set(stamp(Available, if read { Entry::Live(id(X)) } else { Entry::Unread }));
+        p.settle();
+        let warning = format!("{}\n\n{}", copy::SAVED_WALLET_REPLACE_WARNING, copy::SAVED_WALLET_COPY_STAYS);
+        assert_eq!(p.st.view.onboarding.create_replace_warning, warning, "{case}");
+        p.tap(OnboardingAction::CreateAcknowledgeReplace);
+        let note = if read { copy::GOOGLE_FIRST_RUN_OTHER_KEY } else { copy::GOOGLE_ON_FIRST_RUN };
+        let text = if create {
+            p.tap(OnboardingAction::DoorCreateDevice(12));
+            assert_eq!(p.note(), note, "{case}");
+            assert!(p.st.nav_back(&AtomicBool::new(false), &mut |_| {}));
+            p.tap(OnboardingAction::CreateAcknowledgeReplace);
+            p.create()
+        } else {
+            p.open_import(X);
+            assert_ne!(p.note(), copy::GOOGLE_FIRST_RUN_OTHER_KEY, "{case}: its own record");
+            p.type_key(Y);
+            assert_eq!(p.note(), note, "{case}");
+            p.st.on_create_acknowledge_replace();
+            p.tap(ImportKeyAction::ImportConfirm(Secret::from(Y)));
+            Zeroizing::new(Y.to_string())
+        };
+        assert_eq!(p.saved().as_deref(), Some(text.as_str()), "{case}");
+        assert_eq!(p.st.view.ui.toast_text == copy::GOOGLE_NOT_BACKED_UP, read, "{case}");
+        p.probe();
+        p.resume();
+        assert_eq!(p.st.view.ui.toast_text, copy::GOOGLE_NOT_BACKED_UP, "{case}");
+        assert!(holds(&mem, X) && stores(&mem).is_empty(), "{case}");
+        p.st.view.ui.toast_text.clear();
+        p.tap(UiAction::SelectTab(ShellTab::Settings));
+        p.work();
+        assert_eq!((p.note(), p.st.view.ui.cloud_backup_other_key), (copy::GOOGLE_DIFFERENT_KEY, true), "{case}");
+        assert_eq!(p.st.view.ui.toast_text, "", "{case}: once");
+        p.tap(UiAction::RemoveOtherCloudBackup);
+        p.tap(UiAction::ConfirmRemoveOtherCloudBackup);
+        p.work();
+        assert!(holds(&mem, &text), "{case}: and then the new key is backed up");
+    }
+    // Nothing to say where no copy can be, nor without a key of this phone's own.
+    let (mut p, _mem) = Phone::real(Some(X), on(X));
+    p.knows(Available, Entry::Cleared);
+    assert_eq!(p.st.view.onboarding.create_replace_warning, copy::SAVED_WALLET_REPLACE_WARNING);
+}
+
+/// Our first line and then something this build does not know: perhaps a key of a later
+/// format. It is another key's until the user says otherwise.
+#[test]
+fn a_record_of_a_later_format_needs_a_yes() {
+    let later = b"graffito-backup-v1\nsealed=0123456789";
+    for fields in [on(X), BackupFields { key_cloud_backup: Some(false), ..on(X) }] {
+        for lock in [true, false] {
+            let (mut p, mem) = Phone::open(X, fields.clone(), |mem| {
+                mem.put(later, true);
+                mem.set_screen_lock(Ok(lock));
+            });
+            p.resume();
+            assert!(mem.entry().unwrap().0 == later && stores(&mem).is_empty(), "{fields:?} lock={lock}");
+            assert!(p.st.view.ui.cloud_backup_other_key && !p.st.view.ui.icloud_backup);
+        }
+    }
+    let (mut p, mem) = Phone::open(X, BackupFields { key_backup_id: Some(id(X)), ..Default::default() }, |mem| mem.put(later, true));
+    p.switch(true);
+    assert!(p.st.view.ui.show_replace_cloud_backup && stores(&mem).is_empty());
+    p.tap(UiAction::ConfirmReplaceCloudBackup);
+    p.work();
+    assert!(holds(&mem, X));
+}
+
+// ---- a yes that has to wait ----
+
+/// The check changed while the question was open: the yes is kept, nothing is sent, and
+/// the write comes once a backup can be made, in a later process too.
+#[test]
+fn a_yes_waits_for_the_check() {
+    for says in [NotReady, Unknown, NoScreenLock] {
+        for restart in [false, true] {
+            let case = format!("{says:?} restart={restart}");
+            let (mut p, mem) = Phone::real(None, BackupFields::default());
+            mem.set_end_to_end(Ok(false));
+            p.probe();
+            p.import(X);
+            p.work();
+            p.check_says(&mem, Available);
+            assert!(p.st.view.ui.show_cloud_backup_ask, "{case}");
+            p.check_says(&mem, says);
+            p.tap(UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::BackUp));
+            p.work();
+            let waits = BackupFields { key_backup_written_here: None, ..on(X) };
+            assert_eq!(p.fields(), waits, "{case}: kept, and no marker for a store that was not sent");
+            assert!(stores(&mem).is_empty() && !p.st.view.ui.show_cloud_backup_ask, "{case}");
+            if restart {
+                p = p.restart();
+                p.continue_with_saved();
+                p.probe();
+            }
+            p.check_says(&mem, Available);
+            assert!(holds(&mem, X) && p.fields() == on(X), "{case}");
+        }
+
+        // "Replace key": the yes is for that one record.
+        for third in [false, true] {
+            let case = format!("{says:?} third={third}");
+            let (mut p, mem) = Phone::open(X, BackupFields { key_backup_id: Some(id(X)), ..Default::default() }, |mem| mem.put(&record(Y), true));
+            p.switch(true);
+            assert!(p.st.view.ui.show_replace_cloud_backup, "{case}");
+            p.check_says(&mem, says);
+            p.tap(UiAction::ConfirmReplaceCloudBackup);
+            p.work();
+            assert_eq!((p.fields().key_cloud_backup, p.fields().key_backup_unsettled), (Some(true), None), "{case}");
+            assert!(holds(&mem, Y) && stores(&mem).is_empty(), "{case}");
+            assert_ne!(p.st.view.ui.toast_text, copy::GOOGLE_NOT_BACKED_UP, "{case}: the user agreed");
+            let other = b"graffito-backup-v2\nof a newer build";
+            if third {
+                mem.put(other, true);
+            }
+            p.check_says(&mem, Available);
+            assert!(if third { mem.entry().unwrap().0 == other } else { holds(&mem, X) }, "{case}");
+            assert!(!p.st.view.ui.show_replace_cloud_backup, "{case}: no question opens by itself");
+            assert_eq!(p.fields().key_cloud_backup, Some(true), "{case}");
+        }
+    }
+}
+
 // ---- the one question ----
 
 /// A key made while the check was false: one question on the notebooks list once it is
@@ -673,6 +830,62 @@ fn an_erase_removes_the_copy() {
     assert!(is_cleared(&mem) && !p.st.view.onboarding.saved_key_present);
 }
 
+/// The saved key no longer opens, or is another one, although the wallet is open: the
+/// record may be the last copy. The erase still works, says so, and Welcome offers it.
+#[test]
+fn an_erase_leaves_the_copy_of_a_key_that_does_not_open() {
+    let off = BackupFields { key_cloud_backup: Some(false), ..on(X) };
+    for (saved, fields) in [(None, on(X)), (Some(Y), on(X)), (None, off)] {
+        let case = format!("{} on={:?}", saved.is_some(), fields.key_cloud_backup);
+        let was_off = fields.key_cloud_backup == Some(false);
+        let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+        keychain::delete_secret(p.account).unwrap();
+        if let Some(text) = saved {
+            keychain::store_secret_protected(p.account, text, false).unwrap();
+        }
+        if was_off {
+            p.switch(false);
+            assert!(holds(&mem, X), "{case}: the clear needs the key as well");
+        }
+        p.erase();
+        let here = std::thread::current().id();
+        assert!(p.backup.at().calls.iter().any(|(what, thread)| *what == "opens" && *thread != here), "{case}: on a worker");
+        assert!(p.saved().is_none() && p.st.ident.is_none(), "{case}: erased all the same");
+        assert_eq!((p.st.view.ui.screen, p.st.view.ui.status.as_str()), (Route::Onboarding, copy::ERASE_LEFT_BACKUP), "{case}");
+        let left = BackupFields { key_backup_suspended_off: was_off.then(|| id(X)), ..Default::default() };
+        assert_eq!(p.fields(), left, "{case}: listed nowhere");
+        p.work();
+        p.resume();
+        assert!(holds(&mem, X) && p.st.view.onboarding.saved_key_from_backup, "{case}");
+        p.continue_with_saved();
+        assert!(p.waits(), "{case}: and it can be restored");
+    }
+    // Nothing is said where no copy can be.
+    let (mut p, _mem) = Phone::open(X, BackupFields { key_backup_id: Some(id(X)), ..Default::default() }, |_| ());
+    keychain::delete_secret(p.account).unwrap();
+    p.erase();
+    assert_eq!((p.st.view.ui.screen, p.st.view.ui.status.as_str()), (Route::Onboarding, ""));
+}
+
+/// One look for two taps, and its answer counts only where the erase was confirmed.
+#[test]
+fn a_late_look_erases_nothing() {
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    p.confirm_erase();
+    p.tap(ModalsAction::ResetIdentity);
+    p.tap(UiAction::OpenResetConfirm);
+    p.tap(ModalsAction::ResetIdentity);
+    assert_eq!(p.waiting().len(), 1);
+    p.tap(UiAction::SelectTab(ShellTab::Notes));
+    p.work();
+    assert!(p.st.ident.is_some() && p.saved().as_deref() == Some(X) && holds(&mem, X));
+    assert_eq!((p.fields(), p.st.view.ui.status.as_str()), (on(X), copy::KEYS_NOT_ERASED));
+    p.tap(UiAction::SelectTab(ShellTab::Settings));
+    p.work();
+    p.erase();
+    assert!(p.st.ident.is_none() && p.saved().is_none(), "and it can be asked again");
+}
+
 /// What must be remembered cannot be saved: nothing is deleted, and a line says so.
 #[test]
 fn an_erase_that_cannot_be_saved_does_not_start() {
@@ -699,7 +912,7 @@ fn an_erase_of_a_lost_key_keeps_the_copy() {
     p.probe();
     p.resume();
     assert!(holds(&mem, X), "not even without a lock");
-    assert!(p.st.give_up_backup_key());
+    assert!(p.st.erase_leaves_copy(false) && p.st.give_up_backup_key(true));
     assert_eq!(p.fields(), BackupFields::default());
 }
 
@@ -714,6 +927,40 @@ fn whether_a_copy_can_be_there() {
     p.st.view.onboarding.key_lost = true;
     p.backup.set(stamp(Available, Entry::Live(id(X))));
     assert!(!p.st.backup_may_hold_this_key());
+}
+
+/// What runs by itself reads the key without a line in the log: only the load that the
+/// user asked for ([`Vault::read_local`]) is the one that writes its length there.
+#[test]
+fn a_job_reads_the_key_quietly() {
+    let src = include_str!("../cloud_key.rs");
+    let part = |from: &str| {
+        let rest = &src[src.find(from).unwrap()..];
+        &rest[..rest.find("\n    }\n").unwrap()]
+    };
+    for from in ["    fn run(", "    fn opens("] {
+        assert!(part(from).contains("keychain::load_secret_quiet(self.account)"), "{from}");
+        assert!(!part(from).contains("load_secret_protected"), "{from}");
+    }
+    assert!(!include_str!("../cloud_key/write.rs").contains("load_secret"));
+}
+
+// ---- the words ----
+
+/// Whoever turns the backup on has read when Google may get the copy as plain text:
+/// without a screen lock, and while the check says no.
+#[test]
+fn every_text_that_turns_it_on_names_both_risks() {
+    let ask = [copy::GOOGLE_ASK_BODY, copy::GOOGLE_ASK_BODY_COPY_THERE];
+    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL, copy::RESTORE_KEEPS_BACKUP]) {
+        for part in ["without end-to-end encryption", "remove this phone's screen lock", "while Google backup isn't ready"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    }
+    for (seed, quantum) in [(true, true), (true, false), (false, true), (false, false)] {
+        let line = format!("{} {}", copy::erase_incomplete(seed, quantum), copy::ERASE_LEFT_BACKUP);
+        assert!(copy::is_erase_incomplete(line.trim()), "a new wallet takes it down: {line}");
+    }
 }
 
 // ---- after a panic ----

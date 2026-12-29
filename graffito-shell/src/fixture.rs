@@ -441,7 +441,7 @@ fn saved_key_from_backup(v: &mut Views) {
     v.ui.screen = Route::Onboarding;
     v.onboarding.saved_key_present = true;
     v.onboarding.saved_key_from_backup = true;
-    v.onboarding.saved_key_note = crate::copy::SAVED_KEY_FROM_BACKUP_NOTE.into();
+    v.onboarding.saved_key_note = crate::copy::saved_key_from_backup_note(true);
     v.onboarding.set_create_replaces_saved(true);
     v.onboarding.create_replace_warning = crate::copy::SAVED_KEY_BACKUP_REPLACE_WARNING.into();
 }
@@ -587,6 +587,7 @@ fn variant(name: &str) -> Option<Views> {
         "welcome-saved-key-from-backup" => saved_key_from_backup(&mut v),
         "welcome-saved-key-backup-no-lock" => {
             saved_key_from_backup(&mut v);
+            v.onboarding.saved_key_note = crate::copy::saved_key_from_backup_note(false);
             v.onboarding.saved_key_blocked_reason = crate::copy::SAVED_KEY_BACKUP_NO_LOCK.into();
         }
         "welcome-saved-key-backup-damaged" => {
@@ -596,6 +597,7 @@ fn variant(name: &str) -> Option<Views> {
         }
         "modal-replace-saved-key-backup-no-lock" => {
             saved_key_from_backup(&mut v);
+            v.onboarding.saved_key_note = crate::copy::saved_key_from_backup_note(false);
             v.onboarding.saved_key_blocked_reason = crate::copy::SAVED_KEY_BACKUP_NO_LOCK.into();
             v.onboarding.create_replace_warning = format!(
                 "{}\n\n{}",

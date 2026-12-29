@@ -5,8 +5,8 @@
 //! clear is the shell's.
 //!
 //! - A write and a clear are ONE store each, then one read-back of the exact bytes.
-//! - A record is replaced only if it is this key's own, damaged, the tombstone, or
-//!   one the user agreed to replace.
+//! - A record is replaced only if it is this key's own, the tombstone, or one the
+//!   user agreed to replace: one that cannot be read may be of a newer build.
 //! - A clear for this phone's own key opens the saved key right before its store.
 //! - A store without an answer is held by the calls, which then refuse everything
 //!   else, so no store can land after a later one of the same process.
@@ -103,8 +103,7 @@ impl BlockStore {
             Peek::None => BackupEntryState::None,
             Peek::Key(id) => BackupEntryState::Live(id),
             Peek::Cleared => BackupEntryState::Cleared,
-            Peek::Damaged => BackupEntryState::Damaged,
-            Peek::Foreign(token) => BackupEntryState::Foreign(token),
+            Peek::Damaged(token) | Peek::Foreign(token) => BackupEntryState::Foreign(token),
         })
     }
 
@@ -185,8 +184,7 @@ impl BlockStore {
     }
 
     /// Store the tombstone over the record `target` names, and read it back.
-    /// Nothing is sent when the entry is not that record. A damaged entry counts
-    /// for this phone's own key alone. `anyway`: also over no entry and over a
+    /// Nothing is sent when the entry is not that record. `anyway`: also over no entry and over a
     /// tombstone, for a store an earlier process may have left behind. `own_key`
     /// opens the saved key of this phone and says whether it is `target`; it runs
     /// for its own key only, right before the store. `wanted`: as for a write.
@@ -224,7 +222,6 @@ impl BlockStore {
         }
         let meant = match now.state {
             BackupEntryState::Live(id) | BackupEntryState::Foreign(id) => id == target,
-            BackupEntryState::Damaged => why.own_key(),
             BackupEntryState::None | BackupEntryState::Cleared => anyway,
             BackupEntryState::Unread | BackupEntryState::Synced => false,
         };
@@ -361,7 +358,6 @@ fn entry_word(state: BackupEntryState) -> &'static str {
         BackupEntryState::Live(_) => "key",
         BackupEntryState::Foreign(_) => "foreign",
         BackupEntryState::Cleared => "cleared",
-        BackupEntryState::Damaged => "damaged",
         BackupEntryState::Synced => "synced",
     }
 }

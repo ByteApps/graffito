@@ -367,6 +367,17 @@ pub(in crate::app) fn run_backup_job<T: Send + 'static>(
     answered(poster, &alive, Duration::ZERO, move || on_backup_worker(run), |s, r| apply(s, r.ok()));
 }
 
+/// Whether the saved key opens, for [`State::look_before_erase`]: on a worker, without a
+/// prompt and without a call to the backup. One that failed says no.
+pub(in crate::app) fn look_at_saved_key(
+    poster: &Poster,
+    opens: impl FnOnce() -> bool + Send + 'static,
+    apply: impl FnOnce(&mut State, bool) + Send + 'static,
+) {
+    let alive = Arc::new(AtomicBool::new(true)); // as above
+    answered(poster, &alive, Duration::ZERO, opens, |s, r| apply(s, r.unwrap_or(false)));
+}
+
 /// Look at the backup again after `wait`: a store is held.
 pub(in crate::app) fn look_at_backup_after(poster: &Poster, wait: Duration) {
     let alive = Arc::new(AtomicBool::new(true)); // as above

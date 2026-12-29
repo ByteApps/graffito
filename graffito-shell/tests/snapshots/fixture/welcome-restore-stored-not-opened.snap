@@ -1,7 +1,7 @@
 Views {
     ui: UiView {
         screen: Onboarding,
-        status: "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again.",
+        status: "Your key is saved on this device, but it could not be opened. Tap Continue with saved key to try again.",
         net_busy: false,
         wallet_scan_busy: false,
         fees_pending: false,

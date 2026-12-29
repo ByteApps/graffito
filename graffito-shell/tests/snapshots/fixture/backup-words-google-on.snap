@@ -522,7 +522,7 @@ Views {
         import_question_title: "",
         import_question_text: "",
         cloud_backup_label: "Back up to your Google Account",
-        cloud_backup_note: "Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. If you remove this phone's screen lock, open Graffito soon after: until then, Google may get the copy without end-to-end encryption.",
+        cloud_backup_note: "Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Google may get the copy without end-to-end encryption if you remove this phone's screen lock, or while Google backup isn't ready. If you remove the lock, open Graffito soon after, so that it can remove the copy.",
         cloud_backup_info: "",
         cloud_backup_removing: false,
         cloud_backup_can_set_lock: false,

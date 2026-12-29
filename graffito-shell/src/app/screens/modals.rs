@@ -281,13 +281,23 @@ pub fn on_fund_rename_save(&mut self, text: String) {
         self.refresh_funding_list();
     }
 
-/// Nothing is deleted before [`State::may_erase`] says so.
+/// Nothing is deleted before [`State::may_erase`] says so. With Google's backup a
+/// worker looks at the saved key first ([`State::look_before_erase`]).
 pub fn on_reset_identity(&mut self) {
-        if !self.may_erase() {
+        if self.erase_is_waiting() || !self.may_erase() {
             return;
         }
         println!("cb: reset-identity");
-        if !self.give_up_backup_key() {
+        if !self.look_before_erase() {
+            self.erase_wallet(false);
+        }
+    }
+
+/// The erase itself, after its question and its prompt. `opened`: the saved key opened a
+/// moment ago and is the one the backup is for; only then its copy there goes too.
+pub(in crate::app) fn erase_wallet(&mut self, opened: bool) {
+        let left = self.erase_leaves_copy(opened);
+        if !self.give_up_backup_key(opened) {
             self.view.ui.show_reset_confirm = false;
             self.view.ui.status = crate::copy::ERASE_NOT_STARTED.into();
             return;
@@ -324,7 +334,9 @@ pub fn on_reset_identity(&mut self) {
         self.saved_key_present = door;
         self.view.onboarding.saved_key_present = door;
         self.save_config();
-        self.view.ui.status = crate::copy::erase_incomplete(seed_gone, quantum_gone).into();
+        let left = if left { crate::copy::ERASE_LEFT_BACKUP } else { "" };
+        let lines = [crate::copy::erase_incomplete(seed_gone, quantum_gone), left];
+        self.view.ui.status = lines.join(" ").trim().into();
         self.view.ui.screen = Route::Onboarding;
     }
 

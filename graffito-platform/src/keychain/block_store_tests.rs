@@ -152,15 +152,42 @@ fn another_record_is_replaced_only_with_an_acknowledgement() {
     }
 }
 
-/// Nothing can be restored from these, or it is this key's own.
 #[test]
-fn a_write_over_its_own_a_damaged_or_a_cleared_record_asks_nothing() {
-    for there in [record(PHRASE), DAMAGED.to_vec(), tombstone().to_vec()] {
+fn a_write_over_its_own_or_a_cleared_record_asks_nothing() {
+    for there in [record(PHRASE), tombstone().to_vec()] {
         let (mem, store) = new();
         mem.put(&there, false);
         assert_eq!(store.write(PHRASE, None, &[], || true).0, BackupWrite::Stored);
         assert!(mem.entry() == Some((record(PHRASE), true)));
     }
+}
+
+/// Our first line and then something unknown may be a key of a later format: neither a
+/// write nor a clear of the own key takes it, only a yes to this very record.
+#[test]
+fn a_record_that_begins_like_ours_is_not_touched_without_a_yes() {
+    let later = |n: u8| [b"graffito-backup-v1\nsealed=".as_slice(), &[n; 40]].concat();
+    let (mem, store) = new();
+    mem.put(&later(1), true);
+    let BackupEntryState::Foreign(token) = store.probe().state else { panic!() };
+    let id = backup_id(PHRASE);
+    assert_eq!(store.write(PHRASE, None, &[], || true).0, BackupWrite::OtherRecord(token));
+    for why in [ClearFor::TurnedOff, ClearFor::LockGone, ClearFor::Removed] {
+        mem.set_screen_lock(Ok(why != ClearFor::LockGone));
+        for anyway in [false, true] {
+            assert_eq!(store.clear(id, why, anyway, || true, || true).0, BackupClear::NothingToClear, "{why:?}");
+        }
+    }
+    mem.set_screen_lock(Ok(true));
+    // Another one came after the yes.
+    mem.put(&later(2), true);
+    assert!(matches!(store.write(PHRASE, Some(token), &[token], || true).0, BackupWrite::OtherRecord(_)));
+    assert_eq!(store.clear(token, ClearFor::Removed, false, || panic!(), || true).0, BackupClear::NothingToClear);
+    assert!(mem.entry() == Some((later(2), true)));
+    mem.put(&later(1), true);
+    assert_eq!(store.clear(token, ClearFor::Removed, false, || panic!(), || true).0, BackupClear::Cleared);
+    mem.put(&later(1), true);
+    assert_eq!(store.write(PHRASE, Some(token), &[], || true).0, BackupWrite::Stored);
 }
 
 #[test]
@@ -174,8 +201,8 @@ fn a_text_that_is_no_key_is_not_written() {
 /// record may be the only copy.
 #[test]
 fn an_own_clear_needs_the_own_key() {
-    let on_own_key = [ClearFor::TurnedOff, ClearFor::LockGone].map(|why| [(record(PHRASE), why), (DAMAGED.to_vec(), why)]);
-    for (there, why) in on_own_key.into_iter().flatten() {
+    for why in [ClearFor::TurnedOff, ClearFor::LockGone] {
+        let there = record(PHRASE);
         let (mem, store) = new();
         mem.put(&there, true);
         mem.set_screen_lock(Ok(why == ClearFor::TurnedOff));
@@ -203,10 +230,7 @@ fn a_clear_for_a_lost_screen_lock_needs_it_to_be_gone_still() {
     let answers = [(Ok(false), Ok(false), NoScreenLock), (Ok(true), Ok(false), NotReady), (Ok(true), Ok(true), Available), (Ok(true), Err(CallError::TimedOut), Unknown)];
     for (screen_lock, end_to_end, says) in answers {
         for why in [ClearFor::LockGone, ClearFor::TurnedOff, ClearFor::Removed] {
-            for (there, anyway) in [(Some(record(PHRASE)), false), (Some(DAMAGED.to_vec()), false), (None, true)] {
-                if why == ClearFor::Removed && there.as_deref() == Some(DAMAGED) {
-                    continue;
-                }
+            for (there, anyway) in [(Some(record(PHRASE)), false), (None, true)] {
                 let (mem, store) = new();
                 if let Some(there) = &there {
                     mem.put(there, true);
@@ -239,6 +263,7 @@ fn a_clear_leaves_every_other_record() {
         (record(WIF), ClearFor::Removed),
         (FOREIGN.to_vec(), ClearFor::TurnedOff),
         (FOREIGN.to_vec(), ClearFor::Removed),
+        (DAMAGED.to_vec(), ClearFor::TurnedOff),
         (DAMAGED.to_vec(), ClearFor::Removed),
     ] {
         for anyway in [false, true] {
@@ -392,7 +417,7 @@ fn a_store_counts_only_when_it_reads_back_exactly() {
     mem.next_store(StoreMode::Wrong(b"graffito-backup-v1\ncleared\n\n"));
     mem.put(&record(PHRASE), true);
     let (did, now) = store.clear(backup_id(PHRASE), ClearFor::Removed, false, || panic!(), || true);
-    assert_eq!((did, now.state), (BackupClear::NotReadBack, BackupEntryState::Damaged));
+    assert!(did == BackupClear::NotReadBack && matches!(now.state, BackupEntryState::Foreign(_)));
 
     let (mem, store) = new();
     mem.next_store(StoreMode::Wrong(&[0; 90]));

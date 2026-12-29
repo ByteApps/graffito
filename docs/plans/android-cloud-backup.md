@@ -501,10 +501,10 @@ app process, with no presence check.
 - **A record with this format's prefix that does not parse** (a truncated
   record, a missing id line, an oversize record, or an id line that does not
   match the id recomputed over the material, C6) is "damaged". It is never
-  offered at restore. With a usable local key, the reconcile overwrites it (a
-  write if the intent is on, the tombstone if it is off); that needs no
-  acknowledgement, because nothing can be restored from it. Without one, it
-  is left alone, and Welcome shows the damaged state only if the user taps.
+  offered at restore. **It is treated like a foreign record** (2026-12-29, key
+  review of U3b; before, the reconcile overwrote it unasked): it may be a key of
+  a later format that kept the first line, so it has a foreign token too (below),
+  and nothing writes over it or clears it without a yes to that very record.
 - **A record without that first line** (for example a later
   `graffito-backup-v2`, written by a newer build, or a short or empty
   record) is **foreign**: this build cannot read it, never offers it, and
@@ -647,7 +647,7 @@ functions in `graffito_platform::keychain`, the same on both platforms:
 ```text
 pub struct BackupStamp {
     pub availability: CloudAvailability,   // enum above
-    pub state: BackupEntryState,           // None | Live(id) | Cleared | Damaged  (one entry, section 2)
+    pub state: BackupEntryState,           // None | Live(id) | Cleared | Foreign(token)  (one entry, section 2)
     pub fresh: bool,                       // false until the first probe has answered
 }
 /// Never blocks, no I/O: the last stamp the worker published.
@@ -743,9 +743,8 @@ by the driver, the backup queue:
   record for a *different* id refuses, unless the job carries the user's
   acknowledgement for that id, recorded as `ack_replace: Some(id)` when the
   job is queued. The acknowledgement comes from the replace confirm or the
-  create guard (never while key-lost, C2 of round 7). Two cases need none: a
-  damaged record (nothing can be restored from it), and a record whose id or
-  token is in `key_backup_removed` (the user already acknowledged removing
+  create guard (never while key-lost, C2 of round 7). One case needs none: a
+  record whose id or token is in `key_backup_removed` (the user already acknowledged removing
   it; the write replaces it in one store, so nothing has to be settled first
   and the replace confirm is not asked again). A foreign record is named by
   its token (section 2).
@@ -814,8 +813,8 @@ is memory-only, so there is no persisted flag to read, and no field is
 added for it): the bound intent on disk is off, `key_backup_ask` does not
 name that id, and the reset is a key-lost
 reset, which reset step 1 establishes from the session's key-lost state or
-its own silent C1 load (`AliasMissing` or `Invalidated`; a `Failed` load
-stops the reset, R5). That reset save writes the id into `key_backup_suspended_off` and drops
+its own silent C1 load (`AliasMissing` or `Invalidated`; any other load that
+fails is treated the same since 2026-12-29, R5). That reset save writes the id into `key_backup_suspended_off` and drops
 its marker. The next bind save consumes the field: a restore of that same id
 binds it with intent **off**, after the Keystore store has succeeded, and
 sets the `Clear` marker, so the tombstone lands once the local copy is
@@ -849,9 +848,7 @@ key:
 
 - **A key record for an id in `key_backup_removed` is replaced by the
   tombstone.**
-- **A damaged record is overwritten** only where a usable local key with a
-  verified binding and an intent of on or off gives a desired record; it is
-  never touched otherwise.
+- **A damaged record is a foreign one** (section 2): never touched without a yes.
 
 **"No key record for this id" already holds**, with no `storeBytes` call,
 when the entry is missing (section 2), the tombstone, or a key record for
@@ -929,9 +926,9 @@ timeout does not (the reconcile rule above).
   and three per process for the same id. The cap counts only mismatched
   read-backs, timeouts and status 20 (a result other than `Available` is not a
   retry).
-  After the third, the job stops for this process, the switch shows the
-  turn-on failure, and the next process (or a user tap on the switch) tries
-  again.
+  After the third, the job stops for this process, the app says that it does not
+  know yet whether the key was saved (the record may be there, and the intent stays
+  on; 2026-12-29), and the next process (or a user tap on the switch) tries again.
 
 ### The pause rule (screen lock removed later)
 
@@ -1165,10 +1162,15 @@ next Welcome. **Order and precedence** (F6 of round 6):
    **While key-lost** (the session's in-memory key-lost state is set, or
    the reset's own C1 load positively establishes key-lost: `AliasMissing` or `Invalidated`), reset
    lists **nothing**, whatever the disk binding says, and the backup is left
-   alone (C2 of round 7). **A transient `Failed` load is not key-lost** (R5
-   of round 8): it stops the reset with an error, and nothing is saved or
-   deleted; only a positively established key-lost changes what reset
-   does.
+   alone (C2 of round 7). **Any load that does not open the key, or opens another one, leaves the
+   record** (2026-12-29, key review of U3b; it replaces R5 of round 8, which
+   stopped the reset at a transient `Failed` load). As built: once the reset is
+   confirmed, a worker loads the saved key without a prompt and compares its id.
+   Only if it opens and matches is the id listed. With any other answer nothing is
+   listed, the reset goes on as for a lost key, and Welcome says "Graffito couldn't
+   check your saved key, so if this phone's Google backup holds a copy of it, that
+   copy was left there." The answer counts only for the wallet and the screen the
+   reset was confirmed on.
    - **The key-lost recovery path this plan owns** (question 7; U5 is not
      built). On a key-lost phone with a key record for the lost key,
      Welcome keeps Continue hidden while the dead blob is there (the
@@ -1192,13 +1194,8 @@ next Welcome. **Order and precedence** (F6 of round 6):
      unlock path routes to the key-lost state) and is checked in U3b. On Welcome
      the key-lost card names only what is there: import the recovery
      phrase, or restore the backup on another phone.
-   - **Key-lost found at confirm time.** If the dialog was shown with the
-     backup sentence ("Graffito then removes it from this phone's Google
-     backup…") and the confirm is the first point at which key-lost is
-     positively established, the reset stops before any save and the
-     dialog asks again with the key-lost wording (no backup sentence,
-     nothing listed). The user confirms that second dialog for the reset to
-     go ahead.
+   - **Key-lost found at confirm time** (2026-12-29; before, the dialog was to ask
+     again): the reset goes on, the record stays, and Welcome says so (above).
    - **An unbind carries a suspended off** (F2 of round 9, D6). The reset's
      unbind removes the binding and the intent off for the lost id, and
      drops its marker (below), but writes the id into
@@ -1322,6 +1319,11 @@ backup back on (which removes the id from the list, "a write wins").
   (below). `CreateReplaceAck::SavedWallet` keeps its meaning. A suspended
   explicit off of the lost key is not listed either (R3 of round 8); the
   old record shows as "different key" with "Remove it".
+- **A new key over the one saved on this phone** (2026-12-29) takes no copy away:
+  the question before it ends with "If this phone's Google backup holds a copy of
+  the old key, that copy stays there. You can remove it in Settings afterwards."
+  The new key's write is then refused. While its switch is on, the page of the new
+  key says so in place of the on note, and one toast does once it is open.
 - **A guard answered while the entry was unknown** yields no
   acknowledgement (X4). With the switch on, the write later meets the old
   record and opens the replace confirm; with it off, Settings shows the
@@ -1399,7 +1401,10 @@ conditions hold again.
   there when the key is not in memory, the same save (intent on, the `Write`
   marker, and `key_backup_ask` dropped, in one save), then the same write
   with its fresh check, and the replace confirm if the entry holds another
-  key. If the person check is cancelled, a save drops the field and records
+  key. **If the check no longer says `Available`** (2026-12-29), the yes is saved
+  without a marker and the write waits, as for a switch moved on by hand; no
+  question opens by itself later. The same holds for "Replace key": the yes to that
+  one record is kept in memory, and lost with the process. If the person check is cancelled, a save drops the field and records
   the intent **missing**, not off: backup stays off, a copy that is there is
   not cleared after a "yes", and the unlock's own message shows.
 - **No thanks, when the dialog named a copy** (its second body, section 6), is
@@ -1467,8 +1472,7 @@ so a crash after dispatch is never forgotten:
   covered by the definition of cleared below, since a live record for a
   listed id is one on which the listed-id rule would store);
 - stores the reconcile starts by itself: the pause rule's clear, the
-  listed-id re-tombstone, the post-restore rewrite (`Write`), and the
-  overwrite of a damaged record. Each saves the marker before it
+  listed-id re-tombstone, and the post-restore rewrite (`Write`). Each saves the marker before it
   dispatches, like a user-started store.
 
 `RemoveOtherCloudBackup` is the "Remove it" confirm above; the bind save
@@ -1491,8 +1495,7 @@ lets a later restore of it bind off.
 
 **When it is cleared.** Only by a save made after a read shows an entry on
 which **no rule would store**, in a process with no unresolved store. The
-rules are the write rule, the off and pause rules, the listed-id rule, the
-damaged overwrite, and a suspended clear (question 18): while the key
+rules are the write rule, the off and pause rules, the listed-id rule, and a suspended clear (question 18): while the key
 cannot be read, an explicit off whose record is still there counts as a
 rule that would store once resumed, so a read during suspension never
 clears the marker. Resumption itself is driven by the intent off on disk,
@@ -2142,13 +2145,17 @@ The switch is labelled **Back up to your Google Account**.
 | State | Where | Text |
 | --- | --- | --- |
 | Not yet checked (`fresh: false`) | all three | Checking Google backup… |
-| On | first-run pages | Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. If you remove this phone's screen lock, open Graffito soon after: until then, Google may get the copy without end-to-end encryption. (last sentence new, for design review) |
+| On | first-run pages | Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Google may get the copy without end-to-end encryption if you remove this phone's screen lock, or while Google backup isn't ready. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
 | On | Settings, InfoHint text (`cloud_backup_note`) | Saved at this phone's next Google backup. Graffito can't see when that happens. |
-| On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. If you remove this phone's screen lock, open Graffito soon after: until then, Google may get the copy without end-to-end encryption. (last sentence new, for design review) |
+| On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. Google may get the copy without end-to-end encryption if you remove this phone's screen lock, or while Google backup isn't ready. If you remove the lock, open Graffito soon after, so that it can remove the copy. (last sentence new, for design review) |
 | Off, never backed up (no key record for this id, neither `key_backup_written_here` nor `key_backup_cleared_here` is this id, and nothing unsettled; never shown while a cloud copy may persist until the next sync, round 10) | first-run pages and Settings | Your key stays only on this phone. Keep your recovery phrase or key backup safe. |
 | Off, removing (intent off, `key_backup_ask` not naming this id, and the key record for this id not yet replaced, or `key_backup_unsettled` is `Clear` for this key's id, including while the result is `Unknown`; never while the clear is suspended on a key-lost phone. Settings strings key on the marker's id: a `Clear` naming another id or token never says "your key's copy", round 9; its wording is for design review) | Settings | Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes. (new, for design review) |
 | Off, removed (intent off and nothing unsettled, and this install stored or read back a tombstone for this id: `key_backup_cleared_here` is this id, or the tombstone read back with exact bytes while `key_backup_written_here` is this id; round 10) | Settings | Your key's copy was removed from this phone's Google backup. The copy online goes the next time this phone backs up. Keep your recovery phrase or key backup safe. (revised, for design review) |
 | Different key in the backup (`cloud_backup_other_key`) | Settings | This phone's Google backup holds a different key. Remove it only if you still have that key's recovery phrase or key backup. (new in round 7, for design review) |
+| Another key's record in the place of a new key's, switch on (2026-12-29, for design review) | first-run pages | This phone's Google backup holds a different key, so this one isn't backed up yet. After you finish here, you can remove or replace that key in Settings. |
+| The same, once the new key is open | toast | Not backed up: this phone's Google backup holds a different key. See Settings. |
+| Three stores without a record seen (2026-12-29, for design review) | Settings and toast | Graffito doesn't know yet whether your key was saved to this phone's Google backup. It tries again the next time it starts. |
+| No screen lock, and the saved key does not open, with its record there (2026-12-29) | Settings | The no-lock text, then: Graffito leaves your key's copy there as it is. |
 | Saving (intent on, check `Available`, and `key_backup_unsettled` is `Write`) | Settings | Saving your key to this phone's Google backup… (new in round 7, for design review) |
 | Off, a copy from before (intent missing, or off while `key_backup_ask` names this id; a key record for this id) | Settings | This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it. (new, for design review) |
 | Off, nothing found (intent missing, no key record for this id, `cloud_backup_other_key` false, and `key_backup_unsettled` is `Write`: an old save may still land, so nothing says "never backed up") | Settings | Google backup is off for this key. Turn it on to back it up. Keep your recovery phrase or key backup safe. (new, for design review) |
@@ -2175,11 +2182,12 @@ The switch is labelled **Back up to your Google Account**.
   restore refusing wrong PINs (section 1). It says how the copy is stored
   while the check is true. The sentence about the risk goes with it, always.
 - **The risk, said where the backup is turned on** (question 22; the wording
-  is for design review): "If you remove this phone's screen lock, open Graffito
-  soon after: until then, Google may get the copy without end-to-end
-  encryption." It ends the on note of the first-run pages, the info detail in
-  Settings and both bodies of the one question. It does not name the time
-  while the check is false: there is nothing a user could do about that.
+  is for design review): "Google may get the copy without end-to-end encryption
+  if you remove this phone's screen lock, or while Google backup isn't ready. If
+  you remove the lock, open Graffito soon after, so that it can remove the copy." It ends the on note of the first-run pages, the info detail in
+  Settings and both bodies of the one question. It names the time while the check is
+  false too (2026-12-29): the user can keep the backup off. A restore turns the backup
+  on as well, so Welcome's note about the key it found says it before the tap.
 - **No text says when the copy is online or gone.** One "Back up now" is no
   proof of an upload (section 1).
 - **The Off rows are told apart by facts, not history** (F4 of round 6).
@@ -2223,7 +2231,8 @@ no Play services, and check failed (N7).
 ### Welcome
 
 - **`saved_key_note` replaces the existing line in place:** "A saved key was
-  found in your backup."
+  found in your backup." Where the restore will bind the backup on, it goes on: "If
+  you restore it, its Google backup stays on." and the sentence about the risk.
 - **No screen lock** (F3): the note is unchanged. Continue is disabled, and
   the reason beside it reads "Set a screen lock (PIN, pattern or password) to
   continue.", with a "Set screen lock" TextButton.
@@ -2348,8 +2357,8 @@ calls or after a simulated restart, so tests can drive late landings.
   queue no clear; status 20 is followed by a read, tested once with the
   store applied and once without.
 - **A write or clear meeting another id's key record** refuses without
-  `ack_replace` for that id. A damaged record, and a record whose id is in
-  `key_backup_removed`, need none.
+  `ack_replace` for that id, and so does one meeting a damaged record. A record
+  whose id or token is in `key_backup_removed` needs none.
 - **The longest accepted input** of each kind fits in 1024 bytes,
   measured after normalization for a mnemonic (round 13: a 24-word phrase
   of the longest wordlist words, entered with extra spaces and capitals,
@@ -2637,8 +2646,7 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     id or the token.
 - **Round 8 (key review of the owner decisions):**
   - **R1, the marker:** every store, user-started or reconcile-started (the
-    pause clear, the listed-id re-tombstone, the post-restore rewrite, the
-    damaged overwrite, `RemoveOtherCloudBackup`, `KeepCloudBackupOff`, the
+    pause clear, the listed-id re-tombstone, the post-restore rewrite, `RemoveOtherCloudBackup`, `KeepCloudBackupOff`, the
     intent-off save, a bind that lists an id), has the marker, with its id
     or token, on disk before the fake records the dispatch (ordered logs);
     a store that returns an error is followed by a read; the marker clears
@@ -2672,9 +2680,8 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     mid-activation saves leaves either the whole payload (id, intent, list
     change, `replacing` consumed, `key_backup_suspended_off` consumed, marker, `key_backup_ask`) on disk
     or none of it.
-  - **R5, a transient load failure during reset:** a `Failed` load (not
-    `AliasMissing` or `Invalidated`) stops the reset with an error; no save,
-    no `delete_secret` (counted).
+  - **R5, a load that fails during reset** (changed on 2026-12-29): nothing is
+    listed, the record stays, the erase goes on and Welcome says so.
   - **The key-lost recovery path (question 7):** key-lost set mid-session
     through reveal-private, with a key record for the lost key: Welcome
     hides Continue while the dead blob is there; the real "Use a different
@@ -3275,10 +3282,6 @@ reviewer sees these again with those diffs.
   unsettled; false for a lost key and without Google's backup. The shell has
   the rule and its test (`State::backup_may_hold_this_key`). Before the feature
   is turned on.
-- **A reset of a key that can no longer be opened (U3b):** the dialog of the
-  lost key, checked anew at the reset itself (the reset's own C1), is not built.
-  A key that the app knows to be lost lists nothing and keeps its copy; one that
-  was lost since it was last opened is erased with its copy.
 - **O12 (U1/U3b; the tests of U3a are fixed):** some section 7 tests cannot fail as written; fix each
   so that reverting its rule turns it red. Drop the `KEY_NOT_FOUND`
   `deleteEntry` test unless a phone shows that error: on both emulators
@@ -3445,7 +3448,7 @@ round 6 removed.
 | R2 (round 8) `key_backup_replacing` | §2 unbind wording, §3 new key, §7 | Every unbind save overwrites it with this flow's ack or nothing; a failed store clears it; equal to the bound id, it is dropped; with the switch on, the bind save also lists it. The "no-op that cannot fail" wording is gone Round 11: the pre-store save now carries it. |
 | R3 (round 8) a new key on a key-lost phone | §3 what key-lost pauses, §3 new key, §3 reconcile row, §4 key-lost state, §9 Q18, §7 | The suspended id is never listed by a create or import; the old record shows as "different key" with "Remove it"; an import of the same key never lists it. D5 updated |
 | R4 (round 8) the pending bind | §2 the pending bind, §3 durable state, §7 | The whole payload (id, intent, list change, `replacing` consumption, marker) enters memory and disk together, also at `activate`'s mid-activation saves Round 9 (D6): the payload also consumes `key_backup_suspended_off`. Round 10: the unlock bind consumes the field too, and its extension to import was approved on 2026-12-20 (D8). |
-| R5 (round 8) a transient load failure during reset | §3 reset step 1, §7 | A `Failed` load stops the reset with an error; only a positively established key-lost (`AliasMissing`, `Invalidated`) changes what reset does |
+| R5 (round 8) a transient load failure during reset | §3 reset step 1, §7 | Changed on 2026-12-29: any load that does not open this very key leaves the record, and the reset goes on |
 | Cleanups (round 8) | §2, §3 reconcile intro, pause rule, §4 step 5, §8 risks, §3 reset step 1, §4 key-lost state, §9 Q7, N3 row | Background-job text removed (question 2 decided); condition 2 loads material (with a zeroizing wrapper, since `load_secret_protected` returns a plain `String`, android.rs about line 446); "a clear never needs material" limited to explicit-off and listed-id clears; "four fields" now six; question 7's recovery path owned with a test; C6's exact compare runs in the Kotlin bridge Round 9 (F1): that recovery path is mid-session only; a key-lost boot's Welcome card names only the phrase import or another phone. Round 10 (CR19): the explicit-off clear needs material too; only listed-id clears do not. |
 | F1 (round 9) the key-lost recovery path is mid-session only | §3 reset step 1, §4 key-lost card, §9 Q7 and Q18, §7 | "Use a different key…" exists only in Settings (`SettingsScreen.kt` about line 648); a key-lost boot lands on Welcome, whose card names only importing the phrase or restoring on another phone. A reset that first establishes key-lost at the confirm stops and asks again with the key-lost wording |
 | F2 (round 9) an unbind ends a suspension | §3 reset step 1, §2 restore bind, §3 intent, §9 Q19, §7 | Written up: sequence A (a reset then a restore of X would undo the suspended off) became question 19, decided as D6; sequence B (a failed create of Y) loses nothing Round 11 (CR31): a failed create no longer unbinds, so sequence B keeps X bound and suspended. |

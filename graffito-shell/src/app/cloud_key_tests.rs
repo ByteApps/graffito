@@ -183,6 +183,9 @@ impl FakeBackup {
         }
         s.backup.clone()
     }
+    pub(in crate::app) fn opens(&self) {
+        drop(self.call("opens"));
+    }
     pub(in crate::app) fn remove_invalidated(&self) -> Result<bool, String> {
         self.call("dead-key").dead_key.clone()
     }
@@ -603,7 +606,6 @@ fn welcome_offers_only_a_record_that_may_be_restored() {
         (Entry::Live(id(Y)), removed, true, true),
         (Entry::None, BackupFields::default(), false, false),
         (Entry::Cleared, BackupFields::default(), false, false),
-        (Entry::Damaged, BackupFields::default(), false, false),
         (Entry::Foreign(id("f")), BackupFields::default(), false, false),
         // Not read: a key may be there, so a new one asks first.
         (Entry::Unread, BackupFields::default(), false, true),
@@ -615,7 +617,13 @@ fn welcome_offers_only_a_record_that_may_be_restored() {
             let o = p.st.view.onboarding.clone();
             assert_eq!((o.saved_key_present, o.saved_key_from_backup), (offers, offers), "{case}");
             let goes = matches!(entry, Entry::Live(id) if fields.key_backup_removed.contains(&id));
-            let note = if offers { copy::SAVED_KEY_FROM_BACKUP_NOTE } else if goes { copy::GOOGLE_REMOVING_PREVIOUS } else { "" };
+            let turns_on = matches!(availability, Availability::Available | Availability::NotReady);
+            let note = match (offers, goes) {
+                (true, _) if turns_on => format!("{} {}", copy::SAVED_KEY_FROM_BACKUP_NOTE, copy::RESTORE_KEEPS_BACKUP),
+                (true, _) => copy::SAVED_KEY_FROM_BACKUP_NOTE.to_string(),
+                (false, true) => copy::GOOGLE_REMOVING_PREVIOUS.to_string(),
+                (false, false) => String::new(),
+            };
             assert_eq!(o.saved_key_note, note, "{case}");
             let locked_out = offers && availability == Availability::NoScreenLock;
             assert_eq!(o.saved_key_blocked_reason, if locked_out { copy::SAVED_KEY_BACKUP_NO_LOCK } else { "" }, "{case}");
@@ -801,7 +809,7 @@ fn a_damaged_record_shows_until_the_entry_changes() {
         assert!(p.st.view.onboarding.saved_key_damaged, "the same record");
         p.knows(Availability::Available, Entry::Live(id(Y)));
         assert!(!p.st.view.onboarding.saved_key_damaged, "another one");
-        assert_eq!(p.st.view.onboarding.saved_key_note, copy::SAVED_KEY_FROM_BACKUP_NOTE);
+        assert_eq!(p.st.view.onboarding.saved_key_note, copy::saved_key_from_backup_note(true));
     }
 }
 
@@ -1821,9 +1829,11 @@ fn a_restore_keeps_an_earlier_off_of_the_same_key() {
             (bound_off(Y), false),
         ] {
             let mut p = Phone::with_backup(X, availability, before.clone());
+            let told = p.st.view.onboarding.saved_key_note.contains(copy::RESTORE_KEEPS_BACKUP);
             p.continue_with_saved();
             assert_eq!(p.st.confirm_restore(NET, "0"), Ok(()));
             let f = p.fields();
+            assert_eq!(told, f.key_cloud_backup == Some(true), "{availability:?} {before:?}: said before it is turned on");
             let kept = f.key_cloud_backup == Some(false) && f.key_backup_unsettled == Some(Unsettled::Clear(id(X)));
             assert_eq!((f.key_backup_id, kept), (Some(id(X)), off), "{availability:?} {before:?}");
             assert_eq!(f.key_cloud_backup == Some(false), off, "{availability:?} {before:?}");

@@ -60,10 +60,10 @@ pub enum BackupEntryState {
     None,
     /// The record of the key with this id.
     Live(BackupId),
-    /// A record of another format, by its token: perhaps of a newer build.
+    /// A record this build cannot read, by its token: perhaps of a newer build, also
+    /// where it begins like ours.
     Foreign(BackupId),
     Cleared,
-    Damaged,
     /// iCloud: an item syncs. Which key it holds is not known.
     Synced,
 }

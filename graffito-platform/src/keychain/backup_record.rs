@@ -9,8 +9,9 @@
 //!
 //! The first line, newline included, decides whether a record is ours: with it,
 //! anything else than the two above is damaged; without it, the record is
-//! foreign (perhaps of a newer build). So a change of the format has to change
-//! that line. Nothing is stored anywhere while the `block-store` feature is off;
+//! foreign. Either may be of a newer build, so both have a token that names the whole
+//! record, and neither is replaced or removed without a yes to that very one. A
+//! change of the format has to change that line. Nothing is stored anywhere while the `block-store` feature is off;
 //! from the first build that has it on, this format is frozen.
 //!
 //! No type here that can hold key text has a `Debug`, and ids show as `..`.
@@ -33,7 +34,7 @@ const FOREIGN_DOMAIN: &[u8] = b"graffito-backup-foreign-v1";
 /// Where the key text starts.
 const HEADER: usize = FIRST_LINE.len() + ID_LABEL.len() + 32 + 1;
 
-/// Names a key's record, or by its token a foreign record: a hash, never key
+/// Names a key's record, or by its token a foreign or damaged record: a hash, never key
 /// text. It tells one key from another for good, so it is never shown or logged:
 /// `Debug` does not print it, and [`Self::to_hex`] is for `config.json` alone.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,8 +111,9 @@ pub enum Peek {
     Key(BackupId),
     /// The tombstone.
     Cleared,
-    /// Our first line, and then nothing this build could have written.
-    Damaged,
+    /// Our first line, and then nothing this build could have written: broken, or of a
+    /// later format. The id is the token of the whole record, as for a foreign one.
+    Damaged(BackupId),
     /// Another first line; the id is the token of the whole record.
     Foreign(BackupId),
 }
@@ -162,13 +164,12 @@ fn is_canonical(text: &[u8]) -> bool {
 
 /// What a record is. The id in it counts only if it is the one of its key text.
 pub fn peek_record(record: &[u8]) -> Peek {
-    let Some(rest) = record.strip_prefix(FIRST_LINE) else {
-        return Peek::Foreign(BackupId::of(FOREIGN_DOMAIN, record));
-    };
+    let token = || BackupId::of(FOREIGN_DOMAIN, record);
+    let Some(rest) = record.strip_prefix(FIRST_LINE) else { return Peek::Foreign(token()) };
     if rest == CLEARED {
         return Peek::Cleared;
     }
-    key_in(record).map_or(Peek::Damaged, Peek::Key)
+    key_in(record).map_or_else(|| Peek::Damaged(token()), Peek::Key)
 }
 
 fn key_in(record: &[u8]) -> Option<BackupId> {
