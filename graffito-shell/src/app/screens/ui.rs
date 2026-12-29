@@ -30,6 +30,9 @@ pub fn on_dice_clear(&mut self) {
     }
 
 pub fn on_set_icloud_backup(&mut self, enabled: bool) {
+        if self.set_google_backup(enabled) {
+            return;
+        }
         self.icloud_backup = enabled;
         println!("cb: set-icloud-backup {enabled}");
         let Some(material) = self.seed_or_say_unlock("icloud-backup") else {
@@ -171,6 +174,7 @@ fn apply_unlock_outcome(&mut self, r: Result<Option<Zeroizing<String>>, String>)
             println!("cb: unlock none");
             s.saved_key_present = false;
             s.view.onboarding.saved_key_present = false;
+            s.note_local_key(false);
         }
         // Both failure branches REVEAL the door. The auto-unlock branch
         // never runs the `identity_exists` probe (it went straight for the

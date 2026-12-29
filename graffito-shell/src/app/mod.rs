@@ -11,6 +11,7 @@ pub mod pending;
 pub mod screens;
 pub mod util;
 pub mod key_state;
+pub(in crate::app) mod cloud_key;
 mod seed_cell;
 mod person;
 pub(crate) mod away;
@@ -384,9 +385,9 @@ pub struct State {
     pub poster: pending::Poster,
     /// Host services (clipboard, file dialogs, URLs, bundle metadata).
     pub host: Arc<dyn crate::Host>,
-    /// When true `default_node_base` withholds the network default node. Only
-    /// the test stub sets it, so a flow test that switches to mainnet/signet
-    /// can never queue a real scan; `boot` leaves it false.
+    /// When true `default_node_base` withholds the network default node, so a
+    /// flow test that switches to mainnet/signet can never queue a real scan.
+    /// The test stub sets it, and `boot` in a unit test; in the app it is false.
     pub offline_default_node: bool,
     pub fees: Option<FeeRates>,
     pub usd: Option<f64>,
@@ -1491,6 +1492,7 @@ impl State {
         if let Some(on) = self.ask_to_unlock_saved {
             payload["ask_to_unlock"] = serde_json::Value::Bool(on);
         }
+        self.save_backup_fields_into(&mut payload);
         payload
     }
 
@@ -1499,7 +1501,7 @@ impl State {
     }
 
     fn try_save_config(&self) -> std::io::Result<()> {
-        std::fs::write(self.data_dir.join("config.json"), self.config_payload().to_string())
+        self.write_config(&self.config_payload())
     }
 
     /// Test-only full `State` builder — every field the config-payload
@@ -1548,6 +1550,7 @@ impl State {
                 pending_mnemonic: None,
                 dice_rolls: Zeroizing::new(String::new()),
                 reveal_formats: None,
+                cloud: Default::default(),
             },
             core_rpc_migrate_pending: std::collections::HashSet::new(),
             core_rpc_old_login_void: Default::default(),
@@ -1788,16 +1791,18 @@ pub fn apply_saved_key_probe(&mut self, found: bool) {
         return;
     }
     self.view.onboarding.saved_key_present = found;
+    self.note_local_key(found);
 }
 
 /// Whether a create would replace a saved wallet on this phone: the saved
 /// wallet was found (the boot probe or the restore door write the view
 /// field, `activate` with `persist` and the unlock results the State field),
 /// the boot auto-unlock has not answered yet, or the saved wallet's key is
-/// reported lost. Every input is already known without a keychain call.
+/// reported lost, or its backup was not read yet on a phone without a key of its
+/// own. Every input is already known without a keychain call.
 pub(crate) fn create_replaces_saved(&self) -> bool {
     let o = &self.view.onboarding;
-    o.key_lost || o.saved_key_present || self.saved_key_present || self.boot_check_pending
+    o.key_lost || o.saved_key_present || self.saved_key_present || self.boot_check_pending || self.backup_unread()
 }
 
 /// Publish [`State::create_replaces_saved`] (`OnboardingView::create_replaces_saved`
@@ -1806,12 +1811,14 @@ pub(crate) fn create_replaces_saved(&self) -> bool {
 /// `sync_out`), so the client's dialog and the shell's refusal follow the
 /// same predicate.
 pub fn settle_create_guard(&mut self) {
+    self.settle_cloud_key();
     let applies = self.create_replaces_saved();
     if !applies && self.create_replace_ack != CreateReplaceAck::None {
         println!("cb: create acknowledge-replace cleared");
         self.forget_replace_consent();
     }
     self.view.onboarding.set_create_replaces_saved(applies);
+    self.show_backup_replace_warning();
     self.view.onboarding.create_guard_pending = self.boot_check_pending;
     // Welcome is busy while an accepted action runs and while the boot check
     // of the saved wallet is pending (a create would only be refused then).
@@ -2048,6 +2055,8 @@ mod key_lost_tests;
 #[cfg(test)]
 mod key_storage_tests;
 #[cfg(test)]
+mod cloud_key_tests;
+#[cfg(test)]
 mod create_guard_tests;
 #[cfg(test)]
 mod replace_key_tests;
@@ -2127,10 +2136,19 @@ mod send_probe {
         assert_eq!(st.base_url().as_deref(), Some("http://127.0.0.1:1"));
     }
 
-    /// `boot()` is the only non-stub constructor and must leave the flag off.
+    /// The only other constructor withholds it in a test, and in nothing else. What a
+    /// driver is told ([`crate::DriverOptions::offline`]) can only add to that.
     #[test]
-    fn boot_does_not_withhold_the_default_node() {
-        let src = include_str!("boot.rs");
-        assert!(src.contains("offline_default_node: false,"));
+    fn a_booted_state_withholds_the_default_node_in_a_test_alone() {
+        for n in [Network::Mainnet, Network::Testnet4, Network::Signet] {
+            let dir = test_dir::test_dir("no-public-node");
+            let opts = boot::BootOptions { data_dir: Some(dir), network: Some(n.as_str().into()), ..Default::default() };
+            let st = boot::boot_state(Arc::new(crate::TestHost::new()), opts);
+            assert_eq!((st.network, st.base_url()), (n, None));
+        }
+        assert!(include_str!("boot.rs").contains("        offline_default_node: cfg!(test),\n"));
+        let driver = include_str!("../driver.rs");
+        let sets: Vec<&str> = driver.lines().map(str::trim).filter(|l| l.contains("offline_default_node") && !l.starts_with("//")).collect();
+        assert_eq!(sets, ["st.offline_default_node |= opts.offline;"]);
     }
 }

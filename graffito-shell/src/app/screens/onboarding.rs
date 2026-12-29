@@ -68,9 +68,19 @@ impl State {
 /// Restoring IS the opt-in for automatic unlock: from here on launches unlock
 /// on their own (still deferred past the first frame).
 pub fn activate_restored(&mut self, material: Zeroizing<String>, onboarding: bool) {
+    self.activate_saved(material, keychain::KeySource::Local, onboarding)
+}
+
+/// [`State::activate_restored`], with where the key was read. That alone decides
+/// whether it is stored: one from the cloud backup is, on a phone that has none.
+pub(in crate::app) fn activate_saved(&mut self, material: Zeroizing<String>, source: keychain::KeySource, onboarding: bool) {
     let s = self;
-    match s.activate_from(&material, SeedSource::ReadBack) {
+    let from_backup = source == keychain::KeySource::Backup;
+    match s.activate_from(&material, if from_backup { SeedSource::Save } else { SeedSource::ReadBack }) {
         Ok(()) => {
+            if !from_backup {
+                s.bind_unlocked_seed(&material);
+            }
             // The saved key is live: drop any phrase a create door staged.
             s.clear_pending_mnemonic();
             if !s.auto_unlock {
@@ -85,9 +95,12 @@ pub fn activate_restored(&mut self, material: Zeroizing<String>, onboarding: boo
             // The removed "Restore from iCloud" door hid this by forcing
             // true — right for its case only. `is_synced` forbids auth UI, so
             // this cannot prompt.
-            let synced = keychain::is_synced(KEYCHAIN_ACCOUNT);
-            s.icloud_backup = synced;
-            s.view.ui.icloud_backup = synced;
+            // Google's backup is asked by its worker alone: its last answer is shown.
+            if !s.shows_google_backup() {
+                let synced = boot_keys::synced_now();
+                s.icloud_backup = synced;
+                s.view.ui.icloud_backup = synced;
+            }
             // Restoring from the onboarding door is an ONBOARDING EXIT, and
             // every other one (create-seed, import, iCloud restore) ensures
             // the account's notebook 0 — I added this path and skipped it, so
@@ -120,9 +133,9 @@ pub fn activate_restored(&mut self, material: Zeroizing<String>, onboarding: boo
             s.refresh_async();
             s.spending_refresh_async();
         }
-        Err(_) => {
+        Err(e) => {
             println!("cb: unlock activate-err");
-            s.view.ui.status = crate::copy::SAVED_KEY_UNUSABLE.into();
+            s.view.ui.status = if from_backup { e } else { crate::copy::SAVED_KEY_UNUSABLE.into() };
         }
     }
 }
@@ -151,10 +164,7 @@ pub(in crate::app) fn stage_new_mnemonic(&mut self, words: Zeroizing<String>) {
     s.keys.pending_mnemonic = Some(words);
     // New key on an online device → default the iCloud backup ON when iCloud
     // is available (the user can still turn it off).
-    let avail = keychain::icloud_available();
-    s.icloud_backup = avail;
-    s.view.ui.icloud_backup = avail;
-    s.view.ui.icloud_enabled = avail;
+    s.start_backup_switch();
     s.view.ui.screen = Route::BackupWords;
 }
 
@@ -188,7 +198,7 @@ pub fn on_create_acknowledge_replace(&mut self) {
         // Accepted only for a KNOWN reason: [`State::create_replaces_saved`]
         // minus the pending boot check.
         let o = &self.view.onboarding;
-        if !(o.key_lost || o.saved_key_present || self.saved_key_present) {
+        if !(o.key_lost || o.saved_key_present || self.saved_key_present || self.backup_unread()) {
             if self.boot_check_pending {
                 println!("cb: create acknowledge-replace ignored pending");
             } else {
@@ -203,6 +213,7 @@ pub fn on_create_acknowledge_replace(&mut self) {
             println!("cb: create acknowledge-replace saved-wallet");
         }
         self.create_replace_ack = self.replace_ack_now();
+        self.note_replace_ok();
     }
 
 /// `OnboardingAction::RestoreSavedKey` starts: clear `ui.status` so the
@@ -391,10 +402,7 @@ pub fn on_door_import(&mut self) {
         self.on_import_changed(&kept);
         // Default the iCloud backup ON for the imported key when iCloud is
         // available (parity with create; the toggle stays user-overridable).
-        let avail = keychain::icloud_available();
-        self.icloud_backup = avail;
-        self.view.ui.icloud_backup = avail;
-        self.view.ui.icloud_enabled = avail;
+        self.start_backup_switch();
         self.view.ui.screen = Route::ImportKey;
     }
 

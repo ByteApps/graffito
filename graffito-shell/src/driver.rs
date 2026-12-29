@@ -515,7 +515,7 @@ fn actor(
     }
     let mut st = boot_state(host, opts.boot);
     st.use_seed_home(home.clone());
-    st.offline_default_node = opts.offline;
+    st.offline_default_node |= opts.offline;
     st.poster = poster.clone();
     let mut ctx = Ctx {
         dirty,

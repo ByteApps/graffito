@@ -499,7 +499,8 @@ impl GraffitoApp {
                 asks_import_questions: config.asks_import_questions,
             },
             fail_boot: test.fail_boot,
-            offline: test.offline,
+            // A test of this crate that names no node has none.
+            offline: test.offline || cfg!(test),
             host_busy: busy.clone(),
             toast_tick: test.toast_tick,
             fail_restore_read: false,

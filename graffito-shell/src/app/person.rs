@@ -255,6 +255,7 @@ impl State {
     /// create or import over the saved key starts with the question again.
     pub(in crate::app) fn forget_replace_consent(&mut self) {
         self.create_replace_ack = CreateReplaceAck::None;
+        self.forget_replace_ok();
         self.keys.person_pass.take_if(|p| p.what == PersonFor::ReplaceKey);
     }
 
@@ -271,6 +272,14 @@ impl State {
     /// The last word before the saved key is written over ([`State::store_seed`]),
     /// whatever led there. The permission is used up.
     pub(in crate::app) fn may_store_seed(&mut self, text: &str) -> Result<(), &'static str> {
+        match self.restore_may_store(text) {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                println!("cb: store-seed refused (restore over a key)");
+                return Err(crate::copy::SAVED_KEY_STAYS);
+            }
+            None => {}
+        }
         if !self.replaces_saved(text) {
             return Ok(());
         }
@@ -389,6 +398,7 @@ impl State {
     pub(in crate::app) fn import_failed(&mut self) {
         if !self.asks_before_import() || self.asks_import_questions {
             self.create_replace_ack = CreateReplaceAck::None;
+            self.forget_replace_ok();
         }
     }
 

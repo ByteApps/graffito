@@ -112,6 +112,9 @@ graffito-shell/src/app/key_state.rs
 # The cell that holds the decrypted seed and its origin, and its tests.
 graffito-shell/src/app/seed_cell.rs
 graffito-shell/src/app/seed_cell_tests.rs
+# Which key the saved choice about its cloud backup is for, and the restore from there; with its tests.
+graffito-shell/src/app/cloud_key.rs
+graffito-shell/src/app/cloud_key_tests.rs
 # The app in the background: what leaves memory and when, and its tests, here and through the bridge.
 graffito-shell/src/app/away.rs
 graffito-shell/src/app/away_tests.rs
