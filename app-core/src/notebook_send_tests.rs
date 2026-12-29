@@ -24,26 +24,26 @@ const SECRET: &str = "the garden key is under the blue pot";
 
 const NAME: &str = "Ana of the harbour";
 
-fn keys(n: usize) -> &'static NotebookKeys {
+pub(crate) fn keys(n: usize) -> &'static NotebookKeys {
     &who(n).keys
 }
 
 /// One refresh, and what is asked with it.
-struct Now {
-    scan: NotebookScan,
-    server: Server,
-    state: NotebookState,
+pub(crate) struct Now {
+    pub(crate) scan: NotebookScan,
+    pub(crate) server: Server,
+    pub(crate) state: NotebookState,
 }
 
 impl Now {
-    fn of(world: &World, app: &mut App) -> Self {
+    pub(crate) fn of(world: &World, app: &mut App) -> Self {
         let (scan, server) = (world.scan(app.n), world.server());
         let state = app.asks(&scan, &server);
         server.asked.borrow_mut().clear();
         Now { scan, server, state }
     }
 
-    fn with<R>(&self, app: &mut App, ask: impl FnOnce(&Writer<'_, &Server>, &mut Book) -> R) -> R {
+    pub(crate) fn with<R>(&self, app: &mut App, ask: impl FnOnce(&Writer<'_, &Server>, &mut Book) -> R) -> R {
         let n = app.n;
         let net = ChainClient::new(&self.server, NET);
         let writer = Writer {
@@ -59,11 +59,11 @@ impl Now {
         ask(&writer, &mut app.book)
     }
 
-    fn write(&self, app: &mut App, note: &NewNote<'_>) -> Result<Prepared, Refusal> {
+    pub(crate) fn write(&self, app: &mut App, note: &NewNote<'_>) -> Result<Prepared, Refusal> {
         self.with(app, |writer, book| write(writer, book, note, rate(2)))
     }
 
-    fn speed_up(&self, app: &mut App, note: &Txid, per_kvb: u64) -> Result<Prepared, Refusal> {
+    pub(crate) fn speed_up(&self, app: &mut App, note: &Txid, per_kvb: u64) -> Result<Prepared, Refusal> {
         let fee_rate = FeeRate::per_kvb(per_kvb).unwrap();
         self.with(app, |writer, book| speed_up(writer, book, note, fee_rate))
     }
@@ -74,7 +74,7 @@ fn write_now(world: &World, app: &mut App, note: &NewNote<'_>) -> Result<Prepare
 }
 
 /// The person confirms, and the network has it.
-fn sends(world: &mut World, app: &mut App, note: Prepared, at: Where) -> Txid {
+pub(crate) fn sends(world: &mut World, app: &mut App, note: Prepared, at: Where) -> Txid {
     let id = crate::chain::places::txid_from_hex(note.facts().txid()).unwrap();
     let bytes = note.send(&mut app.book, keys(app.n)).unwrap().into_bytes();
     // The next start of the app knows of it already.
@@ -86,7 +86,7 @@ fn sends(world: &mut World, app: &mut App, note: Prepared, at: Where) -> Txid {
     id
 }
 
-fn sent(world: &mut World, app: &mut App, note: &NewNote<'_>, at: Where) -> Txid {
+pub(crate) fn sent(world: &mut World, app: &mut App, note: &NewNote<'_>, at: Where) -> Txid {
     let note = write_now(world, app, note).unwrap();
     sends(world, app, note, at)
 }
@@ -97,7 +97,7 @@ fn output_of(world: &World, coin: &bitcoin::OutPoint) -> (Vec<u8>, u64) {
 }
 
 /// Checks each signature as a node does. Gives the fee and the size.
-fn check_with_bitcoin(world: &World, raw: &[u8]) -> (u64, u64) {
+pub(crate) fn check_with_bitcoin(world: &World, raw: &[u8]) -> (u64, u64) {
     let tx: bitcoin::Transaction = bitcoin::consensus::deserialize(raw).unwrap();
     let secp = Secp256k1::verification_only();
     let mut cache = SighashCache::new(&tx);
@@ -125,7 +125,7 @@ fn knows(app: App, card: &notes_core::note_format::contact::PlacedCard) -> App {
     app
 }
 
-fn public(text: &str) -> NewNote<'_> {
+pub(crate) fn public(text: &str) -> NewNote<'_> {
     NewNote::Public { text, to: &[] }
 }
 
@@ -142,13 +142,13 @@ fn private<'a>(text: &'a str, to: &'a [To<'a>]) -> NewNote<'a> {
 }
 
 /// The book as it was before: nothing in the journal, no address taken.
-fn untouched(app: &App) {
+pub(crate) fn untouched(app: &App) {
     assert!(app.book.journal().is_empty());
     assert_eq!(app.book.addresses().pending_change().count(), 0);
 }
 
 /// A notebook of Ana with a recorded card.
-fn with_card(whole: bool) -> (World, App, Txid) {
+pub(crate) fn with_card(whole: bool) -> (World, App, Txid) {
     let mut world = World::new();
     let id = world.records(ANA, Some((200, 1)), &card(ANA, 0, true), whole);
     (world, App::new(ANA), id)
@@ -437,6 +437,11 @@ fn a_notebook_without_a_coin_for_the_note_says_why() {
 
 /// The change of Bo's note lies on an address of Ana: it starts nothing.
 fn change_of_a_stranger() -> (World, Txid) {
+    change_of_a_stranger_at(1)
+}
+
+/// It is on this receive address, and the only coin of Ana.
+pub(crate) fn change_of_a_stranger_at(index: u32) -> (World, Txid) {
     let mut world = World::new();
     world.txs.retain(|t| t.tx.outputs()[0].script_pubkey != script(ANA, RECEIVE, 1));
     let coins = world.sides[BO].coins.clone();
@@ -445,7 +450,7 @@ fn change_of_a_stranger() -> (World, Txid) {
     let built = draft.build(&coins, Cards::Next(0), script(BO, CHANGE, 0), rate(2), 0).unwrap();
     let signed = sign(keys(BO).notebook(), &who(BO).material, &built, 0).unwrap();
     let id = world.put(signed.raw_for_test().to_vec(), None);
-    let id = world.made_wrong(BO, &id, |tx| tx.output[0].script_pubkey = script(ANA, RECEIVE, 1).into());
+    let id = world.made_wrong(BO, &id, |tx| tx.output[0].script_pubkey = script(ANA, RECEIVE, index).into());
     world.is_at(&id, Some((150, 1)));
     (world, id)
 }
@@ -675,7 +680,7 @@ fn of_two_prepared_notes_one_is_sent() {
 }
 
 /// Nobody gets the bytes, and the book is as it was.
-fn is_too_late(app: &mut App, note: Prepared) {
+pub(crate) fn is_too_late(app: &mut App, note: Prepared) {
     let ids = |book: &Book| book.journal().iter().map(Entry::txid).collect::<Vec<_>>();
     let before = ids(&app.book);
     assert_eq!(note.send(&mut app.book, keys(app.n)).unwrap_err(), StoreError::Changed);
@@ -871,7 +876,7 @@ fn an_open_question_of_the_journal_comes_first() {
 // --- input 0 ---
 
 /// Somebody pays Ana with a coin that the scan does not have.
-fn paid_by_a_stranger(world: &mut World, at: Where) -> (Txid, Txid) {
+pub(crate) fn paid_by_a_stranger(world: &mut World, at: Where) -> (Txid, Txid) {
     let parent = world.funding(20, vec![TxOut { value: 200_000, script_pubkey: stranger() }], Some((90, 1)));
     let raw = world.get(&parent).unwrap().raw.clone();
     let mut tx: bitcoin::Transaction = bitcoin::consensus::deserialize(&raw).unwrap();

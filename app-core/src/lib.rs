@@ -21,6 +21,7 @@ pub mod netq;
 pub mod notebook_account;
 pub mod notebook_confirm;
 pub mod notebook_keys;
+pub mod notebook_pay;
 pub mod notebook_scan;
 pub mod notebook_send;
 pub mod notebook_state;

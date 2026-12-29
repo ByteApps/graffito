@@ -494,6 +494,8 @@ SWEEP_TERMS = re.compile("|".join([
     r"uses-permission|ubiquity-kvstore|com\.apple\.developer|com\.apple\.security",
     # signing
     r"sighash|PSBT|[Pp]sbt|(?<![A-Za-z])sign_",
+    # what makes or sends a transaction of a notebook with the parts that sign it
+    r"notebook_send::",
     # the same vocabulary in any case, and the words the terms above miss (bare keychain or keystore,
     # seed or recovery phrase, ECDH, KDFs, curve and HD-key crates)
     r"(?i:xprv|xpriv|tprv|\bwif\b|seed.?phrase|recovery.?phrase|passphrase|(?<![a-z])argon2?|ml.?kem|mlkem|kyber|ecdh|x25519"

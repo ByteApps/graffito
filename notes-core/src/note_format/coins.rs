@@ -129,7 +129,7 @@ impl<'a> Facts<'a> {
 
     /// Whether somebody else can still replace the payment of this coin: it is not in a
     /// block, and an input 0 that is no coin of the notebook made it.
-    pub(super) fn waits_on_others(&self, coin: &Coin) -> Result<bool, BuildError> {
+    pub fn waits_on_others(&self, coin: &Coin) -> Result<bool, BuildError> {
         if coin.confirmed {
             return Ok(false);
         }

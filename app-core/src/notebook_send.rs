@@ -19,12 +19,14 @@
 //! 3. [`Prepared::send`] when the person confirms, [`Prepared::discard`] when not. After an error
 //!    of either nothing is sent. [`StoreError::Refused`] is shown, and never answered with a restore.
 //!
+//! [`crate::notebook_pay`] makes what carries no text with the same parts.
+//!
 //! The random bytes of a sealing are drawn in `notes_core::note_format` and nowhere else.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
-use notes_core::note_format::build::{dust_limit, Draft, FeeRate};
+use notes_core::note_format::build::{dust_limit, Draft, FeeRate, Unsigned};
 use notes_core::note_format::card::{Card, CardHash};
 use notes_core::note_format::card_record::{CardRecord, Present, PresentCard, Recorded, WrittenCards};
 use notes_core::note_format::coins::{
@@ -50,6 +52,7 @@ use crate::identity::KeyMaterial;
 use crate::notebook_account::{AddressBook, CHANGE, RECEIVE};
 use crate::notebook_confirm::{Facts, FindOwn, Lookups, Meant, MeantBehind, Paid, Problem};
 use crate::notebook_keys::NotebookKeys;
+use crate::notebook_pay::{After, Stays};
 use crate::notebook_scan::{FullScan, NotebookScan};
 use crate::notebook_state::{
     coins_to_spend, lacking, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, WhyNew,
@@ -136,13 +139,25 @@ pub enum Refusal {
     /// Nodes do not relay less than `least` to this recipient.
     TooLittle { recipient: usize, least: u64 },
     /// No coin may be input 0. This one becomes free when it is paid to the notebook
-    /// (`notes_core::note_format::build::pay_to_notebook`).
+    /// ([`pay_to_notebook`](crate::notebook_pay::pay_to_notebook)).
     PayToNotebookFirst(Coin),
-    /// All coins are on mailboxes: these are emptied, and the next card is made.
+    /// All coins are on mailboxes: these are emptied
+    /// ([`empty_mailboxes`](crate::notebook_pay::empty_mailboxes)), and the next card is made.
     EmptyMailboxFirst,
     /// The coins cannot be used now: too small, not in a block, or of a later card.
     AddMoneyFirst,
     NoCoin,
+    /// There is no next card, so no mailbox is emptied. Its coins leave when the notebook ends.
+    NoMoreCards,
+    /// An end needs a search of the whole notebook, made just now: a quick or a saved scan can lack
+    /// coins, and nobody would name them.
+    SearchFirst,
+    /// More coins than one end takes. They are joined first
+    /// ([`join_before_end`](crate::notebook_pay::join_before_end)), and the end comes after that.
+    JoinFirst,
+    /// The end waits until this coin, which the notebook paid to itself, is in a block. If its
+    /// transaction never gets into one, the way out is that of the journal, [`Book::give_up`].
+    WaitForABlock(Coin),
     /// Only the newest note can be replaced.
     NotTheNewest,
     /// It is in a block.
@@ -179,6 +194,10 @@ impl core::fmt::Display for Refusal {
             Refusal::EmptyMailboxFirst => "the mailbox has to be emptied first",
             Refusal::AddMoneyFirst => "the money cannot be used yet",
             Refusal::NoCoin => "the notebook has no money",
+            Refusal::NoMoreCards => "there is no next card",
+            Refusal::SearchFirst => "the whole notebook has to be searched first",
+            Refusal::JoinFirst => "the coins have to be joined first",
+            Refusal::WaitForABlock(_) => "some money is not in a block yet",
             Refusal::NotTheNewest => "only the newest note can be replaced",
             Refusal::InABlock => "the note is in a block",
             Refusal::NotFromHere => "the note was not sent from this device",
@@ -214,7 +233,8 @@ impl From<StoreError> for Refusal {
 
 // --- what comes out ---
 
-/// Input 0 is in no block. If its transaction is replaced, the note is gone too.
+/// A coin that is spent is in no block: input 0, or the coin that is paid to the notebook. If its
+/// transaction is replaced, this one is gone too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputWaits {
     /// The notebook made it. It can still rest on a payment of somebody else further back.
@@ -223,8 +243,9 @@ pub enum InputWaits {
     OnOthers,
 }
 
-/// A signed note that was not given out. It can be sent once, or discarded; one that is only
-/// dropped keeps its change address until the book is opened again.
+/// A signed note, or another transaction of the notebook, that was not given out. It can be sent
+/// once, or discarded; one that is only dropped keeps its change address until the book is opened
+/// again.
 ///
 /// This compiles:
 ///
@@ -255,15 +276,17 @@ pub enum InputWaits {
 /// ```
 #[derive(Debug)]
 pub struct Prepared {
-    facts: Facts,
-    change: Change,
+    pub(crate) facts: Facts,
+    pub(crate) change: Change,
     /// The own card whose record the transaction has.
-    card: Option<OwnCard>,
-    input_waits: Option<InputWaits>,
-    starts_chain: Option<WhyNew>,
-    replaces: Option<Txid>,
+    pub(crate) card: Option<OwnCard>,
+    pub(crate) input_waits: Option<InputWaits>,
+    pub(crate) starts_chain: Option<WhyNew>,
+    pub(crate) replaces: Option<Txid>,
+    pub(crate) after: After,
+    pub(crate) stays: Stays,
     /// All that the book said when it was written.
-    of: Moment,
+    pub(crate) of: Moment,
 }
 
 impl Prepared {
@@ -286,6 +309,16 @@ impl Prepared {
     /// The note whose place it takes.
     pub fn replaces(&self) -> Option<&Txid> {
         self.replaces.as_ref()
+    }
+
+    /// What it does to the chain, and what the caller does next.
+    pub fn after(&self) -> After {
+        self.after
+    }
+
+    /// The coins that stay behind. Always empty for a note and a payment.
+    pub fn stays(&self) -> &Stays {
+        &self.stays
     }
 
     /// Writes the note down in the book, and only then gives the bytes. After an error there are
@@ -328,11 +361,7 @@ pub fn write<'a, T: Transport>(
     fee_rate: FeeRate,
 ) -> Result<Prepared, Refusal> {
     let of = book.moment();
-    let (chain, starts_chain) = from.follows(book)?;
-    let coins = coins_to_spend(from.scan, book, None)?;
-    if matches!(chain, OpenChain::At(newest) if !coins.iter().any(|coin| coin.outpoint == newest)) {
-        return Err(Refusal::LookAgain);
-    }
+    let (chain, starts_chain, coins) = from.starts(book)?;
     let recipients = note.recipients()?;
     let cards = next_card(book);
     let mut known = Known::new(from, book);
@@ -364,16 +393,11 @@ pub fn write<'a, T: Transport>(
         }
     };
 
-    let reserved = book.reserve(from.keys)?;
     let finishing = Finishing { from, chain, coins: &coins, cards, tip, fee_rate };
-    let facts = finishing.finish(book, &known.fetched, &draft, &meant, reserved.index);
-    let facts = facts.inspect_err(|_| {
-        // If this fails too, the next opening of the book frees the address.
-        let _ = book.release(from.keys, reserved);
-    })?;
-    let input_waits = waits(&first);
-    let change = Change::Reserved(reserved);
-    Ok(Prepared { facts, change, card: None, input_waits, starts_chain, replaces: None, of })
+    let (facts, change) =
+        from.reserving(book, |book, index| finishing.finish(book, &known.fetched, &draft, &meant, index))?;
+    let (input_waits, after, stays) = (waits(&first), After::ChainGoesOn, Stays::default());
+    Ok(Prepared { facts, change, card: None, input_waits, starts_chain, replaces: None, after, stays, of })
 }
 
 /// The newest note again with a higher fee: the same bytes of the text, the same recipients, the
@@ -450,7 +474,8 @@ pub fn speed_up<T: Transport>(
     let finishing = Finishing { from, chain, coins: &coins, cards, tip: from.tip(), fee_rate };
     let facts = finishing.finish(book, &known.fetched, &draft, &meant, index)?;
     let (change, input_waits) = (Change::AsBefore(index), waits(&first));
-    Ok(Prepared { facts, change, card, input_waits, starts_chain: None, replaces: Some(*note), of })
+    let (starts_chain, replaces, after, stays) = (None, Some(*note), After::ChainGoesOn, Stays::default());
+    Ok(Prepared { facts, change, card, input_waits, starts_chain, replaces, after, stays, of })
 }
 
 /// What was final once and what `searched`, a search of the whole notebook made just now, does
@@ -501,7 +526,7 @@ fn waits(first: &FirstInput) -> Option<InputWaits> {
 }
 
 /// The card that is made next. One that is gone may still arrive, so its number counts.
-fn next_card(book: &Book) -> Cards {
+pub(crate) fn next_card(book: &Book) -> Cards {
     let numbers = book.cards().cards().map(|card| card.card().card().number());
     match numbers.chain(book.gone_cards().map(|gone| gone.number)).max() {
         None => Cards::Next(0),
@@ -523,17 +548,59 @@ impl NewNote<'_> {
             }
             NewNote::Myself { .. } => Vec::new(),
         };
-        for (recipient, to) in to.iter().enumerate() {
-            let least = dust_limit(&to.script);
-            if to.sats < least {
-                return Err(Refusal::TooLittle { recipient, least });
-            }
-        }
+        enough_for_each(&to)?;
         Ok(to)
     }
 }
 
+/// Whether nodes relay an output to each of them.
+pub(crate) fn enough_for_each(to: &[Paid]) -> Result<(), Refusal> {
+    for (recipient, to) in to.iter().enumerate() {
+        let least = dust_limit(&to.script);
+        if to.sats < least {
+            return Err(Refusal::TooLittle { recipient, least });
+        }
+    }
+    Ok(())
+}
+
 impl<T: Transport> Writer<'_, T> {
+    /// [`Self::follows`], and the coins, of which the newest one of the chain is one.
+    pub(crate) fn starts(&self, book: &Book) -> Result<(OpenChain, Option<WhyNew>, Vec<Coin>), Refusal> {
+        let (chain, why) = self.follows(book)?;
+        let coins = coins_to_spend(self.scan, book, None)?;
+        if matches!(chain, OpenChain::At(newest) if !coins.iter().any(|coin| coin.outpoint == newest)) {
+            return Err(Refusal::LookAgain);
+        }
+        Ok((chain, why, coins))
+    }
+
+    /// Reserves the change address with this index for what `make` makes. After an error it is
+    /// free again.
+    pub(crate) fn reserving<R>(
+        &self,
+        book: &mut Book,
+        make: impl FnOnce(&Book, u32) -> Result<R, Refusal>,
+    ) -> Result<(R, Change), Refusal> {
+        let reserved = book.reserve(self.keys)?;
+        match make(book, reserved.index) {
+            Ok(made) => Ok((made, Change::Reserved(reserved))),
+            Err(why) => {
+                // If this fails too, the next opening of the book frees the address.
+                let _ = book.release(self.keys, reserved);
+                Err(why)
+            }
+        }
+    }
+
+    /// Whether a contact may follow the chain (4.6). Only a notebook that is known to have no own
+    /// card has none: the scan can show one that the book does not have yet.
+    pub(crate) fn may_have_card(&self, book: &Book) -> bool {
+        let list_is_known = matches!(self.state.cards, CardList::Known | CardList::MadeAgain);
+        let surely_none = list_is_known && matches!(book.cards().present(), Present::NoCard(_));
+        !surely_none
+    }
+
     /// Which chain the note goes on with, and why it starts one if it does. The first question of
     /// all: without an answer nothing is written.
     fn follows(&self, book: &Book) -> Result<(OpenChain, Option<WhyNew>), Refusal> {
@@ -563,7 +630,7 @@ impl<T: Transport> Writer<'_, T> {
     /// last use of the notebook. After a longer rest no pair key could be used again anyway (8.10),
     /// and a lock time is not needed. If nothing in the scan is in a block, nothing bounds the
     /// number, and it is not taken.
-    fn tip(&self) -> Option<u32> {
+    pub(crate) fn tip(&self) -> Option<u32> {
         let in_scan = self.scan.transactions.values().filter_map(|t| t.height).max()?;
         let tip = self.net.tip_height().ok()?.max(in_scan);
         let tip = u32::try_from(tip).ok().filter(|_| tip - in_scan < u64::from(RENEW_AFTER))?;
@@ -592,16 +659,16 @@ impl<T: Transport> Writer<'_, T> {
 
 // --- what the coins rest on ---
 
-type Fetched = BTreeMap<Txid, ParsedTx>;
+pub(crate) type Fetched = BTreeMap<Txid, ParsedTx>;
 
 /// The transactions of the scan, and those the scan does not have because they are of others:
 /// what paid a stranger's payment says whose that is (4.2). They are asked of the server and
 /// held against their id.
-struct Known<'a, T: Transport> {
+pub(crate) struct Known<'a, T: Transport> {
     net: &'a ChainClient<T>,
     scan: &'a NotebookScan,
     written: WrittenCards,
-    fetched: Fetched,
+    pub(crate) fetched: Fetched,
     /// [`ChainFacts::checked`] and [`ChainFacts::not_allowed`].
     checked: Vec<Txid>,
     not_allowed: Vec<Txid>,
@@ -612,7 +679,7 @@ struct Known<'a, T: Transport> {
 }
 
 impl<'a, T: Transport> Known<'a, T> {
-    fn new(from: &Writer<'a, T>, book: &Book) -> Self {
+    pub(crate) fn new(from: &Writer<'a, T>, book: &Book) -> Self {
         let (fetched, checked, not_allowed) = Default::default();
         let (written, most) = (book.cards().clone(), from.scan.transactions.len() + STEPS_BACK);
         Known { net: from.net, scan: from.scan, written, fetched, checked, not_allowed, most }
@@ -631,7 +698,7 @@ impl<'a, T: Transport> Known<'a, T> {
     /// Asks, and gets what is missing for the answer: a transaction, or the rest of a walk back
     /// of more than [`STEPS_BACK`] steps. Each is asked for once, and only so many: a server can
     /// always make up one more. After [`Refusal::TooFarBack`] there is no answer at all.
-    fn ask<R>(&mut self, ask: impl Fn(&ChainFacts<'_>) -> Result<R, BuildError>) -> Result<R, Refusal> {
+    pub(crate) fn ask<R>(&mut self, ask: impl Fn(&ChainFacts<'_>) -> Result<R, BuildError>) -> Result<R, Refusal> {
         // The transaction that made the coin, and where the walk back from it goes on.
         let walk: Cell<Option<(Txid, Outpoint)>> = Cell::new(None);
         loop {
@@ -772,18 +839,27 @@ impl<T: Transport> Sealing<'_, '_, T> {
 
 // --- from the draft to the facts ---
 
-struct Finishing<'a, 'w, T: Transport> {
-    from: &'a Writer<'w, T>,
+pub(crate) struct Finishing<'a, 'w, T: Transport> {
+    pub(crate) from: &'a Writer<'w, T>,
     /// As if a replaced transaction had not been made.
-    chain: OpenChain,
-    coins: &'a [Coin],
-    cards: Cards,
-    tip: Option<u32>,
-    fee_rate: FeeRate,
+    pub(crate) chain: OpenChain,
+    pub(crate) coins: &'a [Coin],
+    pub(crate) cards: Cards,
+    pub(crate) tip: Option<u32>,
+    pub(crate) fee_rate: FeeRate,
 }
 
 impl<T: Transport> Finishing<'_, '_, T> {
-    /// Builds, asks the book whether this may go, signs, and reads the bytes.
+    /// Not before the block after the newest one, as common wallets do it.
+    pub(crate) fn lock_time(&self) -> u32 {
+        self.tip.unwrap_or(0)
+    }
+
+    pub(crate) fn change(&self, index: u32) -> Result<Vec<u8>, BuildError> {
+        let change = self.from.keys.notebook().address(CHANGE, index);
+        Ok(change.map_err(|_| BuildError::ChangeScript)?.spk)
+    }
+
     fn finish(
         &self,
         book: &Book,
@@ -792,27 +868,40 @@ impl<T: Transport> Finishing<'_, '_, T> {
         meant: &Meant<'_>,
         change_index: u32,
     ) -> Result<Facts, Refusal> {
+        let change = self.change(change_index)?;
+        let built = draft.build(self.coins, self.cards, change, self.fee_rate, self.lock_time())?;
+        self.finish_built(book, fetched, &built, meant, Some(change_index))
+    }
+
+    /// Asks the book whether this may go, signs, and reads the bytes. The only place where a
+    /// transaction of a notebook is signed to be sent. `change_index`: `None` for an end.
+    pub(crate) fn finish_built(
+        &self,
+        book: &Book,
+        fetched: &Fetched,
+        built: &Unsigned,
+        meant: &Meant<'_>,
+        change_index: Option<u32>,
+    ) -> Result<Facts, Refusal> {
         let (from, notebook) = (self.from, self.from.keys.notebook());
-        let change = notebook.address(CHANGE, change_index).map_err(|_| BuildError::ChangeScript)?;
-        // Not before the block after the newest one, as common wallets do it.
-        let lock_time = self.tip.unwrap_or(0);
-        let built = draft.build(self.coins, self.cards, change.spk, self.fee_rate, lock_time)?;
         let unsigned = ParsedTx::parse(&built.transaction().serialize_legacy());
         book.may_go(&unsigned.map_err(|_| BuildError::Differs("the transaction"))?)?;
 
-        let signed = sign(notebook, from.material, &built, change_index).map_err(|_| Refusal::NotSigned)?;
+        // Without a change the index is not looked at.
+        let index = change_index.unwrap_or(0);
+        let signed = sign(notebook, from.material, built, index).map_err(|_| Refusal::NotSigned)?;
         let known = Lookups {
             notebook,
             coins: self.coins,
-            change_index: Some(change_index),
+            change_index,
             transaction: &|id| from.scan.transaction(id).or_else(|| fetched.get(id)),
             own: &|script| (from.own)(script),
             contact: from.contact,
             chain: self.chain,
-            has_card: !matches!(book.cards().present(), Present::NoCard(_)),
+            has_card: from.may_have_card(book),
             tip: self.tip,
         };
-        let facts = signed.read(&built, meant, &known).map_err(|_| Refusal::NotSigned)?;
+        let facts = signed.read(built, meant, &known).map_err(|_| Refusal::NotSigned)?;
         if !facts.may_be_sent() {
             return Err(Refusal::NotWhatWasMeant(facts.problems().to_vec()));
         }
@@ -822,4 +911,4 @@ impl<T: Transport> Finishing<'_, '_, T> {
 
 #[cfg(test)]
 #[path = "notebook_send_tests.rs"]
-mod tests;
+pub(crate) mod tests;

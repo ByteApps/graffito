@@ -42,6 +42,9 @@ app-core/src/notebook_state_tests.rs
 # Writes one note of a notebook: seals and signs it, and holds it until the book has it and gives the bytes.
 app-core/src/notebook_send.rs
 app-core/src/notebook_send_tests.rs
+# The transactions of a notebook without a text: signs a payment, coins that move inside it, and its end.
+app-core/src/notebook_pay.rs
+app-core/src/notebook_pay_tests.rs
 app-core/src/compose.rs
 app-core/src/confirm.rs
 # Key import, and the PSBT built for signing and validated after it.

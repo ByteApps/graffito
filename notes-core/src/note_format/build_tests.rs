@@ -1275,6 +1275,8 @@ fn make_all(
     loop {
         let moves = ask(coins, &facts(&|id| known.get(id))).unwrap();
         let said = *say.get_or_insert(moves.then + usize::from(moves.next.is_some()));
+        let left: u64 = moves.left.iter().map(|c| c.sats).sum();
+        assert_eq!(left, moves.stays, "the coins that are named");
         stays.push(moves.stays);
         let Some(tx) = moves.next else {
             assert_eq!((moves.then, made.len()), (0, said));
@@ -1414,6 +1416,13 @@ fn vectors_of_many_coins() {
         let ended = end_of(&coins, &nothing_waits()).unwrap();
         assert_eq!(ended.stays, number_of(row, "stays") as u64, "{row}");
         assert_eq!(ended.stays, stays, "as the joins said");
+        // Every coin is spent or named, and none is both.
+        let spent = ended.transaction.inputs().iter();
+        let mut all: Vec<_> = spent.chain(&ended.left).map(|c| c.outpoint).collect();
+        let mut there: Vec<_> = coins.iter().map(|c| c.outpoint).collect();
+        all.sort_unstable();
+        there.sort_unstable();
+        assert!(all == there);
         let tx = ended.transaction;
         assert_eq!(tx.inputs()[0], *start(&coins).coin());
         let outputs = tx.transaction().outputs;
