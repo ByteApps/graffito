@@ -614,7 +614,7 @@ def is_test_source(path):
 KEY_STATE_FILE = "graffito-shell/src/app/key_state.rs"
 KEY_STATE_FIELDS = ("material", "pending_mnemonic", "pending_import", "pq_imported", "pq_passphrase_generated",
                     "dice_rolls", "reveal_formats", "core_rpc_session_creds", "core_rpc_login_dropped",
-                    "pq_look", "pending_unlock", "reveal_asked", "person_ask", "person_pass", "import_asked")
+                    "pq_look", "pending_unlock", "reveal_asked", "person_ask", "person_pass", "import_asked", "cloud")
 
 # Functions and types, by whole name, that return, take, stage or activate key material, a recovery phrase or dice
 # entropy and that a crate must keep public. A list kept by hand: nothing finds a missing name. The lint fails when
@@ -852,6 +852,54 @@ SWITCH_LINES = {
 }
 
 
+# Lines that make a pinned line work but do not name the switch: what the release guard is attached to, how it looks
+# into the .so, and that the script stops. Each run of code lines (comments and blank lines left out) is in its file
+# once, with nothing in between. Each holds a line of SWITCH_LINES, so it cannot move away from it.
+SWITCH_RUNS = {
+    "android/native/app/build.gradle.kts": (
+        (
+            r'''if (blockStoreOn) throw GradleException("Release build refused: the property graffito.blockStore is on.")''',
+            r'''fun with(text: String): List<File> {''',
+            r'''val marker = text.toByteArray(Charsets.US_ASCII)''',
+            r'''return libs.files.filter { f ->''',
+            r'''val b = f.readBytes()''',
+            r'''(0..b.size - marker.size).any { i -> marker.indices.all { b[i + it] == marker[it] } }''',
+            r'''}''',
+            r'''}''',
+            r'''val blockStoreLibs = with("com/byteapps/graffito/platform/BlockStoreBridge")''',
+        ),
+        (
+            r'''tasks.configureEach {''',
+            r'''if (name.contains("Release") &&''',
+            r'''(name.startsWith("merge") || name.startsWith("package") || name.startsWith("assemble") ||''',
+            r'''name.startsWith("bundle") || name.startsWith("strip") || name.startsWith("pre"))''',
+            r''') {''',
+            r'''dependsOn(verifyNoTestHooksRelease)''',
+        ),
+    ),
+    "scripts/build-bridge.sh": (
+        (
+            r'''echo "--block-store needs --android alone, with --check or --test-hooks" >&2''',
+            r'''exit 2''',
+            r'''fi''',
+        ),
+        (
+            r'''echo "FAIL: $SO has the Block Store code=$HAS but --block-store=$BLOCK requested" >&2''',
+            r'''rm -f "$SO"; [ $CHECK = 0 ] && rm -f "$OUT/.graffito-ffi-mode"''',
+            r'''exit 1''',
+            r'''fi''',
+        ),
+    ),
+}
+
+
+def missing_runs(path, text, runs):
+    """The first line of each run of `runs` that is not in the code of `text` exactly once, unbroken."""
+    slashes = path.endswith((".kts", ".gradle"))
+    code = [l.strip() for l in text.split("\n") if l.strip() and not (_rust_code(l).strip() == "" if slashes else l.lstrip().startswith("#"))]
+    return [run[0] for run in runs if sum(tuple(code[i:i + len(run)]) == run for i in range(len(code))) != 1]
+
+
 def switch_lines(path, text):
     """[(line number, stripped line)] of the code in `text` that names the switch. A line that is a comment is
     skipped; a trailing comment is not."""
@@ -868,7 +916,7 @@ def switch_lines(path, text):
 
 def switch_lint(root, say=print, pins=None):
     """Every tracked file that is neither on the key list, nor a source file (the sweep reads those), nor Markdown:
-    its lines that name the switch are exactly the pinned ones. Returns the number of files that differ."""
+    its lines that name the switch are exactly the pinned ones, and the runs around them are whole. Returns the number of files that differ."""
     pins = SWITCH_LINES if pins is None else pins
     pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
     out = git(root, "ls-files", "-z", check=False)
@@ -882,9 +930,14 @@ def switch_lint(root, say=print, pins=None):
             raw = fh.read()
         if b"\0" in raw:
             continue
-        found = switch_lines(f, raw.decode("utf-8", "replace"))
+        text = raw.decode("utf-8", "replace")
+        found = switch_lines(f, text)
         want = list(pins.get(f, ()))
+        broken = missing_runs(f, text, SWITCH_RUNS.get(f, ()))
+        for first in broken:
+            say("switch: %s: the lines from this one on are not as in SWITCH_RUNS: %s" % (f, first))
         if [line for _, line in found] == want:
+            bad += bool(broken)
             continue
         bad += 1
         extra = next(((n, line) for i, (n, line) in enumerate(found) if i >= len(want) or line != want[i]), None)
@@ -1934,6 +1987,30 @@ def self_test():
                 code, out = sl(dict(real, **{f: changed}))
                 expect("switch: %s with %r is a problem that names the file" % (f, new),
                        (changed != real[f], code, f in out), (True, 1, True))
+            for f, runs in SWITCH_RUNS.items():
+                for run in runs:
+                    expect("switch: the run from %r holds a pinned line" % run[0], any(l in SWITCH_LINES[f] for l in run), True)
+                    # Each line of the run, taken out where the run stands (the same text can be elsewhere too).
+                    lines = real[f].split("\n")
+                    at = next(i for i, l in enumerate(lines) if l.strip() == run[0] and
+                              [x.strip() for x in lines[i:] if x.strip() and not x.lstrip().startswith(("//", "#"))][:len(run)] == list(run))
+                    for line in run:
+                        n = next(i for i in range(at, len(lines)) if lines[i].strip() == line)
+                        expect("switch: %s without %r in its run is a problem" % (f, line),
+                               sl(dict(real, **{f: "\n".join(lines[:n] + lines[n + 1:])}))[0], 1)
+            for f, old, new in (
+                    (gradle, 'name.contains("Release") &&', 'name.contains("Releases") &&'),
+                    (gradle, 'name.startsWith("pre"))', 'name.startsWith("pre")) && false'),
+                    (gradle, "return libs.files.filter { f ->", "return libs.files.filter { f -> return emptyList()"),
+                    (gradle, "val marker = text", "return emptyList()\n            val marker = text"),
+                    ("scripts/build-bridge.sh", "  exit 2\nfi\nif [ $DO_APPLE = 0 ]", "  # exit 2\nfi\nif [ $DO_APPLE = 0 ]"),
+                    ("scripts/build-bridge.sh", '--block-store=$BLOCK requested" >&2\n    rm -f "$SO"; ', '--block-store=$BLOCK requested" >&2\n    ')):
+                changed = real[f].replace(old, new, 1)
+                code, out = sl(dict(real, **{f: changed}))
+                expect("switch: %s with %r in a run is a problem that says so" % (f, new),
+                       (changed != real[f], code, "SWITCH_RUNS" in out), (True, 1, True))
+            moved = "\n".join(l for l in real["scripts/build-bridge.sh"].split("\n") if l.strip() != "exit 1") + "\nexit 1\n"
+            expect("switch: the exit elsewhere in the file does not count", sl(dict(real, **{"scripts/build-bridge.sh": moved}))[0], 1)
             for f, line in (("android/native/gradle.properties", "graffito.blockStore=true"), ("scripts/play-release.sh", "./gradlew -Pgraffito.blockStore=true x"),
                             (".cargo/config.toml", 'x = "build --all-features"'), ("graffito-shell/Cargo.toml", 'p = { path = "x", features = ["block-store"] }'),
                             ("Makefile", "\tcargo build --features block-store")):

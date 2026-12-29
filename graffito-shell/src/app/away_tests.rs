@@ -64,6 +64,8 @@ fn every_secret_field_is_dropped_or_kept_for_a_reason() {
     app.st.pass_person_for_test(super::person::PersonFor::ReplaceKey);
     assert!(app.st.person_passed(super::person::PersonFor::ReplaceKey));
     app.st.set_import_asked_for_test(ABANDON);
+    app.st.hold_restore_for_test(ABANDON);
+    assert!(app.st.restore_network().is_some());
     go(&mut app.st);
 
     const DROPPED: bool = false;
@@ -72,7 +74,7 @@ fn every_secret_field_is_dropped_or_kept_for_a_reason() {
     let KeyState {
         core_rpc_session_creds, core_rpc_login_dropped, pq_passphrase_generated, pq_imported, pq_look,
         pending_unlock, reveal_asked, material, pending_import, pending_mnemonic, dice_rolls, reveal_formats,
-        person_ask, person_pass: _, import_asked,
+        person_ask, person_pass: _, import_asked, cloud: _,
     } = &app.st.keys;
     #[rustfmt::skip]
     let table = [
@@ -88,6 +90,7 @@ fn every_secret_field_is_dropped_or_kept_for_a_reason() {
         ("person_ask", person_ask.is_some(), KEPT, "the same, before a key is replaced or removed"),
         ("person_pass", app.st.person_passed(super::person::PersonFor::ReplaceKey), DROPPED, "whoever comes back is asked again"),
         ("import_asked", import_asked.is_some(), DROPPED, "the text is still in its field; Confirm asks again"),
+        ("cloud", app.st.restore_network().is_some(), DROPPED, "a restored key that waits: the backup still has it"),
         ("pending_import", pending_import.is_some(), KEPT, "not a saved wallet yet"),
         ("pending_mnemonic", pending_mnemonic.is_some(), KEPT, "a new phrase would make the words written down wrong"),
         ("dice_rolls", !dice_rolls.is_empty(), KEPT, "not saved: the rolls cannot be had again"),

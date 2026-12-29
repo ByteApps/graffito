@@ -127,6 +127,13 @@ pub enum KeySource {
     Backup,
 }
 
+/// [`super::cloud_backup_read_verified`]: there is no record to restore, or not a
+/// whole one.
+pub const BACKUP_DAMAGED: &str = "backup damaged";
+/// [`super::cloud_backup_read_verified`]: the read gave no answer; trying again may
+/// help.
+pub const BACKUP_NO_ANSWER: &str = "the backup gave no answer";
+
 /// How a write ended. Only [`Self::Failed`] is a failed write; after everything
 /// else that is not [`Self::Stored`] the user's choice stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

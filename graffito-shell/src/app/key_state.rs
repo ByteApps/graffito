@@ -202,6 +202,8 @@ pub struct KeyState {
     /// field, no re-derivation/re-auth. Dropped (zeroized) on hide/back/
     /// reset. Public keys never touch this — they derive from `material`.
     pub(in crate::app) reveal_formats: Option<app_core::keyexport::ExportFormats>,
+    /// The backup of the key: whose choice is saved, and a restored key that waits.
+    pub(in crate::app) cloud: cloud_key::CloudKey,
 }
 
 /// Why [`State::store_seed`] did not save the key. The key store's own error is
@@ -246,6 +248,25 @@ thread_local! {
     /// this thread, so that a test can look at it: every test of the process
     /// shares the key store.
     pub(crate) static SEED_ACCOUNT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+type AtSeedStore = Box<dyn Fn(&str)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: runs right before the key store is written (`"before"`), right
+    /// after (`"stored"`), and once the new key's binding was saved (`"bound"`).
+    pub(crate) static AT_SEED_STORE: std::cell::RefCell<Option<AtSeedStore>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn at_seed_store(when: &str) {
+    AT_SEED_STORE.with(|s| {
+        if let Some(f) = s.borrow().as_ref() {
+            f(when)
+        }
+    });
 }
 
 /// The key store item of the wallet's key.
@@ -319,6 +340,9 @@ impl State {
             println!("cb: store-seed refused (open wallet not in memory)");
             return Err(SeedNotStored::Refused(crate::copy::UNLOCK_NEEDED));
         }
+        self.before_seed_store()?;
+        #[cfg(test)]
+        at_seed_store("before");
         #[cfg(test)]
         let r = match FAIL_NEXT_SEED_STORE.with(|f| f.replace(false)) {
             true => Err(SEED_STORE_ERROR.with(|e| e.get()).to_string()),
@@ -327,13 +351,19 @@ impl State {
         #[cfg(not(test))]
         let r = keychain::store_secret_protected(seed_account(), text.trim(), synced);
         if r.is_err() {
+            self.forget_replacing();
             self.seed_store_failures += 1;
             // It may have been dropped just before the write began.
             if !self.has_material() && self.opens_this_wallet(text) {
                 self.keys.material.set(Zeroizing::new(text.trim().to_string()), SeedOrigin::SessionOnly);
             }
-        } else if let Some(origin) = before {
-            self.keys.material.set_origin(origin);
+        } else {
+            self.seed_is_stored();
+            #[cfg(test)]
+            at_seed_store("stored");
+            if let Some(origin) = before {
+                self.keys.material.set_origin(origin);
+            }
         }
         r.map_err(|e| {
             println!("cb: store-seed err={e}"); // from the key store alone: it names no key text
@@ -453,8 +483,10 @@ impl State {
     /// refused both stay as they were, like the wallet that is open.
     pub(in crate::app) fn activate_at(&mut self, account: u32, index: u32, text: &str, source: SeedSource) -> Result<(), String> {
         let before = (self.account, self.nb_index);
+        self.keep_place(Some(before));
         (self.account, self.nb_index) = (account, index);
         let r = self.activate_from(text, source);
+        self.keep_place(None);
         if r.is_err() {
             (self.account, self.nb_index) = before;
         }
@@ -486,10 +518,14 @@ impl State {
             // Saving a key IS the opt-in for automatic unlock, same as restoring
             // one — from here launches unlock on their own (after the first frame).
             st.saved_key_present = true;
-            if !st.auto_unlock {
-                st.auto_unlock = true;
+            let opted_in = std::mem::replace(&mut st.auto_unlock, true);
+            // The two in one save, and at once: which key the backup's choice is for
+            // must not wait for the steps below, which can fail.
+            if st.bind_stored_seed(material_str.trim()) || !opted_in {
                 st.save_config(); // or the opt-in dies with the process
             }
+            #[cfg(test)]
+            at_seed_store("bound");
         }
         let origin = match source {
             _ if material.is_watch() => SeedOrigin::SessionOnly,
@@ -743,8 +779,9 @@ impl State {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
             pq_passphrase_generated, pq_imported, material, pending_import, pending_mnemonic,
             dice_rolls, reveal_formats, pq_look, pending_unlock, reveal_asked,
-            person_ask, person_pass, import_asked,
+            person_ask, person_pass, import_asked, cloud,
         } = keys;
+        cloud.forget_wallet();
         pq_look.set(PqSaved::NotAsked); // drops an answer still on its way
         *pending_unlock = None; // its answer is dropped by `wallet_gen`
         *reveal_asked = false; // that answer too

@@ -1602,12 +1602,17 @@ pub fn on_set_network(&mut self, net: String) {
         println!("cb: set-network {}", self.network.as_str());
         // A message about the old network; the scans below show nothing here.
         self.view.ui.status = "".into();
-        self.save_config();
         // Notebooks are PER-NETWORK (`notebooks-<net>-<fp8>.json`), so a
         // network is a wallet context exactly like an account is — reset to
         // notebook 0 the same way the Settings account switch does, or the
         // active index would carry over to a chain that may not list it.
         self.nb_index = 0;
+        // With a wallet the config follows once that wallet is open here
+        // (`activate` saves it): a stop in between must not start the next launch
+        // on a network that this key does not open.
+        if material.is_none() {
+            self.save_config();
+        }
         // Same key material, new network: re-derive + reload store.
         if let Some(m) = material {
             match self.activate_copy(&m) {
@@ -1637,7 +1642,6 @@ pub fn on_set_network(&mut self, net: String) {
                 Err(_) => {
                     // The open wallet stays, and so does its network.
                     (self.network, self.nb_index) = before;
-                    self.save_config();
                     self.view.ui.status = crate::copy::NETWORK_NOT_CHANGED.into();
                 }
             }
