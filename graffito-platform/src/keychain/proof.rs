@@ -518,7 +518,10 @@ mod tests {
         in_order("pub fn remove_invalidated_key(", &["STORE_LOCK.hold()", "open_blob(account, &blob)", "if !key_has_to_go(outcome) {", "return Ok(false)", "PROOFS.forget(account)", "delete_key(account)"]);
         assert_eq!(src.matches("delete_key(account)").count(), 2, "a key is deleted from two places only");
         in_order("fn delete_key(", &["delete_entry(env, &ks, &alias_str)", ".map_err(|(fault, _)| format!(\"delete key: {fault:?}\"))?;", "SEED_LEVEL.forget(account)"]);
-        in_order("fn saved_key_has_id(", &["PROOFS.read(account, PROOFS.turn(account), || read_item(account, false), phone_is_locked).0", "matches!(read, Ok(Some(text)) if super::backup_id(&text) == id)"]);
+        in_order("pub fn load_secret_quiet(", &["PROOFS.read(account, PROOFS.turn(account), || read_item(account, false), phone_is_locked).0"]);
+        assert!(!body("pub fn load_secret_quiet(").contains("log"));
+        in_order("fn read_item(", &["if log {", "log_len(", "} else {"]);
+        in_order("fn saved_key_has_id(", &["matches!(load_secret_quiet(account), Ok(Some(text)) if super::backup_id(&text) == id)"]);
         in_order("pub fn load_secret_protected(", &["PROOFS.read(account, PROOFS.turn(account), || read_item(account, true), phone_is_locked).0"]);
         in_order("fn read_item(", &["PROOFS.turn(account)", "std::fs::read(", "open_blob(account, &blob)", "PROOFS.doubted(account, turn)", "secret_text(pt)?", "PROOFS.proven(account, turn, &blob, &s)"]);
         in_order("fn look_for_key(", &["PROOFS.turn(account)", "load_keystore(", "LoadOutcome::KeyLost(_)", "PROOFS.doubted(account, turn)"]);

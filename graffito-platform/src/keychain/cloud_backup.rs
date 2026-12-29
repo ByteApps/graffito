@@ -50,10 +50,17 @@ impl NoBlockStore {
     fn probe_availability(&self, _: BackupStamp) -> BackupStamp {
         match *self {}
     }
-    fn write(&self, _: &str, _: Option<BackupId>, _: &[BackupId]) -> (BackupWrite, BackupStamp) {
+    fn write(&self, _: &str, _: Option<BackupId>, _: &[BackupId], _: impl FnOnce() -> bool) -> (BackupWrite, BackupStamp) {
         match *self {}
     }
-    fn clear(&self, _: BackupId, _: ClearFor, _: bool, _: impl FnOnce() -> bool) -> (BackupClear, BackupStamp) {
+    fn clear(
+        &self,
+        _: BackupId,
+        _: ClearFor,
+        _: bool,
+        _: impl FnOnce() -> bool,
+        _: impl FnOnce() -> bool,
+    ) -> (BackupClear, BackupStamp) {
         match *self {}
     }
     fn read_verified(&self, _: &[BackupId]) -> Result<Option<Zeroizing<String>>, String> {
@@ -147,10 +154,11 @@ pub fn cloud_backup_write(
     material: &str,
     ack_replace: Option<BackupId>,
     removed: &[BackupId],
+    wanted: impl FnOnce() -> bool,
 ) -> BackupWrite {
     let Some(store) = block_store() else { return BackupWrite::NotNow(CloudAvailability::NoPlayServices) };
     crate::trace::call();
-    let (did, stamp) = store.write(material, ack_replace, removed);
+    let (did, stamp) = store.write(material, ack_replace, removed, wanted);
     STAMPS.publish(account, stamp);
     did
 }
@@ -158,10 +166,16 @@ pub fn cloud_backup_write(
 /// [`super::BlockStore::clear`] of the record `target` names; the stamp is
 /// published. BACKUP WORKER ONLY. For this phone's own key it opens the saved
 /// key of `account` first, without a prompt.
-pub fn cloud_backup_clear(account: &str, target: BackupId, why: ClearFor, anyway: bool) -> BackupClear {
+pub fn cloud_backup_clear(
+    account: &str,
+    target: BackupId,
+    why: ClearFor,
+    anyway: bool,
+    wanted: impl FnOnce() -> bool,
+) -> BackupClear {
     let Some(store) = block_store() else { return BackupClear::NotNow(CloudAvailability::NoPlayServices) };
     crate::trace::call();
-    let (did, stamp) = store.clear(target, why, anyway, || super::saved_key_has_id(account, target));
+    let (did, stamp) = store.clear(target, why, anyway, || super::saved_key_has_id(account, target), wanted);
     STAMPS.publish(account, stamp);
     did
 }

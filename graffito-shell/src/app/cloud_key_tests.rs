@@ -12,11 +12,29 @@ use crate::driver::Ctx;
 use crate::*;
 use graffito_platform::keychain::{
     backup_id, BackupEntryState as Entry, BackupFields, BackupId, BackupStamp, CloudAvailability as Availability,
-    CloudBackupKind as Kind, Unsettled,
+    BackupClear, BackupWrite, ClearFor, CloudBackupKind as Kind, Unsettled,
 };
 use std::sync::{Mutex, MutexGuard};
 use std::thread::ThreadId;
 use std::time::Duration;
+
+// The platform's own Block Store code and its store in memory. The shell never builds
+// with the feature that has them, so the files are taken in here.
+mod backup_record {
+    pub use graffito_platform::keychain::*;
+}
+mod backup_state {
+    pub use graffito_platform::keychain::*;
+}
+#[path = "../../../graffito-platform/src/keychain/block_store.rs"]
+#[allow(dead_code)]
+mod block_store;
+#[path = "../../../graffito-platform/src/keychain/block_store_mem.rs"]
+#[allow(dead_code)]
+mod block_store_mem;
+mod write_tests;
+use block_store::BlockStore;
+use block_store_mem::MemBlockStore;
 
 // ---- the backup of a test ----
 
@@ -34,6 +52,9 @@ pub(in crate::app) struct Script {
     pub calls: Vec<(&'static str, ThreadId)>,
     /// The ids the last verified read was told to hold back.
     pub removed: Vec<BackupId>,
+    /// Block Store in memory under the platform's own rules, in place of `finds` and
+    /// `backup`. Without it a write and a clear get no answer.
+    pub mem: Option<MemBlockStore>,
 }
 
 pub(in crate::app) struct FakeBackup(Mutex<Script>);
@@ -81,6 +102,7 @@ impl FakeBackup {
             dead_key: Ok(false),
             calls: Vec::new(),
             removed: Vec::new(),
+            mem: None,
         })));
         FAKE.with(|f| *f.borrow_mut() = Some(fake.clone()));
         Installed(fake)
@@ -106,8 +128,33 @@ impl FakeBackup {
     pub(in crate::app) fn set(&self, stamp: BackupStamp) {
         self.at().stamp = stamp;
     }
+    /// The platform's code over [`Script::mem`].
+    fn store(&self) -> Option<BlockStore> {
+        self.at().mem.clone().map(|mem| BlockStore::new(Box::new(mem)))
+    }
+    pub(in crate::app) fn write(&self, text: &str, ack: Option<BackupId>, removed: &[BackupId], wanted: impl FnOnce() -> bool) -> BackupWrite {
+        drop(self.call("write"));
+        let Some(store) = self.store() else { return BackupWrite::NotNow(Availability::Unknown) };
+        let (did, stamp) = store.write(text, ack, removed, wanted);
+        self.set(stamp);
+        did
+    }
+    pub(in crate::app) fn clear(&self, account: &str, id: BackupId, why: ClearFor, anyway: bool, wanted: impl FnOnce() -> bool) -> BackupClear {
+        drop(self.call("clear"));
+        let Some(store) = self.store() else { return BackupClear::NotNow(Availability::Unknown) };
+        let own_key = || matches!(keychain::load_secret_protected(account, "test"), Ok(Some(text)) if backup_id(&text) == id);
+        let (did, stamp) = store.clear(id, why, anyway, own_key, wanted);
+        self.set(stamp);
+        did
+    }
     pub(in crate::app) fn refresh(&self, entry: bool) -> BackupStamp {
-        let mut s = self.call(if entry { "entry" } else { "availability" });
+        drop(self.call(if entry { "entry" } else { "availability" }));
+        if let Some(store) = self.store() {
+            let stamp = if entry { store.probe() } else { store.probe_availability(self.stamp()) };
+            self.set(stamp);
+            return stamp;
+        }
+        let mut s = self.at();
         let (availability, state) = s.finds;
         s.stamp = stamp(availability, if entry { state } else { s.stamp.state });
         s.stamp
@@ -130,7 +177,14 @@ impl FakeBackup {
     pub(in crate::app) fn read_backup(&self, removed: &[BackupId]) -> Result<Option<Zeroizing<String>>, String> {
         let mut s = self.call("backup");
         s.removed = removed.to_vec();
+        if s.mem.is_some() {
+            drop(s);
+            return self.store().expect("just seen").read_verified(removed);
+        }
         s.backup.clone()
+    }
+    pub(in crate::app) fn opens(&self) {
+        drop(self.call("opens"));
     }
     pub(in crate::app) fn remove_invalidated(&self) -> Result<bool, String> {
         self.call("dead-key").dead_key.clone()
@@ -219,6 +273,10 @@ impl Phone {
             let (old, mut new) = (old.at(), backup.at());
             new.finds = old.finds;
             new.backup = old.backup.clone();
+            new.mem = old.mem.clone();
+            if let Some(mem) = &new.mem {
+                mem.restart();
+            }
         }
         Phone::start(backup, account, dir)
     }
@@ -548,7 +606,6 @@ fn welcome_offers_only_a_record_that_may_be_restored() {
         (Entry::Live(id(Y)), removed, true, true),
         (Entry::None, BackupFields::default(), false, false),
         (Entry::Cleared, BackupFields::default(), false, false),
-        (Entry::Damaged, BackupFields::default(), false, false),
         (Entry::Foreign(id("f")), BackupFields::default(), false, false),
         // Not read: a key may be there, so a new one asks first.
         (Entry::Unread, BackupFields::default(), false, true),
@@ -559,7 +616,15 @@ fn welcome_offers_only_a_record_that_may_be_restored() {
             p.knows(availability, entry);
             let o = p.st.view.onboarding.clone();
             assert_eq!((o.saved_key_present, o.saved_key_from_backup), (offers, offers), "{case}");
-            assert_eq!(o.saved_key_note, if offers { copy::SAVED_KEY_FROM_BACKUP_NOTE } else { "" }, "{case}");
+            let goes = matches!(entry, Entry::Live(id) if fields.key_backup_removed.contains(&id));
+            let turns_on = matches!(availability, Availability::Available | Availability::NotReady);
+            let note = match (offers, goes) {
+                (true, _) if turns_on => format!("{} {}", copy::SAVED_KEY_FROM_BACKUP_NOTE, copy::RESTORE_KEEPS_BACKUP),
+                (true, _) => copy::SAVED_KEY_FROM_BACKUP_NOTE.to_string(),
+                (false, true) => copy::GOOGLE_REMOVING_PREVIOUS.to_string(),
+                (false, false) => String::new(),
+            };
+            assert_eq!(o.saved_key_note, note, "{case}");
             let locked_out = offers && availability == Availability::NoScreenLock;
             assert_eq!(o.saved_key_blocked_reason, if locked_out { copy::SAVED_KEY_BACKUP_NO_LOCK } else { "" }, "{case}");
             assert_eq!((o.create_replaces_saved, o.create_guard_pending, o.welcome_busy), (guards, false, false), "{case}");
@@ -744,7 +809,7 @@ fn a_damaged_record_shows_until_the_entry_changes() {
         assert!(p.st.view.onboarding.saved_key_damaged, "the same record");
         p.knows(Availability::Available, Entry::Live(id(Y)));
         assert!(!p.st.view.onboarding.saved_key_damaged, "another one");
-        assert_eq!(p.st.view.onboarding.saved_key_note, copy::SAVED_KEY_FROM_BACKUP_NOTE);
+        assert_eq!(p.st.view.onboarding.saved_key_note, copy::saved_key_from_backup_note(true));
     }
 }
 
@@ -1057,12 +1122,12 @@ fn an_end_without_a_wallet_says_whether_the_key_is_saved() {
     FAIL_NEXT_OPEN.with(|f| f.set(true));
     p.tap(confirm("mainnet", "2"));
     p.tap(confirm("mainnet", "2")); // a double tap: the line stays
-    assert_eq!((p.questions(), p.st.view.ui.status.as_str()), (false, copy::RESTORE_STORED_NOT_OPENED));
+    assert_eq!((p.questions(), p.st.view.ui.status.as_str()), (false, copy::stored_not_opened()));
     assert_eq!((p.saved().as_deref(), p.place()), (Some(X), ("mainnet".into(), 2, 0)));
     let o = &p.st.view.onboarding;
     assert!(o.saved_key_present && !o.saved_key_from_backup && o.saved_key_note.is_empty());
     p.continue_with_saved_only();
-    assert!(p.st.ident.is_some() && p.st.view.ui.status != copy::RESTORE_STORED_NOT_OPENED);
+    assert!(p.st.ident.is_some() && p.st.view.ui.status != copy::stored_not_opened());
     // A panic on the way leaves no question open and nothing running.
     let mut p = Phone::at_the_questions(X);
     at_store(|when| if when == "before" { panic!("between Confirm and the store") });
@@ -1259,8 +1324,7 @@ fn after_the_store_nothing_is_put_back() {
     let mut p = Phone::restored(X, Availability::Available);
     p.continue_with_saved();
     at_store(|when| if when == "stored" { panic!("between the store and the bind") });
-    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.st.confirm_restore(Network::Mainnet, "2")));
-    assert!(died.is_err());
+    assert_eq!(p.st.confirm_restore(Network::Mainnet, "2"), Err(RestoreRefused::StoredNotOpened));
     assert_eq!(p.saved().as_deref(), Some(X));
     assert_eq!((p.st.network, p.st.account), (Network::Mainnet, 2));
     AT_SEED_STORE.with(|s| *s.borrow_mut() = None);
@@ -1568,7 +1632,8 @@ fn a_new_key_is_bound_by_the_switch_or_not_at_all() {
         (Availability::NotReady, x, false, None, None, true, None),
         (Availability::NotReady, Entry::Unread, false, None, None, true, None),
         (Availability::NotReady, y, false, None, Some(false), true, None),
-        (Availability::NotReady, Entry::None, true, Some(true), None, false, None),
+        (Availability::NotReady, Entry::None, true, Some(true), Some(true), false, None),
+        (Availability::NotReady, x, false, Some(true), Some(true), false, None),
         (Availability::NotReady, Entry::None, true, Some(false), Some(false), false, None),
         (Availability::Unknown, x, false, None, None, false, None),
         (Availability::Unknown, x, false, Some(false), None, false, None),
@@ -1737,7 +1802,9 @@ fn an_off_that_nobody_chose_is_not_kept() {
             }
             p.tap(ImportKeyAction::ImportConfirm(Secret::from(X)));
             assert_eq!(p.saved().as_deref(), Some(X), "{case}");
-            assert_ne!(p.fields().key_cloud_backup, Some(true), "{case}: never on without a backup");
+            let by_hand = moves == Some(true);
+            assert_eq!(p.fields().key_cloud_backup == Some(true), by_hand, "{case}: on only by hand");
+            assert_eq!(p.fields().key_backup_unsettled, None, "{case}: and nothing is written yet");
             keychain::delete_secret(p.account).unwrap();
             let mut p = p.restart();
             p.knows(Availability::Available, Entry::None);
@@ -1762,9 +1829,11 @@ fn a_restore_keeps_an_earlier_off_of_the_same_key() {
             (bound_off(Y), false),
         ] {
             let mut p = Phone::with_backup(X, availability, before.clone());
+            let told = p.st.view.onboarding.saved_key_note.contains(copy::RESTORE_KEEPS_BACKUP);
             p.continue_with_saved();
             assert_eq!(p.st.confirm_restore(NET, "0"), Ok(()));
             let f = p.fields();
+            assert_eq!(told, f.key_cloud_backup == Some(true), "{availability:?} {before:?}: said before it is turned on");
             let kept = f.key_cloud_backup == Some(false) && f.key_backup_unsettled == Some(Unsettled::Clear(id(X)));
             assert_eq!((f.key_backup_id, kept), (Some(id(X)), off), "{availability:?} {before:?}");
             assert_eq!(f.key_cloud_backup == Some(false), off, "{availability:?} {before:?}");
@@ -1835,54 +1904,62 @@ fn a_new_binding_takes_the_old_marker_along() {
     }
 }
 
-/// Settings shows only a choice for the key that was read, and only while its record
-/// is there. The switch waits for the part that writes and clears: it goes back, and
-/// the saved key is not touched.
+/// Settings shows only a choice for the key that was read, and the switch is on only
+/// while its record is there and the check says yes.
 #[test]
-fn settings_shows_the_bound_choice_and_changes_nothing_yet() {
-    let on = BackupFields { key_backup_id: Some(id(X)), key_cloud_backup: Some(true), ..Default::default() };
+fn settings_shows_the_bound_choice() {
+    let on = BackupFields { key_backup_id: Some(id(X)), key_cloud_backup: Some(true), key_backup_written_here: Some(id(X)), ..Default::default() };
     let missing = BackupFields { key_backup_id: Some(id(X)), ..Default::default() };
     let asked = BackupFields { key_cloud_backup: Some(false), key_backup_ask: Some(id(X)), ..missing.clone() };
     let off = BackupFields { key_cloud_backup: Some(false), ..missing.clone() };
+    let cleared = BackupFields { key_backup_cleared_here: Some(id(X)), ..off.clone() };
     let there = Entry::Live(id(X));
-    for (fields, availability, entry, shows_on, copy_there) in [
-        (&on, Availability::Available, there, true, false),
-        (&on, Availability::NotReady, there, false, false),
-        (&on, Availability::Available, Entry::Live(id(Y)), false, false),
-        (&on, Availability::Available, Entry::None, false, false),
-        (&missing, Availability::Available, there, false, true),
-        (&missing, Availability::NotReady, there, false, true),
-        (&missing, Availability::Available, Entry::Live(id(Y)), false, false),
-        (&asked, Availability::Available, there, false, true),
-        (&off, Availability::Available, there, false, false),
-    ] {
+    use Availability::*;
+    let not_ready_there = format!("{} {}", copy::GOOGLE_NOT_READY, copy::GOOGLE_NOT_READY_COPY_KEPT);
+    #[rustfmt::skip]
+    let table = [
+        // fields, check, entry, on, "Keep Google backup off", another key's record, note
+        (&on, Available, there, true, false, false, copy::GOOGLE_ON_SETTINGS),
+        (&on, Available, Entry::None, false, false, false, copy::GOOGLE_SAVING),
+        (&on, Available, Entry::Live(id(Y)), false, false, true, copy::GOOGLE_DIFFERENT_KEY),
+        (&on, NotReady, there, false, true, false, &not_ready_there),
+        (&on, NotReady, Entry::None, false, true, false, copy::GOOGLE_NOT_READY),
+        (&on, NoScreenLock, there, false, true, false, copy::GOOGLE_REMOVING_NO_LOCK),
+        (&on, NoPlayServices, there, false, true, false, copy::GOOGLE_NO_PLAY_SERVICES_INTENT_ON),
+        (&on, Unknown, there, false, true, false, copy::GOOGLE_CHECK_FAILED_SETTINGS),
+        (&missing, Available, there, false, true, false, copy::GOOGLE_COPY_FROM_BEFORE),
+        (&missing, NotReady, there, false, true, false, &not_ready_there),
+        (&missing, Available, Entry::None, false, false, false, copy::GOOGLE_OFF_NEVER),
+        (&missing, Available, Entry::Foreign(id(Y)), false, false, true, copy::GOOGLE_UNREADABLE),
+        (&asked, Available, there, false, true, false, copy::GOOGLE_COPY_FROM_BEFORE),
+        (&off, Available, there, false, false, false, copy::GOOGLE_REMOVING),
+        (&off, Available, Entry::Cleared, false, false, false, copy::GOOGLE_OFF_NEVER),
+        (&cleared, Available, Entry::Cleared, false, false, false, copy::GOOGLE_REMOVED),
+        (&missing, NoScreenLock, Entry::None, false, false, false, copy::GOOGLE_NO_LOCK_SETTINGS),
+        (&off, NoPlayServices, Entry::None, false, false, false, copy::GOOGLE_NO_PLAY_SERVICES),
+    ];
+    for (fields, availability, entry, shows_on, keep_off, other, note) in table {
         let case = format!("{fields:?} {availability:?} {entry:?}");
         let mut p = Phone::new(Kind::BlockStore, Some(X), fields.clone());
         p.st.apply_unlock_result(Ok(Some(X.to_string().into())));
         p.st.view.ui.screen = Route::Settings;
         p.knows(availability, entry);
-        let shown = |p: &Phone| {
-            let u = &p.st.view.ui;
-            (u.icloud_backup, u.cloud_backup_note.clone(), u.cloud_backup_can_keep_off, u.icloud_enabled)
-        };
-        let want = (shows_on, if copy_there { copy::GOOGLE_COPY_FROM_BEFORE } else { "" }.to_string(), copy_there, false);
-        assert_eq!(shown(&p), want, "{case}");
-        assert_eq!(p.st.view.ui.cloud_backup_label, copy::GOOGLE_BACKUP_SWITCH);
-        at_store(|_| panic!("the switch does not store the key"));
-        for to in [true, false] {
-            p.tap(UiAction::SetIcloudBackup(to));
-            assert_eq!((shown(&p), p.fields()), (want.clone(), fields.clone()), "{case}");
-            p.st.dispatch_action(UiAction::SetIcloudBackup(to).into(), &p.ctx);
-            assert_eq!(p.st.icloud_backup, shows_on, "{case}: not even until the next publish");
-            p.settle();
-        }
+        let u = &p.st.view.ui;
+        assert_eq!((u.icloud_backup, u.cloud_backup_can_keep_off, u.cloud_backup_other_key), (shows_on, keep_off, other), "{case}");
+        assert_eq!(u.cloud_backup_note, note, "{case}");
+        assert_eq!((u.icloud_enabled, u.cloud_backup_can_set_lock), (availability == Available, availability == NoScreenLock), "{case}");
+        assert_eq!(u.cloud_backup_label, copy::GOOGLE_BACKUP_SWITCH);
     }
-    // A wallet that was not read from the key store says nothing about the choice.
+    // A wallet that was not read from the key store says nothing about the choice, and
+    // its switch does nothing.
     let mut p = Phone::new(Kind::BlockStore, Some(X), on);
     p.st.activate(X, false).unwrap();
     p.st.view.ui.screen = Route::Settings;
     p.knows(Availability::Available, there);
-    assert!(!p.st.view.ui.icloud_backup);
+    assert!(!p.st.view.ui.icloud_backup && !p.st.view.ui.icloud_enabled);
+    let before = p.fields();
+    p.tap(UiAction::SetIcloudBackup(false));
+    assert_eq!(p.fields(), before);
 }
 
 // ---- the network switch ----
@@ -1921,15 +1998,15 @@ fn a_new_key_that_died_before_its_binding_is_bound_at_the_unlock() {
         let mut p = Phone::with_backup(X, Availability::Available, bound_x.clone());
         p.tap(OnboardingAction::CreateAcknowledgeReplace);
         at_store(|when| if when == "stored" { panic!("between the store and the bind") });
-        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match create {
+        match create {
             true => drop(p.create()),
             false => {
                 p.open_import(Y);
                 p.st.on_create_acknowledge_replace();
                 p.tap(ImportKeyAction::ImportConfirm(Secret::from(Y)));
             }
-        }));
-        assert!(died.is_err());
+        }
+        assert!(p.st.ident.is_none(), "it did not get to the binding");
         AT_SEED_STORE.with(|s| *s.borrow_mut() = None);
         let mut p = p.restart();
         let new = Zeroizing::new(p.saved().expect("the key store has it"));

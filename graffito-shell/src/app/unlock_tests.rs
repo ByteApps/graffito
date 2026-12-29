@@ -110,12 +110,16 @@ fn combine_wallet() -> State {
 
 fn combine_spending() -> State {
     let mut st = on(wallet(ABANDON, &[50_000], &[], &[]), Route::Coins);
-    add_spending(&mut st, 90_000);
-    with_fees(&mut st);
+    two_spending_coins(&mut st);
+    st
+}
+
+pub(in crate::app) fn two_spending_coins(st: &mut State) {
+    add_spending(st, 90_000);
+    with_fees(st);
     let mut second = st.spending_coins[0].clone();
     second.vout = 1;
     st.spending_coins.push(second);
-    st
 }
 
 fn accounts(mode: &str) -> State {
@@ -627,7 +631,7 @@ fn each_action_of_the_new_notebooks_has_a_decision_about_the_key() {
 
 /// The cloud backup's two answers that will save the key ask for it, from their own
 /// dialog and only if a backup can be written; the ones that remove a copy, look or
-/// close do not. None of them does anything yet, asked or not.
+/// close do not.
 #[test]
 fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
     use graffito_platform::keychain::{BackupEntryState as Entry, CloudAvailability as Availability, CloudBackupKind};
@@ -650,8 +654,8 @@ fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
             (UiAction::ConfirmReplaceCloudBackup, replace, can),
             (UiAction::ConfirmReplaceCloudBackup, ask, false),
             (UiAction::ConfirmReplaceCloudBackup, none, false),
-            // The switch goes back while a wallet is open: no key for that.
-            (UiAction::SetIcloudBackup(true), none, false),
+            // On gives a copy away; off only removes one.
+            (UiAction::SetIcloudBackup(true), none, can),
             (UiAction::SetIcloudBackup(false), none, false),
             (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::NoThanks), ask, false),
             (UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::Dismissed), ask, false),
@@ -664,17 +668,18 @@ fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
             (UiAction::CancelRestore, none, false),
         ] {
             let case = format!("{a:?} {availability:?}");
-            let mut app = App::locked(on(funded(), Route::Settings));
+            let route = if dialog as usize == ask as usize { Route::Notebooks } else { Route::Settings };
+            let mut app = App::locked(on(funded(), route));
+            app.st.owe_backup_ask_for_test(ABANDON);
             dialog(&mut app.st.view.ui);
             app.effects();
-            let before = app.st.view.clone();
             app.tap(a.clone());
             assert_eq!((app.asked(), app.st.keys.pending_unlock.is_some()), (asks as usize, asks), "{case}");
             if asks {
                 app.answer(key(ABANDON));
                 assert!(app.st.has_material() && app.st.keys.pending_unlock.is_none(), "{case}");
             }
-            assert_eq!((app.asked(), &app.st.view.ui), (asks as usize, &before.ui), "{case}");
+            assert_eq!(app.asked(), asks as usize, "{case}: once");
 
             let mut st = on(funded(), Route::Settings);
             st.activate(TPUB, false).unwrap();
@@ -697,7 +702,7 @@ fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
 
 /// A tap that waits for the key on a cloud backup dialog goes with the dialog,
 /// also when it is open again before the answer. While it stays open the answer
-/// counts. Nothing closes these dialogs yet, so the test takes the flag down.
+/// counts. What closes one is not the point here: the test takes the flag down.
 #[test]
 fn a_tap_waiting_on_a_cloud_backup_dialog_is_dropped_when_it_closes() {
     type Dialog = (Modal, Route, fn(&mut UiView, bool), Action);
@@ -728,6 +733,7 @@ fn a_tap_waiting_on_a_cloud_backup_dialog_is_dropped_when_it_closes() {
     for (modal, screen, show, tap) in dialogs {
         for closes in [true, false] {
             let mut app = App::locked(on(funded(), screen));
+            app.st.owe_backup_ask_for_test(ABANDON);
             show(&mut app.st.view.ui, true);
             assert_eq!(super::unlock::dialogs(&app.st.view), vec![modal]);
             app.tap(tap.clone());

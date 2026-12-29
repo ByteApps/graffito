@@ -1,10 +1,7 @@
 package com.byteapps.graffito
 
-import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -67,6 +64,11 @@ class GoogleBackupLargeFontTest {
         s.show(s.fixture("settings-google-different-key"))
         s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(true)))
         s.tap(Ids.REMOVE_OTHER_CLOUD_BACKUP, ui(UiAction.RemoveOtherCloudBackup))
+        val unreadable = s.fixture("settings-google-unreadable")
+        s.show(unreadable)
+        rule.onNodeWithText(unreadable.ui.cloudBackupNote, useUnmergedTree = true).performScrollTo()
+        s.assertWhollyShown(unreadable.ui.cloudBackupNote)
+        s.tap(Ids.REMOVE_OTHER_CLOUD_BACKUP, ui(UiAction.RemoveOtherCloudBackup))
         val on = s.fixture("settings-google-on")
         s.show(on)
         s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(false)))
@@ -76,12 +78,42 @@ class GoogleBackupLargeFontTest {
         val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
         val gap = (next.positionInRoot.y - hint.positionInRoot.y - hint.size.height) / density
         org.junit.Assert.assertTrue("$gap dp under the hint", gap >= 12f)
-        rule.onNode(hasContentDescription("More about Google backup")).settledClick(rule)
-        // The detail has no id of its own: the dialog is found as one.
-        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasScrollAction() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().size == 1 }
-        rule.onNodeWithText(on.ui.cloudBackupInfo, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        s.openBackupInfo()
+        // Its end is the sentence about the risk.
+        org.junit.Assert.assertTrue("Google may get the copy without end-to-end encryption" in on.ui.cloudBackupInfo)
+        s.scrollToTheEnd(isDialog(), on.ui.cloudBackupInfo)
         rule.onNodeWithText("Close").settledClick(rule)
         rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasText(on.ui.cloudBackupInfo)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** An erase says each of its lines in the bar at the bottom, and the list still ends above it. */
+    @Test fun theLinesOfAnErase() {
+        launch("settings-erase-checking")
+        for (name in listOf("checking", "too-long", "not-saved", "not-confirmed").map { "settings-erase-$it" }) {
+            val v = s.fixture(name)
+            s.show(v)
+            s.assertWhollyShown(v.ui.status)
+            s.tap(Ids.OPEN_RESET_CONFIRM, ui(UiAction.OpenResetConfirm))
+        }
+    }
+
+    /** The card is taller than what is left of the page: scrolled to the end, its last line is all above the pinned bar. */
+    @Test fun theBackupCardEndsAboveThePinnedBar() {
+        val words = s.fixture("backup-words-google-on")
+        launch(words)
+        s.scrollToTheEnd(Ids.screen(words.ui.screen), words.ui.cloudBackupNote)
+        val bar = rule.onNodeWithTag(Ids.BACKUP_CONTINUE).fetchSemanticsNode().boundsInWindow.top
+        val note = rule.onNodeWithText(words.ui.cloudBackupNote, useUnmergedTree = true).fetchSemanticsNode()
+        val lines = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        note.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(lines)
+        val last = lines.single().lineCount - 1
+        val top = note.positionInWindow.y + lines.single().getLineTop(last)
+        val bottom = note.positionInWindow.y + lines.single().getLineBottom(last)
+        val shown = note.boundsInWindow // what the page cuts off is not in it
+        org.junit.Assert.assertTrue("the last line, $top to $bottom, shown to ${shown.bottom}, the bar at $bar", top >= shown.top - 1f && bottom <= shown.bottom + 1f && bottom <= bar)
+        val card = rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).fetchSemanticsNode()
+        val end = card.positionInWindow.y + card.size.height
+        org.junit.Assert.assertTrue("the card ends at $end, the bar is at $bar", end <= bar)
     }
 
     @Test fun theSwitchOnTheKeyPages() {
@@ -129,12 +161,14 @@ class GoogleBackupLargeFontTest {
         for (name in listOf("modal-ask-google-backup", "modal-ask-google-backup-copy-there")) {
             val v = s.fixture(name)
             launch(v)
+            // What "No thanks" takes away is read without a scroll.
+            if ("copy-there" in name) s.assertWhollyShown(paragraphs(v.ui.cloudBackupAskBody).first())
             s.scrollToTheEnd(Ids.MODAL_ASK_GOOGLE_BACKUP, paragraphs(v.ui.cloudBackupAskBody).last())
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.BACK_UP)), "Back up")
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.NO_THANKS)), "No thanks")
         }
         launch("modal-replace-google-backup")
-        s.scrollToTheEnd(Ids.MODAL_REPLACE_GOOGLE_BACKUP, "This phone's Google backup holds a different key. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.")
+        s.scrollToTheEnd(Ids.MODAL_REPLACE_GOOGLE_BACKUP, "This phone's Google backup holds a different key, or a copy Graffito can't read. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.")
         s.tap(Ids.CONFIRM_REPLACE_CLOUD_BACKUP, ui(UiAction.ConfirmReplaceCloudBackup))
         s.tap(Ids.CANCEL_CLOUD_BACKUP_QUESTION, ui(UiAction.CancelCloudBackupQuestion))
         launch("modal-remove-other-google-backup")
