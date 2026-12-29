@@ -330,6 +330,21 @@ pub struct UiView {
     pub show_cloud_backup_ask: bool,
     /// `in`. Its body, fixed while the dialog is open.
     pub cloud_backup_ask_body: String,
+    /// `in`. A key read from the backup waits for its network and account, over
+    /// Welcome (`UiAction::ConfirmRestore`, `CancelRestore`). It waits at most 5
+    /// minutes and not once the app was away. This field and the four below are
+    /// Android's; false or empty while nothing waits.
+    pub show_restore_from_backup: bool,
+    /// `in`. The network to start with, one of `restore_networks`. The account
+    /// starts at 0. It does not follow what the user picks.
+    pub restore_network: String,
+    /// `in`. The networks to choose from, named as in `SettingsView::settings_network`.
+    pub restore_networks: Vec<String>,
+    /// `in`. Why the last Confirm was refused while the key still waits: the account
+    /// or the network. Any other end is said in `status`, on Welcome.
+    pub restore_refused: String,
+    /// `in`. Confirm runs: the key is being saved.
+    pub restore_confirming: bool,
 }
 
 impl Default for UiView {
@@ -458,6 +473,11 @@ impl Default for UiView {
             show_remove_other_cloud_backup: Default::default(),
             show_cloud_backup_ask: Default::default(),
             cloud_backup_ask_body: Default::default(),
+            show_restore_from_backup: Default::default(),
+            restore_network: Default::default(),
+            restore_networks: Default::default(),
+            restore_refused: Default::default(),
+            restore_confirming: Default::default(),
         }
     }
 }

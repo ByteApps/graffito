@@ -421,6 +421,10 @@ fn without_googles_backup_nothing_is_asked_and_nothing_changes() {
             let mut p = Phone::new(kind, Some(X), fields.clone());
             p.probe();
             p.tap(UiAction::RefreshCloudBackup);
+            let before = p.st.view.clone();
+            p.tap(UiAction::ConfirmRestore("mainnet".into(), "0".into()));
+            p.tap(UiAction::CancelRestore);
+            assert!(p.st.view == before && !p.st.view.ui.show_restore_from_backup, "{kind:?}: no restore's questions");
             // The gated read, on the item that all tests share: its answer is not used.
             p.tap(OnboardingAction::RestoreSavedKey);
             assert_eq!(p.waiting().len(), 1);
@@ -848,6 +852,225 @@ fn a_restore_opens_the_chosen_network_and_account() {
         assert_eq!(p.st.view.settings.settings_network, network.as_str());
         assert!(p.st.notebooks.as_ref().unwrap().active(account).count() == 1, "the first notebook is there");
     }
+}
+
+// ---- the two questions on the screen ----
+
+fn confirm(network: &str, account: &str) -> UiAction {
+    UiAction::ConfirmRestore(network.into(), account.into())
+}
+
+impl Phone {
+    /// Whether the two questions are open. With none open nothing of them is left.
+    #[track_caller]
+    fn questions(&self) -> bool {
+        let ui = &self.st.view.ui;
+        let open = open_modals(&self.st.view).contains(&Modal::RestoreFromBackup);
+        assert_eq!((open, self.waits()), (ui.show_restore_from_backup, open));
+        if !open {
+            assert!(ui.restore_network.is_empty() && ui.restore_networks.is_empty() && ui.restore_refused.is_empty());
+            assert!(!ui.restore_confirming);
+        }
+        open
+    }
+
+    /// Up to the restore's two questions, with nothing asked of the platform since.
+    fn at_the_questions(text: &str) -> Phone {
+        let mut p = Phone::restored(text, Availability::Available);
+        assert!(!p.questions());
+        p.continue_with_saved();
+        assert!(p.questions());
+        p.forget_calls();
+        p
+    }
+}
+
+/// While a restored key waits, the view says so and where to start, and nothing of
+/// the key.
+#[test]
+fn a_waiting_key_shows_its_two_questions_and_nothing_of_itself() {
+    let test_key = app_core::keyexport::export_formats(X, NET, 0, 0).unwrap().account_xprv.unwrap();
+    for (text, network) in [(X, "mainnet"), (test_key.as_str(), "testnet4")] {
+        let p = Phone::at_the_questions(text);
+        let ui = &p.st.view.ui;
+        assert_eq!(ui.restore_network, network);
+        assert_eq!(ui.restore_networks, ["mainnet", "testnet4", "signet", "regtest"]);
+        assert!(ui.restore_refused.is_empty() && !ui.restore_confirming && ui.status.is_empty());
+        assert!(ui.screen == Route::Onboarding && !p.st.view.onboarding.welcome_busy);
+        let shown = format!("{:?}", p.st.view);
+        for secret in [text, &text[..8], id(text).to_hex().as_str()] {
+            assert!(!shown.contains(secret), "{network}: the key or its id is in the view");
+        }
+    }
+}
+
+/// A refused account or network says which, and the questions stay. The network is
+/// one of the list, by its exact name.
+#[test]
+fn a_refused_confirm_says_why_and_the_questions_stay() {
+    let test_key = app_core::keyexport::export_formats(X, NET, 0, 0).unwrap().account_xprv.unwrap();
+    let mut p = Phone::at_the_questions(&test_key);
+    let before = p.config();
+    at_store(|_| panic!("nothing is stored"));
+    for (network, account, line) in [
+        ("testnet4", "2147483648", copy::RESTORE_ACCOUNT_REFUSED),
+        ("mainnet", "0", copy::RESTORE_NETWORK_REFUSED),
+        ("testnet4", "", copy::RESTORE_ACCOUNT_REFUSED),
+        ("testnet", "0", copy::RESTORE_NETWORK_REFUSED), // an old name of testnet4, not on the list
+        ("Signet", "0", copy::RESTORE_NETWORK_REFUSED),
+        ("", "0", copy::RESTORE_NETWORK_REFUSED),
+    ] {
+        p.st.dispatch_action(confirm(network, account).into(), &p.ctx);
+        p.st.settle_screens();
+        let ui = &p.st.view.ui;
+        assert_eq!((ui.restore_refused.as_str(), ui.restore_confirming), (line, false), "{network:?} {account:?}");
+        assert!(p.st.effects.is_empty() && ui.status.is_empty());
+        assert_eq!(p.st.view.ui.restore_network, "testnet4", "where it starts does not move");
+        assert!(p.questions());
+        p.nothing_happened(&before);
+    }
+    AT_SEED_STORE.with(|s| *s.borrow_mut() = None);
+    p.tap(confirm("signet", "3"));
+    assert!(p.st.ident.is_some() && !p.questions());
+    assert_eq!(p.place(), ("signet".into(), 3, 0));
+}
+
+/// Confirm is on the screen as running before the key store is asked; then the
+/// wallet opens as after any other restore. The key was read already: no second
+/// prompt and no second read.
+#[test]
+fn a_confirm_shows_that_it_runs_and_opens_the_notebooks() {
+    let shown = |p: &Phone| (p.st.view.ui.screen, p.st.view.ui.status.clone(), p.st.view.onboarding.welcome_busy);
+    let own = {
+        let mut p = Phone::new(Kind::BlockStore, Some(X), BackupFields::default());
+        p.continue_with_saved();
+        shown(&p)
+    };
+    let mut p = Phone::at_the_questions(X);
+    let before = p.config();
+    p.tap(confirm("mainnet", "x"));
+    p.st.dispatch_action(confirm("testnet4", "2").into(), &p.ctx);
+    p.st.settle_screens();
+    assert!(p.questions() && p.st.view.ui.restore_confirming && p.st.view.ui.restore_refused.is_empty());
+    p.nothing_happened(&before);
+    p.settle();
+    assert!(!p.questions() && !p.st.prompt_is_up());
+    assert_eq!((shown(&p), p.st.view.ui.screen), (own, Route::Notebooks));
+    let open = p.st.ident.as_ref().unwrap();
+    assert_eq!((p.st.network, open.account, open.index), (NET, 2, 0));
+    assert_eq!((p.saved().as_deref(), p.place()), (Some(X), ("testnet4".into(), 2, 0)));
+    assert!(p.st.auto_unlock && p.st.notebooks.as_ref().unwrap().active(2).count() == 1);
+    assert_eq!(p.calls(), ["item", "dead-key"]);
+    // A second tap that was on its way finds a wallet open and does nothing.
+    let after = p.st.view.clone();
+    p.tap(confirm("mainnet", "0"));
+    p.tap(UiAction::CancelRestore);
+    assert!(p.st.view == after);
+}
+
+/// Cancel and system back are the same No; so is any other way on Welcome. A create
+/// that is refused leaves them open.
+#[test]
+fn cancel_and_back_close_the_questions() {
+    let ways: [(Action, Route, bool); 6] = [
+        (UiAction::CancelRestore.into(), Route::Onboarding, false),
+        (UiAction::NavBack.into(), Route::Onboarding, false),
+        (OnboardingAction::DoorImport.into(), Route::ImportKey, false),
+        (OnboardingAction::RestoreSavedKey.into(), Route::Onboarding, false),
+        (OnboardingAction::DoorCreateDevice(12).into(), Route::Onboarding, true),
+        (OnboardingAction::CreateAcknowledgeReplace.into(), Route::Onboarding, true),
+    ];
+    for (way, screen, stays) in ways {
+        let case = format!("{way:?}");
+        let mut p = Phone::at_the_questions(X);
+        let before = p.config();
+        p.tap(confirm("mainnet", "x"));
+        let slot = p.st.waiting_restore_for_test().unwrap();
+        p.tap(way);
+        assert_eq!((p.questions(), slot().is_some(), p.st.view.ui.screen), (stays, stays, screen), "{case}");
+        assert!(p.st.view.ui.status.is_empty(), "{case}: nothing went wrong");
+        p.nothing_happened(&before);
+        assert!(p.st.view.onboarding.saved_key_from_backup, "{case}: still offered");
+        if screen != Route::Onboarding {
+            p.tap(confirm("mainnet", "0"));
+            assert!(p.st.view.ui.status.is_empty(), "{case}: a late Confirm says nothing on another screen");
+            p.nothing_happened(&before);
+        }
+    }
+}
+
+/// The app itself ends the wait: Welcome says so. A Confirm that comes too late
+/// changes nothing.
+#[test]
+fn questions_that_end_by_themselves_say_so() {
+    let ends: [fn(&mut Phone); 2] = [
+        |p| {
+            let limit = p.ask_next();
+            p.apply(limit);
+        },
+        |p| {
+            p.ctx.home.cell().leave();
+            p.settle();
+            p.ctx.home.cell().come_back();
+        },
+    ];
+    for end in ends {
+        let mut p = Phone::at_the_questions(X);
+        let before = p.config();
+        end(&mut p);
+        assert_eq!((p.questions(), p.st.view.ui.status.as_str()), (false, copy::RESTORE_ENDED));
+        let ended = p.st.view.clone();
+        p.tap(confirm("mainnet", "0"));
+        assert!(p.st.view == ended, "too late");
+        p.nothing_happened(&before);
+        p.continue_with_saved_only();
+        assert!(p.questions() && p.st.view.ui.status.is_empty(), "and it can start again");
+    }
+    // The app leaves while Confirm is on its way.
+    let mut p = Phone::at_the_questions(X);
+    let before = p.config();
+    p.st.dispatch_action(confirm("mainnet", "0").into(), &p.ctx);
+    p.ctx.home.cell().leave();
+    p.settle();
+    p.ctx.home.cell().come_back();
+    assert_eq!((p.questions(), p.st.view.ui.status.as_str()), (false, copy::RESTORE_ENDED));
+    p.nothing_happened(&before);
+}
+
+/// A key that was not saved keeps the line that says why; one that was saved and
+/// did not open says that it IS saved, and Welcome's door leads to it.
+#[test]
+fn an_end_without_a_wallet_says_whether_the_key_is_saved() {
+    for (error, line) in [(None, copy::KEY_NOT_SAVED), (Some(keychain::KEY_LOCKED), copy::KEY_NOT_SAVED_LOCKED)] {
+        let mut p = Phone::at_the_questions(X);
+        if let Some(error) = error {
+            super::key_state::SEED_STORE_ERROR.with(|e| e.set(error));
+        }
+        FAIL_NEXT_SEED_STORE.with(|f| f.set(true));
+        p.tap(confirm("mainnet", "2"));
+        assert_eq!((p.questions(), p.st.view.ui.status.as_str(), p.saved()), (false, line, None));
+        assert!(p.st.view.onboarding.saved_key_from_backup);
+        p.tap(confirm("mainnet", "2"));
+        assert_eq!(p.st.view.ui.status, line, "a second tap keeps it");
+    }
+    let mut p = Phone::at_the_questions(X);
+    FAIL_NEXT_OPEN.with(|f| f.set(true));
+    p.tap(confirm("mainnet", "2"));
+    p.tap(confirm("mainnet", "2")); // a double tap: the line stays
+    assert_eq!((p.questions(), p.st.view.ui.status.as_str()), (false, copy::RESTORE_STORED_NOT_OPENED));
+    assert_eq!((p.saved().as_deref(), p.place()), (Some(X), ("mainnet".into(), 2, 0)));
+    let o = &p.st.view.onboarding;
+    assert!(o.saved_key_present && !o.saved_key_from_backup && o.saved_key_note.is_empty());
+    p.continue_with_saved_only();
+    assert!(p.st.ident.is_some() && p.st.view.ui.status != copy::RESTORE_STORED_NOT_OPENED);
+    // A panic on the way leaves no question open and nothing running.
+    let mut p = Phone::at_the_questions(X);
+    at_store(|when| if when == "before" { panic!("between Confirm and the store") });
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.tap(confirm("mainnet", "2"))));
+    assert!(died.is_err());
+    AT_SEED_STORE.with(|s| *s.borrow_mut() = None);
+    p.settle();
+    assert!(!p.questions() && p.saved().is_none());
 }
 
 // ---- the key while it waits ----
@@ -1391,6 +1614,56 @@ fn a_new_key_is_bound_by_the_switch_or_not_at_all() {
             ..Default::default()
         };
         assert_eq!(p.fields(), want, "{case}");
+    }
+}
+
+/// A backup can be written when the key is saved. On is saved only if the page showed
+/// on, off only if somebody moved it there. Shown off, because none could be written a
+/// moment before, and not moved: nobody chose, and nothing is written.
+#[test]
+fn a_new_key_is_saved_as_the_page_showed_it() {
+    #[rustfmt::skip]
+    let table = [
+        // while the page was open, moved to, shown, saved
+        (Availability::Available, None, true, Some(true)),
+        (Availability::NoScreenLock, Some(true), true, Some(true)),
+        (Availability::NoScreenLock, Some(false), false, Some(false)),
+        (Availability::NoScreenLock, None, false, None),
+    ];
+    for create in [true, false] {
+        for (before, moved, shows, saved) in table {
+            let mut p = Phone::new(Kind::BlockStore, None, BackupFields::default());
+            p.knows(before, Entry::None);
+            let (text, last): (_, Action) = match create {
+                true => {
+                    p.tap(OnboardingAction::DoorCreateDevice(12));
+                    let words = p.st.keys.pending_mnemonic.clone().unwrap();
+                    p.tap(BackupWordsAction::BackupContinue);
+                    let answer: Vec<&str> = p.st.quiz_indices.iter().map(|i| words.split(' ').nth(*i).unwrap()).collect();
+                    let answer = QuizAction::QuizSubmit(Secret::from(answer.join(" ").as_str()));
+                    (words, answer.into())
+                }
+                false => {
+                    p.open_import(X);
+                    (X.to_string().into(), ImportKeyAction::ImportConfirm(Secret::from(X)).into())
+                }
+            };
+            if let Some(to) = moved {
+                p.tap(UiAction::SetIcloudBackup(to));
+            }
+            assert_eq!(p.st.view.ui.icloud_backup, shows, "the page");
+            p.backup.set(stamp(Availability::Available, Entry::None));
+            p.tap(last);
+            assert_eq!(p.saved().as_deref(), Some(text.as_str()));
+            let new = id(&text);
+            let want = BackupFields {
+                key_backup_id: Some(new),
+                key_cloud_backup: saved,
+                key_backup_unsettled: (saved == Some(true)).then_some(Unsettled::Write(new)),
+                ..Default::default()
+            };
+            assert_eq!(p.fields(), want, "create={create} shows={shows} moved={moved:?}");
+        }
     }
 }
 

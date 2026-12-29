@@ -9,6 +9,7 @@
 //! asked after `BOOT_DEFERRED_DELAY`, by `boot_keys`.
 
 use super::*;
+use crate::{Effect, UiAction};
 use keychain::{
     backup_id, BackupEntryState as Entry, BackupFields, BackupId, BackupStamp, CloudAvailability as Availability,
     CloudBackupKind as Kind, KeySource, Unsettled,
@@ -19,6 +20,9 @@ use std::time::Duration;
 
 /// How long a key read from the backup waits for its network and account.
 const RESTORE_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// The networks its question offers, in the order of Settings.
+const RESTORE_NETWORKS: [Network; 4] = [Network::Mainnet, Network::Testnet4, Network::Signet, Network::Regtest];
 
 // ---- the platform ----
 
@@ -162,6 +166,10 @@ struct RestoreAsk {
     /// Wiped where it is when the app leaves the screen ([`SeedCell::leave`]).
     held: HeldAnswer,
     network: Network,
+    /// Why the last Confirm was refused, or empty.
+    refused: &'static str,
+    /// Confirm was accepted; its work comes after the next publish.
+    confirming: bool,
 }
 
 type Place = (Network, u32, u32);
@@ -256,7 +264,8 @@ pub(in crate::app) fn bound(f: &BackupFields, id: BackupId, how: Bind, availabil
     let keeps_off = turned_off(f, id) && !matches!(how, Bind::New { switch: true, touched: true, .. });
     let on = match how {
         _ if keeps_off => Some(false),
-        Bind::New { switch, .. } if available => Some(switch),
+        // Shown off and not moved, from before a backup could be written: nobody chose.
+        Bind::New { switch, touched, .. } if available => (switch || touched).then_some(switch),
         Bind::New { may_be_there: true, .. } => None,
         // Off is what the user chose, or what the one question is about. Else nobody
         // chose, and a later import of this key must not take it for a choice.
@@ -334,6 +343,19 @@ pub(in crate::app) enum RestoreRefused {
     /// The key IS saved on this phone, with the network and account; only the wallet
     /// did not open. `ui.status` says so, and Welcome offers this phone's own key.
     StoredNotOpened,
+}
+
+impl RestoreRefused {
+    /// What the screen says. `None`: `ui.status` has the reason already.
+    fn line(self) -> Option<&'static str> {
+        match self {
+            Self::NothingWaits => Some(crate::copy::RESTORE_ENDED),
+            Self::Account => Some(crate::copy::RESTORE_ACCOUNT_REFUSED),
+            Self::Network => Some(crate::copy::RESTORE_NETWORK_REFUSED),
+            Self::NotStored => None,
+            Self::StoredNotOpened => Some(crate::copy::RESTORE_STORED_NOT_OPENED),
+        }
+    }
 }
 
 impl State {
@@ -620,9 +642,23 @@ impl State {
             return;
         }
         self.settle_restore();
+        self.show_restore();
         let stamp = vault.stamp();
         self.show_offer(stamp);
         self.show_backup_switch(stamp);
+    }
+
+    /// The two questions, while a key waits; the key itself never.
+    fn show_restore(&mut self) {
+        let network = self.restore_network();
+        let ask = self.keys.cloud.restore.as_ref().filter(|_| network.is_some());
+        let (refused, confirming) = ask.map_or(("", false), |r| (r.refused, r.confirming));
+        let ui = &mut self.view.ui;
+        ui.show_restore_from_backup = network.is_some();
+        ui.restore_network = network.map_or("", |n| n.as_str()).into();
+        ui.restore_networks = network.map(|_| RESTORE_NETWORKS.map(|n| n.as_str().into()).into()).unwrap_or_default();
+        ui.restore_refused = refused.into();
+        ui.restore_confirming = confirming;
     }
 
     fn show_offer(&mut self, stamp: BackupStamp) {
@@ -719,7 +755,7 @@ impl State {
     fn hold_restore(&mut self, text: Zeroizing<String>, network: Network) {
         self.keys.cloud.restore_turn += 1;
         let held = self.keys.material.hold(Ok(Some(text)), Duration::ZERO);
-        self.keys.cloud.restore = Some(RestoreAsk { held, network });
+        self.keys.cloud.restore = Some(RestoreAsk { held, network, refused: "", confirming: false });
     }
 
     /// A restore that waits, without the way there.
@@ -751,21 +787,57 @@ impl State {
     }
 
     /// The network to start with, while a key waits. The account starts at 0.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the contract has no screen for it yet"))]
     pub(in crate::app) fn restore_network(&self) -> Option<Network> {
         self.keys.cloud.restore.as_ref().filter(|r| !r.held.is_empty()).map(|r| r.network)
+    }
+
+    /// `UiAction::ConfirmRestore`. It comes twice: the tap only checks the two answers,
+    /// and what it leaves behind for after the publish does the work. So the screen
+    /// shows that it runs, and a wrong account never looks as if it did. Once no key is
+    /// held it does nothing: what became of the key is said already, and a second tap
+    /// must not take the line away.
+    pub(in crate::app) fn on_confirm_restore(&mut self, network: String, account: String) {
+        let Some(runs) = self.keys.cloud.restore.as_ref().map(|r| r.confirming) else { return };
+        let named = RESTORE_NETWORKS.into_iter().find(|n| n.as_str() == network);
+        let done = match named {
+            Some(network) if runs => self.confirm_restore(network, &account),
+            _ => self.restore_answers(named, &account).map(|_| ()),
+        };
+        let line = match done {
+            Ok(()) => {
+                if let Some(r) = &mut self.keys.cloud.restore {
+                    (r.refused, r.confirming) = ("", true);
+                    self.effects.push(Effect::Invoke(UiAction::ConfirmRestore(network, account).into()));
+                }
+                return;
+            }
+            Err(why) => {
+                println!("cb: restore refused {why:?}");
+                why.line()
+            }
+        };
+        match (&mut self.keys.cloud.restore, line) {
+            (Some(r), line) => (r.refused, r.confirming) = (line.unwrap_or_default(), false),
+            (None, Some(line)) => self.view.ui.status = line.into(),
+            (None, None) => {}
+        }
+    }
+
+    /// The key that waits and its two answers, if it opens with them. Changes nothing.
+    fn restore_answers(&mut self, network: Option<Network>, account: &str) -> Result<(Zeroizing<String>, u32), RestoreRefused> {
+        self.settle_restore();
+        let waits = self.keys.cloud.restore.as_ref().and_then(|r| r.held.copy());
+        let text = waits.ok_or(RestoreRefused::NothingWaits)?;
+        let account = account_of(account).ok_or(RestoreRefused::Account)?;
+        network.and_then(|n| parse_key_material(&text, n).ok()).ok_or(RestoreRefused::Network)?;
+        Ok((text, account))
     }
 
     /// Confirm on the restore screen. Refused, nothing has changed and the key
     /// still waits. Anything that fails before the key store has the key, a panic
     /// too, puts network and account back; after that they stay.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the contract has no screen for it yet"))]
     pub(in crate::app) fn confirm_restore(&mut self, network: Network, account: &str) -> Result<(), RestoreRefused> {
-        self.settle_restore();
-        let waits = self.keys.cloud.restore.as_ref().and_then(|r| r.held.copy());
-        let text = waits.ok_or(RestoreRefused::NothingWaits)?;
-        let account = account_of(account).ok_or(RestoreRefused::Account)?;
-        parse_key_material(&text, network).map_err(|_| RestoreRefused::Network)?;
+        let (text, account) = self.restore_answers(Some(network), account)?;
         self.keys.cloud.restore = None;
 
         println!("cb: restore confirmed");
@@ -809,16 +881,18 @@ impl State {
 
     /// The time limit of the restore number `turn`.
     pub(in crate::app) fn restore_timed_out(&mut self, turn: u64) {
-        if turn == self.keys.cloud.restore_turn {
-            self.cancel_restore();
+        if turn == self.keys.cloud.restore_turn && self.cancel_restore() {
+            self.view.ui.status = crate::copy::RESTORE_ENDED.into();
         }
     }
 
     /// It waits on Welcome only, and not once the app was away.
     fn settle_restore(&mut self) {
         let waits = self.view.ui.screen == Route::Onboarding && self.ident.is_none() && self.welcome_busy == WelcomeBusy::Idle;
-        if self.keys.cloud.restore.as_ref().is_some_and(|r| !waits || r.held.is_empty()) {
-            self.cancel_restore();
+        let wiped = self.keys.cloud.restore.as_ref().is_some_and(|r| r.held.is_empty());
+        let dropped = (wiped || !waits) && self.cancel_restore();
+        if dropped && waits {
+            self.view.ui.status = crate::copy::RESTORE_ENDED.into(); // the app was away
         }
     }
 

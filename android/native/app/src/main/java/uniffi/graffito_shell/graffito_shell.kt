@@ -6322,6 +6322,36 @@ data class UiView (
      * `in`. Its body, fixed while the dialog is open.
      */
     var `cloudBackupAskBody`: kotlin.String
+    , 
+    /**
+     * `in`. A key read from the backup waits for its network and account, over
+     * Welcome (`UiAction::ConfirmRestore`, `CancelRestore`). It waits at most 5
+     * minutes and not once the app was away. This field and the four below are
+     * Android's; false or empty while nothing waits.
+     */
+    var `showRestoreFromBackup`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The network to start with, one of `restore_networks`. The account
+     * starts at 0. It does not follow what the user picks.
+     */
+    var `restoreNetwork`: kotlin.String
+    , 
+    /**
+     * `in`. The networks to choose from, named as in `SettingsView::settings_network`.
+     */
+    var `restoreNetworks`: List<kotlin.String>
+    , 
+    /**
+     * `in`. Why the last Confirm was refused while the key still waits: the account
+     * or the network. Any other end is said in `status`, on Welcome.
+     */
+    var `restoreRefused`: kotlin.String
+    , 
+    /**
+     * `in`. Confirm runs: the key is being saved.
+     */
+    var `restoreConfirming`: kotlin.Boolean
     
 ){
     
@@ -6461,6 +6491,11 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -6587,7 +6622,12 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterBoolean.allocationSize(value.`cloudBackupOtherKey`) +
             FfiConverterBoolean.allocationSize(value.`showRemoveOtherCloudBackup`) +
             FfiConverterBoolean.allocationSize(value.`showCloudBackupAsk`) +
-            FfiConverterString.allocationSize(value.`cloudBackupAskBody`)
+            FfiConverterString.allocationSize(value.`cloudBackupAskBody`) +
+            FfiConverterBoolean.allocationSize(value.`showRestoreFromBackup`) +
+            FfiConverterString.allocationSize(value.`restoreNetwork`) +
+            FfiConverterSequenceString.allocationSize(value.`restoreNetworks`) +
+            FfiConverterString.allocationSize(value.`restoreRefused`) +
+            FfiConverterBoolean.allocationSize(value.`restoreConfirming`)
     )
 
     override fun write(value: UiView, buf: ByteBuffer) {
@@ -6714,6 +6754,11 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterBoolean.write(value.`showRemoveOtherCloudBackup`, buf)
             FfiConverterBoolean.write(value.`showCloudBackupAsk`, buf)
             FfiConverterString.write(value.`cloudBackupAskBody`, buf)
+            FfiConverterBoolean.write(value.`showRestoreFromBackup`, buf)
+            FfiConverterString.write(value.`restoreNetwork`, buf)
+            FfiConverterSequenceString.write(value.`restoreNetworks`, buf)
+            FfiConverterString.write(value.`restoreRefused`, buf)
+            FfiConverterBoolean.write(value.`restoreConfirming`, buf)
     }
 }
 
@@ -9848,7 +9893,12 @@ enum class Modal {
     /**
      * The question of "Remove it" (`UiView::show_remove_other_cloud_backup`).
      */
-    REMOVE_OTHER_GOOGLE_BACKUP;
+    REMOVE_OTHER_GOOGLE_BACKUP,
+    /**
+     * The network and account of a key read from the backup
+     * (`UiView::show_restore_from_backup`).
+     */
+    RESTORE_FROM_BACKUP;
 
     
 
@@ -13224,6 +13274,27 @@ sealed class UiAction {
     object CancelCloudBackupQuestion : UiAction()
     
     
+    /**
+     * Confirm of `UiView::show_restore_from_backup`: (network, account). One of
+     * `UiView::restore_networks`, and the account as typed. Native-only (Android).
+     */
+    data class ConfirmRestore(
+        val v1: kotlin.String, 
+        val v2: kotlin.String) : UiAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * No to it: the key that waits is wiped and Welcome is as it was. System back
+     * does the same. Native-only.
+     */
+    object CancelRestore : UiAction()
+    
+    
 
     
 
@@ -13349,6 +13420,11 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 )
             60 -> UiAction.KeepCloudBackupOff
             61 -> UiAction.CancelCloudBackupQuestion
+            62 -> UiAction.ConfirmRestore(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            63 -> UiAction.CancelRestore
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -13747,6 +13823,20 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 4UL
             )
         }
+        is UiAction.ConfirmRestore -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+                + FfiConverterString.allocationSize(value.v2)
+            )
+        }
+        is UiAction.CancelRestore -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -14020,6 +14110,16 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             }
             is UiAction.CancelCloudBackupQuestion -> {
                 buf.putInt(61)
+                Unit
+            }
+            is UiAction.ConfirmRestore -> {
+                buf.putInt(62)
+                FfiConverterString.write(value.v1, buf)
+                FfiConverterString.write(value.v2, buf)
+                Unit
+            }
+            is UiAction.CancelRestore -> {
+                buf.putInt(63)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

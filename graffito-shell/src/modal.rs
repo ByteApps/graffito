@@ -32,11 +32,14 @@ pub enum Modal {
     ReplaceGoogleBackup,
     /// The question of "Remove it" (`UiView::show_remove_other_cloud_backup`).
     RemoveOtherGoogleBackup,
+    /// The network and account of a key read from the backup
+    /// (`UiView::show_restore_from_backup`).
+    RestoreFromBackup,
 }
 
 impl Modal {
     /// Every modal, in the order `ui/app.slint` stacks them.
-    pub const ALL: [Modal; 21] = [
+    pub const ALL: [Modal; 22] = [
         Modal::Scanning,
         Modal::FundRename,
         Modal::RenameAddress,
@@ -58,6 +61,7 @@ impl Modal {
         Modal::AskGoogleBackup,
         Modal::ReplaceGoogleBackup,
         Modal::RemoveOtherGoogleBackup,
+        Modal::RestoreFromBackup,
     ];
 
     /// The fixture that opens exactly this modal.
@@ -84,6 +88,7 @@ impl Modal {
             Modal::AskGoogleBackup => "modal-ask-google-backup",
             Modal::ReplaceGoogleBackup => "modal-replace-google-backup",
             Modal::RemoveOtherGoogleBackup => "modal-remove-other-google-backup",
+            Modal::RestoreFromBackup => "modal-restore-from-backup",
         }
     }
 

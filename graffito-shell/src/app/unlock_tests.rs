@@ -614,6 +614,9 @@ fn only_the_cloud_backup_answers_that_save_the_key_ask_for_it() {
             (UiAction::ConfirmRemoveOtherCloudBackup, none, false),
             (UiAction::KeepCloudBackupOff, none, false),
             (UiAction::CancelCloudBackupQuestion, replace, false),
+            // A restored key was read before its questions: never a second prompt.
+            (UiAction::ConfirmRestore("mainnet".into(), "0".into()), none, false),
+            (UiAction::CancelRestore, none, false),
         ] {
             let case = format!("{a:?} {availability:?}");
             let mut app = App::locked(on(funded(), Route::Settings));

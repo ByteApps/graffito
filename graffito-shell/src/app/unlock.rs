@@ -121,7 +121,9 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             // A copy is removed, or nothing is stored: neither takes the key.
             | UiAction::RefreshCloudBackup | UiAction::RemoveOtherCloudBackup | UiAction::ConfirmRemoveOtherCloudBackup
             | UiAction::AnswerCloudBackupAsk(CloudBackupAskAnswer::NoThanks | CloudBackupAskAnswer::Dismissed)
-            | UiAction::KeepCloudBackupOff | UiAction::CancelCloudBackupQuestion)
+            | UiAction::KeepCloudBackupOff | UiAction::CancelCloudBackupQuestion
+            // The restored key was read already, after its own prompt, and waits.
+            | UiAction::ConfirmRestore(..) | UiAction::CancelRestore)
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)

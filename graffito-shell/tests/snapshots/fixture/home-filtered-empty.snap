@@ -384,6 +384,11 @@ Views {
         show_remove_other_cloud_backup: false,
         show_cloud_backup_ask: false,
         cloud_backup_ask_body: "",
+        show_restore_from_backup: false,
+        restore_network: "",
+        restore_networks: [],
+        restore_refused: "",
+        restore_confirming: false,
     },
     modals: ModalsView {
         ready: true,

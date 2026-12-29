@@ -652,3 +652,18 @@ pub const GOOGLE_REMOVING_PREVIOUS: &str = "Removing the previous key from this 
 
 /// The question of "Remove it" (section 3).
 pub const GOOGLE_REMOVE_OTHER_QUESTION: &str = "Remove the other key from this phone's Google backup? Make sure you still have its recovery phrase or key backup.";
+
+// The restore from the backup: what Confirm says when it does not open the key.
+
+/// While it still waits: the account is not one that can be derived.
+pub const RESTORE_ACCOUNT_REFUSED: &str = "Enter a whole number from 0 to 2147483647. If you never chose an account, it is 0.";
+
+/// While it still waits: the key was made for mainnet and a test network was
+/// chosen, or the other way round.
+pub const RESTORE_NETWORK_REFUSED: &str = "This key doesn't work on that network. Choose another one.";
+
+/// `ui.status`: the key no longer waits (the time limit, or the app was away).
+pub const RESTORE_ENDED: &str = "Nothing was restored: the key is held only for a few minutes, and only while Graffito is open. Tap Continue with saved key to start again.";
+
+/// `ui.status`: it is in this phone's key store, and only the notebooks did not open.
+pub const RESTORE_STORED_NOT_OPENED: &str = "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again.";

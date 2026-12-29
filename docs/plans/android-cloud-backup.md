@@ -1036,7 +1036,8 @@ Rules:
   there sets `touched`, which lives only until the key is saved, and on the
   import page only until the text names another key (U3a).
 - **At save,** the intent is bound to the new id as the switch's value if
-  the availability is `Available` at that moment, and **off otherwise, or
+  the availability is `Available` at that moment (on only if the page showed
+  on; shown off and untouched, from a moment before, records **missing**), and **off otherwise, or
   missing if nobody chose off (below)**. A key saved while backup is
   unavailable (`NotReady` too) is never written later without the user turning it on. The page says why the
   switch is off, and if the user locks and unlocks the phone while on it,
@@ -1723,7 +1724,8 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
    the pending bind (R4), and reach disk in the bind save or any later
    `save_config` that carries it. **The key waits at most 5 minutes**, in a
    slot that is wiped at Cancel, Back, another door, the time limit, and at
-   once when the app leaves the screen (U3a). **The screen's design needs design review
+   once when the app leaves the screen (U3a); at the limit and after the app
+   was away Welcome says so. **The screen's design needs design review
    in U3a** (copy and layout proposed there, not here).
    - **Cross-platform note:** the same screen is meant for iOS restores
      later (an iCloud Keychain restore also brings only the material).
@@ -1954,6 +1956,12 @@ Keychain; Android: Block Store".
   - `CancelCloudBackupQuestion`, the Cancel of `show_replace_cloud_backup`
     and `show_remove_other_cloud_backup`: it closes whichever is open and
     stores nothing. System back sends it too.
+- **The restore's questions** (section 4, step 4a), added after the rest: over
+  Welcome, as `Modal::RestoreFromBackup`, with `UiView::show_restore_from_backup`,
+  `restore_network`, `restore_networks`, `restore_refused` and
+  `restore_confirming`, and `UiAction::ConfirmRestore(network, account)` and
+  `CancelRestore`. What each state shows is in
+  `native-ui-contracts.d/2026-12-28-02-restore-from-the-backup.md`.
 - **Each of the three questions is a `Modal` too** (`AskGoogleBackup`,
   `ReplaceGoogleBackup`, `RemoveOtherGoogleBackup`), as the import question
   is, so a tap that waits for the unlock is dropped when its dialog closes.
@@ -1996,6 +2004,9 @@ Keychain; Android: Block Store".
     the notebooks list; checked at the largest font)
   - `modal-replace-saved-key-backup-no-lock` (checked at the largest font:
     the body must not scroll)
+  - `modal-restore-from-backup` and its `-test-key`, `-account-refused`,
+    `-network-refused` and `-confirming`; `welcome-restore-ended`,
+    `welcome-restore-not-stored`, `welcome-restore-stored-not-opened`
 - Bindings, `interface.txt`, `ids.txt` and the fixture snapshots are
   regenerated in the same PR.
 - **"Not ready yet" is a state of its own** (question 20; the wording is for
@@ -3313,8 +3324,7 @@ reviewer sees these again with those diffs.
   update `modals.rs` (about line 264) to match.
 - **O6 (U1):** one shared vector file feeds both the Kotlin `peek` and the
   Rust reader. No `Network::from_str_opt` in record parsing (it accepts
-  "testnet"; with the material-only record this applies to any network
-  value the restore screen parses). Pin the oversize number in a vector.
+  "testnet"; the restore's Confirm takes only the names it offers). Pin the oversize number in a vector.
 - **O7 (U3b):** "damaged from then on" holds per process; a new process
   re-reads and re-decides. The text should say so where it is used.
 - **O9 (U1):** the silent C1 load zeroizes both the Rust `Vec` and the Java
@@ -3334,17 +3344,14 @@ reviewer sees these again with those diffs.
 - **`getBytes()` returning the same array (U1)** is known from emulators only.
   Zero the array that was parsed, and do not rely on it reaching the object's
   own copy on a phone.
+- **Shown off, untouched, then `Available` at the save (U3b):** the page still
+  showed the off of a moment before, so the intent is saved as missing and
+  `key_backup_ask` is not set. Nobody is asked later. Decide whether the one
+  question, which now needs a save under `NotReady`, should cover this case too.
 - **O12 (U1/U3b; the tests of U3a are fixed):** some section 7 tests cannot fail as written; fix each
   so that reverting its rule turns it red. Drop the `KEY_NOT_FOUND`
   `deleteEntry` test unless a phone shows that error: on both emulators
   `deleteEntry` returned normally for a missing alias.
-- **The restore's questions have no place in the contract (U3a, before U4).**
-  The shell does step 4a (`restore_network`, `confirm_restore`,
-  `cancel_restore` in `app/cloud_key.rs`), but U2's contract has nothing a
-  screen could show or send for it. Needed, all additive: that a restored key
-  waits, the network to start with, the line for a refused account or
-  network, and the actions Confirm (network, account) and Cancel. Until then a
-  restore stops after the read, and the key goes at the time limit.
 
 ## Review findings and where they were addressed
 

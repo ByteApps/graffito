@@ -179,6 +179,12 @@ pub enum UiAction {
     /// `UiView::show_remove_other_cloud_backup`, whichever is open. System back
     /// does the same.
     CancelCloudBackupQuestion,
+    /// Confirm of `UiView::show_restore_from_backup`: (network, account). One of
+    /// `UiView::restore_networks`, and the account as typed. Native-only (Android).
+    ConfirmRestore(String, String),
+    /// No to it: the key that waits is wiped and Welcome is as it was. System back
+    /// does the same. Native-only.
+    CancelRestore,
 }
 
 /// Callbacks of the Slint `Modals` global.
