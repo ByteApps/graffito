@@ -11,7 +11,7 @@ use notes_core::Network;
 use crate::notebook_account::{mailbox_index, Notebook, GAP};
 use crate::Error;
 
-use super::core_rpc::WatchDescriptor;
+use super::core_rpc::{NotWatched, WatchDescriptor};
 use super::esplora::{AddrStats, EsploraAddrStats, EsploraTx, EsploraUtxo};
 use super::places::{check_spender, Spender, TxPlace};
 use super::transport::{AnyTransport, Transport, TxLookupStatus};
@@ -225,13 +225,8 @@ impl ChainClient<AnyTransport> {
     /// give as many as are known at once. `since` is 0 for every notebook that may have a
     /// history: only for one that was made just now is it another time.
     ///
-    /// [`Error::Http`], with a text for the person, for a node that cannot carry a notebook
-    /// of this format: older than Core 24, whose wallet does not list a move inside a
-    /// notebook, or without the old blocks that must be searched.
-    ///
-    /// [`Error::Transport`] while the node still searches or loads its waiting
-    /// transactions, or gave no answer: ask again later. A search that failed or was cut short starts again with the next call.
-    pub fn register_notebooks(&self, notebooks: &[&Notebook], since: u64) -> Result<(), Error> {
+    /// [`NotWatched`] says why not, and whether asking again later helps.
+    pub fn register_notebooks(&self, notebooks: &[&Notebook], since: u64) -> Result<(), NotWatched> {
         let AnyTransport::Core(node) = &self.transport else {
             return Ok(());
         };

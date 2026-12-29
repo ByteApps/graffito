@@ -35,8 +35,15 @@ pub fn erase_incomplete(seed_gone: bool, quantum_gone: bool) -> &'static str {
     }
 }
 
-/// Whether `status` is a line of [`erase_incomplete`].
+/// Behind [`erase_incomplete`], or alone: a file of the new notebooks is left.
+pub const NOTEBOOK_FILES_LEFT: &str = "Some notebook files could not be deleted. They may still be saved on this device.";
+
+/// Whether `status` is a line of [`erase_incomplete`], with or without [`NOTEBOOK_FILES_LEFT`].
 pub fn is_erase_incomplete(status: &str) -> bool {
+    if status == NOTEBOOK_FILES_LEFT {
+        return true;
+    }
+    let status = status.strip_suffix(NOTEBOOK_FILES_LEFT).unwrap_or(status).trim_end();
     [(false, true), (true, false), (false, false)].iter().any(|&(seed, quantum)| status == erase_incomplete(seed, quantum))
 }
 

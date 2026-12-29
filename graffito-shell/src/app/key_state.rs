@@ -204,6 +204,8 @@ pub struct KeyState {
     pub(in crate::app) reveal_formats: Option<app_core::keyexport::ExportFormats>,
     /// The backup of the key: whose choice is saved, and a restored key that waits.
     pub(in crate::app) cloud: cloud_key::CloudKey,
+    /// The new notebooks: their keys, cards and opened notes while they are unlocked.
+    pub(in crate::app) nbk: nbk::Notebooks,
 }
 
 /// Why [`State::store_seed`] did not save the key. The key store's own error is
@@ -785,9 +787,10 @@ impl State {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
             pq_passphrase_generated, pq_imported, material, pending_import, pending_mnemonic,
             dice_rolls, reveal_formats, pq_look, pending_unlock, reveal_asked,
-            person_ask, person_pass, import_asked, cloud,
+            person_ask, person_pass, import_asked, cloud, nbk,
         } = keys;
         cloud.forget_wallet();
+        nbk.forget();
         pq_look.set(PqSaved::NotAsked); // drops an answer still on its way
         *pending_unlock = None; // its answer is dropped by `wallet_gen`
         *reveal_asked = false; // that answer too

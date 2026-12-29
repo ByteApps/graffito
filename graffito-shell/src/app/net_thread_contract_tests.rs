@@ -36,6 +36,8 @@ const SPAWN_MARKERS: &[&str] = &["thread::spawn(", ".spawn(move ||", "let job = 
 /// (enclosing fn, why it is still synchronous).
 const KNOWN_BLOCKING: &[(&str, &str)] = &[
     ("open_client_watched", "constructor wrapper; every caller is checked on its own"),
+    ("tx_places", "nbk_work.rs: `Asked` hands the call on, whoever makes it"),
+    ("answers", "nbk_work.rs: part of the job that `look_at_notebooks` gives to the scan lane"),
 ];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {

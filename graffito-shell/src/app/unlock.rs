@@ -68,6 +68,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         Action::Settings(SettingsAction::SetNetwork(n)) =>
             Network::from_str_opt(n).is_some_and(|n| n != st.network) && app_key_env().is_none(),
         Action::Settings(SettingsAction::RevealPublic) => app_key_env().is_none(),
+        // The others do nothing while locked, so that no search asks for a fingerprint.
+        Action::Nbk(NbkAction::Unlock) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
         Action::AccountPicker(AccountPickerAction::AccountsPage(_)) => other_accounts,
         Action::AccountPicker(AccountPickerAction::ShowMoreAccounts) => {
             let v = &st.view.account_picker;
@@ -124,8 +126,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | UiAction::KeepCloudBackupOff | UiAction::CancelCloudBackupQuestion
             // The restored key was read already, after its own prompt, and waits.
             | UiAction::ConfirmRestore(..) | UiAction::CancelRestore)
-        // Nothing answers these yet: no prompt. Each is looked at again when it is wired.
-        | Action::Nbk(NbkAction::RefreshList | NbkAction::Unlock | NbkAction::Open(_) | NbkAction::Create(_)
+        // These do nothing while locked, or are not wired yet: each of the latter is looked at again.
+        | Action::Nbk(NbkAction::RefreshList | NbkAction::Open(_) | NbkAction::Create(_)
             | NbkAction::RenameStart(_) | NbkAction::Archive(..) | NbkAction::Refresh | NbkAction::SearchAgain(_)
             | NbkAction::AddBitcoin | NbkAction::UseOldAddress | NbkAction::GiveUp(_) | NbkAction::ToldOfLost(_)
             | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_))
@@ -324,6 +326,7 @@ impl State {
             Action::Coins(a) => self.dispatch_coins(a),
             Action::AccountPicker(a) => self.dispatch_account_picker(a),
             Action::Notebooks(a) => self.dispatch_notebooks(a),
+            Action::Nbk(a) => self.dispatch_nbk(a),
             _ => debug_assert!(false, "an action that needs the seed has no arm here"),
         }
     }

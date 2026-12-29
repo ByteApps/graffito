@@ -13,6 +13,9 @@ pub mod util;
 pub mod key_state;
 pub(in crate::app) mod cloud_key;
 mod seed_cell;
+mod nbk;
+mod nbk_facts;
+mod nbk_work;
 mod person;
 pub(crate) mod away;
 pub(crate) mod unlock;
@@ -1551,6 +1554,7 @@ impl State {
                 dice_rolls: Zeroizing::new(String::new()),
                 reveal_formats: None,
                 cloud: Default::default(),
+                nbk: Default::default(),
             },
             core_rpc_migrate_pending: std::collections::HashSet::new(),
             core_rpc_old_login_void: Default::default(),

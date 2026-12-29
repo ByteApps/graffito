@@ -298,6 +298,38 @@ fn hold(local: &Path) -> Result<Held, StoreError> {
     Ok(held)
 }
 
+/// Deletes every notebook file in `dir`, of each phrase and network: the lists, the folder with
+/// the books and the scans, what was set aside and what was not finished. A writer that comes
+/// later finds no folder, and makes none. An error, with all the rest deleted, if something is
+/// left; also a file that another process holds is deleted.
+pub fn erase_all(dir: &Path) -> Result<(), StoreError> {
+    let local = dir.join(LOCAL);
+    let held = match hold(&local) {
+        Err(StoreError::Disk(ErrorKind::NotFound)) => None,
+        held => Some(held),
+    };
+    let mut left = Ok(());
+    for entry in std::fs::read_dir(dir).map_err(disk)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(why) => {
+                left = Err(disk(why));
+                continue;
+            }
+        };
+        if !entry.file_name().to_string_lossy().starts_with("nbk-") {
+            continue;
+        }
+        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let gone = if is_dir { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) };
+        if let Err(why) = gone.or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+            left = Err(disk(why));
+        }
+    }
+    drop(held);
+    left
+}
+
 impl Files {
     /// `phrase` is the fingerprint of [`crate::identity::index_fp8`]. This makes the folder
     /// `nbk-local` in `dir` if there is none, and `no_backup` takes it out of the backup of the

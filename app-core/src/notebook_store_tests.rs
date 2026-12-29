@@ -2130,3 +2130,32 @@ fn a_book_sends_nothing_of_another_notebook() {
     let result = book.save_send(&theirs, &facts, Change::Reserved(r), None);
     assert_eq!(result.unwrap_err(), StoreError::Refused("a transaction of another notebook"));
 }
+
+/// Every file of each phrase is gone, also what was set aside or not finished, and a book that is
+/// still open somewhere writes nothing afterwards: not without a folder, and not into the folder of
+/// the next wallet, which can be of the same phrase.
+#[test]
+fn erase_leaves_no_file_and_a_late_write_makes_none() {
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let kept = dir.0.join("config.json");
+    std::fs::write(&kept, "{}").unwrap();
+    for name in ["nbk-index-main-00000000.json", "nbk-index-regtest-73c5da0a.json.aside-1", "nbk-index-regtest-73c5da0a.json.tmp"] {
+        std::fs::write(dir.0.join(name), "x").unwrap();
+    }
+    std::fs::write(dir.at("nbk-scan-regtest-73c5da0a-0.json.tmp"), "x").unwrap();
+    erase_all(&dir.0).unwrap();
+    let left = |dir: &Dir| -> Vec<_> { std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).collect() };
+    assert_eq!(left(&dir), ["config.json"]);
+    let id = [7; 32];
+    let read = Marks { read: true, ..Marks::default() };
+    assert_eq!(book.set_marks(keys(), id, read.clone()).unwrap_err(), StoreError::Disk(ErrorKind::NotFound));
+    assert_eq!(left(&dir), ["config.json"]);
+    let _next = dir.files();
+    assert_eq!(book.set_marks(keys(), id, read).unwrap_err(), StoreError::Changed);
+    std::fs::remove_file(&kept).unwrap();
+    assert_eq!(dir.names(), Vec::<String>::new());
+    // Nothing there is no error.
+    erase_all(&dir.0).unwrap();
+    erase_all(&dir.0).unwrap();
+}

@@ -1636,17 +1636,18 @@ impl CoreRpcTransport {
     /// (`abortrescan`) in that time from a finished one.
     ///
     /// Refuses a node that is older than [`Self::LISTS_MOVES`].
-    pub(super) fn register(&self, specs: Vec<WatchDescriptor>) -> Result<(), Error> {
+    pub(super) fn register(&self, specs: Vec<WatchDescriptor>) -> Result<(), NotWatched> {
         if specs.is_empty() {
             return Ok(());
         }
         if self.node_version()? < Self::LISTS_MOVES {
-            let text = "your node is too old for this notebook: it needs Bitcoin Core 24 or newer";
-            return Err(Error::Http(text.into()));
+            return Err(NotWatched::NodeTooOld);
         }
         self.ensure_watch_wallet()?;
         // Before, the wallet may not know yet of what came while it was not open.
-        self.ensure_mempool_read()?;
+        if !self.has_read_mempool()? {
+            return Err(NotWatched::StillLoading);
+        }
         let mut missing = Vec::new();
         let mut families = Vec::new();
         // Asked only if a search is not known to be done.
@@ -1700,11 +1701,11 @@ impl CoreRpcTransport {
     /// Import these accounts, and mark them as searched if the node says so for every one.
     /// `node_start` is from [`Self::idle_node_start`]. Sets each range to the one sent:
     /// the node widens a range by its keypool and refuses a narrower one afterwards.
-    fn import_and_mark(&self, accounts: &mut [Account], node_start: u64) -> Result<(), Error> {
+    fn import_and_mark(&self, accounts: &mut [Account], node_start: u64) -> Result<(), NotWatched> {
         let from_genesis = accounts.iter().any(|a| a.spec.timestamp == 0);
         let status = self.compute_status()?;
         if from_genesis && status.pruned && status.prune_height.unwrap_or(0) > 0 {
-            return Err(Error::Http("your node has deleted old blocks, so it cannot search for this notebook".into()));
+            return Err(NotWatched::OldBlocksDeleted);
         }
         let listed = self.listed_descriptors()?;
         let mut requests = Vec::new();
@@ -1726,15 +1727,18 @@ impl CoreRpcTransport {
         mark_all(false, node_start)?;
         let imported = match self.import_descriptors(serde_json::Value::Array(requests)) {
             // The search may go on without us, or the node was never asked: the next
-            // registration sees which.
-            Err(e @ Error::Transport(_)) => return Err(e),
+            // registration sees which, if the node does not say now.
+            Err(Error::Transport(_)) if self.is_searching().is_ok_and(|yes| yes) => {
+                return Err(NotWatched::StillSearching);
+            }
+            Err(e @ Error::Transport(_)) => return Err(e.into()),
             other => other.and_then(|answer| all_imported(&answer, accounts.len())),
         };
         if let Err(e) = imported {
             mark_all(false, 0)?;
-            return Err(e);
+            return Err(NotWatched::SearchStopped(e));
         }
-        mark_all(true, node_start)
+        Ok(mark_all(true, node_start)?)
     }
 
     /// The descriptors of the watch wallet, one for each chain of an account.
@@ -1746,12 +1750,11 @@ impl CoreRpcTransport {
 
     /// [`Self::node_start`] of a node that does not search. Asked before every import:
     /// the node refuses one during a search.
-    fn idle_node_start(&self) -> Result<u64, Error> {
+    fn idle_node_start(&self) -> Result<u64, NotWatched> {
         if self.is_searching()? {
-            let text = "your node is still searching for transactions, try again shortly";
-            return Err(Error::Transport(text.into()));
+            return Err(NotWatched::StillSearching);
         }
-        self.node_start()
+        Ok(self.node_start()?)
     }
 
     /// The mark on an address that the wallet has.
@@ -2101,10 +2104,12 @@ impl CoreRpcTransport {
     /// An error while the node has not read the mempool that it saved when it was stopped. It
     /// answers questions already, and does not know then what waits.
     fn ensure_mempool_read(&self) -> Result<(), Error> {
-        match self.rpc(None, "getmempoolinfo", serde_json::json!([]))?.get("loaded") {
-            Some(serde_json::Value::Bool(true)) => Ok(()),
-            _ => Err(mempool_not_read()),
-        }
+        if self.has_read_mempool()? { Ok(()) } else { Err(mempool_not_read()) }
+    }
+
+    fn has_read_mempool(&self) -> Result<bool, Error> {
+        let info = self.rpc(None, "getmempoolinfo", serde_json::json!([]))?;
+        Ok(info.get("loaded") == Some(&serde_json::Value::Bool(true)))
     }
 
     /// The answer to a question where "not in the mempool" counts, and only from a node that had
@@ -2349,6 +2354,58 @@ fn all_imported(answer: &serde_json::Value, asked: usize) -> Result<(), Error> {
 /// clocks of the node are read one after the other.
 fn same_start(one: u64, other: u64) -> bool {
     one.abs_diff(other) <= 5
+}
+
+/// Why the user's own node does not watch a notebook, so that nothing may be scanned.
+#[derive(Debug)]
+pub enum NotWatched {
+    /// Older than Core 24, whose wallet does not list a move inside a notebook.
+    NodeTooOld,
+    /// The old blocks that must be searched are deleted.
+    OldBlocksDeleted,
+    /// The node searches its chain, for this or for something else. Ask again later.
+    StillSearching,
+    /// The node still loads its waiting transactions. Ask again later.
+    StillLoading,
+    /// The search was refused or ended before it was done. The next call starts it again.
+    SearchStopped(Error),
+    /// No answer, or one that makes no sense.
+    NoAnswer(Error),
+}
+
+impl From<Error> for NotWatched {
+    fn from(why: Error) -> Self {
+        NotWatched::NoAnswer(why)
+    }
+}
+
+/// The text of the [`Error`] it becomes.
+impl std::fmt::Display for NotWatched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotWatched::NodeTooOld => {
+                f.write_str("your node is too old for this notebook: it needs Bitcoin Core 24 or newer")
+            }
+            NotWatched::OldBlocksDeleted => {
+                f.write_str("your node has deleted old blocks, so it cannot search for this notebook")
+            }
+            NotWatched::StillSearching => f.write_str("your node is still searching for transactions, try again shortly"),
+            NotWatched::StillLoading => mempool_not_read().fmt(f),
+            NotWatched::SearchStopped(why) | NotWatched::NoAnswer(why) => why.fmt(f),
+        }
+    }
+}
+
+/// With a text for the person, for the older callers.
+impl From<NotWatched> for Error {
+    fn from(why: NotWatched) -> Self {
+        match why {
+            NotWatched::NodeTooOld | NotWatched::OldBlocksDeleted => Error::Http(why.to_string()),
+            NotWatched::StillSearching => Error::Transport(why.to_string()),
+            NotWatched::StillLoading => mempool_not_read(),
+            NotWatched::SearchStopped(why) | NotWatched::NoAnswer(why) => why,
+        }
+    }
 }
 
 /// [`Error::Transport`]: ask again later.

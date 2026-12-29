@@ -295,17 +295,17 @@ pub fn on_reset_identity(&mut self) {
         if seed_gone {
             self.end_key_lost();
         }
-        // Privacy: local stores cache decrypted note text — delete them.
+        // Privacy: local stores cache decrypted note text — delete them, also one that was
+        // not finished (`.tmp`).
         if let Ok(entries) = std::fs::read_dir(&self.data_dir) {
             for e in entries.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
-                if (name.starts_with("store-") || name.starts_with("notebooks-"))
-                    && name.ends_with(".json")
-                {
+                if name.starts_with("store-") || name.starts_with("notebooks-") {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
         }
+        let notebooks_gone = self.erase_notebooks();
         self.forget_wallet();
         self.keys.pq_look.left = !quantum_gone;
         self.refresh_key_protection(); // no key, so nothing to say about one
@@ -319,6 +319,10 @@ pub fn on_reset_identity(&mut self) {
         self.view.onboarding.saved_key_present = door;
         self.save_config();
         self.view.ui.status = crate::copy::erase_incomplete(seed_gone, quantum_gone).into();
+        if !notebooks_gone {
+            let said = format!("{} {}", self.view.ui.status, crate::copy::NOTEBOOK_FILES_LEFT);
+            self.view.ui.status = said.trim_start().into();
+        }
         self.view.ui.screen = Route::Onboarding;
     }
 

@@ -123,6 +123,11 @@ graffito-shell/src/app/cloud_key_tests.rs
 # The app in the background: what leaves memory and when, and its tests, here and through the bridge.
 graffito-shell/src/app/away.rs
 graffito-shell/src/app/away_tests.rs
+# The new notebooks: opens their keys and cards at the unlock, drops them at the lock, and shows opened notes.
+graffito-shell/src/app/nbk.rs
+graffito-shell/src/app/nbk_work.rs
+graffito-shell/src/app/nbk_facts.rs
+graffito-shell/src/app/nbk_tests.rs
 graffito-ffi/src/away_tests.rs
 # The setting that puts the system prompt before the boot read of the saved key, here and through the bridge.
 graffito-shell/src/app/ask_to_unlock_tests.rs

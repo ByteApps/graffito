@@ -1,0 +1,349 @@
+//! The new notebooks in the shell (`view/nbk.rs`, unit 14 of the notebook shell plan): what is
+//! open, what runs, and what the views say. Only with `AppConfig::new_notebooks`; without it
+//! nothing here does anything.
+//!
+//! [`State::settle_notebooks`] runs before every publish and compares the wallet that is open with
+//! the notebooks that are. So no handler that changes the wallet, the network or the server, locks
+//! or erases has to know of them. The work is in `nbk_work.rs`, on workers; what they say comes
+//! back through [`State::notebooks_said`], and counts only for the notebooks it was made for.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use app_core::notebook_account::Notebook;
+
+use super::nbk_facts::{set_row_status, set_status, Facts};
+use super::nbk_work::{hold_disk, About, End, Job, News, Open, Server};
+use super::pending::{open_client, scan_lane_submit, NetOpGuard};
+use super::screens::core_node_key;
+use super::State;
+use crate::copy::notebooks as text;
+use crate::view::*;
+use crate::{NbkAction, Route};
+
+/// A notebook that the list shows.
+struct Row {
+    facts: Facts,
+    /// While a job looks at it.
+    looking: Option<NbkStatus>,
+}
+
+/// The notebooks of the wallet that is open. The keys are in [`Open`], which goes at the lock.
+#[derive(Default)]
+pub(in crate::app) struct Notebooks {
+    /// `AppConfig::new_notebooks`
+    on: bool,
+    /// Whose `rows` are kept, also while locked. `None`: no wallet with a seed is open.
+    about: Option<About>,
+    open: Option<Unlocked>,
+    /// The files are read. Before that a job waits in `wanted`.
+    ready: bool,
+    wanted: BTreeSet<Job>,
+    /// They could not be opened: why. Tried again when the owner asks.
+    failed: Option<NbkStatus>,
+    /// Asked for and not ended.
+    busy: BTreeSet<Job>,
+    /// The server that `open` works with.
+    server: Option<String>,
+    rows: BTreeMap<u32, Row>,
+    /// What the last search for notebooks said.
+    list: NbkStatus,
+    /// The notebook of the open page.
+    shown: Option<u32>,
+    /// The views do not say all of the above yet.
+    stale: bool,
+}
+
+/// The shell's hold on [`Open`]: without it no worker goes on.
+struct Unlocked(Arc<Open>);
+
+impl Drop for Unlocked {
+    fn drop(&mut self) {
+        println!("cb: nbk closed");
+        self.0.close();
+    }
+}
+
+impl Notebooks {
+    pub fn new(on: bool) -> Self {
+        Notebooks { on, ..Default::default() }
+    }
+
+    fn close(&mut self) {
+        self.open = None;
+        self.ready = false;
+        self.failed = None;
+        self.server = None;
+        self.wanted.clear();
+        self.busy.clear();
+        for row in self.rows.values_mut() {
+            row.looking = None;
+            row.facts.lock();
+            // Nobody is asked again before the owner does.
+            if matches!(row.facts.row.status, NbkStatus::Searching { .. }) {
+                set_row_status(&mut row.facts.row, NbkStatus::NotAsked);
+            }
+        }
+        self.stale = true;
+    }
+
+    /// Nothing of this wallet is left here.
+    pub fn forget(&mut self) {
+        *self = Notebooks { stale: true, ..Notebooks::new(self.on) };
+    }
+}
+
+impl State {
+    /// Before every publish.
+    pub(in crate::app) fn settle_notebooks(&mut self) {
+        if !self.keys.nbk.on {
+            return;
+        }
+        let watch = self.ident.as_ref().is_none_or(|ident| ident.is_watch());
+        let about = self.notebooks_fp8.clone().filter(|_| !watch).map(|phrase| About { phrase, network: self.network });
+        if self.keys.nbk.about != about {
+            self.keys.nbk.forget();
+            self.keys.nbk.about = about.clone();
+        }
+        let unlocked = self.has_material() && !self.keys.material.is_away();
+        let server = self.base_url();
+        let nbk = &mut self.keys.nbk;
+        if nbk.open.is_some() && (!unlocked || nbk.server != server) {
+            nbk.close();
+        }
+        if let Some(about) = about.filter(|_| unlocked && nbk.open.is_none() && nbk.failed.is_none()) {
+            nbk.server = server;
+            self.open_notebooks(about);
+        }
+        if std::mem::take(&mut self.keys.nbk.stale) {
+            self.paint_notebooks();
+        }
+    }
+
+    /// The app leaves the screen: at once, also if it is back before the next publish.
+    pub(in crate::app) fn lock_notebooks(&mut self) {
+        if self.keys.nbk.open.is_some() {
+            self.keys.nbk.close();
+        }
+    }
+
+    /// Every file of the new notebooks, of all wallets on this device: also in a build that does
+    /// not offer them. `false`: one is left.
+    pub(in crate::app) fn erase_notebooks(&mut self) -> bool {
+        self.keys.nbk.forget();
+        // A worker writes before this or not at all.
+        let _held = hold_disk();
+        let gone = app_core::notebook_store::erase_all(&self.data_dir);
+        if let Err(why) = &gone {
+            println!("cb: nbk erase err={why:?}");
+        }
+        gone.is_ok()
+    }
+
+    fn open_notebooks(&mut self, about: About) {
+        let cell = self.keys.material.downgrade();
+        let open = Arc::new(Open::new(about, self.poster.clone(), cell, self.data_dir.clone(), self.host.clone()));
+        let worker = Arc::downgrade(&open);
+        self.keys.nbk.open = Some(Unlocked(open));
+        self.keys.nbk.stale = true;
+        let work = move || {
+            if let Some(open) = worker.upgrade() {
+                open.open_all();
+            }
+        };
+        if std::thread::Builder::new().name("nbk-open".into()).spawn(work).is_err() {
+            self.keys.nbk.close();
+            self.keys.nbk.failed = Some(NbkStatus::NotReadable { why: NbkNotReadable::DiskRefused });
+        }
+    }
+
+    /// The actions of the new notebooks. Those of writing, cards and contacts, of "Add bitcoin"
+    /// and of the list itself (a new one, its name, the archive) are not wired yet.
+    pub(in crate::app) fn on_nbk(&mut self, a: NbkAction) {
+        if !self.keys.nbk.on {
+            return;
+        }
+        match a {
+            NbkAction::RefreshList => {
+                self.try_to_open_again();
+                self.look_at_notebooks(Job::List);
+            }
+            // The seed is here by now ([`State::unlock_first`]).
+            NbkAction::Unlock => self.try_to_open_again(),
+            NbkAction::Open(number) => {
+                if self.keys.nbk.rows.contains_key(&number) {
+                    self.keys.nbk.shown = Some(number);
+                    self.keys.nbk.stale = true;
+                    self.view.ui.screen = Route::NbkNotebook;
+                }
+            }
+            NbkAction::Refresh => {
+                if let Some(number) = self.keys.nbk.shown {
+                    self.look_at_notebooks(Job::One { number, whole: false });
+                }
+            }
+            NbkAction::SearchAgain(number) => {
+                if self.keys.nbk.rows.contains_key(&number) {
+                    self.look_at_notebooks(Job::One { number, whole: true });
+                }
+            }
+            NbkAction::Create(_)
+            | NbkAction::RenameStart(_)
+            | NbkAction::Archive(..)
+            | NbkAction::AddBitcoin
+            | NbkAction::UseOldAddress
+            | NbkAction::GiveUp(_)
+            | NbkAction::ToldOfLost(_)
+            | NbkAction::ToldOfCards(_)
+            | NbkAction::LetGoMissing(..)
+            | NbkAction::NameCard(_) => {}
+        }
+        self.settle_notebooks();
+    }
+
+    fn try_to_open_again(&mut self) {
+        if self.keys.nbk.failed.is_some() {
+            self.keys.nbk.close();
+            self.settle_notebooks();
+        }
+    }
+
+    /// Starts `what` on the one lane that all scans share, so there is one search at a time. The
+    /// same job is not started twice, and one that comes before the files are read waits.
+    fn look_at_notebooks(&mut self, what: Job) {
+        let nbk = &mut self.keys.nbk;
+        let Some(Unlocked(open)) = nbk.open.as_ref().filter(|_| nbk.failed.is_none()) else { return };
+        if !nbk.ready {
+            nbk.wanted.insert(what);
+            return;
+        }
+        if nbk.busy.contains(&what) {
+            println!("cb: nbk busy");
+            return;
+        }
+        let (open, network) = (open.clone(), open.about.network);
+        let Some(url) = self.base_url() else {
+            let status = NbkStatus::ServerUnreachable { own_node: false };
+            match what {
+                Job::List => self.keys.nbk.list = status,
+                Job::One { number, .. } => self.keys.nbk.set_status(number, status),
+            }
+            self.keys.nbk.stale = true;
+            return;
+        };
+        let creds = self.core_rpc_creds_for(&url, network);
+        let own_node = core_node_key(&url).is_some();
+        self.keys.nbk.busy.insert(what);
+        self.keys.nbk.stale = true;
+        let mut end = End { poster: self.poster.clone(), id: open.id, job: what, list: None };
+        let key = format!("nbk{}/{what:?}", open.id);
+        // A job that waits behind another one does not keep the keys.
+        let open = Arc::downgrade(&open);
+        let job = move || {
+            let Some(open) = open.upgrade() else { return };
+            let _busy = NetOpGuard::new(open.poster.clone());
+            match open_client(&url, network, creds) {
+                Ok(net) => {
+                    let watch = |notebooks: &[&Notebook]| net.register_notebooks(notebooks, 0);
+                    open.run(&Server { net: &net, watch: &watch, own_node }, &mut end);
+                }
+                Err(why) => open.no_server(why, own_node, &mut end),
+            }
+        };
+        scan_lane_submit(key, job);
+    }
+
+    /// What a worker says. Nothing, if it is not of the notebooks that are open now.
+    pub(in crate::app) fn notebooks_said(&mut self, id: u64, news: News) {
+        let nbk = &mut self.keys.nbk;
+        if nbk.open.as_ref().is_none_or(|open| open.0.id != id) {
+            println!("cb: nbk stale-drop");
+            return;
+        }
+        nbk.stale = true;
+        match news {
+            News::Opened(Err(why)) => {
+                nbk.failed = Some(why);
+                nbk.wanted.clear();
+            }
+            News::Opened(Ok((facts, list))) => {
+                (nbk.ready, nbk.list) = (true, list);
+                // What was kept while locked is from the same files, and older.
+                nbk.rows = facts.into_iter().map(|facts| (facts.row.number, Row { facts, looking: None })).collect();
+                for job in std::mem::take(&mut nbk.wanted) {
+                    self.look_at_notebooks(job);
+                }
+            }
+            News::Looking(number, status) => {
+                if let Some(row) = nbk.rows.get_mut(&number) {
+                    row.looking = Some(status);
+                }
+            }
+            News::Seen(facts) => {
+                nbk.rows.insert(facts.row.number, Row { facts: *facts, looking: None });
+            }
+            News::Failed(number, status) => nbk.set_status(number, status),
+            News::Ended(job, list) => {
+                nbk.busy.remove(&job);
+                nbk.list = list.unwrap_or(nbk.list);
+                if nbk.busy.is_empty() {
+                    nbk.rows.values_mut().for_each(|row| row.looking = None);
+                }
+            }
+        }
+    }
+
+    fn paint_notebooks(&mut self) {
+        let own_node = self.base_url().is_some_and(|url| core_node_key(&url).is_some());
+        let nbk = &self.keys.nbk;
+        let closed = match (&nbk.about, &nbk.open, nbk.failed) {
+            (None, ..) => Some(NbkStatus::NotAsked),
+            (_, _, Some(why)) => Some(why),
+            (_, None, _) => Some(NbkStatus::NotReadable { why: NbkNotReadable::Locked }),
+            _ if !nbk.ready => Some(NbkStatus::NotReadable { why: NbkNotReadable::Opening }),
+            _ => None,
+        };
+        let status = match closed {
+            Some(why) => why,
+            None if nbk.busy.contains(&Job::List) => NbkStatus::Searching { first: nbk.rows.is_empty(), own_node },
+            None => nbk.list,
+        };
+        let mut list = NbkListView { offered: true, status, notice: text::list_notice(status), ..Default::default() };
+        for row in nbk.rows.values() {
+            let mut shown = row.facts.row.clone();
+            if let Some(status) = closed.or(row.looking) {
+                set_row_status(&mut shown, status);
+            }
+            if row.facts.archived { &mut list.archived } else { &mut list.rows }.push(shown);
+        }
+        if list.rows.is_empty() && status == NbkStatus::UpToDate {
+            list.empty_text = text::NO_NOTEBOOKS_YET.into();
+        }
+        let page = nbk.shown.and_then(|number| nbk.rows.get(&number)).map(|row| {
+            let mut page = row.facts.page.clone();
+            if let Some(status) = closed.or(row.looking) {
+                set_status(&mut page, status);
+            }
+            page
+        });
+        (self.view.nbk_list, self.view.nbk) = (list, page.unwrap_or_default());
+    }
+}
+
+impl Notebooks {
+    fn set_status(&mut self, number: u32, status: NbkStatus) {
+        if let Some(row) = self.rows.get_mut(&number) {
+            row.looking = None;
+            set_row_status(&mut row.facts.row, status);
+            set_status(&mut row.facts.page, status);
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+}
+
+#[cfg(test)]
+#[path = "nbk_tests.rs"]
+mod tests;

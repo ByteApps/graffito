@@ -249,6 +249,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
             dice_rolls: Zeroizing::new(String::new()),
             reveal_formats: None,
             cloud: cloud_key::CloudKey::from_config(&config),
+            nbk: nbk::Notebooks::new(opts.new_notebooks),
         },
         core_rpc_migrate_pending,
         core_rpc_old_login_void,

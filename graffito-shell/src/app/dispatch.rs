@@ -444,26 +444,9 @@ impl State {
         }
     }
 
-    /// The new notebooks. Nothing answers yet: every action is taken and changes nothing, also
-    /// with `BootOptions::new_notebooks`. The list is written out, so that a new one is seen here.
+    /// The new notebooks: nothing without `BootOptions::new_notebooks`.
     pub fn dispatch_nbk(&mut self, a: NbkAction) {
-        match a {
-            NbkAction::RefreshList
-            | NbkAction::Unlock
-            | NbkAction::Open(_)
-            | NbkAction::Create(_)
-            | NbkAction::RenameStart(_)
-            | NbkAction::Archive(..)
-            | NbkAction::Refresh
-            | NbkAction::SearchAgain(_)
-            | NbkAction::AddBitcoin
-            | NbkAction::UseOldAddress
-            | NbkAction::GiveUp(_)
-            | NbkAction::ToldOfLost(_)
-            | NbkAction::ToldOfCards(_)
-            | NbkAction::LetGoMissing(..)
-            | NbkAction::NameCard(_) => {}
-        }
+        self.on_nbk(a);
     }
 
     pub fn dispatch_notebooks(&mut self, a: NotebooksAction) {

@@ -402,6 +402,7 @@ fn only_listed_places_read_the_session_key() {
         ("boot_keys.rs", 1),              // never the seed: whether the app is away
         ("cloud_key.rs", 1),              // never the seed: a restored key waits in a slot that the background empties
         ("key_state.rs", 14),             // the cell's own functions, activate, the test copy
+        ("nbk.rs", 2),                    // opens the notebooks for a worker: is it here, the cell to watch
         ("pending.rs", 1),                // scan results of other notebooks: private notes
         ("person.rs", 4),                 // never the seed: a handle for the worker, whether the app is away
         ("screens/account_picker.rs", 4), // other accounts (hardened, two), create, switch

@@ -25,6 +25,7 @@ const KEY_STATE_FIELDS: &[&str] = &[
     "pq_passphrase_generated",
     "reveal_formats",
     "cloud",
+    "nbk",
 ];
 
 /// Field names declared `pub name:` (fully public) in `struct <name> { .. }`.
