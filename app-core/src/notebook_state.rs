@@ -399,7 +399,16 @@ pub struct HeldCard {
     pub by_hand: bool,
 }
 
-/// Somebody whose cards the user accepted.
+impl HeldCard {
+    /// Out of a saved form. Where that does not say how the card was accepted, it was by hand:
+    /// then its own code has to be compared ([`Contact::is_compared`]).
+    pub fn from_saved(card: PlacedCard, by_hand: Option<bool>) -> Self {
+        HeldCard { card, by_hand: by_hand.unwrap_or(true) }
+    }
+}
+
+/// Somebody whose cards the user accepted. The cards and the trust are saved in one write: one is
+/// wrong without the other.
 #[derive(Clone)]
 pub struct Contact {
     /// The caller's own number for the contact. Each one once.
@@ -1249,8 +1258,8 @@ impl Session {
         })
     }
 
-    /// What the notebook shows now. `source` is [`ChainClient::source`] of `net`. `typed` is a name
-    /// that the owner says an own card had ([`CardsNotKnown::CannotName`]).
+    /// What the notebook shows now. `typed` is a name that the owner says an own card had
+    /// ([`CardsNotKnown::CannotName`]).
     ///
     /// The book is written for what is in final blocks ([`Book::settle`]) and for the list of own
     /// cards ([`Book::cards_from_chain`]): when it is not known which is the newest, when the scan
@@ -1264,7 +1273,6 @@ impl Session {
     pub fn refresh<T: Transport>(
         &mut self,
         net: &ChainClient<T>,
-        source: ChainSource,
         scan: &NotebookScan,
         Unlocked { keys, own, book }: Unlocked<'_>,
         contacts: &[Contact],
@@ -1277,6 +1285,8 @@ impl Session {
         if first.card().mailbox_script() != self.notebook.mailbox(0)?.spk {
             return Err(mixed_up());
         }
+        // Asked once: a server without a name is another one each time.
+        let source = net.source();
         if self.source != Some(source) {
             (self.source, self.places) = (Some(source), BTreeMap::new());
         }
@@ -1323,7 +1333,7 @@ impl Session {
         self.forget_what_is_gone(scan);
         let not_yet = self.open_all(&txs, keys, &mut answers);
         let lines = self.walk_all(&mut answers, source, contacts);
-        let checks = Checks { own, scan, contacts };
+        let checks = Checks::new(keys, own, scan, book.addresses(), contacts)?;
         let states = contact_states(&checks, &lines);
         let known = known_cards(contacts, &lines, &states);
         let listed: BTreeMap<Txid, (&ScannedTx, &Note)> = txs.notes().map(|(id, t, note)| (*id, (t, note))).collect();

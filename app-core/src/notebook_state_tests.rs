@@ -645,10 +645,10 @@ impl App {
     }
 
     fn asks_with(&mut self, scan: &NotebookScan, server: &Server, typed: Option<&str>) -> NotebookState {
-        let net = ChainClient::new(server, NET);
+        let net = ChainClient::new(Named(self.source, server), NET);
         let who = who(self.n);
         let unlocked = Unlocked { keys: &who.keys, own: &who.own, book: &mut self.book };
-        self.session.refresh(&net, ChainSource::named(self.source), scan, unlocked, &self.contacts, typed).unwrap()
+        self.session.refresh(&net, scan, unlocked, &self.contacts, typed).unwrap()
     }
 
     pub(crate) fn sees(&mut self, world: &World) -> NotebookState {
@@ -1768,7 +1768,7 @@ fn what_is_not_of_one_notebook_is_refused() {
         let mut app = App::new(book);
         let mut session = Session::new(&who(ANA).keys);
         let unlocked = Unlocked { keys: &who(keys).keys, own: &who(own).own, book: &mut app.book };
-        session.refresh(&net, ChainSource::named("a"), &world.scan(scan), unlocked, &[], None).is_ok()
+        session.refresh(&net, &world.scan(scan), unlocked, &[], None).is_ok()
     };
     assert!(try_with(ANA, ANA, ANA, ANA));
     for other in [BO, ANA2] {
