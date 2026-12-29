@@ -187,10 +187,22 @@ graffito-shell/src/bridge.rs
 graffito-shell/src/view/mod.rs
 # Compose view: the note passphrase as a Secret.
 graffito-shell/src/view/compose.rs
+# The new notebooks, writing a note: the typed text and password and the opened text as Secrets; the
+# texts that say who can read a note and what a password does; the fixtures; and the tests of both.
+graffito-shell/src/view/nbk_write.rs
+graffito-shell/src/copy/notebooks_write.rs
+graffito-shell/src/fixture_notebooks_write.rs
+graffito-shell/src/app/nbk_write_contract_tests.rs
 # Note view: the unlock passphrase as a Secret.
 graffito-shell/src/view/note.rs
 # Note screen: unlocks a note, handing the imported ML-KEM secret and the passphrase to decrypt.
 graffito-shell/src/app/screens/note.rs
+# The new notebooks: what is said of who a note is from (the security label of the sender) and whether
+# that is proven, and the view that holds the opened text of private notes; with their tests.
+graffito-shell/src/copy/notebooks.rs
+graffito-shell/src/view/nbk.rs
+graffito-shell/src/app/nbk_contract_tests.rs
+graffito-shell/tests/nbk_views.rs
 # Settings view: the node's RPC password as a Secret (the bridge Secret, as in compose and note).
 graffito-shell/src/view/settings.rs
 # Shell helpers: save_store_file, the one way a store reaches disk, and the parse_key_material calls.

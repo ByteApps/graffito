@@ -15,7 +15,36 @@ fn snap_dir() -> PathBuf {
 
 fn render(name: &str) -> String {
     let v = fixture(name).unwrap_or_else(|| panic!("fixture {name} must load"));
-    format!("{v:#?}\n")
+    let mut out = format!("{v:#?}\n");
+    // `Debug` withholds these. Here they are invented, and a change of a text has to show.
+    for n in &v.nbk.notes {
+        out += &format!("note: {:?} / {:?} / {:?}\n", n.from_line, n.from_detail, n.text);
+    }
+    for p in v.nbk.waiting.iter().flat_map(|w| &w.paid).chain(v.nbk.lost.iter().flat_map(|l| &l.paid)) {
+        out += &format!("paid: {:?} / {:?}\n", p.line, p.address);
+    }
+    let (w, r, f) = (&v.nbk_write, &v.nbk_review, &v.nbk_faster);
+    for r in &w.recipients {
+        out += &format!("recipient: {:?}\n", r.line);
+    }
+    for o in &r.outputs {
+        out += &format!("output: {:?} / {:?}\n", o.line, o.address);
+    }
+    for c in [&w.costs, &r.costs, &f.costs] {
+        c.lines.iter().for_each(|l| out += &format!("cost: {:?}\n", l.label));
+    }
+    for said in w.warnings.iter().chain(&r.warnings).chain(&f.warnings) {
+        out += &format!("warning: {:?}\n", said.text);
+    }
+    for text in [
+        &w.readers_line, &w.readers_detail, &w.cost_detail, &w.refused_notice.text, &w.question.text, &r.what_line,
+        &r.first_note.text, &r.refused_notice.text, &r.question.text, &f.refused_notice.text,
+    ] {
+        if !text.is_empty() {
+            out += &format!("says: {text:?}\n");
+        }
+    }
+    out
 }
 
 #[test]
@@ -91,10 +120,11 @@ fn every_route_has_a_fixture_named_after_it() {
             | Route::FundingWallets | Route::Sweep | Route::Notebooks | Route::PublicKeys | Route::PrivateKeys
             | Route::PayFrom | Route::Change | Route::Terms | Route::Info | Route::Confirm
             | Route::EntropySource | Route::Dice | Route::QuantumKeys
-            | Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin => r,
+            | Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin
+            | Route::NbkWrite | Route::NbkReview | Route::NbkSent | Route::NbkFaster => r,
         }
     }
-    assert_eq!(SCREENS.len(), 31);
+    assert_eq!(SCREENS.len(), 35);
     let mut seen = HashSet::new();
     for (r, name) in SCREENS {
         assert!(seen.insert(all(r)), "route listed twice: {name}");
@@ -156,7 +186,7 @@ fn fixtures_are_deterministic() {
 #[test]
 fn fixtures_hold_no_full_mainnet_address() {
     for n in fixture_names() {
-        let dump = format!("{:#?}", fixture(n).unwrap());
+        let dump = render(n); // with what `Debug` withholds
         for (i, _) in dump.match_indices("bc1") {
             let run = dump[i..].chars().take_while(|c| c.is_ascii_alphanumeric()).count();
             assert!(run < 42, "{n}: full mainnet-shaped address");

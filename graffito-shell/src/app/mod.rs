@@ -2083,6 +2083,8 @@ mod descriptor_text_tests;
 #[cfg(test)]
 mod nbk_contract_tests;
 #[cfg(test)]
+mod nbk_write_contract_tests;
+#[cfg(test)]
 mod saved_once_tests;
 
 #[cfg(test)]

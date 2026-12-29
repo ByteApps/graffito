@@ -1342,7 +1342,8 @@ pub struct Followed {
 /// question goes on from there, and until it has an answer no card is given.
 ///
 /// When there is a new card, the chains of all other contacts are walked too, for what they would
-/// get: the answer is the one that a refresh gives.
+/// get: the answer is the one that a refresh gives. Only a refresh also looks from an earlier card
+/// when the transaction of the newest one is gone.
 pub fn follow_contact<T: Transport>(
     reader: &Reader<'_, T>,
     walks: &mut CardWalks,

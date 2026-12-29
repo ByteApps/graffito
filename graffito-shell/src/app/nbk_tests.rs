@@ -215,6 +215,22 @@ impl Case {
         Arc::downgrade(&self.app.st.keys.nbk.open.as_ref().unwrap().0)
     }
 
+    /// Another scan runs until the answer is true.
+    fn takes_the_lane(&mut self) -> Arc<AtomicBool> {
+        let (started, free) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (s, f) = (started.clone(), free.clone());
+        let block = move || {
+            s.store(true, Ordering::SeqCst);
+            let end = Instant::now() + LONG;
+            while !f.load(Ordering::SeqCst) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        assert!(scan_lane_submit("nbk-tests-block".into(), block));
+        self.until("the lane is taken", |_| started.load(Ordering::SeqCst));
+        free
+    }
+
     /// The way of the driver: the app leaves the screen, and the key store has the seed.
     fn leaves(&mut self) {
         let alive = Arc::new(AtomicBool::new(true));
@@ -435,17 +451,7 @@ fn news_of_notebooks_that_were_closed_is_not_heard() {
 #[test]
 fn a_waiting_job_does_not_keep_the_keys() {
     let mut c = found();
-    let (started, free) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-    let (s, f) = (started.clone(), free.clone());
-    let block = move || {
-        s.store(true, Ordering::SeqCst);
-        let end = Instant::now() + LONG;
-        while !f.load(Ordering::SeqCst) && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
-    assert!(scan_lane_submit("nbk-tests-block".into(), block));
-    c.until("the lane is taken", |_| started.load(Ordering::SeqCst));
+    let free = c.takes_the_lane();
     let asked = c.server.asked();
     c.app.tap(NbkAction::Refresh);
     let open = Arc::downgrade(&c.app.st.keys.nbk.open.as_ref().unwrap().0);
@@ -656,4 +662,71 @@ fn an_erase_without_the_flag_deletes_the_files_and_says_what_is_left() {
     c.erases();
     assert_eq!((c.files().len(), c.app.status()), (0, ""));
     assert!(!dir.join("store-x.json.tmp").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_erase_that_leaves_a_file_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut c = found();
+    let folder = c.app.st.data_dir.join("nbk-local");
+    let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o555);
+    c.erases();
+    allow(0o755);
+    assert!(c.files().keys().any(|name| name.starts_with("nbk-book")));
+    assert!(c.app.status().ends_with(crate::copy::NOTEBOOK_FILES_LEFT), "{}", c.app.status());
+}
+
+// --- the login of the owner's node ---
+
+/// The worker reads it, when the job runs: nothing at the tap, which is on the shell thread.
+#[test]
+fn the_login_of_the_node_is_read_by_the_worker() {
+    use graffito_platform::keychain;
+    use super::super::node_login_tests::{Node, ALICE};
+    use super::super::node_url_tests::{Kc, KC};
+    let _keys = Kc::start();
+    let node = Node::start();
+    let mut c = case(true);
+    c.app.st.node_urls.insert(KC.into(), node.url());
+    c.app.tap(SettingsAction::SetNetwork(KC.into()));
+    c.until("the files are read", |c| c.list().status == NbkStatus::NotAsked);
+    c.quiet();
+    let before = node.got.lock().unwrap().len();
+    let free = c.takes_the_lane();
+    c.app.tap(NbkAction::RefreshList);
+    assert_eq!(c.app.st.keys.nbk.busy.len(), 1);
+    // Saved after the tap: only a read that comes later finds it.
+    let login = keychain::RpcLogin { user: "alice".into(), pass: "Aaa".to_string().into(), node: core_node_key(&node.url()) };
+    keychain::store_rpc_creds(KC, &login).unwrap();
+    free.store(true, Ordering::SeqCst);
+    c.until("the end", |c| c.app.st.keys.nbk.busy.is_empty());
+    let got = node.got.lock().unwrap()[before..].to_vec();
+    assert!(!got.is_empty() && got.iter().all(|login| login == ALICE), "{got:?}");
+}
+
+// --- whom an own transaction pays ---
+
+#[test]
+fn what_comes_back_is_not_shown_as_paid() {
+    use app_core::notebook_account::{CHANGE, RECEIVE};
+    use app_core::notes_core::note_format::parse::ParsedTx;
+    use bitcoin::{Amount, ScriptBuf, TxOut};
+    let notebook = Notebook::from_key(&parse_key_material(PHRASE, Network::Regtest).unwrap(), Network::Regtest, 0).unwrap();
+    let own = |chain, index| ScriptBuf::from_bytes(notebook.address(chain, index).unwrap().spk);
+    let other = ScriptBuf::from_bytes([&[0, 20][..], &[2; 20]].concat());
+    let out = |sats, script_pubkey| TxOut { value: Amount::from_sat(sats), script_pubkey };
+    let tx = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn::default()],
+        output: vec![out(0, ScriptBuf::from_bytes(vec![0x6a, 1, 7])), out(330, other.clone()), out(500, own(RECEIVE, 0)), out(9_000, own(CHANGE, 40))],
+    };
+    let tx = ParsedTx::parse(&bitcoin::consensus::serialize(&tx)).unwrap();
+    let scanned = |script: &[u8]| script == own(RECEIVE, 0).as_bytes();
+    // The scan has not come as far as the change.
+    let paid = super::super::nbk_facts::paid(&tx, Some(40), &notebook, scanned);
+    let address = bitcoin::Address::from_script(&other, bitcoin::Network::Regtest).unwrap().to_string();
+    assert_eq!(paid.iter().map(|p| (p.sats, p.line.clone(), p.person.is_none())).collect::<Vec<_>>(), [(330, format!("330 sats to {address}"), true)]);
 }

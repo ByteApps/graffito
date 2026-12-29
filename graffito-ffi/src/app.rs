@@ -51,7 +51,7 @@ pub fn contract_version() -> u32 {
 }
 
 /// Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
-/// the 31 screens, then the modals.
+/// the 35 screens, then the modals.
 #[uniffi::export]
 pub fn fixture_names() -> Vec<String> {
     graffito_shell::fixture_names().iter().map(|s| s.to_string()).collect()
@@ -97,6 +97,11 @@ pub enum ViewSection {
     NbkList,
     Nbk,
     NbkAddBitcoin,
+    /// Writing a note of theirs, the review, what came of sending it, "Speed up".
+    NbkWrite,
+    NbkReview,
+    NbkSent,
+    NbkFaster,
 }
 
 /// The sections a late subscriber is replayed: every section that differs
@@ -233,6 +238,18 @@ pub fn diff_sections(old: &Views, new: &Views) -> Vec<ViewSection> {
     }
     if old.nbk_add_bitcoin != new.nbk_add_bitcoin {
         out.push(ViewSection::NbkAddBitcoin);
+    }
+    if old.nbk_write != new.nbk_write {
+        out.push(ViewSection::NbkWrite);
+    }
+    if old.nbk_review != new.nbk_review {
+        out.push(ViewSection::NbkReview);
+    }
+    if old.nbk_sent != new.nbk_sent {
+        out.push(ViewSection::NbkSent);
+    }
+    if old.nbk_faster != new.nbk_faster {
+        out.push(ViewSection::NbkFaster);
     }
     out
 }
@@ -954,6 +971,22 @@ impl GraffitoApp {
 
     pub fn nbk_add_bitcoin(&self) -> NbkAddBitcoinView {
         self.shared.state.lock().unwrap().views.nbk_add_bitcoin.clone()
+    }
+
+    pub fn nbk_write(&self) -> NbkWriteView {
+        self.shared.state.lock().unwrap().views.nbk_write.clone()
+    }
+
+    pub fn nbk_review(&self) -> NbkReviewView {
+        self.shared.state.lock().unwrap().views.nbk_review.clone()
+    }
+
+    pub fn nbk_sent(&self) -> NbkSentView {
+        self.shared.state.lock().unwrap().views.nbk_sent.clone()
+    }
+
+    pub fn nbk_faster(&self) -> NbkFasterView {
+        self.shared.state.lock().unwrap().views.nbk_faster.clone()
     }
 
     // --- spike demo ---

@@ -301,13 +301,14 @@ fn hold(local: &Path) -> Result<Held, StoreError> {
 /// Deletes every notebook file in `dir`, of each phrase and network: the lists, the folder with
 /// the books and the scans, what was set aside and what was not finished. A writer that comes
 /// later finds no folder, and makes none. An error, with all the rest deleted, if something is
-/// left; also a file that another process holds is deleted.
+/// left.
+///
+/// The erase is never refused. Another process that holds the folder is waited for, [`PATIENCE`]
+/// at most, and then the files are deleted under it: what it still writes has no folder. If one
+/// that it makes in that moment keeps the folder, that is the error, and the owner is told.
 pub fn erase_all(dir: &Path) -> Result<(), StoreError> {
     let local = dir.join(LOCAL);
-    let held = match hold(&local) {
-        Err(StoreError::Disk(ErrorKind::NotFound)) => None,
-        held => Some(held),
-    };
+    let held = hold(&local).ok();
     let mut left = Ok(());
     for entry in std::fs::read_dir(dir).map_err(disk)? {
         let entry = match entry {

@@ -10,17 +10,17 @@ use std::sync::{Arc, Mutex};
 
 const ASKED: &str = "This node needs its own login.";
 /// `alice:Aaa`, the login of node A, and `bob:Bbb`, that of node B.
-const ALICE: &str = "Basic YWxpY2U6QWFh";
+pub(super) const ALICE: &str = "Basic YWxpY2U6QWFh";
 const BOB: &str = "Basic Ym9iOkJiYg==";
 
-struct Node {
+pub(super) struct Node {
     addr: String,
-    got: Arc<Mutex<Vec<String>>>,
+    pub(super) got: Arc<Mutex<Vec<String>>>,
 }
 
 impl Node {
     /// It refuses every login, so a health check is one request.
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         use std::io::{BufRead, Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap().to_string();
@@ -49,7 +49,7 @@ impl Node {
         });
         Node { addr, got }
     }
-    fn url(&self) -> String {
+    pub(super) fn url(&self) -> String {
         format!("bitcoind+http://{}", self.addr)
     }
     /// The different logins it got, in order.

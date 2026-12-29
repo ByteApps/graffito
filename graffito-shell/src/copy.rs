@@ -3,6 +3,7 @@
 //! no dependencies, so the fixture builds the same text the real code does.
 
 pub mod notebooks;
+pub mod notebooks_write;
 
 /// Group digits with thousands separators: 4603 -> "4,603".
 pub fn commas(n: u64) -> String {

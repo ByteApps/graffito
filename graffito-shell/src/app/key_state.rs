@@ -889,6 +889,8 @@ impl State {
         v.onboarding = old.onboarding;
         v.terms = old.terms;
         v.info = old.info;
+        // What this build offers, set once at boot. All else of these pages is the wallet's.
+        v.nbk_list.offered = old.nbk_list.offered;
         // Never decreases in a session: clients show a notice when it grows.
         v.home.published_seq = old.home.published_seq;
         v.modals.ready = old.modals.ready;

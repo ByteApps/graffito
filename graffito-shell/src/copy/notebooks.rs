@@ -46,7 +46,7 @@ pub fn snippet(newest: NbkNewest, text: &str) -> String {
     }
 }
 
-fn notice(title: &str, text: &str, way_out: NbkWayOut) -> NbkNotice {
+pub(super) fn notice(title: &str, text: &str, way_out: NbkWayOut) -> NbkNotice {
     let button = match way_out {
         NbkWayOut::Nothing => "",
         NbkWayOut::Unlock => "Unlock",
@@ -195,42 +195,46 @@ pub fn new_text(new: NbkNew) -> &'static str {
     }
 }
 
-/// The one line that names a sender. A name that is not proven never stands alone.
+/// The one line that names a sender. A name that is not proven never stands alone, and what is said
+/// against it comes FIRST: a row that is cut off must not read as "From Ana".
 pub fn from_line(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou) -> String {
-    if let NbkByYou::Picked { person } = by_you {
-        if !matches!(from, NbkFrom::Myself | NbkFrom::Contact { .. }) {
-            return format!("From {} · picked by you", person.name);
+    match (from, by_you) {
+        (NbkFrom::Myself, _) => "You".into(),
+        (NbkFrom::Contact { person, .. }, _) if from.is_proven(not_sure) => format!("From {}", person.name),
+        (NbkFrom::Contact { person, .. }, _) => format!("Not proven yet: {}", person.name),
+        (
+            NbkFrom::Unknown | NbkFrom::NotebookOf { .. } | NbkFrom::SaysItIsFrom { .. } | NbkFrom::NotOpen { .. },
+            NbkByYou::Picked { person },
+        ) => format!("Picked by you: {}", person.name),
+        (NbkFrom::Unknown | NbkFrom::NotOpen { notebook_of: None }, NbkByYou::Nothing | NbkByYou::Verified) => {
+            "Unknown sender".into()
         }
-    }
-    let verified = *by_you == NbkByYou::Verified;
-    match from {
-        NbkFrom::Unknown | NbkFrom::NotOpen { notebook_of: None } => "Unknown sender".into(),
-        NbkFrom::Myself => "You".into(),
-        NbkFrom::Contact { person, .. } if not_sure.is_some() => format!("From {} · not proven yet", person.name),
-        NbkFrom::Contact { person, .. } => format!("From {}", person.name),
-        NbkFrom::NotebookOf { person } | NbkFrom::SaysItIsFrom { person } if verified => {
-            format!("From {} · verified by you", person.name)
+        (NbkFrom::NotebookOf { person } | NbkFrom::SaysItIsFrom { person }, NbkByYou::Verified) => {
+            format!("Verified by you: {}", person.name)
         }
-        NbkFrom::SaysItIsFrom { person } => format!("Says it’s from {}", person.name),
-        NbkFrom::NotebookOf { person } | NbkFrom::NotOpen { notebook_of: Some(person) } => {
-            format!("Sent from {}’s notebook", person.name)
+        (NbkFrom::SaysItIsFrom { person }, NbkByYou::Nothing) => format!("Says it’s from {}", person.name),
+        (NbkFrom::NotebookOf { person }, NbkByYou::Nothing)
+        | (NbkFrom::NotOpen { notebook_of: Some(person) }, NbkByYou::Nothing | NbkByYou::Verified) => {
+            format!("Not proven: {}’s notebook", person.name)
         }
     }
 }
 
-/// The warning or the reason under [`from_line`].
-pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>) -> String {
+/// The warning or the reason under [`from_line`]. Never empty where that names somebody who is not
+/// proven.
+pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou) -> String {
+    let picked = matches!(by_you, NbkByYou::Picked { .. });
     let mut out = match from {
         NbkFrom::Contact { person, proof: NbkProof::ChainNamesAnotherCard } => {
             format!("This note names another contact card. A reply goes to {}, not to that card.", person.name)
         }
-        NbkFrom::NotebookOf { .. } | NbkFrom::SaysItIsFrom { .. } | NbkFrom::NotOpen { notebook_of: Some(_) } => {
-            "The sender cannot be checked.".into()
+        NbkFrom::Contact { proof: NbkProof::SenderProof | NbkProof::Chain, .. } | NbkFrom::Myself => String::new(),
+        _ if picked => "You picked this name. The sender cannot be checked.".into(),
+        NbkFrom::NotebookOf { person } | NbkFrom::NotOpen { notebook_of: Some(person) } => {
+            format!("Sent from {}’s notebook. The sender cannot be checked.", person.name)
         }
-        NbkFrom::Unknown
-        | NbkFrom::Myself
-        | NbkFrom::Contact { proof: NbkProof::SenderProof | NbkProof::Chain, .. }
-        | NbkFrom::NotOpen { notebook_of: None } => String::new(),
+        NbkFrom::SaysItIsFrom { .. } => "The sender cannot be checked.".into(),
+        NbkFrom::Unknown | NbkFrom::NotOpen { notebook_of: None } => String::new(),
     };
     let why = match not_sure {
         None => "",
@@ -303,6 +307,15 @@ pub fn sent_line(what: NbkSent) -> &'static str {
     }
 }
 
+/// "1,000 sats to Ana". The address where nobody is known by it.
+pub fn paid_line(person: Option<&NbkPerson>, address: &str, n: u64) -> String {
+    match person {
+        Some(person) => format!("{} to {}", sats(n), person.name),
+        None if address.is_empty() => format!("{} to something without an address", sats(n)),
+        None => format!("{} to {address}", sats(n)),
+    }
+}
+
 pub fn waiting_text(sent: bool, give_up: NbkGiveUp) -> &'static str {
     match (sent, give_up) {
         (true, _) => "Waits for a block.",
@@ -361,12 +374,12 @@ pub fn waits_for(why: NbkWhy, stops: NbkStops) -> NbkWaitsFor {
         ),
         NbkWhy::ChainBroken => (
             "Another app used this notebook",
-            "Contacts cannot check new notes by your old contact card. They need your new one.",
+            "It has the same recovery phrase. If that was not you, somebody else may have your phrase. Contacts need your new contact card.",
             Nothing,
         ),
         NbkWhy::ChainPassedOn => (
             "Your change went to somebody else",
-            "Contacts cannot check new notes by your old contact card. They need your new one.",
+            "Another app with your recovery phrase sent it. If that was not you, somebody else may have your phrase. Contacts need your new contact card and should not trust the old one.",
             Nothing,
         ),
         NbkWhy::CardsMadeAgain => (
@@ -391,7 +404,7 @@ pub fn waits_for(why: NbkWhy, stops: NbkStops) -> NbkWaitsFor {
         ),
         NbkWhy::CardWithoutProof => (
             "Your contact card has to be recorded again",
-            "The old one does not say that your notes carry a sender proof.",
+            "The old one does not say that your notes carry a sender proof. If you did not record it like that, somebody else may have your recovery phrase.",
             RecordCard,
         ),
         NbkWhy::DiskRefused => {

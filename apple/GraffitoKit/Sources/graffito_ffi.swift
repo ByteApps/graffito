@@ -1203,7 +1203,15 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     
     func nbkAddBitcoin()  -> NbkAddBitcoinView
     
+    func nbkFaster()  -> NbkFasterView
+    
     func nbkList()  -> NbkListView
+    
+    func nbkReview()  -> NbkReviewView
+    
+    func nbkSent()  -> NbkSentView
+    
+    func nbkWrite()  -> NbkWriteView
     
     func note()  -> NoteView
     
@@ -1740,10 +1748,46 @@ open func nbkAddBitcoin() -> NbkAddBitcoinView  {
 })
 }
     
+open func nbkFaster() -> NbkFasterView  {
+    return try!  FfiConverterTypeNbkFasterView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_faster(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
 open func nbkList() -> NbkListView  {
     return try!  FfiConverterTypeNbkListView_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_graffitoapp_nbk_list(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkReview() -> NbkReviewView  {
+    return try!  FfiConverterTypeNbkReviewView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_review(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkSent() -> NbkSentView  {
+    return try!  FfiConverterTypeNbkSentView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_sent(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkWrite() -> NbkWriteView  {
+    return try!  FfiConverterTypeNbkWriteView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_write(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3741,6 +3785,13 @@ public enum ViewSection: Equatable, Hashable {
     case nbkList
     case nbk
     case nbkAddBitcoin
+    /**
+     * Writing a note of theirs, the review, what came of sending it, "Speed up".
+     */
+    case nbkWrite
+    case nbkReview
+    case nbkSent
+    case nbkFaster
 
 
 
@@ -3829,6 +3880,14 @@ public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
         case 33: return .nbk
         
         case 34: return .nbkAddBitcoin
+        
+        case 35: return .nbkWrite
+        
+        case 36: return .nbkReview
+        
+        case 37: return .nbkSent
+        
+        case 38: return .nbkFaster
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -3972,6 +4031,22 @@ public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
         
         case .nbkAddBitcoin:
             writeInt(&buf, Int32(34))
+        
+        
+        case .nbkWrite:
+            writeInt(&buf, Int32(35))
+        
+        
+        case .nbkReview:
+            writeInt(&buf, Int32(36))
+        
+        
+        case .nbkSent:
+            writeInt(&buf, Int32(37))
+        
+        
+        case .nbkFaster:
+            writeInt(&buf, Int32(38))
         
         }
     }
@@ -4335,7 +4410,7 @@ public func contractVersion() -> UInt32  {
 }
 /**
  * Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
- * the 31 screens, then the modals.
+ * the 35 screens, then the modals.
  */
 public func fixtureNames() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
@@ -4378,7 +4453,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_func_contract_version() != 53584) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_func_fixture_names() != 37579) {
+    if (uniffi_graffito_ffi_checksum_func_fixture_names() != 42919) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 42134) {
@@ -4483,7 +4558,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_add_bitcoin() != 60258) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_faster() != 54403) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_list() != 50927) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_review() != 14524) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_sent() != 7296) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_write() != 17004) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_note() != 33317) {

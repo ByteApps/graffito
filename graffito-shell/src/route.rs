@@ -38,6 +38,11 @@ pub enum Route {
     NbkList,
     NbkNotebook,
     NbkAddBitcoin,
+    /// Writing a note, the review of the signed one, what came of sending it, "Speed up".
+    NbkWrite,
+    NbkReview,
+    NbkSent,
+    NbkFaster,
 }
 
 /// A navigation stack that is never empty: the bottom entry is the root and

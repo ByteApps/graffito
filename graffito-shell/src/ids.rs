@@ -25,7 +25,7 @@ use crate::route::Route;
 const ACTION_SRC: &str = include_str!("action.rs");
 
 /// Every route, in declaration order.
-pub const ROUTES: [Route; 31] = [
+pub const ROUTES: [Route; 35] = [
     Route::Onboarding,
     Route::ImportKey,
     Route::BackupWords,
@@ -57,6 +57,10 @@ pub const ROUTES: [Route; 31] = [
     Route::NbkList,
     Route::NbkNotebook,
     Route::NbkAddBitcoin,
+    Route::NbkWrite,
+    Route::NbkReview,
+    Route::NbkSent,
+    Route::NbkFaster,
 ];
 
 /// Elements that are not actions but that flows read or type into:
@@ -200,6 +204,24 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("nbk.address", "label: the address to add bitcoin to"),
     ("nbk.address-notice", "label: about a used address, or why there is none"),
     ("nbk.address-qr", "image: QR code of that address"),
+    // Writing, reviewing and sending. <key> is `NbkRecipient::key`.
+    ("nbk.to.<key>", "row: one recipient of the note"),
+    ("nbk.readers", "label: who can read the note"),
+    ("nbk.readers-detail", "label: why the note cannot be private"),
+    ("nbk.cost", "label: about what the note costs"),
+    ("nbk.password-text", "label: what the password does, or that it is easy to guess"),
+    ("nbk.warning.<n>", "row: one warning before the note is sent"),
+    ("nbk.refused", "label: why there is nothing to review or to send"),
+    ("nbk.what", "label: what the signed transaction is and who can read it"),
+    ("nbk.review-text", "label: the note as it was read from the signed transaction"),
+    ("nbk.cost-line.<n>", "row: one line of the costs"),
+    ("nbk.first-note", "label: why the first private note to a contact costs more"),
+    ("nbk.details", "row: opens the inputs and outputs"),
+    ("nbk.output.<n>", "row: one output of the transaction"),
+    ("nbk.input.<n>", "row: one input of the transaction"),
+    ("nbk.question", "dialog: a question before going on"),
+    ("nbk.answer.<n>", "button: one answer to that question"),
+    ("nbk.sending", "label: what is known about the note that was sent"),
 ];
 
 /// `Foo​Bar` to `foo-bar`.
@@ -337,7 +359,7 @@ mod tests {
         assert!(!names.contains(&"?"));
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 31);
+        assert_eq!(names.len(), 35);
     }
 
     #[test]

@@ -39,16 +39,27 @@ let stateVariantFixtures: Set<String> = [
     "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
     "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
     "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
+    "nbk-notebook-faster", "nbk-write-empty", "nbk-write-several", "nbk-write-public",
+    "nbk-write-one-without-card", "nbk-write-address", "nbk-write-myself", "nbk-write-password",
+    "nbk-write-password-weak", "nbk-write-bring-card", "nbk-write-high-fee", "nbk-write-used-before",
+    "nbk-write-too-long", "nbk-write-no-bitcoin", "nbk-write-waits", "nbk-write-locked",
+    "nbk-write-no-longer-private", "nbk-write-long", "nbk-review-first", "nbk-review-public",
+    "nbk-review-public-nobody", "nbk-review-first-public", "nbk-review-myself", "nbk-review-password",
+    "nbk-review-brings-card", "nbk-review-high-fee", "nbk-review-waits-own", "nbk-review-waits-others",
+    "nbk-review-new-chain", "nbk-review-pay-again", "nbk-review-locked-until", "nbk-review-send-again",
+    "nbk-review-higher-fee", "nbk-review-stays", "nbk-review-problem", "nbk-review-text-not-shown",
+    "nbk-review-long", "nbk-sent-sending", "nbk-sent-not-sure", "nbk-sent-server-refused",
+    "nbk-faster-too-low", "nbk-faster-in-a-block", "nbk-faster-not-the-newest",
 ]
 
-/// The fixtures that are one per route (the 31 screens).
+/// The fixtures that are one per route (the 35 screens).
 func routeFixtureNames() -> [String] {
     fixtureNames().filter { !$0.hasPrefix("modal-") && !stateVariantFixtures.contains($0) }
 }
 
 /// Flow specs (docs/plans/native-ui-contracts.md, "Contract 4"): all 14 decode,
 /// every identifier is in the list the bridge exports, every route and modal
-/// is real, and F14 (the 31-screen tour) runs through the bridge's fixture
+/// is real, and F14 (the 35-screen tour) runs through the bridge's fixture
 /// mode. Flows F1 to F13 need the real state machine: they are decoded and
 /// validated here, and the runner reports their steps as unsupported.
 final class FlowSpecTests: XCTestCase {
@@ -78,7 +89,7 @@ final class FlowSpecTests: XCTestCase {
         let names = fixtureNames()
         let routes = Set(routeFixtureNames())
         let modals = Set(names.filter { $0.hasPrefix("modal-") }.map { String($0.dropFirst("modal-".count)) })
-        XCTAssertEqual(routes.count, 31)
+        XCTAssertEqual(routes.count, 35)
         var problems: [String] = []
         for f in try loadFlows() {
             for s in try f.expanded() {
@@ -107,8 +118,8 @@ final class FlowSpecTests: XCTestCase {
         let d = BridgeFixtureDriver()
         let r = Flows.run(tour, on: d)
         XCTAssertNil(r.failedAt, "\(r.results.first { if case .fail = $0.status { return true }; return false } as Any)")
-        XCTAssertEqual(r.passed, 124)
-        XCTAssertEqual(d.screenshots.count, 31)
+        XCTAssertEqual(r.passed, 140)
+        XCTAssertEqual(d.screenshots.count, 35)
     }
 
     /// A log that restarts after a relaunch must not hide new lines.

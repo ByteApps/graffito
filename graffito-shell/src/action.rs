@@ -765,6 +765,47 @@ pub enum NbkAction {
     LetGoMissing(Vec<String>, Vec<String>),
     /// The name that the newest own contact card had.
     NameCard(String),
+    /// Opens the page of writing for the open notebook.
+    WriteNote,
+    /// `NbkPerson::contact`.
+    AddContact(u32),
+    /// An address without a contact, as it was typed or pasted: that can be a key by mistake.
+    AddAddress(Secret),
+    /// `NbkRecipient::key`.
+    RemoveRecipient(String),
+    /// `NbkRecipient::key`, and what they get. Never part of the fee.
+    RecipientSats(String, u64),
+    /// Refused for `Contacts` unless every recipient has a card. It never becomes `Everyone` by
+    /// itself: see `NbkAsk::NoLongerPrivate`.
+    SetReaders(crate::NbkReaders),
+    /// The whole text, after each change.
+    NoteText(Secret),
+    PasswordOn(bool),
+    /// The whole password, after each change.
+    NotePassword(Secret),
+    PasswordCost(crate::NbkPasswordCost),
+    /// Brings the own contact card in this note, at extra cost.
+    BringCard(bool),
+    /// On the pages of writing and of "Speed up".
+    FeeSpeed(crate::NbkFeeSpeed),
+    /// A custom rate, in sats for 1,000 vB.
+    FeeRate(u64),
+    /// "Ask for their card", `NbkRecipient::key`.
+    AskForCard(String),
+    /// Signs the note or the higher fee and opens the review. Nothing leaves the device.
+    ReviewNote,
+    /// `NbkReviewView::id` of the page that the owner SAW. Another one is not sent, and nothing is
+    /// while a question is on the page (`NbkReviewView::can_send`). The only action that sends.
+    Send(String),
+    /// `NbkReviewView::id` of the page with the question (empty on the page of writing, which has
+    /// no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
+    /// another question does nothing. It NEVER sends: after a yes the owner still taps `Send`.
+    Answer(String, crate::NbkAsk, crate::NbkAnswer),
+    /// The id of a transaction of which it is not known whether it was sent. It is made again from
+    /// the same coins and opens the review.
+    SendAgain(String),
+    /// Opens "Speed up" for the transaction with this id.
+    Faster(String),
 }
 
 /// Every action of every global.

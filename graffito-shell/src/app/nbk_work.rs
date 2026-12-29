@@ -621,7 +621,7 @@ impl Open {
                 Err(why) => refused = Some(only_store(why)?),
             }
         }
-        let facts = Facts::from_state(&row, &scan, &state, session, book, refused.as_ref());
+        let facts = Facts::from_state(&row, &scan, keys.notebook(), &state, session, book, refused.as_ref());
         *last = Some(scan);
         Ok(Taken::Done(Box::new(facts)))
     }

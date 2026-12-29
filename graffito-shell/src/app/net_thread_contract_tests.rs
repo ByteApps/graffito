@@ -33,12 +33,18 @@ const CALLS: &[&str] = &[
 
 const SPAWN_MARKERS: &[&str] = &["thread::spawn(", ".spawn(move ||", "let job = move ||"];
 
-/// (enclosing fn, why it is still synchronous).
-const KNOWN_BLOCKING: &[(&str, &str)] = &[
-    ("open_client_watched", "constructor wrapper; every caller is checked on its own"),
-    ("tx_places", "nbk_work.rs: `Asked` hands the call on, whoever makes it"),
-    ("answers", "nbk_work.rs: part of the job that `look_at_notebooks` gives to the scan lane"),
+/// (file, enclosing fn, the call, why it is still synchronous).
+const KNOWN_BLOCKING: &[(&str, &str, &str, &str)] = &[
+    ("pending.rs", "open_client_watched", "open_client(", "constructor wrapper; every caller is checked on its own"),
+    ("nbk_work.rs", "tx_places", ".tx_places(", "`Asked` hands the call on, whoever makes it"),
+    ("nbk_work.rs", "answers", ".tx_places(", "part of the job that `look_at_notebooks` gives to the scan lane"),
 ];
+
+type Found = (String, usize, String, &'static str);
+
+fn is_known((file, _, f, call): &Found) -> bool {
+    KNOWN_BLOCKING.iter().any(|(at, name, what, _)| at == file && name == f && what == call)
+}
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).unwrap() {
@@ -111,19 +117,26 @@ fn enclosing_fn(code: &str, at: usize) -> String {
 }
 
 /// (file, line, enclosing fn, call) for every call outside a worker closure.
-fn violations() -> Vec<(String, usize, String, &'static str)> {
+fn violations() -> Vec<Found> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
     let mut files = Vec::new();
     rs_files(&root, &mut files);
     let mut out = Vec::new();
     for f in files {
-        let code = code_of(&f);
+        out.extend(violations_in(&f.strip_prefix(&root).unwrap().display().to_string(), &code_of(&f)));
+    }
+    out
+}
+
+fn violations_in(file: &str, code: &str) -> Vec<Found> {
+    let mut out = Vec::new();
+    {
         let mut spans = Vec::new();
         for m in SPAWN_MARKERS {
             let mut from = 0;
             while let Some(p) = code[from..].find(m) {
                 let at = from + p;
-                if let Some(s) = closure_span(&code, at + m.len()) {
+                if let Some(s) = closure_span(code, at + m.len()) {
                     spans.push(s);
                 }
                 from = at + m.len();
@@ -142,7 +155,7 @@ fn violations() -> Vec<(String, usize, String, &'static str)> {
                     continue;
                 }
                 let line = code[..at].matches('\n').count() + 1;
-                out.push((f.strip_prefix(&root).unwrap().display().to_string(), line, enclosing_fn(&code, at), *call));
+                out.push((file.to_string(), line, enclosing_fn(code, at), *call));
             }
         }
     }
@@ -151,7 +164,7 @@ fn violations() -> Vec<(String, usize, String, &'static str)> {
 
 #[test]
 fn no_shell_handler_touches_the_network_off_a_worker_thread() {
-    let bad: Vec<_> = violations().into_iter().filter(|(_, _, f, _)| !KNOWN_BLOCKING.iter().any(|(k, _)| k == f)).collect();
+    let bad: Vec<_> = violations().into_iter().filter(|found| !is_known(found)).collect();
     assert!(
         bad.is_empty(),
         "network call on the shell thread (wrap it in std::thread::spawn + post, like activate_funding_wallet): {bad:#?}"
@@ -161,7 +174,18 @@ fn no_shell_handler_touches_the_network_off_a_worker_thread() {
 #[test]
 fn known_blocking_list_has_no_stale_entries() {
     let v = violations();
-    for (k, _) in KNOWN_BLOCKING {
-        assert!(v.iter().any(|(_, _, f, _)| f == k), "`{k}` is listed as blocking but no longer is: remove it from KNOWN_BLOCKING");
+    for (file, k, call, _) in KNOWN_BLOCKING {
+        assert!(v.iter().any(|(at, _, f, what)| at == file && f == k && what == call), "`{k}` of {file} is listed as blocking but no longer is: remove it from KNOWN_BLOCKING");
+    }
+}
+
+/// The list is about one call of one function in one file.
+#[test]
+fn a_function_of_the_same_name_elsewhere_is_caught() {
+    let source = "fn answers(net: &Net) {\n    net.tx_places(&ids);\n    net.who_spent(&coins);\n}\n";
+    let bad = |file| violations_in(file, source).into_iter().filter(|v| !is_known(v)).map(|v| v.3).collect::<Vec<_>>();
+    assert_eq!(bad("nbk_work.rs"), [".who_spent("], "another call of a listed function");
+    for file in ["pending.rs", "screens/nbk_work.rs"] {
+        assert_eq!(bad(file), [".who_spent(", ".tx_places("], "{file}");
     }
 }

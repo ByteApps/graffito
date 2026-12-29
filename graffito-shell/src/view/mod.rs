@@ -42,6 +42,8 @@ mod import_signed_psbt;
 pub use import_signed_psbt::*;
 mod nbk;
 pub use nbk::*;
+mod nbk_write;
+pub use nbk_write::*;
 mod note;
 pub use note::*;
 mod notebooks;
@@ -645,4 +647,9 @@ pub struct Views {
     pub nbk_list: NbkListView,
     pub nbk: NbkView,
     pub nbk_add_bitcoin: NbkAddBitcoinView,
+    /// Native-only: writing, reviewing and sending a note of theirs.
+    pub nbk_write: NbkWriteView,
+    pub nbk_review: NbkReviewView,
+    pub nbk_sent: NbkSentView,
+    pub nbk_faster: NbkFasterView,
 }

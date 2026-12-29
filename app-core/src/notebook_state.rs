@@ -1197,7 +1197,9 @@ pub struct Session {
     made_from: Option<(OwnCardRecords, BTreeSet<String>)>,
 }
 
-/// The walk from one card that was accepted by hand.
+/// The walk from one card that was accepted by hand, or from one taken without asking that no
+/// earlier walk brings: the chain has only its hash, its transaction is gone, or the walk is not
+/// there yet.
 struct Line<'c> {
     contact: u32,
     held: &'c PlacedCard,
@@ -1208,6 +1210,8 @@ struct Line<'c> {
     end: WalkEnd,
     /// To its end, not to a note.
     whole: Checked,
+    /// [`taken_over`] on it.
+    brings: Vec<PlacedCard>,
 }
 
 /// The tag of an open note.
@@ -1729,9 +1733,10 @@ impl Session {
         }
     }
 
-    /// The walks from the cards that were accepted by hand, each to the end of its chain. A walk
-    /// makes at most [`STEPS`](notes_core::note_format::walk::STEPS) steps, and the next refresh
-    /// goes on from there.
+    /// The walks from the cards that were accepted by hand, and from each later one that no walk
+    /// since then brings, in the order of the cards, each to the end of its chain. A walk makes at
+    /// most [`STEPS`](notes_core::note_format::walk::STEPS) steps, and the next refresh goes on from
+    /// there.
     fn walk_all<'c, T: Transport>(
         &mut self,
         answers: &mut Answers<'_, T>,
@@ -1740,12 +1745,17 @@ impl Session {
     ) -> Vec<Line<'c>> {
         let (mut lines, mut kept) = (Vec::new(), BTreeMap::new());
         for contact in contacts {
-            let by_hand = |(at, held): &(usize, &HeldCard)| *at == 0 || held.by_hand;
-            let mut cards = contact.cards.iter().enumerate().filter(by_hand).map(|(_, held)| &held.card);
-            while let Some(held) = cards.next() {
+            // The first line since the last card by hand.
+            let mut since = lines.len();
+            for (at, HeldCard { card: held, by_hand }) in contact.cards.iter().enumerate() {
+                if at == 0 || *by_hand {
+                    since = lines.len();
+                } else if lines[since..].iter().any(|line: &Line<'_>| line.brings.contains(held)) {
+                    continue;
+                }
                 // The earliest: one that waits, or that came later, takes no limit away.
-                let later = cards.clone();
-                let instead = later.map(|later| match answers.place(&later.carrier) {
+                let later = contact.cards[at + 1..].iter().filter(|later| later.by_hand);
+                let instead = later.map(|later| match answers.place(&later.card.carrier) {
                     TxPlace::Waiting => Standing::Waiting,
                     TxPlace::InBlock(at) => {
                         Standing::InBlock { height: at.height, index: at.position.unwrap_or(0) }
@@ -1767,7 +1777,8 @@ impl Session {
                 answers.quiet = saved.is_some();
                 let whole = answers.walk(source, held, &to, saved.clone(), &mut seen);
                 kept.insert(key, Walked { saved: saved.clone(), seen: seen.clone() });
-                lines.push(Line { contact: contact.number, held, instead, saved, seen, end, whole });
+                let brings = taken_over(held, &whole.walk()).unwrap_or_default();
+                lines.push(Line { contact: contact.number, held, instead, saved, seen, end, whole, brings });
             }
         }
         answers.quiet = true;
@@ -1994,15 +2005,15 @@ fn what_of(t: &ScannedTx, note: &Note, network: notes_core::Network, private: im
 fn known_cards(contacts: &[Contact], all: &[Line<'_>], states: &[ContactState]) -> Vec<(u32, KnownCard)> {
     let mut known = Vec::new();
     for (contact, state) in contacts.iter().zip(states) {
-        // One line for each card taken by hand, in their order. It is the line of the cards after
-        // it, too, up to the next one taken by hand, and so is its limit (8.7).
+        // The limit of a card taken by hand is that of the cards after it, too, up to the next one
+        // taken by hand (8.7). The lines are in the order of the cards.
         let mut lines = all.iter().filter(|line| line.contact == contact.number);
         let mut taken_instead = None;
         for (at, held) in contact.cards.iter().enumerate() {
             if at == 0 || held.by_hand {
                 // Without a line nothing would count.
                 let never = Some(Standing::InBlock { height: 0, index: 0 });
-                taken_instead = lines.next().map_or(never, |line| line.instead);
+                taken_instead = lines.find(|line| *line.held == held.card).map_or(never, |line| line.instead);
             }
             known.push((contact.number, KnownCard { taken_instead, ..KnownCard::in_use(&held.card) }));
         }
@@ -2022,10 +2033,23 @@ fn contact_states(checks: &Checks<'_>, lines: &[Line<'_>]) -> Vec<ContactState> 
 /// As the chain has it, before any check of the cards.
 fn contact_state(contact: &Contact, lines: &[Line<'_>]) -> ContactState {
     let (contact_number, not_taken) = (contact.number, None);
-    let Some(line) = lines.iter().rev().find(|line| line.contact == contact_number) else {
+    // Those since the last card by hand, the newest first.
+    let mut lines = lines.iter().rev().filter(|line| line.contact == contact_number && line.instead.is_none());
+    let new_of = |line: &Line<'_>| -> Vec<PlacedCard> {
+        let is_new = |card: &&PlacedCard| !contact.cards.iter().any(|held| held.card == **card);
+        line.brings.iter().filter(is_new).cloned().collect()
+    };
+    // The line of the card in use.
+    let in_use = contact.cards.last().map(|held| &held.card);
+    let has_it = |line: &&Line<'_>| in_use.is_some_and(|card| line.held == card || line.brings.contains(card));
+    let Some(line) = lines.clone().find(has_it) else {
         let (chain, taken) = (ContactChain::NotChecked, Vec::new());
         return ContactState { contact: contact_number, chain, taken, not_taken };
     };
+    // The transaction of that card is gone. What came instead of it is behind an earlier card.
+    let is_gone = line.end == WalkEnd::NotProven && line.saved.is_none();
+    let instead = is_gone.then(|| lines.find(|line| !new_of(line).is_empty())).flatten();
+    let line = instead.unwrap_or(line);
     let chain = match line.end {
         // The walk went as far as the chain does.
         WalkEnd::Proven(_) => ContactChain::Checked,
@@ -2037,9 +2061,7 @@ fn contact_state(contact: &Contact, lines: &[Line<'_>]) -> ContactState {
         WalkEnd::ChainBroken => ContactChain::Broken,
         WalkEnd::ChainEnded => ContactChain::Ended,
     };
-    let mut taken = taken_over(line.held, &line.whole.walk()).unwrap_or_default();
-    taken.retain(|card| !contact.cards.iter().any(|held| held.card == *card));
-    ContactState { contact: contact_number, chain, taken, not_taken }
+    ContactState { contact: contact_number, chain, taken: new_of(line), not_taken }
 }
 
 /// The list while the wallet is locked: from the saved scan, without a question to a server,

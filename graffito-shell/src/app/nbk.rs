@@ -128,7 +128,8 @@ impl State {
     }
 
     /// Every file of the new notebooks, of all wallets on this device: also in a build that does
-    /// not offer them. `false`: one is left.
+    /// not offer them. `false`: one is left, and the caller says so. Never refused: a process that
+    /// holds the files is waited for 2 s at most, on this thread, and then they go all the same.
     pub(in crate::app) fn erase_notebooks(&mut self) -> bool {
         self.keys.nbk.forget();
         // A worker writes before this or not at all.
@@ -196,7 +197,27 @@ impl State {
             | NbkAction::ToldOfLost(_)
             | NbkAction::ToldOfCards(_)
             | NbkAction::LetGoMissing(..)
-            | NbkAction::NameCard(_) => {}
+            | NbkAction::NameCard(_)
+            // Writing and sending.
+            | NbkAction::WriteNote
+            | NbkAction::AddContact(_)
+            | NbkAction::AddAddress(_)
+            | NbkAction::RemoveRecipient(_)
+            | NbkAction::RecipientSats(..)
+            | NbkAction::SetReaders(_)
+            | NbkAction::NoteText(_)
+            | NbkAction::PasswordOn(_)
+            | NbkAction::NotePassword(_)
+            | NbkAction::PasswordCost(_)
+            | NbkAction::BringCard(_)
+            | NbkAction::FeeSpeed(_)
+            | NbkAction::FeeRate(_)
+            | NbkAction::AskForCard(_)
+            | NbkAction::ReviewNote
+            | NbkAction::Send(_)
+            | NbkAction::Answer(..)
+            | NbkAction::SendAgain(_)
+            | NbkAction::Faster(_) => {}
         }
         self.settle_notebooks();
     }
@@ -231,7 +252,7 @@ impl State {
             self.keys.nbk.stale = true;
             return;
         };
-        let creds = self.core_rpc_creds_for(&url, network);
+        let login = self.core_rpc_login_source(network);
         let own_node = core_node_key(&url).is_some();
         self.keys.nbk.busy.insert(what);
         self.keys.nbk.stale = true;
@@ -242,7 +263,7 @@ impl State {
         let job = move || {
             let Some(open) = open.upgrade() else { return };
             let _busy = NetOpGuard::new(open.poster.clone());
-            match open_client(&url, network, creds) {
+            match open_client(&url, network, login.creds_for(&url)) {
                 Ok(net) => {
                     let watch = |notebooks: &[&Notebook]| net.register_notebooks(notebooks, 0);
                     open.run(&Server { net: &net, watch: &watch, own_node }, &mut end);

@@ -2159,3 +2159,19 @@ fn erase_leaves_no_file_and_a_late_write_makes_none() {
     erase_all(&dir.0).unwrap();
     erase_all(&dir.0).unwrap();
 }
+
+/// After the short wait the files go, also under a process that never lets go.
+#[test]
+fn erase_does_not_stop_at_a_lock_of_another_process() {
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let theirs = File::options().write(true).open(dir.at(LOCK)).unwrap();
+    theirs.lock().unwrap();
+    let start = Instant::now();
+    erase_all(&dir.0).unwrap();
+    assert!((PATIENCE..PATIENCE * 5).contains(&start.elapsed()), "{:?}", start.elapsed());
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+    drop(theirs);
+    assert_eq!(book.set_proof(keys(), false), Err(StoreError::Disk(ErrorKind::NotFound)));
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+}

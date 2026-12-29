@@ -3,10 +3,13 @@
 //!
 //! No rest arm below: a new variant in the engine stops this from compiling.
 
+use app_core::bitcoin;
+use app_core::derive::btc_network;
+use app_core::notebook_account::{Notebook, CHANGE};
 use app_core::notebook_scan::NotebookScan;
 use app_core::notebook_state as engine;
 use app_core::notebook_store as store;
-use app_core::notes_core::note_format::parse::Txid;
+use app_core::notes_core::note_format::parse::{ParsedTx, Txid};
 
 use crate::copy::notebooks as text;
 use crate::view::*;
@@ -148,6 +151,29 @@ fn why_lost(why: store::WhyLost) -> NbkWhyLost {
     }
 }
 
+/// Whom an own transaction pays: each output but the data and what comes back to the owner.
+/// `change`: the index of its change, which may be newer than the last scan (`scanned`).
+pub(in crate::app) fn paid(
+    tx: &ParsedTx,
+    change: Option<u32>,
+    notebook: &Notebook,
+    scanned: impl Fn(&[u8]) -> bool,
+) -> Vec<NbkPaid> {
+    let change = change.and_then(|index| notebook.address(CHANGE, index).ok());
+    let is_own = |script: &bitcoin::Script| {
+        scanned(script.as_bytes()) || change.as_ref().is_some_and(|own| own.spk.as_slice() == script.as_bytes())
+    };
+    let outputs = tx.outputs().iter().map(|o| (bitcoin::Script::from_bytes(&o.script_pubkey), o.value));
+    outputs
+        .filter(|(script, _)| !script.is_op_return() && !is_own(script))
+        .map(|(script, sats)| {
+            let address = bitcoin::Address::from_script(script, btc_network(notebook.network())).map(|a| a.to_string());
+            let address = address.unwrap_or_default();
+            NbkPaid { line: text::paid_line(None, &address, sats), person: None, address, sats }
+        })
+        .collect()
+}
+
 /// `opened`: the text of a private note, if it is open.
 fn note(row: &engine::NoteRow, opened: Option<&str>) -> NbkNote {
     let (kind, why, said) = match &row.what {
@@ -161,25 +187,18 @@ fn note(row: &engine::NoteRow, opened: Option<&str>) -> NbkNote {
         engine::What::End => (NbkKind::End, None, ""),
         engine::What::CannotRead => (NbkKind::CannotRead, None, ""),
     };
-    let from = from(&row.sender);
-    let not_sure = row.not_sure.map(not_sure);
     let by_you = if row.marks.verified_by_you { NbkByYou::Verified } else { NbkByYou::Nothing };
     let place = place(row.place);
     NbkNote {
         id: id_text(&row.txid),
-        from_line: text::from_line(&from, not_sure, &by_you),
-        from_detail: text::from_detail(&from, not_sure),
-        unread: from != NbkFrom::Myself && !row.marks.read,
-        from,
-        not_sure,
-        by_you,
+        unread: row.sender != engine::Sender::Myself && !row.marks.read,
         kind,
         kind_line: text::kind_line(kind).into(),
         closed: why,
         text: text::note_text(kind, why, said),
         place,
         place_line: text::place_line(place),
-        ..Default::default()
+        ..NbkNote::sent_by(from(&row.sender), row.not_sure.map(not_sure), by_you)
     }
 }
 
@@ -223,7 +242,8 @@ impl Facts {
                 Some(_) => (NbkNewest::Private, text::snippet(NbkNewest::Private, "")),
             };
             row.notes = Some(u32::try_from(notes.len()).unwrap_or(u32::MAX));
-            (page.notes, locked.notes) = (notes, closed);
+            page.set_notes(notes);
+            locked.set_notes(closed);
         }
         row.line = text::row_line(row.sats, row.notes);
         set_row_status(&mut row, status);
@@ -252,6 +272,7 @@ impl Facts {
     pub fn from_state(
         index: &store::IndexRow,
         scan: &NotebookScan,
+        notebook: &Notebook,
         state: &engine::NotebookState,
         session: &engine::Session,
         book: &store::Book,
@@ -262,17 +283,22 @@ impl Facts {
         let mut waits_for: Vec<_> = [goes_on(&state.goes_on), cards(&state.cards)].into_iter().flatten().collect();
         waits_for.extend(refused.map(|why| (store_refused(why), NbkStops::Everything)));
         let not_sure: Vec<Txid> = book.not_sure().map(store::Entry::txid).collect();
+        let whom = |e: &store::Entry| paid(e.transaction(), e.change_index(), notebook, |script| scan.is_own(script));
         let lost: Vec<_> = book.lost().iter().map(|l| {
             let (what, why) = (sent(l.entry.meant()), why_lost(l.why));
             let what_line = text::sent_line(what).into();
-            NbkLost { id: id_text(&l.entry.txid()), what, what_line, why, text: text::lost_text(why) }
+            let paid = whom(&l.entry);
+            NbkLost { id: id_text(&l.entry.txid()), what, what_line, paid, why, text: text::lost_text(why) }
         }).collect();
         let waiting = |entry: &store::Entry| {
             let what = sent(entry.meant());
             let sent = !not_sure.contains(&entry.txid());
             let give_up = NbkGiveUp::NotOffered;
             let text = text::waiting_text(sent, give_up).into();
-            NbkWaiting { id: id_text(&entry.txid()), what, what_line: text::sent_line(what).into(), sent, text, give_up }
+            // "Speed up" is not offered before it does something.
+            let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
+            let (what_line, paid) = (text::sent_line(what).into(), whom(entry));
+            NbkWaiting { id: id_text(&entry.txid()), what, what_line, paid, sent, text, give_up, offer }
         };
         let gone = |card: &store::GoneCard| NbkCard { key: hex::encode(card.card), number: Some(card.number), name: card.name.clone() };
         let gone_cards: Vec<_> = book.gone_cards().map(gone).collect();

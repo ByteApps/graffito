@@ -8,7 +8,7 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * F14, the 31-screen tour (graffito-shell/flows/F14-*.json), driven through
+ * F14, the 35-screen tour (graffito-shell/flows/F14-*.json), driven through
  * the REAL activity: each step loads the named fixture in the app's own view
  * model, waits for the `screen.<route>` root of the rendered UI, checks the
  * shell's route and takes a whole-display screenshot. `info` and `terms` are
@@ -30,9 +30,9 @@ class NativeFlowTest {
         try {
             val r = Flows.run(f14(), d)
             assertNull("first failure: ${r.firstFailure()}", r.failedAt)
-            assertEquals(124, r.passed)
+            assertEquals(140, r.passed)
             assertEquals(0, r.unsupported + r.todo)
-            assertEquals(31, d.screenshots.size)
+            assertEquals(35, d.screenshots.size)
         } finally {
             d.close()
         }
