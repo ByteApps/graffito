@@ -165,7 +165,7 @@ class BackupScreen(private val rule: ComposeTestRule) {
     }
 
     /**
-     * Scrolls the page until [tag] ends where the page does and checks that the page ends above the pinned status line:
+     * Scrolls the page until [tag] ends where the page does, or higher up at the top of the page, and checks that the page ends above the pinned status line:
      * all of the row's end can be read, however small the page is under a large title and over a long line.
      */
     fun assertEndsAboveTheStatus(tag: String) {
@@ -173,13 +173,18 @@ class BackupScreen(private val rule: ComposeTestRule) {
         val page = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(tag)))
         val row = { rule.onNodeWithTag(tag).fetchSemanticsNode() }
         val end = { row().let { it.positionInWindow.y + it.size.height } }
-        val bottom = page.fetchSemanticsNode().boundsInWindow.bottom
-        val by = end() - bottom
-        page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
-        rule.waitUntil(WAIT_MS) { Math.abs(end() - bottom) <= 1.5f }
-        rule.waitForIdle()
+        val bottom = { page.fetchSemanticsNode().boundsInWindow.bottom }
+        val at = { page.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() }
+        // Measured again after each step: a large title that folds takes a part of it. A row that ends higher up on a page
+        // that is at its top stays there: all of it is in sight.
+        for (step in 1..5) {
+            val by = end() - bottom()
+            if (Math.abs(by) <= 1.5f || (by < 0f && at() <= 0f)) break
+            page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
+            rule.waitForIdle()
+        }
         val status = rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode().boundsInWindow
-        assertTrue("$tag ends at ${end()}, the page at $bottom, the status line starts at ${status.top}", end() <= bottom + 1.5f && bottom <= status.top)
+        assertTrue("$tag ends at ${end()}, the page at ${bottom()}, scrolled by ${at()}, the status line starts at ${status.top}", end() <= bottom() + 1.5f && bottom() <= status.top)
         val shown = row().boundsInWindow
         assertEquals("the end of $tag is in sight", end(), shown.bottom, 1.5f)
         val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
@@ -207,8 +212,8 @@ internal const val BACKUP_LABEL = "Back up to your Google Account"
 
 /** What the question before an erase adds where a copy may be in the backup, by its paragraphs. */
 internal val RESET_WITH_A_COPY = listOf(
-    "Graffito then removes this key's copy from this phone's Google backup if it can. The copy online goes the next time this phone backs up. A copy Graffito can't read, or one of a saved key that doesn't open, stays.",
-    "Keep Graffito installed until Welcome no longer says it's removing the key. Your notes and funds stay on the chain. Import the same key to get them back.",
+    "Keep Graffito installed until Welcome no longer says it's removing the key. Graffito removes this key's copy from this phone's Google backup if it can; the online copy goes with the phone's next backup. A copy Graffito can't read stays, and so does the copy of a saved key that doesn't open.",
+    "Your notes and funds stay on the chain. Import the same key to get them back.",
 )
 
 /** A shell text's paragraphs, each a text of its own on the screen. */

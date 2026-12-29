@@ -11031,6 +11031,7 @@ data class UiView (
     /**
      * `in`. The detail of Settings' info hint for the row, with the risk: there while the
      * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
+     * While it is off for a missing screen lock the detail never asks to turn it off.
      * Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
      * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
      * with it.
@@ -11126,6 +11127,14 @@ data class UiView (
      * key that doesn't open.
      */
     var `cloudBackupCopyMayBeThere`: kotlin.Boolean
+    , 
+    /**
+     * `in`. Native-only, Android. True while `status` says that a confirmed erase failed
+     * before it removed anything: an error, so its line has the error icon. Derived from
+     * `status`, so it clears when that is cleared or replaced. False says nothing about any
+     * other status: not that it is no error.
+     */
+    var `statusEraseFailed`: kotlin.Boolean
     
 ){
     
@@ -11271,6 +11280,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -11403,7 +11413,8 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterSequenceString.allocationSize(value.`restoreNetworks`) +
             FfiConverterString.allocationSize(value.`restoreRefused`) +
             FfiConverterBoolean.allocationSize(value.`restoreConfirming`) +
-            FfiConverterBoolean.allocationSize(value.`cloudBackupCopyMayBeThere`)
+            FfiConverterBoolean.allocationSize(value.`cloudBackupCopyMayBeThere`) +
+            FfiConverterBoolean.allocationSize(value.`statusEraseFailed`)
     )
 
     override fun write(value: UiView, buf: ByteBuffer) {
@@ -11536,6 +11547,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.write(value.`restoreRefused`, buf)
             FfiConverterBoolean.write(value.`restoreConfirming`, buf)
             FfiConverterBoolean.write(value.`cloudBackupCopyMayBeThere`, buf)
+            FfiConverterBoolean.write(value.`statusEraseFailed`, buf)
     }
 }
 

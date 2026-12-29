@@ -803,11 +803,17 @@ impl State {
         let fields = &self.keys.cloud.fields;
         let chosen_on = self.backup_key().is_some_and(|id| choice(fields) == Some((id, true)));
         let removed_before = fields.key_backup_cleared_here.is_some() && fields.key_backup_cleared_here == fields.key_backup_id;
+        let id = self.backup_key();
+        let there = id.is_some_and(|id| stamp.state == Entry::Live(id));
+        // Off and free to move, or off for the screen lock, which its text says: nothing asks
+        // to turn it off. With no lock a copy goes by itself, if the saved key opens.
+        let shows_off = !shown.on && (shown.enabled || shown.no_lock);
         let info = match chosen_on {
             false => "",
-            // Off and free to move: no copy was seen, and a tap turns it on, not off.
-            true if shown.enabled && !shown.on && removed_before => copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL,
-            true if shown.enabled && !shown.on => copy::GOOGLE_ON_NOT_THERE_DETAIL,
+            true if shown.goes_for_the_lock => copy::GOOGLE_ON_NO_LOCK_DETAIL,
+            true if shown.no_lock && there => copy::GOOGLE_ON_NO_LOCK_KEPT_DETAIL,
+            true if shows_off && removed_before => copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL,
+            true if shows_off => copy::GOOGLE_ON_NOT_THERE_DETAIL,
             true => copy::GOOGLE_ON_SETTINGS_DETAIL,
         };
         self.icloud_backup = shown.on;
@@ -896,6 +902,7 @@ impl State {
             enabled: available,
             note: note.into(),
             removing: for_the_lock,
+            goes_for_the_lock: for_the_lock && goes,
             no_lock,
             can_keep_off: (chosen == Some(true) && !available) || (chosen.is_none() && there),
             other_key,
@@ -910,6 +917,8 @@ struct Shown {
     enabled: bool,
     note: String,
     removing: bool,
+    /// `removing`, and the copy is not gone yet.
+    goes_for_the_lock: bool,
     no_lock: bool,
     can_keep_off: bool,
     other_key: bool,

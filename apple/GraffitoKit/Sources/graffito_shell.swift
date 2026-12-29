@@ -13173,6 +13173,7 @@ public struct UiView: Equatable, Hashable {
     /**
      * `in`. The detail of Settings' info hint for the row, with the risk: there while the
      * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
+     * While it is off for a missing screen lock the detail never asks to turn it off.
      * Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
      * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
      * with it.
@@ -13254,6 +13255,13 @@ public struct UiView: Equatable, Hashable {
      * key that doesn't open.
      */
     public var cloudBackupCopyMayBeThere: Bool
+    /**
+     * `in`. Native-only, Android. True while `status` says that a confirmed erase failed
+     * before it removed anything: an error, so its line has the error icon. Derived from
+     * `status`, so it clears when that is cleared or replaced. False says nothing about any
+     * other status: not that it is no error.
+     */
+    public var statusEraseFailed: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -13614,6 +13622,7 @@ public struct UiView: Equatable, Hashable {
         /**
          * `in`. The detail of Settings' info hint for the row, with the risk: there while the
          * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
+         * While it is off for a missing screen lock the detail never asks to turn it off.
          * Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
          * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
          * with it.
@@ -13679,7 +13688,13 @@ public struct UiView: Equatable, Hashable {
          * no store about it open and none removed here. True is no promise that an erase
          * removes it: a copy that Graffito can't read stays, and so does the one of a saved
          * key that doesn't open.
-         */cloudBackupCopyMayBeThere: Bool) {
+         */cloudBackupCopyMayBeThere: Bool, 
+        /**
+         * `in`. Native-only, Android. True while `status` says that a confirmed erase failed
+         * before it removed anything: an error, so its line has the error icon. Derived from
+         * `status`, so it clears when that is cleared or replaced. False says nothing about any
+         * other status: not that it is no error.
+         */statusEraseFailed: Bool) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
@@ -13809,6 +13824,7 @@ public struct UiView: Equatable, Hashable {
         self.restoreRefused = restoreRefused
         self.restoreConfirming = restoreConfirming
         self.cloudBackupCopyMayBeThere = cloudBackupCopyMayBeThere
+        self.statusEraseFailed = statusEraseFailed
     }
 
     
@@ -13955,7 +13971,8 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 restoreNetworks: FfiConverterSequenceString.read(from: &buf), 
                 restoreRefused: FfiConverterString.read(from: &buf), 
                 restoreConfirming: FfiConverterBool.read(from: &buf), 
-                cloudBackupCopyMayBeThere: FfiConverterBool.read(from: &buf)
+                cloudBackupCopyMayBeThere: FfiConverterBool.read(from: &buf), 
+                statusEraseFailed: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -14089,6 +14106,7 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterString.write(value.restoreRefused, into: &buf)
         FfiConverterBool.write(value.restoreConfirming, into: &buf)
         FfiConverterBool.write(value.cloudBackupCopyMayBeThere, into: &buf)
+        FfiConverterBool.write(value.statusEraseFailed, into: &buf)
     }
 }
 

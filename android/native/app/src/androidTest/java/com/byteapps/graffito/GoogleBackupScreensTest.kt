@@ -147,8 +147,19 @@ class GoogleBackupScreensTest {
         rule.onNodeWithText("Close").settledClick(rule)
     }
 
-    /** An erase that failed has the warning icon (20 dp and a gap of 8) before its line; the other two lines have none. */
-    @Test fun aFailedEraseHasTheWarningIcon() {
+    /** The backup is off for a missing screen lock: its detail does not ask to turn it off, beside a switch that can't be moved. */
+    @Test fun theDetailWithoutAScreenLockAsksForNoSwitch() {
+        val v = s.fixture("settings-google-removing-no-lock")
+        s.launch(v)
+        rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).assertIsNotSelected().assertIsNotEnabled()
+        s.openBackupInfo()
+        for (text in paragraphs(v.ui.cloudBackupInfo)) assertEquals(text, 1, texts(text))
+        assertTrue(v.ui.cloudBackupInfo, "off first" !in v.ui.cloudBackupInfo && "wait until Graffito says the copy was removed" in v.ui.cloudBackupInfo)
+        rule.onNodeWithText("Close").settledClick(rule)
+    }
+
+    /** An erase that failed has the error icon (20 dp and a gap of 8) before its line; the other two lines have none. */
+    @Test fun aFailedEraseHasTheErrorIcon() {
         s.launch(s.fixture("settings-erase-checking"))
         fun left(name: String): Float {
             val v = s.fixture("settings-erase-$name")
@@ -158,6 +169,14 @@ class GoogleBackupScreensTest {
         }
         val plain = left("checking")
         for ((name, icon) in listOf("too-long" to 28f, "not-saved" to 28f, "not-confirmed" to 0f)) assertEquals(name, icon, left(name) - plain, 1f)
+        // By the shell's field, never by the words.
+        for (failed in listOf(false, true)) {
+            val v = s.fixture("settings-erase-" + if (failed) "checking" else "too-long")
+            s.show(v.copy(ui = v.ui.copy(statusEraseFailed = failed)))
+            rule.onNodeWithText(v.ui.status).assertExists()
+            val at = rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode().positionInRoot.x / density
+            assertEquals("${v.ui.status} failed=$failed", if (failed) 28f else 0f, at - plain, 1f)
+        }
     }
 
     @Test fun welcomeShowsTheShellsNoteAndItsDoors() {
@@ -386,7 +405,7 @@ class GoogleBackupScreensTest {
         fun said() = adds.sumOf(::inReset)
         assertEquals(2, said())
         // It promises no removal that may not happen.
-        assertTrue(adds.first(), "if it can" in adds.first() && "stays" in adds.first())
+        assertTrue(adds.first(), "if it can" in adds.first() && "can't read stays" in adds.first())
         // The switch shows off, and a copy of this key can be there. By the shell's field alone: three of these offer
         // no "Keep Google backup off".
         for (name in listOf("copy-from-before", "on-no-play-services", "on-not-ready", "removing-no-lock", "removing", "removed", "unreadable")) {

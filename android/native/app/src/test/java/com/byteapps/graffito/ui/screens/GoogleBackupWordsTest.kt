@@ -1,7 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -18,13 +17,6 @@ class GoogleBackupWordsTest {
         val ours = GoogleBackupWords::class.java.declaredFields.filter { it.type == String::class.java }
         assertTrue("the texts are found: ${ours.size}", ours.size >= 15)
         for (f in ours) assertEquals(f.name, shells(f.name), f.get(null))
-    }
-
-    /** An erase that failed has the warning icon; one that runs, or that the owner did not confirm, has none. */
-    @Test fun onlyAFailedEraseIsAWarning() {
-        for (failed in listOf("ERASE_CHECK_TOO_LONG", "ERASE_NOT_STARTED")) assertTrue(failed, isFailedErase(shells(failed)!!))
-        for (other in listOf("ERASE_CHECKING", "KEYS_NOT_ERASED")) assertFalse(other, isFailedErase(shells(other)!!))
-        assertFalse(isFailedErase(""))
     }
 
     /** The hint under the account field is the second half of the shell's refusal. */

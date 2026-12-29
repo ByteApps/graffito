@@ -916,6 +916,8 @@ fn a_look_that_never_returns_does_not_block_the_erase() {
     let kept = |p: &Phone| p.st.ident.is_some() && p.saved().as_deref() == Some(X) && p.fields() == on(X) && holds(&mem, X);
     assert!(kept(&p));
     assert_eq!((p.st.view.ui.screen, p.st.view.ui.status.as_str()), (Route::Settings, copy::ERASE_CHECK_TOO_LONG));
+    p.settle();
+    assert!(p.st.view.ui.status_erase_failed, "an error, by the field");
 
     p.confirm_erase();
     let (second, second_limit) = (take(0), take(0));
@@ -923,6 +925,8 @@ fn a_look_that_never_returns_does_not_block_the_erase() {
     p.apply(late);
     assert!(kept(&p), "the answer to the first try");
     assert_eq!(p.st.view.ui.status, copy::ERASE_CHECKING);
+    p.settle();
+    assert!(!p.st.view.ui.status_erase_failed, "a check in progress is none");
     let answer = std::thread::spawn(second.run).join().unwrap();
     p.apply(answer);
     assert!(p.st.ident.is_none() && p.saved().is_none());
@@ -1037,7 +1041,10 @@ fn an_erase_that_cannot_be_saved_does_not_start() {
     p.work();
     assert_eq!(p.saved().as_deref(), Some(X));
     assert!(p.st.ident.is_some() && holds(&mem, X));
-    assert_eq!(p.st.view.ui.status, copy::ERASE_NOT_STARTED);
+    assert_eq!((p.st.view.ui.status.as_str(), p.st.view.ui.status_erase_failed), (copy::ERASE_NOT_STARTED, true));
+    p.st.view.ui.status = copy::KEYS_NOT_ERASED.into();
+    p.settle();
+    assert!(!p.st.view.ui.status_erase_failed, "not confirmed is none");
 }
 
 /// The key, the quantum key, the copy in the backup, a file of notes and one of the notebooks: whatever
@@ -1356,7 +1363,7 @@ fn after_a_restore_settings_says_the_risk_while_not_ready() {
 }
 
 /// The choice is on, no copy was seen, and the switch shows off and can be moved: a tap turns
-/// it on, so the detail neither says "turn this off" nor speaks of a copy that is there. Where
+/// it on, so the detail neither asks to turn it off nor speaks of a copy that is there. Where
 /// one was removed on this phone, it does not say that none was ever seen.
 #[test]
 fn the_detail_of_a_switch_that_shows_off_is_its_own() {
@@ -1409,10 +1416,41 @@ fn the_detail_of_a_switch_that_shows_off_is_its_own() {
     p.work();
     assert_eq!(p.st.view.ui.cloud_backup_info, copy::GOOGLE_ON_SETTINGS_DETAIL, "seen again");
     assert_eq!(seen, 6);
-    for claims in ["turn this off", "Uninstalling Graffito doesn't remove the copy", "Keep Google backup off"] {
+    for claims in ["turn Google backup off", "turn this off", "Uninstalling Graffito doesn't remove the copy", "Keep Google backup off"] {
         assert!(!never.contains(claims) && !before.contains(claims), "{claims}");
     }
     assert!(before.contains("The copy online goes the next time this phone backs up."));
+}
+
+/// With no screen lock the row says that the backup is off, and its switch can't be moved: the
+/// detail doesn't ask to turn it off. While the copy goes it says to wait; then
+/// that the copy was removed; of a key that never had one, that none was seen; and of a copy
+/// that stays because the key doesn't open, why.
+#[test]
+fn the_detail_without_a_screen_lock_asks_for_no_switch() {
+    let check = |p: &Phone, case: &str, note: &str, detail: &str| {
+        let u = &p.st.view.ui;
+        assert_eq!(p.note(), note, "{case}");
+        assert!(!u.icloud_backup && !u.icloud_enabled && u.cloud_backup_can_set_lock, "{case}");
+        assert_eq!(p.fields().key_cloud_backup, Some(true), "{case}");
+        assert_eq!(u.cloud_backup_info, detail, "{case}");
+        assert!(!detail.contains("off first") && !detail.contains("turn this off"), "{case}");
+    };
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    p.knows(NoScreenLock, Entry::Live(id(X)));
+    check(&p, "removing", copy::GOOGLE_REMOVING_NO_LOCK, copy::GOOGLE_ON_NO_LOCK_DETAIL);
+    assert!(p.st.view.ui.cloud_backup_removing && p.st.view.ui.cloud_backup_can_keep_off);
+    p.check_says(&mem, NoScreenLock);
+    assert!(is_cleared(&mem));
+    check(&p, "removed", copy::GOOGLE_REMOVED_NO_LOCK, copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL);
+    let (mut p, _mem) = Phone::open(X, on(X), |_| ());
+    p.knows(NoScreenLock, Entry::None);
+    check(&p, "never there", copy::GOOGLE_NO_LOCK_SETTINGS, copy::GOOGLE_ON_NOT_THERE_DETAIL);
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    keychain::delete_secret(p.account).unwrap();
+    p.check_says(&mem, NoScreenLock);
+    let kept = format!("{} {}", copy::GOOGLE_NO_LOCK_SETTINGS, copy::GOOGLE_NOT_READY_COPY_KEPT);
+    check(&p, "not open", &kept, copy::GOOGLE_ON_NO_LOCK_KEPT_DETAIL);
 }
 
 /// Every way that opens a wallet in the app names its key, so the risk is said in Settings
@@ -1451,22 +1489,23 @@ fn every_way_to_a_wallet_says_the_risk() {
 #[test]
 fn every_text_that_turns_it_on_names_both_risks() {
     let ask = [copy::GOOGLE_ASK_BODY, copy::GOOGLE_ASK_BODY_COPY_THERE];
-    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL, copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL]) {
+    for text in ask.into_iter().chain([copy::GOOGLE_ON_FIRST_RUN, copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NO_LOCK_DETAIL, copy::GOOGLE_ON_NO_LOCK_KEPT_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL, copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL]) {
         for part in ["without end-to-end encryption", "remove this phone's screen lock", "while Google backup isn't ready"] {
             assert!(text.contains(part), "{part}: {text}");
         }
     }
     // In the detail it is a paragraph of its own.
-    for text in [copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL, copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL] {
+    for text in [copy::GOOGLE_ON_SETTINGS_DETAIL, copy::GOOGLE_ON_NO_LOCK_DETAIL, copy::GOOGLE_ON_NO_LOCK_KEPT_DETAIL, copy::GOOGLE_ON_NOT_THERE_DETAIL, copy::GOOGLE_ON_REMOVED_BEFORE_DETAIL] {
         let (_, risk) = text.split_once("\n\n").expect("two paragraphs");
         assert!(risk.starts_with("If you remove this phone's screen lock") && !risk.contains("\n"), "{text}");
     }
     // An erase promises no removal that may not happen.
     let (what, then) = copy::USE_DIFFERENT_KEY_GOOGLE_ADDS.split_once("\n\n").expect("two paragraphs");
-    for part in ["if it can", "The copy online goes the next time this phone backs up", "can't read", "doesn't open, stays"] {
+    for part in ["if it can", "the online copy goes with the phone's next backup", "can't read stays", "so does the copy of a saved key that doesn't open"] {
         assert!(what.contains(part), "{part}: {what}");
     }
-    assert!(then.starts_with("Keep Graffito installed until Welcome"));
+    assert!(what.starts_with("Keep Graffito installed until Welcome"));
+    assert_eq!(then, "Your notes and funds stay on the chain. Import the same key to get them back.");
     // The restore turns it on too: a short line that names the page which has the rest.
     assert!(copy::RESTORE_KEEPS_BACKUP.contains("stays on. See Settings"));
     // What an answer removes is the first thing read.

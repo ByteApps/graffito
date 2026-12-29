@@ -71,7 +71,7 @@ class GoogleBackupScreenshotsTest {
                 s.scrollToTheEnd(Ids.screen(v.ui.screen), v.ui.cloudBackupNote)
                 TestEnv.screenshot("gb-$name-end-$variant.png")
             }
-            if (name == "settings-google-on" || name == "settings-google-on-not-ready") {
+            if (name in listOf("settings-google-on", "settings-google-on-not-ready", "settings-google-removing-no-lock")) {
                 s.openBackupInfo()
                 Thread.sleep(700)
                 TestEnv.screenshot("gb-$name-info-$variant.png")

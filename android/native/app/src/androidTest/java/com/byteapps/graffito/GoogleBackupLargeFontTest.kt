@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performTextReplacement
 import com.byteapps.graffito.ui.ScreenViews
+import com.byteapps.graffito.ui.screens.DIALOG_TEXT_MORE
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -97,7 +98,26 @@ class GoogleBackupLargeFontTest {
         s.tap(Ids.KEEP_CLOUD_BACKUP_OFF, ui(UiAction.KeepCloudBackupOff))
     }
 
-    /** An erase says each of its lines in the bar at the bottom, and the list still ends above it. */
+    /** A dialog's text that goes on below says so with an arrow, all of it in sight; at the end there is none, and a short text has none. */
+    @Test fun aLongDialogTextShowsThatMoreIsBelow() {
+        val v = s.fixture("settings-google-removing-no-lock")
+        launch(v)
+        s.openBackupInfo()
+        rule.waitUntil(WAIT_MS) { s.count(DIALOG_TEXT_MORE) == 1 }
+        val arrow = rule.onNodeWithTag(DIALOG_TEXT_MORE).fetchSemanticsNode()
+        org.junit.Assert.assertEquals("the whole arrow is in sight", arrow.size.height.toFloat(), arrow.boundsInWindow.height, 1f)
+        org.junit.Assert.assertTrue("over the button", arrow.boundsInWindow.bottom <= rule.onNodeWithText("Close").fetchSemanticsNode().boundsInWindow.top)
+        s.scrollToTheEnd(isDialog(), paragraphs(v.ui.cloudBackupInfo).last())
+        rule.waitUntil(WAIT_MS) { s.count(DIALOG_TEXT_MORE) == 0 }
+        rule.onNodeWithText("Close").settledClick(rule)
+        s.show(v.copy(ui = v.ui.copy(cloudBackupInfo = "Short.")))
+        s.openBackupInfo()
+        rule.onNodeWithText("Short.").assertIsDisplayed()
+        org.junit.Assert.assertEquals(0, s.count(DIALOG_TEXT_MORE))
+        rule.onNodeWithText("Close").settledClick(rule)
+    }
+
+    /** An erase says each of its lines in the pinned bar, and the list still ends above it. */
     @Test fun theLinesOfAnErase() {
         launch("settings-erase-checking")
         for (name in listOf("checking", "too-long", "not-saved", "not-confirmed").map { "settings-erase-$it" }) {

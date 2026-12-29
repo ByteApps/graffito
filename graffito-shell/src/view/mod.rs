@@ -312,6 +312,7 @@ pub struct UiView {
     pub cloud_backup_note: String,
     /// `in`. The detail of Settings' info hint for the row, with the risk: there while the
     /// owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
+    /// While it is off for a missing screen lock the detail never asks to turn it off.
     /// Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
     /// `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
     /// with it.
@@ -364,6 +365,11 @@ pub struct UiView {
     /// removes it: a copy that Graffito can't read stays, and so does the one of a saved
     /// key that doesn't open.
     pub cloud_backup_copy_may_be_there: bool,
+    /// `in`. Native-only, Android. True while `status` says that a confirmed erase failed
+    /// before it removed anything: an error, so its line has the error icon. Derived from
+    /// `status`, so it clears when that is cleared or replaced. False says nothing about any
+    /// other status: not that it is no error.
+    pub status_erase_failed: bool,
 }
 
 impl Default for UiView {
@@ -498,6 +504,7 @@ impl Default for UiView {
             restore_refused: Default::default(),
             restore_confirming: Default::default(),
             cloud_backup_copy_may_be_there: Default::default(),
+            status_erase_failed: false,
         }
     }
 }

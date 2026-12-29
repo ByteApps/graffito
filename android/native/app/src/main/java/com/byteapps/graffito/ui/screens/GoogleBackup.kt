@@ -78,9 +78,7 @@ internal object GoogleBackupWords {
     const val GOOGLE_REPLACE_CONFIRM = "Replace key"
     /** One text in the shell; the dialog shows its first sentence as the title. */
     const val GOOGLE_REMOVE_OTHER_QUESTION = "Remove that copy from this phone's Google backup? Make sure you still have its recovery phrase or key backup."
-    const val USE_DIFFERENT_KEY_GOOGLE_ADDS = "Graffito then removes this key's copy from this phone's Google backup if it can. The copy online goes the next time this phone backs up. A copy Graffito can't read, or one of a saved key that doesn't open, stays.\n\nKeep Graffito installed until Welcome no longer says it's removing the key. Your notes and funds stay on the chain. Import the same key to get them back."
-    const val ERASE_CHECK_TOO_LONG = "Checking your saved key took too long, so nothing was removed. Try again."
-    const val ERASE_NOT_STARTED = "Couldn't save the change, so nothing was removed. Try again."
+    const val USE_DIFFERENT_KEY_GOOGLE_ADDS = "Keep Graffito installed until Welcome no longer says it's removing the key. Graffito removes this key's copy from this phone's Google backup if it can; the online copy goes with the phone's next backup. A copy Graffito can't read stays, and so does the copy of a saved key that doesn't open.\n\nYour notes and funds stay on the chain. Import the same key to get them back."
     const val RESTORE_ACCOUNT_REFUSED = "That account number doesn't work. Enter a whole number. If you never chose an account, it is 0."
     const val RESTORE_STORED_NOT_OPENED = "Your key is saved on this phone, but it could not be opened. Tap Continue with saved key to try again."
     const val RESTORE_NETWORK_REFUSED = "This key doesn't work on that network. Choose another one."
@@ -97,9 +95,6 @@ internal fun openScreenLockSetting(context: Context): Boolean =
         val intent = Intent(action).setClassName(own.packageName, own.name)
         try { context.startActivity(intent); true } catch (e: ActivityNotFoundException) { false } catch (e: SecurityException) { false }
     }
-
-/** An erase that was confirmed and then failed, so the key is still here. Not a check that the owner did not pass. */
-internal fun isFailedErase(status: String): Boolean = status == GoogleBackupWords.ERASE_CHECK_TOO_LONG || status == GoogleBackupWords.ERASE_NOT_STARTED
 
 /** Whether this build and phone have the switch at all: without its label the shell offers nothing. */
 private fun offered(ui: UiView): Boolean = ui.cloudBackupLabel.isNotEmpty()
@@ -224,13 +219,21 @@ internal fun RemovingPreviousKeyNote(note: String) {
 
 // ---- dialogs -----------------------------------------------------------------------------------
 
-/** A text of the shell as the body of a dialog: its paragraphs 12 dp apart, and it scrolls. */
+/** A text of the shell as the body of a dialog: its paragraphs 12 dp apart, and it scrolls, with an arrow under it while more is below. */
 @Composable
 internal fun DialogText(text: String, style: TextStyle = MaterialTheme.typography.bodyMedium) {
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        for (paragraph in text.split("\n\n")) Text(paragraph, style = style)
+    val scroll = rememberScrollState()
+    Column {
+        // Measured after the arrow, so that a full dialog still has room for it.
+        Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (paragraph in text.split("\n\n")) Text(paragraph, style = style)
+        }
+        MoreBelow(scroll, DIALOG_TEXT_MORE)
     }
 }
+
+/** The "more below" arrow of [DialogText]; not a control, so it has no shell id. */
+const val DIALOG_TEXT_MORE = "dialogTextMore"
 
 /**
  * True once a question has been up for [QUESTION_PAUSE_MS]. "Replace key" can open where "Back up" was tapped, and the

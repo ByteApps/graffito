@@ -121,7 +121,7 @@ fun SettingsScreen(
     onSetScreenLock: () -> Unit = {},
 ) {
     val composeOnly = view.settingsComposeOnly
-    ScreenScaffold(Route.SETTINGS, if (composeOnly) "Writing defaults" else "Settings", if (composeOnly) onBack else null, bottomBar = { SettingsStatusBar(ui.status) }) { pad ->
+    ScreenScaffold(Route.SETTINGS, if (composeOnly) "Writing defaults" else "Settings", if (composeOnly) onBack else null, bottomBar = { SettingsStatusBar(ui.status, ui.statusEraseFailed) }) { pad ->
         // The status bar rides above the keyboard, so while it shows the keyboard is already in [pad].
         val keyboard = if (ui.status.isEmpty()) Modifier.imePadding() else Modifier
         Column(
@@ -142,12 +142,13 @@ fun SettingsScreen(
 
 /**
  * The shell's status line, pinned: Settings is a long list, and a message under its last row was never seen. It takes
- * its own space at the bottom (the list ends above it). Gone as soon as the shell clears the status.
+ * its own space at the bottom (the list ends above it). Gone as soon as the shell clears the status. [failed]: the shell
+ * says that it is an error.
  */
 @Composable
-private fun SettingsStatusBar(status: String) {
+private fun SettingsStatusBar(status: String, failed: Boolean) {
     if (status.isEmpty()) return
-    PinnedBar { PinnedStatus(status, warning = isFailedErase(status)) }
+    PinnedBar { PinnedStatus(status, errorIcon = failed) }
 }
 
 // ---- building blocks ---------------------------------------------------------------------------
