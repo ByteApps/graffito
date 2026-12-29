@@ -21,7 +21,7 @@ class IdentifiersTest {
         val unknown = Ids.constants.filterNot { Flows.isKnown(ids, it) }
         assertEquals(emptyList<String>(), unknown)
         val routes = routeFixtureNames()
-        assertEquals(35, routes.size)
+        assertEquals(47, routes.size)
         for (r in uniffi.graffito_shell.Route.entries) {
             assertTrue(Ids.screen(r), Flows.isKnown(ids, Ids.screen(r)))
         }

@@ -44,6 +44,32 @@ fn render(name: &str) -> String {
             out += &format!("says: {text:?}\n");
         }
     }
+    out += &cards(&v);
+    out
+}
+
+/// As above, for the pages of cards, contacts, one note and closing.
+fn cards(v: &graffito_shell::Views) -> String {
+    let (own, rec, set, add) = (&v.nbk_own_card, &v.nbk_record_card, &v.nbk_card_settings, &v.nbk_add_contact);
+    let (c, cmp, n, close) = (&v.nbk_contact, &v.nbk_compare, &v.nbk_note_page, &v.nbk_close);
+    let (step, got) = (&v.nbk_step_review.review, &v.nbk_received_sats);
+    let mut out = String::new();
+    for words in [&own.words, &add.words, &cmp.words].iter().filter(|w| !w.words.is_empty()) {
+        out += &format!("words: {} / {:?}\n", words.words.join(" "), words.not_a_phrase);
+    }
+    let lines = own.restored.iter().map(|r| &r.line).chain(own.not_made_here.iter().map(|r| &r.line)).chain(step.outputs.iter().map(|o| &o.line));
+    let texts = [
+        &own.card_name, &own.notice.text, &own.question.text, &rec.permanent, &rec.refused_notice.text, &rec.question.text,
+        &set.record_first_notice.text, &set.refused_notice.text, &set.question.text, &v.nbk_contacts.empty.text, &add.text,
+        &add.card_name, &add.why_text, &add.same_name_text, &add.contact_name_note, &add.words_text, &add.words_detail,
+        &add.without_text, &add.notice.text, &c.compared_text, &c.proposed_name, &c.proposed_name_text, &c.write_button,
+        &c.stopped_notice.text, &c.notice.text, &c.question.text, &cmp.text, &cmp.if_different, &cmp.notice.text, &n.sender_title,
+        &n.sender_text, &n.note.from_line, &n.note.text, &n.about.write_button, &n.password_text, &n.password_error, &close.refused_notice.text, &step.what_line,
+        &step.refused_notice.text, &got.refused_notice.text,
+    ];
+    for text in lines.chain(texts).filter(|t| !t.is_empty()) {
+        out += &format!("says: {text:?}\n");
+    }
     out
 }
 
@@ -121,10 +147,13 @@ fn every_route_has_a_fixture_named_after_it() {
             | Route::PayFrom | Route::Change | Route::Terms | Route::Info | Route::Confirm
             | Route::EntropySource | Route::Dice | Route::QuantumKeys
             | Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin
-            | Route::NbkWrite | Route::NbkReview | Route::NbkSent | Route::NbkFaster => r,
+            | Route::NbkWrite | Route::NbkReview | Route::NbkSent | Route::NbkFaster
+            | Route::NbkOwnCard | Route::NbkRecordCard | Route::NbkCardSettings | Route::NbkContacts | Route::NbkAddContact
+            | Route::NbkContact | Route::NbkCompare | Route::NbkNotePage | Route::NbkClose | Route::NbkStepReview
+            | Route::NbkBitcoin | Route::NbkReceivedSats => r,
         }
     }
-    assert_eq!(SCREENS.len(), 35);
+    assert_eq!(SCREENS.len(), 47);
     let mut seen = HashSet::new();
     for (r, name) in SCREENS {
         assert!(seen.insert(all(r)), "route listed twice: {name}");

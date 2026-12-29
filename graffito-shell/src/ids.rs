@@ -25,7 +25,7 @@ use crate::route::Route;
 const ACTION_SRC: &str = include_str!("action.rs");
 
 /// Every route, in declaration order.
-pub const ROUTES: [Route; 35] = [
+pub const ROUTES: [Route; 47] = [
     Route::Onboarding,
     Route::ImportKey,
     Route::BackupWords,
@@ -61,6 +61,18 @@ pub const ROUTES: [Route; 35] = [
     Route::NbkReview,
     Route::NbkSent,
     Route::NbkFaster,
+    Route::NbkOwnCard,
+    Route::NbkRecordCard,
+    Route::NbkCardSettings,
+    Route::NbkContacts,
+    Route::NbkAddContact,
+    Route::NbkContact,
+    Route::NbkCompare,
+    Route::NbkNotePage,
+    Route::NbkClose,
+    Route::NbkStepReview,
+    Route::NbkBitcoin,
+    Route::NbkReceivedSats,
 ];
 
 /// Elements that are not actions but that flows read or type into:
@@ -222,6 +234,31 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("nbk.question", "dialog: a question before going on"),
     ("nbk.answer.<n>", "button: one answer to that question"),
     ("nbk.sending", "label: what is known about the note that was sent"),
+    // Contact cards and contacts. <contact> is `NbkPerson::contact`, <number> that of a notebook.
+    ("nbk.card-notice", "label: why there is no card to share or to add"),
+    ("nbk.card-qr", "image: QR code of the own card, still or moving"),
+    ("nbk.word.<n>", "label: one of the eight check words, with its number from 1"),
+    ("nbk.not-a-phrase", "label: that the check words are not a recovery phrase"),
+    ("nbk.contacts-see", "label: what contacts get to see of a new card"),
+    ("nbk.sender-proof", "switch: whether private notes carry the sender proof"),
+    ("nbk.contact.<contact>", "row: one contact"),
+    ("nbk.pick.<contact>", "row: one contact to pick as the sender of a note"),
+    ("nbk.add.<n>", "button: one way to add the card"),
+    ("nbk.compared", "label: whether the check words of a contact were compared"),
+    ("nbk.stopped", "label: why new cards of a contact are not taken over"),
+    // One note.
+    ("nbk.sender", "label: who the note is from, with the doubt first"),
+    ("nbk.sender-text", "label: what is known about that, and what to do"),
+    ("nbk.sender-address", "label: the address that the note was sent from"),
+    // Closing, received sats and the bitcoin of all notebooks.
+    ("nbk.close-to.<number>", "row: a notebook that can take the bitcoin"),
+    ("nbk.close-address", "field: the address that can take the bitcoin"),
+    ("nbk.sum.<n>", "row: one line of the amounts"),
+    ("nbk.stays", "label: what stays behind"),
+    ("nbk.arrives", "label: what the chosen place gets"),
+    ("nbk.total", "label: what all notebooks have"),
+    ("nbk.bitcoin-row.<number>", "row: what one notebook has"),
+    ("nbk.phrase-line.<n>", "label: what to know about the recovery phrase"),
 ];
 
 /// `Foo​Bar` to `foo-bar`.
@@ -359,7 +396,7 @@ mod tests {
         assert!(!names.contains(&"?"));
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 35);
+        assert_eq!(names.len(), 47);
     }
 
     #[test]

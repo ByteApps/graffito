@@ -17,7 +17,7 @@ use crate::route::Route;
 use crate::view::Views;
 
 /// Every route with its fixture name (the names `--render` has always used).
-pub const SCREENS: [(Route, &str); 35] = [
+pub const SCREENS: [(Route, &str); 47] = [
     (Route::Onboarding, "onboarding"),
     (Route::ImportKey, "import-key"),
     (Route::BackupWords, "backup-words"),
@@ -53,6 +53,18 @@ pub const SCREENS: [(Route, &str); 35] = [
     (Route::NbkReview, "nbk-review"),
     (Route::NbkSent, "nbk-sent"),
     (Route::NbkFaster, "nbk-faster"),
+    (Route::NbkOwnCard, "nbk-own-card"),
+    (Route::NbkRecordCard, "nbk-record-card"),
+    (Route::NbkCardSettings, "nbk-card-settings"),
+    (Route::NbkContacts, "nbk-contacts"),
+    (Route::NbkAddContact, "nbk-add-contact"),
+    (Route::NbkContact, "nbk-contact"),
+    (Route::NbkCompare, "nbk-compare"),
+    (Route::NbkNotePage, "nbk-note-page"),
+    (Route::NbkClose, "nbk-close"),
+    (Route::NbkStepReview, "nbk-step-review"),
+    (Route::NbkBitcoin, "nbk-bitcoin"),
+    (Route::NbkReceivedSats, "nbk-received-sats"),
 ];
 
 /// Every modal fixture name, in the order `ui/app.slint` stacks them, plus
@@ -276,6 +288,38 @@ pub const VARIANTS: &[&str] = &[
     "nbk-review-higher-fee", "nbk-review-stays", "nbk-review-problem", "nbk-review-text-not-shown",
     "nbk-review-long", "nbk-sent-sending", "nbk-sent-not-sure", "nbk-sent-server-refused",
     "nbk-faster-too-low", "nbk-faster-in-a-block", "nbk-faster-not-the-newest",
+    // Cards, contacts, one note, closing: `fixture_notebooks_cards::STATES`.
+    "nbk-own-card-published", "nbk-own-card-none", "nbk-own-card-waits", "nbk-own-card-found",
+    "nbk-own-card-restored", "nbk-own-card-record-first", "nbk-own-card-passed-on",
+    "nbk-own-card-locked", "nbk-own-card-long", "nbk-record-card-first", "nbk-record-card-again",
+    "nbk-record-card-gone-cards", "nbk-record-card-name-too-long", "nbk-record-card-pay-first",
+    "nbk-record-card-no-bitcoin", "nbk-record-card-locked", "nbk-card-settings-off",
+    "nbk-card-settings-turn-off", "nbk-card-settings-after-restore",
+    "nbk-card-settings-without-proof", "nbk-card-settings-sats-first", "nbk-contacts-empty",
+    "nbk-contacts-long", "nbk-add-contact-paste", "nbk-add-contact-looking",
+    "nbk-add-contact-same-name", "nbk-add-contact-next-card", "nbk-add-contact-next-not-taken",
+    "nbk-add-contact-own", "nbk-add-contact-held", "nbk-add-contact-old",
+    "nbk-add-contact-of-contact", "nbk-add-contact-takes",
+    "nbk-add-contact-takes-not-compared", "nbk-add-contact-look-again",
+    "nbk-add-contact-unreadable", "nbk-add-contact-waits", "nbk-add-contact-no-name",
+    "nbk-add-contact-locked", "nbk-add-contact-long", "nbk-contact-compared", "nbk-contact-stopped",
+    "nbk-contact-stopped-before", "nbk-contact-same-notebook", "nbk-contact-broken",
+    "nbk-contact-ended", "nbk-contact-new-name", "nbk-contact-remove", "nbk-contact-words-differ",
+    "nbk-contact-locked", "nbk-compare-locked", "nbk-note-page-not-compared", "nbk-note-page-says",
+    "nbk-note-page-unknown", "nbk-note-page-pick", "nbk-note-page-verified", "nbk-note-page-picked",
+    "nbk-note-page-about", "nbk-note-page-about-unknown", "nbk-note-page-waiting",
+    "nbk-note-page-names-another", "nbk-note-page-own", "nbk-note-page-locked",
+    "nbk-note-page-marked-waiting", "nbk-note-page-asks-password", "nbk-note-page-wrong-password",
+    "nbk-note-page-no-memory", "nbk-note-page-opening", "nbk-note-page-look-again",
+    "nbk-note-page-opened", "nbk-note-page-closed-again",
+    "nbk-close-not-chosen", "nbk-close-address", "nbk-close-bad-address", "nbk-close-waiting",
+    "nbk-close-join-first", "nbk-close-wait-for-a-block", "nbk-close-search-first",
+    "nbk-close-locked", "nbk-step-review-hash", "nbk-step-review-asked",
+    "nbk-step-review-note-and-card", "nbk-step-review-end", "nbk-step-review-end-address",
+    "nbk-step-review-join", "nbk-step-review-received", "nbk-step-review-wrong",
+    "nbk-bitcoin-not-known", "nbk-bitcoin-empty", "nbk-bitcoin-long", "nbk-received-sats-too-small",
+    "nbk-received-sats-nothing", "nbk-received-sats-more-steps",
+    "nbk-received-sats-wait-for-a-block", "nbk-backup-words",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -288,7 +332,7 @@ pub fn route_by_name(name: &str) -> Option<Route> {
     SCREENS.iter().find(|(_, n)| *n == name).map(|(r, _)| *r)
 }
 
-/// All fixture names: the 35 screens, then the modals, then [`VARIANTS`].
+/// All fixture names: the 47 screens, then the modals, then [`VARIANTS`].
 pub fn fixture_names() -> &'static [&'static str] {
     NAMES
 }
@@ -355,6 +399,39 @@ const NAMES: &[&str] = &[
     "nbk-review-problem", "nbk-review-text-not-shown", "nbk-review-long", "nbk-sent-sending",
     "nbk-sent-not-sure", "nbk-sent-server-refused", "nbk-faster-too-low", "nbk-faster-in-a-block",
     "nbk-faster-not-the-newest",
+    "nbk-own-card", "nbk-record-card", "nbk-card-settings", "nbk-contacts", "nbk-add-contact",
+    "nbk-contact", "nbk-compare", "nbk-note-page", "nbk-close", "nbk-step-review", "nbk-bitcoin",
+    "nbk-received-sats", "nbk-own-card-published", "nbk-own-card-none", "nbk-own-card-waits",
+    "nbk-own-card-found", "nbk-own-card-restored", "nbk-own-card-record-first",
+    "nbk-own-card-passed-on", "nbk-own-card-locked", "nbk-own-card-long", "nbk-record-card-first",
+    "nbk-record-card-again", "nbk-record-card-gone-cards", "nbk-record-card-name-too-long",
+    "nbk-record-card-pay-first", "nbk-record-card-no-bitcoin", "nbk-record-card-locked",
+    "nbk-card-settings-off", "nbk-card-settings-turn-off", "nbk-card-settings-after-restore",
+    "nbk-card-settings-without-proof", "nbk-card-settings-sats-first", "nbk-contacts-empty",
+    "nbk-contacts-long", "nbk-add-contact-paste", "nbk-add-contact-looking",
+    "nbk-add-contact-same-name", "nbk-add-contact-next-card", "nbk-add-contact-next-not-taken",
+    "nbk-add-contact-own", "nbk-add-contact-held", "nbk-add-contact-old",
+    "nbk-add-contact-of-contact", "nbk-add-contact-takes",
+    "nbk-add-contact-takes-not-compared", "nbk-add-contact-look-again",
+    "nbk-add-contact-unreadable", "nbk-add-contact-waits", "nbk-add-contact-no-name",
+    "nbk-add-contact-locked", "nbk-add-contact-long", "nbk-contact-compared", "nbk-contact-stopped",
+    "nbk-contact-stopped-before", "nbk-contact-same-notebook", "nbk-contact-broken",
+    "nbk-contact-ended", "nbk-contact-new-name", "nbk-contact-remove", "nbk-contact-words-differ",
+    "nbk-contact-locked", "nbk-compare-locked", "nbk-note-page-not-compared", "nbk-note-page-says",
+    "nbk-note-page-unknown", "nbk-note-page-pick", "nbk-note-page-verified", "nbk-note-page-picked",
+    "nbk-note-page-about", "nbk-note-page-about-unknown", "nbk-note-page-waiting",
+    "nbk-note-page-names-another", "nbk-note-page-own", "nbk-note-page-locked",
+    "nbk-note-page-marked-waiting", "nbk-note-page-asks-password", "nbk-note-page-wrong-password",
+    "nbk-note-page-no-memory", "nbk-note-page-opening", "nbk-note-page-look-again",
+    "nbk-note-page-opened", "nbk-note-page-closed-again",
+    "nbk-close-not-chosen", "nbk-close-address", "nbk-close-bad-address", "nbk-close-waiting",
+    "nbk-close-join-first", "nbk-close-wait-for-a-block", "nbk-close-search-first",
+    "nbk-close-locked", "nbk-step-review-hash", "nbk-step-review-asked",
+    "nbk-step-review-note-and-card", "nbk-step-review-end", "nbk-step-review-end-address",
+    "nbk-step-review-join", "nbk-step-review-received", "nbk-step-review-wrong",
+    "nbk-bitcoin-not-known", "nbk-bitcoin-empty", "nbk-bitcoin-long", "nbk-received-sats-too-small",
+    "nbk-received-sats-nothing", "nbk-received-sats-more-steps",
+    "nbk-received-sats-wait-for-a-block", "nbk-backup-words",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -651,7 +728,9 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
 /// The screen-state variants after `terms-accept` (see [`VARIANTS`]).
 fn variant(name: &str) -> Option<Views> {
     let mut v = base();
-    if crate::fixture_notebooks::state(&mut v, name) || crate::fixture_notebooks_write::state(&mut v, name) {
+    if crate::fixture_notebooks::state(&mut v, name) || crate::fixture_notebooks_write::state(&mut v, name)
+        || crate::fixture_notebooks_cards::state(&mut v, name)
+    {
         return Some(v);
     }
     match name {
@@ -1877,6 +1956,9 @@ fn screen_data(v: &mut Views) {
     match v.ui.screen {
         Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin => crate::fixture_notebooks::draft(v),
         Route::NbkWrite | Route::NbkReview | Route::NbkSent | Route::NbkFaster => crate::fixture_notebooks_write::draft(v),
+        Route::NbkOwnCard | Route::NbkRecordCard | Route::NbkCardSettings | Route::NbkContacts | Route::NbkAddContact
+        | Route::NbkContact | Route::NbkCompare | Route::NbkNotePage | Route::NbkClose | Route::NbkStepReview
+        | Route::NbkBitcoin | Route::NbkReceivedSats => crate::fixture_notebooks_cards::draft(v),
         Route::Settings => {
             let s = &mut v.settings;
             if s.settings_network.is_empty() {

@@ -259,6 +259,31 @@ pub fn back_step(ui: &UiView) -> BackStep {
             _ => Route::NbkWrite,
         });
     }
+    if s == Route::NbkStepReview {
+        // From the page that made it. It is always named; the notebook is the safe place if not.
+        return go(match ui.return_screen {
+            from @ (Route::NbkRecordCard | Route::NbkClose | Route::NbkReceivedSats) => from,
+            _ => Route::NbkNotebook,
+        });
+    }
+    if s == Route::NbkRecordCard {
+        return go(if ui.return_screen == Route::NbkCardSettings { Route::NbkCardSettings } else { Route::NbkOwnCard });
+    }
+    if matches!(s, Route::NbkReceivedSats) {
+        return go(Route::NbkCardSettings);
+    }
+    if s == Route::NbkCompare {
+        return go(if ui.return_screen == Route::NbkNotePage { Route::NbkNotePage } else { Route::NbkContact });
+    }
+    if matches!(s, Route::NbkAddContact | Route::NbkContact) {
+        return go(Route::NbkContacts);
+    }
+    if matches!(s, Route::NbkContacts | Route::NbkBitcoin) {
+        return go(Route::NbkList);
+    }
+    if matches!(s, Route::NbkOwnCard | Route::NbkCardSettings | Route::NbkNotePage | Route::NbkClose) {
+        return go(Route::NbkNotebook);
+    }
     if matches!(s, Route::NbkAddBitcoin | Route::NbkWrite | Route::NbkSent | Route::NbkFaster) {
         return go(Route::NbkNotebook);
     }
@@ -347,6 +372,18 @@ mod tests {
             (Route::NbkSent, set(vec![P::Screen(Route::NbkNotebook)])),
             (Route::NbkFaster, set(vec![P::Screen(Route::NbkNotebook)])),
             (Route::NbkNotebook, set(vec![P::Screen(Route::NbkList)])),
+            (Route::NbkOwnCard, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkRecordCard, set(vec![P::Screen(Route::NbkOwnCard)])),
+            (Route::NbkCardSettings, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkContacts, set(vec![P::Screen(Route::NbkList)])),
+            (Route::NbkAddContact, set(vec![P::Screen(Route::NbkContacts)])),
+            (Route::NbkContact, set(vec![P::Screen(Route::NbkContacts)])),
+            (Route::NbkCompare, set(vec![P::Screen(Route::NbkContact)])),
+            (Route::NbkNotePage, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkClose, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkStepReview, set(vec![P::Screen(Route::NbkNotebook)])),
+            (Route::NbkBitcoin, set(vec![P::Screen(Route::NbkList)])),
+            (Route::NbkReceivedSats, set(vec![P::Screen(Route::NbkCardSettings)])),
             (Route::NbkList, Reject),
         ];
         for (r, want) in cases {

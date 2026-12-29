@@ -18,7 +18,7 @@ use app_core::notes_core::note_format::self_note::SealError;
 use app_core::notes_core::note_format::{BuildError, WriteError};
 use app_core::notes_core::pq::PwCost;
 
-fn n(i: usize) -> u32 {
+pub(super) fn n(i: usize) -> u32 {
     u32::try_from(i).unwrap()
 }
 
@@ -108,7 +108,7 @@ fn not_built(why: &BuildError) -> NbkRefused {
     }
 }
 
-fn own_cards(why: &engine::CardsNotKnown) -> NbkWhy {
+pub(super) fn own_cards(why: &engine::CardsNotKnown) -> NbkWhy {
     match why {
         engine::CardsNotKnown::NoAnswer(why) => no_answer(*why),
         engine::CardsNotKnown::CannotName => NbkWhy::CardNameNeeded,
@@ -117,7 +117,7 @@ fn own_cards(why: &engine::CardsNotKnown) -> NbkWhy {
     }
 }
 
-fn refused(why: &send::Refusal) -> NbkRefused {
+pub(super) fn refused(why: &send::Refusal) -> NbkRefused {
     use send::Refusal as R;
     match why {
         R::NoAnswer(why) => NbkRefused::NotebookWaits { why: no_answer(*why) },
@@ -156,11 +156,11 @@ fn behind(record: &Option<confirm::Behind>) -> NbkBehind {
 }
 
 /// As explorers show it.
-fn shown_id(id: &[u8; 32]) -> String {
+pub(super) fn shown_id(id: &[u8; 32]) -> String {
     id.iter().rev().map(|b| format!("{b:02x}")).collect()
 }
 
-fn what(is: &confirm::What) -> NbkWhat {
+pub(super) fn what(is: &confirm::What) -> NbkWhat {
     use confirm::What as W;
     match is {
         W::Public { text: _, behind: record } => NbkWhat::Public { behind: behind(record) },
@@ -221,7 +221,7 @@ fn starts_chain(why: engine::WhyNew) -> Option<NbkWarn> {
     }
 }
 
-fn after(what: pay::After) -> NbkAfter {
+pub(super) fn after(what: pay::After) -> NbkAfter {
     match what {
         pay::After::ChainGoesOn => NbkAfter::ChainGoesOn,
         pay::After::ChainAsBefore => NbkAfter::ChainAsBefore,
@@ -233,7 +233,7 @@ fn after(what: pay::After) -> NbkAfter {
     }
 }
 
-fn why_stays(why: pay::WhyStays) -> NbkWhyStays {
+pub(super) fn why_stays(why: pay::WhyStays) -> NbkWhyStays {
     match why {
         pay::WhyStays::TooSmall => NbkWhyStays::TooSmall,
         pay::WhyStays::NotInABlock => NbkWhyStays::NotInABlock,

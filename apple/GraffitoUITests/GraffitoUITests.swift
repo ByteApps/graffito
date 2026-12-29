@@ -63,7 +63,7 @@ final class GraffitoUITests: XCTestCase {
         app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
     }
 
-    // MARK: F14, the 35-screen tour
+    // MARK: F14, the 47-screen tour
 
     func testF14TourShowsEveryScreenRoot() throws {
         let dir = repo.appendingPathComponent("graffito-shell/flows")
@@ -71,7 +71,7 @@ final class GraffitoUITests: XCTestCase {
             .first { $0.lastPathComponent.hasPrefix("F14-") })
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         let rows = try XCTUnwrap(((json["tables"] as? [String: Any])?["tour"]) as? [[String: String]])
-        XCTAssertEqual(rows.count, 35)
+        XCTAssertEqual(rows.count, 47)
         let app = XCUIApplication()
         for row in rows {
             let fixture = try XCTUnwrap(row["fixture"]), route = try XCTUnwrap(row["route"])
