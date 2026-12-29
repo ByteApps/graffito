@@ -8,7 +8,9 @@
 //! thread or the actor, and a stopped driver's worker makes none.
 
 use crate::driver::{Ctx, BOOT_DEFERRED_DELAY};
+use crate::app::cloud_key::{on_backup_worker, read_for_tap, TapRead, Vault};
 use crate::app::*;
+use graffito_platform::keychain::{BackupEntryState, BackupStamp, CloudAvailability, CloudBackupKind};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -41,8 +43,37 @@ thread_local! {
     /// Test seam: while set, [`confirm_person_here`] on this thread only notes
     /// its reason here, and the test answers it.
     pub(crate) static SCRIPTED_PERSON: std::cell::RefCell<Option<Vec<&'static str>>> = const { std::cell::RefCell::new(None) };
+    /// Test seam: while set, no worker starts by itself on this thread. It waits
+    /// here, and the test runs it, on a thread of its own, when it wants to.
+    pub(crate) static WORKERS_BY_HAND: std::cell::RefCell<Option<Vec<WaitingWorker>>> = const { std::cell::RefCell::new(None) };
     /// Test seam: while set, this stands in for the quantum key's item.
     pub(crate) static SCRIPTED_QUANTUM: std::cell::RefCell<Option<ScriptedQuantum>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A worker of [`WORKERS_BY_HAND`]: what it would do after `delay`, which gives what
+/// the shell thread then applies; `None` from a stopped driver.
+#[cfg(test)]
+pub(crate) struct WaitingWorker {
+    pub delay: Duration,
+    pub run: Box<dyn FnOnce() -> Option<Job> + Send>,
+}
+
+#[cfg(test)]
+fn waits_for_the_test<T: Send + 'static>(
+    alive: &Arc<AtomicBool>,
+    delay: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+    apply: impl FnOnce(&mut State, Result<T, WorkerFailed>) + Send + 'static,
+) {
+    let alive = alive.clone();
+    let run = Box::new(move || {
+        if !alive.load(Ordering::SeqCst) {
+            return None;
+        }
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|_| WorkerFailed);
+        Some(Box::new(move |s: &mut State| apply(s, r)) as Job)
+    });
+    WORKERS_BY_HAND.with(|w| w.borrow_mut().as_mut().expect("by hand").push(WaitingWorker { delay, run }));
 }
 
 /// Start a worker thread, reporting failure instead of panicking
@@ -94,8 +125,8 @@ fn held_or_failed(r: Result<HeldAnswer, WorkerFailed>) -> Result<Option<Zeroizin
     r.map_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()), HeldAnswer::take)
 }
 
-/// What the prompt of the boot auto-unlock says.
-const BOOT_REASON: &str = "unlock your Graffito identity";
+/// What the prompt of the boot auto-unlock says, and that of a restore from the backup.
+pub(in crate::app) const BOOT_REASON: &str = "unlock your Graffito identity";
 
 /// The read of the boot auto-unlock. `asks` ([`State::asks_to_unlock`]): the
 /// system prompt first, as for the restore door, but none when nothing is saved
@@ -291,18 +322,64 @@ pub(crate) fn probe_saved(ctx: &Ctx) {
     );
 }
 
-/// The boot iCloud backup state.
+/// The state of the key's cloud backup, once a worker has asked. iCloud: at once.
+/// Google: after the first frame, like every other question of the start. With
+/// neither there is nothing to ask.
 pub(crate) fn sync_status(ctx: &Ctx) {
-    // iCloud state, stamped once the worker has asked the keychain.
+    let vault = Vault::here();
+    if vault.kind() == CloudBackupKind::BlockStore {
+        return ask_backup(&ctx.poster, &ctx.alive, BOOT_DEFERRED_DELAY, vault, true);
+    }
+    if vault.kind() == CloudBackupKind::None {
+        return; // off, as the state starts
+    }
     ctx.off_thread(
         Duration::ZERO,
-        || (keychain::is_synced(KEYCHAIN_ACCOUNT), keychain::icloud_available()),
-        |s, (synced, avail)| {
-            s.icloud_backup = if s.identity().is_some() { synced } else { avail };
+        move || vault.refresh(true),
+        |s, stamp| {
+            let avail = stamp.availability == CloudAvailability::Available;
+            s.icloud_backup = if s.identity().is_some() { stamp.state == BackupEntryState::Synced } else { avail };
             s.view.ui.icloud_backup = s.icloud_backup;
             s.view.ui.icloud_enabled = avail;
         },
     );
+}
+
+/// Ask Google's backup again, on a worker. `entry`: also what it holds.
+pub(in crate::app) fn refresh_backup(poster: &Poster, vault: Vault, entry: bool) {
+    let alive = Arc::new(AtomicBool::new(true)); // a dead driver's answer is dropped by its epoch
+    ask_backup(poster, &alive, Duration::ZERO, vault, entry);
+}
+
+fn ask_backup(poster: &Poster, alive: &Arc<AtomicBool>, delay: Duration, vault: Vault, entry: bool) {
+    // A worker that failed says nothing: the last stamp stands.
+    let ask = move || on_backup_worker(|| vault.refresh(entry));
+    answered(poster, alive, delay, ask, |s, _| s.backup_asked());
+}
+
+/// A restored key waits no longer than `wait` for its network and account.
+pub(in crate::app) fn end_restore_after(poster: &Poster, wait: Duration, turn: u64) {
+    let alive = Arc::new(AtomicBool::new(true)); // as above
+    answered(poster, &alive, wait, || (), move |s, _| s.restore_timed_out(turn));
+}
+
+/// Whether the saved item itself syncs, asked on this thread (it forbids a prompt).
+/// The answer is newer than that of a worker that is still asking.
+pub(in crate::app) fn synced_now() -> bool {
+    let vault = Vault::here();
+    let synced = keychain::is_synced(KEYCHAIN_ACCOUNT);
+    if vault.kind() == CloudBackupKind::IcloudKeychain {
+        let before = vault.stamp();
+        // Never `Unknown`, which would turn the switch off for good.
+        let availability = match before.fresh {
+            true => before.availability,
+            false if keychain::icloud_available() => CloudAvailability::Available,
+            false => CloudAvailability::NoPlayServices,
+        };
+        let state = if synced { BackupEntryState::Synced } else { BackupEntryState::None };
+        vault.publish(BackupStamp { availability, state, fresh: true });
+    }
+    synced
 }
 
 /// The "Restore saved key" read; the caller has passed Welcome's gate.
@@ -311,6 +388,10 @@ pub(crate) fn unlock_gated(ctx: &Ctx) {
     // A panicked read still answers (as a keychain error) and
     // ends Welcome busy, or Welcome would stay greyed out.
     let (fail, cell) = (ctx.fail_restore_read, ctx.home.cell());
+    let vault = Vault::here();
+    if vault.kind() == CloudBackupKind::BlockStore {
+        return unlock_or_restore(ctx, vault, cell);
+    }
     ctx.off_thread_answered(
         Duration::ZERO,
         move || {
@@ -320,6 +401,26 @@ pub(crate) fn unlock_gated(ctx: &Ctx) {
             cell.hold_for_return(keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"))
         },
         |st, r| st.finish_restore(held_or_failed(r)),
+    );
+}
+
+/// The same where the key may be in Google's backup: the prompt once, then this
+/// phone's own key; only if it has none, the backup.
+fn unlock_or_restore(ctx: &Ctx, vault: Vault, cell: SeedCell) {
+    let (poster, alive, asks) = (ctx.poster.clone(), ctx.alive.clone(), (vault.clone(), cell.clone()));
+    ctx.off_thread_answered(
+        Duration::ZERO,
+        move || read_for_tap(&asks.0, &asks.1),
+        move |st, r| match r {
+            Ok(TapRead::NoLocalKey) => {
+                st.no_key_for_tap();
+                let removed = st.removed_records();
+                let read = move || cell.hold_for_return(on_backup_worker(|| vault.read_backup(&removed)));
+                answered(&poster, &alive, Duration::ZERO, read, |st, r| st.finish_backup_read(held_or_failed(r)));
+            }
+            Ok(TapRead::Local(held)) => st.finish_restore(held.take()),
+            Err(WorkerFailed) => st.finish_restore(held_or_failed(Err(WorkerFailed))),
+        },
     );
 }
 
@@ -539,6 +640,14 @@ impl Ctx {
         work: impl FnOnce() -> T + Send + 'static,
         apply: impl FnOnce(&mut State, T) + Send + 'static,
     ) {
+        #[cfg(test)]
+        if WORKERS_BY_HAND.with(|w| w.borrow().is_some()) {
+            return waits_for_the_test(&self.alive, delay, work, |s, r| {
+                if let Ok(r) = r {
+                    apply(s, r)
+                }
+            });
+        }
         let poster = self.poster.clone();
         let alive = self.alive.clone();
         std::thread::spawn(move || {
@@ -581,6 +690,10 @@ fn answered<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     apply: impl FnOnce(&mut State, Result<T, WorkerFailed>) + Send + 'static,
 ) {
+    #[cfg(test)]
+    if WORKERS_BY_HAND.with(|w| w.borrow().is_some()) {
+        return waits_for_the_test(alive, delay, work, apply);
+    }
     let (poster, alive) = (poster.clone(), alive.clone());
     // `apply` waits in a slot both the worker and a failed spawn reach:
     // whichever runs takes it, so it is posted at most once.

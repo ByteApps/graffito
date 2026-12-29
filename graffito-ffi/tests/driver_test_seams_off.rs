@@ -84,6 +84,15 @@ fn only_a_test_can_cancel_the_boot_unlock() {
     assert_eq!(passed, ["Self::start_real(config, host, RealOpts::default())"]);
 }
 
+/// An app of this crate's own tests asks no public node, whatever its test says; one
+/// outside a test is not told to.
+#[test]
+fn only_a_test_withholds_the_public_nodes() {
+    let app = include_str!("../src/app.rs");
+    let sets: Vec<&str> = app.lines().map(str::trim).filter(|l| l.starts_with("offline")).collect();
+    assert_eq!(sets, ["offline: test.offline || cfg!(test),"]);
+}
+
 /// The body of the struct literal whose `{` is at `open`, braces matched.
 fn literal_body(src: &str, open: usize) -> &str {
     let mut depth = 0;

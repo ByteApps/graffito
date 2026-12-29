@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 use super::backup_record::{key_record, key_text, tombstone, BackupId, Peek};
 use super::backup_state::{
     BackupClear, BackupEntryState, BackupStamp, BackupWrite, ClearFor, CloudAvailability, LateStore,
+    BACKUP_DAMAGED, BACKUP_NO_ANSWER,
 };
 
 /// The cloud flag of a key record.
@@ -28,11 +29,6 @@ const RECORD_TO_CLOUD: bool = true;
 /// took the old copy out of the restore, as one with it and `deleteBytes` did, and a
 /// later record with the flag came back.
 const TOMBSTONE_TO_CLOUD: bool = false;
-
-/// [`BlockStore::read_verified`]: there is no record to restore, or not a whole one.
-pub const BACKUP_DAMAGED: &str = "backup damaged";
-/// [`BlockStore::read_verified`]: the read gave no answer; trying again may help.
-pub const BACKUP_NO_ANSWER: &str = "the backup gave no answer";
 
 /// Why a call gave no result. Built from status codes, never from the text of an
 /// exception.
