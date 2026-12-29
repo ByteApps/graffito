@@ -239,8 +239,9 @@ pub(in crate::app) struct CloudKey {
     unopened: Option<Entry>,
     probe: Probe,
     queue: Queue,
-    /// A confirmed erase waits for the look at the saved key.
-    erasing: Option<person::EraseMark>,
+    /// A confirmed erase waits for the look at the saved key: which look, and its mark.
+    erasing: Option<(u64, person::EraseMark)>,
+    erase_turn: u64,
 }
 
 impl CloudKey {

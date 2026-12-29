@@ -378,6 +378,12 @@ pub(in crate::app) fn look_at_saved_key(
     answered(poster, &alive, Duration::ZERO, opens, |s, r| apply(s, r.unwrap_or(false)));
 }
 
+/// The erase waits no longer than `wait` for [`look_at_saved_key`].
+pub(in crate::app) fn end_erase_look_after(poster: &Poster, wait: Duration, turn: u64) {
+    let alive = Arc::new(AtomicBool::new(true)); // as above
+    answered(poster, &alive, wait, || (), move |s, _| s.erase_look_timed_out(turn));
+}
+
 /// Look at the backup again after `wait`: a store is held.
 pub(in crate::app) fn look_at_backup_after(poster: &Poster, wait: Duration) {
     let alive = Arc::new(AtomicBool::new(true)); // as above

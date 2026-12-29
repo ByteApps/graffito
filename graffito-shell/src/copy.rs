@@ -599,8 +599,20 @@ pub const GOOGLE_SAVING: &str = "Saving your key to this phone's Google backup�
 pub const GOOGLE_NOT_KNOWN: &str = "Graffito doesn't know yet whether your key was saved to this phone's Google backup. It tries again the next time it starts.";
 /// The switch is on for a new key and the entry holds another one: first-run pages.
 pub const GOOGLE_FIRST_RUN_OTHER_KEY: &str = "This phone's Google backup holds a different key, so this one isn't backed up yet. After you finish here, you can remove or replace that key in Settings.";
-/// The same as a toast, once the new key is open.
+/// The same where this build cannot read the record: whose it is, is not known.
+pub const GOOGLE_FIRST_RUN_UNREADABLE: &str = "This phone's Google backup holds a copy Graffito can't read, so this key isn't backed up yet. After you finish here, you can remove or replace that copy in Settings.";
+/// The first of the two as a toast, once the new key is open.
 pub const GOOGLE_NOT_BACKED_UP: &str = "Not backed up: this phone's Google backup holds a different key. See Settings.";
+
+/// And the second.
+pub const GOOGLE_NOT_BACKED_UP_UNREADABLE: &str = "Not backed up: this phone's Google backup holds a copy Graffito can't read. See Settings.";
+
+/// In place of [`GOOGLE_DIFFERENT_KEY`] for a record this build cannot read: damaged or of
+/// a later format, and perhaps of this very key.
+pub const GOOGLE_UNREADABLE: &str = "This phone's Google backup holds a copy Graffito can't read. Remove it only if you still have its recovery phrase or key backup.";
+
+/// The switch is on, and the saved key did not open for the write.
+pub const GOOGLE_KEY_NOT_OPEN: &str = "Your key isn't being saved to this phone's Google backup, because the key saved on this phone couldn't be opened. Graffito tries again the next time it starts.";
 
 pub const GOOGLE_COPY_FROM_BEFORE: &str = "This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it.";
 
@@ -612,7 +624,7 @@ pub const GOOGLE_NO_LOCK_SETTINGS: &str = "Google backup is off: this phone has 
 
 pub const GOOGLE_NOT_READY: &str = "Google backup isn't ready yet. Lock this phone, then unlock it with your PIN, pattern or password. If this message stays, check that Google backup is on in the phone's settings.";
 
-/// Settings adds this after [`GOOGLE_NOT_READY`], or [`GOOGLE_NO_LOCK_SETTINGS`] when
+/// Settings adds this after [`GOOGLE_NOT_READY`], [`GOOGLE_KEY_NOT_OPEN`], or [`GOOGLE_NO_LOCK_SETTINGS`] when
 /// the saved key did not open, with a key record for this id.
 pub const GOOGLE_NOT_READY_COPY_KEPT: &str = "Graffito leaves your key's copy there as it is.";
 
@@ -660,7 +672,7 @@ pub const GOOGLE_ASK_NO: &str = "No thanks";
 
 pub const GOOGLE_REPLACE_TITLE: &str = "Replace the key in Google backup?";
 
-pub const GOOGLE_REPLACE_BODY: &str = "This phone's Google backup holds a different key. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.";
+pub const GOOGLE_REPLACE_BODY: &str = "This phone's Google backup holds a different key, or a copy Graffito can't read. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.";
 
 pub const GOOGLE_REPLACE_CONFIRM: &str = "Replace key";
 
@@ -693,13 +705,19 @@ pub const SAVED_KEY_BACKUP_REPLACE_NO_LOCK: &str = "To keep the saved key instea
 /// "Use a different key…" with backup on adds this.
 pub const USE_DIFFERENT_KEY_GOOGLE_ADDS: &str = "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back.";
 
+/// `ui.status` while a confirmed erase looks at the saved key.
+pub const ERASE_CHECKING: &str = "Graffito is checking your saved key before it removes it…";
+
+/// That took too long, so the erase ended there.
+pub const ERASE_CHECK_TOO_LONG: &str = "Checking your saved key took too long, so nothing was removed. Try again.";
+
 /// The erase stops before it deletes anything: what it must remember was not saved.
 pub const ERASE_NOT_STARTED: &str = "Couldn't save the change, so nothing was removed. Try again.";
 
 pub const GOOGLE_REMOVING_PREVIOUS: &str = "Removing the previous key from this phone's Google backup…";
 
 /// The question of "Remove it" (section 3).
-pub const GOOGLE_REMOVE_OTHER_QUESTION: &str = "Remove the other key from this phone's Google backup? Make sure you still have its recovery phrase or key backup.";
+pub const GOOGLE_REMOVE_OTHER_QUESTION: &str = "Remove that copy from this phone's Google backup? Make sure you still have its recovery phrase or key backup.";
 
 // The restore from the backup: what Confirm says when it does not open the key.
 

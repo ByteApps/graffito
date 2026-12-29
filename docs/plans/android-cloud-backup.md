@@ -1170,7 +1170,11 @@ next Welcome. **Order and precedence** (F6 of round 6):
    listed, the reset goes on as for a lost key, and Welcome says "Graffito couldn't
    check your saved key, so if this phone's Google backup holds a copy of it, that
    copy was left there." The answer counts only for the wallet and the screen the
-   reset was confirmed on.
+   reset was confirmed on. While the worker looks, the status line says "Graffito is
+   checking your saved key before it removes it…". After 10 seconds without an answer
+   nothing is erased, for the erase would call the same key store on the shell's
+   thread: "Checking your saved key took too long, so nothing was removed. Try again."
+   A later try is a look of its own, and the late answer is dropped by its number.
    - **The key-lost recovery path this plan owns** (question 7; U5 is not
      built). On a key-lost phone with a key record for the lost key,
      Welcome keeps Continue hidden while the dead blob is there (the
@@ -1448,9 +1452,7 @@ does not change while it is open; the shell remembers which one it showed.
 Whenever the last read finds a key record (or a foreign record) whose id or
 token is not the bound id and not listed, Settings shows the state "This
 phone's Google backup holds a different key", with a **Remove it** action
-(`RemoveOtherCloudBackup`). The action asks to confirm ("Remove the other
-key from this phone's Google backup? Make sure you still have its recovery
-phrase or key backup."), then lists the id or token and queues the clear.
+(`RemoveOtherCloudBackup`). The action asks to confirm ("Remove that copy from this phone's Google backup? Make sure you still have its recovery phrase or key backup."), then lists the id or token and queues the clear.
 It is not offered while key-lost, since the other record may be the lost
 key. (copy proposed, for design review)
 
@@ -2154,6 +2156,10 @@ The switch is labelled **Back up to your Google Account**.
 | Different key in the backup (`cloud_backup_other_key`) | Settings | This phone's Google backup holds a different key. Remove it only if you still have that key's recovery phrase or key backup. (new in round 7, for design review) |
 | Another key's record in the place of a new key's, switch on (2026-12-29, for design review) | first-run pages | This phone's Google backup holds a different key, so this one isn't backed up yet. After you finish here, you can remove or replace that key in Settings. |
 | The same, once the new key is open | toast | Not backed up: this phone's Google backup holds a different key. See Settings. |
+| A record this build can't read, damaged or of a later format (2026-12-29; whose it is, is not known) | Settings | This phone's Google backup holds a copy Graffito can't read. Remove it only if you still have its recovery phrase or key backup. |
+| The same, switch on for a new key | first-run pages | This phone's Google backup holds a copy Graffito can't read, so this key isn't backed up yet. After you finish here, you can remove or replace that copy in Settings. |
+| The same, once the new key is open | toast | Not backed up: this phone's Google backup holds a copy Graffito can't read. See Settings. |
+| The saved key does not open for the write (2026-12-29) | Settings; the turn-on failure as a toast after a tap | Your key isn't being saved to this phone's Google backup, because the key saved on this phone couldn't be opened. Graffito tries again the next time it starts. |
 | Three stores without a record seen (2026-12-29, for design review) | Settings and toast | Graffito doesn't know yet whether your key was saved to this phone's Google backup. It tries again the next time it starts. |
 | No screen lock, and the saved key does not open, with its record there (2026-12-29) | Settings | The no-lock text, then: Graffito leaves your key's copy there as it is. |
 | Saving (intent on, check `Available`, and `key_backup_unsettled` is `Write`) | Settings | Saving your key to this phone's Google backup… (new in round 7, for design review) |
@@ -2270,9 +2276,7 @@ no Play services, and check failed (N7).
     question 11).
 - **The replace dialog:**
   - Title: "Replace the key in Google backup?"
-  - Body: "This phone's Google backup holds a different key. Backing up
-    this key removes that one from this phone's Google backup. Make sure you
-    still have its recovery phrase or key backup." (revised for removal
+  - Body: "This phone's Google backup holds a different key, or a copy Graffito can't read. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup." (revised for removal
     scope; for design re-review)
   - Buttons: "Replace key" in the error colour, and "Cancel".
 - **"Use a different key…" with backup on, or with a copy that can still be

@@ -1930,7 +1930,7 @@ fn settings_shows_the_bound_choice() {
         (&missing, Available, there, false, true, false, copy::GOOGLE_COPY_FROM_BEFORE),
         (&missing, NotReady, there, false, true, false, &not_ready_there),
         (&missing, Available, Entry::None, false, false, false, copy::GOOGLE_OFF_NEVER),
-        (&missing, Available, Entry::Foreign(id(Y)), false, false, true, copy::GOOGLE_DIFFERENT_KEY),
+        (&missing, Available, Entry::Foreign(id(Y)), false, false, true, copy::GOOGLE_UNREADABLE),
         (&asked, Available, there, false, true, false, copy::GOOGLE_COPY_FROM_BEFORE),
         (&off, Available, there, false, false, false, copy::GOOGLE_REMOVING),
         (&off, Available, Entry::Cleared, false, false, false, copy::GOOGLE_OFF_NEVER),

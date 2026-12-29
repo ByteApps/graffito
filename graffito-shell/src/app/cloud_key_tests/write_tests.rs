@@ -680,6 +680,7 @@ fn a_record_of_a_later_format_needs_a_yes() {
             p.resume();
             assert!(mem.entry().unwrap().0 == later && stores(&mem).is_empty(), "{fields:?} lock={lock}");
             assert!(p.st.view.ui.cloud_backup_other_key && !p.st.view.ui.icloud_backup);
+            assert_eq!(p.note(), copy::GOOGLE_UNREADABLE, "whose it is, is not known");
         }
     }
     let (mut p, mem) = Phone::open(X, BackupFields { key_backup_id: Some(id(X)), ..Default::default() }, |mem| mem.put(later, true));
@@ -688,6 +689,18 @@ fn a_record_of_a_later_format_needs_a_yes() {
     p.tap(UiAction::ConfirmReplaceCloudBackup);
     p.work();
     assert!(holds(&mem, X));
+
+    // And on the page of a new key, and once it is open.
+    let (mut p, mem) = Phone::real(None, BackupFields::default());
+    mem.put(later, true);
+    p.probe();
+    p.open_import(X);
+    p.type_key(X);
+    assert_eq!(p.note(), copy::GOOGLE_FIRST_RUN_UNREADABLE);
+    p.tap(ImportKeyAction::ImportConfirm(Secret::from(X)));
+    p.work();
+    assert_eq!(p.st.view.ui.toast_text, copy::GOOGLE_NOT_BACKED_UP_UNREADABLE);
+    assert!(mem.entry().unwrap().0 == later);
 }
 
 // ---- a yes that has to wait ----
@@ -872,10 +885,14 @@ fn an_erase_leaves_the_copy_of_a_key_that_does_not_open() {
 fn a_late_look_erases_nothing() {
     let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
     p.confirm_erase();
-    p.tap(ModalsAction::ResetIdentity);
-    p.tap(UiAction::OpenResetConfirm);
-    p.tap(ModalsAction::ResetIdentity);
-    assert_eq!(p.waiting().len(), 1);
+    for again in [UiAction::OpenResetConfirm.into(), Action::from(ModalsAction::ResetIdentity)] {
+        assert_eq!(p.st.view.ui.status, copy::ERASE_CHECKING);
+        p.st.view.ui.status.clear();
+        p.tap(again);
+        assert!(!p.st.view.ui.show_reset_confirm);
+    }
+    assert_eq!(p.st.view.ui.status, copy::ERASE_CHECKING, "a tap gets a line");
+    assert_eq!(p.waiting(), [Duration::ZERO, Duration::from_secs(10)], "one look and its time limit");
     p.tap(UiAction::SelectTab(ShellTab::Notes));
     p.work();
     assert!(p.st.ident.is_some() && p.saved().as_deref() == Some(X) && holds(&mem, X));
@@ -884,6 +901,62 @@ fn a_late_look_erases_nothing() {
     p.work();
     p.erase();
     assert!(p.st.ident.is_none() && p.saved().is_none(), "and it can be asked again");
+}
+
+/// The key store never answers: nothing is erased, a line says so, and the next try is a
+/// look of its own, which neither the late answer nor the old time limit ends.
+#[test]
+fn a_look_that_never_returns_does_not_block_the_erase() {
+    let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    let take = |i: usize| WORKERS_BY_HAND.with(|w| w.borrow_mut().as_mut().unwrap().remove(i));
+    p.confirm_erase();
+    let stuck = take(0);
+    let limit = p.ask_next();
+    p.apply(limit);
+    let kept = |p: &Phone| p.st.ident.is_some() && p.saved().as_deref() == Some(X) && p.fields() == on(X) && holds(&mem, X);
+    assert!(kept(&p));
+    assert_eq!((p.st.view.ui.screen, p.st.view.ui.status.as_str()), (Route::Settings, copy::ERASE_CHECK_TOO_LONG));
+
+    p.confirm_erase();
+    let (second, second_limit) = (take(0), take(0));
+    let late = std::thread::spawn(stuck.run).join().unwrap();
+    p.apply(late);
+    assert!(kept(&p), "the answer to the first try");
+    assert_eq!(p.st.view.ui.status, copy::ERASE_CHECKING);
+    let answer = std::thread::spawn(second.run).join().unwrap();
+    p.apply(answer);
+    assert!(p.st.ident.is_none() && p.saved().is_none());
+    let status = p.st.view.ui.status.clone();
+    let limit = std::thread::spawn(second_limit.run).join().unwrap();
+    p.apply(limit);
+    assert_eq!(p.st.view.ui.status, status, "its time limit comes to nothing");
+}
+
+/// The saved key does not open for the write: the user who asked for it is told once, and
+/// Settings does not say "Saving" for ever.
+#[test]
+fn a_write_whose_key_does_not_open_says_so() {
+    for there in [false, true] {
+        let off = BackupFields { key_cloud_backup: None, key_backup_written_here: None, ..on(X) };
+        let (mut p, mem) = Phone::open(X, off, |mem| if there { mem.put(&record(X), false) });
+        keychain::delete_secret(p.account).unwrap();
+        p.switch(true);
+        let kept = format!("{} {}", copy::GOOGLE_KEY_NOT_OPEN, copy::GOOGLE_NOT_READY_COPY_KEPT);
+        let note = if there { kept.as_str() } else { copy::GOOGLE_KEY_NOT_OPEN };
+        assert_eq!((p.note(), p.st.view.ui.toast_text.as_str()), (note, copy::GOOGLE_TURN_ON_FAILED), "there={there}");
+        assert!(stores(&mem).is_empty() && p.fields().key_cloud_backup == Some(true), "there={there}: it waits");
+        p.st.view.ui.toast_text.clear();
+        for _ in 0..3 {
+            p.resume();
+        }
+        assert_eq!((p.note(), p.st.view.ui.toast_text.as_str()), (note, ""), "there={there}: said once");
+        // Not the user's: the backup that is on tries by itself, and only Settings says it.
+        let (mut p, _mem) = Phone::real(None, on(X));
+        p.import(X);
+        keychain::delete_secret(p.account).unwrap();
+        p.work();
+        assert_ne!(p.st.view.ui.toast_text, copy::GOOGLE_TURN_ON_FAILED);
+    }
 }
 
 /// What must be remembered cannot be saved: nothing is deleted, and a line says so.

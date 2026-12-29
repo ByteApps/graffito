@@ -134,7 +134,7 @@ class GoogleBackupLargeFontTest {
             s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.NO_THANKS)), "No thanks")
         }
         launch("modal-replace-google-backup")
-        s.scrollToTheEnd(Ids.MODAL_REPLACE_GOOGLE_BACKUP, "This phone's Google backup holds a different key. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.")
+        s.scrollToTheEnd(Ids.MODAL_REPLACE_GOOGLE_BACKUP, "This phone's Google backup holds a different key, or a copy Graffito can't read. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.")
         s.tap(Ids.CONFIRM_REPLACE_CLOUD_BACKUP, ui(UiAction.ConfirmReplaceCloudBackup))
         s.tap(Ids.CANCEL_CLOUD_BACKUP_QUESTION, ui(UiAction.CancelCloudBackupQuestion))
         launch("modal-remove-other-google-backup")

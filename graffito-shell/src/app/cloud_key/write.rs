@@ -217,6 +217,9 @@ pub(super) struct Queue {
     ask_is_over: bool,
 }
 
+/// How long a confirmed erase waits for the look at the saved key.
+const ERASE_LOOK_WAIT: Duration = Duration::from_secs(10);
+
 impl Queue {
     /// At the start: a marker on disk is an earlier process's.
     pub(super) fn of(fields: &BackupFields) -> Queue {
@@ -288,7 +291,8 @@ impl State {
         let kept_out = on && stamp.fresh && self.backup_key().is_some() && other.is_some();
         if self.keys.cloud.queue.tell_if_kept_out && kept_out {
             self.keys.cloud.queue.tell_if_kept_out = false;
-            show_toast(&mut self.view, copy::GOOGLE_NOT_BACKED_UP);
+            let unreadable = matches!(stamp.state, Entry::Foreign(_));
+            show_toast(&mut self.view, if unreadable { copy::GOOGLE_NOT_BACKED_UP_UNREADABLE } else { copy::GOOGLE_NOT_BACKED_UP });
         }
     }
 
@@ -353,8 +357,12 @@ impl State {
         let (mut toast, mut replace) = (None, None);
         match (job, ended) {
             (_, None) => queue.rest = true,
-            (_, Some(Ended::KeyNotOpen | Ended::Cleared(BackupClear::OwnKeyNotOpen))) => {
+            (job, Some(Ended::KeyNotOpen | Ended::Cleared(BackupClear::OwnKeyNotOpen))) => {
                 queue.shut = (true, queue.shut.1.saturating_add(1));
+                if let Job::Write { id, .. } = job {
+                    failed = by_user && fields.key_backup_id == Some(id) && fields.key_cloud_backup == Some(true);
+                    queue.by_user = false;
+                }
             }
             (Job::Write { id, .. }, Some(Ended::Wrote(did))) => {
                 let still = fields.key_backup_id == Some(id) && fields.key_cloud_backup == Some(true);
@@ -647,8 +655,14 @@ impl State {
         self.keys.cloud.verified.or(self.keys.cloud.fields.key_backup_id)
     }
 
-    pub(in crate::app) fn erase_is_waiting(&self) -> bool {
-        self.keys.cloud.erasing.is_some()
+    /// A confirmed erase still looks at the saved key; the tap that asks gets a line.
+    pub(in crate::app) fn erase_is_waiting(&mut self) -> bool {
+        let waits = self.keys.cloud.erasing.is_some();
+        if waits {
+            println!("cb: reset-identity waits");
+            self.view.ui.status = copy::ERASE_CHECKING.into();
+        }
+        waits
     }
 
     /// A confirmed erase, where the key may have a copy in the backup: that one goes only
@@ -658,22 +672,35 @@ impl State {
         let looks = self.shows_google_backup() && !self.view.onboarding.key_lost;
         let Some(id) = self.saved_key_id().filter(|_| looks) else { return false };
         self.view.ui.show_reset_confirm = false; // answered; a second tap finds no question
-        self.keys.cloud.erasing = Some(self.erase_mark());
+        self.view.ui.status = copy::ERASE_CHECKING.into();
+        self.keys.cloud.erase_turn += 1;
+        let turn = self.keys.cloud.erase_turn;
+        self.keys.cloud.erasing = Some((turn, self.erase_mark()));
         let vault = Vault::here();
-        boot_keys::look_at_saved_key(&self.poster, move || vault.opens(id), move |s, opens| s.finish_erase(id, opens));
+        boot_keys::look_at_saved_key(&self.poster, move || vault.opens(id), move |s, opens| s.finish_erase(turn, id, opens));
+        boot_keys::end_erase_look_after(&self.poster, ERASE_LOOK_WAIT, turn);
         true
     }
 
     /// Any answer but "it opens and is this key" leaves the copy, and the erase goes on.
     /// Only for the wallet and the screen it was confirmed on.
-    fn finish_erase(&mut self, id: BackupId, opens: bool) {
-        let Some(mark) = self.keys.cloud.erasing.take() else { return };
+    fn finish_erase(&mut self, turn: u64, id: BackupId, opens: bool) {
+        let Some((_, mark)) = self.keys.cloud.erasing.take_if(|(t, _)| *t == turn) else { return };
         if mark != self.erase_mark() {
             println!("cb: reset-identity stale-drop");
             self.view.ui.status = copy::KEYS_NOT_ERASED.into();
             return;
         }
         self.erase_wallet(opens && self.saved_key_id() == Some(id));
+    }
+
+    /// The key store does not answer. The erase would call the same one on this thread, so
+    /// it ends here, and an answer that still comes finds its turn gone.
+    pub(in crate::app) fn erase_look_timed_out(&mut self, turn: u64) {
+        if self.keys.cloud.erasing.take_if(|(t, _)| *t == turn).is_some() {
+            println!("cb: reset-identity look timed out");
+            self.view.ui.status = copy::ERASE_CHECK_TOO_LONG.into();
+        }
     }
 
     /// Whether the erase has to say that it leaves a copy where it is.
@@ -760,7 +787,7 @@ impl State {
         let ours = f.key_backup_id == Some(id);
         let chosen = choice(f).filter(|_| ours).map(|c| c.1);
         let there = stamp.state == Entry::Live(id);
-        let shut = self.keys.cloud.queue.shut.0;
+        let shut = self.look(stamp).shut;
         let gave_up = self.keys.cloud.queue.misses >= MISSES;
         let availability = stamp.availability;
         let available = availability == Availability::Available;
@@ -776,10 +803,12 @@ impl State {
         let for_the_lock = chosen == Some(true) && no_lock && (goes || cleared);
         let removing = chosen == Some(false) && goes && availability != Availability::NoPlayServices;
         let removed = chosen == Some(false) && cleared && f.key_backup_unsettled.is_none();
+        let kept;
         let note = match availability {
             _ if for_the_lock && goes => copy::GOOGLE_REMOVING_NO_LOCK,
             _ if for_the_lock => copy::GOOGLE_REMOVED_NO_LOCK,
             _ if removing => copy::GOOGLE_REMOVING,
+            _ if other_key && matches!(stamp.state, Entry::Foreign(_)) => copy::GOOGLE_UNREADABLE,
             _ if other_key => copy::GOOGLE_DIFFERENT_KEY,
             _ if removed && availability.answered() => copy::GOOGLE_REMOVED,
             Availability::NotReady if there => {
@@ -805,6 +834,11 @@ impl State {
             Availability::NoScreenLock => copy::GOOGLE_NO_LOCK_SETTINGS,
             Availability::Available => match chosen {
                 Some(true) if gave_up => copy::GOOGLE_NOT_KNOWN,
+                Some(true) if shut && !there => copy::GOOGLE_KEY_NOT_OPEN,
+                Some(true) if shut && f.key_backup_unsettled == Some(Unsettled::Write(id)) => {
+                    kept = format!("{} {}", copy::GOOGLE_KEY_NOT_OPEN, copy::GOOGLE_NOT_READY_COPY_KEPT);
+                    &kept
+                }
                 Some(true) if !there || f.key_backup_unsettled == Some(Unsettled::Write(id)) => copy::GOOGLE_SAVING,
                 Some(true) => copy::GOOGLE_ON_SETTINGS,
                 None if there => copy::GOOGLE_COPY_FROM_BEFORE,
@@ -844,6 +878,7 @@ struct Shown {
 fn first_run_words(stamp: BackupStamp, on: bool, off_before: bool, kept_out: bool) -> Shown {
     let note = match stamp.availability {
         _ if !stamp.fresh => copy::GOOGLE_CHECKING,
+        Availability::Available if on && kept_out && matches!(stamp.state, Entry::Foreign(_)) => copy::GOOGLE_FIRST_RUN_UNREADABLE,
         Availability::Available if on && kept_out => copy::GOOGLE_FIRST_RUN_OTHER_KEY,
         Availability::Available if on => copy::GOOGLE_ON_FIRST_RUN,
         Availability::Available if off_before => copy::GOOGLE_TURNED_OFF_EARLIER,
