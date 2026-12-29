@@ -55,7 +55,8 @@ use crate::notebook_keys::NotebookKeys;
 use crate::notebook_pay::{After, Stays};
 use crate::notebook_scan::{FullScan, NotebookScan};
 use crate::notebook_state::{
-    coins_to_spend, lacking, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, WhyNew,
+    coins_to_spend, lacking, spends_the_same, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session,
+    WhyNew,
 };
 use crate::notebook_store::{Book, Change, Entry, Missing, Moment, SentAs, StoreError, ToSend};
 use crate::notebook_tx::{sign, signed_vsize};
@@ -155,10 +156,13 @@ pub enum Refusal {
     /// More coins than one end takes. They are joined first
     /// ([`join_before_end`](crate::notebook_pay::join_before_end)), and the end comes after that.
     JoinFirst,
-    /// The end waits until this coin, which the notebook paid to itself, is in a block. If its
-    /// transaction never gets into one, the way out is that of the journal, [`Book::give_up`].
+    /// The end waits until this coin, which the notebook paid to itself, is in a block. The way out
+    /// of a long wait is a higher fee ([`speed_up`]). [`Book::give_up`] is none as long as the
+    /// server has the transaction: it refuses what the server has had since the book was opened.
+    /// If the server dropped it, it is given up after the book is opened again.
     WaitForABlock(Coin),
-    /// Only the newest note can be replaced.
+    /// Only the newest note can be replaced, only the last version of what was sent, and nothing
+    /// that another transaction spends from.
     NotTheNewest,
     /// It is in a block.
     InABlock,
@@ -306,7 +310,7 @@ impl Prepared {
         self.starts_chain
     }
 
-    /// The note whose place it takes.
+    /// The one whose place it takes.
     pub fn replaces(&self) -> Option<&Txid> {
         self.replaces.as_ref()
     }
@@ -316,7 +320,7 @@ impl Prepared {
         self.after
     }
 
-    /// The coins that stay behind. Always empty for a note and a payment.
+    /// The coins that stay behind. Always empty for a note, a payment and a higher fee.
     pub fn stays(&self) -> &Stays {
         &self.stays
     }
@@ -404,10 +408,16 @@ pub fn write<'a, T: Transport>(
 /// same input 0 and all other coins of it, the same change address (8.11). So only one of the two
 /// can be in a block, and the chain stays one. `note` is the one the person chose.
 ///
-/// Also for a card or card hash that is the newest step. Not for a payment or an end.
+/// Also for a card or card hash that is the newest step, and for what
+/// [`crate::notebook_pay`] made: a payment with the same payee and amount, and coins that move
+/// inside the notebook (4.6). Not for an end: what is left of it is paid to somebody, and would get
+/// less than the person confirmed.
+///
+/// The caller shows the facts again. [`Prepared::after`] can be another one than before: a
+/// payment that needs more coins may now spend the newest one.
 pub fn speed_up<T: Transport>(
     from: &Writer<'_, T>,
-    book: &Book,
+    book: &mut Book,
     note: &Txid,
     fee_rate: FeeRate,
 ) -> Result<Prepared, Refusal> {
@@ -418,21 +428,34 @@ pub fn speed_up<T: Transport>(
     if scanned.height.is_some() {
         return Err(Refusal::InABlock);
     }
+    let not_replaceable = Refusal::Build(BuildError::NotReplaceable);
+    if matches!(scanned.class, Class::End { .. }) {
+        return Err(not_replaceable);
+    }
     let is_newest = matches!(chain, OpenChain::At(newest) if split_outpoint(&newest).0 == *note);
     let builds_on_it = |tx: &ParsedTx| tx.inputs().iter().any(|input| split_outpoint(&input.spends).0 == *note);
-    if !is_newest || from.scan.transactions.values().any(|t| builds_on_it(&t.tx)) {
+    // What is no step stands beside the chain, or stopped it.
+    let has_its_place = is_newest || !scanned.class.is_step();
+    if !has_its_place || from.scan.transactions.values().any(|t| builds_on_it(&t.tx)) {
         return Err(Refusal::NotTheNewest);
     }
     // Never the bytes of the server: these are signed again.
-    let entry = book.journal().iter().find(|entry| entry.txid() == *note).ok_or(Refusal::NotFromHere)?;
+    let at = book.journal().iter().position(|entry| entry.txid() == *note).ok_or(Refusal::NotFromHere)?;
+    let entry = book.journal()[at].clone();
     let old = entry.transaction();
-    let not_replaceable = Refusal::Build(BuildError::NotReplaceable);
-    let index = entry.change_index().ok_or(not_replaceable.clone())?;
-    let least = from.least_rate(entry, &coins)?;
+    if book.journal()[at + 1..].iter().any(|later| spends_the_same(later.transaction(), old)) {
+        return Err(Refusal::NotTheNewest);
+    }
+    let paid = from.paid(&entry, &coins)?;
+    let least = paid.least_rate()?;
     // The rate itself: the fee for 1,000 vB.
     if fee_rate.fee(1_000) < least {
         return Err(Refusal::FeeTooLow { least });
     }
+    if entry.meant() == SentAs::Payment {
+        return crate::notebook_pay::again(from, book, Old { entry, chain, coins, paid, of }, fee_rate);
+    }
+    let index = entry.change_index().ok_or(not_replaceable.clone())?;
 
     let network = from.keys.notebook().network();
     let card = match CardRecord::of(old, network) {
@@ -637,12 +660,10 @@ impl<T: Transport> Writer<'_, T> {
         (tip < bitcoin::absolute::LOCK_TIME_THRESHOLD).then_some(tip)
     }
 
-    /// The least fee rate, in sats for 1,000 vB, with which nodes take a replacement: that of the
-    /// old one and [`MORE_PER_KVB`]. The new one is not smaller than the old one, so its fee is
-    /// then higher by what BIP-125 asks for as well. The size is that of the signatures this
-    /// device makes, the same each time: the journal has none, and those of a server can be padded
-    /// or cut without another id.
-    fn least_rate(&self, entry: &Entry, coins: &[Coin]) -> Result<u64, Refusal> {
+    /// What a transaction of this device paid. The size is that of the signatures this device
+    /// makes, the same each time: the journal has none, and those of a server can be padded or cut
+    /// without another id.
+    fn paid(&self, entry: &Entry, coins: &[Coin]) -> Result<FeePaid, Refusal> {
         let old = entry.transaction();
         let spent = old.inputs().iter().map(|input| coins.iter().find(|coin| coin.outpoint == input.spends));
         let spent: Vec<Coin> = spent.map(|coin| coin.copied()).collect::<Option<_>>().ok_or(BuildError::UnknownCoin)?;
@@ -652,9 +673,48 @@ impl<T: Transport> Writer<'_, T> {
         }
         let size = signed_vsize(self.keys.notebook(), self.material, entry.unsigned(), &spent);
         let size = size.map_err(|_| Refusal::NotSigned)?;
-        let rate = fee.and_then(|fee| Some(fee.checked_mul(1_000)?.div_ceil(size.max(1))));
-        Ok(rate.and_then(|rate| rate.checked_add(MORE_PER_KVB)).ok_or(BuildError::Amounts)?)
+        Ok(FeePaid { fee: fee.ok_or(BuildError::Amounts)?, size })
     }
+}
+
+/// The fee and the size in vB of what is replaced.
+#[derive(Clone, Copy)]
+pub(crate) struct FeePaid {
+    fee: u64,
+    size: u64,
+}
+
+impl FeePaid {
+    /// The least fee rate, in sats for 1,000 vB, with which nodes take a replacement: that of the
+    /// old one and [`MORE_PER_KVB`]. For one that is not smaller than the old one its fee is then
+    /// higher by what BIP-125 asks for as well; for the others see [`Self::is_enough`].
+    fn least_rate(self) -> Result<u64, BuildError> {
+        let rate = self.fee.checked_mul(1_000).map(|fee| fee.div_ceil(self.size.max(1)));
+        rate.and_then(|rate| rate.checked_add(MORE_PER_KVB)).ok_or(BuildError::Amounts)
+    }
+
+    /// Whether the fee is higher by [`MORE_PER_KVB`] for its own size (BIP-125, rules 3 and 4). A
+    /// payment that has no change any more is smaller, so a higher rate alone does not say it.
+    pub(crate) fn is_enough(self, new: &Unsigned) -> Result<(), Refusal> {
+        let more = (MORE_PER_KVB * new.vsize()).div_ceil(1_000);
+        let least = self.fee.checked_add(more).ok_or(BuildError::Amounts)?;
+        if new.fee() >= least {
+            return Ok(());
+        }
+        let rate = least.checked_mul(1_000).ok_or(BuildError::Amounts)?.div_ceil(new.vsize().max(1));
+        Err(Refusal::FeeTooLow { least: rate })
+    }
+}
+
+/// A transaction without a text that is replaced.
+pub(crate) struct Old {
+    pub(crate) entry: Entry,
+    /// With it. [`crate::notebook_pay::again`] goes back from there.
+    pub(crate) chain: OpenChain,
+    /// As if it had not been made.
+    pub(crate) coins: Vec<Coin>,
+    pub(crate) paid: FeePaid,
+    pub(crate) of: Moment,
 }
 
 // --- what the coins rest on ---

@@ -426,7 +426,18 @@ link the coins they spend, as in every wallet. A transaction that carries a text
 
 **Raising the fee.** The replacement keeps **all** coins of the payment it replaces. If it kept none, both could be
 confirmed, and the payee would be paid twice. Further coins are added in the order of step 1. If they are not enough and
-the newest coin is needed, it becomes input 0 and the record is added (step 2).
+the newest coin is needed, it becomes input 0 and the record is added (step 2). Not while that coin waits: nodes need not
+take a replacement with a further waiting coin (BIP-125, rule 2). A payment that has the record keeps it, and its input 0
+(8.11). The payee, the amount and the change address stay. The fee is higher than the old one by what nodes ask for the new
+size, also when the payment has no change any more and is smaller.
+
+A transaction that moves coins (the emptying step, a join before the end, or a coin that the app pays to the notebook, 4.2)
+is replaced by one with **exactly** the same coins and the same address. Only the amount gets smaller, and what is left
+still pays for itself. Coins are never chosen again for it: another choice could leave out all of the old ones, and both
+would be confirmed.
+
+A transaction that another one spends from is not replaced, and an end is not either: what its last payout gets would no
+longer be what the owner confirmed.
 
 ## 5. Public text
 
@@ -537,6 +548,12 @@ little (4.6), the end takes the largest and the others stay behind as well.
 
 A confirmed spend that is no step breaks the chain (9.3), and nobody can tell whether the owner meant it. The end record
 says that the owner did.
+
+**Coins that a waiting transaction spends.** A payment without a change, or a transaction of another wallet with the same
+phrase, leaves no coin that the end could wait for. The end does not wait for it: it might never get into a block. If it is
+dropped, its coins are back in the closed notebook. So the app names each such coin before the end and before a join, apart
+from the sum of what stays. It leaves out those that a waiting transaction spends which the end itself is built on: they
+cannot come back once the end is in a block.
 
 ### 6.4 Order of checks and results
 

@@ -48,6 +48,8 @@ app-core/src/notebook_pay_tests.rs
 # The contact cards of a notebook: records and hands over the own one, decides about one that comes in, and drives the walk along a contact's chain.
 app-core/src/notebook_cards.rs
 app-core/src/notebook_cards_tests.rs
+# All of it with throwaway phrases against a real node: what it signs, the node checks.
+app-core/tests/notebook_node.rs
 app-core/src/compose.rs
 app-core/src/confirm.rs
 # Key import, and the PSBT built for signing and validated after it.
