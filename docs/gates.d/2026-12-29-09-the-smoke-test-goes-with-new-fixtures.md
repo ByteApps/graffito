@@ -1,0 +1,1 @@
+- 2026-12-29: A pull request that adds fixtures runs `ShellContractSmokeTest` on the emulator before it is pushed, beside the tour. It loads every fixture through the bridge; it counted on a log that keeps 256 actions, and only GitHub found that there are more fixtures now. A test never relies on the length of a log with a limit: it clears the log first.

@@ -18,19 +18,17 @@ final class ShellContractTests: XCTestCase {
             XCTAssertTrue(names.contains(anchor), anchor)
         }
         let app = try GraffitoApp.newFixture(name: names[0])
-        var sent = 0
-        for name in names {
+        for (sent, name) in names.enumerated() {
             try app.loadFixture(name: name)
             _ = app.route()
             let home = app.home()
             XCTAssertFalse(home.notebookTitle.isEmpty, name)
 
             let action = Action.home(.openNote(String(sent)))
+            // The log keeps the newest 256, and there are more fixtures than that.
+            app.clearDispatched()
             app.dispatch(action: action)
-            sent += 1
-            let log = app.dispatched()
-            XCTAssertEqual(log.count, sent, name)
-            XCTAssertEqual(log.last, action, name)
+            XCTAssertEqual(app.dispatched(), [action], name)
         }
     }
 
