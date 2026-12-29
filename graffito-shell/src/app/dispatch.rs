@@ -188,6 +188,7 @@ impl State {
             ImportKeyAction::ImportConfirm(a0) => self.on_import_confirm(a0.as_str()),
             ImportKeyAction::ImportFile => self.on_import_file(),
             ImportKeyAction::PasteImport => self.on_paste_import(),
+            ImportKeyAction::ImportFieldLeft => self.on_import_field_left(),
             // The Slint `run()` still hand-wires its own (see the header);
             // the native driver opens the overlay here, like the other scans.
             ImportKeyAction::ImportScan => {

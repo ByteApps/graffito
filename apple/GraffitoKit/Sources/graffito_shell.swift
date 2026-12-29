@@ -16473,6 +16473,13 @@ public enum ImportKeyAction: Equatable, Hashable {
      * Slint callback `paste-import`.
      */
     case pasteImport
+    /**
+     * The import field lost the focus, or the user closed the keyboard over
+     * it. Native only (no Slint callback). It changes no text and answers
+     * nothing; with the new notebooks on, the feedback may then say that
+     * eight words may be a card's check words.
+     */
+    case importFieldLeft
 
 
 
@@ -16506,6 +16513,8 @@ public struct FfiConverterTypeImportKeyAction: FfiConverterRustBuffer {
         
         case 5: return .pasteImport
         
+        case 6: return .importFieldLeft
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -16534,6 +16543,10 @@ public struct FfiConverterTypeImportKeyAction: FfiConverterRustBuffer {
         
         case .pasteImport:
             writeInt(&buf, Int32(5))
+        
+        
+        case .importFieldLeft:
+            writeInt(&buf, Int32(6))
         
         }
     }

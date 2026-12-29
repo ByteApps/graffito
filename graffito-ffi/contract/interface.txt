@@ -1263,6 +1263,7 @@ enum ImportKeyAction
   ImportScan
   ImportFile
   PasteImport
+  ImportFieldLeft
 enum ImportQuestion
   None
   PublishedPhrase

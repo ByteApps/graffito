@@ -558,6 +558,9 @@ pub struct State {
     pub(in crate::app) asks_before_import: bool,
     /// `BootOptions::asks_import_questions`.
     pub(in crate::app) asks_import_questions: bool,
+    /// The text in the import field was pasted or scanned, not typed. Used up
+    /// by the `ImportChanged` that follows it.
+    pub(crate) import_arrived: bool,
     /// The user's saved choice (config.json "ask_to_unlock"); `None` = never
     /// chosen, which is on. What counts is [`State::asks_to_unlock`].
     pub(in crate::app) ask_to_unlock_saved: Option<bool>,
@@ -1611,6 +1614,7 @@ impl State {
             can_ask_to_unlock: false,
             asks_before_import: false,
             asks_import_questions: false,
+            import_arrived: false,
             ask_to_unlock_saved: None,
             ask_off: AskOff::Idle,
             saved_key_present: false,
@@ -2086,6 +2090,8 @@ mod nbk_contract_tests;
 mod nbk_cards_contract_tests;
 #[cfg(test)]
 mod nbk_write_contract_tests;
+#[cfg(test)]
+mod import_hint_tests;
 #[cfg(test)]
 mod saved_once_tests;
 

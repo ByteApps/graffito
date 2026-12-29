@@ -14,8 +14,10 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
+import androidx.lifecycle.Lifecycle
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -32,6 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.ImportKeyAction
 import uniffi.graffito_shell.NoteAction
 import uniffi.graffito_shell.QuizAction
 import uniffi.graffito_shell.SettingsAction
@@ -52,6 +55,8 @@ class KeyboardInsetsTest {
     private var previousHardKeyboardIme: String? = null
     private var previousFontScale: String? = null
     private var fontScaled = false
+    /** Longer than the wait after which a closed keyboard counts. */
+    private val QUIET_MS = 1_500L
 
     @Before fun forceSoftKeyboard() {
         previousHardKeyboardIme = TestEnv.getSetting("secure", "show_ime_with_hard_keyboard")
@@ -160,6 +165,41 @@ class KeyboardInsetsTest {
      * The compose fixtures show no "not enough funds" notice, so the bar here is the plain one; the double count did
      * not depend on the bar's height (the keyboard alone, 906 px, was subtracted twice).
      */
+    /**
+     * Closing the keyboard over the import field says once that the field was left; the open page, the keyboard on its
+     * way up and going to the background say nothing. A keyboard of another height is in `KeyboardClosedTest`.
+     */
+    @Test fun closingTheKeyboardOverTheImportFieldIsLeavingItOnce() {
+        val left: Action = Action.ImportKey(ImportKeyAction.ImportFieldLeft)
+        fun sent() = model.app.dispatched().count { it == left }
+        launch("import-key")
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).assertIsDisplayed()
+        SystemClock.sleep(QUIET_MS)
+        assertEquals("an open page", 0, sent())
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).settledClick(rule)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextInput("abandon")
+        forceKeyboardUp()
+        assertTrue("the keyboard did not come up", imeVisibleNow())
+        SystemClock.sleep(QUIET_MS)
+        assertEquals("the keyboard is up", 0, sent())
+        TestEnv.systemBack()
+        rule.waitUntil(10_000) { sent() == 1 }
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).assertIsFocused()
+        SystemClock.sleep(QUIET_MS)
+        assertEquals("one closing", 1, sent())
+        assertEquals("no text goes with it, and no other one was sent", 1, model.app.inputs().size)
+
+        forceKeyboardUp()
+        assertTrue("the keyboard did not come up again", imeVisibleNow())
+        SystemClock.sleep(QUIET_MS)
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        SystemClock.sleep(QUIET_MS)
+        assertEquals("the app went to the background", 1, sent())
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        SystemClock.sleep(QUIET_MS)
+        assertEquals("and came back", 1, sent())
+    }
+
     @Test fun composeNoteFieldStaysAboveTheKeyboardPublic() {
         launch("compose-public")
         fieldStaysAboveKeyboard(Ids.COMPOSE_TEXT)

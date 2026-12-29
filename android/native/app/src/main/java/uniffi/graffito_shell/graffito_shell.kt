@@ -14460,6 +14460,15 @@ sealed class ImportKeyAction {
     object PasteImport : ImportKeyAction()
     
     
+    /**
+     * The import field lost the focus, or the user closed the keyboard over
+     * it. Native only (no Slint callback). It changes no text and answers
+     * nothing; with the new notebooks on, the feedback may then say that
+     * eight words may be a card's check words.
+     */
+    object ImportFieldLeft : ImportKeyAction()
+    
+    
 
     
 
@@ -14485,6 +14494,7 @@ public object FfiConverterTypeImportKeyAction : FfiConverterRustBuffer<ImportKey
             3 -> ImportKeyAction.ImportScan
             4 -> ImportKeyAction.ImportFile
             5 -> ImportKeyAction.PasteImport
+            6 -> ImportKeyAction.ImportFieldLeft
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -14522,6 +14532,12 @@ public object FfiConverterTypeImportKeyAction : FfiConverterRustBuffer<ImportKey
                 4UL
             )
         }
+        is ImportKeyAction.ImportFieldLeft -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: ImportKeyAction, buf: ByteBuffer) {
@@ -14546,6 +14562,10 @@ public object FfiConverterTypeImportKeyAction : FfiConverterRustBuffer<ImportKey
             }
             is ImportKeyAction.PasteImport -> {
                 buf.putInt(5)
+                Unit
+            }
+            is ImportKeyAction.ImportFieldLeft -> {
+                buf.putInt(6)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

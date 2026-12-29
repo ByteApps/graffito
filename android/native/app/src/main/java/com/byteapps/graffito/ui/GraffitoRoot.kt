@@ -573,6 +573,7 @@ fun GraffitoContent(
                         dispatch(Action.ImportKey(ImportKeyAction.ImportChanged(RedactedSecret(it))))
                         n
                     },
+                    onLeft = { dispatch(Action.ImportKey(ImportKeyAction.ImportFieldLeft)) },
                     onPaste = { dispatch(Action.ImportKey(ImportKeyAction.PasteImport)) },
                     // Opens the capture-proof scanner; Rust decodes the key and puts it in the field like a paste.
                     onScan = { dispatch(Action.ImportKey(ImportKeyAction.ImportScan)) },
