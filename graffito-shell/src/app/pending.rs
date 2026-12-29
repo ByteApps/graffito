@@ -3255,7 +3255,8 @@ pub fn update_spending_ui(&mut self) {
 mod epoch_tests {
     use super::*;
 
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // One lock for every test that empties the shared queue.
+    use super::super::funding_activation_tests::LOCK;
 
     fn state(epoch: u64) -> State {
         let mut st = State::stub(

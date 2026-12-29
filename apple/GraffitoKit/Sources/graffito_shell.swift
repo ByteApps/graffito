@@ -17169,8 +17169,10 @@ public func FfiConverterTypeModalsAction_lift(_ buf: RustBuffer) throws -> Modal
 
 
 /**
- * The new notebooks. Native-only: no Slint twin. NOTHING ANSWERS THESE YET: the shell takes them
- * and changes no view, whatever `NbkListView::offered` says, until the engine is wired in.
+ * The new notebooks. Native-only: no Slint twin. Without
+ * `NbkListView::offered` none of them does anything. With it, `RefreshList`, `Unlock`, `Open`,
+ * `Refresh` and `SearchAgain` have an effect; the others are taken and change no view yet. The
+ * client sends `RefreshList` when it shows the list: nothing is asked of a server by itself.
  * `number` is `NbkRow::number`, never a place in the list.
  */
 

@@ -747,6 +747,50 @@ fn a_refresh_asks_the_pending_change_indexes() {
     assert_eq!(book, saved);
 }
 
+/// The book was saved and the result of the same scan was not. The next refresh starts from the
+/// result before that one, and what the book has as used is not a next address any more.
+#[test]
+fn a_refresh_asks_what_only_the_book_has_as_used() {
+    let mut chain = confirmed(&three_notes());
+    let (old, mut book) = scan(&chain);
+    chain.txs.push((from_outside(5, vec![pay(mine(RECEIVE, 3), 700)]), Some(101)));
+    chain.txs.push((from_outside(6, vec![pay(mine(CHANGE, 3), 800)]), Some(101)));
+    let lost = refresh(&chain, &mut book, &old, 0);
+    assert_eq!(coins(&lost), [(0, 3, 700), (1, 2, 20_000), (1, 3, 800)]);
+    let again = refresh(&chain, &mut book, &old, 0);
+    assert_eq!(coins(&again), coins(&lost));
+}
+
+/// An own transaction that never reached the network leaves its change used for ever: one
+/// question more each time, and no search of everything.
+#[test]
+fn a_change_that_was_never_paid_costs_one_question() {
+    let chain = confirmed(&three_notes());
+    let (mut last, mut book) = scan(&chain);
+    book.mark_used(CHANGE, 3, false).unwrap();
+    let saved = book.clone();
+    for _ in 0..2 {
+        last = refresh(&chain, &mut book, &last, 0);
+        let places = [(0, 0), (0, 1), (0, 3), (0, 5), (1, 2), (1, 3), (1, 4)];
+        assert_eq!(asked(&chain.requests()), BTreeSet::from(places));
+        assert_eq!(book, saved);
+    }
+}
+
+/// The other way round: the result was kept and the book was not. No address that the result
+/// has as paid is given again, also not one whose coin is spent, which no refresh asks.
+#[test]
+fn a_refresh_with_an_older_book_gives_no_paid_address_again() {
+    let txs = notes(6);
+    let (_, mut old) = scan(&confirmed(&txs[..2]));
+    let chain = confirmed(&txs);
+    let (new, right) = scan(&chain);
+    assert_eq!(old.next_change().unwrap(), 1);
+    refresh(&chain, &mut old, &new, 0);
+    assert_eq!(old.next_change().unwrap(), 6);
+    assert_eq!(old, right);
+}
+
 #[test]
 fn a_refresh_drops_a_waiting_payment_that_is_gone() {
     let txs = three_notes();

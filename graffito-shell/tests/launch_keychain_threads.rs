@@ -85,6 +85,9 @@ impl Host for GateHost {
     fn exclude_from_backup(&self, path: &Path) {
         self.inner.exclude_from_backup(path)
     }
+    fn keep_out_of_backup(&self, path: &Path) -> std::io::Result<()> {
+        self.inner.keep_out_of_backup(path)
+    }
 }
 
 #[test]
@@ -98,13 +101,15 @@ fn launch_asks_the_keychain_on_workers_only_and_not_at_all_once_stopped() {
 
     // Both boot branches (the presence probe, the auto-unlock), stopped and
     // live. The live legs are the control: the trace sees the same workers.
-    for (auto_unlock, stopped) in [(false, true), (true, true), (false, false), (true, false)] {
-        let leg = format!("auto_unlock={auto_unlock} stopped={stopped}");
+    // With the new notebooks too: they ask nothing and write nothing before the wallet is open.
+    let legs = [false, true].into_iter().flat_map(|nbk| [(false, true, nbk), (true, true, nbk), (false, false, nbk), (true, false, nbk)]);
+    for (auto_unlock, stopped, new_notebooks) in legs {
+        let leg = format!("auto_unlock={auto_unlock} stopped={stopped} new_notebooks={new_notebooks}");
         let dir = test_dir("launch-threads");
         std::fs::write(dir.join("config.json"), format!(r#"{{"auto_unlock": {auto_unlock}}}"#)).unwrap();
         let host = Arc::new(GateHost::default());
         let opts = DriverOptions {
-            boot: BootOptions { data_dir: Some(dir.clone()), network: Some("regtest".into()), ..Default::default() },
+            boot: BootOptions { data_dir: Some(dir.clone()), network: Some("regtest".into()), new_notebooks, ..Default::default() },
             offline: true,
             ..Default::default()
         };
@@ -137,6 +142,7 @@ fn launch_asks_the_keychain_on_workers_only_and_not_at_all_once_stopped() {
             // The iCloud pair, then the probe or the unlock.
             wait("every boot worker asked", || graffito_platform::trace::calling_threads().len() >= 3);
             wait("the boot check answered", || !d.views().onboarding.welcome_busy);
+            assert_eq!(d.views().nbk_list.offered, new_notebooks, "{leg}");
             let callers = graffito_platform::trace::calling_threads();
             assert!(!callers.contains(&me), "{leg}: a keychain call on the caller's thread");
             assert!(!callers.contains(&actor), "{leg}: a keychain call on the actor");
@@ -144,6 +150,8 @@ fn launch_asks_the_keychain_on_workers_only_and_not_at_all_once_stopped() {
             wait("the actor exited", || Arc::strong_count(&host) == 1);
         }
         graffito_platform::trace::stop();
+        let names = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        assert_eq!(names.filter(|n| n.starts_with("nbk")).count(), 0, "{leg}: a notebook file before a wallet is open");
         let _ = std::fs::remove_dir_all(&dir);
     }
     assert_eq!(graffito_shell::app::test_keychain::real_keychain_calls(), 0, "no real keychain call");

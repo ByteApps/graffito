@@ -216,6 +216,9 @@ impl Host for FfiHost {
     fn exclude_from_backup(&self, path: &Path) {
         graffito_platform::data_protection::exclude_from_backup(path)
     }
+    fn keep_out_of_backup(&self, path: &Path) -> std::io::Result<()> {
+        graffito_platform::data_protection::keep_out_of_backup(path)
+    }
     fn set_secure_screen(&self, on: bool) {
         self.0.set_secure_screen(on)
     }

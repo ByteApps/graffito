@@ -50,22 +50,31 @@ pub fn protect_data_dir(_dir: &std::path::Path) {
 /// Applied to the `store-*.json` files only; the flag lives on the file, so
 /// it must be re-applied after every temp-then-rename save
 /// (`save_store_file`).
-#[cfg(target_vendor = "apple")]
 pub fn exclude_from_backup(path: &std::path::Path) {
+    if let Err(e) = keep_out_of_backup(path) {
+        eprintln!("cb: backup-exclude failed err={e}");
+    }
+}
+
+/// [`exclude_from_backup`] for a caller that must not go on without the mark. On a folder it
+/// counts for all that is in it. Elsewhere than on Apple there is no such mark: the Android
+/// app has `allowBackup="false"`, and a build that turns that on needs a rule for the folder.
+#[cfg(target_vendor = "apple")]
+pub fn keep_out_of_backup(path: &std::path::Path) -> std::io::Result<()> {
     use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsExcludedFromBackupKey};
     unsafe {
         let s = NSString::from_str(&path.to_string_lossy());
         let url = NSURL::fileURLWithPath(&s);
         let yes = NSNumber::new_bool(true);
-        if let Err(e) = url.setResourceValue_forKey_error(Some(yes.as_ref()), NSURLIsExcludedFromBackupKey)
-        {
-            eprintln!("cb: backup-exclude failed err={e}");
-        }
+        url.setResourceValue_forKey_error(Some(yes.as_ref()), NSURLIsExcludedFromBackupKey)
+            .map_err(|e| std::io::Error::other(e.to_string()))
     }
 }
 
 #[cfg(not(target_vendor = "apple"))]
-pub fn exclude_from_backup(_path: &std::path::Path) {}
+pub fn keep_out_of_backup(_path: &std::path::Path) -> std::io::Result<()> {
+    Ok(())
+}
 
 /// The one iCloud KV entry the app writes: the device-level contacts list.
 #[cfg(target_vendor = "apple")]

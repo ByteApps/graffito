@@ -232,6 +232,7 @@ impl State {
         self.view.ui.pq_show_backup_confirm = false;
         // The text stays in its field, as a typed import always did.
         self.close_import_question();
+        self.lock_notebooks();
     }
 
     /// The imported quantum key leaves memory; it is known to be saved, so Sign

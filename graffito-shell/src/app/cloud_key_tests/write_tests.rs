@@ -1040,6 +1040,79 @@ fn an_erase_that_cannot_be_saved_does_not_start() {
     assert_eq!(p.st.view.ui.status, copy::ERASE_NOT_STARTED);
 }
 
+/// The key, the quantum key, the copy in the backup, a file of notes and one of the notebooks: whatever
+/// stays is told, each with its whole text, and a new wallet takes the line down.
+#[cfg(unix)]
+#[test]
+fn an_erase_tells_everything_that_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    for n in 0..32 {
+        let [seed, quantum, backup, file, notes] = [1, 2, 4, 8, 16].map(|bit| n & bit != 0);
+        let case = format!("seed={seed} quantum={quantum} backup={backup} file={file} notes={notes}");
+        let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+        let folder = p.dir.join("nbk-local");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("nbk-book-main-00000000-0.json"), "x").unwrap();
+        let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        if seed {
+            super::super::boot_keys::SEED_KEPT.with(|s| *s.borrow_mut() = Some(Ok(true)));
+        }
+        if quantum {
+            SCRIPTED_QUANTUM.with(|s| {
+                let mut s = s.borrow_mut();
+                let q = s.as_mut().unwrap();
+                (q.item, q.keeps) = (Ok(Some("a quantum key".to_string().into())), true);
+            });
+        }
+        if backup {
+            keychain::delete_secret(p.account).unwrap(); // it does not open for the look
+        }
+        if file {
+            allow(0o555);
+        }
+        // A folder is not deleted like a file, so the first one stays. The other goes all the same.
+        let kept = p.dir.join(if n % 3 == 0 { "store-x.json" } else { "notebooks-x.json.tmp" });
+        if notes {
+            std::fs::create_dir(&kept).unwrap();
+        }
+        let other = p.dir.join("store-y.json");
+        std::fs::write(&other, "x").unwrap();
+        p.erase();
+        if file {
+            allow(0o755);
+        }
+        assert_eq!((folder.exists(), kept.exists(), other.exists()), (file, notes, false), "{case}");
+        let said = p.st.view.ui.status.clone();
+        let keys = match (seed, quantum) {
+            (false, false) => "",
+            (true, false) => "Your wallet key could not be deleted.",
+            (false, true) => "Your quantum key could not be deleted.",
+            (true, true) => "Your wallet key and your quantum key could not be deleted.",
+        };
+        assert!(said.starts_with(keys) && said.contains("could not be deleted") == (seed || quantum), "{case}: {said}");
+        for (text, stays) in [(copy::ERASE_LEFT_BACKUP, backup), (copy::NOTE_FILES_LEFT, notes), (copy::NOTEBOOK_FILES_LEFT, file)] {
+            assert_eq!(said.matches(text).count(), stays as usize, "{case}: {said}");
+        }
+        assert_eq!(said.is_empty(), n == 0, "{case}: {said}");
+        assert_eq!(copy::is_erase_incomplete(&said), n != 0, "{case}");
+        assert!(p.st.ident.is_none() && p.st.view.ui.screen == Route::Onboarding, "{case}");
+        // The copy goes, or stays, whatever became of the files.
+        p.work();
+        assert_eq!((holds(&mem, X), is_cleared(&mem)), (backup, !backup), "{case}");
+    }
+}
+
+/// What must be remembered of the copy cannot be saved: the notebooks' files stay too.
+#[test]
+fn an_erase_that_does_not_start_keeps_the_notebooks() {
+    let (mut p, _mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+    let file = p.dir.join("nbk-index-main-00000000.json");
+    std::fs::write(&file, "x").unwrap();
+    Phone::no_more_saves(&p.dir);
+    p.erase();
+    assert_eq!((file.exists(), p.st.view.ui.status.as_str()), (true, copy::ERASE_NOT_STARTED));
+}
+
 /// The copy of a lost key may be the only one: erasing lists nothing, and its off is
 /// remembered.
 #[test]
@@ -1318,10 +1391,6 @@ fn every_text_that_turns_it_on_names_both_risks() {
     // What an answer removes is the first thing read.
     assert!(copy::GOOGLE_ASK_BODY_COPY_THERE.starts_with("No thanks removes the copy that is already there.\n\n"));
     assert_eq!(copy::GOOGLE_ASK_BODY_COPY_THERE.split_once("\n\n").unwrap().1, copy::GOOGLE_ASK_BODY);
-    for (seed, quantum) in [(true, true), (true, false), (false, true), (false, false)] {
-        let line = format!("{} {}", copy::erase_incomplete(seed, quantum), copy::ERASE_LEFT_BACKUP);
-        assert!(copy::is_erase_incomplete(line.trim()), "a new wallet takes it down: {line}");
-    }
 }
 
 // ---- after a panic ----

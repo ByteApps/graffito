@@ -543,6 +543,8 @@ fn a_second_tap_while_waiting_is_ignored() {
 /// public data, asks nothing.
 #[test]
 fn notebook_sends_scans_and_public_screens_ask_nothing() {
+    // The queue is shared by all tests of this process.
+    let _g = super::funding_activation_tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut st = funded();
     fill_draft(&mut st, "hello", true, None);
     st.payfrom_active_source = "notebook".into();

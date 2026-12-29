@@ -80,6 +80,9 @@ pub trait Host: Send + Sync {
     /// Mark `path` as excluded from device backups (the flag dies with each
     /// temp-then-rename save, so every store write re-applies it).
     fn exclude_from_backup(&self, path: &Path);
+    /// The same for a folder, with all in it, and with the error: the caller writes nothing there
+    /// without the mark (`nbk-local/` of the new notebooks).
+    fn keep_out_of_backup(&self, path: &Path) -> std::io::Result<()>;
     /// Hide (or stop hiding) the window from screenshots, screen recording
     /// and the task-switcher thumbnail while a secret is on screen. The
     /// native bridge routes `UiAction::SecureScreenChanged` here; the Slint
@@ -129,6 +132,8 @@ pub struct TestHost {
     clipboard: Mutex<Option<String>>,
     pick_error: Mutex<Option<String>>,
     pick_text: Mutex<Option<Zeroizing<String>>>,
+    /// `keep_out_of_backup` fails while this is set.
+    pub backup_mark_fails: std::sync::atomic::AtomicBool,
 }
 
 impl TestHost {
@@ -224,6 +229,13 @@ impl Host for TestHost {
     }
     fn exclude_from_backup(&self, _path: &Path) {
         self.rec(HostCall::ExcludeFromBackup);
+    }
+    fn keep_out_of_backup(&self, _path: &Path) -> std::io::Result<()> {
+        self.rec(HostCall::ExcludeFromBackup);
+        match self.backup_mark_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            true => Err(std::io::Error::other("a test")),
+            false => Ok(()),
+        }
     }
 }
 

@@ -191,6 +191,20 @@ impl NotebookScan {
         paid.chain([history_in(&asked.stats)]).max()
     }
 
+    /// Every address that this result has as paid, and whether in a block.
+    fn paid(&self) -> BTreeMap<(usize, u32), bool> {
+        let answered = self.addresses.values().map(|a| (a.place, history_in(&a.stats)));
+        let listed = self.transactions.values().flat_map(|t| {
+            let known = t.tx.outputs().iter().filter_map(|output| self.place_of(&output.script_pubkey));
+            known.map(|place| (place, if t.height.is_some() { History::Confirmed } else { History::Unconfirmed }))
+        });
+        let mut paid = BTreeMap::new();
+        for (place, history) in answered.chain(listed).filter(|(_, history)| *history != History::None) {
+            *paid.entry((place.chain as usize, place.index)).or_default() |= history == History::Confirmed;
+        }
+        paid
+    }
+
     pub(crate) fn network(&self) -> Network {
         self.network
     }
@@ -250,6 +264,12 @@ impl NotebookScan {
 ///
 /// An address that the book has as used and that no payment pays any more stays
 /// used: [`AddressBook::mark_gone`] is for the caller, who knows what it sent.
+///
+/// **The book and `before` are two files, and one can be older than the other**: a stop
+/// between the two writes, or a write that was refused. A refresh asks what only the book has
+/// as used, and the book gets what only `before` has as paid. The caller saves the book first
+/// all the same, and no result without its book: until the next scan an older book gives a
+/// paid address again.
 pub fn scan_notebook(
     source: &impl NotebookSource,
     notebook: &Notebook,
@@ -262,6 +282,12 @@ pub fn scan_notebook(
     if let Some(before) = before {
         if (before.network, &before.account) != (notebook.network(), &notebook.account_tag()?) {
             return Err(Error::Store("the last result belongs to another notebook".into()));
+        }
+        // One that the book has as used stays as it is: its payment can be gone.
+        for ((chain, index), confirmed) in before.paid() {
+            if !marked.is_used(chain, index) {
+                marked.mark_used(chain, index, confirmed)?;
+            }
         }
     }
     let mut walk = Walk::new(source, notebook, before, &[]);
@@ -496,6 +522,10 @@ impl<'a, S: NotebookSource> Walk<'a, S> {
         // What the app would show now can be an address that is given again.
         next.extend(book.next_top_up().ok().map(|i| (RECEIVE, i)));
         next.extend(book.next_change().ok().map(|i| (CHANGE, i)));
+        // What the book has as used is none of these any more. If the last result does not know
+        // the payment, that is an older one than the book's, or the payment never came.
+        let paid = before.paid();
+        next.extend(book.used().filter(|place| !paid.contains_key(place)));
 
         // Addresses of the notebook, derived here without asking.
         let mut near = BTreeMap::new();

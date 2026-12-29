@@ -1223,4 +1223,7 @@ impl graffito_shell::Host for SlintHost {
     fn exclude_from_backup(&self, path: &std::path::Path) {
         exclude_from_backup(path)
     }
+    fn keep_out_of_backup(&self, path: &std::path::Path) -> std::io::Result<()> {
+        graffito_platform::data_protection::keep_out_of_backup(path)
+    }
 }

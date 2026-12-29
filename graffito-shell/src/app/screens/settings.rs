@@ -529,6 +529,59 @@ pub fn resolve_core_rpc_creds<T>(base: &str, persist: bool, keychain_creds: Opti
     if persist { keychain_creds } else { session_creds }
 }
 
+/// Whether `login` was entered for `node`. One that an older build saved names
+/// no node: it is for the stored one, unless that was stored after it
+/// (`core_rpc_old_login_void`).
+fn login_is_for(login: &RpcLogin, node: &str, old_void: bool, stored_node: Option<&str>) -> bool {
+    match &login.node {
+        Some(n) => n == node,
+        None => !old_void && stored_node == Some(node),
+    }
+}
+
+fn login_is_for_stored_node(login: &RpcLogin, old_void: bool, stored_node: Option<&str>) -> bool {
+    stored_node.is_some_and(|node| login_is_for(login, node, old_void, stored_node))
+}
+
+/// Where the login of a network is: [`State::core_rpc_login_source`]. It was made when the owner
+/// asked, and the keychain is read later: a login entered in between names its own node, so it
+/// is still sent to no other. No `Debug`, as [`RpcLogin`].
+pub(in crate::app) struct LoginSource {
+    network: Network,
+    persist: bool,
+    /// `core_rpc_migrate_pending`
+    waits: bool,
+    old_void: bool,
+    stored_node: Option<String>,
+    /// Only if it may be the one.
+    session: Option<RpcLogin>,
+}
+
+impl LoginSource {
+    /// See [`State::core_rpc_creds_for`]. Reads the keychain.
+    pub(in crate::app) fn creds_for(self, base: &str) -> Option<NodeCreds> {
+        let node = core_node_key(base)?;
+        let (old_void, stored) = (self.old_void, self.stored_node.clone());
+        let login = self.held()?;
+        login_is_for(&login, &node, old_void, stored.as_deref()).then_some((login.user, login.pass))
+    }
+
+    /// See [`State::held_core_rpc_login`]. Reads the keychain.
+    fn held(self) -> Option<RpcLogin> {
+        let saved = if !self.persist {
+            None
+        } else {
+            keychain::load_rpc_creds(self.network.as_str()).unwrap_or_else(|e| {
+                println!("cb: rpc-creds load err={e}");
+                None
+            })
+        };
+        let for_stored = |l: &RpcLogin| login_is_for_stored_node(l, self.old_void, self.stored_node.as_deref());
+        let persist = self.persist && (!self.waits || saved.as_ref().is_some_and(for_stored));
+        resolve_core_rpc_creds("bitcoind+", persist, saved, self.session)
+    }
+}
+
 /// Where a freshly typed/pasted RPC credential is written, given the
 /// current "Save credentials" switch state (plan §2.4 / U10) — shared by
 /// `on_set_node_core_creds` and `on_set_node_custom`'s inline-userinfo
@@ -1141,28 +1194,28 @@ pub fn update_identity_flags(&mut self) {
 /// A login is only ever sent to the node it was entered for, and every request
 /// gets its login here: for any other `base` there is none.
 pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<NodeCreds> {
-    let node = core_node_key(base)?;
-    let login = self.held_core_rpc_login(network)?;
-    self.login_is_for(&login, network.as_str(), &node).then_some((login.user, login.pass))
+    self.core_rpc_login_source(network).creds_for(base)
+}
+
+/// All that decides on the login for `network` but the keychain itself, for a worker that reads it.
+pub(in crate::app) fn core_rpc_login_source(&self, network: Network) -> LoginSource {
+    let net = network.as_str();
+    let persist = self.core_rpc_should_persist(network);
+    let waits = self.core_rpc_migrate_pending.contains(net);
+    LoginSource {
+        network,
+        persist,
+        waits,
+        old_void: self.core_rpc_old_login_void.contains(net),
+        stored_node: self.stored_core_node(net),
+        session: if persist && !waits { None } else { self.keys.core_rpc_session_creds.get(net).cloned() },
+    }
 }
 
 /// The login held for `network`, whichever node it is for. One that waits in
 /// `core_rpc_migrate_pending` is behind a saved one for the stored node only.
 pub(in crate::app) fn held_core_rpc_login(&self, network: Network) -> Option<RpcLogin> {
-    let net = network.as_str();
-    let persist = self.core_rpc_should_persist(network);
-    let saved = if !persist {
-        None
-    } else {
-        keychain::load_rpc_creds(net).unwrap_or_else(|e| {
-            println!("cb: rpc-creds load err={e}");
-            None
-        })
-    };
-    let persist = persist
-        && (!self.core_rpc_migrate_pending.contains(net) || saved.as_ref().is_some_and(|l| self.login_is_for_stored_node(l, net)));
-    let session = if persist { None } else { self.keys.core_rpc_session_creds.get(net).cloned() };
-    resolve_core_rpc_creds("bitcoind+", persist, saved, session)
+    self.core_rpc_login_source(network).held()
 }
 
 /// The key of the Core node stored for `net`, if one is.
@@ -1170,18 +1223,8 @@ fn stored_core_node(&self, net: &str) -> Option<String> {
     self.node_urls.get(net).and_then(|u| core_node_key(u))
 }
 
-/// Whether `login` was entered for `node`. One that an older build saved names
-/// no node: it is for the stored one, unless that was stored after it
-/// (`core_rpc_old_login_void`).
-fn login_is_for(&self, login: &RpcLogin, net: &str, node: &str) -> bool {
-    match &login.node {
-        Some(n) => n == node,
-        None => !self.core_rpc_old_login_void.contains(net) && self.stored_core_node(net).as_deref() == Some(node),
-    }
-}
-
 fn login_is_for_stored_node(&self, login: &RpcLogin, net: &str) -> bool {
-    self.stored_core_node(net).is_some_and(|n| self.login_is_for(login, net, &n))
+    login_is_for_stored_node(login, self.core_rpc_old_login_void.contains(net), self.stored_core_node(net).as_deref())
 }
 
 /// Write `login` where the login of the active network is kept.
