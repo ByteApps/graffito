@@ -1,7 +1,7 @@
 Views {
     ui: UiView {
         screen: Onboarding,
-        status: "Nothing was restored: the key is held only for a few minutes, and only while Graffito is open. Tap Continue with saved key to start again.",
+        status: "Nothing was restored: it took too long, or you left Graffito. Tap Continue with saved key to start again.",
         net_busy: false,
         wallet_scan_busy: false,
         fees_pending: false,

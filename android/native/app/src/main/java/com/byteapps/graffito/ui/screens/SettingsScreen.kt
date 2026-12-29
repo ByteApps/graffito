@@ -106,8 +106,8 @@ private fun String.capitalised(): String = replaceFirstChar { it.uppercase() }
  * Connection (network, Bitcoin node, block explorer), Advanced (note size, locktime) and General
  * (About and help, then the destructive "Use a different key…" last). Every row sends the shell's own
  * Settings action; nothing here decides policy. Rows for screens built in later waves (private keys,
- * quantum keys) only navigate. The iCloud backup row of the Apple apps and the wallet cards (coins,
- * spending wallet, sweep) are not here: the first is Apple-only and the second belong to the Wallet tab.
+ * quantum keys) only navigate. The wallet cards (coins, spending wallet, sweep) are not here: they belong to the
+ * Wallet tab. The Google backup row shows only when the shell offers it ([GoogleBackupSettings]).
  */
 @Composable
 fun SettingsScreen(
@@ -117,6 +117,8 @@ fun SettingsScreen(
     input: (ViewInput) -> Long,
     onBack: (() -> Unit)?,
     canAskToUnlock: Boolean = false,
+    /** Opens the phone's own screen lock setting. */
+    onSetScreenLock: () -> Unit = {},
 ) {
     val composeOnly = view.settingsComposeOnly
     ScreenScaffold(Route.SETTINGS, if (composeOnly) "Writing defaults" else "Settings", if (composeOnly) onBack else null, bottomBar = { SettingsStatusBar(ui.status) }) { pad ->
@@ -126,7 +128,7 @@ fun SettingsScreen(
             Modifier.fillMaxSize().padding(pad).then(keyboard).verticalScroll(rememberScrollState()).padding(horizontal = rowInset()).padding(bottom = 24.dp),
         ) {
             if (!composeOnly) {
-                KeyAndAccountSection(ui, view, dispatch, input, canAskToUnlock)
+                KeyAndAccountSection(ui, view, dispatch, input, canAskToUnlock, onSetScreenLock)
                 NotesSection(ui, view, dispatch, input, header = true)
                 ConnectionSection(ui, view, dispatch, input)
                 AdvancedSection(view, dispatch, input)
@@ -270,10 +272,10 @@ private fun Hint(text: String, color: androidx.compose.ui.graphics.Color = Mater
 
 /** One sentence under a row, and an info button that opens the rest in a dialog. */
 @Composable
-private fun InfoHint(text: String, title: String, detail: String) {
+internal fun InfoHint(text: String, title: String, detail: String, textBottom: Dp = 0.dp) {
     var open by rememberSaveable(text) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, Modifier.weight(1f).padding(bottom = textBottom), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         IconButton(onClick = { open = true }, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Outlined.Info, contentDescription = "More about $title")
         }
@@ -282,7 +284,7 @@ private fun InfoHint(text: String, title: String, detail: String) {
         AlertDialog(
             onDismissRequest = { open = false },
             title = { Text(title) },
-            text = { Text(detail) },
+            text = { DialogText(detail) },
             confirmButton = { TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } },
         )
     }
@@ -345,7 +347,7 @@ private fun SaveConnectionButton(enabled: Boolean, tag: String, onClick: () -> U
 // ---- Key and account ---------------------------------------------------------------------------
 
 @Composable
-private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, canAskToUnlock: Boolean) {
+private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, canAskToUnlock: Boolean, onSetScreenLock: () -> Unit) {
     SectionHeader("Key and account")
     if (view.keyProtectionDegraded) {
         Card(
@@ -370,6 +372,7 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
         )
         HorizontalDivider()
     }
+    GoogleBackupSettings(ui, dispatch, onSetScreenLock)
     // Wallet-level on purpose: kind, network and notebook count; the notebooks own their accounts and addresses.
     SettingsRow(
         "Account", view.settingsIdentity.capitalised(),
@@ -706,10 +709,11 @@ private fun GeneralSection(dispatch: (Action) -> Unit) {
 /**
  * The reset confirmation (Modal.RESET_CONFIRM). Cancel is the shell's back; the confirmed step is `ResetIdentity`.
  * The protecting sentences come first. The words are kept short to fit at the largest font (GateSelfTest), and the
- * body scrolls so that nothing is cut off where they do not.
+ * body scrolls so that nothing is cut off where they do not. With the Google backup on ([googleBackup]) it also says
+ * that the copy there goes, and to keep the app until it has.
  */
 @Composable
-fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
+fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit, googleBackup: Boolean = false) {
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.MODAL_RESET_CONFIRM),
@@ -724,7 +728,7 @@ fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
                     )
                 }
                 Text(
-                    "Your notes and funds stay on the chain. Import the same keys to get them back.",
+                    if (googleBackup) GoogleBackupWords.USE_DIFFERENT_KEY_GOOGLE_ADDS else "Your notes and funds stay on the chain. Import the same keys to get them back.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
