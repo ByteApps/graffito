@@ -1,0 +1,331 @@
+package com.byteapps.graffito
+
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
+import com.byteapps.graffito.ui.ScreenViews
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.CloudBackupAskAnswer
+import uniffi.graffito_shell.Modal
+import uniffi.graffito_shell.OnboardingAction
+import uniffi.graffito_shell.Route
+import uniffi.graffito_shell.UiAction
+
+/** Every Google backup fixture: what the screen shows of the shell's fields, and what each control sends. */
+class GoogleBackupScreensTest {
+    @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
+    @get:Rule(order = 1) val rule = createEmptyComposeRule()
+    private val s = BackupScreen(rule)
+
+    @After fun stop() { s.close() }
+
+    private fun ui(a: UiAction) = Action.Ui(a)
+    private fun inside(root: String, text: String) = rule.onNode(hasText(text) and hasAnyAncestor(hasTestTag(root)), useUnmergedTree = true)
+    private fun texts(text: String) = rule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().size
+    private fun live(n: SemanticsNode) = n.config.getOrNull(SemanticsProperties.LiveRegion)
+    private fun alphaOf(text: String): Float {
+        val r = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(r)
+        return r.first().layoutInput.style.color.alpha
+    }
+
+    private val switchFixtures = listOf(
+        "backup-words-google-checking", "backup-words-google-on", "backup-words-google-no-lock", "backup-words-google-not-ready",
+        "import-google-no-play-services", "import-google-off", "import-google-not-ready", "settings-google-on",
+        "settings-google-on-no-play-services", "settings-google-on-not-ready", "settings-google-off", "settings-google-off-no-lock",
+        "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
+        "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
+    )
+
+    @Test fun theSwitchShowsWhatTheShellSaysInEveryState() {
+        s.launch(s.fixture(switchFixtures.first()))
+        for (name in switchFixtures) {
+            val v = s.fixture(name)
+            s.show(v)
+            val row = rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).performScrollTo()
+            val node = row.fetchSemanticsNode()
+            assertEquals(name, Role.Switch, node.config[SemanticsProperties.Role])
+            assertEquals(name, if (v.ui.icloudBackup) "On" else "Off", node.config[SemanticsProperties.StateDescription])
+            if (v.ui.icloudBackup) row.assertIsSelected() else row.assertIsNotSelected()
+            assertEquals("$name: the shell's words, once", 1, texts(v.ui.cloudBackupNote))
+            // The reason is never dimmed; the title is, with the switch.
+            assertEquals(name, 1f, alphaOf(v.ui.cloudBackupNote), 0.01f)
+            assertEquals(name, if (v.ui.icloudEnabled) 1f else 0.38f, alphaOf(BACKUP_LABEL), 0.01f)
+            // The warning icon (20 dp and a gap of 8) pushes the reason in from the title's edge, only while removing.
+            if (v.ui.cloudBackupInfo.isEmpty()) {
+                fun left(t: String) = rule.onNodeWithText(t, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+                val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+                assertEquals("$name: the icon", if (v.ui.cloudBackupRemoving) 28f else 0f, (left(v.ui.cloudBackupNote) - left(BACKUP_LABEL)) / density, 1f)
+            }
+            if (v.ui.icloudEnabled) s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(!v.ui.icloudBackup))) else row.assertIsNotEnabled()
+            // The buttons are in Settings only, each by its own field.
+            val here = v.ui.screen == Route.SETTINGS
+            assertEquals(name, if (here && v.ui.cloudBackupCanSetLock) 1 else 0, s.count(Ids.SET_SCREEN_LOCK))
+            assertEquals(name, if (here && v.ui.cloudBackupCanKeepOff) 1 else 0, s.count(Ids.KEEP_CLOUD_BACKUP_OFF))
+            assertEquals(name, if (here && v.ui.cloudBackupOtherKey) 1 else 0, s.count(Ids.REMOVE_OTHER_CLOUD_BACKUP))
+            if (s.count(Ids.SET_SCREEN_LOCK) == 1) s.tapSetScreenLock()
+            if (s.count(Ids.KEEP_CLOUD_BACKUP_OFF) == 1) s.tap(Ids.KEEP_CLOUD_BACKUP_OFF, ui(UiAction.KeepCloudBackupOff))
+            if (s.count(Ids.REMOVE_OTHER_CLOUD_BACKUP) == 1) s.tap(Ids.REMOVE_OTHER_CLOUD_BACKUP, ui(UiAction.RemoveOtherCloudBackup))
+        }
+    }
+
+    /** Where the shell offers no backup, as in every build today, nothing of it is on any screen. */
+    @Test fun withoutTheShellsFieldsNothingIsShown() {
+        s.launch(s.fixture("backup-words"))
+        for (name in listOf("backup-words", "import-key", "settings", "notebooks", "onboarding", "onboarding-saved-key", "onboarding-key-lost")) {
+            s.show(s.fixture(name))
+            for (tag in listOf(
+                Ids.SET_CLOUD_BACKUP, Ids.SET_SCREEN_LOCK, Ids.KEEP_CLOUD_BACKUP_OFF, Ids.REMOVE_OTHER_CLOUD_BACKUP, Ids.MODAL_ASK_GOOGLE_BACKUP,
+                Ids.MODAL_REPLACE_GOOGLE_BACKUP, Ids.MODAL_REMOVE_OTHER_GOOGLE_BACKUP, Ids.MODAL_RESTORE_FROM_BACKUP,
+            )) assertEquals("$name: $tag", 0, s.count(tag))
+            assertEquals(name, if (name == "onboarding-saved-key") 1 else 0, s.count(Ids.SAVED_KEY_NOTICE))
+            assertEquals(name, if (name == "onboarding-saved-key") 1 else 0, texts("A saved key was found on this phone."))
+        }
+    }
+
+    /** The first answer brings a longer text and may turn the switch on. Neither the words nor the row's title move. */
+    @Test fun theFirstAnswerMovesNothing() {
+        s.launch(s.fixture("backup-words-google-checking"))
+        fun places() = listOf(
+            rule.onNodeWithTag(Ids.BACKUP_WORDS).fetchSemanticsNode(), rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).fetchSemanticsNode(),
+            rule.onNodeWithText(BACKUP_LABEL, useUnmergedTree = true).fetchSemanticsNode(),
+        ).map { it.positionInRoot }
+        for (scrolled in listOf(false, true)) {
+            s.show(s.fixture("backup-words-google-checking"))
+            if (scrolled) rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).performScrollTo()
+            rule.waitForIdle()
+            val before = places()
+            s.show(s.fixture("backup-words-google-on"))
+            assertEquals("scrolled: $scrolled", before, places())
+        }
+    }
+
+    @Test fun theHintInSettingsOpensTheDetail() {
+        val v = s.fixture("settings-google-on")
+        s.launch(v)
+        assertEquals("the detail is behind the button", 0, texts(v.ui.cloudBackupInfo))
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("More about Google backup")).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { texts(v.ui.cloudBackupInfo) == 1 }
+        rule.onNodeWithText("Close").settledClick(rule)
+        rule.waitUntil(WAIT_MS) { texts(v.ui.cloudBackupInfo) == 0 }
+    }
+
+    @Test fun welcomeShowsTheShellsNoteAndItsDoors() {
+        s.launch(s.fixture("welcome-saved-key-from-backup"))
+        for (name in listOf("welcome-saved-key-from-backup", "welcome-saved-key-backup-no-lock", "welcome-saved-key-backup-damaged", "welcome-removing-previous-key")) {
+            val v = s.fixture(name)
+            s.show(v)
+            inside(Ids.SAVED_KEY_NOTICE, v.onboarding.savedKeyNote).assertExists()
+            assertEquals(name, LiveRegionMode.Polite, live(rule.onNodeWithTag(Ids.SAVED_KEY_NOTICE).fetchSemanticsNode()))
+            assertEquals(name, 0, texts("A saved key was found on this phone."))
+            val blocked = v.onboarding.savedKeyBlockedReason
+            val offers = v.onboarding.savedKeyPresent && !v.onboarding.savedKeyDamaged
+            assertEquals(name, if (offers) 1 else 0, s.count(Ids.RESTORE_SAVED_KEY))
+            assertEquals(name, 1, s.count(Ids.DOOR_IMPORT))
+            assertEquals(name, 1, s.count(Ids.DOOR_CREATE_DEVICE))
+            if (offers && blocked.isEmpty()) s.tap(Ids.RESTORE_SAVED_KEY, Action.Onboarding(OnboardingAction.RestoreSavedKey))
+            assertEquals(name, if (blocked.isEmpty()) 0 else 1, s.count(Ids.SET_SCREEN_LOCK))
+            if (blocked.isNotEmpty()) {
+                rule.onNodeWithText(blocked).assertExists()
+                rule.onNodeWithTag(Ids.RESTORE_SAVED_KEY).assertIsNotEnabled()
+                s.tapSetScreenLock()
+            }
+            s.tap(Ids.DOOR_IMPORT, Action.Onboarding(OnboardingAction.DoorImport))
+        }
+    }
+
+    /** With a damaged copy "I already have a key" is the first door, where "Continue with saved key" was. */
+    @Test fun aDamagedCopyPutsTheImportFirst() {
+        s.launch(s.fixture("welcome-saved-key-backup-damaged"))
+        fun top(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+        assertTrue(top(Ids.DOOR_IMPORT) < top(Ids.DOOR_CREATE_DEVICE))
+        s.show(s.fixture("welcome-saved-key-from-backup"))
+        assertTrue(top(Ids.DOOR_IMPORT) > top(Ids.DOOR_CREATE_DEVICE))
+    }
+
+    @Test fun welcomeSaysHowARestoreEnded() {
+        s.launch(s.fixture("welcome-restore-ended"))
+        for (name in listOf("welcome-restore-ended", "welcome-restore-not-stored", "welcome-restore-stored-not-opened")) {
+            val v = s.fixture(name)
+            s.show(v)
+            rule.onNodeWithText(v.ui.status).assertExists()
+            assertEquals(name, LiveRegionMode.Polite, live(rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode()))
+            // Stored: it is this phone's own key from then on.
+            assertEquals(name, if (v.onboarding.savedKeyFromBackup) 0 else 1, texts("A saved key was found on this phone."))
+            s.tap(Ids.RESTORE_SAVED_KEY, Action.Onboarding(OnboardingAction.RestoreSavedKey))
+        }
+    }
+
+    /** The warning's two paragraphs are two texts, 12 dp apart; the create goes on only after "Replace key". */
+    @Test fun theReplaceWarningWithNoLockHasItsOwnFirstParagraph() {
+        val v = s.fixture("modal-replace-saved-key-backup-no-lock")
+        s.launch(v)
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { s.count(Ids.KEY_LOST_CONFIRM) == 1 }
+        val (first, second) = v.onboarding.createReplaceWarning.split("\n\n").map { inside(Ids.KEY_LOST_CONFIRM, it).fetchSemanticsNode() }
+        val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        assertEquals(12f, (second.positionInRoot.y - first.positionInRoot.y - first.size.height) / density, 1f)
+        s.tap(Ids.NAV_BACK, null)
+    }
+
+    @Test fun theOneQuestionSendsEachAnswer() {
+        for (name in listOf("modal-ask-google-backup", "modal-ask-google-backup-copy-there")) {
+            val v = s.fixture(name)
+            s.launch(v)
+            inside(Ids.MODAL_ASK_GOOGLE_BACKUP, v.ui.cloudBackupAskBody).assertExists()
+            assertEquals("the question sends nothing by itself", emptyList<Action>(), s.actions())
+            s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.BACK_UP)), "Back up")
+            s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.NO_THANKS)), "No thanks")
+            // Back and a tap outside must never be "No thanks", which can remove the copy.
+            val dismissed = listOf(ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.DISMISSED)))
+            s.sentBy(dismissed) { TestEnv.systemBack() }
+            s.sentBy(dismissed) { tapOutside() }
+        }
+    }
+
+    /** The left edge of the window, half way down: beside every dialog. */
+    private fun tapOutside() {
+        val h = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.heightPixels
+        TestEnv.shell("input tap 12 ${h / 2}")
+    }
+
+    @Test fun theTwoQuestionsThatTakeAKeyAwaySendTheirAnswers() {
+        for ((name, tag, confirm) in listOf(
+            Triple("modal-replace-google-backup", Ids.CONFIRM_REPLACE_CLOUD_BACKUP, UiAction.ConfirmReplaceCloudBackup),
+            Triple("modal-remove-other-google-backup", Ids.CONFIRM_REMOVE_OTHER_CLOUD_BACKUP, UiAction.ConfirmRemoveOtherCloudBackup),
+        )) {
+            s.launch(s.fixture(name))
+            s.tap(tag, ui(confirm))
+            val cancel = ui(UiAction.CancelCloudBackupQuestion)
+            s.tap(Ids.CANCEL_CLOUD_BACKUP_QUESTION, cancel)
+            s.sentBy(listOf(cancel)) { TestEnv.systemBack() }
+        }
+    }
+
+    /** "Replace key" can open right where "Back up" was tapped. */
+    @Test fun aQuestionCannotBeAnsweredAtOnce() {
+        s.launch(s.fixture("modal-ask-google-backup"))
+        s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.BACK_UP)), "Back up")
+        rule.mainClock.autoAdvance = false
+        s.show(s.fixture("notebooks").let { it.copy(modals = listOf(Modal.REPLACE_GOOGLE_BACKUP)) })
+        repeat(10) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        rule.onNodeWithTag(Ids.CONFIRM_REPLACE_CLOUD_BACKUP).assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.CANCEL_CLOUD_BACKUP_QUESTION).assertIsEnabled()
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.CONFIRM_REPLACE_CLOUD_BACKUP).assertIsEnabled()
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun theRestoreStartsWithTheShellsNetworkAndSendsThePicks() {
+        for ((name, start) in listOf("modal-restore-from-backup" to "mainnet", "modal-restore-from-backup-test-key" to "testnet4")) {
+            val v = s.fixture(name)
+            s.launch(v)
+            for (n in v.ui.restoreNetworks) rule.onNodeWithTag(Ids.restoreNetwork(n)).run { if (n == start) assertIsSelected() else assertIsNotSelected() }
+            s.tap(Ids.CONFIRM_RESTORE, ui(UiAction.ConfirmRestore(start, "0")))
+        }
+        s.tap(Ids.restoreNetwork("signet"), null)
+        rule.onNodeWithTag(Ids.restoreNetwork("signet")).assertIsSelected()
+        // As typed: the shell says what it refuses.
+        rule.onNodeWithTag(Ids.RESTORE_ACCOUNT_FIELD).performTextReplacement("007")
+        s.tap(Ids.CONFIRM_RESTORE, ui(UiAction.ConfirmRestore("signet", "007")))
+        // The refusal leaves both picks as they are.
+        s.show(s.fixture("modal-restore-from-backup-test-key").let { it.copy(ui = it.ui.copy(restoreRefused = s.fixture("modal-restore-from-backup-account-refused").ui.restoreRefused)) })
+        rule.onNodeWithTag(Ids.restoreNetwork("signet")).assertIsSelected()
+        s.tap(Ids.CONFIRM_RESTORE, ui(UiAction.ConfirmRestore("signet", "007")))
+        s.tap(Ids.CANCEL_RESTORE, ui(UiAction.CancelRestore))
+    }
+
+    @Test fun aRefusalIsUnderWhatItIsAboutAndReadOut() {
+        s.launch(s.fixture("modal-restore-from-backup"))
+        fun top(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        assertEquals(0, rule.onAllNodes(hasTestTag(Ids.RESTORE_REFUSED), useUnmergedTree = true).fetchSemanticsNodes().size)
+        for (name in listOf("modal-restore-from-backup-account-refused", "modal-restore-from-backup-network-refused")) {
+            val v = s.fixture(name)
+            s.show(v)
+            rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasTestTag(Ids.RESTORE_REFUSED), useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+            val line = rule.onNodeWithTag(Ids.RESTORE_REFUSED, useUnmergedTree = true)
+            line.assertIsDisplayed()
+            assertEquals(LiveRegionMode.Polite, live(line.fetchSemanticsNode()))
+            inside(Ids.MODAL_RESTORE_FROM_BACKUP, v.ui.restoreRefused).assertExists()
+            val account = "account" in name
+            assertEquals("$name: the field is in error", account, rule.onNodeWithTag(Ids.RESTORE_ACCOUNT_FIELD).fetchSemanticsNode().config.contains(SemanticsProperties.Error))
+            assertTrue(name, if (account) top(Ids.RESTORE_REFUSED) > top(Ids.RESTORE_ACCOUNT_FIELD) else top(Ids.RESTORE_REFUSED) < top(Ids.RESTORE_ACCOUNT_FIELD))
+            assertTrue(name, top(Ids.RESTORE_REFUSED) > top(Ids.restoreNetwork("regtest")))
+        }
+    }
+
+    @Test fun whileTheRestoreRunsNothingCanBeChangedOrLeft() {
+        s.launch(s.fixture("modal-restore-from-backup"))
+        // Back gives the key up; a tap outside does not.
+        s.sentBy(listOf(ui(UiAction.CancelRestore))) { TestEnv.systemBack() }
+        s.sentBy(emptyList()) { tapOutside() }
+        val v: ScreenViews = s.fixture("modal-restore-from-backup-confirming")
+        s.show(v)
+        for (tag in v.ui.restoreNetworks.map(Ids::restoreNetwork) + listOf(Ids.RESTORE_ACCOUNT_FIELD, Ids.CONFIRM_RESTORE, Ids.CANCEL_RESTORE)) {
+            rule.onNodeWithTag(tag).assertIsNotEnabled()
+        }
+        rule.onNodeWithTag(Ids.CONFIRM_RESTORE).fetchSemanticsNode().let {
+            assertEquals(LiveRegionMode.Polite, live(it))
+            assertEquals("One moment…", it.config[SemanticsProperties.Text].joinToString("") { t -> t.text })
+        }
+        s.sentBy(emptyList()) { TestEnv.systemBack() }
+        s.show(s.fixture("welcome-restore-not-stored"))
+        assertEquals(0, s.count(Ids.MODAL_RESTORE_FROM_BACKUP))
+    }
+
+    /** The shell's own toast closes after a moment; this one keeps its action. Any other toast is as it was. */
+    @Test fun theNoLockToastOffersTheScreenLock() {
+        val v = s.fixture("settings-google-removing-no-lock")
+        s.launch(v)
+        val text = "Google backup turned off: no screen lock"
+        fun toast(t: String, open: Boolean) = v.copy(ui = v.ui.copy(toastText = t, toastOpen = open, toastNonce = v.ui.toastNonce + 1))
+        s.show(toast(text, true))
+        rule.waitUntil(WAIT_MS) { texts(text) == 1 }
+        s.show(toast(text, false))
+        assertEquals(1, texts(text))
+        rule.onNode(hasText("Set screen lock") and hasAnyAncestor(hasTestTag(Ids.MODAL_TOAST))).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { s.lockTaps.get() == 1 }
+        rule.waitUntil(WAIT_MS) { texts(text) == 0 }
+        val back = "Google backup is on again."
+        s.show(v.copy(ui = v.ui.copy(toastText = back, toastOpen = true, toastNonce = v.ui.toastNonce + 2)))
+        assertEquals(1, texts(back))
+        assertEquals(0, rule.onAllNodes(hasText("Set screen lock") and hasAnyAncestor(hasTestTag(Ids.MODAL_TOAST))).fetchSemanticsNodes().size)
+    }
+
+    @Test fun aDifferentKeySaysMoreWhileTheBackupIsOn() {
+        val on = s.fixture("settings-google-on")
+        fun reset(v: ScreenViews) = v.copy(modals = listOf(Modal.RESET_CONFIRM))
+        val adds = "keep Graffito installed until Welcome stops saying so"
+        s.launch(reset(on))
+        fun said() = rule.onAllNodes(hasText(adds, substring = true), useUnmergedTree = true).fetchSemanticsNodes().size
+        assertEquals(1, said())
+        for (off in listOf(s.fixture("settings-google-off"), s.fixture("settings"), on.copy(ui = on.ui.copy(cloudBackupLabel = "")))) {
+            s.show(reset(off))
+            assertEquals(0, said())
+        }
+    }
+}

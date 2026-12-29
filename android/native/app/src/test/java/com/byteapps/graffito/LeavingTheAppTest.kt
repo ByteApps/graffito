@@ -21,7 +21,14 @@ class LeavingTheAppTest {
         when (m.name) {
             "enteredBackground" -> { calls += "$name away"; Unit }
             "enteredForeground" -> { calls += "$name back"; Unit }
-            "dispatch" -> { calls += "$name lock=${((args[0] as Action.Ui).v1 as UiAction.SetCanAskToUnlock).v1}"; Unit }
+            "dispatch" -> {
+                calls += when (val a = (args[0] as Action.Ui).v1) {
+                    is UiAction.SetCanAskToUnlock -> "$name lock=${a.v1}"
+                    is UiAction.RefreshCloudBackup -> "$name backup?"
+                    else -> error("unexpected action: $a")
+                }
+                Unit
+            }
             "equals" -> self === args[0]
             else -> error("unexpected call: ${m.name}")
         }
@@ -46,7 +53,7 @@ class LeavingTheAppTest {
         app = newApp("a")
         leaving.appReady()
         repeat(2) { leaving.enteredBackground(); leaving.enteredForeground() }
-        assertEquals(listOf("a away", "a back", "a away", "a back"), calls)
+        assertEquals(listOf("a away", "a back", "a backup?", "a away", "a back", "a backup?"), calls)
     }
 
     @Test fun anAppThatReplacesAnotherWhileAwayIsToldToo() {
@@ -73,7 +80,7 @@ class LeavingTheAppTest {
             calls.clear()
             canAsk = now
             leaving.enteredForeground()
-            assertEquals(listOf("a lock=$now", "a back"), calls)
+            assertEquals(listOf("a lock=$now", "a back", "a backup?"), calls)
         }
     }
 
@@ -84,7 +91,14 @@ class LeavingTheAppTest {
         canAsk = null
         leaving.enteredBackground()
         leaving.enteredForeground()
-        assertEquals(listOf("a lock=true", "a away", "a back"), calls)
+        assertEquals(listOf("a lock=true", "a away", "a back", "a backup?"), calls)
+    }
+
+    /** A rotation starts the activity too, and is no return: the backup is asked about only after a stop. */
+    @Test fun aStartWithNoStopBeforeItDoesNotAskAboutTheBackup() {
+        app = newApp("a")
+        leaving.enteredForeground()
+        assertEquals(listOf("a back"), calls)
     }
 
     @Test fun aStartWithoutAnAnswerDoesNotSayThatThereIsNoScreenLock() {

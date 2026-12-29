@@ -140,6 +140,9 @@ modal.rename-address.field
 modal.replace-google-backup
 modal.reset-confirm
 modal.restore-from-backup
+modal.restore-from-backup.account-field
+modal.restore-from-backup.network.<key>
+modal.restore-from-backup.refused
 modal.scanning
 modal.scanning.hint
 modal.splash
@@ -384,6 +387,7 @@ ui.set-coins-segment
 ui.set-icloud-backup
 ui.set-pay-from
 ui.set-public-key-row-expanded
+ui.set-screen-lock
 ui.sheet-close
 ui.start-rename
 ui.status

@@ -62,7 +62,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
-import com.byteapps.graffito.ui.KeyIcon
 import com.byteapps.graffito.ui.ScreenScaffold
 import com.byteapps.graffito.ui.secureDialogProperties
 import com.byteapps.graffito.ui.ShellFieldState
@@ -94,6 +93,8 @@ class WelcomeCallbacks(
      * device's randomness.
      */
     val onCreateDiceMixed: () -> Unit,
+    /** Opens the phone's own screen lock setting (a key in the backup needs a lock to open). */
+    val onSetScreenLock: () -> Unit = {},
 )
 
 private const val PROGRESS_DELAY_MS = 400L
@@ -190,7 +191,7 @@ fun OnboardingScreen(
                         Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                    StatusLine(status)
+                    StatusLine(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     if (busy && showProgress) {
                         Row(
                             Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(Ids.WELCOME_PROGRESS),
@@ -209,20 +210,31 @@ fun OnboardingScreen(
                             modifier = create.testTag(Ids.KEY_LOST_CREATE),
                         ) { Text("Create a new key") }
                     } else if (view.savedKeyPresent) {
-                        Row(
-                            Modifier.fillMaxWidth().testTag(Ids.SAVED_KEY_NOTICE),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(KeyIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                            Text("A saved key was found on this phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SavedKeyNote(view)
+                        val blocked = view.savedKeyBlockedReason
+                        if (view.savedKeyDamaged) {
+                            // Nothing to continue with: the user's own copy of the key is the way on.
+                            MainButton(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
+                        } else {
+                            if (blocked.isNotEmpty()) {
+                                Text(blocked, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            MainButton(
+                                onClick = { callbacks.onContinueSaved() }, enabled = !busy && blocked.isEmpty(), modifier = create.testTag(Ids.RESTORE_SAVED_KEY),
+                            ) { Text("Continue with saved key") }
+                            if (blocked.isNotEmpty()) {
+                                TextButton(onClick = callbacks.onSetScreenLock, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SET_SCREEN_LOCK)) {
+                                    Text(GoogleBackupWords.SET_SCREEN_LOCK)
+                                }
+                            }
                         }
-                        MainButton(onClick = { callbacks.onContinueSaved() }, enabled = !busy, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
                         OutlinedButton(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     } else {
+                        RemovingPreviousKeyNote(view.savedKeyNote)
                         MainButton(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                         OutlinedButton(onClick = { guardCreate { callbacks.onCreateDiceMixed() } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DICE_MIXED)) { Text("Create with dice") }
                     }
-                    if (!view.keyLost) {
+                    if (!view.keyLost && !(view.savedKeyPresent && view.savedKeyDamaged)) {
                         OutlinedButton(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
                     }
                     // As wide as the buttons: the menu opens at their leading edge, not at the button's, where it met the window's edge.
@@ -318,7 +330,7 @@ internal fun ReplaceKeyDialog(title: String, warning: String, onConfirm: () -> U
         modifier = Modifier.testTag(Ids.KEY_LOST_CONFIRM),
         properties = secureDialogProperties(),
         title = { Text(title.ifEmpty { "Replace the saved key?" }) },
-        text = { Text(warning, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium) },
+        text = { DialogText(warning) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.KEY_LOST_CONFIRM_CREATE)) {
                 Text("Replace key", color = MaterialTheme.colorScheme.error)

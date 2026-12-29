@@ -388,6 +388,8 @@ fun BackupWordsScreen(
     words: List<String>,
     onContinue: () -> Unit,
     onBack: () -> Unit,
+    /** The Google backup switch, last on the page; nothing where the shell offers none. */
+    backup: @Composable () -> Unit = {},
 ) {
     // Continue re-picks the quiz words at random, so a double tap must not run it twice.
     val guard = rememberActionGuard(ViewSection.QUIZ)
@@ -419,6 +421,7 @@ fun BackupWordsScreen(
                 "This key lives on a phone that's online, so keep only small amounts here. You can see these words again in Settings.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            backup()
         }
     }
 }
@@ -600,6 +603,8 @@ fun ImportKeyScreen(
     onCancel: () -> Unit,
     onConfirm: (String) -> Unit,
     onBack: () -> Unit,
+    /** The Google backup switch, last on the page; nothing where the shell offers none. */
+    backup: @Composable () -> Unit = {},
 ) {
     val field = rememberShellField(view.importText.reveal(), ViewSection.IMPORT_KEY, onText)
     // Confirm activates the key and then leaves the screen: a second tap before that must not run it again.
@@ -674,6 +679,7 @@ fun ImportKeyScreen(
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 ListItem(headlineContent = { Text("From file…") }, leadingContent = { RowIcon(FolderIcon) }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onFile() }.testTag(Ids.IMPORT_FILE))
             }
+            backup()
         }
     }
     if (question != ImportQuestion.NONE) {
@@ -685,7 +691,7 @@ fun ImportKeyScreen(
 }
 
 /** How long a question is up before its yes can be tapped. */
-private const val QUESTION_PAUSE_MS = 500L
+internal const val QUESTION_PAUSE_MS = 500L
 
 /**
  * The shell's question before an import. One question can follow another in the same place, with its yes where the
@@ -720,7 +726,7 @@ private fun ImportQuestionDialog(question: ImportQuestion, title: String, text: 
         icon = if (replace) null else ({ Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) }),
         // Under an icon Material centres the title's box, not the lines of a title that wraps.
         title = { Text(title, textAlign = if (replace) null else TextAlign.Center) },
-        text = { Text(text, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium) },
+        text = { DialogText(text) },
         confirmButton = if (published) cancel else accept,
         dismissButton = if (published) accept else cancel,
     )

@@ -76,6 +76,14 @@ import com.byteapps.graffito.ui.screens.ContactsScreen
 import com.byteapps.graffito.ui.screens.RemoveContactDialog
 import com.byteapps.graffito.ui.screens.RenameContactDialog
 import com.byteapps.graffito.ui.screens.ResetConfirmDialog
+import com.byteapps.graffito.ui.screens.AskGoogleBackupDialog
+import com.byteapps.graffito.ui.screens.GoogleBackupCard
+import com.byteapps.graffito.ui.screens.GoogleBackupSnackbar
+import com.byteapps.graffito.ui.screens.RemoveOtherGoogleBackupDialog
+import com.byteapps.graffito.ui.screens.ReplaceGoogleBackupDialog
+import com.byteapps.graffito.ui.screens.RestoreFromBackupDialog
+import com.byteapps.graffito.ui.screens.isNoLockToast
+import com.byteapps.graffito.ui.screens.openScreenLockSetting
 import com.byteapps.graffito.ui.screens.SettingsScreen
 import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ContactsAction
@@ -368,6 +376,8 @@ fun GraffitoContent(
     canAskToUnlock: Boolean = false,
     /** A screen lock check is up ([com.byteapps.graffito.AndroidPlatformHost.checking]). */
     lockCheckUp: Boolean = false,
+    /** Opens the phone's screen lock setting, false when it has none; a test counts the taps instead. */
+    openScreenLock: (android.content.Context) -> Boolean = ::openScreenLockSetting,
 ) {
     val ui = views.ui
     val modals = views.modals
@@ -410,7 +420,7 @@ fun GraffitoContent(
     // build cannot do yet.
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(notice) { if (notice != null) { delay(3000); notice = null } }
-    val message = notice ?: ui.toastText.takeIf { ui.toastOpen }
+    val message = notice ?: ui.toastText.takeIf { ui.toastOpen && !isNoLockToast(ui) }
     // Which public-key row's QR was tapped (the shell's zoom flag does not say). Not secret.
     var zoomedKey by remember { mutableStateOf<String?>(null) }
 
@@ -438,6 +448,7 @@ fun GraffitoContent(
             )
         } catch (e: Exception) { notice = "Sharing is not available on this device." }
     }
+    val setScreenLock = { if (!openScreenLock(context)) notice = "Set a screen lock in your phone's settings." }
     // Pulling to refresh while a sync runs says so (the Slint sync button's busy tap) instead of starting another.
     val refresh = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.Refresh)) }
     val refreshNotebooks = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.RefreshNotebooks)) }
@@ -479,6 +490,7 @@ fun GraffitoContent(
         bottomBar = { if (tab != null) GraffitoNavigationBar(tab, leave) },
         snackbarHost = {
             Column {
+                GoogleBackupSnackbar(ui, setScreenLock)
                 if (message != null) {
                     Snackbar(Modifier.padding(16.dp).testTag(Ids.MODAL_TOAST)) { Text(message, Modifier.testTag(Ids.MODAL_TOAST_TEXT)) }
                 }
@@ -516,6 +528,7 @@ fun GraffitoContent(
                         onCreateDiceMixed = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateDiceMixed)) },
                         onOpenRandomness = { reread(ViewSection.BACKUP_WORDS) },
                         onAcknowledgeReplace = { dispatch(Action.Onboarding(OnboardingAction.CreateAcknowledgeReplace)) },
+                        onSetScreenLock = setScreenLock,
                     ),
                     salt = rememberShellField(views.backupWords.entropySalt.reveal(), ViewSection.BACKUP_WORDS) { input(ViewInput.EntropySalt(RedactedSecret(it))) },
                 )
@@ -544,6 +557,7 @@ fun GraffitoContent(
                     views.backupWords, ui.backupWordList.reveal(),
                     onContinue = { dispatch(Action.BackupWords(BackupWordsAction.BACKUP_CONTINUE)) },
                     onBack = back,
+                    backup = { GoogleBackupCard(ui, dispatch) },
                 )
                 Route.QUIZ -> QuizScreen(
                     views.quiz, ui.status,
@@ -567,6 +581,7 @@ fun GraffitoContent(
                     onCancel = { dispatch(Action.Ui(UiAction.ImportQuestionCancel)) },
                     onConfirm = { dispatch(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(it)))) },
                     onBack = back,
+                    backup = { GoogleBackupCard(ui, dispatch) },
                 )
                 Route.ACCOUNT_PICKER -> AccountPickerScreen(
                     views.accountPicker,
@@ -632,7 +647,7 @@ fun GraffitoContent(
                     onZoom = { label -> zoomedKey = label; input(ViewInput.QrZoomOpen(true)) },
                     onBack = back,
                 )
-                Route.SETTINGS -> SettingsScreen(ui, views.settings, dispatch, input, onBack = back, canAskToUnlock = canAskToUnlock)
+                Route.SETTINGS -> SettingsScreen(ui, views.settings, dispatch, input, onBack = back, canAskToUnlock = canAskToUnlock, onSetScreenLock = setScreenLock)
                 Route.CONTACTS -> ContactsScreen(
                     ui,
                     ContactsCallbacks(
@@ -742,6 +757,30 @@ fun GraffitoContent(
         ResetConfirmDialog(
             onConfirm = { dispatch(Action.Modals(ModalsAction.ResetIdentity)) },
             onCancel = { dispatch(Action.Ui(UiAction.NavBack)) },
+            // Without a label the switch is not offered, and its value says nothing.
+            googleBackup = ui.cloudBackupLabel.isNotEmpty() && ui.icloudBackup,
+        )
+    }
+    if (Modal.ASK_GOOGLE_BACKUP in modals) {
+        AskGoogleBackupDialog(ui.cloudBackupAskBody, onAnswer = { dispatch(Action.Ui(UiAction.AnswerCloudBackupAsk(it))) })
+    }
+    if (Modal.REPLACE_GOOGLE_BACKUP in modals) {
+        ReplaceGoogleBackupDialog(
+            onConfirm = { dispatch(Action.Ui(UiAction.ConfirmReplaceCloudBackup)) },
+            onCancel = { dispatch(Action.Ui(UiAction.CancelCloudBackupQuestion)) },
+        )
+    }
+    if (Modal.REMOVE_OTHER_GOOGLE_BACKUP in modals) {
+        RemoveOtherGoogleBackupDialog(
+            onConfirm = { dispatch(Action.Ui(UiAction.ConfirmRemoveOtherCloudBackup)) },
+            onCancel = { dispatch(Action.Ui(UiAction.CancelCloudBackupQuestion)) },
+        )
+    }
+    if (Modal.RESTORE_FROM_BACKUP in modals) {
+        RestoreFromBackupDialog(
+            ui,
+            onConfirm = { network, account -> dispatch(Action.Ui(UiAction.ConfirmRestore(network, account))) },
+            onCancel = { dispatch(Action.Ui(UiAction.CancelRestore)) },
         )
     }
     if (Modal.RENAME_ADDRESS in modals) {

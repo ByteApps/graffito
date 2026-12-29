@@ -1,0 +1,160 @@
+package com.byteapps.graffito
+
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performTextReplacement
+import com.byteapps.graffito.ui.ScreenViews
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.BackupWordsAction
+import uniffi.graffito_shell.CloudBackupAskAnswer
+import uniffi.graffito_shell.Modal
+import uniffi.graffito_shell.ModalsAction
+import uniffi.graffito_shell.OnboardingAction
+import uniffi.graffito_shell.UiAction
+
+/**
+ * DESIGN.md, "Accessibility baseline": the Google backup's screens and dialogs at 200% font in a 360 x 640 dp window.
+ * Each is scrolled to its last element, and each of its buttons is tapped.
+ */
+class GoogleBackupLargeFontTest {
+    @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
+    @get:Rule(order = 1) val rule = createEmptyComposeRule()
+    private val s = BackupScreen(rule)
+    private var previousFontScale: String? = null
+
+    @Before fun small() {
+        previousFontScale = TestEnv.getSetting("system", "font_scale")
+        TestEnv.shell("wm size 1080x1920")
+        TestEnv.shell("wm density 480")
+        TestEnv.setFontScale(2.0f)
+    }
+
+    @After fun restore() {
+        s.close()
+        TestEnv.shell("wm size reset")
+        TestEnv.shell("wm density reset")
+        TestEnv.restoreSetting("system", "font_scale", previousFontScale)
+    }
+
+    private fun launch(name: String) = launch(s.fixture(name))
+    private fun launch(v: ScreenViews) = s.launch(v) { Math.abs(it.fontScale - 2.0f) < 0.01f && it.screenWidthDp == 360 }
+    private fun ui(a: UiAction) = Action.Ui(a)
+
+    @Test fun theSwitchInSettings() {
+        launch("settings-google-removing-no-lock")
+        s.tapSetScreenLock()
+        s.tap(Ids.KEEP_CLOUD_BACKUP_OFF, ui(UiAction.KeepCloudBackupOff))
+        rule.onNodeWithTag(Ids.OPEN_RESET_CONFIRM).performScrollTo().assertIsDisplayed()
+        s.show(s.fixture("settings-google-different-key"))
+        s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(true)))
+        s.tap(Ids.REMOVE_OTHER_CLOUD_BACKUP, ui(UiAction.RemoveOtherCloudBackup))
+        val on = s.fixture("settings-google-on")
+        s.show(on)
+        s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(false)))
+        rule.onNode(hasContentDescription("More about Google backup")).settledClick(rule)
+        // The detail has no id of its own: the dialog is found as one.
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasScrollAction() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithText(on.ui.cloudBackupInfo, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Close").settledClick(rule)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasText(on.ui.cloudBackupInfo)).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun theSwitchOnTheKeyPages() {
+        val words = s.fixture("backup-words-google-on")
+        launch(words)
+        s.scrollToTheEnd(Ids.screen(words.ui.screen), words.ui.cloudBackupNote)
+        s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(false)))
+        s.tap(Ids.BACKUP_CONTINUE, Action.BackupWords(BackupWordsAction.BACKUP_CONTINUE))
+        val import = s.fixture("import-google-off")
+        s.show(import)
+        rule.waitUntil(WAIT_MS) { s.count(Ids.IMPORT_FIELD) == 1 && s.count(Ids.BACKUP_WORDS) == 0 }
+        rule.onNodeWithTag(Ids.SET_CLOUD_BACKUP).performScrollTo()
+        s.tap(Ids.SET_CLOUD_BACKUP, ui(UiAction.SetIcloudBackup(true)))
+        rule.onNodeWithText(import.ui.cloudBackupNote, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun welcome() {
+        launch("welcome-saved-key-backup-no-lock")
+        s.tapSetScreenLock()
+        for (name in listOf("welcome-saved-key-backup-no-lock", "welcome-saved-key-backup-damaged", "welcome-removing-previous-key", "welcome-saved-key-from-backup", "welcome-restore-ended")) {
+            val v = s.fixture(name)
+            s.show(v)
+            if (v.onboarding.savedKeyPresent && !v.onboarding.savedKeyDamaged && v.onboarding.savedKeyBlockedReason.isEmpty()) {
+                s.tap(Ids.RESTORE_SAVED_KEY, Action.Onboarding(OnboardingAction.RestoreSavedKey))
+            }
+            s.tap(Ids.DOOR_IMPORT, Action.Onboarding(OnboardingAction.DoorImport))
+            rule.onNodeWithTag(Ids.MORE_OPTIONS).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test fun theReplaceWarningOnWelcome() {
+        val v = s.fixture("modal-replace-saved-key-backup-no-lock")
+        launch(v)
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { s.count(Ids.KEY_LOST_CONFIRM) == 1 }
+        s.scrollToTheEnd(Ids.KEY_LOST_CONFIRM, v.onboarding.createReplaceWarning.substringAfter("\n\n"))
+        s.tap(Ids.NAV_BACK, null)
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { s.count(Ids.KEY_LOST_CONFIRM_CREATE) == 1 }
+        rule.onNodeWithTag(Ids.KEY_LOST_CONFIRM_CREATE).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { Action.Onboarding(OnboardingAction.DoorCreateDevice(24)) in s.actions() }
+    }
+
+    @Test fun theQuestionsAboutTheBackup() {
+        for (name in listOf("modal-ask-google-backup", "modal-ask-google-backup-copy-there")) {
+            val v = s.fixture(name)
+            launch(v)
+            s.scrollToTheEnd(Ids.MODAL_ASK_GOOGLE_BACKUP, v.ui.cloudBackupAskBody)
+            s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.BACK_UP)), "Back up")
+            s.tap(Ids.ANSWER_CLOUD_BACKUP_ASK, ui(UiAction.AnswerCloudBackupAsk(CloudBackupAskAnswer.NO_THANKS)), "No thanks")
+        }
+        launch("modal-replace-google-backup")
+        s.scrollToTheEnd(Ids.MODAL_REPLACE_GOOGLE_BACKUP, "This phone's Google backup holds a different key. Backing up this key removes that one from this phone's Google backup. Make sure you still have its recovery phrase or key backup.")
+        s.tap(Ids.CONFIRM_REPLACE_CLOUD_BACKUP, ui(UiAction.ConfirmReplaceCloudBackup))
+        s.tap(Ids.CANCEL_CLOUD_BACKUP_QUESTION, ui(UiAction.CancelCloudBackupQuestion))
+        launch("modal-remove-other-google-backup")
+        s.scrollToTheEnd(Ids.MODAL_REMOVE_OTHER_GOOGLE_BACKUP, "Make sure you still have its recovery phrase or key backup.")
+        s.tap(Ids.CONFIRM_REMOVE_OTHER_CLOUD_BACKUP, ui(UiAction.ConfirmRemoveOtherCloudBackup))
+        s.tap(Ids.CANCEL_CLOUD_BACKUP_QUESTION, ui(UiAction.CancelCloudBackupQuestion))
+    }
+
+    @Test fun aDifferentKeyWithTheBackupOn() {
+        launch(s.fixture("settings-google-on").copy(modals = listOf(Modal.RESET_CONFIRM)))
+        s.scrollToTheEnd(Ids.MODAL_RESET_CONFIRM, "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back.")
+        s.tap(Ids.RESET_IDENTITY, Action.Modals(ModalsAction.ResetIdentity))
+        rule.onNode(hasText("Cancel")).settledClick(rule)
+    }
+
+    /** With the keyboard up as well: the account is typed by a tap on the field. */
+    @Test fun theRestore() {
+        launch("modal-restore-from-backup")
+        s.scrollToTheEnd(Ids.MODAL_RESTORE_FROM_BACKUP, "If you never chose an account, it is 0.")
+        s.tap(Ids.CANCEL_RESTORE, ui(UiAction.CancelRestore))
+        for (n in listOf("regtest", "signet", "testnet4", "mainnet", "testnet4")) s.tap(Ids.restoreNetwork(n), null)
+        rule.onNodeWithTag(Ids.RESTORE_ACCOUNT_FIELD).settledClick(rule)
+        rule.onNodeWithTag(Ids.RESTORE_ACCOUNT_FIELD).performTextReplacement("12")
+        s.tap(Ids.CONFIRM_RESTORE, ui(UiAction.ConfirmRestore("testnet4", "12")))
+        for (name in listOf("modal-restore-from-backup-account-refused", "modal-restore-from-backup-network-refused")) {
+            launch(name)
+            // The refusal is brought into view by itself.
+            rule.waitUntil(WAIT_MS) {
+                rule.onAllNodes(androidx.compose.ui.test.hasTestTag(Ids.RESTORE_REFUSED), useUnmergedTree = true).fetchSemanticsNodes().singleOrNull()?.let { it.boundsInRoot.height > 0f } == true
+            }
+            s.scrollToTheEnd(Ids.MODAL_RESTORE_FROM_BACKUP, if ("account" in name) s.fixture(name).ui.restoreRefused else "If you never chose an account, it is 0.")
+            s.tap(Ids.CONFIRM_RESTORE, ui(UiAction.ConfirmRestore(if ("account" in name) "mainnet" else "testnet4", "0")))
+            s.tap(Ids.CANCEL_RESTORE, ui(UiAction.CancelRestore))
+        }
+    }
+}

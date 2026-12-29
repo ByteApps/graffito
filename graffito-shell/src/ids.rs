@@ -101,6 +101,9 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("modal.fund-rename.field", "field: funding wallet name"),
     ("modal.nb-rename.field", "field: notebook name"),
     ("modal.rename-address.field", "field: contact name"),
+    ("modal.restore-from-backup.account-field", "field: account number of the key read from the backup"),
+    ("modal.restore-from-backup.network.<key>", "row: one network to open that key on"),
+    ("modal.restore-from-backup.refused", "label: why the network or the account was refused"),
     ("modal.scanning.hint", "label: scan overlay hint"),
     ("modal.toast.text", "label: toast text"),
     ("note.detail", "label: full note text"),
@@ -163,6 +166,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("notebooks.row-menu", "menu: per-row actions of a notebook row"),
     ("public-keys.copy", "button: copies a public key row"),
     ("public-keys.share", "button: shares a public key row"),
+    ("ui.set-screen-lock", "button: opens the phone's own screen lock setting"),
     ("ui.sheet-close", "button: closes the open bottom sheet"),
     ("ui.status", "label: the status line"),
     // Wave 6 (keys).
