@@ -226,6 +226,10 @@ pub fn on_import_changed(&mut self, text: &str) {
 
 /// The field lost the focus or its keyboard: nobody is typing in it now.
 pub fn on_import_field_left(&mut self) {
+        // Before the copy of the text: only the new notebooks have the hint.
+        if !self.keys.nbk.is_on() {
+            return;
+        }
         if self.view.ui.screen == Route::ImportKey {
             let text = self.view.import_key.import_text.clone();
             self.hint_at_check_words(text.as_str());

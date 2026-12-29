@@ -498,6 +498,7 @@ impl State {
             // flow back to Welcome spends the user's own randomness.
             if from == Route::ImportKey && self.view.ui.screen != Route::ImportKey {
                 self.view.import_key.import_notice = "".into();
+                self.import_arrived = false;
             }
             if from == Route::BackupWords && self.view.ui.screen == Route::Onboarding {
                 self.view.backup_words.entropy_salt = "".into();

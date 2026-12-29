@@ -559,7 +559,8 @@ pub struct State {
     /// `BootOptions::asks_import_questions`.
     pub(in crate::app) asks_import_questions: bool,
     /// The text in the import field was pasted or scanned, not typed. Used up
-    /// by the `ImportChanged` that follows it.
+    /// by the `ImportChanged` that follows it; if that never ran, void once the
+    /// import screen is left or opened.
     pub(crate) import_arrived: bool,
     /// The user's saved choice (config.json "ask_to_unlock"); `None` = never
     /// chosen, which is on. What counts is [`State::asks_to_unlock`].

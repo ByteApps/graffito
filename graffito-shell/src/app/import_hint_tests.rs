@@ -1,10 +1,11 @@
 //! Eight check words of a contact card in the import field: the screen says so after a paste, a
 //! scan or leaving the field, never while someone types.
 
+use super::boot_keys::SCRIPTED_PERSON;
 use super::nbk_contract_tests::boot;
 use super::*;
 use crate::scan::{Fed, Outcome, ScanRouter};
-use crate::{Action, Effect, ImportFeedbackKind, ImportKeyAction, OnboardingAction, ScanPurpose, Secret, UiAction, ViewInput};
+use crate::{Action, Effect, ImportFeedbackKind, ImportKeyAction, ImportQuestion, OnboardingAction, ScanPurpose, Secret, UiAction, ViewInput};
 use app_core::notes_core::note_format::card::short_code_words;
 
 const PHRASE: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
@@ -161,4 +162,89 @@ fn leaving_the_field_changes_nothing_else() {
     let want = st.view.clone();
     run(&mut st, ImportKeyAction::ImportFieldLeft);
     assert!(st.view == want, "not on the import page");
+}
+
+/// A paste or a scan whose `ImportChanged` never ran says nothing about words typed on a later
+/// visit: Back ends it, and so does the door for one that came late, on Welcome.
+#[test]
+fn an_arrival_that_was_never_told_ends_with_the_visit() {
+    let words = check_words();
+    let lost: [(&str, fn(&mut State, &str)); 2] = [
+        ("paste", |st, text| {
+            st.host.set_clipboard_text(text);
+            st.dispatch_for_test(ImportKeyAction::PasteImport.into());
+        }),
+        ("scan", |st, text| Outcome::ImportKey(Secret::from(text)).apply(st)),
+    ];
+    for (way, arrive) in lost {
+        let mut st = at_import(true);
+        arrive(&mut st, &words);
+        st.effects.clear();
+        assert!(st.import_arrived, "{way}: precondition");
+        run(&mut st, UiAction::NavBack);
+        assert!(st.view.ui.screen == Route::Onboarding && !st.import_arrived, "{way}: left");
+
+        arrive(&mut st, &words);
+        st.effects.clear();
+        assert!(st.import_arrived, "{way}: precondition, late");
+        run(&mut st, OnboardingAction::DoorImport);
+        assert_eq!(st.view.ui.screen, Route::ImportKey);
+        assert!(!hinted(&st), "{way}: the door");
+        set(&mut st, &words);
+        assert!(!hinted(&st), "{way}: eight words typed after it");
+    }
+}
+
+/// The keyboard goes away late, after Confirm: the open question and the import that waits for the
+/// system prompt stay, also when the field has another text by then.
+#[test]
+fn leaving_the_field_late_leaves_a_waiting_confirm_alone() {
+    struct Prompts;
+    impl Drop for Prompts {
+        fn drop(&mut self) {
+            SCRIPTED_PERSON.with(|s| *s.borrow_mut() = None);
+        }
+    }
+    let _prompts = Prompts;
+    SCRIPTED_PERSON.with(|s| *s.borrow_mut() = Some(Vec::new()));
+    let prompts = || SCRIPTED_PERSON.with(|s| s.borrow().as_ref().unwrap().len());
+
+    fn leave_late(st: &mut State, asked: bool, waits: bool) {
+        st.settle_screens();
+        let (before, ack) = (st.view.clone(), st.create_replace_ack);
+        for text in [PHRASE.to_string(), check_words()] {
+            ViewInput::ImportText(Secret::from(text.as_str())).apply(&mut st.view);
+            run(st, ImportKeyAction::ImportFieldLeft);
+            st.settle_screens(); // the driver's step before each publish
+            let hint = st.view.import_key.import_feedback == crate::copy::notebooks_cards::IMPORT_HAS_CHECK_WORDS;
+            assert_eq!(hint, text != PHRASE, "the handler ran");
+            assert_eq!((st.keys.import_asked.is_some(), st.keys.person_ask.is_some()), (asked, waits));
+            assert!(st.create_replace_ack == ack, "the answer to the question stays");
+            let mut now = st.view.clone();
+            now.import_key = before.import_key.clone();
+            assert!(now == before, "more than the import page changed");
+            assert_eq!(st.view.import_key.import_notice, before.import_key.import_notice);
+        }
+        st.view = before;
+    }
+
+    let mut st = at_import(true);
+    st.asks_import_questions = true;
+    st.can_ask_to_unlock = true;
+    st.saved_key_present = true;
+    st.view.onboarding.saved_key_present = true;
+    set(&mut st, PHRASE);
+    run(&mut st, ImportKeyAction::ImportConfirm(Secret::from(PHRASE)));
+    for question in [ImportQuestion::PublishedPhrase, ImportQuestion::ReplaceKey] {
+        assert_eq!((st.view.ui.import_question, prompts()), (question, 0));
+        leave_late(&mut st, true, false);
+        run(&mut st, UiAction::ImportQuestionAccept(question));
+    }
+    assert_eq!(prompts(), 1);
+    leave_late(&mut st, false, true);
+    assert_eq!(prompts(), 1, "not asked again");
+    // Only a Confirm that still waits says that it was not confirmed.
+    assert_eq!(st.view.import_key.import_notice, "");
+    st.finish_person(None);
+    assert_eq!(st.view.import_key.import_notice, crate::copy::KEY_NOT_REPLACED);
 }
