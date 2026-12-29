@@ -7195,6 +7195,31 @@ public struct UiView: Equatable, Hashable {
      * `in`. Its body, fixed while the dialog is open.
      */
     public var cloudBackupAskBody: String
+    /**
+     * `in`. A key read from the backup waits for its network and account, over
+     * Welcome (`UiAction::ConfirmRestore`, `CancelRestore`). It waits at most 5
+     * minutes and not once the app was away. This field and the four below are
+     * Android's; false or empty while nothing waits.
+     */
+    public var showRestoreFromBackup: Bool
+    /**
+     * `in`. The network to start with, one of `restore_networks`. The account
+     * starts at 0. It does not follow what the user picks.
+     */
+    public var restoreNetwork: String
+    /**
+     * `in`. The networks to choose from, named as in `SettingsView::settings_network`.
+     */
+    public var restoreNetworks: [String]
+    /**
+     * `in`. Why the last Confirm was refused while the key still waits: the account
+     * or the network. Any other end is said in `status`, on Welcome.
+     */
+    public var restoreRefused: String
+    /**
+     * `in`. Confirm runs: the key is being saved.
+     */
+    public var restoreConfirming: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7586,7 +7611,27 @@ public struct UiView: Equatable, Hashable {
          */showCloudBackupAsk: Bool, 
         /**
          * `in`. Its body, fixed while the dialog is open.
-         */cloudBackupAskBody: String) {
+         */cloudBackupAskBody: String, 
+        /**
+         * `in`. A key read from the backup waits for its network and account, over
+         * Welcome (`UiAction::ConfirmRestore`, `CancelRestore`). It waits at most 5
+         * minutes and not once the app was away. This field and the four below are
+         * Android's; false or empty while nothing waits.
+         */showRestoreFromBackup: Bool, 
+        /**
+         * `in`. The network to start with, one of `restore_networks`. The account
+         * starts at 0. It does not follow what the user picks.
+         */restoreNetwork: String, 
+        /**
+         * `in`. The networks to choose from, named as in `SettingsView::settings_network`.
+         */restoreNetworks: [String], 
+        /**
+         * `in`. Why the last Confirm was refused while the key still waits: the account
+         * or the network. Any other end is said in `status`, on Welcome.
+         */restoreRefused: String, 
+        /**
+         * `in`. Confirm runs: the key is being saved.
+         */restoreConfirming: Bool) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
@@ -7710,6 +7755,11 @@ public struct UiView: Equatable, Hashable {
         self.showRemoveOtherCloudBackup = showRemoveOtherCloudBackup
         self.showCloudBackupAsk = showCloudBackupAsk
         self.cloudBackupAskBody = cloudBackupAskBody
+        self.showRestoreFromBackup = showRestoreFromBackup
+        self.restoreNetwork = restoreNetwork
+        self.restoreNetworks = restoreNetworks
+        self.restoreRefused = restoreRefused
+        self.restoreConfirming = restoreConfirming
     }
 
     
@@ -7850,7 +7900,12 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 cloudBackupOtherKey: FfiConverterBool.read(from: &buf), 
                 showRemoveOtherCloudBackup: FfiConverterBool.read(from: &buf), 
                 showCloudBackupAsk: FfiConverterBool.read(from: &buf), 
-                cloudBackupAskBody: FfiConverterString.read(from: &buf)
+                cloudBackupAskBody: FfiConverterString.read(from: &buf), 
+                showRestoreFromBackup: FfiConverterBool.read(from: &buf), 
+                restoreNetwork: FfiConverterString.read(from: &buf), 
+                restoreNetworks: FfiConverterSequenceString.read(from: &buf), 
+                restoreRefused: FfiConverterString.read(from: &buf), 
+                restoreConfirming: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -7978,6 +8033,11 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.showRemoveOtherCloudBackup, into: &buf)
         FfiConverterBool.write(value.showCloudBackupAsk, into: &buf)
         FfiConverterString.write(value.cloudBackupAskBody, into: &buf)
+        FfiConverterBool.write(value.showRestoreFromBackup, into: &buf)
+        FfiConverterString.write(value.restoreNetwork, into: &buf)
+        FfiConverterSequenceString.write(value.restoreNetworks, into: &buf)
+        FfiConverterString.write(value.restoreRefused, into: &buf)
+        FfiConverterBool.write(value.restoreConfirming, into: &buf)
     }
 }
 
@@ -10651,6 +10711,11 @@ public enum Modal: Equatable, Hashable {
      * The question of "Remove it" (`UiView::show_remove_other_cloud_backup`).
      */
     case removeOtherGoogleBackup
+    /**
+     * The network and account of a key read from the backup
+     * (`UiView::show_restore_from_backup`).
+     */
+    case restoreFromBackup
 
 
 
@@ -10713,6 +10778,8 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         case 20: return .replaceGoogleBackup
         
         case 21: return .removeOtherGoogleBackup
+        
+        case 22: return .restoreFromBackup
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -10804,6 +10871,10 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         
         case .removeOtherGoogleBackup:
             writeInt(&buf, Int32(21))
+        
+        
+        case .restoreFromBackup:
+            writeInt(&buf, Int32(22))
         
         }
     }
@@ -13713,6 +13784,17 @@ public enum UiAction: Equatable, Hashable {
      * does the same.
      */
     case cancelCloudBackupQuestion
+    /**
+     * Confirm of `UiView::show_restore_from_backup`: (network, account). One of
+     * `UiView::restore_networks`, and the account as typed. Native-only (Android).
+     */
+    case confirmRestore(String,String
+    )
+    /**
+     * No to it: the key that waits is wiped and Welcome is as it was. System back
+     * does the same. Native-only.
+     */
+    case cancelRestore
 
 
 
@@ -13876,6 +13958,11 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         case 60: return .keepCloudBackupOff
         
         case 61: return .cancelCloudBackupQuestion
+        
+        case 62: return .confirmRestore(try FfiConverterString.read(from: &buf), try FfiConverterString.read(from: &buf)
+        )
+        
+        case 63: return .cancelRestore
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -14154,6 +14241,16 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case .cancelCloudBackupQuestion:
             writeInt(&buf, Int32(61))
+        
+        
+        case let .confirmRestore(v1,v2):
+            writeInt(&buf, Int32(62))
+            FfiConverterString.write(v1, into: &buf)
+            FfiConverterString.write(v2, into: &buf)
+            
+        
+        case .cancelRestore:
+            writeInt(&buf, Int32(63))
         
         }
     }

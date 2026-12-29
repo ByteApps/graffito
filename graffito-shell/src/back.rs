@@ -130,6 +130,9 @@ pub fn back_step(ui: &UiView) -> BackStep {
     if ui.show_replace_cloud_backup || ui.show_remove_other_cloud_backup {
         return Invoke(UiAction::CancelCloudBackupQuestion);
     }
+    if ui.show_restore_from_backup {
+        return Invoke(UiAction::CancelRestore);
+    }
     // Screens.
     let s = ui.screen;
     if s == Route::ImportKey || s == Route::BackupWords {
@@ -284,6 +287,7 @@ mod tests {
             (Box::new(|u| u.show_cloud_backup_ask = true), Invoke(UiAction::AnswerCloudBackupAsk(crate::CloudBackupAskAnswer::Dismissed))),
             (Box::new(|u| u.show_replace_cloud_backup = true), Invoke(UiAction::CancelCloudBackupQuestion)),
             (Box::new(|u| u.show_remove_other_cloud_backup = true), Invoke(UiAction::CancelCloudBackupQuestion)),
+            (Box::new(|u| u.show_restore_from_backup = true), Invoke(UiAction::CancelRestore)),
         ];
         for (i, (f, want)) in cases.iter().enumerate() {
             // On a screen that would otherwise do something else.

@@ -44,6 +44,10 @@ impl State {
             UiAction::DiceClear => self.on_dice_clear(),
             UiAction::SetIcloudBackup(enabled) => self.on_set_icloud_backup(enabled),
             UiAction::RefreshCloudBackup => self.on_refresh_cloud_backup(),
+            UiAction::ConfirmRestore(network, account) => self.on_confirm_restore(network, account),
+            UiAction::CancelRestore => {
+                self.cancel_restore();
+            }
             UiAction::PasteCompose => self.on_paste_compose(),
             UiAction::Refresh => self.on_refresh(),
             UiAction::CopyText(kind, text) => self.on_copy_text(kind.into(), text.as_str()),
@@ -468,9 +472,6 @@ impl State {
     /// `scan_cancel` is the shared scan-cancel flag that `Ui.cancel-scan`'s
     /// hand-written handler sets (this is the equivalent of invoking it).
     pub fn nav_back(&mut self, scan_cancel: &std::sync::atomic::AtomicBool, flush: &mut dyn FnMut(&mut State)) -> bool {
-        if self.cancel_restore() {
-            return true; // Back over the restore's questions closes them, on Welcome
-        }
         let from = self.view.ui.screen;
         let managing = self.managing_contacts();
         let moved = self.nav_back_step(scan_cancel, flush);

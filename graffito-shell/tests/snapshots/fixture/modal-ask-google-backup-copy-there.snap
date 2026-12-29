@@ -532,6 +532,11 @@ Views {
         show_remove_other_cloud_backup: false,
         show_cloud_backup_ask: true,
         cloud_backup_ask_body: "Your key will go with this phone's Google backup, locked with your screen lock. Your recovery phrase or key backup stays your main backup, so keep it safe. You can change this in Settings at any time. No thanks removes the copy that is already there.",
+        show_restore_from_backup: false,
+        restore_network: "",
+        restore_networks: [],
+        restore_refused: "",
+        restore_confirming: false,
     },
     modals: ModalsView {
         ready: true,

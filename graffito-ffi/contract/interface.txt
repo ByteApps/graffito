@@ -591,6 +591,11 @@ record UiView
   show_remove_other_cloud_backup: bool
   show_cloud_backup_ask: bool
   cloud_backup_ask_body: String
+  show_restore_from_backup: bool
+  restore_network: String
+  restore_networks: Vec<String>
+  restore_refused: String
+  restore_confirming: bool
 enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)
@@ -766,6 +771,7 @@ enum Modal
   AskGoogleBackup
   ReplaceGoogleBackup
   RemoveOtherGoogleBackup
+  RestoreFromBackup
 enum ModalsAction
   ContactPqFile
   PqCopyPrivate
@@ -994,6 +1000,8 @@ enum UiAction
   AnswerCloudBackupAsk(CloudBackupAskAnswer)
   KeepCloudBackupOff
   CancelCloudBackupQuestion
+  ConfirmRestore(String, String)
+  CancelRestore
 enum ViewInput
   Screen(Route)
   Status(String)

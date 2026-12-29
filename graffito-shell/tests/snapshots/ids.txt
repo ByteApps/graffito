@@ -139,6 +139,7 @@ modal.rename-address
 modal.rename-address.field
 modal.replace-google-backup
 modal.reset-confirm
+modal.restore-from-backup
 modal.scanning
 modal.scanning.hint
 modal.splash
@@ -332,11 +333,13 @@ ui.back-logged
 ui.cancel-cloud-backup-question
 ui.cancel-remove
 ui.cancel-rename
+ui.cancel-restore
 ui.cancel-scan
 ui.compose-changed
 ui.confirm-cancel
 ui.confirm-remove-other-cloud-backup
 ui.confirm-replace-cloud-backup
+ui.confirm-restore
 ui.consolidate-open
 ui.contact-pq-remove
 ui.contact-pq-set

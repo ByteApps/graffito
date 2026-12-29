@@ -72,6 +72,7 @@ pub const MODALS: &[&str] = &[
     "modal-ask-google-backup",
     "modal-replace-google-backup",
     "modal-remove-other-google-backup",
+    "modal-restore-from-backup",
 ];
 
 /// Extra screen-state fixtures: a named state of a route that the plain
@@ -229,6 +230,15 @@ pub const VARIANTS: &[&str] = &[
     "settings-google-removed",
     "settings-google-different-key",
     "modal-ask-google-backup-copy-there",
+    // The restore's two questions: a key that names a test network, each refusal,
+    // Confirm running; then Welcome after an end that opened nothing.
+    "modal-restore-from-backup-test-key",
+    "modal-restore-from-backup-account-refused",
+    "modal-restore-from-backup-network-refused",
+    "modal-restore-from-backup-confirming",
+    "welcome-restore-ended",
+    "welcome-restore-not-stored",
+    "welcome-restore-stored-not-opened",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -256,7 +266,7 @@ const NAMES: &[&str] = &[
     "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
     "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
     "modal-splash", "modal-onboarding-replace-confirm", "modal-import-question",
-    "modal-ask-google-backup", "modal-replace-google-backup", "modal-remove-other-google-backup", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
+    "modal-ask-google-backup", "modal-replace-google-backup", "modal-remove-other-google-backup", "modal-restore-from-backup", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
@@ -281,6 +291,8 @@ const NAMES: &[&str] = &[
     "settings-google-off-not-ready", "settings-google-copy-from-before", "settings-google-saving", "settings-google-removing",
     "settings-google-removing-unknown", "settings-google-removing-no-lock", "settings-google-removed", "settings-google-different-key",
     "modal-ask-google-backup-copy-there",
+    "modal-restore-from-backup-test-key", "modal-restore-from-backup-account-refused", "modal-restore-from-backup-network-refused",
+    "modal-restore-from-backup-confirming", "welcome-restore-ended", "welcome-restore-not-stored", "welcome-restore-stored-not-opened",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -352,6 +364,9 @@ pub fn open_modals(v: &Views) -> Vec<Modal> {
     }
     if u.show_remove_other_cloud_backup {
         out.push(Modal::RemoveOtherGoogleBackup);
+    }
+    if u.show_restore_from_backup {
+        out.push(Modal::RestoreFromBackup);
     }
     out
 }
@@ -429,6 +444,53 @@ fn saved_key_from_backup(v: &mut Views) {
     v.onboarding.saved_key_note = crate::copy::SAVED_KEY_FROM_BACKUP_NOTE.into();
     v.onboarding.set_create_replaces_saved(true);
     v.onboarding.create_replace_warning = crate::copy::SAVED_KEY_BACKUP_REPLACE_WARNING.into();
+}
+
+/// The two questions about a key read from the backup, over Welcome.
+fn restore_questions(v: &mut Views, network: &str) {
+    saved_key_from_backup(v);
+    v.ui.show_restore_from_backup = true;
+    v.ui.restore_network = network.into();
+    v.ui.restore_networks = ["mainnet", "testnet4", "signet", "regtest"].map(String::from).into();
+}
+
+/// The fixtures of a restore from the backup; false for another name.
+fn restore(v: &mut Views, name: &str) -> bool {
+    use crate::copy::*;
+    match name {
+        // A recovery phrase, which names no network.
+        "modal-restore-from-backup" => restore_questions(v, "mainnet"),
+        "modal-restore-from-backup-test-key" => restore_questions(v, "testnet4"),
+        "modal-restore-from-backup-account-refused" => {
+            restore_questions(v, "mainnet");
+            v.ui.restore_refused = RESTORE_ACCOUNT_REFUSED.into();
+        }
+        "modal-restore-from-backup-network-refused" => {
+            restore_questions(v, "testnet4");
+            v.ui.restore_refused = RESTORE_NETWORK_REFUSED.into();
+        }
+        "modal-restore-from-backup-confirming" => {
+            restore_questions(v, "mainnet");
+            v.ui.restore_confirming = true;
+        }
+        "welcome-restore-ended" => {
+            saved_key_from_backup(v);
+            v.ui.status = RESTORE_ENDED.into();
+        }
+        "welcome-restore-not-stored" => {
+            saved_key_from_backup(v);
+            v.ui.status = KEY_NOT_SAVED_LOCKED.into();
+        }
+        // This phone's own key from now on: the line about it is the client's own.
+        "welcome-restore-stored-not-opened" => {
+            v.ui.screen = Route::Onboarding;
+            v.onboarding.saved_key_present = true;
+            v.onboarding.set_create_replaces_saved(true);
+            v.ui.status = RESTORE_STORED_NOT_OPENED.into();
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The Google backup switch: `enabled`, `on` and the text of its state.
@@ -542,7 +604,7 @@ fn variant(name: &str) -> Option<Views> {
             );
             v.onboarding.pending_create_words = 24;
         }
-        _ if google_backup(&mut v, name) => {}
+        _ if google_backup(&mut v, name) || restore(&mut v, name) => {}
         "onboarding-busy" => {
             v.ui.screen = Route::Onboarding;
             v.onboarding.saved_key_present = true;

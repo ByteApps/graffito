@@ -178,6 +178,8 @@ mod tests {
             Action::Ui(UiAction::AnswerCloudBackupAsk(crate::CloudBackupAskAnswer::Dismissed)),
             Action::Ui(UiAction::KeepCloudBackupOff),
             Action::Ui(UiAction::CancelCloudBackupQuestion),
+            Action::Ui(UiAction::ConfirmRestore("signet".into(), "2".into())),
+            Action::Ui(UiAction::CancelRestore),
             Action::Onboarding(crate::OnboardingAction::DoorCreateDiceMixed),
             Action::Dice(crate::DiceAction::DiceUseOnly),
             Action::Dice(crate::DiceAction::DiceUseMixed),
