@@ -100,7 +100,10 @@ pub(crate) fn screen_from_route(r: Route) -> Screen {
         Route::QuantumKeys => Screen::QuantumKeys,
         // Pages that Slint does not have: nothing leads to them here.
         Route::NbkList | Route::NbkNotebook | Route::NbkAddBitcoin
-        | Route::NbkWrite | Route::NbkReview | Route::NbkSent | Route::NbkFaster => Screen::Notebooks,
+        | Route::NbkWrite | Route::NbkReview | Route::NbkSent | Route::NbkFaster
+        | Route::NbkOwnCard | Route::NbkRecordCard | Route::NbkCardSettings | Route::NbkContacts | Route::NbkAddContact
+        | Route::NbkContact | Route::NbkCompare | Route::NbkNotePage | Route::NbkClose | Route::NbkStepReview
+        | Route::NbkBitcoin | Route::NbkReceivedSats => Screen::Notebooks,
     }
 }
 

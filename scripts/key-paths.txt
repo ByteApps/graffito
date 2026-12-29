@@ -188,6 +188,12 @@ graffito-shell/src/view/nbk_write.rs
 graffito-shell/src/copy/notebooks_write.rs
 graffito-shell/src/fixture_notebooks_write.rs
 graffito-shell/src/app/nbk_write_contract_tests.rs
+# The new notebooks, contact cards and contacts: a pasted card and the opened text as Secrets, the check
+# words, what is said of a sender and of the sender proof; the texts, the fixtures and the tests.
+graffito-shell/src/view/nbk_cards.rs
+graffito-shell/src/copy/notebooks_cards.rs
+graffito-shell/src/fixture_notebooks_cards.rs
+graffito-shell/src/app/nbk_cards_contract_tests.rs
 # Note view: the unlock passphrase as a Secret.
 graffito-shell/src/view/note.rs
 # Note screen: unlocks a note, handing the imported ML-KEM secret and the passphrase to decrypt.

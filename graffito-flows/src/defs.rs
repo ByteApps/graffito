@@ -412,7 +412,7 @@ pub fn f13() -> Flow {
 }
 
 pub fn f14() -> Flow {
-    let mut f = flow("F14", "The 35-screen screenshot tour", Preconditions { fixture: Some("home".into()), ..pre(false, false) }, vec![
+    let mut f = flow("F14", "The 47-screen screenshot tour", Preconditions { fixture: Some("home".into()), ..pre(false, false) }, vec![
         Step::repeat("tour", vec![
             Step::hook("load_fixture", &[("name", "${fixture}")]),
             Step::wait_for("screen.${route}", 5000),

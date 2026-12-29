@@ -603,6 +603,19 @@ fn decided(a: &NbkAction) -> (bool, bool) {
         | NbkAction::RecipientSats(..) | NbkAction::SetReaders(_) | NbkAction::NoteText(_) | NbkAction::PasswordOn(_)
         | NbkAction::NotePassword(_) | NbkAction::PasswordCost(_) | NbkAction::BringCard(_) | NbkAction::FeeSpeed(_)
         | NbkAction::FeeRate(_) | NbkAction::AskForCard(_) | NbkAction::Answer(..) | NbkAction::Faster(_) => (NOT_YET, false),
+        // They make or read the own card, sign, send, or write in the book of the notebook.
+        NbkAction::SaveCardFile | NbkAction::ReviewCard | NbkAction::SetSenderProof(_)
+        | NbkAction::AnswerCard(..) | NbkAction::ReviewClose | NbkAction::MoveReceived | NbkAction::SendStep(_)
+        | NbkAction::MarkVerified(_) | NbkAction::MarkFrom(..) | NbkAction::Unmark(_) | NbkAction::OwnCard => (NOT_YET, true),
+        // They open a page, which shows that Graffito is locked, or change what was typed or the contacts.
+        NbkAction::RecordCard(..) | NbkAction::CardName(_) | NbkAction::CardSettings | NbkAction::Contacts
+        | NbkAction::AddContactCard(_) | NbkAction::CardText(_) | NbkAction::CardFile
+        | NbkAction::ContactName(_) | NbkAction::AddCard(..) | NbkAction::OpenContact(_)
+        | NbkAction::SaveContactName(_) | NbkAction::RemoveContact(_) | NbkAction::CompareWords(_)
+        | NbkAction::WordsSaid(..) | NbkAction::AnswerContact(..) | NbkAction::WriteTo(_)
+        | NbkAction::OpenNote(_) | NbkAction::AboutSender(..) | NbkAction::LookAtSenderCard(_)
+        | NbkAction::PickSender(..) | NbkAction::CloseNotebook | NbkAction::CloseToNotebook(_)
+        | NbkAction::CloseToAddress(_) | NbkAction::ReceivedSats | NbkAction::AllBitcoin => (NOT_YET, false),
     }
 }
 

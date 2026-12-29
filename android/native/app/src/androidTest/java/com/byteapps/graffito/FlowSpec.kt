@@ -272,8 +272,35 @@ val stateVariantFixtures: Set<String> = setOf(
     "nbk-review-higher-fee", "nbk-review-stays", "nbk-review-problem", "nbk-review-text-not-shown",
     "nbk-review-long", "nbk-sent-sending", "nbk-sent-not-sure", "nbk-sent-server-refused",
     "nbk-faster-too-low", "nbk-faster-in-a-block", "nbk-faster-not-the-newest",
+    "nbk-own-card-published", "nbk-own-card-none", "nbk-own-card-waits", "nbk-own-card-found",
+    "nbk-own-card-restored", "nbk-own-card-record-first", "nbk-own-card-passed-on",
+    "nbk-own-card-locked", "nbk-own-card-long", "nbk-record-card-first", "nbk-record-card-again",
+    "nbk-record-card-gone-cards", "nbk-record-card-name-too-long", "nbk-record-card-pay-first",
+    "nbk-record-card-no-bitcoin", "nbk-record-card-locked", "nbk-card-settings-off",
+    "nbk-card-settings-turn-off", "nbk-card-settings-after-restore",
+    "nbk-card-settings-without-proof", "nbk-card-settings-sats-first", "nbk-contacts-empty",
+    "nbk-contacts-long", "nbk-add-contact-paste", "nbk-add-contact-looking",
+    "nbk-add-contact-same-name", "nbk-add-contact-next-card", "nbk-add-contact-next-not-taken",
+    "nbk-add-contact-own", "nbk-add-contact-held", "nbk-add-contact-old",
+    "nbk-add-contact-of-contact", "nbk-add-contact-takes", "nbk-add-contact-look-again",
+    "nbk-add-contact-unreadable", "nbk-add-contact-waits", "nbk-add-contact-no-name",
+    "nbk-add-contact-locked", "nbk-add-contact-long", "nbk-contact-compared", "nbk-contact-stopped",
+    "nbk-contact-stopped-before", "nbk-contact-same-notebook", "nbk-contact-broken",
+    "nbk-contact-ended", "nbk-contact-new-name", "nbk-contact-remove", "nbk-contact-words-differ",
+    "nbk-contact-locked", "nbk-compare-locked", "nbk-note-page-not-compared", "nbk-note-page-says",
+    "nbk-note-page-unknown", "nbk-note-page-pick", "nbk-note-page-verified", "nbk-note-page-picked",
+    "nbk-note-page-about", "nbk-note-page-about-unknown", "nbk-note-page-waiting",
+    "nbk-note-page-names-another", "nbk-note-page-own", "nbk-note-page-locked",
+    "nbk-close-not-chosen", "nbk-close-address", "nbk-close-bad-address", "nbk-close-waiting",
+    "nbk-close-join-first", "nbk-close-wait-for-a-block", "nbk-close-search-first",
+    "nbk-close-locked", "nbk-step-review-hash", "nbk-step-review-asked",
+    "nbk-step-review-note-and-card", "nbk-step-review-end", "nbk-step-review-end-address",
+    "nbk-step-review-join", "nbk-step-review-received", "nbk-step-review-wrong",
+    "nbk-bitcoin-not-known", "nbk-bitcoin-empty", "nbk-bitcoin-long", "nbk-received-sats-too-small",
+    "nbk-received-sats-nothing", "nbk-received-sats-more-steps",
+    "nbk-received-sats-wait-for-a-block", "nbk-backup-words",
 )
 
-/** The fixtures that are one per route (the 35 screens). */
+/** The fixtures that are one per route (the 47 screens). */
 fun routeFixtureNames(): List<String> =
     uniffi.graffito_ffi.fixtureNames().filter { !it.startsWith("modal-") && it !in stateVariantFixtures }

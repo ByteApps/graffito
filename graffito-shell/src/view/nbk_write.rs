@@ -23,7 +23,7 @@ use crate::secret::Secret;
 use core::fmt;
 
 /// `Debug` of a notice that can name somebody: its text is withheld.
-struct NoticeShape<'a>(&'a NbkNotice);
+pub(super) struct NoticeShape<'a>(pub(super) &'a NbkNotice);
 
 impl fmt::Debug for NoticeShape<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

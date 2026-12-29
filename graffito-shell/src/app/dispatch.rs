@@ -481,7 +481,43 @@ impl State {
             | NbkAction::Send(_)
             | NbkAction::Answer(..)
             | NbkAction::SendAgain(_)
-            | NbkAction::Faster(_) => {}
+            | NbkAction::Faster(_)
+            | NbkAction::OwnCard
+            | NbkAction::SaveCardFile
+            | NbkAction::RecordCard(..)
+            | NbkAction::CardName(_)
+            | NbkAction::ReviewCard
+            | NbkAction::CardSettings
+            | NbkAction::SetSenderProof(_)
+            | NbkAction::AnswerCard(..)
+            | NbkAction::Contacts
+            | NbkAction::AddContactCard(_)
+            | NbkAction::CardText(_)
+            | NbkAction::CardFile
+            | NbkAction::ContactName(_)
+            | NbkAction::AddCard(..)
+            | NbkAction::OpenContact(_)
+            | NbkAction::SaveContactName(_)
+            | NbkAction::RemoveContact(_)
+            | NbkAction::CompareWords(_)
+            | NbkAction::WordsSaid(..)
+            | NbkAction::AnswerContact(..)
+            | NbkAction::WriteTo(_)
+            | NbkAction::OpenNote(_)
+            | NbkAction::AboutSender(..)
+            | NbkAction::LookAtSenderCard(_)
+            | NbkAction::PickSender(..)
+            | NbkAction::MarkVerified(_)
+            | NbkAction::MarkFrom(..)
+            | NbkAction::Unmark(_)
+            | NbkAction::CloseNotebook
+            | NbkAction::CloseToNotebook(_)
+            | NbkAction::CloseToAddress(_)
+            | NbkAction::ReviewClose
+            | NbkAction::ReceivedSats
+            | NbkAction::MoveReceived
+            | NbkAction::SendStep(_)
+            | NbkAction::AllBitcoin => {}
         }
     }
 

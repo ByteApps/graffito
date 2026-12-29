@@ -1203,13 +1203,39 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     
     func nbkAddBitcoin()  -> NbkAddBitcoinView
     
+    func nbkAddContact()  -> NbkAddContactView
+    
+    func nbkBitcoin()  -> NbkBitcoinView
+    
+    func nbkCardSettings()  -> NbkCardSettingsView
+    
+    func nbkClose()  -> NbkCloseView
+    
+    func nbkCompare()  -> NbkCompareView
+    
+    func nbkContact()  -> NbkContactView
+    
+    func nbkContacts()  -> NbkContactsView
+    
     func nbkFaster()  -> NbkFasterView
     
     func nbkList()  -> NbkListView
     
+    func nbkNotePage()  -> NbkNoteView
+    
+    func nbkOwnCard()  -> NbkOwnCardView
+    
+    func nbkPhrase()  -> NbkPhraseView
+    
+    func nbkReceivedSats()  -> NbkReceivedSatsView
+    
+    func nbkRecordCard()  -> NbkRecordCardView
+    
     func nbkReview()  -> NbkReviewView
     
     func nbkSent()  -> NbkSentView
+    
+    func nbkStepReview()  -> NbkStepReviewView
     
     func nbkWrite()  -> NbkWriteView
     
@@ -1748,6 +1774,69 @@ open func nbkAddBitcoin() -> NbkAddBitcoinView  {
 })
 }
     
+open func nbkAddContact() -> NbkAddContactView  {
+    return try!  FfiConverterTypeNbkAddContactView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_add_contact(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkBitcoin() -> NbkBitcoinView  {
+    return try!  FfiConverterTypeNbkBitcoinView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_bitcoin(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkCardSettings() -> NbkCardSettingsView  {
+    return try!  FfiConverterTypeNbkCardSettingsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_card_settings(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkClose() -> NbkCloseView  {
+    return try!  FfiConverterTypeNbkCloseView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_close(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkCompare() -> NbkCompareView  {
+    return try!  FfiConverterTypeNbkCompareView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_compare(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkContact() -> NbkContactView  {
+    return try!  FfiConverterTypeNbkContactView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_contact(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkContacts() -> NbkContactsView  {
+    return try!  FfiConverterTypeNbkContactsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_contacts(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
 open func nbkFaster() -> NbkFasterView  {
     return try!  FfiConverterTypeNbkFasterView_lift(try! rustCall() {
         uniffiCallStatus in
@@ -1766,6 +1855,51 @@ open func nbkList() -> NbkListView  {
 })
 }
     
+open func nbkNotePage() -> NbkNoteView  {
+    return try!  FfiConverterTypeNbkNoteView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_note_page(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkOwnCard() -> NbkOwnCardView  {
+    return try!  FfiConverterTypeNbkOwnCardView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_own_card(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkPhrase() -> NbkPhraseView  {
+    return try!  FfiConverterTypeNbkPhraseView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_phrase(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkReceivedSats() -> NbkReceivedSatsView  {
+    return try!  FfiConverterTypeNbkReceivedSatsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_received_sats(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkRecordCard() -> NbkRecordCardView  {
+    return try!  FfiConverterTypeNbkRecordCardView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_record_card(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
 open func nbkReview() -> NbkReviewView  {
     return try!  FfiConverterTypeNbkReviewView_lift(try! rustCall() {
         uniffiCallStatus in
@@ -1779,6 +1913,15 @@ open func nbkSent() -> NbkSentView  {
     return try!  FfiConverterTypeNbkSentView_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_graffitoapp_nbk_sent(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func nbkStepReview() -> NbkStepReviewView  {
+    return try!  FfiConverterTypeNbkStepReviewView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_nbk_step_review(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3792,6 +3935,23 @@ public enum ViewSection: Equatable, Hashable {
     case nbkReview
     case nbkSent
     case nbkFaster
+    /**
+     * Contact cards, contacts, one note, closing, the bitcoin of all of them, and what the page with the
+     * recovery phrase says besides.
+     */
+    case nbkOwnCard
+    case nbkRecordCard
+    case nbkCardSettings
+    case nbkContacts
+    case nbkAddContact
+    case nbkContact
+    case nbkCompare
+    case nbkNotePage
+    case nbkClose
+    case nbkStepReview
+    case nbkBitcoin
+    case nbkReceivedSats
+    case nbkPhrase
 
 
 
@@ -3888,6 +4048,32 @@ public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
         case 37: return .nbkSent
         
         case 38: return .nbkFaster
+        
+        case 39: return .nbkOwnCard
+        
+        case 40: return .nbkRecordCard
+        
+        case 41: return .nbkCardSettings
+        
+        case 42: return .nbkContacts
+        
+        case 43: return .nbkAddContact
+        
+        case 44: return .nbkContact
+        
+        case 45: return .nbkCompare
+        
+        case 46: return .nbkNotePage
+        
+        case 47: return .nbkClose
+        
+        case 48: return .nbkStepReview
+        
+        case 49: return .nbkBitcoin
+        
+        case 50: return .nbkReceivedSats
+        
+        case 51: return .nbkPhrase
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -4047,6 +4233,58 @@ public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
         
         case .nbkFaster:
             writeInt(&buf, Int32(38))
+        
+        
+        case .nbkOwnCard:
+            writeInt(&buf, Int32(39))
+        
+        
+        case .nbkRecordCard:
+            writeInt(&buf, Int32(40))
+        
+        
+        case .nbkCardSettings:
+            writeInt(&buf, Int32(41))
+        
+        
+        case .nbkContacts:
+            writeInt(&buf, Int32(42))
+        
+        
+        case .nbkAddContact:
+            writeInt(&buf, Int32(43))
+        
+        
+        case .nbkContact:
+            writeInt(&buf, Int32(44))
+        
+        
+        case .nbkCompare:
+            writeInt(&buf, Int32(45))
+        
+        
+        case .nbkNotePage:
+            writeInt(&buf, Int32(46))
+        
+        
+        case .nbkClose:
+            writeInt(&buf, Int32(47))
+        
+        
+        case .nbkStepReview:
+            writeInt(&buf, Int32(48))
+        
+        
+        case .nbkBitcoin:
+            writeInt(&buf, Int32(49))
+        
+        
+        case .nbkReceivedSats:
+            writeInt(&buf, Int32(50))
+        
+        
+        case .nbkPhrase:
+            writeInt(&buf, Int32(51))
         
         }
     }
@@ -4410,7 +4648,7 @@ public func contractVersion() -> UInt32  {
 }
 /**
  * Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
- * the 35 screens, then the modals.
+ * the 47 screens, then the modals.
  */
 public func fixtureNames() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
@@ -4453,7 +4691,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_func_contract_version() != 53584) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_func_fixture_names() != 42919) {
+    if (uniffi_graffito_ffi_checksum_func_fixture_names() != 7657) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 42134) {
@@ -4558,16 +4796,55 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_add_bitcoin() != 60258) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_add_contact() != 56455) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_bitcoin() != 38459) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_card_settings() != 16574) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_close() != 35742) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_compare() != 151) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_contact() != 16716) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_contacts() != 49) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_faster() != 54403) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_list() != 50927) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_note_page() != 17557) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_own_card() != 62008) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_phrase() != 27595) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_received_sats() != 32897) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_record_card() != 52590) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_review() != 14524) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_sent() != 7296) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_step_review() != 43162) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_nbk_write() != 17004) {

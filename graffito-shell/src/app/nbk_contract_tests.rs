@@ -34,6 +34,14 @@ pub(super) fn every_action() -> Vec<NbkAction> {
         PasswordCost(NbkPasswordCost::Maximum), BringCard(true), FeeSpeed(NbkFeeSpeed::Fast), FeeRate(2_000),
         AskForCard("a".into()), ReviewNote, Send("a".into()), Answer("a".into(), NbkAsk::PayAgain, NbkAnswer::PayAgain),
         SendAgain("a".into()), Faster("a".into()),
+        OwnCard, SaveCardFile, RecordCard(NbkWhichCard::Next, NbkCardForm::Hash), CardName("a".into()), ReviewCard, CardSettings,
+        SetSenderProof(false), AnswerCard(0, NbkCardAsk::TurnOffProof, Vec::new(), NbkCardAnswer::TurnOff), Contacts,
+        AddContactCard(None), CardText("a".into()), CardFile, ContactName("a".into()), AddCard("a".into(), NbkAddAs::WordsMatch),
+        OpenContact(1), SaveContactName(1), RemoveContact(1), CompareWords(1), WordsSaid(1, "a".into(), NbkWordsSaid::Match),
+        AnswerContact(1, NbkContactAsk::Remove, NbkContactAnswer::Remove), WriteTo(1), OpenNote("a".into()),
+        AboutSender("a".into(), true), LookAtSenderCard("a".into()), PickSender("a".into(), true), MarkVerified("a".into()),
+        MarkFrom("a".into(), 1), Unmark("a".into()), CloseNotebook, CloseToNotebook(1), CloseToAddress("a".into()), ReviewClose,
+        ReceivedSats, MoveReceived, SendStep("a".into()), AllBitcoin,
     ]
 }
 

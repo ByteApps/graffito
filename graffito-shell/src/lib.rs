@@ -28,6 +28,7 @@ pub mod bridge;
 pub mod effect;
 pub mod fixture;
 mod fixture_notebooks;
+mod fixture_notebooks_cards;
 mod fixture_notebooks_write;
 pub mod host;
 pub mod ids;
