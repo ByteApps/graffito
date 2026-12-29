@@ -536,8 +536,9 @@ impl Draft {
     /// `step` holds here: the stored bytes of a transaction this app signed, never
     /// data of a server. `coins` has every coin the step spends.
     ///
-    /// Refused for what this version does not write, for an end (use [`end`]
-    /// again) and for a payment (use [`payment`] with `keep`).
+    /// Refused for what this version does not write, for an end, and for what has no
+    /// text: a payment (use [`payment`] with `keep`) and coins that moved inside the
+    /// notebook (use [`move_again`]).
     pub fn to_replace(
         step: &ParsedTx,
         first: FirstInput,
@@ -734,6 +735,9 @@ pub struct End {
     pub stays: u64,
     /// These coins.
     pub left: Vec<Coin>,
+    /// Those of them that could go along if there were room: more than [`MAX_INPUTS`],
+    /// and joining them does not pay.
+    pub beyond: Vec<Coin>,
 }
 
 /// Ends the notebook (6.3): `payouts` are paid, and `rest_to` gets what is left.
@@ -767,7 +771,8 @@ pub fn end(
     let mut inputs = vec![first];
     let mut others = plan.worth.into_iter().filter(|c| *c != first);
     inputs.extend(others.by_ref().take(MAX_INPUTS - 1));
-    let left = [plan.left_out, others.collect()].concat();
+    let beyond: Vec<Coin> = others.collect();
+    let left = [plan.left_out, beyond.clone()].concat();
     let asked = Asked {
         recipients: payouts,
         rest: Rest {
@@ -784,6 +789,7 @@ pub fn end(
         transaction,
         stays,
         left,
+        beyond,
     })
 }
 
@@ -808,8 +814,8 @@ struct BeforeEnd {
     waits: Option<Outpoint>,
     /// The coins that stay in any case.
     left_out: Vec<Coin>,
-    /// The coins that stay when all joins are made, as far as is known.
-    stays: Vec<Coin>,
+    /// Those of `worth` that stay when all joins are made, as far as is known.
+    beyond: Vec<Coin>,
 }
 
 impl BeforeEnd {
@@ -866,12 +872,11 @@ impl BeforeEnd {
         } else {
             left.saturating_sub(room)
         };
-        let stays = [&left_out, &worth[worth.len() - beyond..]].concat();
         Ok(BeforeEnd {
             joins,
             waits,
             left_out,
-            stays,
+            beyond: worth[worth.len() - beyond..].to_vec(),
             worth,
         })
     }
@@ -893,16 +898,20 @@ pub struct Moves {
     pub stays: u64,
     /// These coins.
     pub left: Vec<Coin>,
+    /// As [`End::beyond`], and as much an estimate. Empty for the emptying step.
+    pub beyond: Vec<Coin>,
 }
 
 impl Moves {
     fn first_of(
         made: &[Vec<Coin>],
-        left: Vec<Coin>,
+        left_out: Vec<Coin>,
+        beyond: Vec<Coin>,
         change: Vec<u8>,
         fee_rate: FeeRate,
         lock_time: u32,
     ) -> Result<Self, BuildError> {
+        let left = [left_out, beyond.clone()].concat();
         let next = match made.first() {
             Some(coins) => {
                 let next = move_coins(coins, change, fee_rate, lock_time)?;
@@ -915,6 +924,7 @@ impl Moves {
             then: made.len().saturating_sub(1),
             stays: worth_of(&left)?,
             left,
+            beyond,
         })
     }
 }
@@ -934,7 +944,7 @@ pub fn join_before_end(
     facts: &Facts<'_>,
 ) -> Result<Moves, BuildError> {
     let plan = BeforeEnd::plan(coins, &first, fee_rate, facts)?;
-    Moves::first_of(&plan.joins, plan.stays, change, fee_rate, lock_time)
+    Moves::first_of(&plan.joins, plan.left_out, plan.beyond, change, fee_rate, lock_time)
 }
 
 /// Pays coins to the next address of the note chain, without data outputs.
@@ -977,6 +987,33 @@ pub fn pay_to_notebook(
     move_coins(&[coin], change, fee_rate, lock_time)?.ok_or(BuildError::NotEnoughMoney)
 }
 
+/// Coins that moved inside the notebook once more, with a higher fee: for a waiting
+/// transaction of [`pay_to_notebook`], [`empty_mailboxes`] or [`join_before_end`] (4.6).
+/// `coins` are exactly those that it spends, in the same order, and `change` is its
+/// output, so only one of the two can be in a block. Only the amount gets smaller.
+///
+/// `chain` is as if the old one had not been made; the chain's newest coin is refused here
+/// too. [`BuildError::NotEnoughMoney`] if what is left would not pay for itself. What nodes
+/// ask of the fee is for the caller, as in [`Draft::build`].
+pub fn move_again(
+    chain: OpenChain,
+    coins: &[Coin],
+    change: Vec<u8>,
+    fee_rate: FeeRate,
+    lock_time: u32,
+    facts: &Facts<'_>,
+) -> Result<Unsigned, BuildError> {
+    match chain {
+        OpenChain::At(newest) if coins.iter().any(|c| c.outpoint == newest) => {
+            return Err(BuildError::NewestCoin(newest));
+        }
+        OpenChain::At(_) => {}
+        OpenChain::None => none_continues(coins, facts)?,
+    }
+    moved(coins, fee_rate)?.ok_or(BuildError::NotEnoughMoney)?;
+    move_coins(coins, change, fee_rate, lock_time)?.ok_or(BuildError::NotEnoughMoney)
+}
+
 /// The emptying step before the next card (4.6): one or more transactions, over the
 /// coins of the mailboxes up to that card that are in blocks and bring more than their
 /// inputs cost. `coins` are all coins of the notebook. Without a transaction the card
@@ -1007,7 +1044,7 @@ pub fn empty_mailboxes(
         }
         OpenChain::None => none_continues(made.iter().flatten(), facts)?,
     }
-    Moves::first_of(&made, stays, change, fee_rate, lock_time)
+    Moves::first_of(&made, stays, Vec::new(), change, fee_rate, lock_time)
 }
 
 /// The coins of each transaction of the emptying step, and those that stay.

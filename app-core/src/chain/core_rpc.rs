@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 use crate::funding::FundingSource;
 use crate::Error;
 
+use super::esplora::EsploraTx;
 use super::esplora_shape;
 use super::http_client::node_client;
 use super::places::{contradiction, tx_from_hex, txid_from_hex, txid_hex, BlockPlace, Spender, TxPlace};
@@ -360,6 +361,11 @@ pub struct CoreRpcTransport {
     /// `getwalletinfo` per transport instance (and `src/lib.rs` builds a
     /// fresh one per operation), never one per address route.
     scan_idle_seen: AtomicBool,
+    /// When the node was started that said it has read its saved mempool: see
+    /// [`CoreRpcTransport::with_whole_mempool`].
+    mempool_read_since: Mutex<Option<u64>>,
+    /// The node's version, asked once.
+    version: Mutex<Option<u64>>,
     /// U7 request counter — see [`super::transport::Transport::request_count`].
     request_count: AtomicU32,
 }
@@ -810,6 +816,8 @@ impl CoreRpcTransport {
             invalid: Mutex::new(HashSet::new()),
             wallet_ready: Mutex::new(false),
             scan_idle_seen: AtomicBool::new(false),
+            mempool_read_since: Mutex::new(None),
+            version: Mutex::new(None),
             ranged: Mutex::new(Vec::new()),
             next_id: Mutex::new(0),
             status_cache: Mutex::new(None),
@@ -1626,11 +1634,19 @@ impl CoreRpcTransport {
     /// [`Self::RESCAN_TIMEOUT`]) counts as finished once the wallet is idle, if the node
     /// has the descriptors of that import and was not started again since. The node does not tell a search that somebody stopped
     /// (`abortrescan`) in that time from a finished one.
+    ///
+    /// Refuses a node that is older than [`Self::LISTS_MOVES`].
     pub(super) fn register(&self, specs: Vec<WatchDescriptor>) -> Result<(), Error> {
         if specs.is_empty() {
             return Ok(());
         }
+        if self.node_version()? < Self::LISTS_MOVES {
+            let text = "your node is too old for this notebook: it needs Bitcoin Core 24 or newer";
+            return Err(Error::Http(text.into()));
+        }
         self.ensure_watch_wallet()?;
+        // Before, the wallet may not know yet of what came while it was not open.
+        self.ensure_mempool_read()?;
         let mut missing = Vec::new();
         let mut families = Vec::new();
         // Asked only if a search is not known to be done.
@@ -1649,8 +1665,7 @@ impl CoreRpcTransport {
                     state = Some((self.idle_node_start()?, self.listed_descriptors()?));
                 }
                 let (start, listed) = state.as_ref().expect("asked just now");
-                // The two clocks of the node are read one after the other.
-                let same_run = |m: &SearchMark| m.node_start.abs_diff(*start) <= 5;
+                let same_run = |m: &SearchMark| same_start(m.node_start, *start);
                 match enough.filter(same_run) {
                     Some(mark) if mark.arrived(&chains_of(&spec, listed)?) => {
                         self.set_mark(&first, SearchMark { done: true, ..mark })?;
@@ -1854,11 +1869,59 @@ impl CoreRpcTransport {
         v.as_u64().ok_or_else(|| Error::Json("getblockcount: not a number".into()))
     }
 
+    /// The first version whose wallet lists its own change (`include_change`), so the first one
+    /// that shows every move inside a notebook.
+    const LISTS_MOVES: u64 = 240_000;
+
+    /// 310100 is Core 31.1.
+    fn node_version(&self) -> Result<u64, Error> {
+        let mut version = self.version.lock().expect("version mutex poisoned");
+        if let Some(version) = *version {
+            return Ok(version);
+        }
+        let said = self.rpc(None, "getnetworkinfo", serde_json::json!([]))?.get("version").and_then(|v| v.as_u64());
+        let said = said.ok_or_else(|| Error::Json("getnetworkinfo: no version".into()))?;
+        *version = Some(said);
+        Ok(said)
+    }
+
+    /// All entries of the wallet, change among them. `listtransactions`
+    /// has no such option and says nothing at all of a transaction that only pays coins of the
+    /// wallet to its own change: a move inside a notebook would never be found. It is asked where
+    /// the node is too old for the option ([`Self::LISTS_MOVES`]); the error code alone does not
+    /// say that, since -1 is any error. [`Self::register`] refuses such a node.
+    ///
+    /// `listsinceblock` has no order, and another one after each start of the node. Here they are
+    /// in the order of their block, as a wallet lists them that has searched the chain; the id
+    /// decides between those that wait.
+    fn wallet_entries(&self) -> Result<Vec<serde_json::Value>, Error> {
+        let wallet = Self::watch_wallet();
+        let mut answer = match self.call(Some(&wallet), "listsinceblock", serde_json::json!(["", 1, true, false, true])) {
+            RpcOutcome::RpcError { code: Some(-1 | -32601), message } => {
+                if self.node_version()? >= Self::LISTS_MOVES {
+                    return Err(Error::Http(format!("bitcoind: listsinceblock: {message}")));
+                }
+                let old = self.rpc(Some(&wallet), "listtransactions", serde_json::json!(["*", 100_000, 0, true]))?;
+                return Ok(old.as_array().cloned().unwrap_or_default());
+            }
+            other => result_of(other)?,
+        };
+        let Some(serde_json::Value::Array(mut entries)) = answer.get_mut("transactions").map(serde_json::Value::take)
+        else {
+            return Err(Error::Json("listsinceblock: no transactions".into()));
+        };
+        entries.sort_by_cached_key(|entry| {
+            let position = entry.get("blockindex").and_then(|v| v.as_u64());
+            (position, entry.get("txid").and_then(|v| v.as_str()).map(str::to_owned))
+        });
+        Ok(entries)
+    }
+
     /// Every wallet-known tx (mempool + confirmed), deduped, ordered
     /// newest-first: mempool (by descending `time`) first, then confirmed
     /// by ascending `confirmations` (= most-recently-confirmed first) —
-    /// same ordering `server.py`'s `address_txids` uses. `listtransactions
-    /// "*"` is wallet-WIDE (Core has no per-address filter — plan §2.2
+    /// same ordering `server.py`'s `address_txids` uses.
+    /// [`Self::wallet_entries`] is wallet-WIDE (Core has no per-address filter — plan §2.2
     /// flags the O(wallet) cost, and
     /// `../../plans/PLAN-graffito-history-scaling.md` item 1 is the fix
     /// this unit ships): each entry carries its own `confirmations` too, so
@@ -1866,12 +1929,8 @@ impl CoreRpcTransport {
     /// only confirmed history was asked for, without needing a full tx
     /// fetch just to learn that.
     fn wallet_tx_order(&self) -> Result<Vec<(String, bool)>, Error> {
-        let entries = self.rpc(
-            Some(&Self::watch_wallet()),
-            "listtransactions",
-            serde_json::json!(["*", 100_000, 0, true]),
-        )?;
-        let mut list: Vec<serde_json::Value> = entries.as_array().cloned().unwrap_or_default();
+        let mut list = self.wallet_entries()?;
+        // Stable: equals stay in the order of `wallet_entries`, which pages rely on.
         list.sort_by(|a, b| {
             let ca = a.get("confirmations").and_then(|c| c.as_i64()).unwrap_or(0);
             let cb = b.get("confirmations").and_then(|c| c.as_i64()).unwrap_or(0);
@@ -1952,7 +2011,11 @@ impl CoreRpcTransport {
         let received_any =
             self.rpc(Some(&wallet), "getreceivedbyaddress", serde_json::json!([address, 0]))?.as_f64().unwrap_or(0.0);
         let chain_funded = esplora_shape::btc_to_sats(received_confirmed);
-        let mempool_funded = esplora_shape::btc_to_sats((received_any - received_confirmed).max(0.0));
+        let mempool_funded = match esplora_shape::btc_to_sats((received_any - received_confirmed).max(0.0)) {
+            0 => 0,
+            // The wallet also counts what is gone, see `is_gone`.
+            _ => self.waiting_for(address)?,
+        };
         let chain_spent = chain_funded.saturating_sub(esplora_shape::btc_to_sats(chain_unspent_btc));
         let chain_tx_count = u64::from(chain_funded > 0);
         let mempool_tx_count = u64::from(mempool_funded > 0);
@@ -1997,6 +2060,79 @@ impl CoreRpcTransport {
         Ok(serde_json::to_string(&items).unwrap())
     }
 
+    /// What the waiting transactions of the wallet pay to an address. Fetches no other ones.
+    fn waiting_for(&self, address: &str) -> Result<u64, Error> {
+        let tip = self.tip_height_rpc()?;
+        let mut sats: u64 = 0;
+        // They come first.
+        for (txid, _) in self.wallet_tx_order()?.iter().take_while(|(_, confirmed)| !confirmed) {
+            let Some(tx) = self.listed_tx(txid, false, tip)? else { continue };
+            let tx: EsploraTx = serde_json::from_value(tx).map_err(|e| Error::Json(e.to_string()))?;
+            let to_it = tx.vout.iter().filter(|out| out.scriptpubkey_address.as_deref() == Some(address));
+            sats = to_it.fold(sats, |sum, out| sum.saturating_add(out.value));
+        }
+        Ok(sats)
+    }
+
+    /// A transaction of [`Self::wallet_tx_order`], or `None` if it is gone.
+    fn listed_tx(&self, txid: &str, confirmed: bool, tip: u64) -> Result<Option<serde_json::Value>, Error> {
+        match self.esplora_tx_json(txid, tip) {
+            Err(_) if !confirmed && self.is_gone(txid)? => Ok(None),
+            tx => tx.map(Some),
+        }
+    }
+
+    /// Whether a transaction that the wallet lists with 0 confirmations neither waits nor is in a
+    /// block: replaced, and the new one is in no block yet (then it is less than 0), or dropped.
+    /// Core lists both for ever. The wallet is asked last, because a block can have come between.
+    fn is_gone(&self, txid: &str) -> Result<bool, Error> {
+        let waits = self.with_whole_mempool(|| match self.call(None, "getmempoolentry", serde_json::json!([txid])) {
+            RpcOutcome::RpcError { code: Some(-5), .. } => Ok(false),
+            other => result_of(other).map(|_| true),
+        });
+        if waits? {
+            return Ok(false);
+        }
+        let tx = self.rpc(Some(&Self::watch_wallet()), "gettransaction", serde_json::json!([txid]))?;
+        let confirmations = tx.get("confirmations").and_then(|c| c.as_i64());
+        Ok(confirmations.ok_or_else(|| Error::Json("gettransaction: no confirmations".into()))? <= 0)
+    }
+
+    /// An error while the node has not read the mempool that it saved when it was stopped. It
+    /// answers questions already, and does not know then what waits.
+    fn ensure_mempool_read(&self) -> Result<(), Error> {
+        match self.rpc(None, "getmempoolinfo", serde_json::json!([]))?.get("loaded") {
+            Some(serde_json::Value::Bool(true)) => Ok(()),
+            _ => Err(mempool_not_read()),
+        }
+    }
+
+    /// The answer to a question where "not in the mempool" counts, and only from a node that had
+    /// read all of its mempool when it was asked.
+    ///
+    /// That it has is asked BEFORE the question: after it, the node could have read the rest in
+    /// between. And the node was not started again since then, or it could have been reading during
+    /// the question; that is asked AFTER it.
+    fn with_whole_mempool<T>(&self, ask: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let known = *self.mempool_read_since.lock().expect("mempool-read mutex poisoned");
+        let since = match known {
+            Some(since) => since,
+            None => {
+                // In this order: a start in between is seen below.
+                let since = self.node_start()?;
+                self.ensure_mempool_read()?;
+                *self.mempool_read_since.lock().expect("mempool-read mutex poisoned") = Some(since);
+                since
+            }
+        };
+        let answer = ask()?;
+        if !same_start(self.node_start()?, since) {
+            *self.mempool_read_since.lock().expect("mempool-read mutex poisoned") = None;
+            return Err(mempool_not_read());
+        }
+        Ok(answer)
+    }
+
     /// `GET /address/:a/txs[/chain/:after]` — page-aware
     /// (`../../plans/PLAN-graffito-history-scaling.md` item 1). Core has NO
     /// per-address filter on `listtransactions`, so unlike Electrum's
@@ -2039,7 +2175,7 @@ impl CoreRpcTransport {
             if chain_only && !confirmed {
                 continue;
             }
-            let tx = self.esplora_tx_json(&txid, tip)?;
+            let Some(tx) = self.listed_tx(&txid, confirmed, tip)? else { continue };
             if !esplora_shape::tx_touches(&tx, address) {
                 continue;
             }
@@ -2209,6 +2345,17 @@ fn all_imported(answer: &serde_json::Value, asked: usize) -> Result<(), Error> {
     Ok(())
 }
 
+/// Whether two answers of [`CoreRpcTransport::node_start`] are about the same start. The two
+/// clocks of the node are read one after the other.
+fn same_start(one: u64, other: u64) -> bool {
+    one.abs_diff(other) <= 5
+}
+
+/// [`Error::Transport`]: ask again later.
+fn mempool_not_read() -> Error {
+    Error::Transport("your node is still loading its waiting transactions, try again shortly".into())
+}
+
 impl CoreRpcTransport {
     /// `None` if the node does not have the transaction or cannot find it: RPC code -5.
     fn known_tx(&self, params: serde_json::Value) -> Result<Option<serde_json::Value>, Error> {
@@ -2280,7 +2427,8 @@ impl CoreRpcTransport {
         if let Some(place) = self.place_in_wallet(&id)? {
             return Ok(TxPlace::InBlock(place));
         }
-        let Some(tx) = self.known_tx(serde_json::json!([id, 1]))? else {
+        let ask = || self.known_tx(serde_json::json!([id, 1]));
+        let Some(tx) = ask()?.map_or_else(|| self.with_whole_mempool(ask), |tx| Ok(Some(tx)))? else {
             return Ok(TxPlace::NotKnown);
         };
         tx_from_hex(txid, tx.get("hex").and_then(|v| v.as_str()).unwrap_or(""))?;
@@ -2312,22 +2460,22 @@ impl CoreRpcTransport {
 
 impl Transport for CoreRpcTransport {
     /// "Nobody" is only what is in the node's set of unspent coins, with the waiting
-    /// transactions counted. A coin that is not there was spent or never was.
+    /// transactions counted, once the node has read those. A coin that is not there was spent or
+    /// never was.
     fn spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
         self.request_count.fetch_add(coins.len() as u32, Ordering::Relaxed);
         if coins.is_empty() || self.cached_status()?.initial_block_download {
             return Ok(vec![Spender::NotKnown; coins.len()]);
         }
-        let mut found = Vec::new();
-        for coin in coins {
+        let unspent = |coin: &Outpoint| {
             let (txid, vout) = split_outpoint(coin);
-            let output = self.rpc(None, "gettxout", serde_json::json!([txid_hex(&txid), vout, true]))?;
-            found.push(match output {
-                serde_json::Value::Null => None,
-                serde_json::Value::Object(_) => Some(Spender::Nobody),
-                _ => return Err(Error::Json("gettxout: not an output".into())),
-            });
-        }
+            match self.rpc(None, "gettxout", serde_json::json!([txid_hex(&txid), vout, true]))? {
+                serde_json::Value::Null => Ok(None),
+                serde_json::Value::Object(_) => Ok(Some(Spender::Nobody)),
+                _ => Err(Error::Json("gettxout: not an output".into())),
+            }
+        };
+        let found = self.with_whole_mempool(|| coins.iter().map(unspent).collect::<Result<Vec<_>, Error>>())?;
         let gone = coins.iter().zip(&found).filter(|(_, spender)| spender.is_none());
         let gone: Vec<Outpoint> = gone.map(|(coin, _)| *coin).collect();
         let named = if gone.is_empty() { Vec::new() } else { self.named_spenders(&gone)? };
@@ -2474,6 +2622,8 @@ mod notebook_tests;
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use super::super::transport::AnyTransport;
     use super::mock_rpc_shared as mock_rpc;
@@ -2498,6 +2648,11 @@ mod tests {
         mock.set("getaddressinfo", MockResponse::Ok(serde_json::json!({"ismine": true})));
         mock.set("getwalletinfo", MockResponse::Ok(serde_json::json!({"scanning": false})));
         mock.set("getblockcount", MockResponse::Ok(serde_json::json!(1_000)));
+        // The one method without an answer here is `listsinceblock` with change.
+        mock.set("getnetworkinfo", MockResponse::Ok(serde_json::json!({"version": 230_000})));
+        mock.set("getmempoolinfo", MockResponse::Ok(serde_json::json!({"loaded": true})));
+        mock.set("getnettotals", MockResponse::Ok(serde_json::json!({"timemillis": 5_000_000})));
+        mock.set("uptime", MockResponse::Ok(serde_json::json!(4_000)));
     }
 
     fn core_transport(mock: &MockRpcServer) -> CoreRpcTransport {
@@ -2657,6 +2812,205 @@ mod tests {
         assert_eq!(v.as_array().unwrap().len(), 3, "two confirmed + one mempool; the replaced one is not history");
         assert_eq!(mock.call_count("getrawtransaction"), 3, "the replaced tx is never fetched");
         assert!(!json.contains("\"replaced\""), "{json}");
+    }
+
+    /// The entries come with change, so that a move inside a notebook is found. Only a node that
+    /// is too old to know the option is asked as before, and its version is asked once. Core has
+    /// the same code -1 for any error: that, or an answer without a list, is no empty history.
+    #[test]
+    fn the_wallet_is_asked_for_its_change_too() {
+        let refused = |code| MockResponse::Err { code, message: "no".into() };
+        let moved = MockResponse::Ok(serde_json::json!({"transactions": [{"txid": "m", "confirmations": 1, "time": 1}]}));
+        let nothing = MockResponse::Ok(serde_json::json!({}));
+        let version = |version: u64| MockResponse::Ok(serde_json::json!({"version": version}));
+        let unsaid = MockResponse::Ok(serde_json::json!({}));
+        for (answer, version, found, asked_again) in [
+            (moved, refused(-1), Some("m"), 0),
+            (refused(-1), version(239_900), Some("c1"), 2),
+            (refused(-32601), version(230_000), Some("c1"), 2),
+            (refused(-1), version(240_000), None, 0),
+            (refused(-1), unsaid, None, 0),
+            (refused(-1), refused(-1), None, 0),
+            (refused(-4), version(230_000), None, 0),
+            (nothing, version(230_000), None, 0),
+        ] {
+            let mock = MockRpcServer::start();
+            script_watch_ceremony(&mock);
+            mock.set("listsinceblock", answer);
+            mock.set("getnetworkinfo", version);
+            mock.set("listtransactions", MockResponse::Ok(listtransactions_entries(1, 0)));
+            let core = core_transport(&mock);
+            for _ in 0..2 {
+                let order = core.wallet_tx_order();
+                assert_eq!(order.ok().map(|order| order[0].0.clone()).as_deref(), found);
+            }
+            assert_eq!(mock.call_count("listtransactions"), asked_again);
+            if found.is_some() {
+                assert_eq!(mock.call_count("getnetworkinfo"), asked_again / 2);
+            }
+            assert_eq!(mock.calls_for("listsinceblock")[0], serde_json::json!(["", 1, true, false, true]));
+        }
+    }
+
+    /// `listsinceblock` gives the entries in another order each time, as a node does after it was
+    /// started again. Of 60 that are in one block, or wait, since the same second, two pages have
+    /// each once. Those of a block stay in the order of the block.
+    #[test]
+    fn pages_that_end_among_equals_leave_out_none_and_repeat_none() {
+        for confirmations in [0, 7] {
+            let mock = MockRpcServer::start();
+            script_watch_ceremony(&mock);
+            let addr = test_addr();
+            let entries: Vec<serde_json::Value> = (0..60u64)
+                .map(|i| {
+                    let mut entry = serde_json::json!({"txid": format!("t{i:02}"), "confirmations": confirmations, "time": 9});
+                    if confirmations > 0 {
+                        // Two each have no place of their own: only the id tells them apart.
+                        entry["blockindex"] = (100 - i / 2).into();
+                    }
+                    entry
+                })
+                .collect();
+            let asked = AtomicU32::new(0);
+            mock.script("listsinceblock", move |_| {
+                let mut entries = entries.clone();
+                entries.rotate_left(asked.fetch_add(1, Ordering::Relaxed) as usize * 23 % 60);
+                MockResponse::Ok(serde_json::json!({"transactions": entries}))
+            });
+            mock.script("getrawtransaction", {
+                let addr = addr.clone();
+                move |_| MockResponse::Ok(always_touching_tx(&addr))
+            });
+            let core = core_transport(&mock);
+            let order: Vec<String> = core.wallet_tx_order().unwrap().into_iter().map(|(txid, _)| txid).collect();
+            let expected = (0..60u64).map(|i| if confirmations > 0 { format!("t{:02}", 58 - i / 2 * 2 + i % 2) } else { format!("t{i:02}") });
+            assert_eq!(order, expected.collect::<Vec<_>>());
+            if confirmations == 0 {
+                for _ in 0..5 {
+                    assert!(core.wallet_tx_order().unwrap().iter().map(|(txid, _)| txid).eq(&order));
+                }
+                continue;
+            }
+            let ids = |path: String| -> Vec<String> {
+                let page: Vec<serde_json::Value> = serde_json::from_str(&core.get_text(&path).unwrap()).unwrap();
+                page.iter().map(|tx| tx["txid"].as_str().unwrap().to_string()).collect()
+            };
+            let mut paged = ids(format!("/address/{addr}/txs"));
+            assert_eq!(paged.len(), 50);
+            paged.extend(ids(format!("/address/{addr}/txs/chain/{}", paged[49])));
+            assert_eq!(paged, order);
+        }
+    }
+
+    /// Only for an address that something waits for, and only the transactions that wait.
+    #[test]
+    fn the_numbers_of_an_address_fetch_only_what_waits() {
+        let mock = MockRpcServer::start();
+        script_watch_ceremony(&mock);
+        let addr = test_addr();
+        let mut waiting = always_touching_tx(&addr);
+        waiting["confirmations"] = 0.into();
+        mock.set("listtransactions", MockResponse::Ok(listtransactions_entries(60, 2)));
+        mock.set("getrawtransaction", MockResponse::Ok(waiting));
+        mock.set("listunspent", MockResponse::Ok(serde_json::json!([])));
+        mock.script("getreceivedbyaddress", |params| {
+            MockResponse::Ok(serde_json::json!(if params[1] == 0 { 0.75 } else { 0.5 }))
+        });
+        let core = core_transport(&mock);
+        let stats: serde_json::Value =
+            serde_json::from_str(&core.get_text(&format!("/address/{addr}")).unwrap()).unwrap();
+        assert_eq!(stats["mempool_stats"]["funded_txo_sum"], 20_000);
+        assert_eq!((mock.call_count("listtransactions"), mock.call_count("getrawtransaction")), (1, 2));
+        assert_eq!(mock.call_count("getmempoolentry"), 0);
+    }
+
+    /// Until the new one is in a block Core lists a replaced transaction with 0 confirmations, and
+    /// a dropped one always. Neither is history, nor does it pay the address. What cannot be told
+    /// is an error as before.
+    #[test]
+    fn a_transaction_that_is_gone_is_no_history() {
+        // A node that has just been started reads the saved mempool, and answers all the while: then
+        // "not there" is no answer. The states of the node, one for each `getmempoolentry` or
+        // `getmempoolinfo`: when it was started, and whether it has read the mempool. The last
+        // one stays.
+        let whole = || vec![(1_000, serde_json::json!({"loaded": true}))];
+        let reads = |start: u64| (start, serde_json::json!({"loaded": false}));
+        let has_read = |start: u64| (start, serde_json::json!({"loaded": true}));
+        // The answers to `getmempoolentry` and `gettransaction`, and whether it is left out.
+        let not_there = || MockResponse::Err { code: -5, message: "not there".into() };
+        let wallet = |confirmations: i64| MockResponse::Ok(serde_json::json!({"confirmations": confirmations}));
+        let waits = || MockResponse::Ok(serde_json::json!({}));
+        let broken = || MockResponse::Err { code: -28, message: "loading".into() };
+        for (entry, tx, states, left_out) in [
+            (not_there(), wallet(0), whole(), true),
+            (not_there(), wallet(-1), whole(), true),
+            // A block came between the two questions.
+            (not_there(), wallet(1), whole(), false),
+            (waits(), wallet(0), whole(), false),
+            (broken(), wallet(0), whole(), false),
+            (not_there(), broken(), whole(), false),
+            (not_there(), wallet(0), vec![reads(1_000)], false),
+            (not_there(), wallet(0), vec![(1_000, serde_json::json!({}))], false),
+            // It has read all of it by the next question.
+            (not_there(), wallet(0), vec![reads(1_000), has_read(1_000)], false),
+            // Started again after the first question, and it reads during the second one.
+            (not_there(), wallet(0), vec![has_read(1_000), reads(2_000)], false),
+            // The same, and it has read all of it after that.
+            (not_there(), wallet(0), vec![has_read(1_000), reads(2_000), has_read(2_000)], false),
+        ] {
+            let mock = MockRpcServer::start();
+            script_watch_ceremony(&mock);
+            let addr = test_addr();
+            mock.set("listtransactions", MockResponse::Ok(serde_json::json!([
+                {"txid": "gone", "confirmations": 0, "time": 5}, {"txid": "c1", "confirmations": 1, "time": 4},
+            ])));
+            let known = always_touching_tx(&addr);
+            mock.script("getrawtransaction", move |params| match params[0].as_str() {
+                Some("gone") => MockResponse::Err { code: -5, message: "not there".into() },
+                _ => MockResponse::Ok(known.clone()),
+            });
+            // The place in `states`: each of the two questions goes one further.
+            let at = Arc::new(Mutex::new(0));
+            let state = {
+                let (at, states) = (at.clone(), states.clone());
+                move || states[(*at.lock().unwrap()).min(states.len() - 1)].clone()
+            };
+            let went_on = move || *at.lock().unwrap() += 1;
+            mock.script("getmempoolinfo", {
+                let (state, went_on) = (state.clone(), went_on.clone());
+                move |_| {
+                    let (_, info) = state();
+                    went_on();
+                    MockResponse::Ok(info)
+                }
+            });
+            mock.script("getmempoolentry", move |_| {
+                went_on();
+                entry.clone()
+            });
+            mock.script("uptime", move |_| MockResponse::Ok(serde_json::json!(5_000 - state().0)));
+            mock.set("gettransaction", tx);
+            mock.set("listunspent", MockResponse::Ok(serde_json::json!([])));
+            mock.script("getreceivedbyaddress", |params| {
+                MockResponse::Ok(serde_json::json!(if params[1] == 0 { 0.75 } else { 0.5 }))
+            });
+            let core = core_transport(&mock);
+            let history = core.get_text(&format!("/address/{addr}/txs"));
+            let stats = core.get_text(&format!("/address/{addr}"));
+            if states.len() > 1 {
+                // The numbers were asked later, when the node had come to rest.
+                assert!(matches!(history, Err(Error::Transport(_))), "{history:?}");
+                continue;
+            }
+            assert_eq!((history.is_ok(), stats.is_ok()), (left_out, left_out));
+            if !left_out {
+                continue;
+            }
+            let history: serde_json::Value = serde_json::from_str(&history.unwrap()).unwrap();
+            assert_eq!(history.as_array().unwrap().len(), 1);
+            let stats: serde_json::Value = serde_json::from_str(&stats.unwrap()).unwrap();
+            assert_eq!((&stats["mempool_stats"]["tx_count"], &stats["chain_stats"]["tx_count"]), (&0.into(), &1.into()));
+        }
     }
 
     /// Same 60-confirmed-tx history, no mempool noise. A `/txs/chain/c1`

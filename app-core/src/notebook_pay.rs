@@ -16,19 +16,21 @@
 //!    that arrives after it stays in the notebook, so a held end is discarded when a scan has a
 //!    coin more, and the notebook is still looked at after its end.
 //!
-//! The fee of none of them can be raised yet: [`speed_up`](crate::notebook_send::speed_up) refuses
-//! them.
+//! A higher fee is [`speed_up`](crate::notebook_send::speed_up), as for a note, but not for an end.
 //!
 //! [`Session::refresh`]: crate::notebook_state::Session::refresh
 
+use std::collections::BTreeSet;
+
 use notes_core::note_format::build::{
-    empty_mailboxes as empty, end as last_one, join_before_end as join, pay_to_notebook as move_one, payment, End,
-    FeeRate, Moves, Payment, Unsigned,
+    empty_mailboxes as empty, end as last_one, join_before_end as join, move_again, pay_to_notebook as move_one,
+    payment, End, FeeRate, Moves, Payment, Unsigned,
 };
 use notes_core::note_format::coins::{
     end_input, note_input, Cards, Coin, EndInput, Facts as ChainFacts, LastInput, NoteInput, OpenChain,
 };
 use notes_core::note_format::parse::Outpoint;
+use notes_core::note_format::shape::{classify, shape, Shape};
 use notes_core::note_format::BuildError;
 use notes_core::tx::TxOut;
 
@@ -36,8 +38,8 @@ use crate::chain::Transport;
 use crate::notebook_account::mailbox_index;
 use crate::notebook_confirm::{Facts, Meant, Paid};
 use crate::notebook_scan::NotebookScan;
-use crate::notebook_send::{enough_for_each, next_card, Finishing, InputWaits, Known, Prepared, Refusal, Writer};
-use crate::notebook_state::NoAnswer;
+use crate::notebook_send::{enough_for_each, next_card, Finishing, InputWaits, Known, Old, Prepared, Refusal, Writer};
+use crate::notebook_state::{coins_being_spent, NoAnswer};
 use crate::notebook_store::{Book, Change, Moment};
 
 // --- what comes out ---
@@ -53,8 +55,9 @@ pub enum After {
     /// The next note starts a new one. The next refresh says
     /// [`WhyNew::Broken`](crate::notebook_state::WhyNew::Broken), and here no other wallet did it.
     ChainStops,
-    /// What was refused with [`Refusal::PayToNotebookFirst`] is asked again after a refresh. An end
-    /// also waits until this is in a block.
+    /// What this was a step of is asked again after a refresh: what was refused with
+    /// [`Refusal::PayToNotebookFirst`], or, for a higher fee, the same [`empty_mailboxes`] or
+    /// [`join_before_end`]. An end also waits until this is in a block.
     AskAgain,
     /// [`empty_mailboxes`] is asked again after a refresh, about `more` times. Then the next card
     /// is made.
@@ -73,13 +76,20 @@ pub enum WhyStays {
     TooSmall,
     /// It is not in a block yet.
     NotInABlock,
+    /// One transaction takes no more coins, and joining these would not pay. With a lower fee rate
+    /// they may go along.
+    TooMany,
+    /// A transaction that waits spends it already. If that one never gets into a block, the coin is
+    /// back here, also after the notebook was closed.
+    BeingSpent,
     /// It lies on the mailbox of a card that is not the next one. It leaves before that card is made.
     LaterCard,
     /// It lies on an address of a mailbox to which no card belongs. It leaves when the notebook ends.
     OnlyAtTheEnd,
 }
 
-/// Coins that stay behind. The app names them with their sum.
+/// Coins that stay behind. The app names them with their sum, and those that are
+/// [`WhyStays::BeingSpent`] apart from it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stays(Vec<(Coin, WhyStays)>);
 
@@ -88,13 +98,19 @@ impl Stays {
         &self.0
     }
 
+    /// Without those that are [`WhyStays::BeingSpent`]: that money leaves with another transaction,
+    /// or is in a coin that this one spends or that stands here too.
     pub fn sats(&self) -> u64 {
-        self.0.iter().fold(0, |sum, (coin, _)| sum.saturating_add(coin.sats))
+        let stay = self.0.iter().filter(|(_, why)| *why != WhyStays::BeingSpent);
+        stay.fold(0, |sum, (coin, _)| sum.saturating_add(coin.sats))
     }
 
-    /// Coins that a transaction with this fee rate leaves because of what they are.
-    fn left(coins: Vec<Coin>, fee_rate: FeeRate) -> Self {
+    /// Coins that a transaction with this fee rate leaves because of what they are, or because it
+    /// has no room for them.
+    fn left(coins: Vec<Coin>, beyond: &[Coin], fee_rate: FeeRate) -> Self {
+        let beyond: BTreeSet<Outpoint> = beyond.iter().map(|coin| coin.outpoint).collect();
         let why = |coin: &Coin| match coin.confirmed {
+            _ if beyond.contains(&coin.outpoint) => WhyStays::TooMany,
             // One that is too small as well stays also when it is in a block.
             false if notes_core::note_format::build::pays_for_itself(coin.sats, fee_rate) => WhyStays::NotInABlock,
             _ => WhyStays::TooSmall,
@@ -138,18 +154,102 @@ pub fn pay<T: Transport>(
     let ((facts, input_waits, after), change) = from.reserving(book, |book, index| {
         let change = finishing.change(index)?;
         let built = known.ask(|facts| payment(&pay, change.clone(), fee_rate, finishing.lock_time(), facts))?;
-        // By the coins, not by what the builder wrote: the bytes are held against this.
-        let newest = built.inputs().iter().any(|coin| chain == OpenChain::At(coin.outpoint));
-        let after = match (newest, has_card) {
-            (true, true) => After::ChainGoesOn,
-            (true, false) => After::ChainStops,
-            (false, _) => After::ChainAsBefore,
-        };
+        let after = after_payment(&built, chain, has_card);
         let meant = Meant::Payment { to: core::slice::from_ref(to), keeps_chain: after == After::ChainGoesOn };
         let (facts, waits) = read(&finishing, book, known, &built, &meant, Some(index))?;
         Ok((facts, waits, after))
     })?;
     Ok(prepared(facts, change, input_waits, after, Stays::default(), work.of))
+}
+
+/// By the coins, not by what the builder wrote: the bytes are held against this.
+fn after_payment(built: &Unsigned, chain: OpenChain, has_card: bool) -> After {
+    let newest = built.inputs().iter().any(|coin| chain == OpenChain::At(coin.outpoint));
+    match (newest, has_card) {
+        (true, true) => After::ChainGoesOn,
+        (true, false) => After::ChainStops,
+        (false, _) => After::ChainAsBefore,
+    }
+}
+
+// --- a higher fee ---
+
+/// For [`speed_up`](crate::notebook_send::speed_up), which has looked at the place, the block and
+/// the least rate: a payment or a move again (4.6). Whom it pays, its coins and its change address
+/// come from the journal alone.
+pub(crate) fn again<T: Transport>(
+    from: &Writer<'_, T>,
+    book: &mut Book,
+    old: Old,
+    fee_rate: FeeRate,
+) -> Result<Prepared, Refusal> {
+    let tx = old.entry.transaction().clone();
+    let not_replaceable = Refusal::Build(BuildError::NotReplaceable);
+    let to = match (shape(&tx), old.entry.change_index()) {
+        (Shape::WithChange { recipients, payer_change: None, .. }, Some(_)) => recipients,
+        (Shape::Payment, Some(_)) => &tx.outputs()[..tx.outputs().len() - 1],
+        (Shape::Payment, None) => tx.outputs(),
+        _ => return Err(not_replaceable),
+    };
+    let is_step = classify(&tx).is_step();
+    if to.len() > 1 || (to.is_empty() && is_step) {
+        return Err(not_replaceable);
+    }
+    let spent: Vec<Outpoint> = tx.inputs().iter().map(|input| input.spends).collect();
+    let cards = next_card(book);
+    let make = |book: &Book, index: u32| {
+        let mut known = Known::new(from, book);
+        // A step goes on with the coin of its input 0. What is no step left the chain alone, or
+        // stopped it: then the chain is open again without it, see below.
+        let chain = if is_step { OpenChain::At(spent[0]) } else { old.chain };
+        let mut finishing = Finishing { from, chain, coins: &old.coins, cards, tip: from.tip(), fee_rate };
+        let (change, lock_time) = (finishing.change(index)?, finishing.lock_time());
+        let paid: Vec<Paid> = to.iter().map(|to| Paid { script: to.script_pubkey.clone(), sats: to.value }).collect();
+        let (built, after) = match to.first() {
+            None => {
+                let coin = |spent: &Outpoint| old.coins.iter().find(|coin| coin.outpoint == *spent).copied();
+                let coins: Vec<Coin> = spent.iter().map(coin).collect::<Option<_>>().ok_or(BuildError::UnknownCoin)?;
+                let ask = |facts: &ChainFacts<'_>| {
+                    move_again(chain, &coins, change.clone(), fee_rate, lock_time, facts)
+                };
+                (known.ask(ask)?, After::AskAgain)
+            }
+            Some(to) => {
+                // A step stays one (8.11).
+                let has_card = is_step || from.may_have_card(book);
+                let mut ask = |chain| {
+                    let pay = Payment { to, coins: &old.coins, cards, chain, has_card, keep: &spent };
+                    known.ask(|facts| payment(&pay, change.clone(), fee_rate, lock_time, facts))
+                };
+                let built = match ask(chain) {
+                    Err(Refusal::Build(BuildError::ChainIsOpen(newest))) if spent.contains(&newest) => {
+                        finishing.chain = OpenChain::At(newest);
+                        ask(finishing.chain)
+                    }
+                    built => built,
+                }?;
+                let after = after_payment(&built, finishing.chain, has_card);
+                (built, after)
+            }
+        };
+        // The newest coin alone can be one that waits and was not in it.
+        if built.inputs().iter().any(|coin| !coin.confirmed && !spent.contains(&coin.outpoint)) {
+            return Err(BuildError::NotEnoughMoney.into());
+        }
+        old.paid.is_enough(&built)?;
+        let meant = Meant::Payment { to: &paid, keeps_chain: after == After::ChainGoesOn };
+        let (facts, waits) = read(&finishing, book, &mut known, &built, &meant, Some(index))?;
+        Ok((facts, waits, after))
+    };
+    let ((facts, input_waits, after), change) = match old.entry.change_index() {
+        Some(index) => (make(book, index)?, Change::AsBefore(index)),
+        // It had no change, so its address was given back. With one more coin there can be one.
+        None => from.reserving(book, make)?,
+    };
+    let of = old.of;
+    let mut made = prepared(facts, change, input_waits, after, Stays::default(), of);
+    made.replaces = Some(tx.txid());
+    Ok(made)
 }
 
 // --- coins that move inside the notebook ---
@@ -203,7 +303,9 @@ pub fn empty_mailboxes<T: Transport>(
     let of_no_card = mailbox_index(u8::MAX);
     let later = coins.iter().filter(|c| cards.is_mailbox(c.place) && c.place.index > mailbox_index(card));
     let why = |c: &Coin| if c.place.index > of_no_card { WhyStays::OnlyAtTheEnd } else { WhyStays::LaterCard };
-    let later = later.map(|coin| (*coin, why(coin))).collect();
+    // What is moved is in blocks, so nothing waits behind it.
+    let going = being_spent(from, book, &[]).filter(|(coin, _)| cards.is_mailbox(coin.place));
+    let later = later.map(|coin| (*coin, why(coin))).chain(going).collect();
     work.next_move(book, &coins, fee_rate, later, |more| After::ThenCard { more }, |change, lock_time, facts| {
         empty(chain, &coins, cards, change, fee_rate, lock_time, facts)
     })
@@ -221,7 +323,9 @@ pub fn join_before_end<T: Transport>(
     let mut work = Work::start_with_all(from, book)?;
     let coins = std::mem::take(&mut work.coins);
     let first = work.last_input(&coins, fee_rate)?;
-    work.next_move(book, &coins, fee_rate, Vec::new(), |more| After::ThenEnd { more }, |change, lock_time, facts| {
+    // The end comes behind this coin, also if it waits.
+    let going = being_spent(from, book, &[first.coin().outpoint]).collect();
+    work.next_move(book, &coins, fee_rate, going, |more| After::ThenEnd { more }, |change, lock_time, facts| {
         join(first, &coins, change, fee_rate, lock_time, facts)
     })
 }
@@ -230,7 +334,9 @@ pub fn join_before_end<T: Transport>(
 
 /// Ends the notebook (6.3): `payouts` are paid, and `rest_to` gets all that is left. It spends the
 /// coins of mailboxes too. [`Prepared::stays`] names every coin that it does not spend, and the
-/// spent ones and these are all that the search found.
+/// spent ones and these are all that the search found, but for the coins that went into a waiting
+/// transaction which the end is built on. What another waiting transaction spends is
+/// [`WhyStays::BeingSpent`]: no reason to wait, because it may never get into a block.
 ///
 /// The scan is a search of the whole notebook ([`NotebookScan::is_whole`]), otherwise
 /// [`Refusal::SearchFirst`]. [`Refusal::JoinFirst`] and [`Refusal::WaitForABlock`] say what comes
@@ -254,7 +360,7 @@ pub fn end<T: Transport>(
     let made = work.known.ask(|facts| {
         last_one(first, &coins, outputs(), rest_to.to_vec(), fee_rate, finishing.lock_time(), facts)
     });
-    let End { transaction, left, .. } = made.map_err(|why| match why {
+    let End { transaction, left, beyond, .. } = made.map_err(|why| match why {
         Refusal::Build(BuildError::JoinFirst) => Refusal::JoinFirst,
         Refusal::Build(BuildError::NotInABlock(waits)) => {
             coins.iter().find(|coin| coin.outpoint == waits).map_or(why, |coin| Refusal::WaitForABlock(*coin))
@@ -263,7 +369,10 @@ pub fn end<T: Transport>(
     })?;
     let meant = Meant::End { to: payouts, rest_to };
     let (facts, input_waits) = read(&finishing, book, &mut work.known, &transaction, &meant, None)?;
-    Ok(prepared(facts, Change::None, input_waits, After::Ended, Stays::left(left, fee_rate), work.of))
+    let mut stays = Stays::left(left, &beyond, fee_rate);
+    let spent: Vec<Outpoint> = transaction.inputs().iter().map(|coin| coin.outpoint).collect();
+    stays.0.extend(being_spent(from, book, &spent));
+    Ok(prepared(facts, Change::None, input_waits, After::Ended, stays, work.of))
 }
 
 // --- what they share ---
@@ -332,7 +441,7 @@ impl<'a, 'w, T: Transport> Work<'a, 'w, T> {
         let ((made, stays), change) = self.from.reserving(book, |book, index| {
             let change = finishing.change(index)?;
             let moves = known.ask(|facts| ask(change.clone(), finishing.lock_time(), facts))?;
-            let mut stays = Stays::left(moves.left, fee_rate);
+            let mut stays = Stays::left(moves.left, &moves.beyond, fee_rate);
             stays.0.extend(later);
             let Some(built) = moves.next else {
                 return Ok((None, stays));
@@ -357,6 +466,15 @@ impl<'a, 'w, T: Transport> Work<'a, 'w, T> {
 /// signature is not right. No list of coins has that coin, so it would stay without a word.
 fn a_spend_is_in_doubt(scan: &NotebookScan) -> bool {
     scan.coins.iter().any(|found| scan.spends(&found.coin.outpoint).is_none())
+}
+
+/// See [`coins_being_spent`].
+fn being_spent<T: Transport>(
+    from: &Writer<'_, T>,
+    book: &Book,
+    with: &[Outpoint],
+) -> impl Iterator<Item = (Coin, WhyStays)> {
+    coins_being_spent(from.scan, book, with).into_iter().map(|coin| (coin, WhyStays::BeingSpent))
 }
 
 /// Signs, and reads the finished bytes again. And whether a coin it spends is in no block.
