@@ -1947,3 +1947,40 @@ fn after_the_last_card_mailbox_coins_leave_only_with_the_end() {
         assert_eq!(end, Ok(EndInput::Use(LastInput::for_test(held, false))));
     }
 }
+
+/// A higher fee for coins that moved: just these coins, in the same order, to the same
+/// address. Not for the newest coin of a chain, and not if nothing of worth is left.
+#[test]
+fn coins_that_moved_can_move_again_with_a_higher_fee() {
+    let place = Place { chain: 1, index: 4 };
+    let mut coins = vec![coin(1, 40_000, 0, 2), coin(2, 50_000, 0, 3), coin(3, 60_000, 1, 4)];
+    let mut known = paid_in_by(&mut coins);
+    let find = |id: &Txid| known.get(id);
+    let again = |chain, coins: &[Coin], sats| move_again(chain, coins, p2wpkh(9), rate(sats), LOCK_TIME, &facts(&find));
+    // The order is that of the old one, not that of the amounts.
+    for chain in [OpenChain::None, OpenChain::At([7; 36])] {
+        let tx = again(chain, &coins, 5).unwrap();
+        assert_eq!(tx.inputs(), coins);
+        assert_eq!(tx.transaction().outputs, [pay(p2wpkh(9), 150_000 - tx.fee())]);
+        assert_eq!(tx.fee(), 5 * tx.vsize());
+        finish(&tx, rate(5));
+    }
+    let newest = coins[2].outpoint;
+    let why = again(OpenChain::At(newest), &coins, 5).unwrap_err();
+    assert_eq!(why, BuildError::NewestCoin(newest));
+    // 246 vB, and what is left has to pay for the 68 vB of its own input.
+    assert!(again(OpenChain::None, &coins, 150_000 / (246 + 68)).is_ok());
+    let why = again(OpenChain::None, &coins, 150_000 / (246 + 68) + 1).unwrap_err();
+    assert_eq!(why, BuildError::NotEnoughMoney);
+
+    // Somebody says that no chain is open, and one of them is the change of an own step.
+    let text = super::output::data_script(b"Hi").unwrap();
+    let outputs = [(30_000, script_at(1, 4)), (0, text)];
+    let raw = super::chain_tests::raw_tx(&[(coins[0].outpoint, 0)], &outputs);
+    let step = ParsedTx::parse(&raw).unwrap();
+    let change = Coin { outpoint: step.outpoint(0).unwrap(), sats: 30_000, place, confirmed: true };
+    known.insert(step.txid(), step);
+    let find = |id: &Txid| known.get(id);
+    let why = move_again(OpenChain::None, &[change], p2wpkh(9), rate(5), LOCK_TIME, &facts(&find)).unwrap_err();
+    assert_eq!(why, BuildError::ChainIsOpen(change.outpoint));
+}

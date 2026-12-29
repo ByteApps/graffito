@@ -41,7 +41,7 @@ pub const DEFAULT_CHUNK: usize = 100_000;
 /// drops every note this store holds when crossing this threshold —
 /// nothing was in production, so old-format rows simply vanish and a
 /// full rescan repopulates the store in the new format.
-pub const CLASSIFY_VERSION: u32 = 5; // 3: graffito crypto epoch — old-salt notes no longer decrypt; force one full rescan
+pub const CLASSIFY_VERSION: u32 = 6; // 3: graffito crypto epoch — old-salt notes no longer decrypt; force one full rescan
 // 4 (2026-08-21): upsert_note regained the `received` match leg — a store
 // whose stale received twin swallowed (and prune then DELETED) an own note
 // recovers it on the next FULL rescan; the forced rescan is what brings the
@@ -54,6 +54,10 @@ pub const CLASSIFY_VERSION: u32 = 5; // 3: graffito crypto epoch — old-salt no
 // own or otherwise. Without this bump such notes stay invisible forever on
 // an already-quiet wallet, since the `addr_stats` short-circuit never
 // triggers a rescan on its own.
+// 6 (2026-12-28): a Bitcoin Core node is asked for its wallet's change too, so
+// a history from there now also has the transactions that only move coins
+// between the wallet's own addresses and carry no data. They hold no note, so
+// no note reads differently; every store is read once from the fuller list.
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutPointRef {

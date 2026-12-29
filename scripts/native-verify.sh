@@ -318,7 +318,9 @@ step_node() {
   . "$NODE_ENV_FILE" || return 1
   NODE_PORT="$CN_NODE_PORT"
   echo "node up on 127.0.0.1:$NODE_PORT (env file $NODE_ENV_FILE)"
-  cargo test --locked -p app-core --test core_rpc_conformance -- --test-threads=1
+  cargo test --locked -p app-core --test core_rpc_conformance -- --test-threads=1 || return 1
+  # Without --ignored it would only be listed as skipped.
+  CN_WATCH_WALLET="$CN_WATCH_WALLET-notebook" cargo test --locked -p app-core --test notebook_node -- --ignored
 }
 
 # ---- 4 bridge --------------------------------------------------------------

@@ -614,7 +614,7 @@ enum OnChain {
     Missing,
 }
 
-fn spends_the_same(a: &ParsedTx, b: &ParsedTx) -> bool {
+pub(crate) fn spends_the_same(a: &ParsedTx, b: &ParsedTx) -> bool {
     a.inputs().iter().any(|i| b.inputs().iter().any(|j| i.spends == j.spends))
 }
 
@@ -1013,6 +1013,29 @@ pub(crate) fn coins_to_spend(
     let is_unspent = |coin: &Coin| txs.spends(&coin.outpoint).is_some_and(|spends| spends.is_empty());
     let coins = scan.coins.iter().map(|found| found.coin);
     Ok(coins.filter(|coin| is_there(coin) && is_unspent(coin)).collect())
+}
+
+/// The other coins, by the same rules: each is spent by a transaction that waits, and is free
+/// again if that one never gets into a block. One that this app replaced spends nothing.
+///
+/// `with` are coins that the transaction made now spends. What waits behind them, back to a
+/// block, is in a block when that transaction is, so the coins it spends are left out.
+pub(crate) fn coins_being_spent(scan: &NotebookScan, book: &Book, with: &[Outpoint]) -> Vec<Coin> {
+    let txs = OwnTxs::new(scan, book.journal());
+    let mut before = BTreeSet::new();
+    let mut to_look: Vec<Txid> = with.iter().map(|coin| split_outpoint(coin).0).collect();
+    while let Some(id) = to_look.pop() {
+        if let Some(t) = scan.transactions.get(&id).filter(|t| t.height.is_none() && !before.contains(&id)) {
+            to_look.extend(t.tx.inputs().iter().map(|input| split_outpoint(&input.spends).0));
+            before.insert(id);
+        }
+    }
+    let is_there = |coin: &Coin| !txs.left_out.contains(&split_outpoint(&coin.outpoint).0);
+    let is_going = |coin: &Coin| {
+        let spends = txs.spends(&coin.outpoint).unwrap_or_default();
+        !spends.is_empty() && !spends.iter().any(|s| before.contains(&s.tx.tx().txid()))
+    };
+    scan.coins.iter().map(|found| found.coin).filter(|coin| is_there(coin) && is_going(coin)).collect()
 }
 
 /// What the phrase says of the own card records on the chain, for

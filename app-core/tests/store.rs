@@ -1883,10 +1883,11 @@ fn pq_self_note_unlock_is_view_only_and_never_persists() {
 /// (the `addr_stats` short-circuit otherwise never triggers one on its
 /// own). This test pins the exact value so a future bump (for an unrelated
 /// reason) doesn't accidentally undo this one, and a missing bump doesn't
-/// silently ship.
+/// silently ship. 6: the moves that a Core node lists only with its change
+/// (`the_wallet_is_asked_for_its_change_too`).
 #[test]
 fn classify_version_bumped_for_self_pw_notes() {
-    assert_eq!(app_core::store::CLASSIFY_VERSION, 5);
+    assert_eq!(app_core::store::CLASSIFY_VERSION, 6);
 }
 
 // ---------------------------------------------------------------------------

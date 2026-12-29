@@ -82,9 +82,9 @@ fn sats_of(coins: &[Coin]) -> u64 {
     coins.iter().map(|coin| coin.sats).sum()
 }
 
-/// All coins that the scan has and that nothing spends.
+/// All coins that no block has spent, also those that a waiting transaction spends.
 fn all_coins(now: &Now) -> Vec<Coin> {
-    now.scan.coins.iter().filter(|found| found.spent_by.is_none()).map(|found| found.coin).collect()
+    now.scan.coins.iter().map(|found| found.coin).collect()
 }
 
 fn why(stays: &Stays) -> BTreeSet<(u64, &'static str)> {
@@ -93,6 +93,8 @@ fn why(stays: &Stays) -> BTreeSet<(u64, &'static str)> {
         WhyStays::NotInABlock => "waits",
         WhyStays::LaterCard => "later",
         WhyStays::OnlyAtTheEnd => "end",
+        WhyStays::TooMany => "many",
+        WhyStays::BeingSpent => "going",
     };
     stays.coins().iter().map(|(coin, why)| (coin.sats, name(*why))).collect()
 }
@@ -120,6 +122,18 @@ fn goes_out(world: &mut World, app: &mut App, made: Prepared, at: Where) -> Txid
     assert_eq!(check_with_bitcoin(world, &world.get(&id).unwrap().raw).0, fee);
     assert_eq!(app.book.addresses().pending_change().count(), 0);
     id
+}
+
+/// Every coin is spent or named, none is both, and none is named twice. `behind`: coins that a
+/// waiting transaction spends which this one is built on.
+fn all_are_accounted_for(now: &Now, made: &Prepared, behind: &[Outpoint]) {
+    let mut found: Vec<Outpoint> = made.facts().inputs().iter().map(|input| input.outpoint).collect();
+    found.extend(made.stays().coins().iter().map(|(coin, _)| coin.outpoint));
+    found.extend(behind);
+    found.sort_unstable();
+    let mut there: Vec<_> = all_coins(now).iter().map(|coin| coin.outpoint).collect();
+    there.sort_unstable();
+    assert_eq!(found, there);
 }
 
 fn spent_by(world: &World, id: &Txid) -> Vec<Outpoint> {
@@ -400,22 +414,14 @@ fn an_open_question_of_the_journal_comes_first() {
     }
 }
 
-/// None of them has a higher fee yet: a payment that is made again could pay twice.
+/// An end with a higher fee would pay less than the person confirmed.
 #[test]
-fn the_fee_of_none_of_them_is_raised() {
-    let sends_one = |ask: Ask| {
-        let (mut world, mut app) = with_mailbox_coin();
-        let made = ask(&Now::of(&world, &mut app), &mut app).unwrap();
-        let id = sends(&mut world, &mut app, made, None);
-        let now = Now::of(&world, &mut app);
-        now.speed_up(&mut app, &id, 50_000).unwrap_err()
-    };
-    for (_, ask) in ALL {
-        assert_eq!(sends_one(ask), Refusal::NotTheNewest);
-    }
-    // The newest step, and still not a note.
-    let with_record = sends_one(|now, app| pays(now, app, &to(350_000)));
-    assert_eq!(with_record, Refusal::Build(BuildError::NotReplaceable));
+fn the_fee_of_an_end_is_not_raised() {
+    let (mut world, mut app) = with_mailbox_coin();
+    let made = ends(&Now::of(&world, &mut app), &mut app, &[]).unwrap();
+    let id = sends(&mut world, &mut app, made, None);
+    let why = Now::of(&world, &mut app).speed_up(&mut app, &id, 50_000).unwrap_err();
+    assert_eq!(why, Refusal::Build(BuildError::NotReplaceable));
 }
 
 /// Coins, keys and scan of two notebooks.
@@ -504,6 +510,382 @@ fn only_the_coin_that_is_asked_for_is_paid_to_the_notebook() {
     untouched(&app);
 }
 
+// --- a higher fee ---
+
+/// The fee and the size of a transaction of the world, by the bitcoin crate.
+fn cost(world: &World, id: &Txid) -> (u64, u64) {
+    check_with_bitcoin(world, &world.get(id).unwrap().raw)
+}
+
+/// What it asks for at least, and that it asks for it.
+fn least_for(now: &Now, app: &mut App, id: &Txid) -> u64 {
+    let Err(Refusal::FeeTooLow { least }) = now.speed_up(app, id, 1) else { panic!() };
+    assert_eq!(now.speed_up(app, id, least - 1).unwrap_err(), Refusal::FeeTooLow { least });
+    least
+}
+
+/// Raises the fee of `old` to `per_kvb`, sends it, and holds it against the old one: all coins of
+/// it, and what nodes ask for by BIP-125.
+fn raised(world: &mut World, app: &mut App, old: &Txid, per_kvb: u64) -> Txid {
+    let (old_fee, _) = cost(world, old);
+    let made = Now::of(world, app).speed_up(app, old, per_kvb).unwrap();
+    assert_eq!((made.replaces(), made.starts_chain(), made.stays()), (Some(old), None, &Stays::default()));
+    let new = goes_out(world, app, made, None);
+    let (fee, size) = cost(world, &new);
+    assert!(fee >= old_fee + size, "{old_fee} to {fee} for {size}");
+    let (before, now) = (spent_by(world, old), spent_by(world, &new));
+    assert!(before.iter().all(|coin| now.contains(coin)));
+    // The server drops the old one.
+    *world = world.without(old);
+    new
+}
+
+/// What moves inside the notebook: the same coins to the same address, twice, and only the fee is
+/// another one. A move that a note or an end asked for, the emptying step, and a payment of all.
+#[test]
+fn coins_that_moved_get_a_higher_fee() {
+    let empty: Ask = |now, app| empties(now, app).map(next);
+    let free: Ask = |now, app| {
+        let coin = all_coins(now)[0].outpoint;
+        frees(now, app, &coin)
+    };
+    for (which, ask) in [empty, free].into_iter().enumerate() {
+        let (mut world, mut app) = match which {
+            0 => with_mailbox_coin(),
+            _ => (change_of_a_stranger_at(1).0, App::new(ANA)),
+        };
+        let made = ask(&Now::of(&world, &mut app), &mut app).unwrap();
+        let mut old = goes_out(&mut world, &mut app, made, None);
+        let goes_on = Now::of(&world, &mut app).state.goes_on;
+        for more in [0, 7] {
+            let least = least_for(&Now::of(&world, &mut app), &mut app, &old);
+            let (fee, size) = cost(&world, &old);
+            assert_eq!(least, (fee * 1_000).div_ceil(size) + 1_000);
+            let (coins, paid) = (spent_by(&world, &old), paid_by(&world, &old));
+            let now = Now::of(&world, &mut app);
+            let made = now.speed_up(&mut app, &old, least + more).unwrap();
+            assert_eq!(made.after(), After::AskAgain);
+            made.discard(&mut app.book, keys(ANA)).unwrap();
+            old = raised(&mut world, &mut app, &old, least + more);
+            assert_eq!(spent_by(&world, &old), coins);
+            let [(to, sats)] = paid_by(&world, &old).try_into().unwrap();
+            assert!(to == paid[0].0 && sats < paid[0].1);
+        }
+        assert!(Now::of(&world, &mut app).state.goes_on == goes_on);
+        // What is left has to pay for itself: 68 vB of the next transaction.
+        let sats = paid_by(&world, &old)[0].1 + cost(&world, &old).0;
+        let too_high = (sats * 1_000) / (110 + 68) + 1;
+        let now = Now::of(&world, &mut app);
+        let why = now.speed_up(&mut app, &old, too_high).unwrap_err();
+        assert_eq!(why, Refusal::Build(BuildError::NotEnoughMoney));
+        assert!(now.speed_up(&mut app, &old, too_high - 20).is_ok());
+    }
+}
+
+/// The payee gets the same, once, and the change goes where it went.
+#[test]
+fn a_payment_from_other_coins_gets_a_higher_fee() {
+    let (mut world, mut app, _) = with_card(true);
+    let newest = world.newest(ANA);
+    let made = pays(&Now::of(&world, &mut app), &mut app, &to(98_000)).unwrap();
+    let old = goes_out(&mut world, &mut app, made, None);
+    let (first, paid) = (spent_by(&world, &old), paid_by(&world, &old));
+    let least = least_for(&Now::of(&world, &mut app), &mut app, &old);
+    let one = raised(&mut world, &mut app, &old, least);
+    assert_eq!(spent_by(&world, &one), first);
+    let now_paid = paid_by(&world, &one);
+    assert_eq!((&now_paid[0], &now_paid[1].0), (&paid[0], &paid[1].0));
+    assert_eq!(classify(world.tx(&one)), Class::Payment);
+    // More than the change has: another coin comes behind the first, and that is no new payment.
+    let two = raised(&mut world, &mut app, &one, 20_000);
+    assert_eq!((spent_by(&world, &two)[0], spent_by(&world, &two).len()), (first[0], 2));
+    assert_eq!((&paid_by(&world, &two)[0], &paid_by(&world, &two)[1].0), (&paid[0], &paid[1].0));
+    let state = app.sees(&world);
+    assert_eq!(goes_on_at(&state), newest);
+    // Only one of the three can be in a block. When it is final, nothing is left to be told.
+    let block = [(two, Answer::InBlock { confirmations: 6 })];
+    app.book.answer(keys(ANA), &block).unwrap();
+    assert!(app.book.journal().is_empty() && app.book.lost().is_empty());
+}
+
+/// Money comes in while the payment waits. A payment that is planned again would take the larger
+/// coin alone, and then both could get into blocks: the payee would be paid twice.
+#[test]
+fn a_higher_fee_cannot_pay_twice() {
+    for with_record in [false, true] {
+        let (mut world, mut app, _) = with_card(true);
+        let sats = if with_record { 350_000 } else { 98_000 };
+        let made = pays(&Now::of(&world, &mut app), &mut app, &to(sats)).unwrap();
+        let old = goes_out(&mut world, &mut app, made, None);
+        paid_at(&mut world, 9, &[(9, 900_000), (11, 800_000)], Some((TIP, 1)));
+        let coins = spent_by(&world, &old);
+        let new = raised(&mut world, &mut app, &old, 9_000);
+        assert_eq!((spent_by(&world, &new), paid_by(&world, &new)[0].clone()), (coins, (stranger(), sats)));
+    }
+}
+
+/// With the record: it stays a step, at the same input 0 and with the same record.
+#[test]
+fn a_payment_with_the_record_gets_a_higher_fee() {
+    let (mut world, mut app, _) = with_card(true);
+    sent(&mut world, &mut app, &public("one"), Some((201, 1)));
+    let made = pays(&Now::of(&world, &mut app), &mut app, &to(350_000)).unwrap();
+    let old = goes_out(&mut world, &mut app, made, None);
+    let (coins, paid) = (spent_by(&world, &old), paid_by(&world, &old));
+    let now = Now::of(&world, &mut app);
+    let least = least_for(&now, &mut app, &old);
+    let made = now.speed_up(&mut app, &old, least).unwrap();
+    assert_eq!((made.after(), made.facts().what()), (After::ChainGoesOn, &What::Payment { keeps_chain: true }));
+    made.discard(&mut app.book, keys(ANA)).unwrap();
+    let new = raised(&mut world, &mut app, &old, least);
+    let now_paid = paid_by(&world, &new);
+    assert_eq!((spent_by(&world, &new), &now_paid[0], &now_paid[2]), (coins, &paid[0], &paid[2]));
+    assert_eq!((&now_paid[1].0, now_paid.len()), (&paid[1].0, 3));
+    assert_eq!(split_outpoint(&goes_on_at(&app.sees(&world))).0, new);
+    // All coins are in it, so a fee above its change cannot be paid.
+    let high = Now::of(&world, &mut app).speed_up(&mut app, &new, 200_000).unwrap_err();
+    assert_eq!(high, Refusal::Build(BuildError::NotEnoughMoney));
+}
+
+/// A step is not replaced by what is no step (8.11), also when no card is known any more.
+#[test]
+fn a_payment_with_the_record_keeps_it() {
+    let (mut world, mut app) = (World::new(), App::new(ANA));
+    sent(&mut world, &mut app, &public("one"), Some((201, 1)));
+    let mut now = Now::of(&world, &mut app);
+    now.state.cards = CardList::NotKnown(CardsNotKnown::CannotName);
+    let made = pays(&now, &mut app, &to(350_000)).unwrap();
+    assert_eq!(made.after(), After::ChainGoesOn);
+    let old = goes_out(&mut world, &mut app, made, None);
+    let new = raised(&mut world, &mut app, &old, 9_000);
+    assert!(matches!(classify(world.tx(&new)), Class::Step { note: Note::Payment, .. }));
+}
+
+/// The one that stopped the chain is made as if it had not: the newest coin is still input 0, and
+/// it stays an ordinary payment.
+#[test]
+fn a_payment_that_stopped_the_chain_gets_a_higher_fee() {
+    let (mut world, mut app) = (World::new(), App::new(ANA));
+    let note = sent(&mut world, &mut app, &public("one"), Some((201, 1)));
+    let made = pays(&Now::of(&world, &mut app), &mut app, &to(350_000)).unwrap();
+    assert_eq!(made.after(), After::ChainStops);
+    let old = goes_out(&mut world, &mut app, made, None);
+    let now = Now::of(&world, &mut app);
+    let made = now.speed_up(&mut app, &old, 9_000).unwrap();
+    assert_eq!((made.after(), made.facts().what()), (After::ChainStops, &What::Payment { keeps_chain: false }));
+    made.discard(&mut app.book, keys(ANA)).unwrap();
+    let new = raised(&mut world, &mut app, &old, 9_000);
+    assert_eq!(split_outpoint(&spent_by(&world, &new)[0]).0, note);
+    assert_eq!(classify(world.tx(&new)), Class::Payment);
+    assert!(app.sees(&world).goes_on == GoesOn::NewChain(WhyNew::Broken));
+}
+
+/// The other coins do for the payment and not for its higher fee: the newest one comes first, and
+/// the record with it (4.6). The person sees that it is another kind now.
+#[test]
+fn a_higher_fee_can_take_the_newest_coin_with_the_record() {
+    let start = || {
+        let (mut world, mut app, _) = with_card(true);
+        let made = pays(&Now::of(&world, &mut app), &mut app, &to(298_000)).unwrap();
+        assert_eq!(made.after(), After::ChainAsBefore);
+        let old = goes_out(&mut world, &mut app, made, None);
+        (world, app, old)
+    };
+    let (mut world, mut app, old) = start();
+    let newest = world.newest(ANA);
+    let made = Now::of(&world, &mut app).speed_up(&mut app, &old, 9_000).unwrap();
+    assert_eq!((made.after(), made.facts().what()), (After::ChainGoesOn, &What::Payment { keeps_chain: true }));
+    made.discard(&mut app.book, keys(ANA)).unwrap();
+    // Not while it waits: nodes do not have to take a replacement with a further waiting coin.
+    let (mut waits, mut other, waiting) = start();
+    sent(&mut waits, &mut other, &public("one"), None);
+    let why = Now::of(&waits, &mut other).speed_up(&mut other, &waiting, 9_000).unwrap_err();
+    assert_eq!(why, Refusal::Build(BuildError::NotEnoughMoney));
+
+    let new = raised(&mut world, &mut app, &old, 9_000);
+    assert_eq!((spent_by(&world, &new)[0], spent_by(&world, &new).len()), (newest, 4));
+    assert_eq!(split_outpoint(&goes_on_at(&app.sees(&world))).0, new);
+}
+
+/// The first had no change, so its address was given back. The second one needs a coin more and
+/// has a change: it takes an address of its own.
+#[test]
+fn a_higher_fee_can_bring_a_change() {
+    let mut world = empty_world();
+    let mut app = App::new(ANA);
+    paid_at(&mut world, 9, &[(1, 100_000), (3, 50_000)], Some((150, 1)));
+    let made = pays(&Now::of(&world, &mut app), &mut app, &to(100_000 - 220 - 100)).unwrap();
+    let old = goes_out(&mut world, &mut app, made, None);
+    assert_eq!((paid_by(&world, &old).len(), app.book.journal()[0].change_index()), (1, None));
+    // Discarded, the address is free again.
+    let free = app.book.addresses().next_change().unwrap();
+    let made = Now::of(&world, &mut app).speed_up(&mut app, &old, 9_000).unwrap();
+    assert_eq!(app.book.addresses().pending_change().count(), 1);
+    made.discard(&mut app.book, keys(ANA)).unwrap();
+    assert_eq!(app.book.addresses().next_change().unwrap(), free);
+    let new = raised(&mut world, &mut app, &old, 9_000);
+    let index = app.book.journal().last().unwrap().change_index().unwrap();
+    assert_eq!(paid_by(&world, &new)[0], (stranger(), 100_000 - 320));
+    assert_eq!((paid_by(&world, &new)[1].0.clone(), index), (script(ANA, CHANGE, free), free));
+    assert_eq!(app.book.addresses().next_change().unwrap(), free + 1);
+}
+
+/// Without its change a payment is smaller, so a higher rate alone can be less than nodes ask for:
+/// the old fee and as much again as the new size at the least rate.
+#[test]
+fn a_payment_that_loses_its_change_still_pays_enough_more() {
+    let mut world = empty_world();
+    let mut app = App::new(ANA);
+    paid_at(&mut world, 9, &[(1, 10_000); 10], Some((150, 1)));
+    // Ten coins and two outputs at 9 sats: 751 vB of 72-byte signatures.
+    let change = 600;
+    let at_9 = |now: &Now, app: &mut App, sats| now.with(app, |w, book| pay(w, book, &to(sats), rate(9)));
+    let now = Now::of(&world, &mut app);
+    let made = at_9(&now, &mut app, 90_500).unwrap();
+    let had = made.facts().outputs()[1].sats;
+    made.discard(&mut app.book, keys(ANA)).unwrap();
+    let made = at_9(&now, &mut app, 90_500 + had - change).unwrap();
+    assert_eq!((made.facts().inputs().len(), made.facts().outputs()[1].sats), (10, change));
+    let old = goes_out(&mut world, &mut app, made, None);
+    let (fee, _) = cost(&world, &old);
+    let now = Now::of(&world, &mut app);
+    let rate_alone = fee * 1_000 / (cost(&world, &old).1) + 1_001;
+    // Every coin is in it: at this rate it could go out without its change, for 600 sats more.
+    let Err(Refusal::FeeTooLow { least }) = now.speed_up(&mut app, &old, rate_alone) else { panic!() };
+    assert!(least > rate_alone);
+    assert_eq!(now.speed_up(&mut app, &old, least).unwrap_err(), Refusal::Build(BuildError::NotEnoughMoney));
+    // With one coin more it goes at just that rate.
+    paid_at(&mut world, 10, &[(3, 9_000)], Some((151, 1)));
+    let new = raised(&mut world, &mut app, &old, least);
+    assert_eq!(spent_by(&world, &new).len(), 11);
+}
+
+/// And once more after that: it is still a payment to the payee, and no move of all its coins to an
+/// address of the notebook.
+#[test]
+fn a_payment_that_lost_its_change_is_raised_as_a_payment() {
+    let mut world = empty_world();
+    let mut app = App::new(ANA);
+    paid_at(&mut world, 9, &[(1, 10_000); 10], Some((150, 1)));
+    let now = Now::of(&world, &mut app);
+    // Its change is some 1,240 sats: too little for the next rate, and enough for the higher fee.
+    let sats = 92_000;
+    let made = now.with(&mut app, |w, book| pay(w, book, &to(sats), rate(9))).unwrap();
+    assert_eq!((made.facts().inputs().len(), made.facts().outputs().len()), (10, 2));
+    let old = goes_out(&mut world, &mut app, made, None);
+    let new = raised(&mut world, &mut app, &old, 10_900);
+    assert_eq!(paid_by(&world, &new), [(stranger(), sats)]);
+    assert_eq!(app.book.journal().last().unwrap().change_index(), None);
+    paid_at(&mut world, 10, &[(3, 30_000)], Some((151, 1)));
+    let last = raised(&mut world, &mut app, &new, 15_000);
+    assert_eq!((paid_by(&world, &last)[0].clone(), classify(world.tx(&last))), ((stranger(), sats), Class::Payment));
+}
+
+/// What another transaction spends from stays, and so does what is in a block, what this device
+/// did not send, and all but the last version.
+#[test]
+fn only_what_nothing_rests_on_gets_a_higher_fee() {
+    let (mut world, mut app) = (World::new(), App::new(ANA));
+    let made = pays(&Now::of(&world, &mut app), &mut app, &to(5_000)).unwrap();
+    let paid = goes_out(&mut world, &mut app, made, None);
+    let mut in_block = world.clone();
+    in_block.is_at(&paid, Some((TIP, 1)));
+    assert_eq!(Now::of(&in_block, &mut app).speed_up(&mut app, &paid, 9_000).unwrap_err(), Refusal::InABlock);
+    let mut other = App::new(ANA);
+    let why = Now::of(&world, &mut other).speed_up(&mut other, &paid, 9_000).unwrap_err();
+    assert_eq!(why, Refusal::NotFromHere);
+
+    // The server still has the first version too.
+    let before = world.clone();
+    let new = raised(&mut world, &mut app, &paid, 9_000);
+    let mut both = before.clone();
+    both.put(world.get(&new).unwrap().raw.clone(), None);
+    let now = Now::of(&both, &mut app);
+    assert_eq!(now.speed_up(&mut app, &paid, 50_000).unwrap_err(), Refusal::NotTheNewest);
+    let again = now.speed_up(&mut app, &new, 50_000).unwrap();
+    // A held one is late after another send, here as everywhere.
+    let note = now.write(&mut app, &public("x")).unwrap();
+    let id = sends(&mut world, &mut app, note, None);
+    is_too_late(&mut app, again);
+    // That note stands on the change of the payment, or beside it.
+    let now = Now::of(&world, &mut app);
+    let built_on_it = world.tx(&id).inputs().iter().any(|input| split_outpoint(&input.spends).0 == new);
+    assert!(!built_on_it);
+    assert!(now.speed_up(&mut app, &new, 50_000).is_ok());
+
+    // Somebody uses the change of it.
+    let (mut world, _) = change_of_a_stranger_at(1);
+    let mut app = App::new(ANA);
+    let now = Now::of(&world, &mut app);
+    let made = frees(&now, &mut app, &all_coins(&now)[0].outpoint).unwrap();
+    let moved = goes_out(&mut world, &mut app, made, None);
+    sent(&mut world, &mut app, &public("x"), None);
+    let why = Now::of(&world, &mut app).speed_up(&mut app, &moved, 9_000).unwrap_err();
+    assert_eq!(why, Refusal::NotTheNewest);
+}
+
+/// The end waits for a payment that waits: a higher fee is the way out, and giving up is none as
+/// long as the server has it.
+#[test]
+fn a_higher_fee_ends_the_wait_of_an_end() {
+    let (mut world, mut app, _) = with_card(true);
+    let made = pays(&Now::of(&world, &mut app), &mut app, &to(5_000)).unwrap();
+    let old = goes_out(&mut world, &mut app, made, None);
+    assert!(matches!(ends(&Now::of(&world, &mut app), &mut app, &[]), Err(Refusal::WaitForABlock(_))));
+    assert_eq!(app.book.give_up(keys(ANA), old).unwrap_err(), StoreError::Refused("the server has had it"));
+    let new = raised(&mut world, &mut app, &old, 9_000);
+    world.is_at(&new, Some((TIP, 1)));
+    app.book.answer(keys(ANA), &[(new, Answer::InBlock { confirmations: 1 })]).unwrap();
+    let now = Now::of(&world, &mut app);
+    let made = ends(&now, &mut app, &[]).unwrap();
+    all_are_accounted_for(&now, &made, &[]);
+    assert_eq!(*made.stays(), Stays::default());
+}
+
+/// A card is gone, and the owner was not told of it yet. A payment from the newest coin has no
+/// record then. That breaks no chain that a contact follows: the newest coin is the one that the
+/// card was recorded from, so only one of the two can be in a block, and what was written behind
+/// the card would show that it is not gone.
+#[test]
+fn a_payment_after_a_card_is_gone_breaks_no_chain_of_a_contact() {
+    for told in [false, true] {
+        let mut world = World::new();
+        let mut app = App::new(ANA);
+        let one = world.public(ANA, Some((200, 1)), &[], "one");
+        let origin = world.newest(ANA);
+        let without = world.clone();
+        let carrier = world.records(ANA, Some((TIP - 2, 1)), &card(ANA, 0, true), true);
+        assert!(app.sees(&world).cards == CardList::MadeAgain);
+        // With a note behind the card nothing is gone: the record is written.
+        let mut after = world.clone();
+        after.public(ANA, None, &[], "two");
+        let state = app.sees(&after.without(&carrier));
+        assert!(state.gone_cards.is_empty() && state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+
+        let now = Now::of(&without, &mut app);
+        assert_eq!((now.state.gone_cards.len(), goes_on_at(&now.state)), (1, origin));
+        if told {
+            let seen = [now.state.gone_cards[0].card];
+            app.book.told_of_cards(keys(ANA), &seen).unwrap();
+        }
+        let now = Now::of(&without, &mut app);
+        assert!(!now.with(&mut app, |writer, book| writer.may_have_card(book)));
+        let made = pays(&now, &mut app, &to(350_000)).unwrap();
+        assert_eq!((made.after(), made.facts().inputs()[0].outpoint), (After::ChainStops, origin));
+        assert_eq!(split_outpoint(&origin).0, one);
+        // The card is there after all: the held payment is late, and was a rival of it.
+        assert!(made.facts().inputs().iter().any(|input| input.outpoint == world.tx(&carrier).inputs()[0].spends));
+        let state = app.sees(&world);
+        assert_eq!((goes_on_at(&state), state.cards), (world.newest(ANA), CardList::MadeAgain));
+        is_too_late(&mut app, made);
+        // And from other coins the chain is not touched.
+        let made = pays(&Now::of(&world, &mut app), &mut app, &to(5_000)).unwrap();
+        assert_eq!(made.after(), After::ChainAsBefore);
+        let made = pays(&Now::of(&world, &mut app), &mut app, &to(350_000)).unwrap();
+        assert_eq!(made.after(), After::ChainGoesOn);
+    }
+}
+
 // --- emptying mailboxes ---
 
 /// The coins of the mailboxes up to the next card go to the notebook, and the others are named.
@@ -531,7 +913,9 @@ fn mailboxes_are_emptied_before_the_next_card() {
 
     let now = Now::of(&world, &mut app);
     assert_eq!(goes_on_at(&now.state), newest);
-    assert_eq!(sats_of(&all_coins(&now)), all - fee);
+    assert_eq!(sats_of(&all_coins(&now)), all + 90_000 - fee);
+    // The coins of the first one are on their way. They come back if it is dropped.
+    let named = named.into_iter().chain([(50_000, "going"), (40_000, "going")]).collect();
     // Nothing more to move: the same coins are named, and no address is taken.
     let next_index = app.book.addresses().next_change().unwrap();
     assert_eq!(why(&nothing(empties(&now, &mut app).unwrap())), named);
@@ -609,15 +993,9 @@ fn an_end_sends_all_and_names_what_stays() {
     assert_eq!(*made.facts().what(), What::End);
     let named = BTreeSet::from([(136, "small"), (20_000, "waits"), (10_000, "waits"), (100, "small")]);
     assert_eq!((why(made.stays()), made.stays().sats()), (named, 30_236));
-    // Every coin is spent or named, and none is both.
-    let mut found: Vec<Outpoint> = made.facts().inputs().iter().map(|input| input.outpoint).collect();
+    all_are_accounted_for(&now, &made, &[]);
     let spent: u64 = made.facts().inputs().iter().map(|input| input.sats.unwrap()).sum();
-    assert_eq!(found[0], newest);
-    found.extend(made.stays().coins().iter().map(|(coin, _)| coin.outpoint));
-    found.sort_unstable();
-    let mut there: Vec<_> = all.iter().map(|coin| coin.outpoint).collect();
-    there.sort_unstable();
-    assert_eq!(found, there);
+    assert_eq!(made.facts().inputs()[0].outpoint, newest);
     assert_eq!(spent + made.stays().sats(), sats_of(&all));
 
     let fee = made.facts().fee().unwrap();
@@ -648,8 +1026,12 @@ fn an_end_waits_for_own_coins_but_the_newest() {
     let now = Now::of(&world, &mut app);
     let Err(Refusal::WaitForABlock(coin)) = ends(&now, &mut app, &[]) else { panic!() };
     assert_eq!((split_outpoint(&coin.outpoint).0, coin.confirmed), (paid, false));
-    // Nothing to join, and still the end says itself that it waits.
-    assert_eq!(nothing(joins(&now, &mut app).unwrap()), Stays::default());
+    // Nothing to join, and still the end says itself that it waits. The coins that the payment
+    // spends are named, that of the note before it is not: the end is behind that one.
+    let going = nothing(joins(&now, &mut app).unwrap());
+    let coins: Vec<_> = going.coins().iter().map(|(coin, why)| (coin.outpoint, *why)).collect();
+    assert_eq!(coins, [(spent_by(&world, &paid)[0], WhyStays::BeingSpent)]);
+    assert_eq!(going.sats(), 0);
     assert_eq!(app.book.addresses().pending_change().count(), 0);
 
     // Its block comes.
@@ -672,6 +1054,131 @@ fn an_end_waits_for_own_coins_but_the_newest() {
     app.book.told(keys(ANA), &[paid]).unwrap();
     let made = ends(&Now::of(&gone, &mut app), &mut app, &[]).unwrap();
     assert_eq!(made.facts().inputs().len(), 4);
+}
+
+/// A payment without a change waits, and one that another wallet with the phrase made. Neither
+/// leaves a coin that the end could wait for, and both can be dropped after it.
+#[test]
+fn an_end_and_a_join_name_what_a_waiting_transaction_spends() {
+    let (mut world, mut app, _) = with_card(true);
+    paid_at(&mut world, 9, &[(0, 50_000), (9, 40_000)], Some((150, 1)));
+    let now = Now::of(&world, &mut app);
+    let largest = all_coins(&now).into_iter().max_by_key(|coin| coin.sats).unwrap();
+    let made = pays(&now, &mut app, &to(largest.sats - 220)).unwrap();
+    assert_eq!(made.facts().outputs().len(), 1);
+    let paid = goes_out(&mut world, &mut app, made, None);
+    assert_eq!(spent_by(&world, &paid), [largest.outpoint]);
+    // The other wallet sends the coins of the mailbox and of the top-up away.
+    let theirs = |world: &mut World, index: u32, sats: u64| {
+        let of_9 = world.txs.iter().find(|t| t.tx.outputs().iter().any(|o| o.value == sats)).unwrap().tx.clone();
+        let vout = of_9.outputs().iter().position(|o| o.value == sats).unwrap();
+        let place = Place { chain: 0, index };
+        let coin = Coin { outpoint: of_9.outpoint(vout).unwrap(), sats, place, confirmed: true };
+        world.sides[ANA].coins.push(coin);
+        let id = world.moves(ANA, None, &coin.outpoint);
+        world.made_wrong(ANA, &id, |tx| tx.output[0].script_pubkey = stranger().into());
+        coin
+    };
+    let mailbox = theirs(&mut world, 0, 50_000);
+    let top_up = theirs(&mut world, 9, 40_000);
+
+    let now = Now::of(&world, &mut app);
+    let made = ends(&now, &mut app, &[]).unwrap();
+    let named: BTreeSet<_> = made.stays().coins().iter().map(|(coin, why)| (coin.outpoint, *why as u8)).collect();
+    let going = WhyStays::BeingSpent as u8;
+    let all = [largest.outpoint, mailbox.outpoint, top_up.outpoint];
+    assert_eq!(named, all.iter().map(|coin| (*coin, going)).collect());
+    assert_eq!(made.stays().sats(), 0);
+    all_are_accounted_for(&now, &made, &[]);
+    assert_eq!(nothing(joins(&now, &mut app).unwrap()), *made.stays());
+    // The emptying step names that of the mailbox alone.
+    let empty = nothing(empties(&now, &mut app).unwrap());
+    assert_eq!(why(&empty), BTreeSet::from([(50_000, "going")]));
+
+    // They are dropped after the end: just these coins are back.
+    let before = world.clone();
+    goes_out(&mut world, &mut app, made, Some((TIP, 1)));
+    for t in before.txs.iter().filter(|t| t.at.is_none()) {
+        world = world.without(&t.tx.txid());
+    }
+    let back: BTreeSet<_> = world.scan(ANA).coins.iter().map(|found| found.coin.outpoint).collect();
+    assert_eq!(back, BTreeSet::from(all));
+}
+
+/// What waits behind the end is in a block when the end is, so its coins cannot come back. And a
+/// payment that this app replaced spends nothing.
+#[test]
+fn an_end_does_not_name_what_cannot_come_back() {
+    let (mut world, mut app, _) = with_card(true);
+    let before = world.newest(ANA);
+    sent(&mut world, &mut app, &public("one"), None);
+    let now = Now::of(&world, &mut app);
+    let made = ends(&now, &mut app, &[]).unwrap();
+    assert_eq!(*made.stays(), Stays::default());
+    all_are_accounted_for(&now, &made, &[before]);
+    made.discard(&mut app.book, keys(ANA)).unwrap();
+    // One step further back.
+    let first = goes_on_at(&now.state);
+    sent(&mut world, &mut app, &public("two"), None);
+    let now = Now::of(&world, &mut app);
+    let made = ends(&now, &mut app, &[]).unwrap();
+    assert_eq!(*made.stays(), Stays::default());
+    all_are_accounted_for(&now, &made, &[before, first]);
+}
+
+/// Another wallet's transaction can never get into a block, because one of its two coins went with
+/// another one. The other coin is free: it goes with the end and is not named.
+#[test]
+fn a_coin_of_a_transaction_that_lost_goes_with_the_end() {
+    let (mut world, mut app, _) = with_card(true);
+    let [one, two] = [world.sides[ANA].coins[1], world.sides[ANA].coins[2]];
+    let both = world.moves(ANA, None, &one.outpoint);
+    world.made_wrong(ANA, &both, |tx| {
+        let mut input = tx.input[0].clone();
+        input.previous_output = bitcoin::consensus::deserialize(&two.outpoint).unwrap();
+        tx.input.push(input);
+        tx.output[0].script_pubkey = stranger().into();
+    });
+    let now = Now::of(&world, &mut app);
+    let made = ends(&now, &mut app, &[]).unwrap();
+    assert_eq!(why(made.stays()).len(), 2);
+    made.discard(&mut app.book, keys(ANA)).unwrap();
+
+    world.sides[ANA].coins.push(two);
+    let won = world.moves(ANA, Some((TIP, 1)), &two.outpoint);
+    world.made_wrong(ANA, &won, |tx| tx.output[0].script_pubkey = stranger().into());
+    let now = Now::of(&world, &mut app);
+    let made = ends(&now, &mut app, &[]).unwrap();
+    assert_eq!(*made.stays(), Stays::default());
+    all_are_accounted_for(&now, &made, &[]);
+    assert!(made.facts().inputs().iter().any(|input| input.outpoint == one.outpoint));
+}
+
+/// Room for 1,000 coins, and joining does not pay: those that stay are in blocks and large enough.
+#[test]
+fn coins_beyond_the_limit_are_named_as_such() {
+    let (mut world, mut app, _) = with_card(true);
+    // One coin is left, the newest one. A large one would make a join pay.
+    let made = pays(&Now::of(&world, &mut app), &mut app, &to(350_000)).unwrap();
+    goes_out(&mut world, &mut app, made, Some((TIP, 1)));
+    // At 9 sats a coin costs 612. A join of 1,000 would leave 1,000 less 44 vB: less than it costs.
+    paid_at(&mut world, 9, &[(9, 613); 1_001], Some((150, 1)));
+    paid_at(&mut world, 10, &[(11, 612)], Some((150, 2)));
+    let now = Now::of(&world, &mut app);
+    let made = now.with(&mut app, |w, book| end(w, book, &[], &elsewhere(), rate(9))).unwrap();
+    assert_eq!(made.facts().inputs().len(), 1_000);
+    // One place is that of the newest coin.
+    let many = made.stays().coins().iter().filter(|(_, why)| *why == WhyStays::TooMany).count();
+    assert_eq!((many, made.stays().coins().len()), (2, 3));
+    assert_eq!(why(made.stays()), BTreeSet::from([(613, "many"), (612, "small")]));
+    all_are_accounted_for(&now, &made, &[]);
+    let joins = now.with(&mut app, |w, book| join_before_end(w, book, rate(9))).unwrap();
+    assert_eq!(nothing(joins), *made.stays());
+
+    // The emptying step has no such limit: what stays there would leave too little.
+    paid_at(&mut world, 11, &[(0, 137)], Some((150, 3)));
+    let now = Now::of(&world, &mut app);
+    assert_eq!(why(&nothing(empties(&now, &mut app).unwrap())), BTreeSet::from([(137, "small")]));
 }
 
 /// The only coin waits on somebody else, who can still take it back.
@@ -803,7 +1310,9 @@ fn many_coins_take_several_transactions() {
 
     let now = Now::of(&world, &mut app);
     assert_eq!(goes_on_at(&now.state), newest);
-    assert_eq!(nothing(joins(&now, &mut app).unwrap()), Stays::default());
+    let going = nothing(joins(&now, &mut app).unwrap());
+    assert_eq!((going.coins().len(), going.sats()), (1_000, 0));
+    assert!(going.coins().iter().all(|(_, why)| *why == WhyStays::BeingSpent));
     let Err(Refusal::WaitForABlock(coin)) = ends(&now, &mut app, &[]) else { panic!() };
     assert_eq!(split_outpoint(&coin.outpoint).0, joined);
     world.is_at(&joined, Some((TIP, 1)));
@@ -813,6 +1322,42 @@ fn many_coins_take_several_transactions() {
     let id = goes_out(&mut world, &mut app, made, None);
     // From the first coin to the last address nothing is missing but the fees.
     assert_eq!(paid_by(&world, &id)[0], (elsewhere(), sats_of(&all) - fees));
+}
+
+/// A held join is late after every other send, and everything held is late after a join.
+#[test]
+fn a_held_join_does_not_go_out_after_another_send() {
+    let (mut world, app, _) = with_card(true);
+    paid_at(&mut world, 9, &[(0, 2_000); 1_001], Some((150, 1)));
+    drop(app);
+    let join: Ask = |now, app| joins(now, app).map(next);
+    let write: Ask = |now, app| now.write(app, &public("a note"));
+    for (held, first) in [(join, join), (join, ALL[0].1), (join, ALL[1].1), (join, write), (ALL[0].1, join), (write, join)] {
+        let (mut world, mut app) = (world.clone(), App::new(ANA));
+        let now = Now::of(&world, &mut app);
+        let held = held(&now, &mut app).unwrap();
+        let first = first(&now, &mut app).unwrap();
+        let id = sends(&mut world, &mut app, first, None);
+        is_too_late(&mut app, held);
+        assert_eq!(journal(&app), [id]);
+    }
+}
+
+/// The fee of a join is raised as that of the other moves: all of its 1,000 coins, no other one.
+#[test]
+fn a_join_gets_a_higher_fee() {
+    let (mut world, mut app, _) = with_card(true);
+    paid_at(&mut world, 9, &[(0, 2_000); 1_001], Some((150, 1)));
+    let made = next(joins(&Now::of(&world, &mut app), &mut app).unwrap());
+    let old = goes_out(&mut world, &mut app, made, None);
+    // A larger coin comes in meanwhile. A join that is planned again would take it.
+    paid_at(&mut world, 10, &[(11, 50_000)], Some((TIP, 1)));
+    let (coins, paid) = (spent_by(&world, &old), paid_by(&world, &old));
+    let new = raised(&mut world, &mut app, &old, 4_000);
+    assert_eq!((spent_by(&world, &new), paid_by(&world, &new).len()), (coins, 1));
+    assert_eq!(paid_by(&world, &new)[0].0, paid[0].0);
+    let Err(Refusal::WaitForABlock(coin)) = ends(&Now::of(&world, &mut app), &mut app, &[]) else { panic!() };
+    assert_eq!(split_outpoint(&coin.outpoint).0, new);
 }
 
 /// The bytes are held against what was meant, here as for a note.
