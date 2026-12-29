@@ -896,7 +896,7 @@ fn a_late_look_erases_nothing() {
     p.tap(UiAction::SelectTab(ShellTab::Notes));
     p.work();
     assert!(p.st.ident.is_some() && p.saved().as_deref() == Some(X) && holds(&mem, X));
-    assert_eq!((p.fields(), p.st.view.ui.status.as_str()), (on(X), copy::KEYS_NOT_ERASED));
+    assert_eq!((p.fields(), p.st.view.ui.status.as_str()), (on(X), ""));
     p.tap(UiAction::SelectTab(ShellTab::Settings));
     p.work();
     p.erase();
@@ -930,6 +930,48 @@ fn a_look_that_never_returns_does_not_block_the_erase() {
     let limit = std::thread::spawn(second_limit.run).join().unwrap();
     p.apply(limit);
     assert_eq!(p.st.view.ui.status, status, "its time limit comes to nothing");
+}
+
+/// Left while the look runs: neither its end nor its time limit puts a line on another
+/// page, and "is checking" does not go along.
+#[test]
+fn a_look_says_nothing_on_another_page() {
+    for to in [Route::Contacts, Route::Confirm] {
+        for times_out in [false, true] {
+            let case = format!("{to:?} times_out={times_out}");
+            let (mut p, mem) = Phone::open(X, on(X), |mem| mem.put(&record(X), true));
+            // What the Confirm page needs: rates, a node nobody asks, and two coins.
+            let net = p.st.network.as_str().to_string();
+            p.st.node_urls.insert(net, "http://127.0.0.1:1".into());
+            crate::app::unlock_tests::two_spending_coins(&mut p.st);
+            p.confirm_erase();
+            assert_eq!(p.st.view.ui.status, copy::ERASE_CHECKING, "{case}");
+            let take = |i: usize| WORKERS_BY_HAND.with(|w| w.borrow_mut().as_mut().unwrap().remove(i));
+            let (look, limit) = (take(0), take(0));
+            match to {
+                Route::Contacts => p.tap(SettingsAction::OpenContacts),
+                _ => {
+                    p.tap(UiAction::SelectTab(ShellTab::Wallet));
+                    p.tap(CoinsAction::SpendingConsolidateOpen);
+                }
+            }
+            assert_eq!((p.st.view.ui.screen, p.st.view.ui.status.as_str()), (to, ""), "{case}");
+            for worker in if times_out { [limit, look] } else { [look, limit] } {
+                let answer = std::thread::spawn(worker.run).join().unwrap();
+                p.apply(answer);
+                assert_eq!((p.st.view.ui.screen, p.st.view.ui.status.as_str()), (to, ""), "{case}");
+            }
+            assert!(p.st.ident.is_some() && p.saved().as_deref() == Some(X) && holds(&mem, X), "{case}");
+            assert!(!p.st.erase_is_waiting(), "{case}: and the wait is over");
+        }
+    }
+    // The page changed without a word about the line.
+    let (mut p, _mem) = Phone::open(X, on(X), |_| ());
+    p.confirm_erase();
+    p.tap(SettingsAction::OpenContacts);
+    p.st.view.ui.status = copy::ERASE_CHECKING.into();
+    p.settle();
+    assert_eq!(p.st.view.ui.status, "");
 }
 
 /// The saved key does not open for the write: the user who asked for it is told once, and

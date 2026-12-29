@@ -110,12 +110,16 @@ fn combine_wallet() -> State {
 
 fn combine_spending() -> State {
     let mut st = on(wallet(ABANDON, &[50_000], &[], &[]), Route::Coins);
-    add_spending(&mut st, 90_000);
-    with_fees(&mut st);
+    two_spending_coins(&mut st);
+    st
+}
+
+pub(in crate::app) fn two_spending_coins(st: &mut State) {
+    add_spending(st, 90_000);
+    with_fees(st);
     let mut second = st.spending_coins[0].clone();
     second.vout = 1;
     st.spending_coins.push(second);
-    st
 }
 
 fn accounts(mode: &str) -> State {

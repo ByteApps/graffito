@@ -694,6 +694,7 @@ impl State {
             return;
         }
         self.settle_restore();
+        self.settle_erase();
         self.show_restore();
         let stamp = vault.stamp();
         self.drive_backup(&vault, stamp);

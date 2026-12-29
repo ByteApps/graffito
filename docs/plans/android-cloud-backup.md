@@ -1175,6 +1175,7 @@ next Welcome. **Order and precedence** (F6 of round 6):
    nothing is erased, for the erase would call the same key store on the shell's
    thread: "Checking your saved key took too long, so nothing was removed. Try again."
    A later try is a look of its own, and the late answer is dropped by its number.
+   None of these lines shows on another page or for another wallet.
    - **The key-lost recovery path this plan owns** (question 7; U5 is not
      built). On a key-lost phone with a key record for the lost key,
      Welcome keeps Continue hidden while the dead blob is there (the

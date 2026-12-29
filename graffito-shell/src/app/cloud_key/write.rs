@@ -688,8 +688,7 @@ impl State {
         let Some((_, mark)) = self.keys.cloud.erasing.take_if(|(t, _)| *t == turn) else { return };
         if mark != self.erase_mark() {
             println!("cb: reset-identity stale-drop");
-            self.view.ui.status = copy::KEYS_NOT_ERASED.into();
-            return;
+            return; // no line about it on a page it does not belong to
         }
         self.erase_wallet(opens && self.saved_key_id() == Some(id));
     }
@@ -697,9 +696,22 @@ impl State {
     /// The key store does not answer. The erase would call the same one on this thread, so
     /// it ends here, and an answer that still comes finds its turn gone.
     pub(in crate::app) fn erase_look_timed_out(&mut self, turn: u64) {
-        if self.keys.cloud.erasing.take_if(|(t, _)| *t == turn).is_some() {
-            println!("cb: reset-identity look timed out");
+        let Some((_, mark)) = self.keys.cloud.erasing.take_if(|(t, _)| *t == turn) else { return };
+        println!("cb: reset-identity look timed out");
+        if mark == self.erase_mark() {
             self.view.ui.status = copy::ERASE_CHECK_TOO_LONG.into();
+        }
+    }
+
+    /// Before every publish: "is checking" stands only while the look runs, and only for
+    /// the wallet and the screen of the erase.
+    pub(super) fn settle_erase(&mut self) {
+        if self.view.ui.status != copy::ERASE_CHECKING {
+            return;
+        }
+        let mark = self.erase_mark();
+        if !self.keys.cloud.erasing.as_ref().is_some_and(|(_, m)| *m == mark) {
+            self.view.ui.status.clear();
         }
     }
 
