@@ -542,6 +542,7 @@ Views {
         ],
         restore_refused: "That account number doesn't work. Enter a whole number. If you never chose an account, it is 0.",
         restore_confirming: false,
+        cloud_backup_copy_may_be_there: false,
     },
     modals: ModalsView {
         ready: true,

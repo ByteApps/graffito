@@ -586,11 +586,13 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
         }
         "settings-google-on-no-play-services" => {
             google_switch(v, Settings, false, false, GOOGLE_NO_PLAY_SERVICES_INTENT_ON);
+            v.ui.cloud_backup_info = GOOGLE_ON_SETTINGS_DETAIL.into();
             v.ui.cloud_backup_can_keep_off = true;
         }
-        // Right after a restore: the copy is there.
+        // Right after a restore: the copy is there, and the choice is on though the switch shows off.
         "settings-google-on-not-ready" => {
             google_switch(v, Settings, false, false, &format!("{GOOGLE_NOT_READY} {GOOGLE_NOT_READY_COPY_KEPT}"));
+            v.ui.cloud_backup_info = GOOGLE_ON_SETTINGS_DETAIL.into();
             v.ui.cloud_backup_can_keep_off = true;
         }
         "settings-google-off" => google_switch(v, Settings, true, false, GOOGLE_OFF_NEVER),
@@ -603,13 +605,17 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
             google_switch(v, Settings, true, false, GOOGLE_COPY_FROM_BEFORE);
             v.ui.cloud_backup_can_keep_off = true;
         }
-        "settings-google-saving" => google_switch(v, Settings, true, true, GOOGLE_SAVING),
+        "settings-google-saving" => {
+            google_switch(v, Settings, true, true, GOOGLE_SAVING);
+            v.ui.cloud_backup_info = GOOGLE_ON_SETTINGS_DETAIL.into();
+        }
         // Turned off by the user.
         "settings-google-removing" => google_switch(v, Settings, true, false, GOOGLE_REMOVING),
         "settings-google-removing-unknown" => google_switch(v, Settings, false, false, GOOGLE_REMOVING),
         // Removed because the screen lock is gone; the choice is still on.
         "settings-google-removing-no-lock" => {
             google_switch(v, Settings, false, false, GOOGLE_REMOVING_NO_LOCK);
+            v.ui.cloud_backup_info = GOOGLE_ON_SETTINGS_DETAIL.into();
             v.ui.cloud_backup_removing = true;
             v.ui.cloud_backup_can_set_lock = true;
             v.ui.cloud_backup_can_keep_off = true;
@@ -645,6 +651,10 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
         }
         _ => return false,
     }
+    // As the shell says it: with a wallet open, unless the entry is known to hold no copy.
+    let no_copy = ["settings-google-off", "settings-google-off-no-lock", "settings-google-off-not-ready", "settings-google-removed",
+        "settings-google-different-key", "modal-replace-google-backup", "modal-remove-other-google-backup", "modal-ask-google-backup"];
+    v.ui.cloud_backup_copy_may_be_there = !matches!(v.ui.screen, BackupWords | ImportKey) && !no_copy.contains(&name);
     true
 }
 

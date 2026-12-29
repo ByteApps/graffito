@@ -542,6 +542,7 @@ Views {
         ],
         restore_refused: "This key doesn't work on that network. Choose another one.",
         restore_confirming: false,
+        cloud_backup_copy_may_be_there: false,
     },
     modals: ModalsView {
         ready: true,

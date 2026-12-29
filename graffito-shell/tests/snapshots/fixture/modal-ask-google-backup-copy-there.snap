@@ -537,6 +537,7 @@ Views {
         restore_networks: [],
         restore_refused: "",
         restore_confirming: false,
+        cloud_backup_copy_may_be_there: true,
     },
     modals: ModalsView {
         ready: true,
