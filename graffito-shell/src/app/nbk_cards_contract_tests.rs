@@ -6,7 +6,7 @@
 //! stops this from compiling. They are a sketch of what the wiring needs, not the wiring.
 
 use super::nbk_contract_tests::{boot, closed, every_action};
-use super::nbk_write_contract_tests::{after, n, own_cards, refused, shown_id, what, why_stays};
+use super::nbk_review::{after, n, own_cards, refused, shown_id, what, why_stays};
 use crate::copy::notebooks_cards as text;
 use crate::view::*;
 use crate::{NbkAction, Route};
@@ -765,7 +765,7 @@ fn every_refusal() -> Vec<NbkRefused> {
         SearchFirst, JoinFirst, WaitForABlock, NoContactCard { recipient: 0 }, TooLittle { recipient: 0, least: 294 }, Recipients,
         OtherNetwork, NoBitcoin, BitcoinNotReady, NotEnoughBitcoin, AmountsTooHigh, TooLarge, ServerMissing, TooFarBack,
         NoRandomNumbers, NotEnoughMemory, NotTheNewest, InABlock, NotFromHere, FeeTooLow { least: 1 }, NotReplaceable, NotSigned,
-        NotWhatWasMeant { problems: Vec::new() }, ProgramError,
+        NotWhatWasMeant { problems: Vec::new() }, ProgramError, PasswordsDiffer,
     ];
     let nr = |r: &NbkRefused| match r {
         Locked => 0, NobodyChosen => 1, TextEmpty => 2, TextNotAllowed => 3, TextTooLong => 4, PasswordEmpty => 5, NotebookWaits { .. } => 6,
@@ -773,9 +773,9 @@ fn every_refusal() -> Vec<NbkRefused> {
         SearchFirst => 13, JoinFirst => 14, WaitForABlock => 15, NoContactCard { .. } => 16, TooLittle { .. } => 17, Recipients => 18,
         OtherNetwork => 19, NoBitcoin => 20, BitcoinNotReady => 21, NotEnoughBitcoin => 22, AmountsTooHigh => 23, TooLarge => 24,
         ServerMissing => 25, TooFarBack => 26, NoRandomNumbers => 27, NotEnoughMemory => 28, NotTheNewest => 29, InABlock => 30,
-        NotFromHere => 31, FeeTooLow { .. } => 32, NotReplaceable => 33, NotSigned => 34, NotWhatWasMeant { .. } => 35, ProgramError => 36,
+        NotFromHere => 31, FeeTooLow { .. } => 32, NotReplaceable => 33, NotSigned => 34, NotWhatWasMeant { .. } => 35, ProgramError => 36, PasswordsDiffer => 37,
     };
-    assert_eq!(all.iter().map(nr).collect::<Vec<_>>(), (0..37).collect::<Vec<_>>(), "one is missing");
+    assert_eq!(all.iter().map(nr).collect::<Vec<_>>(), (0..38).collect::<Vec<_>>(), "one is missing");
     all
 }
 
@@ -824,7 +824,7 @@ fn no_page_of_cards_or_closing_speaks_of_writing_a_note() {
     use NbkRefused::*;
     let never = [
         TextEmpty, TextNotAllowed, TextTooLong, PasswordEmpty, NoContactCard { recipient: 0 }, TooLittle { recipient: 0, least: 294 },
-        NotEnoughMemory, NotTheNewest, InABlock, NotFromHere, FeeTooLow { least: 1 }, NotReplaceable,
+        NotEnoughMemory, NotTheNewest, InABlock, NotFromHere, FeeTooLow { least: 1 }, NotReplaceable, PasswordsDiffer,
     ];
     let of = |more: &[NbkRefused], page: &[NbkRefused]| page.len() == never.len() + more.len() && never.iter().chain(more).all(|w| page.contains(w));
     // Only closing takes an address.

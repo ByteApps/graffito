@@ -675,10 +675,12 @@ record NbkSentView
   name: String
   id: String
   what: Option<NbkSent>
+  paid: Vec<NbkPaid>
   state: NbkSending
   title: String
   text: String
   again_button: String
+  faster_button: String
 record NbkStayingCoin
   sats: u64
   why: NbkWhyStays
@@ -746,6 +748,7 @@ record NbkWriteView
   text: Secret
   password_state: NbkPasswordState
   password: Secret
+  password_again: Secret
   password_cost: NbkPasswordCost
   password_text: String
   bring_card: NbkBringCard
@@ -1384,6 +1387,7 @@ enum NbkAction
   AllBitcoin
   OpenWithPassword(String, Secret)
   LookFurther
+  NotePasswordAgain(Secret)
 enum NbkAddAs
   WordsMatch
   WithoutComparing
@@ -1414,6 +1418,7 @@ enum NbkAsk
   NoLongerPrivate
   FirstPublicNote
   PayAgain
+  HighFee
 enum NbkBehind
   Nothing
   CardHash(known: bool)
@@ -1648,6 +1653,7 @@ enum NbkPasswordState
   Empty
   Weak
   Typed
+  Differs
 enum NbkPhraseFact
   OnlyInGraffito
   OnlyWayBack
@@ -1700,6 +1706,7 @@ enum NbkRefused
   TextNotAllowed
   TextTooLong
   PasswordEmpty
+  PasswordsDiffer
   NotebookWaits(why: NbkWhy)
   OwnCardsWait(why: NbkWhy)
   LookAgain

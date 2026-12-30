@@ -1317,6 +1317,7 @@ Views {
         text: <redacted, 0 bytes>,
         password_state: Off,
         password: <redacted, 0 bytes>,
+        password_again: <redacted, 0 bytes>,
         password_cost: Strong,
         password_text: "",
         bring_card: NotOffered,
@@ -1418,10 +1419,24 @@ Views {
                 password: false,
             },
         ),
+        paid: [
+            NbkPaid {
+                person: Some(
+                    NbkPerson {
+                        contact: 1,
+                        name_len: 3,
+                    },
+                ),
+                address_len: 44,
+                sats: 294,
+                line_len: 15,
+            },
+        ],
         state: ServerRefused,
         title: "The server did not take it",
         text: "It may still arrive if another server has it. Send it again: that uses the same bitcoin, so only one of the two can count.",
         again_button: "Send again",
+        faster_button: "",
     },
     nbk_faster: NbkFasterView {
         number: 0,

@@ -19,13 +19,13 @@ impl Case {
     }
 
     /// Nothing runs any more, on the lane or beside it.
-    fn still(&self) -> bool {
+    pub(super) fn still(&self) -> bool {
         let nbk = &self.app.st.keys.nbk;
         nbk.busy.is_empty() && nbk.doing.is_empty()
     }
 
     /// The action and all that follows from it.
-    fn does(&mut self, a: impl Into<crate::Action>) {
+    pub(super) fn does(&mut self, a: impl Into<crate::Action>) {
         self.app.tap(a.into());
         self.until("all is done", Case::still);
     }
@@ -45,12 +45,12 @@ impl Case {
         self.adding().address.clone()
     }
 
-    fn open(&self) -> Arc<Open> {
+    pub(super) fn open(&self) -> Arc<Open> {
         self.app.st.keys.nbk.open.as_ref().unwrap().0.clone()
     }
 
     /// An own note that is in the book, and not on the server.
-    fn has_signed(&mut self) -> bitcoin::Transaction {
+    pub(super) fn has_signed(&mut self) -> bitcoin::Transaction {
         let net = open_client(&self.server.url, Network::Regtest, None).unwrap();
         let raw = self.open().signs_a_note(&net, 0);
         self.does(NbkAction::Refresh);
@@ -62,7 +62,7 @@ impl Case {
         self.page().waiting.iter().map(|w| (w.id.clone(), w.sent, w.give_up)).collect()
     }
 
-    fn lost(&self) -> Vec<(String, NbkWhyLost)> {
+    pub(super) fn lost(&self) -> Vec<(String, NbkWhyLost)> {
         self.page().lost.iter().map(|lost| (lost.id.clone(), lost.why)).collect()
     }
 }
@@ -76,7 +76,7 @@ fn id(tx: &bitcoin::Transaction) -> String {
 }
 
 #[cfg(unix)]
-fn allow(folder: &std::path::Path, yes: bool) {
+pub(super) fn allow(folder: &std::path::Path, yes: bool) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(if yes { 0o755 } else { 0o555 })).unwrap();
 }

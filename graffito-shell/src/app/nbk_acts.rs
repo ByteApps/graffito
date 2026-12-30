@@ -273,7 +273,7 @@ impl Open {
 
     /// `work` with the notebook, as soon as no job has it out: that is for as long as a server takes
     /// to answer. It says itself what it did: later, a job could have said something newer. If somebody else has written its file, once more with what that says now.
-    fn with_held<R>(&self, number: u32, mut work: impl FnMut(&mut Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
+    pub(super) fn with_held<R>(&self, number: u32, mut work: impl FnMut(&mut Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
         let mut vault = self.vault()?;
         while vault.out.contains(&number) {
             vault = self.wait_for_a_job(vault)?;
@@ -292,7 +292,7 @@ impl Open {
     }
 }
 
-fn good_book(held: &mut Held) -> Result<(&NotebookKeys, &mut Book), Trouble> {
+pub(super) fn good_book(held: &mut Held) -> Result<(&NotebookKeys, &mut Book), Trouble> {
     match &mut held.book {
         HeldBook::Good(book) => Ok((&held.keys, book)),
         HeldBook::Restore(_) => Err(Trouble::NoAnswer),

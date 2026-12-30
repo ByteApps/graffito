@@ -2,9 +2,11 @@
 //! in: each fact of the engine has one here, back works, and nothing typed is printed.
 //!
 //! As in `nbk_contract_tests.rs`, the functions below have no rest arm: a new variant in the engine
-//! stops this from compiling. They are a sketch of what the wiring needs, not the wiring.
+//! stops this from compiling. The ones that the app uses are in `nbk_review.rs`.
 
-use super::nbk_contract_tests::{boot, every_action, no_answer, store_refused};
+use super::nbk_contract_tests::{boot, every_action};
+use super::nbk_review::*;
+use super::nbk_work::{cleaned, is_meant, Draft};
 use super::*;
 use crate::copy::notebooks_write as text;
 use crate::view::*;
@@ -17,242 +19,6 @@ use app_core::notebook_store as store;
 use app_core::notes_core::note_format::self_note::SealError;
 use app_core::notes_core::note_format::{BuildError, WriteError};
 use app_core::notes_core::pq::PwCost;
-
-pub(super) fn n(i: usize) -> u32 {
-    u32::try_from(i).unwrap()
-}
-
-fn cannot_send(why: confirm::CannotSend) -> NbkCannotSend {
-    match why {
-        confirm::CannotSend::NotANote => NbkCannotSend::NotANote,
-        confirm::CannotSend::CannotRead(_) => NbkCannotSend::CannotRead,
-        confirm::CannotSend::BadCard => NbkCannotSend::BadCard,
-    }
-}
-
-fn problem(what: confirm::Problem) -> NbkProblem {
-    use confirm::Problem as P;
-    match what {
-        P::NotWhatWasBuilt => NbkProblem::NotWhatWasBuilt,
-        P::PublicNotPrivate => NbkProblem::PublicNotPrivate,
-        P::OtherKind => NbkProblem::OtherKind,
-        P::PaymentRecord => NbkProblem::PaymentRecord,
-        P::CannotSend(why) => NbkProblem::CannotSend { why: cannot_send(why) },
-        P::Password => NbkProblem::Password,
-        P::Text => NbkProblem::Text,
-        P::CardRecord => NbkProblem::CardRecord,
-        P::DataOutput(i) => NbkProblem::DataOutput { output: n(i) },
-        P::RecipientMissing(i) => NbkProblem::RecipientMissing { recipient: n(i) },
-        P::NotMeant(i) => NbkProblem::NotMeant { output: n(i) },
-        P::RecipientOrder => NbkProblem::RecipientOrder,
-        P::RecipientAmount(i) => NbkProblem::RecipientAmount { recipient: n(i) },
-        P::UnknownAddress(i) => NbkProblem::UnknownAddress { output: n(i) },
-        P::Change(i) => NbkProblem::Change { output: n(i) },
-        P::CoinTwice(i) => NbkProblem::CoinTwice { input: n(i) },
-        P::NotOurCoin(i) => NbkProblem::NotOurCoin { input: n(i) },
-        P::AmountUnknown(i) => NbkProblem::AmountUnknown { input: n(i) },
-        P::Amount(i) => NbkProblem::Amount { input: n(i) },
-        P::Signature(i) => NbkProblem::Signature { input: n(i) },
-        P::NewestCoin => NbkProblem::NewestCoin,
-        P::Amounts => NbkProblem::Amounts,
-    }
-}
-
-fn not_written(why: &WriteError) -> NbkRefused {
-    match why {
-        WriteError::Empty => NbkRefused::TextEmpty,
-        WriteError::ControlCharacter => NbkRefused::TextNotAllowed,
-        WriteError::PayloadTooLarge | WriteError::TooLong => NbkRefused::TextTooLong,
-        WriteError::NotARecord => NbkRefused::ProgramError,
-    }
-}
-
-fn not_sealed(why: &SealError) -> NbkRefused {
-    match why {
-        SealError::Text(why) => not_written(why),
-        SealError::EmptyPassword => NbkRefused::PasswordEmpty,
-        SealError::NoRandomBytes => NbkRefused::NoRandomNumbers,
-        SealError::OutOfMemory => NbkRefused::NotEnoughMemory,
-        SealError::Recipients => NbkRefused::Recipients,
-        SealError::OtherNetwork => NbkRefused::OtherNetwork,
-        SealError::SenderProof | SealError::Check => NbkRefused::ProgramError,
-    }
-}
-
-fn not_built(why: &BuildError) -> NbkRefused {
-    match why {
-        BuildError::MissingTransaction(_)
-        | BuildError::NotThatTransaction
-        | BuildError::NoAnswer
-        | BuildError::AskNext { .. } => NbkRefused::ServerMissing,
-        BuildError::SeveralSpends => NbkRefused::NotebookWaits { why: NbkWhy::TwoSpends },
-        BuildError::JoinFirst => NbkRefused::JoinFirst,
-        BuildError::NotInABlock(_) => NbkRefused::WaitForABlock,
-        BuildError::Recipient => NbkRefused::Recipients,
-        BuildError::Amounts => NbkRefused::AmountsTooHigh,
-        BuildError::NotEnoughMoney => NbkRefused::NotEnoughBitcoin,
-        BuildError::TooLarge => NbkRefused::TooLarge,
-        BuildError::NotReplaceable => NbkRefused::NotReplaceable,
-        BuildError::Text(why) => not_written(why),
-        BuildError::Seal(why) => not_sealed(why),
-        // The engine chooses the coins and the change, so none of these comes from the owner.
-        BuildError::NotAnOwnChain
-        | BuildError::ChainIsOpen(_)
-        | BuildError::NewestCoin(_)
-        | BuildError::NotAStep
-        | BuildError::UnknownCoin
-        | BuildError::SameCoinTwice
-        | BuildError::ChangeScript
-        | BuildError::CardHashWithoutCard
-        | BuildError::Differs(_) => NbkRefused::ProgramError,
-    }
-}
-
-pub(super) fn own_cards(why: &engine::CardsNotKnown) -> NbkWhy {
-    match why {
-        engine::CardsNotKnown::NoAnswer(why) => no_answer(*why),
-        engine::CardsNotKnown::CannotName => NbkWhy::CardNameNeeded,
-        engine::CardsNotKnown::LacksOne => NbkWhy::CardMissing,
-        engine::CardsNotKnown::Store(why) => store_refused(why),
-    }
-}
-
-pub(super) fn refused(why: &send::Refusal) -> NbkRefused {
-    use send::Refusal as R;
-    match why {
-        R::NoAnswer(why) => NbkRefused::NotebookWaits { why: no_answer(*why) },
-        R::LookAgain => NbkRefused::LookAgain,
-        R::OtherNotebook => NbkRefused::ProgramError,
-        R::NoContactCard(i) => NbkRefused::NoContactCard { recipient: n(*i) },
-        R::OwnCard(why) => NbkRefused::OwnCardsWait { why: own_cards(why) },
-        R::RecordCardFirst => NbkRefused::RecordCardFirst,
-        R::TooLittle { recipient, least } => NbkRefused::TooLittle { recipient: n(*recipient), least: *least },
-        R::PayToNotebookFirst(_) => NbkRefused::PayToNotebookFirst,
-        R::EmptyMailboxFirst => NbkRefused::EmptyMailboxFirst,
-        R::AddMoneyFirst => NbkRefused::BitcoinNotReady,
-        R::NoCoin => NbkRefused::NoBitcoin,
-        R::NoMoreCards => NbkRefused::NoMoreCards,
-        R::SearchFirst => NbkRefused::SearchFirst,
-        R::JoinFirst => NbkRefused::JoinFirst,
-        R::WaitForABlock(_) => NbkRefused::WaitForABlock,
-        R::NotTheNewest => NbkRefused::NotTheNewest,
-        R::InABlock => NbkRefused::InABlock,
-        R::NotFromHere => NbkRefused::NotFromHere,
-        R::FeeTooLow { least } => NbkRefused::FeeTooLow { least: *least },
-        R::TooFarBack => NbkRefused::TooFarBack,
-        R::Build(why) => not_built(why),
-        R::Store(why) => NbkRefused::NotebookWaits { why: store_refused(why) },
-        R::NotSigned => NbkRefused::NotSigned,
-        R::NotWhatWasMeant(all) => NbkRefused::NotWhatWasMeant { problems: all.iter().map(|p| problem(*p)).collect() },
-    }
-}
-
-fn behind(record: &Option<confirm::Behind>) -> NbkBehind {
-    match record {
-        None => NbkBehind::Nothing,
-        Some(confirm::Behind::CardHash(hash)) => NbkBehind::CardHash { known: hash.card.is_some() },
-        Some(confirm::Behind::CardPointer(id)) => NbkBehind::CardPointer { id: shown_id(id) },
-    }
-}
-
-/// As explorers show it.
-pub(super) fn shown_id(id: &[u8; 32]) -> String {
-    id.iter().rev().map(|b| format!("{b:02x}")).collect()
-}
-
-pub(super) fn what(is: &confirm::What) -> NbkWhat {
-    use confirm::What as W;
-    match is {
-        W::Public { text: _, behind: record } => NbkWhat::Public { behind: behind(record) },
-        W::ToContacts { recipients, password, with_earlier_key } => NbkWhat::ToContacts {
-            recipients: n(*recipients),
-            password: *password,
-            with_earlier_key: *with_earlier_key,
-        },
-        W::Myself { password } => NbkWhat::Myself { password: *password },
-        W::Card(card) => NbkWhat::Card { number: card.number(), name: card.name().into(), sender_proof: card.has_promise() },
-        W::CardHash(hash) => NbkWhat::CardHash { known: hash.card.is_some() },
-        W::Payment { keeps_chain } => NbkWhat::Payment { keeps_chain: *keeps_chain },
-        W::End => NbkWhat::End,
-        W::CannotSend(why) => NbkWhat::CannotSend { why: cannot_send(*why) },
-    }
-}
-
-fn role(of: &confirm::Role) -> NbkOutputRole {
-    match of {
-        confirm::Role::Data { bytes } => NbkOutputRole::Data { bytes: bytes.map(n) },
-        confirm::Role::Recipient { name } => NbkOutputRole::Recipient { name: name.clone() },
-        confirm::Role::Change => NbkOutputRole::Change,
-        confirm::Role::Own { notebook, place: _ } => NbkOutputRole::Own { notebook: *notebook },
-        confirm::Role::Unknown => NbkOutputRole::Unknown,
-    }
-}
-
-fn lock_time(at: confirm::LockTime) -> NbkLockTime {
-    match at {
-        confirm::LockTime::None => NbkLockTime::Nothing,
-        confirm::LockTime::Height(height) => NbkLockTime::Height { height },
-        confirm::LockTime::Time(time) => NbkLockTime::Time { time },
-    }
-}
-
-fn warning(why: confirm::Warning) -> NbkWarn {
-    match why {
-        confirm::Warning::HighFee => NbkWarn::HighFee,
-        confirm::Warning::LockedUntilHeight(height) => NbkWarn::LockedUntilHeight { height },
-        confirm::Warning::LockedUntilTime(time) => NbkWarn::LockedUntilTime { time },
-    }
-}
-
-fn waits(on: send::InputWaits) -> NbkWarn {
-    match on {
-        send::InputWaits::OnOwn => NbkWarn::InputWaitsOnOwn,
-        send::InputWaits::OnOthers => NbkWarn::InputWaitsOnOthers,
-    }
-}
-
-/// The first chain of a notebook is nothing to warn about.
-fn starts_chain(why: engine::WhyNew) -> Option<NbkWarn> {
-    match why {
-        engine::WhyNew::First => None,
-        engine::WhyNew::Ended => Some(NbkWarn::ChainEnded),
-        engine::WhyNew::Broken => Some(NbkWarn::ChainBroken),
-        engine::WhyNew::PassedOn => Some(NbkWarn::ChainPassedOn),
-    }
-}
-
-pub(super) fn after(what: pay::After) -> NbkAfter {
-    match what {
-        pay::After::ChainGoesOn => NbkAfter::ChainGoesOn,
-        pay::After::ChainAsBefore => NbkAfter::ChainAsBefore,
-        pay::After::ChainStops => NbkAfter::ChainStops,
-        pay::After::AskAgain => NbkAfter::AskAgain,
-        pay::After::ThenCard { more } => NbkAfter::ThenCard { more: n(more) },
-        pay::After::ThenEnd { more } => NbkAfter::ThenEnd { more: n(more) },
-        pay::After::Ended => NbkAfter::Ended,
-    }
-}
-
-pub(super) fn why_stays(why: pay::WhyStays) -> NbkWhyStays {
-    match why {
-        pay::WhyStays::TooSmall => NbkWhyStays::TooSmall,
-        pay::WhyStays::NotInABlock => NbkWhyStays::NotInABlock,
-        pay::WhyStays::TooMany => NbkWhyStays::TooMany,
-        pay::WhyStays::BeingSpent => NbkWhyStays::BeingSpent,
-        pay::WhyStays::LaterCard => NbkWhyStays::LaterCard,
-        pay::WhyStays::OnlyAtTheEnd => NbkWhyStays::OnlyAtTheEnd,
-    }
-}
-
-/// The other way round: a strength that the page offers and the engine does not have, or the
-/// other way, stops this from compiling.
-fn cost(chosen: NbkPasswordCost) -> PwCost {
-    match chosen {
-        NbkPasswordCost::Standard => PwCost::Standard,
-        NbkPasswordCost::Strong => PwCost::Strong,
-        NbkPasswordCost::Maximum => PwCost::Maximum,
-    }
-}
 
 fn cost_back(of: PwCost) -> NbkPasswordCost {
     match of {
@@ -494,6 +260,7 @@ fn no_action_prints_the_text_or_the_password() {
     let typed = [
         NbkAction::NoteText("PRIVATE WORDS".into()),
         NbkAction::NotePassword("PRIVATE WORDS".into()),
+        NbkAction::NotePasswordAgain("PRIVATE WORDS".into()),
         NbkAction::AddAddress("PRIVATE WORDS".into()),
     ];
     for action in typed {
@@ -501,5 +268,61 @@ fn no_action_prints_the_text_or_the_password() {
         for said in [format!("{action:?}"), format!("{:?}", crate::Action::Nbk(action.clone())), format!("{action:#?}")] {
             assert!(!said.contains("PRIVATE") && said.contains("redacted"), "{said}");
         }
+    }
+}
+
+/// Public bytes of a draft that was private, and the other way round, are not what was meant.
+#[test]
+fn the_review_is_of_what_was_typed_and_for_whom() {
+    let draft = |readers, introduce| Draft { text: " the door ".into(), readers, to: Vec::new(), password: None, introduce };
+    // The type wipes this copy of the text.
+    let text: Option<zeroize::Zeroizing<String>> = cleaned(" the door ");
+    let text = text.as_ref().map(|text| text.as_str());
+    for readers in [NbkReaders::Everyone, NbkReaders::Contacts, NbkReaders::Myself, NbkReaders::NotChosen] {
+        let public = readers == NbkReaders::Everyone;
+        assert!(is_meant(&draft(readers, false), public, false, if public { None } else { text }), "{readers:?}");
+        assert!(!is_meant(&draft(readers, false), !public, false, text), "{readers:?}");
+        assert!(!is_meant(&draft(readers, false), !public, false, None), "{readers:?}");
+    }
+    let of = |introduce, brings, opened| is_meant(&draft(NbkReaders::Contacts, introduce), false, brings, opened);
+    assert!(of(true, true, text) && !of(true, false, text) && !of(false, true, text));
+    assert!(!of(false, false, None) && !of(false, false, Some("the window")));
+    let empty = Draft { text: "".into(), ..draft(NbkReaders::Myself, false) };
+    assert!(!is_meant(&empty, false, false, None), "no text on either side is no match");
+}
+
+/// Everything on the way of a note has the large stack: Rust's own 2 MiB hold for no thread here.
+#[test]
+fn the_threads_that_write_notes_have_a_large_stack() {
+    // One array, and no copy of it: more than the 2 MiB, and well within the 8.
+    let deep = || {
+        let mut there = [1u8; 5 << 20];
+        std::hint::black_box(&mut there).iter().map(|b| *b as usize).sum::<usize>()
+    };
+    assert_eq!(super::pending::worker("deep").spawn(deep).unwrap().join().unwrap(), 5 << 20);
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let read = |file: &str| std::fs::read_to_string(src.join(file)).unwrap();
+    let driver = read("driver.rs");
+    let shell = driver.split("Builder::new()").nth(1).unwrap();
+    assert!(shell.split(".spawn(").next().unwrap().contains(".stack_size(crate::app::pending::STACK)"));
+    let pending = read("app/pending.rs");
+    let lane = pending.split("pub fn spawn_scan_lane_worker").nth(1).unwrap();
+    assert!(lane.lines().nth(1).unwrap().contains("worker(\"scan-lane\").spawn("));
+    for file in ["nbk.rs", "nbk_acts.rs", "nbk_send.rs", "nbk_work.rs", "nbk_write.rs"] {
+        let code = read(&format!("app/{file}"));
+        assert!(!code.contains("thread::spawn(") && !code.contains("Builder::new()"), "{file}");
+    }
+}
+
+/// What stops a second review of the same note is only what the owner can change.
+#[test]
+fn a_passing_failure_stops_no_second_review() {
+    use NbkRefused as R;
+    let why = NbkWhy::EarlierNotSure;
+    for passes in [R::ServerMissing, R::LookAgain, R::WaitForABlock, R::NotebookWaits { why }, R::OwnCardsWait { why }, R::NotEnoughBitcoin, R::Locked] {
+        assert!(!needs_a_change(&passes), "{passes:?}");
+    }
+    for stays in [R::TextTooLong, R::NoContactCard { recipient: 0 }, R::FeeTooLow { least: 1 }, R::NotWhatWasMeant { problems: vec![] }, R::InABlock] {
+        assert!(needs_a_change(&stays), "{stays:?}");
     }
 }

@@ -42,6 +42,9 @@ app-core/src/notebook_state_tests.rs
 # Writes one note of a notebook: seals and signs it, and holds it until the book has it and gives the bytes.
 app-core/src/notebook_send.rs
 app-core/src/notebook_send_tests.rs
+# The same note once more from the same coins, its cost before it is signed, and its text out of the signed bytes.
+app-core/src/notebook_again.rs
+app-core/src/notebook_again_tests.rs
 # The transactions of a notebook without a text: signs a payment, coins that move inside it, and its end.
 app-core/src/notebook_pay.rs
 app-core/src/notebook_pay_tests.rs
@@ -134,6 +137,11 @@ graffito-shell/src/app/nbk_acts.rs
 graffito-shell/src/app/nbk_facts.rs
 graffito-shell/src/app/nbk_tests.rs
 graffito-shell/src/app/nbk_acts_tests.rs
+# Writing in them: the typed text and password, the signed bytes from the review to the one tap that sends them, and what the review says of them.
+graffito-shell/src/app/nbk_write.rs
+graffito-shell/src/app/nbk_send.rs
+graffito-shell/src/app/nbk_review.rs
+graffito-shell/src/app/nbk_write_tests.rs
 # The setting that puts the system prompt before the boot read of the saved key, here and through the bridge.
 graffito-shell/src/app/ask_to_unlock_tests.rs
 graffito-ffi/src/ask_to_unlock_tests.rs

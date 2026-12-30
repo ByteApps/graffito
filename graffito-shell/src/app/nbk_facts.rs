@@ -26,6 +26,11 @@ pub(in crate::app) struct Facts {
     /// Some of it is in a block. `None`: it was never searched.
     pub used: Option<bool>,
     pub incoming: Vec<NbkIncoming>,
+    /// What was lost and the owner was told of. It is on no page any more, and it may still
+    /// arrive: they are asked before each new note.
+    pub told_lost: Vec<Txid>,
+    /// The own transactions that the server has, each by its very id.
+    pub there: BTreeSet<String>,
 }
 
 /// What the book alone says, and no server.
@@ -35,6 +40,8 @@ pub(in crate::app) struct FromBook {
     lost: Vec<NbkLost>,
     gone_cards: Vec<NbkCard>,
     missing: NbkMissing,
+    told_lost: Vec<Txid>,
+    there: BTreeSet<String>,
 }
 
 /// What the server showed that it does not have, when it was asked last. Nothing else is given up or
@@ -64,7 +71,7 @@ pub(in crate::app) fn id_text(id: &[u8; 32]) -> String {
     hex::encode(id.iter().rev().copied().collect::<Vec<_>>())
 }
 
-fn no_answer(why: engine::NoAnswer) -> NbkWhy {
+pub(in crate::app) fn no_answer(why: engine::NoAnswer) -> NbkWhy {
     match why {
         engine::NoAnswer::NotInScan => NbkWhy::SentNotFound,
         engine::NoAnswer::TwoSpends => NbkWhy::TwoSpends,
@@ -82,9 +89,11 @@ pub(in crate::app) fn store_refused(why: &store::StoreError) -> NbkWhy {
         store::StoreError::Backup(_) => NbkWhy::BackupNotOff,
         store::StoreError::Changed => NbkWhy::FileChanged,
         store::StoreError::Waits => NbkWhy::EarlierNotSure,
-        store::StoreError::TellFirst => NbkWhy::LostNotTold,
+        // Not agreed: the owner is asked with the next tap on "review".
+        store::StoreError::TellFirst | store::StoreError::LostNotAgreed => NbkWhy::LostNotTold,
         store::StoreError::NotShown(_) => NbkWhy::ServerProofWrong,
-        store::StoreError::Refused(_) => NbkWhy::ProgramError,
+        // The review page asks about a high fee, and has no button before the yes.
+        store::StoreError::HighFeeNotAgreed | store::StoreError::Refused(_) => NbkWhy::ProgramError,
         store::StoreError::Addresses(_) => NbkWhy::AddressesWrong,
     }
 }
@@ -274,6 +283,10 @@ pub(in crate::app) fn set_row_status(row: &mut NbkRow, status: NbkStatus) {
     row.status_line = text::status_line(status).into();
 }
 
+pub(in crate::app) fn told_lost(book: &store::Book) -> Vec<Txid> {
+    book.lost().iter().filter(|lost| lost.is_told()).map(|lost| lost.entry.txid()).collect()
+}
+
 impl FromBook {
     /// `scan` is only for telling the own addresses.
     pub fn new(
@@ -282,8 +295,15 @@ impl FromBook {
         notebook: &Notebook,
         not_there: &NotThere,
     ) -> Self {
+        // Also a higher fee that did not get to the server, which has the version before it.
+        let not_arrived = |id: &Txid| scan.is_some_and(|scan| book.older_one_waits(id, scan));
         let not_sure: Vec<Txid> = book.not_sure().map(store::Entry::txid).collect();
         let is_own = |script: &[u8]| scan.is_some_and(|scan| scan.is_own(script));
+        // Only the newest one, a note, and in no block that the scan has seen.
+        let is_note = |of| matches!(of, store::SentAs::Public | store::SentAs::ToContacts { .. } | store::SentAs::Myself { .. });
+        let waits = |id: &Txid| scan.is_some_and(|scan| scan.transactions.get(id).is_some_and(|tx| tx.height.is_none()));
+        let newest = book.journal().last().filter(|entry| is_note(entry.meant()) && waits(&entry.txid()));
+        let faster = newest.map(store::Entry::txid);
         let whom = |e: &store::Entry| paid(e.transaction(), e.change_index(), notebook, is_own);
         let lost = |l: &store::Lost| {
             let (what, why) = (sent(l.entry.meant()), why_lost(l.why));
@@ -293,11 +313,19 @@ impl FromBook {
         };
         let waiting = |entry: &store::Entry| {
             let (id, what) = (entry.txid(), sent(entry.meant()));
-            let sent = !not_sure.contains(&id);
-            let give_up = if sent { NbkGiveUp::NotOffered } else { not_there.give_up(book, id) };
+            let sent = !not_sure.contains(&id) && !not_arrived(&id);
+            let give_up = match sent {
+                true => NbkGiveUp::NotOffered,
+                // The server has another version of it, so it is not given up.
+                false if not_arrived(&id) => NbkGiveUp::NotOffered,
+                false => not_there.give_up(book, id),
+            };
             let text = text::waiting_text(sent, give_up).into();
-            // "Speed up" is not offered before it does something.
-            let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
+            let offer = match () {
+                () if !sent => NbkOffer::SendAgain,
+                () if faster == Some(id) => NbkOffer::Faster,
+                () => NbkOffer::Nothing,
+            };
             let (what_line, paid) = (text::sent_line(what).into(), whom(entry));
             NbkWaiting { id: id_text(&id), what, what_line, paid, sent, text, give_up, offer }
         };
@@ -309,9 +337,14 @@ impl FromBook {
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
             text: text::MISSING.into(),
         });
+        let seen = scan.into_iter().flat_map(|scan| scan.transactions.iter());
+        let seen = seen.filter(|(id, tx)| tx.whose == Whose::Own && !book.journal().iter().any(|e| e.txid() == **id));
+        let known = book.journal().iter().map(store::Entry::txid).filter(|id| book.server_has(id));
         FromBook {
+            there: seen.map(|(id, _)| *id).chain(known).map(|id| id_text(&id)).collect(),
+            told_lost: told_lost(book),
             waiting: book.journal().iter().rev().map(waiting).collect(),
-            lost: book.lost().iter().map(lost).collect(),
+            lost: book.lost().iter().filter(|l| !l.is_told()).map(lost).collect(),
             gone_cards: book.gone_cards().map(|gone| card(gone.card, Some((gone.number, &gone.name)))).collect(),
             missing,
         }
@@ -351,7 +384,7 @@ impl Facts {
         set_row_status(&mut row, status);
         set_status(&mut page, status);
         set_status(&mut locked, NbkStatus::NotReadable { why: NbkNotReadable::Locked });
-        Facts { row, page, locked, archived: index.archived, used, incoming }
+        Facts { row, page, locked, archived: index.archived, used, incoming, ..Default::default() }
     }
 
     /// From the disk alone, before a server was asked: private notes are not tried yet.
@@ -409,7 +442,9 @@ impl Facts {
     pub fn set_book(&mut self, from_book: FromBook) {
         let page = &mut self.page;
         page.gone_cards_text = if from_book.gone_cards.is_empty() { String::new() } else { text::GONE_CARDS.into() };
-        FromBook { waiting: page.waiting, lost: page.lost, gone_cards: page.gone_cards, missing: page.missing } = from_book;
+        let FromBook { waiting, lost, gone_cards, missing, told_lost, there } = from_book;
+        (page.waiting, page.lost, page.gone_cards, page.missing) = (waiting, lost, gone_cards, missing);
+        (self.told_lost, self.there) = (told_lost, there);
     }
 
     pub fn name(&mut self, name: &str, archived: bool) {
