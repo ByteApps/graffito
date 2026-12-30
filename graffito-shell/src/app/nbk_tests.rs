@@ -61,6 +61,8 @@ struct Faults {
     hidden: Option<bitcoin::Transaction>,
     /// Not found when it is asked for this path once.
     late: Option<String>,
+    /// Its chain ends here, and it has nothing of what came later.
+    ends: Option<u64>,
 }
 
 impl Faults {
@@ -72,7 +74,13 @@ impl Faults {
             let of_one = !rest.contains('/');
             return of_one.then(|| serde_json::json!({"txid": rest, "status": {"confirmed": true}}).to_string());
         }
-        let listed = |(tx, _): &&Tx| !path.starts_with("/address/") || Some(tx) != self.hidden.as_ref();
+        if let Some(ends) = self.ends.filter(|_| path == TIP) {
+            return Some(ends.to_string());
+        }
+        let listed = |(tx, height): &&Tx| {
+            let is_there = self.ends.is_none_or(|ends| height.is_none_or(|height| height <= ends));
+            is_there && (!path.starts_with("/address/") || Some(tx) != self.hidden.as_ref())
+        };
         answer(&chain.iter().filter(listed).cloned().collect::<Vec<_>>(), path)
     }
 }
@@ -246,6 +254,10 @@ impl Server {
 
     fn hides(&self, tx: Option<&bitcoin::Transaction>) {
         self.faults.lock().unwrap().hidden = tx.cloned();
+    }
+
+    fn ends_at(&self, height: Option<u64>) {
+        self.faults.lock().unwrap().ends = height;
     }
 
     fn asked(&self) -> usize {
@@ -930,6 +942,31 @@ fn a_node_says_whether_it_searches_by_now() {
     assert!(!node_searches(&open_client(&esplora.url, Network::Regtest, None).unwrap()));
 }
 
+/// A node that knows of blocks which it does not have, or does not say so, shows nothing as absent.
+#[test]
+fn a_node_says_how_long_its_chain_is_only_if_it_has_all_blocks() {
+    use mock_rpc::MockResponse;
+    let node = mock_rpc::MockRpcServer::start();
+    let net = open_client(&node.base_url(), Network::Regtest, None).unwrap();
+    assert_eq!(complete_height(&net), None, "no answer");
+    for (info, height) in [
+        (serde_json::json!({"blocks": 110, "headers": 110, "initialblockdownload": false}), Some(110)),
+        (serde_json::json!({"blocks": 110, "headers": 111, "initialblockdownload": false}), None),
+        (serde_json::json!({"blocks": 110, "headers": 110, "initialblockdownload": true}), None),
+        (serde_json::json!({"blocks": 110, "headers": 110}), None),
+        (serde_json::json!({"blocks": 110, "initialblockdownload": false}), None),
+        (serde_json::json!({"initialblockdownload": false}), None),
+    ] {
+        node.set("getblockchaininfo", MockResponse::Ok(info.clone()));
+        assert_eq!(complete_height(&net), height, "{info}");
+    }
+    let esplora = Server::start();
+    let net = open_client(&esplora.url, Network::Regtest, None).unwrap();
+    assert_eq!(complete_height(&net), Some(110));
+    esplora.broken.store(true, Ordering::SeqCst);
+    assert_eq!(complete_height(&net), None);
+}
+
 /// It can search for hours. The job comes back by itself, and between two questions the lane is
 /// free for the other scans and nothing but the open notebooks has the keys.
 #[test]
@@ -988,7 +1025,7 @@ fn what_a_node_says_before_a_scan() {
     let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()));
     let net = open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap();
     fn node<'a>(net: &'a ChainClient<AnyTransport>, watch: &'a dyn Fn(&[&Notebook]) -> Result<(), NotWatched>) -> super::super::nbk_work::Server<'a> {
-        super::super::nbk_work::Server { net, watch, searches: &|| false, own_node: true, chosen: true }
+        super::super::nbk_work::Server { net, watch, searches: &|| false, height: &|| None, own_node: true, chosen: true }
     }
     let of = notebook(3);
     for why in [NotWatched::StillSearching, NotWatched::StillLoading] {
@@ -1028,7 +1065,7 @@ fn a_search_that_waited_asks_first_for_what_it_waited_for() {
         asked.lock().unwrap().push(numbers.clone());
         if numbers.contains(&1) { Err(NotWatched::StillSearching) } else { Ok(()) }
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, own_node: true, chosen: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, own_node: true, chosen: true };
     for seen in [vec![vec![], vec![0], vec![1, 2]], vec![vec![1, 2]]] {
         let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::List, list: None, waits: false };
         open.run(&server, &mut end);
@@ -1112,7 +1149,7 @@ fn a_wait_does_not_start_the_count_again() {
         true => Err(NotWatched::StillSearching),
         false => Ok(()),
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, own_node: true, chosen: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, own_node: true, chosen: true };
     let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::Further, list: None, waits: false };
     open.run(&server, &mut end);
     assert!(end.waits);

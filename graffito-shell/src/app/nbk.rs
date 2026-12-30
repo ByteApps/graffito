@@ -539,7 +539,8 @@ impl State {
                 Ok(net) => {
                     let watch = |notebooks: &[&Notebook]| net.register_notebooks(notebooks, 0);
                     let searches = || node_searches(&net);
-                    open.run(&Server { net: &net, watch: &watch, searches: &searches, own_node, chosen }, &mut end);
+                    let height = || complete_height(&net);
+                    open.run(&Server { net: &net, watch: &watch, searches: &searches, height: &height, own_node, chosen }, &mut end);
                 }
                 Err(why) => open.no_server(why, own_node, &mut end),
             }
@@ -690,6 +691,15 @@ fn node_searches(net: &ChainClient<AnyTransport>) -> bool {
     match &net.transport {
         AnyTransport::Core(node) => !node.preflight().is_ok_and(|node| node.wallet_scanning == Some(false)),
         _ => false,
+    }
+}
+
+/// How long the chain of the server is. `None`: it does not say, or a node knows of blocks that it
+/// does not have yet.
+fn complete_height(net: &ChainClient<AnyTransport>) -> Option<u64> {
+    match &net.transport {
+        AnyTransport::Core(node) => node.complete_height().ok()?,
+        _ => net.tip_height().ok(),
     }
 }
 
