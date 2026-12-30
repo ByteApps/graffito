@@ -57,7 +57,7 @@ use notes_core::note_format::read::Note;
 use notes_core::note_format::record::Trailer;
 use notes_core::note_format::self_note::{open_self_note, OpenError as SelfError, PrivateText};
 use notes_core::note_format::sender::{KnownCard, PairSender, ReceivedNote, Sender as TagSender, ShownSender};
-use notes_core::note_format::shape::{passes_on_to, shape, Class, Shape};
+use notes_core::note_format::shape::{classify, passes_on_to, shape, Class, Shape};
 use notes_core::note_format::signed::Signed;
 use notes_core::note_format::walk::{
     forward, Block, ChainSource, Checked, Fetched, InBlock, Next, Saved, Spenders, Walk, WalkEnd,
@@ -1009,20 +1009,34 @@ impl<'s> OwnTxs<'s> {
 /// What a scan lacks of all that the book says was final once. An error while there is another
 /// reason why nothing can be said: that one ends first.
 pub(crate) fn lacking(scan: &NotebookScan, book: &Book) -> Result<Settled, NoAnswer> {
-    let txs = OwnTxs::new(scan, book.journal());
-    txs.trouble(book.journal()).map_or_else(|| Ok(txs.lacking(book.settled())), Err)
+    lacking_beside(scan, book, book.journal())
+}
+
+/// The same as if the journal of the book were `journal`.
+pub(crate) fn lacking_beside(scan: &NotebookScan, book: &Book, journal: &[Entry]) -> Result<Settled, NoAnswer> {
+    let txs = OwnTxs::new(scan, journal);
+    txs.trouble(journal).map_or_else(|| Ok(txs.lacking(book.settled())), Err)
 }
 
 /// The coins that a transaction made now can spend, by the rules of [`OwnTxs`]. `replaced`: as if
-/// this waiting transaction had not been made. An error if the scan and the journal do not fit
+/// these waiting transactions had not been made. An error if the scan and the journal do not fit
 /// together, as after a send that the scan does not have yet.
 pub(crate) fn coins_to_spend(
     scan: &NotebookScan,
     book: &Book,
-    replaced: Option<&Txid>,
+    replaced: &[Txid],
 ) -> Result<Vec<Coin>, NoAnswer> {
-    let mut txs = OwnTxs::new(scan, book.journal());
-    if let Some(why) = txs.trouble(book.journal()) {
+    coins_beside(scan, book.journal(), replaced)
+}
+
+/// The same with this journal.
+pub(crate) fn coins_beside(
+    scan: &NotebookScan,
+    journal: &[Entry],
+    replaced: &[Txid],
+) -> Result<Vec<Coin>, NoAnswer> {
+    let mut txs = OwnTxs::new(scan, journal);
+    if let Some(why) = txs.trouble(journal) {
         return Err(why);
     }
     txs.left_out.extend(replaced);
@@ -1030,6 +1044,20 @@ pub(crate) fn coins_to_spend(
     let is_unspent = |coin: &Coin| txs.spends(&coin.outpoint).is_some_and(|spends| spends.is_empty());
     let coins = scan.coins.iter().map(|found| found.coin);
     Ok(coins.filter(|coin| is_there(coin) && is_unspent(coin)).collect())
+}
+
+/// Which chain goes on with this journal, if the scan has all that was final once. `replaced`: as
+/// in [`coins_to_spend`]; nothing in the scan may spend from these.
+pub(crate) fn chain_beside(
+    scan: &NotebookScan,
+    notebook: &Notebook,
+    book: &Book,
+    journal: &[Entry],
+    replaced: &[Txid],
+) -> Result<GoesOn, NoAnswer> {
+    let mut txs = OwnTxs::new(scan, journal);
+    txs.left_out.extend(replaced);
+    Ok(which_goes_on(&txs, notebook, book.cards())?.0)
 }
 
 /// The other coins, by the same rules: each is spent by a transaction that waits, and is free
@@ -1119,6 +1147,17 @@ enum Opened {
     Received(Box<ReceivedNote>),
     /// Under the key of the first note with this id.
     Pair(Zeroizing<String>, Txid),
+}
+
+impl Opened {
+    fn text(&self) -> &str {
+        match self {
+            Opened::Myself(text) | Opened::SentPair(text) => text.as_str(),
+            Opened::Sent(content) => content.text(),
+            Opened::Received(note) => note.content().text(),
+            Opened::Pair(text, _) => text.as_str(),
+        }
+    }
 }
 
 /// What became of a note that did not open.
@@ -1254,12 +1293,24 @@ impl Session {
 
     /// The text of a private note that is open. It is never written anywhere.
     pub fn text(&self, note: &Txid) -> Option<&str> {
-        Some(match self.opened.get(note)? {
-            Opened::Myself(text) | Opened::SentPair(text) => text.as_str(),
-            Opened::Sent(content) => content.text(),
-            Opened::Received(note) => note.content().text(),
-            Opened::Pair(text, _) => text.as_str(),
-        })
+        Some(self.opened.get(note)?.text())
+    }
+
+    /// The text of a private note out of the signed bytes that this notebook just made. Nothing of
+    /// it is kept here. With a password this runs Argon2. And whether the own contact card is in it.
+    pub(crate) fn text_of_own(
+        &self,
+        scan: &NotebookScan,
+        keys: &NotebookKeys,
+        raw: &[u8],
+        password: Option<&str>,
+    ) -> Option<(Zeroizing<String>, bool)> {
+        let tx = ParsedTx::parse(raw).ok()?;
+        let (id, class) = (tx.txid(), classify(&tx));
+        let own = ScannedTx { raw: raw.to_vec(), tx, height: None, time: None, whose: Whose::Own, class };
+        let opened = self.open(scan, keys, &id, &own, password, &mut 0).ok()?;
+        let with_card = matches!(&opened, Opened::Sent(c) if c.card_transaction().is_some() || c.whole_card().is_some());
+        Some((Zeroizing::new(opened.text().to_owned()), with_card))
     }
 
     /// What the notebook shows now. `typed` is a name that the owner says an own card had

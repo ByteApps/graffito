@@ -1328,6 +1328,7 @@ Views {
         text: <redacted, 0 bytes>,
         password_state: Off,
         password: <redacted, 0 bytes>,
+        password_again: <redacted, 0 bytes>,
         password_cost: Strong,
         password_text: "",
         bring_card: NotOffered,
@@ -1429,10 +1430,24 @@ Views {
                 password: false,
             },
         ),
+        paid: [
+            NbkPaid {
+                person: Some(
+                    NbkPerson {
+                        contact: 1,
+                        name_len: 3,
+                    },
+                ),
+                address_len: 44,
+                sats: 294,
+                line_len: 15,
+            },
+        ],
         state: Taken,
         title: "Sent. Waits for a block.",
         text: "The server has it. It is safe when it is in a block.",
         again_button: "",
+        faster_button: "Speed up",
     },
     nbk_faster: NbkFasterView {
         number: 0,

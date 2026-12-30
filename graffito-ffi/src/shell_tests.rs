@@ -146,9 +146,9 @@ fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         assert_eq!(app.nbk(), v.nbk, "{name}: nbk");
         assert_eq!(app.nbk_add_bitcoin(), v.nbk_add_bitcoin, "{name}: nbk_add_bitcoin");
         assert_eq!(app.nbk_write(), v.nbk_write, "{name}: nbk_write");
-        assert_eq!(app.nbk_review(), v.nbk_review, "{name}: nbk_review");
+        assert_eq!(app.nbk_review(), *v.nbk_review, "{name}: nbk_review");
         assert_eq!(app.nbk_sent(), v.nbk_sent, "{name}: nbk_sent");
-        assert_eq!(app.nbk_faster(), v.nbk_faster, "{name}: nbk_faster");
+        assert_eq!(app.nbk_faster(), *v.nbk_faster, "{name}: nbk_faster");
         assert_eq!(app.nbk_own_card(), *v.nbk_own_card, "{name}: nbk_own_card");
         assert_eq!(app.nbk_record_card(), *v.nbk_record_card, "{name}: nbk_record_card");
         assert_eq!(app.nbk_card_settings(), *v.nbk_card_settings, "{name}: nbk_card_settings");

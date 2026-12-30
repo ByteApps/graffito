@@ -324,6 +324,15 @@ pub fn scan_lane_clear_queued() {
     }
 }
 
+/// The stack of the shell thread and of each worker that handles notes. Rust gives a thread 2 MiB
+/// on every platform, and a note is sealed, signed and read again in one go.
+pub const STACK: usize = 8 * 1024 * 1024;
+
+/// A thread for a worker, with [`STACK`].
+pub fn worker(name: &str) -> std::thread::Builder {
+    std::thread::Builder::new().name(name.into()).stack_size(STACK)
+}
+
 /// Runs one already-admitted (`Admit::Run`) scan-class job on a fresh
 /// worker thread, then drains [`SCAN_LANE`]'s queue behind it: on
 /// completion it re-locks the lane, calls `Lane::complete`, and if that
@@ -338,7 +347,7 @@ pub fn scan_lane_clear_queued() {
 /// counters are NOT repaired on a panic (a pre-existing risk this queue
 /// doesn't change).
 pub fn spawn_scan_lane_worker(id: app_core::netq::JobId, key: String, job: Box<dyn FnOnce() + Send>) {
-    std::thread::spawn(move || {
+    let lane = worker("scan-lane").spawn(move || {
         let mut id = id;
         let mut key = key;
         let mut job = job;
@@ -361,6 +370,7 @@ pub fn spawn_scan_lane_worker(id: app_core::netq::JobId, key: String, job: Box<d
             job = next_job;
         }
     });
+    drop(lane.expect("a thread for the scan lane")); // as `std::thread::spawn` does it
 }
 
 /// A finished fee/price fetch, waiting to be applied on the shell thread.

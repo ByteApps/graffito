@@ -17,7 +17,7 @@ use app_core::identity::{index_fp8, parse_key_material, KeyMaterial};
 use app_core::notebook_account::{next_notebook_to_restore, AddressBook, Notebook};
 use app_core::notebook_keys::{CardsToMake, NotebookKeys};
 use app_core::notebook_scan::{scan_notebook, search_again, search_notebook, FullScan, NotebookScan, Reach};
-use app_core::notebook_send::what_is_missing;
+use app_core::notebook_send::{what_is_missing, Before};
 use app_core::notebook_state::{
     cards_after_restore, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, Unlocked,
 };
@@ -33,12 +33,17 @@ use super::nbk_facts::{id_text, is_in_a_block, sats_of, Facts, NotThere};
 use super::pending::{post, Poster};
 use super::seed_cell::WeakCell;
 use super::State;
-use crate::view::{NbkNodeCannot, NbkNotReadable, NbkStatus, NbkWhyNoNew};
+use crate::view::{NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkWhyNoNew};
 
 /// What the owner does with a notebook.
 #[path = "nbk_acts.rs"]
 mod acts;
 pub(in crate::app) use acts::{next_number, Act, ActEnd, Did, Given, Shown, What};
+
+/// Writing: what it costs, the signed bytes, and sending them.
+#[path = "nbk_send.rs"]
+mod send;
+pub(in crate::app) use send::{is_meant, Draft, Make, Priced, Rates, Wanted, Whom};
 
 /// How often a scan is made again because the book changed or a card was not found.
 const TRIES: usize = 3;
@@ -74,6 +79,10 @@ pub(in crate::app) enum Job {
     One { number: u32, whole: bool },
     /// A new notebook, with the name in [`Open::says_name`].
     Create,
+    /// Its page of writing or of a higher fee is open: what an estimate needs.
+    Write(u32),
+    /// Signs what [`Open::says_wanted`] has, for the owner to look at.
+    Review(u32),
 }
 
 /// Why a job, or a part of it, did not end as it should.
@@ -145,6 +154,19 @@ pub(in crate::app) enum News {
     Made(Result<(), NbkWhyNoNew>),
     /// What came of an [`Act`], if there is something to show.
     Did(Did),
+    /// What a fee is now. `None`: the server did not say.
+    Rates(Option<Rates>),
+    /// An estimate has what it needs.
+    CanPrice,
+    /// What the draft with this version costs. `None`: not known.
+    Priced(u64, Option<Result<Priced, NbkRefused>>),
+    /// What the waiting one of the page "Speed up" cost.
+    Before(Txid, Result<Before, NbkRefused>),
+    /// What came of a [`Wanted`], by its number.
+    Reviewed(u64, Result<Box<NbkReviewView>, NbkRefused>),
+    /// This was not saved, so it was not sent.
+    NotSent(String, NbkRefused),
+    Sent(String, NbkSending),
     /// The last word of every [`Act`].
     Acted(Act),
     /// The last word of every job, also of one that never ran. `None`: the status of the list
@@ -241,6 +263,12 @@ struct Held {
     scan: Option<NotebookScan>,
     /// `None`: a newer version of the app wrote the file. It is not written.
     slot: Option<Slot<NotebookScan>>,
+    /// What the last refresh of this scan and session gave. `None`: a note cannot be written.
+    state: Option<NotebookState>,
+    /// What the owner looks at now.
+    ready: Option<send::Ready>,
+    /// Answers of the server that an estimate needs again.
+    heard: BTreeMap<String, String>,
     not_there: NotThere,
     blocks: Blocks,
 }
@@ -354,6 +382,8 @@ struct Said {
     new: Option<String>,
     /// Of the newest own card, by notebook.
     cards: BTreeMap<u32, String>,
+    /// What to sign, with its text and password.
+    wanted: Option<Wanted>,
 }
 
 /// What a scan starts from. Nothing of it is secret.
@@ -396,6 +426,7 @@ impl Open {
     pub fn close(&self) {
         self.wipe();
         self.back.notify_all();
+        *self.says() = Said::default();
     }
 
     /// It is over for good, and the vault is empty as soon as nobody has it.
@@ -495,7 +526,9 @@ impl Open {
             let material = self.material()?;
             for row in &index.notebooks {
                 let held = self.open_one(&files, &material, row.number)?;
-                facts.push(Facts::from_disk(row, held.scan.as_ref(), held.status()));
+                let mut one = Facts::from_disk(row, held.scan.as_ref(), held.status());
+                one.told_lost = held.told_lost();
+                facts.push(one);
                 vault.held.insert(row.number, Box::new(held));
             }
         }
@@ -508,7 +541,10 @@ impl Open {
         let keys = NotebookKeys::from_key(material, self.about.network, number).map_err(|_| Trouble::Over)?;
         let own = CardsToMake::of(material, keys.notebook()).and_then(CardsToMake::make).map_err(|_| Trouble::Over)?;
         let FromDisk { book, scan, slot } = FromDisk::read(files, &keys, &own)?;
-        Ok(Held { session: Session::new(&keys), keys, own, book, scan, slot, not_there: NotThere::default(), blocks: Blocks::default() })
+        Ok(Held {
+            session: Session::new(&keys), keys, own, book, scan, slot, state: None, ready: None, heard: BTreeMap::new(),
+            not_there: NotThere::default(), blocks: Blocks::default(),
+        })
     }
 
     // --- jobs with a server ---
@@ -519,6 +555,11 @@ impl Open {
             Job::List => self.look_at_list(server),
             Job::Further => self.may_find_more().and_then(|()| self.look_at_list(server)),
             Job::One { number, whole } => self.look_and_say(server, number, whole),
+            Job::Write(number) => self.get_ready_to_write(server, number),
+            Job::Review(_) => {
+                self.review(server);
+                return;
+            }
             Job::Create => {
                 self.say(News::Made(self.create(server)));
                 return;
@@ -537,8 +578,9 @@ impl Open {
         match (end.job, status) {
             (Job::Create, _) => self.say(News::Made(Err(acts::no_new(&why)))),
             (Job::List | Job::Further, _) => end.list = status,
-            (Job::One { number, .. }, Some(status)) => self.say(News::Failed(number, status)),
-            (Job::One { .. }, None) => {}
+            (Job::Review(_), _) => self.no_review(&why),
+            (Job::One { number, .. } | Job::Write(number), Some(status)) => self.say(News::Failed(number, status)),
+            (Job::One { .. } | Job::Write(_), None) => {}
         }
     }
 
@@ -662,6 +704,7 @@ impl Open {
             })?;
             let restore = matches!(new.book, HeldBook::Restore(_));
             let mut facts = Facts::from_disk(&row, None, new.status());
+            facts.told_lost = new.told_lost();
             self.vault()?.held.insert(number, Box::new(new));
             facts.set_searching(server.own_node);
             self.say(News::Seen(Box::new(facts)));
@@ -847,7 +890,7 @@ impl Open {
         seen: Seen,
     ) -> Result<Taken<Box<Facts>>, Trouble> {
         let net = self.net(server);
-        let Held { keys, own, session, book, scan: last, slot, not_there, blocks } = held;
+        let Held { keys, own, session, book, scan: last, slot, not_there, blocks, state: known, .. } = held;
 
         // A file that could not be written. What was seen is shown with it.
         let mut refused = None;
@@ -875,6 +918,7 @@ impl Open {
         }
         // Now, and not at the end: also if something below fails, the next look starts from this one.
         let before = last.replace(scan);
+        *known = None; // it is of the scan before
         let Some(scan) = &*last else { return Err(Trouble::Over) };
         before.iter().chain([scan]).for_each(|scan| blocks.saw(scan));
         not_there.keep_what(before.as_ref(), scan, keys.notebook());
@@ -934,6 +978,7 @@ impl Open {
             }
         }
         let facts = Facts::from_state(&row, scan, keys.notebook(), &state, session, book, not_there, refused.as_ref());
+        *known = Some(state);
         Ok(Taken::Done(Box::new(facts)))
     }
 
@@ -1013,7 +1058,7 @@ impl Held {
     fn read_again(&mut self, files: &Files) -> Result<(), Trouble> {
         let FromDisk { book, scan, slot } = FromDisk::read(files, &self.keys, &self.own)?;
         (self.book, self.scan, self.slot, self.session) = (book, scan, slot, Session::new(&self.keys));
-        self.not_there = NotThere::default();
+        (self.not_there, self.state, self.ready) = (NotThere::default(), None, None);
         Ok(())
     }
 
@@ -1213,6 +1258,24 @@ impl Open {
         self.vault.try_lock().ok().map(|vault| vault.held.len())
     }
 
+    /// How many change addresses are taken for what was not sent.
+    pub fn pending_change(&self, number: u32) -> usize {
+        let count = |held: &mut Held| match &held.book {
+            HeldBook::Good(book) => Ok(book.addresses().pending_change().count()),
+            _ => Err(Trouble::NoAnswer),
+        };
+        self.with_held(number, count).unwrap_or(usize::MAX)
+    }
+
+    /// What the setting of the sender proof will do.
+    pub fn set_proof(&self, number: u32, on: bool) {
+        let set = self.with_held(number, |held| {
+            let (keys, book) = acts::good_book(held)?;
+            Ok(book.set_proof(keys, on)?)
+        });
+        assert!(set.is_ok());
+    }
+
     /// Signs a note with the coins of a notebook. The book has it as sent, and no server does.
     pub fn signs_a_note(&self, net: &ChainClient<AnyTransport>, number: u32) -> Vec<u8> {
         use app_core::notebook_send::{write, NewNote, Writer};
@@ -1271,3 +1334,6 @@ fn after_the_book() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+#[cfg(test)]
+pub(in crate::app) use send::{cleaned, AfterSave};

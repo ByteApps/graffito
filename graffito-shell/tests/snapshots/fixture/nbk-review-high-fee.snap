@@ -1328,6 +1328,7 @@ Views {
         text: <redacted, 0 bytes>,
         password_state: Off,
         password: <redacted, 0 bytes>,
+        password_again: <redacted, 0 bytes>,
         password_cost: Strong,
         password_text: "",
         bring_card: NotOffered,
@@ -1496,7 +1497,7 @@ Views {
         after: ChainGoesOn,
         after_text: "",
         send_button: "Send private note",
-        can_send: true,
+        can_send: false,
         refused: None,
         refused_notice: NbkNotice {
             title: "",
@@ -1505,10 +1506,19 @@ Views {
             way_out: Nothing,
         },
         question: NbkQuestion {
-            ask: Nothing,
-            title: "",
-            text_len: 0,
-            answers: [],
+            ask: HighFee,
+            title: "High network fee",
+            text_len: 91,
+            answers: [
+                NbkAnswerButton {
+                    answer: NotNow,
+                    label: "Cancel",
+                },
+                NbkAnswerButton {
+                    answer: Understood,
+                    label: "I understand",
+                },
+            ],
         },
     },
     nbk_sent: NbkSentView {
@@ -1516,10 +1526,12 @@ Views {
         name: "",
         id: "",
         what: None,
+        paid: [],
         state: Nothing,
         title: "",
         text: "",
         again_button: "",
+        faster_button: "",
     },
     nbk_faster: NbkFasterView {
         number: 0,
@@ -1966,3 +1978,4 @@ cost: "Total"
 cost: "Stays in your notebook"
 warning: "It is 500 sat/vB or more, far above what is usual. Choose a lower one unless you are in a hurry."
 says: "Private note to Ana. Only you and Ana can read it. It uses the key of an earlier note again: whoever gets that key or opens that note can read this one too."
+says: "It is 500 sat/vB or more, far above what is usual. Look at the network fee before you send."

@@ -71,9 +71,10 @@ impl Strings {
         }
         s.write(&v.nbk_write);
         s.review(&v.nbk_review);
-        let NbkSentView { number: _, name, id, what: _, state: _, title, text, again_button } = &v.nbk_sent;
+        let NbkSentView { number: _, name, id, what: _, state: _, title, text, again_button, paid, faster_button } = &v.nbk_sent;
         s.id_or_none(id);
-        s.rest([name, title, text, again_button]);
+        s.paid(paid);
+        s.rest([name, title, text, again_button, faster_button]);
         s.faster(&v.nbk_faster);
         s.own_card(v);
         s.contact_pages(v);
@@ -250,7 +251,7 @@ impl Strings {
     fn write(&mut self, w: &NbkWriteView) {
         let NbkWriteView {
             number: _, name, shows_private_text: _, recipients, readers: _, readers_line, readers_detail, ask_card_button,
-            fields: _, text, password_state: _, password, password_cost: _, password_text, bring_card: _, bring_card_text, fee_speed: _,
+            fields: _, text, password_state: _, password, password_again, password_cost: _, password_text, bring_card: _, bring_card_text, fee_speed: _,
             costs, cost_line, cost_detail, warnings, review_button, can_review: _, refused: _, refused_notice, question,
         } = w;
         for NbkRecipient { key, person, line, card: _, sats: _, used_before: _ } in recipients {
@@ -260,7 +261,7 @@ impl Strings {
         }
         self.names([readers_line, readers_detail, cost_detail]);
         self.rest([name, ask_card_button, password_text, bring_card_text, cost_line, review_button]);
-        self.rest([&text.as_str().to_string(), &password.as_str().to_string()]);
+        self.rest([&text.as_str().to_string(), &password.as_str().to_string(), &password_again.as_str().to_string()]);
         self.costs(costs);
         self.warnings(warnings);
         self.naming(refused_notice);

@@ -16,9 +16,8 @@
 //! that can have one of them in it: it shows how long they are.
 //!
 //! The first version pays with the coins of the notebook alone, with a key on this device.
-//! Nothing fills these views yet outside of fixtures.
 
-use super::{NbkNotice, NbkPerson, NbkSent, NbkWhy};
+use super::{NbkNotice, NbkPaid, NbkPerson, NbkSent, NbkWhy};
 use crate::secret::Secret;
 use core::fmt;
 
@@ -91,6 +90,8 @@ pub enum NbkRefused {
     TextNotAllowed,
     TextTooLong,
     PasswordEmpty,
+    /// The two that were typed are not the same.
+    PasswordsDiffer,
     // The notebook.
     /// See [`super::NbkWaitsFor`]: the same reason stands on the page of the notebook.
     NotebookWaits { why: NbkWhy },
@@ -226,13 +227,15 @@ pub enum NbkAsk {
     FirstPublicNote,
     /// A payment was lost and may still arrive.
     PayAgain,
+    /// The fee of the review is 500 sat/vB or more. After `FirstPublicNote`, if both are asked.
+    HighFee,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NbkAnswer {
     /// Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
-    /// After the other two the review is closed and what was signed is dropped: back to the page it
+    /// After the other three the review is closed and what was signed is dropped: back to the page it
     /// came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
     /// review asks again. On a review of `NbkReviewOf::SendAgain` only the new bytes are dropped:
     /// see there.
@@ -241,7 +244,7 @@ pub enum NbkAnswer {
     KeepPrivate,
     AskForCard,
     MakePublic,
-    /// "I understand"
+    /// "I understand": to `FirstPublicNote` and `HighFee`.
     Understood,
     /// Both could go through. The warning stays on the review, and `NbkAction::Send` is still up to
     /// the owner.
@@ -365,6 +368,8 @@ pub enum NbkPasswordState {
     /// Easy to guess. The note can still be sent.
     Weak,
     Typed,
+    /// The two fields do not have the same. The note cannot be reviewed.
+    Differs,
 }
 
 /// Whether the note brings the own contact card. That costs more and is the owner's choice.
@@ -412,13 +417,15 @@ pub struct NbkWriteView {
     pub readers_detail: String,
     /// "Ask for their card". Empty: not offered.
     pub ask_card_button: String,
-    /// `Clear` comes with an empty `text` and `password`: see [`Self::lock`].
+    /// `Clear` comes with an empty `text`, `password` and `password_again`: see [`Self::lock`].
     pub fields: NbkFields,
     /// What was typed.
     pub text: Secret,
     pub password_state: NbkPasswordState,
-    /// What was typed. It is saved nowhere.
+    /// What was typed. It is saved nowhere, and has to be typed again after every lock.
     pub password: Secret,
+    /// The second field (`NbkAction::NotePasswordAgain`), treated in every way as the first one.
+    pub password_again: Secret,
     pub password_cost: NbkPasswordCost,
     /// Empty while it is off.
     pub password_text: String,
@@ -433,9 +440,10 @@ pub struct NbkWriteView {
     pub cost_detail: String,
     /// What the owner should know before the review: a high fee, an address used before.
     pub warnings: Vec<NbkWarning>,
-    /// "Review private note" or "Review public note".
+    /// "Review private note" or "Review public note", and "Preparing…" while it is signed.
     pub review_button: String,
-    /// False: the button is off, and `refused_notice` says why.
+    /// False: the button is off, and `refused_notice` says why. True with a `refused`: the last
+    /// review failed for that reason, and the same note can be reviewed again.
     pub can_review: bool,
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,
@@ -468,7 +476,8 @@ impl fmt::Debug for NbkWriteView {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let NbkWriteView {
             number, name, shows_private_text, recipients, readers, readers_line, readers_detail,
-            ask_card_button, fields, text, password_state, password, password_cost, password_text, bring_card,
+            ask_card_button, fields, text, password_state, password, password_again, password_cost,
+            password_text, bring_card,
             bring_card_text, fee_speed, costs, cost_line, cost_detail, warnings, review_button, can_review,
             refused, refused_notice, question,
         } = self;
@@ -485,6 +494,7 @@ impl fmt::Debug for NbkWriteView {
             .field("text", text)
             .field("password_state", password_state)
             .field("password", password)
+            .field("password_again", password_again)
             .field("password_cost", password_cost)
             .field("password_text", password_text)
             .field("bring_card", bring_card)
@@ -831,7 +841,8 @@ pub struct NbkReviewView {
     pub outputs: Vec<NbkOutput>,
     pub vsize: u64,
     pub lock_time: NbkLockTime,
-    /// "1 in, 4 out"
+    /// "1 in, 4 out". With ", not before block 231,409" if the lock height is above every block that
+    /// this notebook has seen: only the server says how high the chain is.
     pub details_line: String,
     /// All of them are shown, in this order, over the button.
     pub warnings: Vec<NbkWarning>,
@@ -945,11 +956,15 @@ pub struct NbkSentView {
     pub id: String,
     /// `None`: nothing was sent.
     pub what: Option<NbkSent>,
+    /// Whom it pays, as the reviewed bytes had it. Empty: nobody else, or Graffito is locked.
+    pub paid: Vec<NbkPaid>,
     pub state: NbkSending,
     pub title: String,
     pub text: String,
     /// "Send again". Empty: not offered.
     pub again_button: String,
+    /// "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
+    pub faster_button: String,
 }
 
 /// Page "Speed up" (`Route::NbkFaster`): only the fee of a note that waits is raised.
@@ -973,6 +988,7 @@ pub struct NbkFasterView {
     pub same_text: String,
     pub warnings: Vec<NbkWarning>,
     pub review_button: String,
+    /// As [`NbkWriteView::can_review`].
     pub can_review: bool,
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,

@@ -605,13 +605,14 @@ fn decided(a: &NbkAction) -> (bool, bool) {
         // Only the list of notebooks.
         NbkAction::RenameStart(_) | NbkAction::Archive(..) => (WIRED, false),
         // These make a note and sign it, or open the book of what was sent.
-        NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_) => (NOT_YET, true),
+        NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_) => (WIRED, true),
         // They change only the draft, and `ReviewNote` comes after them. The pages show that Graffito
         // is locked.
         NbkAction::WriteNote | NbkAction::AddContact(_) | NbkAction::AddAddress(_) | NbkAction::RemoveRecipient(_)
         | NbkAction::RecipientSats(..) | NbkAction::SetReaders(_) | NbkAction::NoteText(_) | NbkAction::PasswordOn(_)
         | NbkAction::NotePassword(_) | NbkAction::PasswordCost(_) | NbkAction::BringCard(_) | NbkAction::FeeSpeed(_)
-        | NbkAction::FeeRate(_) | NbkAction::AskForCard(_) | NbkAction::Answer(..) | NbkAction::Faster(_) => (NOT_YET, false),
+        | NbkAction::FeeRate(_) | NbkAction::NotePasswordAgain(_) | NbkAction::Answer(..) | NbkAction::Faster(_) => (WIRED, false),
+        NbkAction::AskForCard(_) => (NOT_YET, false),
         // They make or read the own card, sign, send, or write in the book of the notebook.
         NbkAction::SaveCardFile | NbkAction::ReviewCard | NbkAction::SetSenderProof(_)
         | NbkAction::AnswerCard(..) | NbkAction::ReviewClose | NbkAction::MoveReceived | NbkAction::SendStep(_)

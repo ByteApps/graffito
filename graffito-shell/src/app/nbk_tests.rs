@@ -31,6 +31,9 @@ mod nbk_strings;
 /// What the owner does with a notebook.
 #[path = "nbk_acts_tests.rs"]
 mod acts;
+/// Writing, reviewing and sending.
+#[path = "nbk_write_tests.rs"]
+mod write;
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const LONG: Duration = Duration::from_secs(20);
@@ -49,7 +52,27 @@ struct Server {
     broken: Arc<AtomicBool>,
     asked: Arc<Mutex<Vec<String>>>,
     chain: Arc<Mutex<Vec<Tx>>>,
+    /// What it does with a transaction that is given to it.
+    takes: Arc<Mutex<Takes>>,
+    /// Each of those, in the order they came.
+    sent: Arc<Mutex<Vec<bitcoin::Transaction>>>,
+    /// The fee that it names for every speed, in sat/vB. 0: usual ones.
+    fee: Arc<std::sync::atomic::AtomicU64>,
     faults: Arc<Mutex<Faults>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Takes {
+    #[default]
+    Yes,
+    /// It says no.
+    Refuses,
+    /// It breaks off, and has it or not.
+    NoAnswer { has_it: bool },
+    /// It says yes and does not have it.
+    Pretends,
+    /// It names another transaction.
+    Lies,
 }
 
 /// What the server does not say, or not yet.
@@ -155,6 +178,9 @@ fn found_in(chain: &[Tx], path: &str, status: &dyn Fn(&Option<u64>) -> serde_jso
         let found = chain.iter().find(|(tx, _)| tx.compute_txid().to_string() == id);
         return found.map(|(tx, _)| bitcoin::consensus::encode::serialize_hex(tx)).unwrap_or_default();
     }
+    if path == "/v1/fees/recommended" {
+        return r#"{"fastestFee":5,"halfHourFee":3,"hourFee":2,"economyFee":1,"minimumFee":1}"#.into();
+    }
     let Some(rest) = path.strip_prefix("/address/") else { return "{}".into() };
     if rest.contains("/txs/chain/") {
         return "[]".into();
@@ -197,19 +223,37 @@ impl Server {
             broken: Default::default(),
             asked: Default::default(),
             chain: Arc::new(Mutex::new(vec![(payment(0), Some(100))])),
+            takes: Default::default(),
+            sent: Default::default(),
+            fee: Default::default(),
             faults: Default::default(),
         };
+        let named = server.fee.clone();
         let (open, holds, broken) = (server.open.clone(), server.holds.clone(), server.broken.clone());
         let (log, chain, faults) = (server.asked.clone(), server.chain.clone(), server.faults.clone());
+        let (takes, sent) = (server.takes.clone(), server.sent.clone());
         std::thread::spawn(move || {
             for conn in l.incoming() {
                 let Ok(mut c) = conn else { break };
                 let (open, holds, broken) = (open.clone(), holds.clone(), broken.clone());
                 let (log, chain, faults) = (log.clone(), chain.clone(), faults.clone());
+                let (takes, sent, named) = (takes.clone(), sent.clone(), named.clone());
                 std::thread::spawn(move || {
                     let mut buf = [0u8; 2048];
                     let n = c.read(&mut buf).unwrap_or(0);
-                    let asked = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let mut asked = String::from_utf8_lossy(&buf[..n]).to_string();
+                    if asked.starts_with("POST") {
+                        let left = |asked: &str| {
+                            let (head, body) = asked.split_once("\r\n\r\n")?;
+                            let length = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok())?;
+                            length.checked_sub(body.len())
+                        };
+                        while left(&asked).is_none_or(|left| left > 0) {
+                            let n = c.read(&mut buf).unwrap_or(0);
+                            asked += &String::from_utf8_lossy(&buf[..n]);
+                            if n == 0 { break }
+                        }
+                    }
                     let path = asked.split(' ').nth(1).unwrap_or_default();
                     log.lock().unwrap().push(path.into());
                     let held = || !open.load(Ordering::SeqCst) || *holds.lock().unwrap() == Some(path);
@@ -217,7 +261,29 @@ impl Server {
                     while held() && Instant::now() < until {
                         std::thread::sleep(Duration::from_millis(5));
                     }
-                    let found = faults.lock().unwrap().answer(&chain.lock().unwrap().clone(), path);
+                    if let Some((_, body)) = asked.split_once("\r\n\r\n").filter(|_| asked.starts_with("POST")) {
+                        let tx: bitcoin::Transaction = bitcoin::consensus::encode::deserialize_hex(body).unwrap();
+                        sent.lock().unwrap().push(tx.clone());
+                        let how = *takes.lock().unwrap();
+                        let id = if how == Takes::Lies { "00".repeat(32) } else { tx.compute_txid().to_string() };
+                        if matches!(how, Takes::Yes | Takes::NoAnswer { has_it: true }) {
+                            // As a node does it: what spends the same is replaced.
+                            let mut chain = chain.lock().unwrap();
+                            let same = |a: &bitcoin::Transaction| a.input.iter().any(|i| tx.input.iter().any(|j| i.previous_output == j.previous_output));
+                            chain.retain(|(there, _)| !same(there));
+                            chain.push((tx, None));
+                        }
+                        let (code, body) = if how == Takes::Refuses { ("400 no", "min relay fee not met".into()) } else { ("200 OK", id) };
+                        if !matches!(how, Takes::NoAnswer { .. }) {
+                            let _ = write!(c, "HTTP/1.1 {code}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                        }
+                        return;
+                    }
+                    let mut found = faults.lock().unwrap().answer(&chain.lock().unwrap().clone(), path);
+                    let fee = named.load(Ordering::SeqCst);
+                    if fee > 0 && path == "/v1/fees/recommended" {
+                        found = Some(format!(r#"{{"fastestFee":{fee},"halfHourFee":{fee},"hourFee":{fee},"economyFee":{fee},"minimumFee":1}}"#));
+                    }
                     let (code, body) = match (broken.load(Ordering::SeqCst), found) {
                         (true, _) => ("500 no", "no".into()),
                         (false, None) => ("404 no", "no".into()),
@@ -242,6 +308,18 @@ impl Server {
         let mut chain = self.chain.lock().unwrap();
         chain.retain(|(there, _)| *there != tx);
         chain.push((tx, height));
+    }
+
+    fn takes(&self, how: Takes) {
+        *self.takes.lock().unwrap() = how;
+    }
+
+    fn names_a_fee_of(&self, sats_per_vb: u64) {
+        self.fee.store(sats_per_vb, Ordering::SeqCst);
+    }
+
+    fn sent(&self) -> Vec<bitcoin::Transaction> {
+        self.sent.lock().unwrap().clone()
     }
 
     fn lacks(&self, tx: &bitcoin::Transaction) {
@@ -319,7 +397,10 @@ fn opened() -> Case {
 
 /// And notebook 0 was found and restored.
 fn found() -> Case {
-    let mut c = opened();
+    finds(opened())
+}
+
+fn finds(mut c: Case) -> Case {
     c.app.tap(NbkAction::RefreshList);
     c.until("the search is done", |c| c.list().status == NbkStatus::UpToDate);
     c.app.tap(NbkAction::Open(0));

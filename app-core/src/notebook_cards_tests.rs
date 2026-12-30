@@ -524,6 +524,47 @@ fn a_card_that_is_not_written_down_is_not_sent() {
     assert!(app.book.journal().is_empty() && app.open_again().cards().cards().next().is_none());
 }
 
+/// A card goes through the same questions as a note: a loss that it would go beside, and a high fee.
+#[test]
+fn a_card_needs_the_same_yes_as_a_note() {
+    let mut world = World::new();
+    for n in 2..4 {
+        world.funding(n, vec![notes_core::tx::TxOut { value: 900_000, script_pubkey: script(ANA, RECEIVE, 1) }], Some((150, 1)));
+    }
+    let mut app = App::new(ANA);
+    let own = &who(ANA).own;
+    // A payment that was given up, and the person was told.
+    let now = Now::of(&world, &mut app);
+    let lost = now.write(&mut app, &public("lost")).unwrap();
+    let spent: Vec<_> = lost.facts().inputs().iter().map(|input| input.outpoint).collect();
+    let bytes = lost.send(&mut app.book, keys(ANA)).unwrap().into_bytes();
+    let lost = ParsedTx::parse(&bytes).unwrap().txid();
+    app.book.give_up(keys(ANA), lost).unwrap();
+    app.book.told(keys(ANA), &[lost]).unwrap();
+
+    let mut now = Now::of(&world, &mut app);
+    now.scan.coins.retain(|found| !spent.contains(&found.coin.outpoint)); // it takes another coin
+    let make = |app: &mut App| now.with(app, |writer, book| record_card(writer, own, book, &NEXT, rate(600))).unwrap();
+    let id_of = |made: &PreparedCard| crate::chain::places::txid_from_hex(made.facts().txid()).unwrap();
+    let beside = [lost];
+    for (yes, high, why) in [
+        (&[][..], true, StoreError::LostNotAgreed),
+        (&beside[..], false, StoreError::HighFeeNotAgreed),
+    ] {
+        let made = make(&mut app);
+        let agreed = Agreed { lost: yes, high_fee: high.then(|| id_of(&made)) };
+        assert_eq!(made.send_agreed(&mut app.book, keys(ANA), &agreed).unwrap_err(), why);
+        assert!(app.book.journal().is_empty() && app.book.cards().cards().next().is_none());
+        assert_eq!(app.book.addresses().pending_change().count(), 0);
+    }
+    let made = make(&mut app);
+    assert_eq!(made.send(&mut app.book, keys(ANA)).unwrap_err(), StoreError::LostNotAgreed);
+    let made = make(&mut app);
+    let agreed = Agreed { lost: &beside, high_fee: Some(id_of(&made)) };
+    made.send_agreed(&mut app.book, keys(ANA), &agreed).unwrap();
+    assert!(app.book.lost().is_empty() && app.open_again().cards().cards().count() == 1);
+}
+
 // --- a card that is held ---
 
 #[test]

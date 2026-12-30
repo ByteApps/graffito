@@ -222,6 +222,7 @@ nbk.name-card
 nbk.new-reason
 nbk.not-a-phrase
 nbk.note-password
+nbk.note-password-again
 nbk.note-text
 nbk.note.<key>
 nbk.note.<key>.from
