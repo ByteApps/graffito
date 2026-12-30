@@ -764,7 +764,11 @@ impl State {
                 Ok(net) => {
                     let watch = |_: &[&Notebook]| Ok(());
                     let (searches, height) = (|| super::node_searches(&net), || super::complete_height(&net));
-                    open.send(&Server { net: &net, watch: &watch, searches: &searches, height: &height, own_node, chosen: false }, number, turn, &sends, high_fee);
+                    let server = Server {
+                        net: &net, watch: &watch, searches: &searches, height: &height,
+                        searched_whole: &|_| false, no_index: &|| None, own_node, chosen: false,
+                    };
+                    open.send(&server, number, turn, &sends, high_fee);
                 }
                 Err(_) => {
                     open.drop_review(number, turn);

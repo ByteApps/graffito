@@ -408,7 +408,7 @@ fn notebook_state(name: &str) -> NbkView {
         }
         "missing" => {
             needs_owner(&mut b, because(Everything, &[NbkWhy::ScanIncomplete]));
-            b.missing = NbkMissing { steps: vec![id(70)], cards: vec![card(71, Some((5, "Mia"))), card(72, None)], text: text::MISSING.into() };
+            b.missing = NbkMissing { steps: vec![id(70)], cards: vec![card(71, Some((5, "Mia"))), card(72, None)], text: text::MISSING.into(), can_let_go: true };
         }
         "long" => {
             b.name = LONG_NAME.into();

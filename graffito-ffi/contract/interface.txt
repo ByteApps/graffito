@@ -475,6 +475,7 @@ record NbkMissing
   steps: Vec<String>
   cards: Vec<NbkCard>
   text: String
+  can_let_go: bool
 record NbkNote
   id: String
   from: NbkFrom

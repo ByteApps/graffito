@@ -1061,7 +1061,7 @@ fn a_send_of_another_turn_leaves_the_bytes_of_this_one() {
     let (id, open) = (c.r().id.clone(), c.open());
     let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
     let watch = |_: &[&Notebook]| Ok(());
-    let server = super::super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, own_node: false, chosen: false };
+    let server = super::super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, searched_whole: &|_| true, no_index: &|| None, own_node: false, chosen: false };
     open.send(&server, 0, 0, &id, None);
     open.send(&server, 0, u64::MAX, &id, None);
     drop(open);

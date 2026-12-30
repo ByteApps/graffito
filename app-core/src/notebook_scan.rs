@@ -163,6 +163,12 @@ impl NotebookScan {
         self.whole
     }
 
+    /// The same, where the server is not known to have searched all of it: then what is not here
+    /// was only not found.
+    pub fn not_whole(self) -> Self {
+        NotebookScan { whole: false, ..self }
+    }
+
     pub fn has_history(&self) -> bool {
         !self.transactions.is_empty()
     }

@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use app_core::bitcoin;
+use app_core::chain::NoIndex;
 use app_core::derive::btc_network;
 use app_core::notebook_account::{Notebook, CHANGE};
 use app_core::notebook_scan::{NotebookScan, Whose};
@@ -53,6 +54,12 @@ pub(in crate::app) struct NotThere {
     /// What was final once: only after a search of the whole notebook, on a server that the owner
     /// chose.
     pub settled: Option<store::Missing>,
+    /// Own transactions of the journal, and what was final once, that would be here if the server
+    /// could say that it does not have them.
+    pub cannot_say: BTreeSet<Txid>,
+    pub unsure: Option<store::Missing>,
+    /// Why it cannot. `None`: it is not known, and nothing is said of those two.
+    pub no_index: Option<NoIndex>,
 }
 
 impl NotThere {
@@ -63,6 +70,12 @@ impl NotThere {
             Some(versions) if versions.is_subset(&self.sent) => NbkGiveUp::Offered,
             Some(_) => NbkGiveUp::NotOffered,
         }
+    }
+
+    /// Why these versions are not offered, if that is only because the server cannot say.
+    pub fn no_give_up(&self, versions: &BTreeSet<Txid>) -> Option<NoIndex> {
+        let only_that = !versions.is_subset(&self.sent) && versions.iter().all(|v| self.sent.contains(v) || self.cannot_say.contains(v));
+        self.no_index.filter(|_| only_that)
     }
 }
 
@@ -320,7 +333,9 @@ impl FromBook {
                 false if not_arrived(&id) => NbkGiveUp::NotOffered,
                 false => not_there.give_up(book, id),
             };
-            let text = text::waiting_text(sent, give_up).into();
+            let versions = book.versions_to_give_up(id).filter(|_| !sent && !not_arrived(&id));
+            let why_not = versions.and_then(|versions| not_there.no_give_up(&versions));
+            let text = why_not.map_or_else(|| text::waiting_text(sent, give_up).into(), |why| text::waiting_cannot_say(why == NoIndex::Unfinished));
             let offer = match () {
                 () if !sent => NbkOffer::SendAgain,
                 () if faster == Some(id) => NbkOffer::Faster,
@@ -332,10 +347,13 @@ impl FromBook {
         let card = |hash, known: Option<(u8, &str)>| {
             NbkCard { key: hex::encode(hash), number: known.map(|k| k.0), name: known.map_or(String::new(), |k| k.1.into()) }
         };
-        let missing = not_there.settled.as_ref().map_or_else(NbkMissing::default, |missing| NbkMissing {
+        let can = not_there.settled.as_ref().map(|missing| (missing, true, text::MISSING.into()));
+        let cannot = || Some((not_there.unsure.as_ref()?, false, text::missing_cannot_say(not_there.no_index? == NoIndex::Unfinished)));
+        let missing = can.or_else(cannot).map_or_else(NbkMissing::default, |(missing, can_let_go, text)| NbkMissing {
             steps: missing.steps().iter().map(id_text).collect(),
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
-            text: text::MISSING.into(),
+            text,
+            can_let_go,
         });
         let seen = scan.into_iter().flat_map(|scan| scan.transactions.iter());
         let seen = seen.filter(|(id, tx)| tx.whose == Whose::Own && !book.journal().iter().any(|e| e.txid() == **id));

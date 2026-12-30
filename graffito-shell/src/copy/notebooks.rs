@@ -335,6 +335,24 @@ pub fn waiting_text(sent: bool, give_up: NbkGiveUp) -> &'static str {
     }
 }
 
+/// Why nothing can be given up or let go here, and what helps.
+fn cannot_say(still_building: bool) -> &'static str {
+    match still_building {
+        false => "Your node cannot say whether this is gone. Turn on its transaction index (txindex=1), or use another server for this.",
+        true => "Your node cannot say yet whether this is gone: it is still building its transaction index. Try again when it is done, or use another server for this.",
+    }
+}
+
+/// Instead of [`waiting_text`].
+pub fn waiting_cannot_say(still_building: bool) -> String {
+    format!("{} {}", waiting_text(false, NbkGiveUp::NotOffered), cannot_say(still_building))
+}
+
+/// Instead of [`MISSING`].
+pub fn missing_cannot_say(still_building: bool) -> String {
+    format!("A search of the whole notebook did not find these. {}", cannot_say(still_building))
+}
+
 /// All of them end with the same warning: nothing here is proof that it cannot arrive.
 pub fn lost_text(why: NbkWhyLost) -> String {
     let seen = |n: u32| if n == 1 { "1 confirmation".into() } else { format!("{} confirmations", commas(n.into())) };

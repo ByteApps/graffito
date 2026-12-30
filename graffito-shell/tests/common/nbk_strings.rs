@@ -46,7 +46,7 @@ impl Strings {
             s.rest([what_line, text]);
             s.paid(paid);
         }
-        let NbkMissing { steps, cards, text } = missing;
+        let NbkMissing { steps, cards, text, can_let_go: _ } = missing;
         s.ids.extend(steps.iter().cloned());
         s.rest([text]);
         for NbkCard { key, number: _, name } in gone_cards.iter().chain(cards) {

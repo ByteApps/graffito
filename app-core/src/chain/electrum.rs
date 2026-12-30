@@ -1020,7 +1020,9 @@ impl Transport for ElectrumTransport {
         if found.contains(&None) {
             found = self.places_once(txids)?;
         }
-        found.into_iter().map(|place| place.ok_or_else(contradiction)).collect()
+        let places = found.into_iter().map(|place| place.ok_or_else(contradiction)).collect::<Result<Vec<_>, _>>()?;
+        esplora_shape::tx_json_cache_check(&self.node_key(), txids, &places);
+        Ok(places)
     }
 
     fn post_text(&self, path: &str, body: String) -> Result<String, Error> {
@@ -1627,6 +1629,24 @@ mod tests {
 
         let client = ChainClient::new(transport, notes_core::Network::Mainnet);
         assert_eq!(client.tx_lookup_status("missing"), TxLookupStatus::NotFound);
+    }
+
+    /// It was in a block, and is in none after a reorganisation.
+    #[test]
+    fn what_has_no_block_any_more_is_not_answered_from_the_cache() {
+        let srv = MockElectrumServer::start(|method, _params| match method {
+            "blockchain.headers.subscribe" => Ok(serde_json::json!({"height": 500, "hex": "00"})),
+            "blockchain.transaction.get" => Err((2, "No such mempool or blockchain transaction".to_string())),
+            other => Err((99, format!("unexpected method {other}"))),
+        });
+        let transport = ElectrumTransport::new(&srv.url()).unwrap();
+        let id = "ab".repeat(32);
+        let kept = serde_json::json!({"txid": id, "status": {"confirmed": true}, "vin": [], "vout": []});
+        esplora_shape::tx_json_cache_maybe_insert((transport.node_key(), id.clone()), true, &kept);
+        let client = ChainClient::new(AnyTransport::Electrum(transport), notes_core::Network::Mainnet);
+        assert_eq!(client.tx_lookup_status(&id), TxLookupStatus::Found(true));
+        assert_eq!(client.tx_places(&[[0xab; 32]]).unwrap(), [TxPlace::NotKnown]);
+        assert_eq!(client.tx_lookup_status(&id), TxLookupStatus::NotFound);
     }
 
     // ---- broadcast success + reject -----------------------------------

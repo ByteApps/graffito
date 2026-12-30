@@ -530,6 +530,9 @@ pub struct NbkMissing {
     pub cards: Vec<NbkCard>,
     /// Empty: nothing is missing.
     pub text: String,
+    /// Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
+    /// that these are gone, and the text says what helps.
+    pub can_let_go: bool,
 }
 
 /// What a notebook waits for. In this order: what the last refresh found, the own contact cards,

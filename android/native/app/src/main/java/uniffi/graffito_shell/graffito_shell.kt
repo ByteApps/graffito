@@ -5675,6 +5675,12 @@ data class NbkMissing (
      * Empty: nothing is missing.
      */
     var `text`: kotlin.String
+    , 
+    /**
+     * Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
+     * that these are gone, and the text says what helps.
+     */
+    var `canLetGo`: kotlin.Boolean
     
 ){
     
@@ -5694,19 +5700,22 @@ public object FfiConverterTypeNbkMissing: FfiConverterRustBuffer<NbkMissing> {
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceTypeNbkCard.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: NbkMissing) = (
             FfiConverterSequenceString.allocationSize(value.`steps`) +
             FfiConverterSequenceTypeNbkCard.allocationSize(value.`cards`) +
-            FfiConverterString.allocationSize(value.`text`)
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterBoolean.allocationSize(value.`canLetGo`)
     )
 
     override fun write(value: NbkMissing, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`steps`, buf)
             FfiConverterSequenceTypeNbkCard.write(value.`cards`, buf)
             FfiConverterString.write(value.`text`, buf)
+            FfiConverterBoolean.write(value.`canLetGo`, buf)
     }
 }
 

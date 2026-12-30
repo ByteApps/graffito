@@ -6521,6 +6521,11 @@ public struct NbkMissing: Equatable, Hashable {
      * Empty: nothing is missing.
      */
     public var text: String
+    /**
+     * Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
+     * that these are gone, and the text says what helps.
+     */
+    public var canLetGo: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6530,10 +6535,15 @@ public struct NbkMissing: Equatable, Hashable {
          */steps: [String], cards: [NbkCard], 
         /**
          * Empty: nothing is missing.
-         */text: String) {
+         */text: String, 
+        /**
+         * Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
+         * that these are gone, and the text says what helps.
+         */canLetGo: Bool) {
         self.steps = steps
         self.cards = cards
         self.text = text
+        self.canLetGo = canLetGo
     }
 
     
@@ -6554,7 +6564,8 @@ public struct FfiConverterTypeNbkMissing: FfiConverterRustBuffer {
             try NbkMissing(
                 steps: FfiConverterSequenceString.read(from: &buf), 
                 cards: FfiConverterSequenceTypeNbkCard.read(from: &buf), 
-                text: FfiConverterString.read(from: &buf)
+                text: FfiConverterString.read(from: &buf), 
+                canLetGo: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6562,6 +6573,7 @@ public struct FfiConverterTypeNbkMissing: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.steps, into: &buf)
         FfiConverterSequenceTypeNbkCard.write(value.cards, into: &buf)
         FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.canLetGo, into: &buf)
     }
 }
 

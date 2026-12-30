@@ -1147,6 +1147,7 @@ Views {
             steps: [],
             cards: [],
             text: "",
+            can_let_go: false,
         },
     },
     nbk_add_bitcoin: NbkAddBitcoinView {

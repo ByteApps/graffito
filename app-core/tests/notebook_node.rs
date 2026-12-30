@@ -15,14 +15,14 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use app_core::chain::{http_client, AnyTransport, ChainClient, TxLookupStatus, TxPlace};
+use app_core::chain::{http_client, AnyTransport, ChainClient, NoIndex, Spender, TxLookupStatus, TxPlace};
 use app_core::identity::{generate_mnemonic, index_fp8, KeyMaterial};
 use app_core::notebook_account::Notebook;
 use app_core::notebook_confirm::{Paid, What};
 use app_core::notebook_keys::{CardsToMake, NotebookKeys};
 use app_core::notebook_pay::{empty_mailboxes, end, join_before_end, pay, After, Moving, WhyStays};
-use app_core::notebook_scan::{scan_notebook, NeverUsed, NotebookScan, Reach};
-use app_core::notebook_send::{speed_up, write, NewNote, Prepared, Refusal, To, Writer};
+use app_core::notebook_scan::{scan_notebook, search_notebook, NeverUsed, NotebookScan, Reach};
+use app_core::notebook_send::{speed_up, what_is_missing, write, NewNote, Prepared, Refusal, To, Writer};
 use app_core::notebook_state::{CardList, CardsNotKnown, GoesOn, NotebookState, Session, Unlocked, WhyNew};
 use app_core::notebook_store::{Answer, Book, Files, Index, Read};
 use app_core::notes_core::note_format::build::FeeRate;
@@ -91,12 +91,19 @@ impl Node {
         let to = self.wallet("getnewaddress", json!([]));
         self.rpc("generatetoaddress", json!([blocks, to]));
         self.rpc("syncwithvalidationinterfacequeue", json!([]));
-        // The places in blocks come from the index of transactions.
+        // The places in blocks come from the index of transactions, if the node has one.
+        if !self.has_index() {
+            return;
+        }
         let until = Instant::now() + Duration::from_secs(60);
         while self.rpc("getindexinfo", json!(["txindex"]))["txindex"]["synced"] != true {
             assert!(Instant::now() < until, "the node's txindex is not ready");
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    fn has_index(&self) -> bool {
+        self.rpc("getindexinfo", json!(["txindex"]))["txindex"].is_object()
     }
 
     /// From the test wallet, each address once.
@@ -274,11 +281,70 @@ fn next(moving: Moving) -> Prepared {
     }
 }
 
+/// One test at a time mines on the node.
+static NODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// --- a step that was final and is gone ---
+
+/// Run it on a node with `-txindex=0` and on one with `-txindex=1`: only the second one says of a
+/// transaction that it does not have that it is not there. The first one says why it does not. One
+/// whose block was undone stays in the index, so the second one still finds the step, in no block.
+#[test]
+#[ignore = "SKIPPED: needs a throwaway regtest node, see docs/TESTING.md"]
+fn a_step_that_is_gone_is_told_from_one_that_the_node_cannot_find() {
+    let _one = NODE.lock().unwrap_or_else(|e| e.into_inner());
+    let node = Node::of_env();
+    let phrase = generate_mnemonic(12).unwrap();
+    let (mut ana, mut second) = (Person::new(&phrase, "gone-one"), Person::new(&phrase, "gone-two"));
+    ana.looks(&node);
+    node.funds(&[(ana.address(0, 1), 100_000)]);
+    node.mine(1);
+    let note = |text| NewNote::Public { text, to: &[] };
+    // Of the same coin, and dearer, so that it can take its place.
+    let theirs = second.looks(&node);
+    let theirs = second.asks(&node, &theirs, |w, book| write(w, book, &note("other"), rate(20))).unwrap();
+    let now = ana.looks(&node);
+    let made = ana.asks(&node, &now, |w, book| write(w, book, &note("hello"), rate(2))).unwrap();
+    let gone = ana.sends(&node, made).unwrap();
+    node.mine(1);
+    let block = node.rpc("getbestblockhash", json!([]));
+    node.mine(5);
+    ana.looks(&node);
+    assert_eq!(format!("{:?}", ana.book.settled()), "Settled(1 steps, 0 cards)");
+    let coins = ana.book.final_spends(&gone).to_vec();
+    assert_eq!(coins.len(), 1);
+    assert!(node.net().searched_whole(ana.notebook()), "the node said that its search went well");
+
+    // A reorganisation puts the other one into the chain.
+    node.rpc("invalidateblock", json!([block]));
+    second.sends(&node, theirs).unwrap();
+    node.mine(8);
+    ana.looks(&node);
+    let net = node.net();
+    let (searched, _) = search_notebook(&net, ana.notebook()).unwrap();
+    let missing = what_is_missing(&ana.keys, &searched, &ana.book).unwrap().unwrap();
+    assert_eq!(missing.steps().iter().collect::<Vec<_>>(), [&gone]);
+    assert_eq!(ana.book.final_spends(&gone), coins, "kept for the server that can show it");
+
+    let AnyTransport::Core(core) = &net.transport else { panic!() };
+    let (place, says, why) = match node.has_index() {
+        true => (TxPlace::Waiting, TxLookupStatus::NotFound, None),
+        false => (TxPlace::NotKnown, TxLookupStatus::Unknown, Some(NoIndex::Missing)),
+    };
+    assert_eq!(net.tx_places(&[gone, [7; 32]]).unwrap(), [place, TxPlace::NotKnown]);
+    assert_eq!((net.tx_lookup_status(&txid_hex(&[7; 32])), core.no_index().unwrap()), (says, why));
+    let of_the_step = if node.has_index() { TxLookupStatus::Found(false) } else { says };
+    assert_eq!(net.tx_lookup_status(&txid_hex(&gone)), of_the_step, "also after it was in a block");
+    assert_ne!(net.who_spent(&coins).unwrap(), [Spender::Nobody]);
+    eprintln!("a_step_that_is_gone (index: {}, step {}): PASS", node.has_index(), txid_hex(&gone));
+}
+
 // --- the whole life of a notebook ---
 
 #[test]
 #[ignore = "SKIPPED: needs a throwaway regtest node, see docs/TESTING.md"]
 fn a_notebook_lives_on_a_real_node() {
+    let _one = NODE.lock().unwrap_or_else(|e| e.into_inner());
     let node = Node::of_env();
     let policy = node.rpc("getmempoolinfo", json!([]));
     let version = node.rpc("getnetworkinfo", json!([]))["subversion"].clone();

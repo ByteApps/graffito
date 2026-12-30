@@ -594,6 +594,9 @@ pub struct NodeStatus {
     /// lookup for EXTERNAL parents fails, so sender attribution degrades
     /// (plan §2.3) — never a hard failure by itself.
     pub txindex: bool,
+    /// The node still builds that index, or does not say that it is done: until then it says of a
+    /// confirmed transaction that it does not know it.
+    pub txindex_unfinished: bool,
     /// `getblockchaininfo.initialblockdownload`.
     pub initial_block_download: bool,
     /// The watch wallet's `getwalletinfo.scanning` — `None` when the
@@ -605,6 +608,24 @@ pub struct NodeStatus {
     pub wallet_scanning: Option<bool>,
     /// Chain tip height, for the UI's own "how far behind" arithmetic.
     pub tip_height: u64,
+}
+
+/// Why a node cannot say that a transaction is not there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoIndex {
+    /// It has no index of all transactions (`txindex`).
+    Missing,
+    /// It has one, and has not finished it.
+    Unfinished,
+}
+
+/// From an answer of `getindexinfo`. `None`: the index is there and finished.
+fn no_index(info: &serde_json::Value) -> Option<NoIndex> {
+    match info.get("txindex") {
+        None => Some(NoIndex::Missing),
+        Some(index) if index.get("synced").and_then(|v| v.as_bool()) == Some(true) => None,
+        Some(_) => Some(NoIndex::Unfinished),
+    }
 }
 
 /// The outcome of one JSON-RPC call, kept distinct from [`Error`] so
@@ -1024,7 +1045,9 @@ impl CoreRpcTransport {
         match self.call(None, "getrawtransaction", serde_json::json!([txid, verbosity])) {
             RpcOutcome::Ok(v) => Ok(v),
             RpcOutcome::RpcError { code: Some(-5), .. } => {
-                if self.established_absent(txid) {
+                if let Some(tx) = self.read_from_its_block(txid, verbosity) {
+                    Ok(tx)
+                } else if self.established_absent(txid) {
                     Err(Error::Http(format!("404: no such transaction: {txid}")))
                 } else {
                     // Deliberately NOT prefixed "404" — see the doc comment
@@ -1047,9 +1070,16 @@ impl CoreRpcTransport {
         }
     }
 
+    /// A node without a `txindex` finds a confirmed transaction only if it is told the block, and the
+    /// watch wallet knows the block of each one of the watched addresses.
+    fn read_from_its_block(&self, txid: &str, verbosity: u8) -> Option<serde_json::Value> {
+        let place = self.place_in_wallet(txid).ok()??;
+        self.known_tx(serde_json::json!([txid, verbosity, txid_hex(&place.hash)])).ok()?
+    }
+
     /// The plan's §2.1 rule, made concrete: a `getrawtransaction` -5 may be
     /// read as POSITIVELY-established absence only when THREE things are
-    /// simultaneously true — the node carries `txindex` (otherwise a
+    /// simultaneously true — the node carries a finished `txindex` (otherwise a
     /// perfectly real, already-confirmed, non-wallet tx is simply invisible
     /// to this call, not gone), it is not in initial block download
     /// (otherwise "not found yet" can just mean "haven't gotten there
@@ -1068,7 +1098,7 @@ impl CoreRpcTransport {
             Ok(s) => s,
             Err(_) => return false,
         };
-        if !status.txindex || status.initial_block_download {
+        if !status.txindex || status.txindex_unfinished || status.initial_block_download {
             return false;
         }
         matches!(
@@ -1093,7 +1123,8 @@ impl CoreRpcTransport {
         let tip_height = info.get("blocks").and_then(|v| v.as_u64()).unwrap_or(0);
 
         let idx = self.rpc(None, "getindexinfo", serde_json::json!([]))?;
-        let txindex = idx.get("txindex").is_some();
+        let no_index = no_index(&idx);
+        let (txindex, txindex_unfinished) = (no_index != Some(NoIndex::Missing), no_index == Some(NoIndex::Unfinished));
 
         let wallet_scanning =
             match self.rpc(Some(&Self::watch_wallet()), "getwalletinfo", serde_json::json!([])) {
@@ -1105,7 +1136,7 @@ impl CoreRpcTransport {
                 Err(_) => None,
             };
 
-        Ok(NodeStatus { pruned, prune_height, txindex, initial_block_download, wallet_scanning, tip_height })
+        Ok(NodeStatus { pruned, prune_height, txindex, txindex_unfinished, initial_block_download, wallet_scanning, tip_height })
     }
 
     /// [`Self::compute_status`], cached (plan §2.1: "cache it; do not
@@ -1631,9 +1662,10 @@ impl CoreRpcTransport {
     ///
     /// Unlike [`Self::watch_descriptors`] this believes a finished search only if a
     /// [`SearchMark`] says so. A search whose answer was lost (it can outlast
-    /// [`Self::RESCAN_TIMEOUT`]) counts as finished once the wallet is idle, if the node
-    /// has the descriptors of that import and was not started again since. The node does not tell a search that somebody stopped
-    /// (`abortrescan`) in that time from a finished one.
+    /// [`Self::RESCAN_TIMEOUT`]) is waited for until the wallet is idle, and not made again as long
+    /// as the node has the descriptors of that import and was not started again since. The node does
+    /// not tell a search that somebody stopped (`abortrescan`) in that time from a finished one, so
+    /// the mark stays as it is: [`Self::saw_search_end`].
     ///
     /// Refuses a node that is older than [`Self::LISTS_MOVES`].
     pub(super) fn register(&self, specs: Vec<WatchDescriptor>) -> Result<(), NotWatched> {
@@ -1668,9 +1700,7 @@ impl CoreRpcTransport {
                 let (start, listed) = state.as_ref().expect("asked just now");
                 let same_run = |m: &SearchMark| same_start(m.node_start, *start);
                 match enough.filter(same_run) {
-                    Some(mark) if mark.arrived(&chains_of(&spec, listed)?) => {
-                        self.set_mark(&first, SearchMark { done: true, ..mark })?;
-                    }
+                    Some(mark) if mark.arrived(&chains_of(&spec, listed)?) => {}
                     _ => missing.push(Account { spec: spec.clone(), first_address: first }),
                 }
             }
@@ -1696,6 +1726,14 @@ impl CoreRpcTransport {
         ranged.retain(|old| families.iter().all(|new| new.spec.descriptor != old.spec.descriptor));
         ranged.extend(families);
         Ok(())
+    }
+
+    /// Whether the node said of the whole search for this account that it went well. After
+    /// [`Self::register`].
+    pub(super) fn saw_search_end(&self, spec: &WatchDescriptor) -> Result<bool, Error> {
+        let first = FundingSource::parse(&spec.descriptor, spec.network)?.derive(0, 0)?.address;
+        let mark = self.search_mark(&first)?;
+        Ok(mark.is_some_and(|m| m.done && m.end >= spec.range_end && m.since <= spec.timestamp))
     }
 
     /// Import these accounts, and mark them as searched if the node says so for every one.
@@ -1874,6 +1912,12 @@ impl CoreRpcTransport {
         let height = |name: &str| info.get(name).and_then(|v| v.as_u64());
         let loads = info.get("initialblockdownload").and_then(|v| v.as_bool()).unwrap_or(true);
         Ok(height("blocks").filter(|blocks| !loads && height("headers") == Some(*blocks)))
+    }
+
+    /// Whether the node lacks what it needs to say that a transaction is not there. Asked anew
+    /// each time.
+    pub fn no_index(&self) -> Result<Option<NoIndex>, Error> {
+        Ok(no_index(&self.rpc(None, "getindexinfo", serde_json::json!([]))?))
     }
 
     fn tip_height_rpc(&self) -> Result<u64, Error> {
@@ -2556,7 +2600,9 @@ impl Transport for CoreRpcTransport {
     fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
         self.request_count.fetch_add(txids.len() as u32, Ordering::Relaxed);
         let mut blocks = HashMap::new();
-        txids.iter().map(|txid| self.place_of(txid, &mut blocks)).collect()
+        let places = txids.iter().map(|txid| self.place_of(txid, &mut blocks)).collect::<Result<Vec<_>, _>>()?;
+        esplora_shape::tx_json_cache_check(&self.node_key(), txids, &places);
+        Ok(places)
     }
 
     fn get_text(&self, path: &str) -> Result<String, Error> {

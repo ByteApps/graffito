@@ -2454,6 +2454,113 @@ fn only_a_whole_search_says_that_a_payment_is_gone() {
     assert_eq!(gone(&book, &world.scan()), [(RECEIVE, 3)]);
 }
 
+// --- the highest block, and what the final ones spend ---
+
+/// Said before, it goes into the same write as what was seen there, and nothing else writes it. A
+/// server can name another block, also a lower one.
+#[test]
+fn the_highest_block_is_saved_with_what_was_seen_in_it() {
+    let at = |height, of| Some(SeenBlock { height, of: [of; 32] });
+    let dir = Dir::new();
+    let world = World::new(&[60_000]);
+    let mut restoring = restoring(&dir);
+    restoring.saw_block(at(100, 1));
+    let mut book = restoring.finish(keys(), &world.scan(), &world.restored(), &Settled::none()).unwrap();
+    assert_eq!(good(&dir).highest_block(), at(100, 1));
+
+    for (next, fault) in [(at(107, 2), None), (at(105, 2), None), (at(108, 3), Some(Fault::Before)), (at(109, 4), Some(Fault::During))] {
+        let saved = book.highest_block();
+        book.saw_block(next);
+        assert_eq!((book.highest_block(), good(&dir).highest_block()), (saved, saved), "not written yet");
+        let before = book.addresses().clone();
+        if let Some(fault) = fault {
+            fail_at(1, fault);
+            assert_eq!(book.scanned(keys(), &before, before.clone()), Err(BROKEN));
+            heal();
+            assert_eq!((book.highest_block(), good(&dir).highest_block()), (saved, saved));
+        }
+        // An answer that changes nothing else writes it too.
+        if fault.is_some() { book.answer(keys(), &[]) } else { book.scanned(keys(), &before, before.clone()) }.unwrap();
+        assert_eq!((book.highest_block(), good(&dir).highest_block()), (next, next));
+    }
+    // What an answer brings, once.
+    let written = body(&dir);
+    book.saw_block(at(109, 4));
+    fail_at(1, Fault::Before);
+    book.answer(keys(), &[]).unwrap();
+    heal();
+    assert_eq!(body(&dir), written);
+    assert_eq!(format!("{:?}", at(5, 1).unwrap()), "SeenBlock(5)");
+}
+
+/// The coins of a final step and card stay when a later scan does not have them, over a restart, until
+/// the owner lets them go.
+#[test]
+fn what_a_final_one_spends_is_kept_until_it_is_let_go() {
+    let dir = Dir::new();
+    let mut world = World::new(&[60_000]);
+    let empty = world.clone();
+    let facts = world.card(&numbered(0), 0);
+    let raw = facts.bytes_to_send().unwrap().to_vec();
+    world.put(&ToSend(raw.clone()), None);
+    let spends = spent_by(&ParsedTx::parse(&raw).unwrap());
+    let mut book = restoring(&dir).finish(keys(), &world.scan(), &world.restored(), &Settled::none()).unwrap();
+    book.keep_final_spends(keys(), &world.scan()).unwrap();
+    assert!(book.final_spends(&id(&facts)).is_empty(), "not final");
+    let card = book.cards().cards().next().map(|card| card.card().card().hash(card.origin())).unwrap();
+    // The card alone, whose carrier the book knows, and the step alone.
+    for settled in [Settled { steps: [].into(), cards: [card].into() }, Settled { steps: [id(&facts)].into(), cards: [].into() }] {
+        book.state.settled = settled;
+        book.keep_final_spends(keys(), &world.scan()).unwrap();
+        assert_eq!(good(&dir).final_spends(&id(&facts)), spends);
+        for _ in 0..2 {
+            book.keep_final_spends(keys(), &empty.scan()).unwrap();
+            assert_eq!(good(&dir).final_spends(&id(&facts)), spends, "missed, and kept");
+        }
+        let missing = book.missing(&empty.scan()).unwrap().unwrap();
+        let (steps, cards): (Vec<_>, Vec<_>) = (missing.steps().iter().copied().collect(), missing.cards().iter().map(|m| m.card).collect());
+        book.drop_missing(keys(), missing.agreed(&steps, &cards).unwrap()).unwrap();
+        book.keep_final_spends(keys(), &empty.scan()).unwrap();
+        assert!(good(&dir).final_spends(&id(&facts)).is_empty());
+    }
+
+    // Settled by an answer, before a scan has it.
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let facts = empty.card(&numbered(0), r.index);
+    book.save_send(keys(), &facts, change, Some(&numbered(0))).unwrap();
+    book.answer(keys(), &[(id(&facts), DEEP)]).unwrap();
+    assert_eq!(good(&dir).final_spends(&id(&facts)), spends);
+}
+
+#[test]
+fn the_highest_block_and_the_spent_coins_are_read_strictly() {
+    use serde_json::{json, Value};
+    let read = |field: &str, value: Option<Value>| {
+        let dir = Dir::new();
+        drop(new_book(&dir));
+        let mut book: Value = serde_json::from_str(&body(&dir)).unwrap();
+        assert!(book["highest"].is_null() && book["final_spends"] == json!([]));
+        match value {
+            Some(value) => book[field] = value,
+            None => drop(book.as_object_mut().unwrap().remove(field)),
+        }
+        std::fs::write(dir.at(BOOK), frame(keys().book_key(), 1, &book.to_string())).unwrap();
+        matches!(open(&dir), Opened::Good(_))
+    };
+    let (id, coin) = ("07".repeat(32), "08".repeat(36));
+    let spends = json!({"txid": id, "coins": [coin]});
+    assert!(read("highest", Some(json!({"height": 5, "txid": id}))) && read("final_spends", Some(json!([spends]))));
+    for bad in [json!(5), json!({"height": 5}), json!({"height": -1, "txid": id}), json!({"height": 5, "txid": "07"}), json!({"height": 5, "txid": id, "more": 1})] {
+        assert!(!read("highest", Some(bad.clone())), "{bad}");
+    }
+    for bad in [json!([spends, spends]), json!([{"txid": id, "coins": [id]}]), json!([{"txid": id}]), Value::Null] {
+        assert!(!read("final_spends", Some(bad.clone())), "{bad}");
+    }
+    assert!(!read("highest", None) && !read("final_spends", None), "it lacks the field");
+}
+
 #[test]
 fn a_shown_address_is_read_strictly() {
     let read = |top_up: Option<serde_json::Value>| {

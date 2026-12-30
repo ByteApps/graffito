@@ -4,7 +4,7 @@
 //! | File | Holds | Read | OS backup |
 //! |---|---|---|---|
 //! | `nbk-index-<net>-<fp8>.json` | the list: number, name, archived, last balance and count | while locked | yes |
-//! | `nbk-local/nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, which own steps and cards were final, cards that are gone, proof setting, journal, what was lost, marks | unlocked | no: an old copy could name an old card |
+//! | `nbk-local/nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, which own steps and cards were final and what they spend, the highest block, cards that are gone, proof setting, journal, what was lost, marks | unlocked | no: an old copy could name an old card |
 //! | `nbk-local/nbk-scan-<net>-<fp8>-<n>.json` | [`NotebookScan`] | while locked | no |
 //! | `nbk-local/nbk.lock` | nothing: who holds it may write | | no |
 //!
@@ -559,6 +559,8 @@ impl Files {
             carriers: BTreeMap::new(),
             cards_to_find: false,
             settled: Settled::none(),
+            final_spends: BTreeMap::new(),
+            highest: None,
             gone_cards: Vec::new(),
             proof: Proof::On,
             journal: Vec::new(),
@@ -578,7 +580,7 @@ impl Files {
             return Err(StoreError::Refused("the cards of another notebook"));
         }
         let restoring = |slot, why| {
-            Box::new(Restoring { files: self.clone(), slot, notebook: notebook.clone(), why })
+            Box::new(Restoring { files: self.clone(), slot, notebook: notebook.clone(), why, highest: None })
         };
         let read = self.read(self.slot("nbk-book", Some(notebook.number())), |bytes| {
             State::read(bytes, keys, |cards| WrittenCards::from_json(cards, own))
@@ -591,6 +593,7 @@ impl Files {
                 files: self.clone(),
                 slot,
                 notebook: notebook.clone(),
+                highest: state.highest,
                 state,
                 known: BTreeSet::new(),
                 seen: BTreeSet::new(),
@@ -712,9 +715,15 @@ pub struct Restoring {
     slot: Slot<State>,
     notebook: Notebook,
     why: WhyRestore,
+    highest: Option<SeenBlock>,
 }
 
 impl Restoring {
+    /// For [`Self::finish`]: as [`Book::saw_block`].
+    pub fn saw_block(&mut self, highest: Option<SeenBlock>) {
+        self.highest = highest;
+    }
+
     pub fn why(&self) -> WhyRestore {
         self.why
     }
@@ -752,6 +761,8 @@ impl Restoring {
             carriers,
             cards_to_find: false,
             settled: settled.clone(),
+            final_spends: BTreeMap::new(),
+            highest: self.highest,
             gone_cards: Vec::new(),
             proof: Proof::OnAskOnce,
             journal: Vec::new(),
@@ -804,6 +815,20 @@ pub struct Settled {
 impl Settled {
     pub(crate) fn none() -> Self {
         Settled { steps: BTreeSet::new(), cards: BTreeSet::new() }
+    }
+}
+
+/// A block that a server named, by its height, for a transaction of the notebook.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SeenBlock {
+    pub height: u64,
+    pub of: Txid,
+}
+
+/// Without the transaction.
+impl core::fmt::Debug for SeenBlock {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "SeenBlock({})", self.height)
     }
 }
 
@@ -1176,6 +1201,8 @@ pub struct Book {
     slot: Slot<State>,
     notebook: Notebook,
     state: State,
+    /// [`Self::saw_block`], for the next write.
+    highest: Option<SeenBlock>,
     /// Which transactions of the journal the server has. Not saved: it is asked again at
     /// every start.
     known: BTreeSet<Txid>,
@@ -1216,6 +1243,9 @@ struct State {
     /// card alone would hide that older ones are missing, so it is not added meanwhile.
     cards_to_find: bool,
     settled: Settled,
+    /// What each step of `settled`, and the carrier of each card of it, spends.
+    final_spends: BTreeMap<Txid, Vec<Outpoint>>,
+    highest: Option<SeenBlock>,
     /// Each card once. It stays after the owner was told, for its name.
     gone_cards: Vec<GoneCard>,
     proof: Proof,
@@ -1234,6 +1264,7 @@ impl Book {
             files: files.clone(),
             slot,
             notebook: keys.notebook().clone(),
+            highest: state.highest,
             state,
             known: BTreeSet::new(),
             seen: BTreeSet::new(),
@@ -1246,7 +1277,8 @@ impl Book {
 
     /// `next` is the state only once it is on the disk. What the next start could not read is
     /// not written.
-    fn save(&mut self, keys: &NotebookKeys, next: State) -> Result<(), StoreError> {
+    fn save(&mut self, keys: &NotebookKeys, mut next: State) -> Result<(), StoreError> {
+        next.highest = self.highest;
         self.files.check_keys(keys)?;
         if keys.notebook().number() != self.notebook.number() {
             return Err(StoreError::Refused("the keys of another notebook"));
@@ -1308,6 +1340,47 @@ impl Book {
 
     pub fn settled(&self) -> &Settled {
         &self.state.settled
+    }
+
+    /// The highest block in which something of the notebook was seen, as it was saved: a server
+    /// whose chain ends below it is behind, and shows nothing as not there.
+    pub fn highest_block(&self) -> Option<SeenBlock> {
+        self.state.highest
+    }
+
+    /// The caller says this before it writes what was seen there ([`Self::scanned`],
+    /// [`Self::answer`]): it goes into the same write. It can be lower than before, when a server
+    /// names another block for the transaction that it is of.
+    pub fn saw_block(&mut self, highest: Option<SeenBlock>) {
+        self.highest = highest;
+    }
+
+    /// What a step that was final, or the carrier of a card that was, spends: kept until the owner
+    /// lets it go. That one of these coins is unspent, or another transaction has it, shows that it
+    /// is not there, also on a server that cannot say so itself.
+    pub fn final_spends(&self, id: &Txid) -> &[Outpoint] {
+        self.state.final_spends.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Takes them from a scan that has the transactions. Writes only what is new.
+    pub(crate) fn keep_final_spends(&mut self, keys: &NotebookKeys, scan: &NotebookScan) -> Result<(), StoreError> {
+        let settled = &self.state.settled;
+        let carriers = settled.cards.iter().filter_map(|card| self.state.carriers.get(card));
+        let ids: BTreeSet<Txid> = settled.steps.iter().chain(carriers).copied().collect();
+        let mut spends = self.state.final_spends.clone();
+        spends.retain(|id, _| ids.contains(id));
+        for id in ids {
+            if let Some(tx) = scan.transaction(&id) {
+                spends.insert(id, spent_by(tx));
+            }
+        }
+        if spends == self.state.final_spends {
+            return Ok(());
+        }
+        self.change(keys, |state| {
+            state.final_spends = spends;
+            Ok(())
+        })
     }
 
     /// Adds what a scan has in final blocks. `now.steps` takes the place of the steps here, unless
@@ -1974,13 +2047,17 @@ impl Book {
                 }
             }
         }
-        if next.ids() != self.state.ids() {
+        if next.ids() != self.state.ids() || self.highest != self.state.highest {
             self.save(keys, next)?;
         }
         known.retain(|id| self.state.journal.iter().any(|entry| entry.txid() == *id));
         self.known = known;
         if not_shown.is_empty() { Ok(()) } else { Err(StoreError::NotShown(NotShown(not_shown))) }
     }
+}
+
+fn spent_by(tx: &ParsedTx) -> Vec<Outpoint> {
+    tx.inputs().iter().map(|input| input.spends).collect()
 }
 
 fn spends_from(tx: &ParsedTx, made_by: &Txid) -> bool {
@@ -2110,6 +2187,9 @@ impl State {
         }
         let record = CardRecord::of(&made.tx, self.cards.network());
         self.settled.cards.extend(record.iter().map(CardRecord::hash));
+        if classify(&made.tx).is_step() || record.is_some() {
+            self.final_spends.insert(made.txid(), spent_by(&made.tx));
+        }
         if record.is_some_and(|record| !self.carriers.contains_key(&record.hash())) {
             self.forget_cards();
         }
@@ -2174,6 +2254,12 @@ impl State {
             cards_to_find: self.cards_to_find,
             final_steps: self.settled.steps.iter().map(txid_hex).collect(),
             final_cards: self.settled.cards.iter().map(hex::encode).collect(),
+            final_spends: self
+                .final_spends
+                .iter()
+                .map(|(id, coins)| SavedSpends { txid: txid_hex(id), coins: coins.iter().map(hex::encode).collect() })
+                .collect(),
+            highest: self.highest.map(|block| SavedBlock { height: block.height, txid: txid_hex(&block.of) }),
             gone_cards: self
                 .gone_cards
                 .iter()
@@ -2286,6 +2372,21 @@ impl State {
                 return Err(Bad::Unreadable);
             }
         }
+        let mut final_spends = BTreeMap::new();
+        for SavedSpends { txid, coins } in saved.final_spends {
+            let coin = |text: String| {
+                let mut coin: Outpoint = [0; 36];
+                hex::decode_to_slice(text, &mut coin).map(|()| coin)
+            };
+            let coins = coins.into_iter().map(coin).collect::<Result<Vec<_>, _>>().map_err(no)?;
+            if final_spends.insert(txid_from_hex(&txid).map_err(no)?, coins).is_some() {
+                return Err(Bad::Unreadable);
+            }
+        }
+        let highest = match saved.highest {
+            Some(SavedBlock { height, txid }) => Some(SeenBlock { height, of: txid_from_hex(&txid).map_err(no)? }),
+            None => None,
+        };
         let mut gone_cards: Vec<GoneCard> = Vec::new();
         for SavedGone { card, number, name, told } in saved.gone_cards {
             let card = card_hash(card).map_err(no)?;
@@ -2313,7 +2414,7 @@ impl State {
         if shown.into_iter().any(|index| index % 2 == 0 || notebook.address(RECEIVE, index).is_err()) {
             return Err(Bad::Unreadable);
         }
-        Ok(State { addresses, cards, carriers, cards_to_find, settled, gone_cards, proof, journal, lost, marks, top_up })
+        Ok(State { addresses, cards, carriers, cards_to_find, settled, final_spends, highest, gone_cards, proof, journal, lost, marks, top_up })
     }
 }
 
@@ -2332,6 +2433,9 @@ struct SavedBook {
     /// [`Settled`]
     final_steps: Vec<String>,
     final_cards: Vec<String>,
+    final_spends: Vec<SavedSpends>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    highest: Option<SavedBlock>,
     gone_cards: Vec<SavedGone>,
     proof: Proof,
     journal: Vec<SavedEntry>,
@@ -2361,6 +2465,21 @@ struct SavedLost {
     #[serde(deserialize_with = "Option::deserialize")]
     parent: Option<String>,
     told: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedSpends {
+    txid: String,
+    /// As in a transaction: 32 bytes of the id and 4 of the index.
+    coins: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedBlock {
+    height: u64,
+    txid: String,
 }
 
 #[derive(Serialize, Deserialize)]
