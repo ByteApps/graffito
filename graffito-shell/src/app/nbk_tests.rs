@@ -56,6 +56,8 @@ struct Server {
     takes: Arc<Mutex<Takes>>,
     /// Each of those, in the order they came.
     sent: Arc<Mutex<Vec<bitcoin::Transaction>>>,
+    /// The fee that it names for every speed, in sat/vB. 0: usual ones.
+    fee: Arc<std::sync::atomic::AtomicU64>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -189,7 +191,9 @@ impl Server {
             chain: Arc::new(Mutex::new(vec![(payment(0), Some(100))])),
             takes: Default::default(),
             sent: Default::default(),
+            fee: Default::default(),
         };
+        let named = server.fee.clone();
         let (open, holds, broken) = (server.open.clone(), server.holds.clone(), server.broken.clone());
         let (log, chain) = (server.asked.clone(), server.chain.clone());
         let (takes, sent) = (server.takes.clone(), server.sent.clone());
@@ -198,7 +202,7 @@ impl Server {
                 let Ok(mut c) = conn else { break };
                 let (open, holds, broken) = (open.clone(), holds.clone(), broken.clone());
                 let (log, chain) = (log.clone(), chain.clone());
-                let (takes, sent) = (takes.clone(), sent.clone());
+                let (takes, sent, named) = (takes.clone(), sent.clone(), named.clone());
                 std::thread::spawn(move || {
                     let mut buf = [0u8; 2048];
                     let n = c.read(&mut buf).unwrap_or(0);
@@ -240,7 +244,11 @@ impl Server {
                         }
                         return;
                     }
-                    let found = answer(&chain.lock().unwrap().clone(), path);
+                    let mut found = answer(&chain.lock().unwrap().clone(), path);
+                    let fee = named.load(Ordering::SeqCst);
+                    if fee > 0 && path == "/v1/fees/recommended" {
+                        found = Some(format!(r#"{{"fastestFee":{fee},"halfHourFee":{fee},"hourFee":{fee},"economyFee":{fee},"minimumFee":1}}"#));
+                    }
                     let (code, body) = match (broken.load(Ordering::SeqCst), found) {
                         (true, _) => ("500 no", "no".into()),
                         (false, None) => ("404 no", "no".into()),
@@ -269,6 +277,10 @@ impl Server {
 
     fn takes(&self, how: Takes) {
         *self.takes.lock().unwrap() = how;
+    }
+
+    fn names_a_fee_of(&self, sats_per_vb: u64) {
+        self.fee.store(sats_per_vb, Ordering::SeqCst);
     }
 
     fn sent(&self) -> Vec<bitcoin::Transaction> {
@@ -338,7 +350,10 @@ fn opened() -> Case {
 
 /// And notebook 0 was found and restored.
 fn found() -> Case {
-    let mut c = opened();
+    finds(opened())
+}
+
+fn finds(mut c: Case) -> Case {
     c.app.tap(NbkAction::RefreshList);
     c.until("the search is done", |c| c.list().status == NbkStatus::UpToDate);
     c.app.tap(NbkAction::Open(0));

@@ -1268,8 +1268,14 @@ fn journal(book: &Book) -> BTreeSet<Txid> {
     book.journal().iter().map(Entry::txid).collect()
 }
 
+/// Of which the person was not told.
 fn lost(book: &Book) -> BTreeSet<Txid> {
-    book.lost().iter().map(|lost| lost.entry.txid()).collect()
+    book.lost().iter().filter(|lost| !lost.is_told()).map(|lost| lost.entry.txid()).collect()
+}
+
+/// Of which the person was told: they are asked before each payment.
+fn told(book: &Book) -> BTreeSet<Txid> {
+    book.lost().iter().filter(|lost| lost.is_told()).map(|lost| lost.entry.txid()).collect()
 }
 
 /// A stop at any place of the write: the send is in the journal or among the lost, never in
@@ -1321,7 +1327,64 @@ fn what_was_lost_survives_a_stop_until_the_person_was_told() {
         book.told(keys(), &[id(&c.child)]).unwrap();
         book.save_send(keys(), &beside, change, None).unwrap();
         assert_eq!((journal(&good(&c.dir)), lost(&good(&c.dir))), ([id(&beside)].into(), BTreeSet::new()));
+        assert_eq!(told(&good(&c.dir)), both, "nobody said yes to paying beside them");
     }
+}
+
+/// "Both could go through" is asked before each payment, until the person said yes to one that is
+/// saved. No restart, no search and no other send forgets what they were told of.
+#[test]
+fn what_the_person_was_told_of_stays_until_a_yes_is_saved() {
+    let c = chain(None);
+    let (first, child) = (id(&c.first), id(&c.child));
+    let both = BTreeSet::from([first, child]);
+    good(&c.dir).answer(keys(), &[(first, c.never.clone())]).unwrap();
+    let send = |book: &mut Book, agreed: &[Txid]| {
+        let (r, change) = reserved(book);
+        let facts = c.world.moved(1, r.index, 2);
+        book.save_send_beside(keys(), &facts, change, None, agreed).map(drop)
+    };
+    // A yes to one that they were not told of is no yes.
+    assert_eq!(send(&mut good(&c.dir), &[first, child]), Err(StoreError::TellFirst));
+    good(&c.dir).told(keys(), &[first, child]).unwrap();
+    let before = std::fs::read(c.dir.at(BOOK)).unwrap();
+    let mut book = good(&c.dir);
+    assert_eq!((told(&book), lost(&book)), (both.clone(), BTreeSet::new()));
+    assert!(book.to_ask().is_superset(&both), "the server can have them after all");
+    // Told once more, and no answer: nothing is written.
+    book.told(keys(), &[first]).unwrap();
+    book.answer(keys(), &[(first, Answer::NotKnown), (child, Answer::NoAnswer)]).unwrap();
+    assert_eq!(std::fs::read(c.dir.at(BOOK)).unwrap(), before);
+
+    // Something else was sent, without a question.
+    send(&mut book, &[]).unwrap();
+    assert_eq!(told(&good(&c.dir)), both);
+    // A yes that was not saved, and one that was; and only what it was about.
+    for (fault, saved) in [(Fault::Before, false), (Fault::During, false), (Fault::After, true)] {
+        std::fs::write(c.dir.at(BOOK), &before).unwrap();
+        let mut book = good(&c.dir);
+        let (r, change) = reserved(&mut book);
+        let facts = c.world.moved(1, r.index, 2);
+        fail_at(1, fault);
+        assert_eq!(book.save_send_beside(keys(), &facts, change, None, &[first]).map(drop), Err(BROKEN));
+        heal();
+        assert_eq!(told(&book), both);
+        assert_eq!(told(&good(&c.dir)), if saved { [child].into() } else { both.clone() }, "{fault:?}");
+    }
+
+    // The server has one after all: it is in the journal again, and can be lost as something new.
+    std::fs::write(c.dir.at(BOOK), &before).unwrap();
+    let mut book = good(&c.dir);
+    book.answer(keys(), &[(first, Answer::Waiting), (c.other, Answer::NotKnown)]).unwrap();
+    assert_eq!((journal(&book), told(&book)), ([first].into(), [child].into()));
+    book.answer(keys(), &[(first, c.never.clone())]).unwrap();
+    assert_eq!((lost(&good(&c.dir)), told(&good(&c.dir))), ([first].into(), [child].into()));
+
+    // The file says for each whether they were told. Without that it is damaged.
+    let mut body: serde_json::Value = serde_json::from_str(&body(&c.dir)).unwrap();
+    assert!(body["lost"][0].as_object_mut().unwrap().remove("told").is_some());
+    std::fs::write(c.dir.at(BOOK), frame(keys().book_key(), BOOK_VERSION, &body.to_string())).unwrap();
+    assert_eq!(restoring(&c.dir).why(), WhyRestore::SetAside);
 }
 
 /// The server had made up the block of the other one, or the chain changed.
@@ -1387,11 +1450,15 @@ fn what_was_built_on_something_that_is_gone_comes_back_only_in_a_final_block() {
     let (first, child) = (id(&c.first), id(&c.child));
     let mut book = good(&c.dir);
     book.answer(keys(), &[(first, c.never.clone())]).unwrap();
-    book.told(keys(), &[first]).unwrap();
+    // The person paid once more in place of the first one.
+    book.told(keys(), &[first, child]).unwrap();
+    let (r, change) = reserved(&mut book);
+    let beside = c.world.moved(1, r.index, 2);
+    book.save_send_beside(keys(), &beside, change, None, &[first]).unwrap();
     book.answer(keys(), &[(child, Answer::Waiting), (c.other, Answer::NotKnown)]).unwrap();
-    assert_eq!((journal(&book), lost(&book)), (BTreeSet::new(), [child].into()));
+    assert_eq!((journal(&book), told(&book)), ([id(&beside)].into(), [child].into()));
     book.answer(keys(), &[(child, DEEP), (c.other, Answer::NotKnown)]).unwrap();
-    assert!(good(&c.dir).journal().is_empty() && good(&c.dir).lost().is_empty());
+    assert!(journal(&good(&c.dir)) == [id(&beside)].into() && good(&c.dir).lost().is_empty());
 }
 
 /// The very same transaction, made and confirmed again, is not in the book twice.
@@ -1931,7 +1998,7 @@ fn a_book_that_could_not_be_read_is_not_written() {
     let entry_twice = |state: &mut State| state.journal.push(state.journal[0].clone());
     let in_both = |state: &mut State| {
         let entry = state.journal[0].clone();
-        state.lost.push(Lost { entry, why: WhyLost::GivenUp, by: None, parent: None });
+        state.lost.push(Lost { entry, why: WhyLost::GivenUp, by: None, parent: None, told: false });
     };
     let known_and_to_find = |state: &mut State| state.cards_to_find = true;
     let breaks: [Break<'_>; 4] = [&listed_and_gone, &entry_twice, &in_both, &known_and_to_find];

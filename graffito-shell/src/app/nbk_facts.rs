@@ -3,6 +3,8 @@
 //!
 //! No rest arm below: a new variant in the engine stops this from compiling.
 
+use std::collections::BTreeSet;
+
 use app_core::bitcoin;
 use app_core::derive::btc_network;
 use app_core::notebook_account::{Notebook, CHANGE};
@@ -24,6 +26,11 @@ pub(in crate::app) struct Facts {
     /// Some of it is in a block. `None`: it was never searched.
     pub used: Option<bool>,
     pub incoming: Vec<NbkIncoming>,
+    /// What was lost and the owner was told of. It is on no page any more, and it may still
+    /// arrive: they are asked before each new note.
+    pub told_lost: Vec<Txid>,
+    /// The own transactions that the server has, each by its very id.
+    pub there: BTreeSet<String>,
 }
 
 /// What the book alone says, and no server.
@@ -33,6 +40,8 @@ pub(in crate::app) struct FromBook {
     lost: Vec<NbkLost>,
     gone_cards: Vec<NbkCard>,
     missing: NbkMissing,
+    told_lost: Vec<Txid>,
+    there: BTreeSet<String>,
 }
 
 /// An id as nodes write it.
@@ -250,6 +259,10 @@ pub(in crate::app) fn set_row_status(row: &mut NbkRow, status: NbkStatus) {
     row.status_line = text::status_line(status).into();
 }
 
+pub(in crate::app) fn told_lost(book: &store::Book) -> Vec<Txid> {
+    book.lost().iter().filter(|lost| lost.is_told()).map(|lost| lost.entry.txid()).collect()
+}
+
 impl FromBook {
     /// `scan` is only for telling the own addresses. `missing`: what the last search of the whole
     /// notebook did not find.
@@ -259,6 +272,8 @@ impl FromBook {
         notebook: &Notebook,
         missing: Option<&store::Missing>,
     ) -> Self {
+        // Also a higher fee that did not get to the server, which has the version before it.
+        let not_there = |id: &Txid| scan.is_some_and(|scan| book.older_one_waits(id, scan));
         let not_sure: Vec<Txid> = book.not_sure().map(store::Entry::txid).collect();
         let is_own = |script: &[u8]| scan.is_some_and(|scan| scan.is_own(script));
         // Only the newest one, a note, and in no block that the scan has seen.
@@ -275,9 +290,11 @@ impl FromBook {
         };
         let waiting = |entry: &store::Entry| {
             let (id, what) = (entry.txid(), sent(entry.meant()));
-            let sent = !not_sure.contains(&id);
+            let sent = !not_sure.contains(&id) && !not_there(&id);
             let give_up = match sent {
                 true => NbkGiveUp::NotOffered,
+                // The server has another version of it, so it is not given up.
+                false if not_there(&id) => NbkGiveUp::NotOffered,
                 false if book.may_give_up(id) => NbkGiveUp::Offered,
                 false => NbkGiveUp::AfterRestart,
             };
@@ -298,9 +315,14 @@ impl FromBook {
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
             text: text::MISSING.into(),
         });
+        let seen = scan.into_iter().flat_map(|scan| scan.transactions.iter());
+        let seen = seen.filter(|(id, tx)| tx.whose == Whose::Own && !book.journal().iter().any(|e| e.txid() == **id));
+        let known = book.journal().iter().map(store::Entry::txid).filter(|id| book.server_has(id));
         FromBook {
+            there: seen.map(|(id, _)| *id).chain(known).map(|id| id_text(&id)).collect(),
+            told_lost: told_lost(book),
             waiting: book.journal().iter().rev().map(waiting).collect(),
-            lost: book.lost().iter().map(lost).collect(),
+            lost: book.lost().iter().filter(|l| !l.is_told()).map(lost).collect(),
             gone_cards: book.gone_cards().map(|gone| card(gone.card, Some((gone.number, &gone.name)))).collect(),
             missing,
         }
@@ -340,7 +362,7 @@ impl Facts {
         set_row_status(&mut row, status);
         set_status(&mut page, status);
         set_status(&mut locked, NbkStatus::NotReadable { why: NbkNotReadable::Locked });
-        Facts { row, page, locked, archived: index.archived, used, incoming }
+        Facts { row, page, locked, archived: index.archived, used, incoming, ..Default::default() }
     }
 
     /// From the disk alone, before a server was asked: private notes are not tried yet.
@@ -398,7 +420,9 @@ impl Facts {
     pub fn set_book(&mut self, from_book: FromBook) {
         let page = &mut self.page;
         page.gone_cards_text = if from_book.gone_cards.is_empty() { String::new() } else { text::GONE_CARDS.into() };
-        FromBook { waiting: page.waiting, lost: page.lost, gone_cards: page.gone_cards, missing: page.missing } = from_book;
+        let FromBook { waiting, lost, gone_cards, missing, told_lost, there } = from_book;
+        (page.waiting, page.lost, page.gone_cards, page.missing) = (waiting, lost, gone_cards, missing);
+        (self.told_lost, self.there) = (told_lost, there);
     }
 
     pub fn name(&mut self, name: &str, archived: bool) {

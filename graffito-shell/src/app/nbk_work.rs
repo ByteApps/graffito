@@ -41,7 +41,7 @@ pub(in crate::app) use acts::{next_number, Act, ActEnd, Did, Given, Shown, What}
 /// Writing: what it costs, the signed bytes, and sending them.
 #[path = "nbk_send.rs"]
 mod send;
-pub(in crate::app) use send::{Draft, Make, Priced, Rates, Wanted, Whom};
+pub(in crate::app) use send::{is_meant, Draft, Make, Priced, Rates, Wanted, Whom};
 
 /// How often a scan is made again because the book changed or a card was not found.
 const TRIES: usize = 3;
@@ -444,7 +444,9 @@ impl Open {
             let material = self.material()?;
             for row in &index.notebooks {
                 let held = self.open_one(&files, &material, row.number)?;
-                facts.push(Facts::from_disk(row, held.scan.as_ref(), held.status()));
+                let mut one = Facts::from_disk(row, held.scan.as_ref(), held.status());
+                one.told_lost = held.told_lost();
+                facts.push(one);
                 vault.held.insert(row.number, Box::new(held));
             }
         }
@@ -608,6 +610,7 @@ impl Open {
             })?;
             let restore = matches!(new.book, HeldBook::Restore(_));
             let mut facts = Facts::from_disk(&row, None, new.status());
+            facts.told_lost = new.told_lost();
             self.vault()?.held.insert(number, Box::new(new));
             facts.set_searching(server.own_node);
             self.say(News::Seen(Box::new(facts)));
@@ -1143,4 +1146,4 @@ fn after_the_book() {
 }
 
 #[cfg(test)]
-pub(in crate::app) use send::AfterSave;
+pub(in crate::app) use send::{cleaned, AfterSave};

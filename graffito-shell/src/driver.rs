@@ -325,6 +325,7 @@ impl Driver {
         let failed_a = failed.clone();
         std::thread::Builder::new()
             .name("graffito-shell".into())
+            .stack_size(crate::app::pending::STACK)
             .spawn(move || {
                 let _live = LiveGuard;
                 let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

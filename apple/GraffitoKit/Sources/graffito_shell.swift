@@ -6066,6 +6066,9 @@ public struct NbkFasterView: Equatable, Hashable {
     public var sameText: String
     public var warnings: [NbkWarning]
     public var reviewButton: String
+    /**
+     * As [`NbkWriteView::can_review`].
+     */
     public var canReview: Bool
     public var refused: NbkRefused?
     public var refusedNotice: NbkNotice
@@ -6084,7 +6087,10 @@ public struct NbkFasterView: Equatable, Hashable {
          */costs: NbkCosts, 
         /**
          * "Only the fee changes. The text and who gets it stay the same."
-         */sameText: String, warnings: [NbkWarning], reviewButton: String, canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice) {
+         */sameText: String, warnings: [NbkWarning], reviewButton: String, 
+        /**
+         * As [`NbkWriteView::can_review`].
+         */canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice) {
         self.number = number
         self.name = name
         self.id = id
@@ -9614,7 +9620,8 @@ public struct NbkWriteView: Equatable, Hashable {
      */
     public var reviewButton: String
     /**
-     * False: the button is off, and `refused_notice` says why.
+     * False: the button is off, and `refused_notice` says why. True with a `refused`: the last
+     * review failed for that reason, and the same note can be reviewed again.
      */
     public var canReview: Bool
     public var refused: NbkRefused?
@@ -9672,7 +9679,8 @@ public struct NbkWriteView: Equatable, Hashable {
          * "Review private note" or "Review public note", and "Preparing…" while it is signed.
          */reviewButton: String, 
         /**
-         * False: the button is off, and `refused_notice` says why.
+         * False: the button is off, and `refused_notice` says why. True with a `refused`: the last
+         * review failed for that reason, and the same note can be reviewed again.
          */canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice, question: NbkQuestion) {
         self.number = number
         self.name = name
@@ -18481,7 +18489,7 @@ public enum NbkAnswer: Equatable, Hashable {
     
     /**
      * Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
-     * After the other two the review is closed and what was signed is dropped: back to the page it
+     * After the other three the review is closed and what was signed is dropped: back to the page it
      * came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
      * review asks again. On a review of `NbkReviewOf::SendAgain` only the new bytes are dropped:
      * see there.
@@ -18494,7 +18502,7 @@ public enum NbkAnswer: Equatable, Hashable {
     case askForCard
     case makePublic
     /**
-     * "I understand"
+     * "I understand": to `FirstPublicNote` and `HighFee`.
      */
     case understood
     /**
@@ -18607,6 +18615,10 @@ public enum NbkAsk: Equatable, Hashable {
      * A payment was lost and may still arrive.
      */
     case payAgain
+    /**
+     * The fee of the review is 500 sat/vB or more. After `FirstPublicNote`, if both are asked.
+     */
+    case highFee
 
 
 
@@ -18636,6 +18648,8 @@ public struct FfiConverterTypeNbkAsk: FfiConverterRustBuffer {
         
         case 4: return .payAgain
         
+        case 5: return .highFee
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -18658,6 +18672,10 @@ public struct FfiConverterTypeNbkAsk: FfiConverterRustBuffer {
         
         case .payAgain:
             writeInt(&buf, Int32(4))
+        
+        
+        case .highFee:
+            writeInt(&buf, Int32(5))
         
         }
     }

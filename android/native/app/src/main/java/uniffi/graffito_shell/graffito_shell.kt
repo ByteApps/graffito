@@ -5324,6 +5324,9 @@ data class NbkFasterView (
     , 
     var `reviewButton`: kotlin.String
     , 
+    /**
+     * As [`NbkWriteView::can_review`].
+     */
     var `canReview`: kotlin.Boolean
     , 
     var `refused`: NbkRefused?
@@ -8150,7 +8153,8 @@ data class NbkWriteView (
     var `reviewButton`: kotlin.String
     , 
     /**
-     * False: the button is off, and `refused_notice` says why.
+     * False: the button is off, and `refused_notice` says why. True with a `refused`: the last
+     * review failed for that reason, and the same note can be reviewed again.
      */
     var `canReview`: kotlin.Boolean
     , 
@@ -17337,7 +17341,7 @@ enum class NbkAnswer {
     
     /**
      * Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
-     * After the other two the review is closed and what was signed is dropped: back to the page it
+     * After the other three the review is closed and what was signed is dropped: back to the page it
      * came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
      * review asks again. On a review of `NbkReviewOf::SendAgain` only the new bytes are dropped:
      * see there.
@@ -17350,7 +17354,7 @@ enum class NbkAnswer {
     ASK_FOR_CARD,
     MAKE_PUBLIC,
     /**
-     * "I understand"
+     * "I understand": to `FirstPublicNote` and `HighFee`.
      */
     UNDERSTOOD,
     /**
@@ -17406,7 +17410,11 @@ enum class NbkAsk {
     /**
      * A payment was lost and may still arrive.
      */
-    PAY_AGAIN;
+    PAY_AGAIN,
+    /**
+     * The fee of the review is 500 sat/vB or more. After `FirstPublicNote`, if both are asked.
+     */
+    HIGH_FEE;
 
     
 

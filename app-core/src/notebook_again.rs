@@ -14,6 +14,9 @@ use crate::notebook_state::{chain_beside, coins_beside, lacking_beside};
 /// the text, the same recipients, input 0, other coins and change address. So only one of the two
 /// can be in a block. What is known to the server is raised with [`speed_up`] instead.
 ///
+/// Also the last version of a note whose older one still waits at the server, after a higher fee
+/// that did not get there ([`Book::older_one_waits`]). It takes the place of all of them.
+///
 /// The fee rate is `fee_rate`, or the least one with which a server that has the first one takes
 /// this one in its place. Everything is judged as if the first one had not been made, so the state
 /// of the last refresh may say that it is not in the scan.
@@ -29,7 +32,7 @@ pub fn send_again<T: Transport>(
     let of = book.moment();
     from.is_one(book)?;
     let entry = book.journal().iter().find(|entry| entry.txid() == *note).ok_or(Refusal::NotFromHere)?.clone();
-    if !book.not_sure().any(|open| open.txid() == *note) {
+    if !book.not_sure().any(|open| open.txid() == *note) && !book.older_one_waits(note, from.scan) {
         return Err(Refusal::LookAgain);
     }
     if matches!(entry.meant(), SentAs::Payment | SentAs::End) {
@@ -38,21 +41,26 @@ pub fn send_again<T: Transport>(
     // Its other versions go with it: one of them all can be in a block.
     let (versions, others): (Vec<Entry>, Vec<Entry>) =
         book.journal().iter().cloned().partition(|e| spends_the_same(e.transaction(), entry.transaction()));
-    let builds_on = |other: &Entry| {
+    let builds_on = |other: &ParsedTx| {
         let made_by = |input: &notes_core::note_format::parse::ParsedInput| split_outpoint(&input.spends).0;
-        other.transaction().inputs().iter().any(|input| versions.iter().any(|v| v.txid() == made_by(input)))
+        other.inputs().iter().any(|input| versions.iter().any(|v| v.txid() == made_by(input)))
     };
-    if others.iter().any(builds_on) {
+    // The server can have a version of it, and what somebody else built on that.
+    if others.iter().any(|e| builds_on(e.transaction())) || from.scan.transactions.values().any(|t| builds_on(&t.tx)) {
         return Err(Refusal::NotTheNewest);
+    }
+    let ids: Vec<Txid> = versions.iter().map(Entry::txid).collect();
+    if ids.iter().any(|id| from.scan.transactions.get(id).is_some_and(|t| t.height.is_some())) {
+        return Err(Refusal::InABlock);
     }
     let missing = lacking_beside(from.scan, book, &others)?;
     if !missing.steps.is_empty() || !missing.cards.is_empty() {
         return Err(NoAnswer::ScanIncomplete.into());
     }
-    let coins = coins_beside(from.scan, &others, None)?;
+    let coins = coins_beside(from.scan, &others, &ids)?;
     // The step that it followed is still the newest one, or there is still no open chain.
     let first = entry.transaction().inputs()[0].spends;
-    let chain = chain_beside(from.scan, from.keys.notebook(), book, &others)?.for_writing()?;
+    let chain = chain_beside(from.scan, from.keys.notebook(), book, &others, &ids)?.for_writing()?;
     let goes_on = match chain {
         OpenChain::At(newest) => newest == first,
         OpenChain::None => true,

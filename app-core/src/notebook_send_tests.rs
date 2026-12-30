@@ -636,7 +636,7 @@ fn an_old_state_writes_no_second_note_from_the_same_step() {
         let journal: Vec<_> = app.book.journal().iter().map(Entry::txid).collect();
         let why = before.write(&mut app, &public("two")).unwrap_err();
         assert_eq!(why, Refusal::NoAnswer(NoAnswer::NotInScan));
-        assert_eq!(coins_to_spend(&before.scan, &app.book, None).unwrap_err(), NoAnswer::NotInScan);
+        assert_eq!(coins_to_spend(&before.scan, &app.book, &[]).unwrap_err(), NoAnswer::NotInScan);
         // The scan is new and the state is not, and the other way round.
         let after = Now::of(&world, &mut app);
         let mixed = Now { state: before.state.clone(), scan: after.scan.clone(), server: after.server.clone() };
@@ -768,7 +768,7 @@ fn a_journal_that_looks_as_before_is_not_the_same() {
     let one = app.book.journal()[0].txid();
     app.book.give_up(keys(ANA), one).unwrap();
     app.book.told(keys(ANA), &[one]).unwrap();
-    assert!(app.book.journal().is_empty() && app.book.lost().is_empty());
+    assert!(app.book.journal().is_empty() && app.book.lost().iter().all(crate::notebook_store::Lost::is_told));
     is_too_late(&mut app, two);
 }
 
@@ -1136,15 +1136,15 @@ fn only_the_newest_note_of_this_device_is_replaced() {
 fn a_replacement_has_the_coins_of_before() {
     let (mut world, mut app, _) = with_card(true);
     let before = Now::of(&world, &mut app);
-    let outpoints = |scan: &NotebookScan, book: &Book, replaced| -> BTreeSet<_> {
+    let outpoints = |scan: &NotebookScan, book: &Book, replaced: &[Txid]| -> BTreeSet<_> {
         coins_to_spend(scan, book, replaced).unwrap().iter().map(|coin| coin.outpoint).collect()
     };
-    let there = outpoints(&before.scan, &app.book, None);
+    let there = outpoints(&before.scan, &app.book, &[]);
     let paid = [Paid { script: script(ANA, RECEIVE, 9), sats: 20_000 }];
     let note = sent(&mut world, &mut app, &NewNote::Public { text: "to myself", to: &paid }, None);
     let after = Now::of(&world, &mut app);
-    assert_eq!(outpoints(&after.scan, &app.book, Some(&note)), there);
-    let now_there = outpoints(&after.scan, &app.book, None);
+    assert_eq!(outpoints(&after.scan, &app.book, &[note]), there);
+    let now_there = outpoints(&after.scan, &app.book, &[]);
     assert_eq!(now_there.iter().filter(|coin| split_outpoint(coin).0 == note).count(), 2);
     assert!(!now_there.contains(&world.tx(&note).inputs()[0].spends));
 }
@@ -1171,7 +1171,7 @@ fn bytes_that_are_not_what_was_meant_are_no_note() {
     let (world, mut app, _) = with_card(true);
     let now = Now::of(&world, &mut app);
     let chain = now.state.goes_on.for_writing().unwrap();
-    let coins = coins_to_spend(&now.scan, &app.book, None).unwrap();
+    let coins = coins_to_spend(&now.scan, &app.book, &[]).unwrap();
     let draft = Draft::public(world.first(ANA), Vec::new(), "for all", None).unwrap();
     let mut finish = |meant: &Meant<'_>, chain, index| {
         now.with(&mut app, |from, book| {

@@ -334,8 +334,14 @@ impl Prepared {
     /// no coin does not make it right: this one can rest on what another one replaced, or start a
     /// second chain. A refresh that sees nothing new changes nothing.
     pub fn send(self, book: &mut Book, keys: &NotebookKeys) -> Result<ToSend, StoreError> {
+        self.send_beside(book, keys, &[])
+    }
+
+    /// [`Self::send`], after the person said yes to it although each of `agreed`, which were lost,
+    /// may still arrive ([`Book::save_send_beside`]).
+    pub fn send_beside(self, book: &mut Book, keys: &NotebookKeys, agreed: &[Txid]) -> Result<ToSend, StoreError> {
         let sent = if self.of == book.moment() {
-            book.save_send(keys, &self.facts, self.change, self.card.as_ref())
+            book.save_send_beside(keys, &self.facts, self.change, self.card.as_ref(), agreed)
         } else {
             Err(StoreError::Changed)
         };
@@ -459,7 +465,7 @@ pub fn speed_up<T: Transport>(
 fn waiting<T: Transport>(from: &Writer<'_, T>, book: &Book, note: &Txid) -> Result<Old, Refusal> {
     let of = book.moment();
     let (chain, _) = from.follows(book)?;
-    let coins = coins_to_spend(from.scan, book, Some(note))?;
+    let coins = coins_to_spend(from.scan, book, &[*note])?;
     let scanned = from.scan.transactions.get(note).ok_or(Refusal::NotTheNewest)?;
     if scanned.height.is_some() {
         return Err(Refusal::InABlock);
@@ -642,7 +648,7 @@ impl<T: Transport> Writer<'_, T> {
     /// [`Self::follows`], and the coins, of which the newest one of the chain is one.
     pub(crate) fn starts(&self, book: &Book) -> Result<(OpenChain, Option<WhyNew>, Vec<Coin>), Refusal> {
         let (chain, why) = self.follows(book)?;
-        let coins = coins_to_spend(self.scan, book, None)?;
+        let coins = coins_to_spend(self.scan, book, &[])?;
         if matches!(chain, OpenChain::At(newest) if !coins.iter().any(|coin| coin.outpoint == newest)) {
             return Err(Refusal::LookAgain);
         }

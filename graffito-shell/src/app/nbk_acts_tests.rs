@@ -50,7 +50,7 @@ impl Case {
     }
 
     /// An own note that is in the book, and not on the server.
-    fn has_signed(&mut self) -> bitcoin::Transaction {
+    pub(super) fn has_signed(&mut self) -> bitcoin::Transaction {
         let net = open_client(&self.server.url, Network::Regtest, None).unwrap();
         let raw = self.open().signs_a_note(&net, 0);
         self.does(NbkAction::Refresh);

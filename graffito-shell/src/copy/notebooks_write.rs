@@ -70,6 +70,12 @@ pub fn readers_detail(readers: NbkReaders, without: &[String], to_compare: &[Str
     }
 }
 
+/// There is a card of `name`, and it is not used before the owner has compared it.
+pub fn compare_first(name: &str) -> NbkNotice {
+    let text = format!("You have not compared {name}’s new contact card, so a private note is not possible yet.");
+    notice("Compare the contact card first", &text, NbkWayOut::Nothing)
+}
+
 pub fn review_button(readers: NbkReaders) -> &'static str {
     match readers {
         NbkReaders::NotChosen => "Review note",
@@ -377,6 +383,11 @@ pub fn question(ask: NbkAsk, without: &[String]) -> NbkQuestion {
             &[NotNow, Understood],
         ),
         NbkAsk::PayAgain => ("Both could go through", BOTH.into(), &[NotNow, PayAgain]),
+        NbkAsk::HighFee => (
+            "High network fee",
+            "It is 500 sat/vB or more, far above what is usual. Look at the network fee before you send.".into(),
+            &[NotNow, Understood],
+        ),
     };
     let answers = answers.iter().map(|a| NbkAnswerButton { answer: *a, label: answer_label(*a).into() }).collect();
     NbkQuestion { ask, title: title.into(), text, answers }

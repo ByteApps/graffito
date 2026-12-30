@@ -253,7 +253,7 @@ impl State {
                 open.open_all();
             }
         };
-        if std::thread::Builder::new().name("nbk-open".into()).spawn(work).is_err() {
+        if crate::app::pending::worker("nbk-open").spawn(work).is_err() {
             self.keys.nbk.close();
             self.keys.nbk.failed = Some(NbkStatus::NotReadable { why: NbkNotReadable::DiskRefused });
         }
@@ -343,7 +343,6 @@ impl State {
                     !ids.is_empty()
                 });
                 if let Some(number) = number {
-                    self.keys.nbk.write.told_of_lost(number);
                     self.act(number, Given::ToldOfLost(ids.iter().filter_map(|id| id_of(id)).collect()));
                 }
             }
@@ -471,7 +470,7 @@ impl State {
             }
         };
         // Without a thread `end` says that it ended.
-        std::thread::Builder::new().name("nbk-act".into()).spawn(work).is_ok()
+        crate::app::pending::worker("nbk-act").spawn(work).is_ok()
     }
 
     fn ask_for_address(&mut self) {
@@ -639,7 +638,7 @@ impl State {
                     std::thread::sleep(ASK_AGAIN);
                     post(&poster, move |st| st.notebooks_said(id, News::AskAgain(job, wait)));
                 };
-                if std::thread::Builder::new().name("nbk-wait".into()).spawn(sleep).is_err() {
+                if crate::app::pending::worker("nbk-wait").spawn(sleep).is_err() {
                     nbk.waiting.remove(&job);
                     nbk.did_not_run(job, NbkStatus::SearchStopped { own_node: true });
                 }
