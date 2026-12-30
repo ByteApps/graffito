@@ -1420,10 +1420,15 @@ impl Book {
         Ok(())
     }
 
-    /// Whether [`Self::give_up`] would do it. `false`: the server has had it since the book was
-    /// opened, or it is not in the journal.
-    pub fn may_give_up(&self, id: Txid) -> bool {
-        self.given_up(id).is_ok()
+    /// What [`Self::give_up`] would give up: this one and all other versions of it. What is built on
+    /// them is not said, as no server has that without them. `None`: it would refuse, because the
+    /// server has had one of them since the book was opened, or because it is not in the journal.
+    ///
+    /// That the server has never said to have one is no proof that it lacks it. So a caller offers
+    /// this only for those that the server has shown not to have.
+    pub fn versions_to_give_up(&self, id: Txid) -> Option<BTreeSet<Txid>> {
+        let up = self.given_up(id).ok()?.lost.into_iter().skip(self.state.lost.len());
+        Some(up.filter(|lost| lost.why == WhyLost::GivenUp).map(|lost| lost.entry.txid()).collect())
     }
 
     fn given_up(&self, id: Txid) -> Result<State, StoreError> {
@@ -1614,14 +1619,16 @@ impl Book {
     }
 
     /// Whether `id` is the last version of a transaction that the server has in an older version
-    /// only, and that one in no block: what was to take its place did not get there. It is as
+    /// only, and that one in no block that `scan` has seen: what was to take its place did not get
+    /// there. An older one that is not in the scan counts too: that shows no absence. It is as
     /// unsure as one of [`Self::not_sure`], and [`send_again`](crate::notebook_send::send_again)
     /// is the way out for both.
     pub fn older_one_waits(&self, id: &Txid, scan: &NotebookScan) -> bool {
         let journal = &self.state.journal;
         let Some(at) = journal.iter().position(|entry| entry.txid() == *id) else { return false };
         let version = |entry: &&Entry| rivals(&entry.tx, &journal[at].tx);
-        let waits = |entry: &Entry| scan.transactions.get(&entry.txid()).is_some_and(|tx| tx.height.is_none());
+        // A server that cannot say, or is behind, can leave it out of the scan and shows no absence.
+        let waits = |entry: &Entry| scan.transactions.get(&entry.txid()).is_none_or(|tx| tx.height.is_none());
         !self.server_has(id)
             && !journal[at + 1..].iter().any(|later| version(&later))
             && journal[..at].iter().filter(version).any(|older| self.server_has(&older.txid()) && waits(older))

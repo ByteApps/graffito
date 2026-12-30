@@ -11,7 +11,7 @@ class GoogleBackupWordsTest {
         .let { File(it, "graffito-shell/src/copy.rs").readText() }
 
     private fun shells(name: String) =
-        Regex("""const $name: &str =\s*"((?:[^"\\]|\\.)*)";""").find(copy)?.groupValues?.get(1)?.replace("\\\"", "\"")
+        Regex("""const $name: &str =\s*"((?:[^"\\]|\\.)*)";""").find(copy)?.groupValues?.get(1)?.replace("\\\"", "\"")?.replace("\\n", "\n")
 
     @Test fun everyTextIsTheShellsConstantOfTheSameName() {
         val ours = GoogleBackupWords::class.java.declaredFields.filter { it.type == String::class.java }

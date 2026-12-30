@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performTextReplacement
 import com.byteapps.graffito.ui.ScreenViews
+import com.byteapps.graffito.ui.screens.DIALOG_TEXT_MORE
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -81,18 +82,49 @@ class GoogleBackupLargeFontTest {
         s.openBackupInfo()
         // Its end is the sentence about the risk.
         org.junit.Assert.assertTrue("Google may get the copy without end-to-end encryption" in on.ui.cloudBackupInfo)
-        s.scrollToTheEnd(isDialog(), on.ui.cloudBackupInfo)
+        val risk = paragraphs(on.ui.cloudBackupInfo).last()
+        s.scrollToTheEnd(isDialog(), risk)
         rule.onNodeWithText("Close").settledClick(rule)
-        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasText(on.ui.cloudBackupInfo)).fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasText(risk)).fetchSemanticsNodes().isEmpty() }
     }
 
-    /** An erase says each of its lines in the bar at the bottom, and the list still ends above it. */
+    /** The choice is on and the switch shows off: the hint, its detail with the risk and the button under it. */
+    @Test fun theChoiceIsOnAndNotReady() {
+        val v = s.fixture("settings-google-on-not-ready")
+        launch(v)
+        s.openBackupInfo()
+        s.scrollToTheEnd(isDialog(), paragraphs(v.ui.cloudBackupInfo).last())
+        rule.onNodeWithText("Close").settledClick(rule)
+        s.tap(Ids.KEEP_CLOUD_BACKUP_OFF, ui(UiAction.KeepCloudBackupOff))
+    }
+
+    /** A dialog's text that goes on below says so with an arrow, all of it in sight; at the end there is none, and a short text has none. */
+    @Test fun aLongDialogTextShowsThatMoreIsBelow() {
+        val v = s.fixture("settings-google-removing-no-lock")
+        launch(v)
+        s.openBackupInfo()
+        rule.waitUntil(WAIT_MS) { s.count(DIALOG_TEXT_MORE) == 1 }
+        val arrow = rule.onNodeWithTag(DIALOG_TEXT_MORE).fetchSemanticsNode()
+        org.junit.Assert.assertEquals("the whole arrow is in sight", arrow.size.height.toFloat(), arrow.boundsInWindow.height, 1f)
+        org.junit.Assert.assertTrue("over the button", arrow.boundsInWindow.bottom <= rule.onNodeWithText("Close").fetchSemanticsNode().boundsInWindow.top)
+        s.scrollToTheEnd(isDialog(), paragraphs(v.ui.cloudBackupInfo).last())
+        rule.waitUntil(WAIT_MS) { s.count(DIALOG_TEXT_MORE) == 0 }
+        rule.onNodeWithText("Close").settledClick(rule)
+        s.show(v.copy(ui = v.ui.copy(cloudBackupInfo = "Short.")))
+        s.openBackupInfo()
+        rule.onNodeWithText("Short.").assertIsDisplayed()
+        org.junit.Assert.assertEquals(0, s.count(DIALOG_TEXT_MORE))
+        rule.onNodeWithText("Close").settledClick(rule)
+    }
+
+    /** An erase says each of its lines in the pinned bar, and the list still ends above it. */
     @Test fun theLinesOfAnErase() {
         launch("settings-erase-checking")
         for (name in listOf("checking", "too-long", "not-saved", "not-confirmed").map { "settings-erase-$it" }) {
             val v = s.fixture(name)
             s.show(v)
             s.assertWhollyShown(v.ui.status)
+            s.assertEndsAboveTheStatus(Ids.OPEN_ACCOUNT_PICKER)
             s.tap(Ids.OPEN_RESET_CONFIRM, ui(UiAction.OpenResetConfirm))
         }
     }
@@ -177,11 +209,13 @@ class GoogleBackupLargeFontTest {
         s.tap(Ids.CANCEL_CLOUD_BACKUP_QUESTION, ui(UiAction.CancelCloudBackupQuestion))
     }
 
-    @Test fun aDifferentKeyWithTheBackupOn() {
-        launch(s.fixture("settings-google-on").copy(modals = listOf(Modal.RESET_CONFIRM)))
-        s.scrollToTheEnd(Ids.MODAL_RESET_CONFIRM, "This removes the key from this phone now. Graffito then removes it from this phone's Google backup; keep Graffito installed until Welcome stops saying so. Your notes and funds stay on the chain; import the same key to get them back.")
-        s.tap(Ids.RESET_IDENTITY, Action.Modals(ModalsAction.ResetIdentity))
-        rule.onNode(hasText("Cancel")).settledClick(rule)
+    @Test fun aDifferentKeyWithACopyAndWithout() {
+        for ((name, last) in listOf("settings-google-on" to RESET_WITH_A_COPY.last(), "settings-google-off" to "Your notes and funds stay on the chain. Import the same keys to get them back.")) {
+            launch(s.fixture(name).copy(modals = listOf(Modal.RESET_CONFIRM)))
+            s.scrollToTheEnd(Ids.MODAL_RESET_CONFIRM, last)
+            s.tap(Ids.RESET_IDENTITY, Action.Modals(ModalsAction.ResetIdentity))
+            s.tap(Ids.NAV_BACK, ui(UiAction.NavBack), "Cancel")
+        }
     }
 
     /** With the keyboard up as well: the account is typed by a tap on the field. */

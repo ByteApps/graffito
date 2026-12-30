@@ -527,7 +527,7 @@ Views {
         import_question_text: "",
         cloud_backup_label: "Back up to your Google Account",
         cloud_backup_note: "Google backup is off: this phone has no screen lock, so your key's copy in this phone's Google backup is being removed. Set a screen lock and it turns back on.",
-        cloud_backup_info: "To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy.",
+        cloud_backup_info: "Uninstalling Graffito doesn't remove the copy in this phone's Google backup: wait until Graffito says the copy was removed. The online copy goes with the phone's next backup after that. Once Google backup is on again, you'll need the same Google Account and this phone's screen lock to get your key back on a new phone.\n\nIf you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy.",
         cloud_backup_removing: true,
         cloud_backup_can_set_lock: true,
         cloud_backup_can_keep_off: true,
@@ -542,6 +542,7 @@ Views {
         restore_refused: "",
         restore_confirming: false,
         cloud_backup_copy_may_be_there: true,
+        status_erase_failed: false,
     },
     modals: ModalsView {
         ready: true,

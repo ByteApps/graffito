@@ -692,7 +692,7 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
         // Removed because the screen lock is gone; the choice is still on.
         "settings-google-removing-no-lock" => {
             google_switch(v, Settings, false, false, GOOGLE_REMOVING_NO_LOCK);
-            v.ui.cloud_backup_info = GOOGLE_ON_SETTINGS_DETAIL.into();
+            v.ui.cloud_backup_info = GOOGLE_ON_NO_LOCK_DETAIL.into();
             v.ui.cloud_backup_removing = true;
             v.ui.cloud_backup_can_set_lock = true;
             v.ui.cloud_backup_can_keep_off = true;
@@ -718,6 +718,7 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
                 _ => KEYS_NOT_ERASED,
             }
             .into();
+            v.ui.status_erase_failed = is_failed_erase(&v.ui.status);
         }
         "modal-ask-google-backup" | "modal-ask-google-backup-copy-there" => {
             let there = name == "modal-ask-google-backup-copy-there";
@@ -728,8 +729,8 @@ fn google_backup(v: &mut Views, name: &str) -> bool {
         }
         _ => return false,
     }
-    // As the shell says it: with a wallet open, unless the entry is known to hold no copy.
-    let no_copy = ["settings-google-off", "settings-google-off-no-lock", "settings-google-off-not-ready", "settings-google-removed",
+    // As the shell says it: with a wallet open, unless it is known that there is no copy and none was removed here.
+    let no_copy = ["settings-google-off", "settings-google-off-no-lock", "settings-google-off-not-ready",
         "settings-google-different-key", "modal-replace-google-backup", "modal-remove-other-google-backup", "modal-ask-google-backup"];
     v.ui.cloud_backup_copy_may_be_there = !matches!(v.ui.screen, BackupWords | ImportKey) && !no_copy.contains(&name);
     true

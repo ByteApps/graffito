@@ -543,6 +543,7 @@ Views {
         restore_refused: "",
         restore_confirming: false,
         cloud_backup_copy_may_be_there: false,
+        status_erase_failed: false,
     },
     modals: ModalsView {
         ready: true,

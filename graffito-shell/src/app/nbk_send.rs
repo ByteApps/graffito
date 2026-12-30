@@ -17,6 +17,7 @@ use app_core::notes_core::note_format::card::Card;
 use app_core::notes_core::note_format::card_record::Present;
 use app_core::notes_core::note_format::coins::Place;
 use app_core::notes_core::note_format::parse::ParsedTx;
+use app_core::notebook_store::Entry;
 use app_core::notes_core::note_format::shape::Class;
 use app_core::notes_core::note_format::read::Note;
 use app_core::notes_core::note_format::text::clean_text;
@@ -546,8 +547,8 @@ impl Open {
         println!("cb: nbk send {state:?}");
         self.say(News::Sent(id.into(), state));
         let _ = self.with_held(number, |held| {
-            let Held { keys, book: HeldBook::Good(book), scan, missing, .. } = held else { return Ok(()) };
-            let now = Box::new(FromBook::new(book, scan.as_ref(), keys.notebook(), missing.as_ref()));
+            let Held { keys, book: HeldBook::Good(book), scan, not_there, .. } = held else { return Ok(()) };
+            let now = Box::new(FromBook::new(book, scan.as_ref(), keys.notebook(), not_there));
             self.say(News::Did(Did::Book { number, now, whole: false })); // and then the shell looks once
             Ok(())
         });

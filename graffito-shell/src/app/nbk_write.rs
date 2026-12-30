@@ -757,7 +757,8 @@ impl State {
             match open_client(&url, network, login.creds_for(&url)) {
                 Ok(net) => {
                     let watch = |_: &[&Notebook]| Ok(());
-                    open.send(&Server { net: &net, watch: &watch, own_node, chosen: false }, number, turn, &sends);
+                    let (searches, height) = (|| super::node_searches(&net), || super::complete_height(&net));
+                    open.send(&Server { net: &net, watch: &watch, searches: &searches, height: &height, own_node, chosen: false }, number, turn, &sends);
                 }
                 Err(_) => {
                     open.drop_review(number, turn);

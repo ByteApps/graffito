@@ -527,7 +527,7 @@ Views {
         import_question_text: "",
         cloud_backup_label: "Back up to your Google Account",
         cloud_backup_note: "Saved at this phone's next Google backup. Graffito can't see when that happens.",
-        cloud_backup_info: "To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. If you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy.",
+        cloud_backup_info: "To get your key back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn Google backup off first, and wait until it says the copy was removed.\n\nIf you remove this phone's screen lock, or while Google backup isn't ready, Google may get the copy without end-to-end encryption. If you remove the lock, open Graffito soon after, so that it can remove the copy.",
         cloud_backup_removing: false,
         cloud_backup_can_set_lock: false,
         cloud_backup_can_keep_off: false,
@@ -542,6 +542,7 @@ Views {
         restore_refused: "",
         restore_confirming: false,
         cloud_backup_copy_may_be_there: true,
+        status_erase_failed: true,
     },
     modals: ModalsView {
         ready: true,

@@ -1020,7 +1020,7 @@ fn a_send_of_another_turn_leaves_the_bytes_of_this_one() {
     let (id, open) = (c.r().id.clone(), c.open());
     let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
     let watch = |_: &[&Notebook]| Ok(());
-    let server = super::super::super::nbk_work::Server { net: &net, watch: &watch, own_node: false, chosen: false };
+    let server = super::super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, own_node: false, chosen: false };
     open.send(&server, 0, 0, &id);
     open.send(&server, 0, u64::MAX, &id);
     drop(open);
@@ -1213,4 +1213,129 @@ fn a_server_that_hides_the_coin_gets_no_second_version() {
     c.until("the review", |c| !c.r().id.is_empty());
     c.sends();
     assert_eq!(c.s().state, NbkSending::Taken);
+}
+
+// --- where writing meets what a lock and an absence are ---
+
+/// A send has the vault while it writes the book, and the lock does not wait for that. The keys and
+/// what else was signed go when the write ends; nothing is saved and nothing goes out.
+#[test]
+fn a_lock_while_a_send_has_the_vault_leaves_no_key() {
+    for erase in [false, true] {
+        let mut c = writing();
+        c.types(TEXT);
+        c.reviews();
+        let (id, open, files) = (c.r().id.clone(), c.open(), c.files());
+        assert_eq!(open.kept(), Some(1));
+        let disk = hold_disk();
+        c.app.tap(NbkAction::Send(id));
+        c.until("it waits for the disk", |_| open.kept().is_none());
+        c.leaves();
+        assert_eq!(open.kept(), None, "the lock waited");
+        drop(disk);
+        c.until("the write ends", |_| open.kept().is_some());
+        assert_eq!(open.kept(), Some(0));
+        if erase {
+            c.erases();
+        }
+        let last = Arc::downgrade(&open);
+        drop(open);
+        c.until("no worker has the keys", |_| last.upgrade().is_none());
+        assert_eq!((c.server.asked_for(POSTED), c.files()), (0, if erase { BTreeMap::new() } else { files }));
+    }
+}
+
+/// The same after the save: the look at the end of a send takes the vault again, and not after a lock.
+#[test]
+fn a_lock_after_the_save_leaves_no_key_with_the_send() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    let open = c.open();
+    c.server.holds(Some(POSTED));
+    c.app.tap(NbkAction::Send(c.r().id.clone()));
+    c.until("it is given to the server", |c| c.server.asked_for(POSTED) == 1);
+    assert_eq!(open.kept(), Some(1));
+    c.leaves();
+    assert_eq!(open.kept(), Some(0), "the send has only the bytes");
+    c.server.holds(None);
+    let last = Arc::downgrade(&open);
+    drop(open);
+    c.until("no worker has the keys", |_| last.upgrade().is_none());
+}
+
+/// A note was lost to the own card, and the owner was told. Then the card is gone from the chain and
+/// is let go. The note may still arrive, now more than before: the next one asks, also after a lock.
+#[test]
+fn a_told_loss_is_asked_about_after_what_ended_it_was_let_go() {
+    let mut c = found();
+    let signed = c.has_signed();
+    let card = own_card(&c.server, app_core::notebook_cards::RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.lost(), [(txid(&signed), NbkWhyLost::CoinSpent { confirmations: 10 })]);
+    c.does(NbkAction::ToldOfLost(vec![txid(&signed)]));
+    c.server.lacks(&card);
+    c.does(NbkAction::SearchAgain(0));
+    let missing = c.page().missing.clone();
+    assert_eq!(missing.steps, [txid(&card)]);
+    let keys: Vec<_> = missing.cards.into_iter().map(|card| card.key).collect();
+    c.does(NbkAction::LetGoMissing(missing.steps, keys.clone()));
+    c.does(NbkAction::ToldOfCards(keys));
+    assert!(c.page().missing == NbkMissing::default() && c.lost().is_empty() && c.page().waiting.is_empty());
+    for locked in [false, true] {
+        if locked {
+            c.leaves();
+            c.comes_back();
+            c.unlocks();
+            c.app.tap(NbkAction::Open(0));
+        }
+        c.does(NbkAction::WriteNote);
+        c.types(TEXT);
+        c.app.tap(NbkAction::ReviewNote);
+        assert_eq!((c.at(), c.w().question.ask), (Route::NbkWrite, NbkAsk::PayAgain), "{locked}");
+        c.says(NbkAsk::PayAgain, NbkAnswer::NotNow);
+        c.back();
+    }
+    c.does(NbkAction::WriteNote);
+    c.types(TEXT);
+    c.app.tap(NbkAction::ReviewNote);
+    c.says(NbkAsk::PayAgain, NbkAnswer::PayAgain);
+    c.until("the review", |c| !c.r().id.is_empty());
+    c.sends();
+    assert_eq!((c.s().state, c.server.sent().len()), (NbkSending::Taken, 1));
+}
+
+/// The server refused the higher fee, and later it cannot say any more what it has: that shows no
+/// absence of the older one. The new one is still not sent, is not given up, and goes again.
+#[test]
+fn a_higher_fee_that_was_refused_is_not_sent_for_a_server_that_cannot_say() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    let old = c.sends();
+    c.app.tap(NbkAction::Faster(old.clone()));
+    c.until("what it cost", |c| c.app.st.view.nbk_faster.old_fee.is_some() && c.still());
+    c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Fast));
+    c.reviews();
+    c.server.takes(Takes::Refuses);
+    let new = c.sends();
+    let first = c.server.sent()[0].clone();
+    c.server.is_blind(true);
+    c.server.hides(Some(&first));
+    c.does(NbkAction::SearchAgain(0));
+    let of = |c: &Case, id: &str| c.page().waiting.iter().find(|w| w.id == id).map(|w| (w.sent, w.offer, w.give_up)).unwrap();
+    assert_eq!(of(&c, &new), (false, NbkOffer::SendAgain, NbkGiveUp::NotOffered), "{:?}", c.page().waiting);
+    assert_eq!((c.s().state, c.s().again_button.as_str()), (NbkSending::ServerRefused, "Send again"));
+    c.does(NbkAction::GiveUp(new.clone()));
+    assert!(c.lost().is_empty());
+    c.server.takes(Takes::Yes);
+    c.app.tap(NbkAction::SendAgain(new));
+    c.until("the review", |c| !c.r().id.is_empty());
+    c.server.is_blind(false);
+    c.server.hides(None);
+    c.sends();
+    assert_eq!(c.s().state, NbkSending::Taken);
+    let sent = c.server.sent();
+    assert!(sent.iter().all(|tx| inputs(tx) == inputs(&first)));
 }

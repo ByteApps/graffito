@@ -262,6 +262,7 @@ mod routing {
                 Outcome::ImportKey(k) => {
                     s.view.import_key.import_notice = "".into();
                     s.view.import_key.import_text = k.clone();
+                    s.import_arrived = true;
                     s.effects.push(Effect::Invoke(ImportKeyAction::ImportChanged(k).into()));
                 }
                 Outcome::ImportUnreadable => {
