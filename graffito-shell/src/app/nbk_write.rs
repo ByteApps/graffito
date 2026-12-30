@@ -19,7 +19,7 @@ use crate::secret::Secret;
 /// What nodes relay by default, in sats for 1,000 vB.
 const LEAST_RATE: u64 = 1_000;
 
-/// A saved contact, as far as a note needs it. Nothing fills these yet: contacts come later.
+/// A saved contact, as far as a note needs it ([`State::set_people`]).
 #[derive(Clone)]
 pub(super) struct Person {
     pub number: u32,
@@ -138,6 +138,8 @@ struct Sending {
     number: u32,
     id: String,
     draft: Option<Writing>,
+    /// It is no note: its page is that of the own card.
+    is_step: bool,
 }
 
 #[derive(Default)]
@@ -172,7 +174,14 @@ impl Writes {
     /// Nothing that was typed is left.
     pub fn lock(&mut self) {
         self.page = None;
+        self.people.clear();
         self.close();
+    }
+
+    /// The number of a new wish: no other one of a note or a card has it.
+    pub fn next_turn(&mut self) -> u64 {
+        self.turn += 1;
+        self.turn
     }
 
     pub fn told_of_lost(&mut self, number: u32) {
@@ -444,10 +453,31 @@ impl State {
         self.price_draft();
     }
 
+    /// The contacts are these now. What was sealed for another card of somebody goes, and the page
+    /// says to look again.
+    pub(super) fn set_people(&mut self, people: Vec<Person>) {
+        let writes = &mut self.keys.nbk.write;
+        writes.people = people;
+        let sealed = writes.reviewed.as_ref().map(|r| &r.cards).or(writes.making.as_ref().map(|m| &m.cards));
+        if sealed.is_some_and(|cards| writes.cards(cards.iter().map(|(contact, _)| *contact)) != *cards) {
+            let on_review = self.view.ui.screen == Route::NbkReview;
+            self.drop_review();
+            if on_review {
+                self.refuse_review(NbkRefused::LookAgain);
+            } else if let Some(page) = &mut self.keys.nbk.write.page {
+                page.refused = Some(NbkRefused::LookAgain);
+            }
+        }
+        if let Some(page) = &mut self.keys.nbk.write.page {
+            page.version += 1;
+        }
+        self.price_draft();
+    }
+
     // --- the review ---
 
     /// Why the notebook takes no new note now.
-    fn notebook_waits(&self, number: u32, private_to_contacts: bool) -> Option<NbkRefused> {
+    pub(super) fn notebook_waits(&self, number: u32, private_to_contacts: bool) -> Option<NbkRefused> {
         let nbk = &self.keys.nbk;
         match nbk.closed() {
             Some(NbkStatus::NotReadable { why: NbkNotReadable::Locked }) => return Some(NbkRefused::Locked),
@@ -600,12 +630,12 @@ impl State {
         }
     }
 
-    fn drop_bytes(&self, number: u32, turn: u64) {
+    pub(super) fn drop_bytes(&self, number: u32, turn: u64) {
         self.beside("nbk-drop", move |open| open.drop_review(number, turn));
     }
 
     /// `work` on a thread of its own: it reads or writes on the disk. `false`: there is none.
-    fn beside(&self, name: &str, work: impl FnOnce(&Open) + Send + 'static) -> bool {
+    pub(super) fn beside(&self, name: &str, work: impl FnOnce(&Open) + Send + 'static) -> bool {
         let nbk = &self.keys.nbk;
         let Some(Unlocked(open)) = nbk.open.as_ref().filter(|_| nbk.ready) else { return false };
         let open = Arc::downgrade(open);
@@ -702,7 +732,6 @@ impl State {
         }
         let Some(Reviewed { turn, number, cards }) = self.keys.nbk.write.reviewed.take() else { return };
         let writes = &self.keys.nbk.write;
-        let network = self.network;
         let same_cards = writes.cards(cards.iter().map(|(contact, _)| *contact)) == cards;
         let Some(url) = self.base_url().filter(|_| same_cards) else {
             self.drop_bytes(number, turn);
@@ -710,13 +739,19 @@ impl State {
             return;
         };
         let review = std::mem::take(&mut *self.view.nbk_review);
+        self.give_to_server(url, number, turn, &review, false);
+    }
+
+    /// What `review` was made of goes out, once. The page after sending says how it ended.
+    pub(super) fn give_to_server(&mut self, url: String, number: u32, turn: u64, review: &NbkReviewView, is_step: bool) {
+        let (id, network) = (review.id.as_str(), self.network);
         let (title, body, _) = text::sending(NbkSending::Sending);
         self.view.nbk_sent = NbkSentView {
             number,
             name: review.name.clone(),
             id: id.into(),
             what: sent(&review.what),
-            paid: paid(&review),
+            paid: paid(review),
             state: NbkSending::Sending,
             title: title.into(),
             text: body.into(),
@@ -724,11 +759,11 @@ impl State {
         };
         self.view.ui.screen = Route::NbkSent;
         let writes = &mut self.keys.nbk.write;
-        let draft = writes.page.take_if(|_| review.of == NbkReviewOf::NewNote);
+        let draft = writes.page.take_if(|_| !is_step && review.of == NbkReviewOf::NewNote);
         if draft.is_some() {
             self.view.nbk_write = NbkWriteView::default(); // the client empties its fields
         }
-        writes.sending = Some(Sending { number, id: id.into(), draft });
+        writes.sending = Some(Sending { number, id: id.into(), draft, is_step });
 
         let login = self.core_rpc_login_source(network);
         let own_node = core_node_key(&url).is_some();
@@ -755,7 +790,11 @@ impl State {
     /// The book did not take it, so nothing went out. The draft is there again.
     pub(super) fn not_sent(&mut self, id: &str, why: NbkRefused) {
         let writes = &mut self.keys.nbk.write;
-        let Some(Sending { number, draft, .. }) = writes.sending.take_if(|sending| sending.id == id) else { return };
+        let Some(Sending { number, draft, is_step, .. }) = writes.sending.take_if(|sending| sending.id == id) else { return };
+        if is_step {
+            self.view.nbk_sent = NbkSentView::default();
+            return self.step_not_sent(why);
+        }
         if writes.page.is_none() {
             writes.page = draft;
         }

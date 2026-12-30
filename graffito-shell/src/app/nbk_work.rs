@@ -20,18 +20,20 @@ use app_core::notebook_state::{
     cards_after_restore, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, Unlocked,
 };
 use app_core::notebook_store::{
-    Answer, Book, Entry, Files, Index, IndexRow, Missing, Opened, Read, Restoring, Slot, StoreError, WhyRestore,
+    Answer, Book, Contacts, Entry, Files, Index, IndexRow, Missing, Opened, Read, Restoring, Slot, StoreError, WhyRestore,
 };
 use app_core::notes_core::note_format::own_cards::OwnCards;
 use app_core::notes_core::note_format::parse::{split_outpoint, Outpoint, Txid};
 use app_core::notes_core::Network;
 use app_core::Error;
 
-use super::nbk_facts::{id_text, is_in_a_block, sats_of, Facts};
+use super::nbk_facts::{id_text, is_in_a_block, proof_of, sats_of, Facts};
 use super::pending::{post, Poster};
 use super::seed_cell::WeakCell;
 use super::State;
-use crate::view::{NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkWhyNoNew};
+use crate::view::{
+    NbkNoCard, NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkStepReviewView, NbkWhyNoNew,
+};
 
 /// What the owner does with a notebook.
 #[path = "nbk_acts.rs"]
@@ -42,6 +44,16 @@ pub(in crate::app) use acts::{next_number, Act, ActEnd, Did, Given, Shown, What}
 #[path = "nbk_send.rs"]
 mod send;
 pub(in crate::app) use send::{Draft, Make, Priced, Rates, Wanted, Whom};
+
+/// The contacts: their file, and a card that came in.
+#[path = "nbk_people.rs"]
+mod people;
+pub(in crate::app) use people::{CardGiven, CardLook, Given as GivenCard, Known, People};
+
+/// The own card: handed over, and recorded.
+#[path = "nbk_own.rs"]
+mod own;
+pub(in crate::app) use own::{NewCardWanted, OwnCardPage};
 
 /// How often a scan is made again because the book changed or a card was not found.
 const TRIES: usize = 3;
@@ -81,6 +93,12 @@ pub(in crate::app) enum Job {
     Write(u32),
     /// Signs what [`Open::says_wanted`] has, for the owner to look at.
     Review(u32),
+    /// The own card of this notebook, to be handed over.
+    OwnCard(u32),
+    /// Signs the card of [`Open::says_new_card`], for the owner to look at.
+    ReviewCard(u32),
+    /// Looks at the card of [`Open::says_card_given`] with this notebook.
+    Card(u32),
 }
 
 /// Why a job, or a part of it, did not end as it should.
@@ -165,6 +183,16 @@ pub(in crate::app) enum News {
     /// This was not saved, so it was not sent.
     NotSent(String, NbkRefused),
     Sent(String, NbkSending),
+    /// The contacts as they are now.
+    People(People),
+    /// What the owner said of a contact was not saved.
+    PeopleNotSaved(NbkNotReadable),
+    /// What became of a card that was given, by the number of that look.
+    CardLooked(u64, Box<CardLook>),
+    CardAdded(u64, u32),
+    OwnCard(u32, Box<OwnCardPage>),
+    /// What came of a [`NewCardWanted`], by its number.
+    CardReviewed(u64, Result<Box<NbkStepReviewView>, NbkNoCard>),
     /// The last word of every [`Act`].
     Acted(Act),
     /// The last word of every job, also of one that never ran. `None`: the status of the list
@@ -270,6 +298,7 @@ struct Vault {
     files: Option<Files>,
     index: Index,
     slot: Option<Slot<Index>>,
+    people: people::Held,
     /// In boxes: one that is taken out leaves no key bytes behind.
     held: BTreeMap<u32, Box<Held>>,
     /// Those that a job has taken out ([`Open::take`]).
@@ -322,6 +351,9 @@ struct Said {
     cards: BTreeMap<u32, String>,
     /// What to sign, with its text and password.
     wanted: Option<Wanted>,
+    /// A card that somebody gave to the owner.
+    card: Option<CardGiven>,
+    new_card: Option<NewCardWanted>,
 }
 
 /// What a scan starts from. Nothing of it is secret.
@@ -439,12 +471,18 @@ impl Open {
             }
             Read::Newer => return Err(Trouble::Newer),
         };
+        vault.people = people::Held::open(&files, &self.material()?, self.about.network)?;
+        self.say(News::People(vault.people.shown()));
         let mut facts = Vec::new();
         if !index.notebooks.is_empty() {
             let material = self.material()?;
             for row in &index.notebooks {
                 let held = self.open_one(&files, &material, row.number)?;
-                facts.push(Facts::from_disk(row, held.scan.as_ref(), held.status()));
+                let mut known = Facts::from_disk(row, held.scan.as_ref(), held.status());
+                if let HeldBook::Good(book) = &held.book {
+                    (known.proof, known.own_card) = proof_of(book);
+                }
+                facts.push(known);
                 vault.held.insert(row.number, Box::new(held));
             }
         }
@@ -473,6 +511,9 @@ impl Open {
                 self.review(server);
                 return;
             }
+            Job::OwnCard(number) => self.own_card(server, number),
+            Job::ReviewCard(_) => self.review_card(server),
+            Job::Card(number) => self.look_at_cards(server, number),
             Job::Create => {
                 self.say(News::Made(self.create(server)));
                 return;
@@ -492,6 +533,9 @@ impl Open {
             (Job::Create, _) => self.say(News::Made(Err(acts::no_new(&why)))),
             (Job::List | Job::Further, _) => end.list = status,
             (Job::Review(_), _) => self.no_review(&why),
+            (Job::OwnCard(number), _) => self.no_own_card(number),
+            (Job::ReviewCard(_), _) => self.no_review_of_card(&why),
+            (Job::Card(_), _) => self.no_look_at_card(),
             (Job::One { number, .. } | Job::Write(number), Some(status)) => self.say(News::Failed(number, status)),
             (Job::One { .. } | Job::Write(_), None) => {}
         }
@@ -822,9 +866,10 @@ impl Open {
         let answers = answers(&net, book, scan, before.as_ref()).map_err(|why| self.failed(why))?;
         or_shown(book.answer(keys, &answers), &mut refused)?;
         let typed = self.says().cards.remove(&number);
-        let mut refresh = |book: &mut Book| {
+        let mut contacts = self.people()?;
+        let mut refresh = |book: &mut Book, contacts: &Contacts| {
             let unlocked = Unlocked { keys, own, book };
-            let state = session.refresh(&net, scan, unlocked, &[], typed.as_deref()).map_err(|_| self.no_answer())?;
+            let state = session.refresh(&net, scan, unlocked, contacts.all(), typed.as_deref()).map_err(|_| self.no_answer())?;
             match state.cards {
                 CardList::NotKnown(CardsNotKnown::Store(why @ (StoreError::Changed | StoreError::Shut))) => {
                     Err(Trouble::from(why))
@@ -832,13 +877,18 @@ impl Open {
                 _ => Ok(state),
             }
         };
-        let mut state = refresh(book)?;
+        let mut state = refresh(book, &contacts)?;
         for _ in 1..ROUNDS {
             self.go_on()?;
-            if !state.unfinished {
+            // Saved before the facts are said: who sent a note goes by the cards that are held.
+            let others = match self.takes_over(&state, &mut contacts) {
+                Err(Trouble::Store(why)) => { refused = Some(why); false }
+                others => others?,
+            };
+            if !state.unfinished && !others {
                 break;
             }
-            state = refresh(book)?;
+            state = refresh(book, &contacts)?;
         }
         self.go_on()?;
         if lacks_a_card(&state) && !whole {
@@ -1144,3 +1194,5 @@ fn after_the_book() {
 
 #[cfg(test)]
 pub(in crate::app) use send::AfterSave;
+#[cfg(test)]
+pub(in crate::app) use people::chain_now;

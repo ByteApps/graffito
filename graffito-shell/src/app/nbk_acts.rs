@@ -28,6 +28,7 @@ pub(in crate::app) enum What {
     ToldOfLost,
     ToldOfCards,
     LetGoMissing,
+    Proof,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +46,8 @@ pub(in crate::app) enum Given {
     ToldOfLost(Vec<Txid>),
     ToldOfCards(Vec<CardHash>),
     LetGoMissing(Vec<Txid>, Vec<CardHash>),
+    /// The sender proof on or off.
+    Proof(bool),
 }
 
 impl Given {
@@ -57,6 +60,7 @@ impl Given {
             Given::ToldOfLost(_) => What::ToldOfLost,
             Given::ToldOfCards(_) => What::ToldOfCards,
             Given::LetGoMissing(..) => What::LetGoMissing,
+            Given::Proof(_) => What::Proof,
         }
     }
 }
@@ -201,6 +205,10 @@ impl Open {
             Given::ToldOfCards(cards) => self.change_book(number, false, |held| {
                 let (keys, book) = good_book(held)?;
                 Ok(book.told_of_cards(keys, &cards)?)
+            }),
+            Given::Proof(on) => self.change_book(number, false, |held| {
+                let (keys, book) = good_book(held)?;
+                Ok(book.set_proof(keys, on)?)
             }),
             Given::LetGoMissing(steps, cards) => self.change_book(number, true, |held| {
                 // Exactly these, or nothing: then the search that follows says what is missing.

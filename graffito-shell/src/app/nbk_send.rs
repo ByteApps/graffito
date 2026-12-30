@@ -1,5 +1,5 @@
 //! What the workers do for writing in a new notebook: price what is typed, make and read the
-//! signed bytes, and send them. The signed bytes ([`Prepared`]) stay here, in the notebook that
+//! signed bytes, and send them. The signed bytes ([`Made`]) stay here, in the notebook that
 //! they are of: the shell thread has only the page that was read from them, and a number to send
 //! them by. They go with the notebook at the lock.
 //!
@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use app_core::notebook_account::CHANGE;
 use app_core::notebook_confirm::{Paid, What as Is};
 use app_core::notebook_scan::Whose;
-use app_core::notebook_send::{self as engine, Before, NewNote, Prepared, Refusal, To, Writer};
+use app_core::notebook_send::{self as engine, Before, NewNote, Refusal, To, Writer};
 use app_core::notes_core::bundle::FeeRates;
 use app_core::notes_core::note_format::build::FeeRate;
 use app_core::notes_core::note_format::card::Card;
@@ -23,6 +23,7 @@ use app_core::notes_core::note_format::text::clean_text;
 use app_core::notes_core::pq::PwCost;
 
 use super::acts::good_book;
+use super::own::Made;
 use super::super::nbk_facts::{no_answer, store_refused, FromBook};
 use super::super::nbk_review::{page, refused, Beside};
 use super::*;
@@ -75,10 +76,10 @@ pub(in crate::app) struct Wanted {
 
 /// Signed, and not given out.
 pub(super) struct Ready {
-    turn: u64,
-    made: Prepared,
+    pub(super) turn: u64,
+    pub(super) made: Made,
     /// Whether the notes carried the sender proof when it was made.
-    proof: bool,
+    pub(super) proof: bool,
 }
 
 /// What a note would cost.
@@ -93,13 +94,13 @@ pub(in crate::app) struct Priced {
 /// Sats for 1,000 vB: economy, usual, fast.
 pub(in crate::app) type Rates = [u64; 3];
 
-fn rates(of: &FeeRates) -> Rates {
+pub(super) fn rates(of: &FeeRates) -> Rates {
     // Without an estimate the least that is relayed.
     [of.economy, of.hour, of.fastest].map(|per_vb| ((per_vb * 1_000.0).ceil() as u64).max(1_000))
 }
 
 /// What the notebook knows of others before it is taken out.
-struct Around {
+pub(super) struct Around {
     /// Scripts of this person in other notebooks.
     own: Vec<(Vec<u8>, Notebook, Place)>,
     /// Scripts that own transactions paid, without what is replaced.
@@ -129,7 +130,7 @@ impl Transport for Heard<'_> {
 }
 
 /// `None`: the job is over, and nobody hears it.
-fn why_not(why: &Trouble) -> Option<NbkRefused> {
+pub(super) fn why_not(why: &Trouble) -> Option<NbkRefused> {
     Some(match why {
         Trouble::Over => return None,
         Trouble::Unreachable | Trouble::Stopped | Trouble::NodeBusy(_) | Trouble::NodeCannot(_) => NbkRefused::ServerMissing,
@@ -167,8 +168,19 @@ fn with_writer<T: Transport, R>(
     names: &[(Vec<u8>, String)],
     work: impl FnOnce(&Writer<'_, T>, &mut Book) -> R,
 ) -> Result<R, Trouble> {
+    with_writer_and_cards(net, material, held, around, names, |writer, _, book| work(writer, book))
+}
+
+pub(super) fn with_writer_and_cards<T: Transport, R>(
+    net: &ChainClient<T>,
+    material: &KeyMaterial,
+    held: &mut Held,
+    around: &Around,
+    names: &[(Vec<u8>, String)],
+    work: impl FnOnce(&Writer<'_, T>, &OwnCards, &mut Book) -> R,
+) -> Result<R, Trouble> {
     good_book(held)?;
-    let Held { keys, session, book: HeldBook::Good(book), scan: Some(scan), state: Some(state), .. } = held else {
+    let Held { keys, own: cards, session, book: HeldBook::Good(book), scan: Some(scan), state: Some(state), .. } = held else {
         return Err(Trouble::NoAnswer);
     };
     let own = |script: &[u8]| {
@@ -177,7 +189,7 @@ fn with_writer<T: Transport, R>(
     };
     let contact = |script: &[u8]| names.iter().find(|(of, _)| of == script).map(|(_, name)| name.clone());
     let writer = Writer { net, material, keys, session, state, scan, own: &own, contact: &contact };
-    Ok(work(&writer, book))
+    Ok(work(&writer, cards, book))
 }
 
 impl Open {
@@ -208,7 +220,7 @@ impl Open {
 
     /// `work` with the notebook out of the vault, as in [`Self::take`], because it asks a server or
     /// takes long: a lock does not wait for it. Only for a job on the lane of all scans.
-    fn outside<R>(&self, number: u32, work: impl FnOnce(&mut Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
+    pub(super) fn outside<R>(&self, number: u32, work: impl FnOnce(&mut Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
         let mut held = {
             let mut vault = self.vault()?;
             self.held(&mut vault, number)?;
@@ -229,7 +241,7 @@ impl Open {
     }
 
     /// What all notebooks say of these scripts. `without`: a transaction that is replaced.
-    fn around(&self, number: u32, scripts: &[Vec<u8>], without: Option<&Txid>) -> Result<Around, Trouble> {
+    pub(super) fn around(&self, number: u32, scripts: &[Vec<u8>], without: Option<&Txid>) -> Result<Around, Trouble> {
         let vault = self.vault()?;
         let mut around = Around { own: Vec::new(), paid: Vec::new(), public: false };
         let pays = |tx: &ParsedTx| {
@@ -428,7 +440,7 @@ impl Open {
             };
             let page = page(&made, beside);
             let proof = matches!(&held.book, HeldBook::Good(book) if book.proof().is_on());
-            held.ready = Some(Ready { turn: wanted.turn, made, proof });
+            held.ready = Some(Ready { turn: wanted.turn, made: Made::Note(made), proof });
             if !meant {
                 drop_ready(held, None);
                 return Ok(Err(NbkRefused::NotWhatWasMeant { problems: vec![NbkProblem::Text] }));
@@ -515,7 +527,7 @@ impl Open {
 fn after_the_save() {}
 
 /// `turn`: only if it is that one.
-fn drop_ready(held: &mut Held, turn: Option<u64>) {
+pub(super) fn drop_ready(held: &mut Held, turn: Option<u64>) {
     if held.ready.as_ref().is_none_or(|ready| turn.is_some_and(|turn| turn != ready.turn)) {
         return;
     }

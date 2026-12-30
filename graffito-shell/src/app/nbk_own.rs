@@ -1,0 +1,275 @@
+//! The own contact card on the workers' side: the present one to be handed over, and a new record
+//! of one, signed for the owner to look at.
+//!
+//! A card is handed over only as [`engine::hand_over`] gives it: its record is in a block, its
+//! chain is open, and the engine has read it back. What was signed stays in the notebook as
+//! [`Ready`](super::send::Ready), and goes out in [`Open::send`] like a note.
+
+use app_core::notebook_cards::{self as engine, Form, HandOver, NewCard, NoCard, PreparedCard, RecordAs, SenderProof, Which};
+use app_core::notebook_confirm::Facts as Signed;
+use app_core::notebook_send::Prepared;
+use app_core::notebook_store::ToSend;
+use app_core::notes_core::note_format::build::FeeRate;
+use app_core::notes_core::note_format::card::CardHash;
+use app_core::notes_core::note_format::card_record::{Present, Recorded, WrittenCard};
+use app_core::notes_core::note_format::contact::PlacedCard;
+
+use super::super::nbk_card_facts::{contacts_see, no_card, own_chain, still_waits};
+use super::super::nbk_facts::place;
+use super::super::nbk_review::{page, Beside};
+use super::acts::good_book;
+use super::send::{drop_ready, rates, why_not, with_writer_and_cards, Ready};
+use super::*;
+use crate::copy::notebooks_cards as text;
+use crate::secret::Secret;
+use crate::view::*;
+
+/// What was signed: only [`Self::send`] gives the bytes.
+pub(super) enum Made {
+    Note(Prepared),
+    /// Its own `send` also looks at the setting of the sender proof.
+    Card(PreparedCard),
+}
+
+impl Made {
+    pub fn facts(&self) -> &Signed {
+        match self {
+            Made::Note(made) => made.facts(),
+            Made::Card(made) => made.facts(),
+        }
+    }
+
+    pub fn send(self, book: &mut Book, keys: &NotebookKeys) -> Result<ToSend, StoreError> {
+        match self {
+            Made::Note(made) => made.send(book, keys),
+            Made::Card(made) => made.send(book, keys),
+        }
+    }
+
+    pub fn discard(self, book: &mut Book, keys: &NotebookKeys) -> Result<(), StoreError> {
+        match self {
+            Made::Note(made) => made.discard(book, keys),
+            Made::Card(made) => made.discard(book, keys),
+        }
+    }
+}
+
+/// The page of the own card, as if nothing had to be asked. The shell thread says whether it may
+/// be shared ([`NbkOwnCardView::settle`]). No `Debug`.
+pub(in crate::app) struct OwnCardPage {
+    pub view: NbkOwnCardView,
+    /// Of the card that was read back, for the question whether it is the owner's.
+    pub hash: Option<CardHash>,
+    /// As it is saved. Empty unless the page has a link.
+    pub file: Vec<u8>,
+}
+
+/// A card to record, exactly as the page showed it.
+pub(in crate::app) struct NewCardWanted {
+    pub turn: u64,
+    pub number: u32,
+    pub notebook: String,
+    pub which: NbkWhichCard,
+    pub form: NbkCardForm,
+    pub name: Secret,
+    pub proof: bool,
+    /// The gone cards that the owner saw and said yes to.
+    pub despite: Vec<CardHash>,
+}
+
+impl OwnCardPage {
+    pub fn refused(number: u32, why: NbkNoCard) -> Self {
+        let first = why == NbkNoCard::NoCardYet;
+        let again = matches!(why, NbkNoCard::RecordFirst { .. } | NbkNoCard::Refused { why: NbkRefused::RecordCardFirst });
+        let button = if first { text::MAKE_CARD } else if again { text::RECORD_AGAIN } else { "" };
+        let (state, notice) = (NbkOwnCardState::Refused, text::no_card(&why));
+        let view = NbkOwnCardView { number, state, notice, record_button: button.into(), refused: Some(why), ..Default::default() };
+        OwnCardPage { view, hash: None, file: Vec::new() }
+    }
+}
+
+/// The present card and where it is, as it goes into a file.
+fn present(book: &Book) -> Option<(CardHash, PlacedCard)> {
+    let Present::Card(present) = book.cards().present() else { return None };
+    let (card, origin) = (present.card().card().clone(), *present.origin());
+    let hash = card.hash(&origin);
+    Some((hash, PlacedCard { card, origin, carrier: *book.carrier(&hash)? }))
+}
+
+fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState, book: &Book) -> OwnCardPage {
+    let mut page = match given {
+        Err(why) => OwnCardPage::refused(number, no_card(&why)),
+        Ok(HandOver::Waits(waits)) => {
+            let waits: Vec<_> = waits.iter().map(still_waits).collect();
+            let (state, notice) = (NbkOwnCardState::Waits, text::still_waits(&waits));
+            let view = NbkOwnCardView { number, state, notice, waits, ..Default::default() };
+            OwnCardPage { view, hash: None, file: Vec::new() }
+        }
+        Ok(HandOver::Ready(card)) => {
+            let (form, link) = match card.form {
+                Form::Pointer(link) => (NbkCardForm::Whole, link),
+                Form::File { link, .. } => (NbkCardForm::Hash, link),
+            };
+            let qr: Vec<_> = Some(crate::qr::qr_matrix(&link)).filter(|qr| *qr != Default::default()).into_iter().collect();
+            let offers_whole = form == NbkCardForm::Hash;
+            let view = NbkOwnCardView {
+                number,
+                state: NbkOwnCardState::Ready,
+                card_number: Some(card.number),
+                card_name: card.name,
+                form,
+                sender_proof: card.has_promise,
+                made_here: card.made_here,
+                place: place(card.place),
+                qr_text: text::qr_text(qr.len()).into(),
+                qr,
+                link: Secret::from(link),
+                words: NbkCheckWords::of(card.code),
+                publish_button: if offers_whole { text::PUT_ON_BITCOIN.into() } else { String::new() },
+                publish_text: if offers_whole { text::PUT_ON_BITCOIN_TEXT.into() } else { String::new() },
+                ..Default::default()
+            };
+            let (hash, file) = present(book).map_or((None, Vec::new()), |(hash, card)| (Some(hash), card.to_file()));
+            OwnCardPage { view, hash, file }
+        }
+    };
+    let view = &mut page.view;
+    let found = book.cards().cards().filter_map(|card| match card {
+        WrittenCard::MadeHere(_) => None,
+        WrittenCard::Restored(card) => Some(card.card().card()),
+    });
+    view.restored = found.map(|card| NbkRestoredCard {
+        number: card.number(),
+        name: card.name().into(),
+        sender_proof: card.has_promise(),
+        line: text::restored_line(card.number(), card.name(), card.has_promise()),
+    }).collect();
+    view.not_made_here = state.not_made_here.iter().map(|record| {
+        let name = match record.recorded() {
+            Recorded::Card(card) => card.name().to_owned(),
+            Recorded::Hash(_) => String::new(),
+        };
+        NbkCardNotMadeHere { id: id_text(record.carrier()), line: text::not_made_here_line(&name), name }
+    }).collect();
+    view.restored_text = if view.restored.is_empty() { String::new() } else { text::LOOK_AT_RESTORED.into() };
+    view.not_made_here_text = if view.not_made_here.is_empty() { String::new() } else { text::NOT_MADE_HERE.into() };
+    view.chain = state.latest.as_ref().map(own_chain);
+    page
+}
+
+impl Open {
+    /// For the [`Job::ReviewCard`] that comes next.
+    pub fn says_new_card(&self, wanted: NewCardWanted) {
+        self.says().new_card = Some(wanted);
+    }
+
+    fn next_new_card(&self) -> Option<NewCardWanted> {
+        self.says().new_card.take()
+    }
+
+    pub(super) fn own_card(&self, server: &Server<'_>, number: u32) -> Result<(), Trouble> {
+        let done = self.look_at(server, number, false).and_then(|()| self.hand_over(server, number));
+        let page = match done {
+            Ok(page) => page,
+            Err(why) => match why_not(&why) {
+                Some(why) => OwnCardPage::refused(number, NbkNoCard::Refused { why }),
+                None => return Err(Trouble::Over),
+            },
+        };
+        println!("cb: nbk own card {:?}", page.view.state);
+        self.say(News::OwnCard(number, Box::new(page)));
+        Ok(())
+    }
+
+    pub(super) fn no_own_card(&self, number: u32) {
+        let why = NbkNoCard::Refused { why: NbkRefused::ServerMissing };
+        self.say(News::OwnCard(number, Box::new(OwnCardPage::refused(number, why))));
+    }
+
+    fn hand_over(&self, server: &Server<'_>, number: u32) -> Result<OwnCardPage, Trouble> {
+        let (material, around) = (self.material()?, self.around(number, &[], None)?);
+        let net = self.net(server);
+        self.outside(number, |held| {
+            with_writer_and_cards(&net, &material, held, &around, &[], |from, _, book| {
+                own_page(number, engine::hand_over(from, book), from.state, book)
+            })
+        })
+    }
+
+    // --- a record ---
+
+    /// Makes what the owner asked for last, and says the page of it. Nothing leaves the device.
+    pub(super) fn review_card(&self, server: &Server<'_>) -> Result<(), Trouble> {
+        while let Some(wanted) = self.next_new_card() {
+            let turn = wanted.turn;
+            let made = match self.make_card(server, wanted) {
+                Ok(made) => made,
+                Err(why) => match why_not(&why) {
+                    Some(why) => Err(NbkNoCard::Refused { why }),
+                    None => return Err(Trouble::Over),
+                },
+            };
+            println!("cb: nbk card review ok={}", made.is_ok());
+            self.say(News::CardReviewed(turn, made.map(Box::new)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn no_review_of_card(&self, why: &Trouble) {
+        if let (Some(wanted), Some(why)) = (self.next_new_card(), why_not(why)) {
+            self.say(News::CardReviewed(wanted.turn, Err(NbkNoCard::Refused { why })));
+        }
+    }
+
+    fn make_card(&self, server: &Server<'_>, wanted: NewCardWanted) -> Result<Result<NbkStepReviewView, NbkNoCard>, Trouble> {
+        let number = wanted.number;
+        self.look_at(server, number, false)?;
+        let net = self.net(server);
+        let [_, normal, _] = rates(&net.fee_rates().map_err(|why| self.failed(why))?);
+        let Some(rate) = FeeRate::per_kvb(normal) else {
+            return Ok(Err(NbkNoCard::Refused { why: NbkRefused::AmountsTooHigh }));
+        };
+        let new = NewCard {
+            which: match wanted.which {
+                NbkWhichCard::Next => Which::Next,
+                NbkWhichCard::Again => Which::Again,
+            },
+            name: wanted.name.as_str().trim(),
+            record: match wanted.form {
+                NbkCardForm::Whole => RecordAs::Whole,
+                // The page never asks for one behind a note.
+                NbkCardForm::Hash | NbkCardForm::HashBehindNote => RecordAs::Hash,
+            },
+            proof: if wanted.proof { SenderProof::On } else { SenderProof::Off },
+            despite_gone: &wanted.despite,
+        };
+        let (material, around) = (self.material()?, self.around(number, &[], None)?);
+        self.outside(number, |held| {
+            drop_ready(held, None);
+            let made = with_writer_and_cards(&net, &material, held, &around, &[], |from, own, book| {
+                engine::record_card(from, own, book, &new, rate)
+            })?;
+            let made = match made {
+                Ok(made) => made,
+                Err(why) => return Ok(Err(no_card(&why))),
+            };
+            let scan = held.scan.as_ref().ok_or(Trouble::NoAnswer)?;
+            let beside = Beside {
+                number,
+                name: wanted.notebook.clone(),
+                of: NbkReviewOf::NewNote,
+                opened: None,
+                has: sats_of(scan),
+                highest: scan.transactions.values().filter_map(|tx| tx.height).max(),
+                brings_card: false,
+                paid_before: Vec::new(),
+                pays_again: false,
+                first_public: false,
+            };
+            let view = NbkStepReviewView::of(page(made.prepared(), beside), Some(contacts_see(made.contacts_see())), None);
+            let proof = good_book(held)?.1.proof().is_on();
+            held.ready = Some(Ready { turn: wanted.turn, made: Made::Card(made), proof });
+            Ok(Ok(view))
+        })
+    }
+}

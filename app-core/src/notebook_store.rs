@@ -6,13 +6,13 @@
 //! | `nbk-index-<net>-<fp8>.json` | the list: number, name, archived, last balance and count | while locked | yes |
 //! | `nbk-local/nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, which own steps and cards were final, cards that are gone, proof setting, journal, what was lost, marks | unlocked | no: an old copy could name an old card |
 //! | `nbk-local/nbk-scan-<net>-<fp8>-<n>.json` | [`NotebookScan`] | while locked | no |
+//! | `nbk-local/nbk-cards-<net>-<fp8>.json` | [`Contacts`]: names, every card held, what was compared | unlocked | no |
 //! | `nbk-local/nbk.lock` | nothing: who holds it may write | | no |
 //!
 //! The folder `nbk-local` as a whole is kept out of the backup, and with it every unfinished
 //! file and every one that was set aside. Whoever erases the wallet removes the folder.
 //!
-//! The contacts file (`nbk-cards-`) is not here yet. No key, phrase, password or opened
-//! private text is in any of them.
+//! No key, phrase, password or opened private text is in any of them.
 //!
 //! **What protects a file.** Nothing here is encrypted: who can read a book sees which
 //! addresses are used, the names of the own cards, the journal and the marks. The book is
@@ -22,8 +22,9 @@
 //! before anything else is read. So nobody without the phrase can change a book or put that
 //! of another notebook in its place. An OLDER book of the same notebook passes: only a
 //! search of the chain finds that. This line stays the same in every later version, or an
-//! older app would take the book for a damaged one. The index and the scan are read without
-//! the phrase, so they are not authenticated.
+//! older app would take the book for a damaged one. The contacts are authenticated in the same
+//! way, with the key of notebook 0 and a kind of their own. The index and the scan are read
+//! without the phrase, so they are not authenticated.
 //!
 //! **Reading** says one of four things: there is no file, it is good, a newer version of the
 //! app wrote it (it stays as it is, byte for byte), or it cannot be read. That last file is
@@ -100,6 +101,10 @@ use crate::notebook_scan::{FullScan, NeverUsed, NotebookScan, SCAN_VERSION};
 use crate::notebook_state::{lacking, GoesOn, NoAnswer};
 use crate::secret_file::write_atomic;
 use crate::Error;
+
+#[path = "notebook_contacts.rs"]
+mod contacts;
+pub use contacts::{clean_contact_name, Contacts, ContactsKey, CONTACTS_VERSION, MAX_CONTACT_NAME};
 
 /// The versions of the index and of the book that this code reads and writes. A change of
 /// any part of a file that an older app must not drop needs a new one.
@@ -648,22 +653,30 @@ fn set_aside(path: &Path) -> Result<(), StoreError> {
 
 /// The version and what follows the first line, if the MAC is right.
 fn open_frame<'b>(key: &BookKey, bytes: &'b [u8]) -> Option<(u64, &'b str)> {
+    open_frame_of(BOOK_MARK, BOOK_KIND, key, bytes)
+}
+
+fn frame(key: &BookKey, version: u64, body: &str) -> Vec<u8> {
+    frame_of(BOOK_MARK, BOOK_KIND, key, version, body)
+}
+
+fn open_frame_of<'b>(mark: &str, kind: &str, key: &BookKey, bytes: &'b [u8]) -> Option<(u64, &'b str)> {
     let end = bytes.iter().position(|b| *b == b'\n')?;
     let line = std::str::from_utf8(&bytes[..end]).ok()?;
-    let (version, mac) = line.strip_prefix(BOOK_MARK)?.split_once(' ')?;
+    let (version, mac) = line.strip_prefix(mark)?.split_once(' ')?;
     let mut given = [0; 32];
     hex::decode_to_slice(mac, &mut given).ok()?;
     let body = &bytes[end + 1..];
-    if !key.is_mac(&given, BOOK_KIND, version, body) {
+    if !key.is_mac(&given, kind, version, body) {
         return None;
     }
     Some((version.parse().ok()?, std::str::from_utf8(body).ok()?))
 }
 
-fn frame(key: &BookKey, version: u64, body: &str) -> Vec<u8> {
+fn frame_of(mark: &str, kind: &str, key: &BookKey, version: u64, body: &str) -> Vec<u8> {
     let version = version.to_string();
-    let mac = hex::encode(key.mac(BOOK_KIND, &version, body.as_bytes()));
-    format!("{BOOK_MARK}{version} {mac}\n{body}").into_bytes()
+    let mac = hex::encode(key.mac(kind, &version, body.as_bytes()));
+    format!("{mark}{version} {mac}\n{body}").into_bytes()
 }
 
 /// Whether the card has the mailbox of its number in this notebook.

@@ -74,7 +74,10 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | NbkAction::ToldOfLost(_) | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_)
             // They sign, or open the book of what was sent. After the prompt nothing that was signed
             // before is there any more, so `Send` then sends nothing.
-            | NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
+            | NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_)
+            | NbkAction::ReviewCard | NbkAction::SendStep(_)
+            // They read the own card, or write in the book.
+            | NbkAction::OwnCard | NbkAction::SaveCardFile | NbkAction::SetSenderProof(_) | NbkAction::AnswerCard(..)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
         Action::AccountPicker(AccountPickerAction::AccountsPage(_)) => other_accounts,
         Action::AccountPicker(AccountPickerAction::ShowMoreAccounts) => {
             let v = &st.view.account_picker;
@@ -141,9 +144,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | NbkAction::FeeRate(_) | NbkAction::AskForCard(_) | NbkAction::NotePasswordAgain(_)
             | NbkAction::Answer(..) | NbkAction::Faster(_)
             // Which of these will need the key is in `unlock_tests::decided`.
-            | NbkAction::OwnCard | NbkAction::SaveCardFile | NbkAction::RecordCard(..) | NbkAction::CardName(_)
-            | NbkAction::ReviewCard | NbkAction::CardSettings | NbkAction::SetSenderProof(_)
-            | NbkAction::AnswerCard(..) | NbkAction::Contacts | NbkAction::AddContactCard(_)
+            | NbkAction::RecordCard(..) | NbkAction::CardName(_)
+            | NbkAction::CardSettings | NbkAction::Contacts | NbkAction::AddContactCard(_)
             | NbkAction::CardText(_) | NbkAction::CardFile | NbkAction::ContactName(_) | NbkAction::AddCard(..)
             | NbkAction::OpenContact(_) | NbkAction::SaveContactName(_) | NbkAction::RemoveContact(_)
             | NbkAction::CompareWords(_) | NbkAction::WordsSaid(..) | NbkAction::AnswerContact(..)
@@ -151,7 +153,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..) | NbkAction::MarkVerified(..)
             | NbkAction::MarkFrom(..) | NbkAction::Unmark(_) | NbkAction::CloseNotebook
             | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_) | NbkAction::ReviewClose
-            | NbkAction::ReceivedSats | NbkAction::MoveReceived | NbkAction::SendStep(_) | NbkAction::AllBitcoin
+            | NbkAction::ReceivedSats | NbkAction::MoveReceived | NbkAction::AllBitcoin
             | NbkAction::OpenWithPassword(..))
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate

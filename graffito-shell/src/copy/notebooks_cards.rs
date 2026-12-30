@@ -13,6 +13,32 @@ pub fn locked() -> NbkNotice {
     notice("Locked", "Unlock to see this.", NbkWayOut::Unlock)
 }
 
+/// The contacts are not there: why.
+pub fn contacts_not_read(why: NbkNotReadable) -> NbkNotice {
+    let text = match why {
+        NbkNotReadable::Opening => return NbkNotice::default(),
+        NbkNotReadable::Locked => return locked(),
+        NbkNotReadable::NewerApp => "A newer version of Graffito saved them. Update Graffito to use them.",
+        NbkNotReadable::FileMissing | NbkNotReadable::FileSetAside => {
+            "Their file is damaged and was put aside. Ask your contacts for their cards again, and compare the words."
+        }
+        NbkNotReadable::DiskRefused => "This device did not read or save them. Nothing was changed. Try again.",
+    };
+    notice("Your contacts are not there", text, NbkWayOut::Nothing)
+}
+
+/// A card is checked with a notebook, and there is none.
+pub fn no_notebook_yet() -> NbkNotice {
+    notice("No notebook yet", "Make a notebook first. Then you can add contacts.", NbkWayOut::Nothing)
+}
+
+pub fn name_refused() -> NbkNotice {
+    notice("This name does not fit", "Use a name of at most 40 characters on one line.", NbkWayOut::Nothing)
+}
+
+pub const CARD_NOT_SAVED: &str = "The card was not saved as a file.";
+pub const PREPARING: &str = "Preparing…";
+
 fn or_unnamed(name: &str) -> &str {
     if name.is_empty() { "this person" } else { name }
 }

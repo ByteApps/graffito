@@ -43,7 +43,8 @@ const KNOWN_BLOCKING: &[(&str, &str, &str, &str)] = &[
     ("nbk_work.rs", "asked", ".who_spent(", "part of the same job, only called by `answers`"),
     ("nbk_send.rs", "get_ready_to_write", ".fee_rates(", "a job that `look_at_notebooks` gives to the scan lane"),
     ("nbk_send.rs", "make", ".fee_rates(", "part of `Job::Review`, likewise"),
-    ("nbk_write.rs", "send_note", "open_client(", "in what `beside` runs on a thread of its own"),
+    ("nbk_own.rs", "make_card", ".fee_rates(", "part of `Job::ReviewCard`, likewise"),
+    ("nbk_write.rs", "give_to_server", "open_client(", "in what `beside` runs on a thread of its own"),
 ];
 
 type Found = (String, usize, String, &'static str);

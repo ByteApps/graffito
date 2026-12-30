@@ -34,6 +34,9 @@ mod acts;
 /// Writing, reviewing and sending.
 #[path = "nbk_write_tests.rs"]
 mod write;
+/// The own card and the contacts.
+#[path = "nbk_cards_tests.rs"]
+mod cards;
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const LONG: Duration = Duration::from_secs(20);
@@ -507,16 +510,27 @@ fn made_elsewhere(
     server: &Server,
     make: impl FnOnce(OnOther<'_>, &app_core::notes_core::note_format::own_cards::OwnCards, &mut app_core::notebook_store::Book) -> Vec<u8>,
 ) -> bitcoin::Transaction {
+    made_with(PHRASE, 0, server, make)
+}
+
+/// The same for any phrase: also somebody else has a device.
+fn made_with(
+    phrase: &str,
+    number: u32,
+    server: &Server,
+    make: impl FnOnce(OnOther<'_>, &app_core::notes_core::note_format::own_cards::OwnCards, &mut app_core::notebook_store::Book) -> Vec<u8>,
+) -> bitcoin::Transaction {
     use app_core::notebook_keys::{CardsToMake, NotebookKeys};
     use app_core::notebook_scan::search_notebook;
     use app_core::notebook_send::Writer;
     use app_core::notebook_state::{cards_after_restore, Session, Unlocked};
     use app_core::notebook_store::{Files, Opened};
     let net = open_client(&server.url, Network::Regtest, None).unwrap();
-    let material = parse_key_material(PHRASE, Network::Regtest).unwrap();
-    let keys = NotebookKeys::from_key(&material, Network::Regtest, 0).unwrap();
+    let material = parse_key_material(phrase, Network::Regtest).unwrap();
+    let keys = NotebookKeys::from_key(&material, Network::Regtest, number).unwrap();
     let own = CardsToMake::of(&material, keys.notebook()).unwrap().make().unwrap();
-    let files = Files::new(&crate::app::test_dir::test_dir("nbk-note"), Network::Regtest, "73c5da0a", |_| Ok(())).unwrap();
+    let phrase = app_core::identity::index_fp8(&material, Network::Regtest).unwrap();
+    let files = Files::new(&crate::app::test_dir::test_dir("nbk-note"), Network::Regtest, &phrase, |_| Ok(())).unwrap();
     let Ok(Opened::Restore(restoring)) = files.open_book(&keys, &own) else { panic!() };
     let (scan, _) = search_notebook(&net, keys.notebook()).unwrap();
     let Ok((found, settled)) = cards_after_restore(&net, &scan, &own, None) else { panic!() };

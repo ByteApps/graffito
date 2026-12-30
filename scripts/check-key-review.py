@@ -498,6 +498,8 @@ SWEEP_TERMS = re.compile("|".join([
     r"sighash|PSBT|[Pp]sbt|(?<![A-Za-z])sign_",
     # what makes or sends a transaction of a notebook with the parts that sign it
     r"notebook_send::",
+    # the saved contacts of the notebooks: for which card a private note is sealed
+    r"\bContactsKey\b",
     # the opened keys of a notebook, named by the code that holds or passes them
     r"\bNotebookKeys\b",
     # the same vocabulary in any case, and the words the terms above miss (bare keychain or keystore,
@@ -659,7 +661,7 @@ KEY_NAMES_RS = (
     # notes_core::note_format::self_note
     "SelfNoteKey", "seal_self_note", "open_self_note", "PrivateText",
     # notes_core::note_format::xwing, own_cards, contact_note, inner, sender
-    "XWingKey", "ProofKey", "CardKeys", "AllCardKeys", "OwnCards", "SentNoteKey", "open_received_note",
+    "XWingKey", "ProofKey", "CardKeys", "AllCardKeys", "OwnCards", "ContactsKey", "SentNoteKey", "open_received_note",
     "count_open_received_note",
     "open_sent_note", "SenderCard", "ReceivedNote",
     # notes_core::note_format::walk, signed, sender, contact, own_cards: a proof, or a verdict about a sender

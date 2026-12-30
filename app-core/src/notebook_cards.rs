@@ -850,9 +850,14 @@ impl Asks {
         &self.card.card
     }
 
+    /// The one whose code [`Self::code`] is, for [`Contact::code_was_compared`].
+    pub fn card_hash(&self) -> CardHash {
+        self.card.card.hash(&self.card.origin)
+    }
+
     /// The card code, all eight words, to be compared in person or by phone (7.5).
     pub fn code(&self) -> [&'static str; 8] {
-        short_code_words(&self.card.card.hash(&self.card.origin))
+        short_code_words(&self.card_hash())
     }
 
     pub fn why(&self) -> WhyAsked {

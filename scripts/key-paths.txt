@@ -36,6 +36,9 @@ app-core/src/notebook_keys_tests.rs
 # The files of a notebook: the check of the book with a key from the phrase, and the one way to the bytes that are sent.
 app-core/src/notebook_store.rs
 app-core/src/notebook_store_tests.rs
+# The saved contacts: their cards, what was compared, and the check of the file with a key from the phrase.
+app-core/src/notebook_contacts.rs
+app-core/src/notebook_contacts_tests.rs
 # What a notebook shows: which chain goes on, its own cards, the opened notes and who sent them, and the pair keys in memory.
 app-core/src/notebook_state.rs
 app-core/src/notebook_state_tests.rs
@@ -142,6 +145,12 @@ graffito-shell/src/app/nbk_write.rs
 graffito-shell/src/app/nbk_send.rs
 graffito-shell/src/app/nbk_review.rs
 graffito-shell/src/app/nbk_write_tests.rs
+# The own card and the contacts in them: which card is shared, recorded, accepted and called compared, and what a note is sealed for.
+graffito-shell/src/app/nbk_cards.rs
+graffito-shell/src/app/nbk_own.rs
+graffito-shell/src/app/nbk_people.rs
+graffito-shell/src/app/nbk_card_facts.rs
+graffito-shell/src/app/nbk_cards_tests.rs
 # The setting that puts the system prompt before the boot read of the saved key, here and through the bridge.
 graffito-shell/src/app/ask_to_unlock_tests.rs
 graffito-ffi/src/ask_to_unlock_tests.rs
