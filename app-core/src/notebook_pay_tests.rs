@@ -14,8 +14,8 @@ use super::*;
 use crate::notebook_account::{CHANGE, RECEIVE};
 use crate::notebook_confirm::{Role, What};
 use crate::notebook_send::tests::{
-    change_of_a_stranger_at, check_with_bitcoin, is_too_late, keys, paid_by_a_stranger, public, sends, sent, untouched,
-    with_card, Now,
+    change_of_a_stranger_at, check_with_bitcoin, is_too_late, keys, paid_by_a_stranger, public, sends, sends_beside, sent,
+    untouched, with_card, Now,
 };
 use crate::notebook_send::NewNote;
 use crate::notebook_state::tests::{card, goes_on_at, rate, script, stranger, App, Where, World, ANA, BO, TIP};
@@ -116,9 +116,13 @@ fn adds_up(made: &Prepared) {
 
 /// Sends it, and holds the fee of the facts against that of the bytes.
 fn goes_out(world: &mut World, app: &mut App, made: Prepared, at: Where) -> Txid {
+    goes_out_beside(world, app, made, at, &[])
+}
+
+fn goes_out_beside(world: &mut World, app: &mut App, made: Prepared, at: Where, lost: &[Txid]) -> Txid {
     adds_up(&made);
     let fee = made.facts().fee().unwrap();
-    let id = sends(world, app, made, at);
+    let id = sends_beside(world, app, made, at, lost);
     assert_eq!(check_with_bitcoin(world, &world.get(&id).unwrap().raw).0, fee);
     assert_eq!(app.book.addresses().pending_change().count(), 0);
     id
@@ -1306,7 +1310,7 @@ fn many_coins_take_several_transactions() {
     app.book.give_up(keys(ANA), id).unwrap();
     app.book.told(keys(ANA), &[id]).unwrap();
     let made = next(joins(&Now::of(&world, &mut app), &mut app).unwrap());
-    let joined = goes_out(&mut world, &mut app, made, None);
+    let joined = goes_out_beside(&mut world, &mut app, made, None, &[id]);
 
     let now = Now::of(&world, &mut app);
     assert_eq!(goes_on_at(&now.state), newest);

@@ -16,7 +16,8 @@
 //!    state and scan, on a worker: the server is asked, and Argon2 can run.
 //! 2. Show the facts as [`crate::notebook_confirm`] says, [`Prepared::input_waits`],
 //!    [`Prepared::starts_chain`], and for a private note that it uses a pair key again (8.10).
-//! 3. [`Prepared::send`] when the person confirms, [`Prepared::discard`] when not. After an error
+//! 3. [`Prepared::send_agreed`] when the person confirms, with what they said yes to, or
+//!    [`Prepared::send`] if nothing was asked; [`Prepared::discard`] when not. After an error
 //!    of either nothing is sent. [`StoreError::Refused`] is shown, and never answered with a restore.
 //!
 //! [`crate::notebook_pay`] makes what carries no text with the same parts. [`send_again`], [`cost`] and
@@ -59,7 +60,7 @@ use crate::notebook_state::{
     coins_to_spend, lacking, spends_the_same, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session,
     WhyNew,
 };
-use crate::notebook_store::{Book, Change, Entry, Missing, Moment, SentAs, StoreError, ToSend};
+use crate::notebook_store::{Agreed, Book, Change, Entry, Missing, Moment, SentAs, StoreError, ToSend};
 use crate::notebook_tx::{sign, signed_vsize};
 
 /// What a replacement pays for each 1,000 vB more than the old one. Nodes ask for no more than
@@ -333,9 +334,18 @@ impl Prepared {
     /// that goes on have changed since, or the book was opened again. That the transactions share
     /// no coin does not make it right: this one can rest on what another one replaced, or start a
     /// second chain. A refresh that sees nothing new changes nothing.
+    ///
+    /// [`StoreError::LostNotAgreed`] and [`StoreError::HighFeeNotAgreed`] if it needs a yes: that goes
+    /// with [`Self::send_agreed`].
     pub fn send(self, book: &mut Book, keys: &NotebookKeys) -> Result<ToSend, StoreError> {
+        self.send_agreed(book, keys, &Agreed::default())
+    }
+
+    /// [`Self::send`] with what the person said yes to: paying beside something that was lost and may
+    /// still arrive, or a high fee ([`Book::save_send_agreed`]).
+    pub fn send_agreed(self, book: &mut Book, keys: &NotebookKeys, agreed: &Agreed<'_>) -> Result<ToSend, StoreError> {
         let sent = if self.of == book.moment() {
-            book.save_send(keys, &self.facts, self.change, self.card.as_ref())
+            book.save_send_agreed(keys, &self.facts, self.change, self.card.as_ref(), agreed)
         } else {
             Err(StoreError::Changed)
         };
@@ -459,7 +469,7 @@ pub fn speed_up<T: Transport>(
 fn waiting<T: Transport>(from: &Writer<'_, T>, book: &Book, note: &Txid) -> Result<Old, Refusal> {
     let of = book.moment();
     let (chain, _) = from.follows(book)?;
-    let coins = coins_to_spend(from.scan, book, Some(note))?;
+    let coins = coins_to_spend(from.scan, book, &[*note])?;
     let scanned = from.scan.transactions.get(note).ok_or(Refusal::NotTheNewest)?;
     if scanned.height.is_some() {
         return Err(Refusal::InABlock);
@@ -642,7 +652,7 @@ impl<T: Transport> Writer<'_, T> {
     /// [`Self::follows`], and the coins, of which the newest one of the chain is one.
     pub(crate) fn starts(&self, book: &Book) -> Result<(OpenChain, Option<WhyNew>, Vec<Coin>), Refusal> {
         let (chain, why) = self.follows(book)?;
-        let coins = coins_to_spend(self.scan, book, None)?;
+        let coins = coins_to_spend(self.scan, book, &[])?;
         if matches!(chain, OpenChain::At(newest) if !coins.iter().any(|coin| coin.outpoint == newest)) {
             return Err(Refusal::LookAgain);
         }

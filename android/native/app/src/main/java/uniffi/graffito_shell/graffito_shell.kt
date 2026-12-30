@@ -5324,6 +5324,9 @@ data class NbkFasterView (
     , 
     var `reviewButton`: kotlin.String
     , 
+    /**
+     * As [`NbkWriteView::can_review`].
+     */
     var `canReview`: kotlin.Boolean
     , 
     var `refused`: NbkRefused?
@@ -6919,7 +6922,8 @@ data class NbkRecordCardView (
     var `reviewButton`: kotlin.String
     , 
     /**
-     * [`Self::may_review`]
+     * [`Self::may_review`]. True with a `refused`: the last review failed for that reason, and the
+     * same card can be reviewed again.
      */
     var `canReview`: kotlin.Boolean
     , 
@@ -6928,6 +6932,13 @@ data class NbkRecordCardView (
     var `refusedNotice`: NbkNotice
     , 
     var `question`: NbkCardQuestion
+    , 
+    /**
+     * `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
+     * beside it. Asked after `question`, before anything is signed, and answered with
+     * `NbkAction::Answer` and an empty id, as on the page of writing.
+     */
+    var `payAgain`: NbkQuestion
     
 ){
     
@@ -6962,6 +6973,7 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterOptionalTypeNbkNoCard.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkCardQuestion.read(buf),
+            FfiConverterTypeNbkQuestion.read(buf),
         )
     }
 
@@ -6983,7 +6995,8 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterBoolean.allocationSize(value.`canReview`) +
             FfiConverterOptionalTypeNbkNoCard.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
-            FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`)
+            FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`) +
+            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`)
     )
 
     override fun write(value: NbkRecordCardView, buf: ByteBuffer) {
@@ -7005,6 +7018,7 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterOptionalTypeNbkNoCard.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterTypeNbkCardQuestion.write(value.`question`, buf)
+            FfiConverterTypeNbkQuestion.write(value.`payAgain`, buf)
     }
 }
 
@@ -7605,7 +7619,8 @@ public object FfiConverterTypeNbkStays: FfiConverterRustBuffer<NbkStays> {
  * Page of the review of a contact card, a step inside the notebook, or the end of it
  * (`Route::NbkStepReview`). `review` has the facts, read from the signed bytes as on
  * `Route::NbkReview`, and says at each field what is not. Its own button is always empty: this page
- * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`.
+ * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`. The question on `review`
+ * (`NbkAsk::HighFee`) is answered with `NbkAction::Answer` and the id of `review`.
  */
 data class NbkStepReviewView (
     var `review`: NbkReviewView
@@ -8150,7 +8165,8 @@ data class NbkWriteView (
     var `reviewButton`: kotlin.String
     , 
     /**
-     * False: the button is off, and `refused_notice` says why.
+     * False: the button is off, and `refused_notice` says why. True with a `refused`: the last
+     * review failed for that reason, and the same note can be reviewed again.
      */
     var `canReview`: kotlin.Boolean
     , 
@@ -11056,7 +11072,8 @@ data class UiView (
     /**
      * `in`. The detail of Settings' info hint for the row, with the risk: there while the
      * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
-     * Empty on the first-run pages. When it is non-empty the row has no supporting text:
+     * While it is off for a missing screen lock the detail never asks to turn it off.
+     * Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
      * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
      * with it.
      */
@@ -11142,14 +11159,23 @@ data class UiView (
     /**
      * `in`. A copy of the key saved on this phone may be in this phone's Google backup,
      * also while the switch shows off: for the question before an erase. Unknown counts
-     * as true, and so does a backup that is only paused: the copy was removed because the
-     * screen lock is gone, and the choice is still on. False: without Google's backup; with no wallet open; for a lost key, whose
-     * copy an erase leaves alone; and once a read showed no entry, a removed one or
-     * another key's, with no store about this key open. After a removal the copy online
-     * goes with the phone's next backup, which nobody can see. True is no promise that an
-     * erase removes it: a copy that Graffito can't read stays.
+     * as true, and so does a copy that was removed on this phone, by the owner or because
+     * the screen lock is gone: the one online goes with the phone's next backup, which
+     * nobody can see. False: without Google's backup; with no wallet open; for a lost key,
+     * whose copy an erase leaves alone; and once a read showed no copy of this key, with
+     * no store about it open and none removed here. True is no promise that an erase
+     * removes it: a copy that Graffito can't read stays, and so does the one of a saved
+     * key that doesn't open.
      */
     var `cloudBackupCopyMayBeThere`: kotlin.Boolean
+    , 
+    /**
+     * `in`. Native-only, Android. True while `status` says that a confirmed erase failed
+     * before it removed anything: an error, so its line has the error icon. Derived from
+     * `status`, so it clears when that is cleared or replaced. False says nothing about any
+     * other status: not that it is no error.
+     */
+    var `statusEraseFailed`: kotlin.Boolean
     
 ){
     
@@ -11295,6 +11321,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -11427,7 +11454,8 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterSequenceString.allocationSize(value.`restoreNetworks`) +
             FfiConverterString.allocationSize(value.`restoreRefused`) +
             FfiConverterBoolean.allocationSize(value.`restoreConfirming`) +
-            FfiConverterBoolean.allocationSize(value.`cloudBackupCopyMayBeThere`)
+            FfiConverterBoolean.allocationSize(value.`cloudBackupCopyMayBeThere`) +
+            FfiConverterBoolean.allocationSize(value.`statusEraseFailed`)
     )
 
     override fun write(value: UiView, buf: ByteBuffer) {
@@ -11560,6 +11588,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.write(value.`restoreRefused`, buf)
             FfiConverterBoolean.write(value.`restoreConfirming`, buf)
             FfiConverterBoolean.write(value.`cloudBackupCopyMayBeThere`, buf)
+            FfiConverterBoolean.write(value.`statusEraseFailed`, buf)
     }
 }
 
@@ -14485,6 +14514,15 @@ sealed class ImportKeyAction {
     object PasteImport : ImportKeyAction()
     
     
+    /**
+     * The import field lost the focus, or the user closed the keyboard over
+     * it. Native only (no Slint callback). It changes no text and answers
+     * nothing; with the new notebooks on, the feedback may then say that
+     * eight words may be a card's check words.
+     */
+    object ImportFieldLeft : ImportKeyAction()
+    
+    
 
     
 
@@ -14510,6 +14548,7 @@ public object FfiConverterTypeImportKeyAction : FfiConverterRustBuffer<ImportKey
             3 -> ImportKeyAction.ImportScan
             4 -> ImportKeyAction.ImportFile
             5 -> ImportKeyAction.PasteImport
+            6 -> ImportKeyAction.ImportFieldLeft
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -14547,6 +14586,12 @@ public object FfiConverterTypeImportKeyAction : FfiConverterRustBuffer<ImportKey
                 4UL
             )
         }
+        is ImportKeyAction.ImportFieldLeft -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: ImportKeyAction, buf: ByteBuffer) {
@@ -14571,6 +14616,10 @@ public object FfiConverterTypeImportKeyAction : FfiConverterRustBuffer<ImportKey
             }
             is ImportKeyAction.PasteImport -> {
                 buf.putInt(5)
+                Unit
+            }
+            is ImportKeyAction.ImportFieldLeft -> {
+                buf.putInt(6)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -15414,9 +15463,9 @@ sealed class NbkAction {
     }
     
     /**
-     * `NbkReviewView::id` of the page with the question (empty on the page of writing, which has
-     * no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
-     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send`.
+     * `NbkReviewView::id` of the page with the question (empty on the page of writing and on that to
+     * record a card, which have no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
+     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send` or `SendStep`.
      */
     data class Answer(
         val v1: kotlin.String, 
@@ -17337,7 +17386,7 @@ enum class NbkAnswer {
     
     /**
      * Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
-     * After the other two the review is closed and what was signed is dropped: back to the page it
+     * After the other three the review is closed and what was signed is dropped: back to the page it
      * came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
      * review asks again. On a review of `NbkReviewOf::SendAgain` only the new bytes are dropped:
      * see there.
@@ -17350,7 +17399,7 @@ enum class NbkAnswer {
     ASK_FOR_CARD,
     MAKE_PUBLIC,
     /**
-     * "I understand"
+     * "I understand": to `FirstPublicNote` and `HighFee`.
      */
     UNDERSTOOD,
     /**
@@ -17404,9 +17453,13 @@ enum class NbkAsk {
      */
     FIRST_PUBLIC_NOTE,
     /**
-     * A payment was lost and may still arrive.
+     * A payment was lost and may still arrive. Also on the page to record a card.
      */
-    PAY_AGAIN;
+    PAY_AGAIN,
+    /**
+     * The fee of the review is 500 sat/vB or more. After `FirstPublicNote`, if both are asked.
+     */
+    HIGH_FEE;
 
     
 

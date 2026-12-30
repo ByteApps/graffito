@@ -138,8 +138,10 @@ impl Case {
 
     fn sends_step(&mut self) {
         let id = self.step_page().review.id.clone();
-        self.app.tap(NbkAction::SendStep(id));
+        self.app.tap(NbkAction::SendStep(id.clone()));
         self.until("an answer", |c| c.app.st.view.nbk_sent.state != NbkSending::Sending);
+        // The book is told after the answer, and only then the shell looks.
+        self.until("the book", |c| c.app.st.keys.nbk.rows.values().any(|row| row.facts.page.waiting.iter().any(|w| w.id == id)));
         self.quiet();
         self.until("all is done", Case::still);
     }
@@ -306,6 +308,190 @@ fn a_gone_card_is_asked_about_before_a_new_one_is_signed() {
     c.does(NbkAction::ReviewCard);
     c.app.tap(NbkAction::AnswerCard(0, NbkCardAsk::GoneCards, keys, NbkCardAnswer::AllTheSame));
     c.until("the review", |c| c.screen() == Route::NbkStepReview);
+}
+
+/// Notebook 0 with enough bitcoin for a high fee, something lost that the owner was told of, and the
+/// page to record a card.
+fn a_card_beside_a_loss() -> Case {
+    let c = opened();
+    let mut coin = payment(0);
+    coin.output[0].value = bitcoin::Amount::from_sat(2_000_000);
+    *c.server.chain.lock().unwrap() = vec![(coin, Some(100))];
+    let mut c = finds(c);
+    let signed = c.has_signed().compute_txid().to_string();
+    c.does(NbkAction::GiveUp(signed.clone()));
+    c.does(NbkAction::ToldOfLost(vec![signed]));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    c
+}
+
+/// Recording a card pays too. So its pages ask what the pages of a note ask, each time anew, and what
+/// was answered goes to the book.
+#[test]
+fn a_card_beside_a_loss_and_at_a_high_fee_needs_both_answers() {
+    let mut c = a_card_beside_a_loss();
+    c.server.names_a_fee_of(600);
+    let says = |c: &mut Case, id: &str, ask, answer| c.app.tap(NbkAction::Answer(id.into(), ask, answer));
+    let asks_first = |c: &mut Case| {
+        assert!(c.rec().can_review);
+        c.does(NbkAction::ReviewCard);
+        assert_eq!((c.screen(), c.rec().pay_again.ask, c.rec().can_review), (Route::NbkRecordCard, NbkAsk::PayAgain, false));
+        c.does(NbkAction::ReviewCard);
+        assert_eq!((c.screen(), c.open().pending_change(0)), (Route::NbkRecordCard, 0), "nothing is signed before the answer");
+    };
+    let reviews_it = |c: &mut Case| {
+        says(c, "", NbkAsk::PayAgain, NbkAnswer::PayAgain);
+        c.until("the review", |c| c.screen() == Route::NbkStepReview && c.still());
+        let page = c.step_page().clone();
+        assert!(page.review.warnings.iter().any(|w| w.why == NbkWarn::BothCouldGoThrough));
+        assert_eq!((page.review.question.ask, page.can_send, page.review.can_send), (NbkAsk::HighFee, false, false));
+        c.app.tap(NbkAction::SendStep(page.review.id.clone()));
+        c.quiet();
+        assert_eq!((c.screen(), c.server.asked_for("/tx")), (Route::NbkStepReview, 0));
+        page.review.id
+    };
+    asks_first(&mut c);
+    // No answer to another question, and "not now" asks again the next time.
+    says(&mut c, "", NbkAsk::HighFee, NbkAnswer::Understood);
+    says(&mut c, "", NbkAsk::PayAgain, NbkAnswer::Understood);
+    assert_eq!((c.screen(), c.rec().pay_again.ask), (Route::NbkRecordCard, NbkAsk::PayAgain));
+    says(&mut c, "", NbkAsk::PayAgain, NbkAnswer::NotNow);
+    assert_eq!(c.rec().pay_again, NbkQuestion::default());
+    asks_first(&mut c);
+    // Another name is another card.
+    c.app.tap(NbkAction::CardName("Mia S.".into()));
+    assert_eq!(c.rec().pay_again.ask, NbkAsk::Nothing);
+    asks_first(&mut c);
+    let first = reviews_it(&mut c);
+    says(&mut c, &"00".repeat(32), NbkAsk::HighFee, NbkAnswer::Understood);
+    assert!(!c.step_page().can_send);
+    says(&mut c, &first, NbkAsk::HighFee, NbkAnswer::NotNow);
+    assert_eq!(c.screen(), Route::NbkRecordCard);
+    c.until("the address is free", |c| c.open().pending_change(0) == 0 && c.still());
+
+    // Both yes are over when the review is left, and at a lock.
+    asks_first(&mut c);
+    let id = reviews_it(&mut c);
+    says(&mut c, &id, NbkAsk::HighFee, NbkAnswer::Understood);
+    assert!(c.step_page().can_send && c.step_page().review.question.ask == NbkAsk::Nothing && !c.step_page().review.can_send);
+    c.goes_back();
+    c.until("the address is free", |c| c.open().pending_change(0) == 0 && c.still());
+    asks_first(&mut c);
+    let id = reviews_it(&mut c);
+    says(&mut c, &id, NbkAsk::HighFee, NbkAnswer::Understood);
+    c.leaves();
+    c.no_card_left();
+    c.comes_back();
+    c.unlocks();
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    asks_first(&mut c);
+    let id = reviews_it(&mut c);
+    says(&mut c, &id, NbkAsk::HighFee, NbkAnswer::Understood);
+    c.sends_step();
+    assert_eq!((c.server.sent().len(), c.app.st.view.nbk_sent.state), (1, NbkSending::Taken));
+    let facts = &c.app.st.keys.nbk.rows[&0].facts;
+    assert!(facts.told_lost.is_empty() && facts.page.lost.is_empty(), "the yes was saved with the card");
+}
+
+/// Pages that forgot to ask: the worker signs nothing beside a loss, and sends nothing at a high fee.
+#[test]
+fn a_card_without_the_yes_is_refused_behind_the_pages() {
+    let mut c = a_card_beside_a_loss();
+    let told = std::mem::take(&mut c.app.st.keys.nbk.rows.get_mut(&0).unwrap().facts.told_lost);
+    assert_eq!(told.len(), 1);
+    c.does(NbkAction::ReviewCard);
+    let why = NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold };
+    assert_eq!((c.screen(), c.rec().refused.clone(), c.open().pending_change(0)), (Route::NbkRecordCard, Some(NbkNoCard::Refused { why }), 0));
+    // The look has told the page, so the next tap asks.
+    assert!(c.rec().can_review);
+    c.does(NbkAction::ReviewCard);
+    assert_eq!((c.rec().pay_again.ask, c.rec().refused.clone()), (NbkAsk::PayAgain, None));
+
+    c.server.names_a_fee_of(600);
+    c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
+    c.until("the review", |c| c.screen() == Route::NbkStepReview && c.still());
+    let page = &mut c.app.st.view.nbk_step_review;
+    page.review.question = NbkQuestion::default();
+    page.can_send = true;
+    let id = page.review.id.clone();
+    c.app.tap(NbkAction::SendStep(id));
+    c.until("the refusal", |c| c.screen() == Route::NbkRecordCard && c.still());
+    assert!(c.rec().refused.is_some() && c.page().waiting.is_empty());
+    assert_eq!((c.server.asked_for("/tx"), c.open().pending_change(0)), (0, 0));
+    assert_eq!(c.app.st.keys.nbk.rows[&0].facts.told_lost, told, "nothing was sent, so it is asked again");
+}
+
+/// The lost one is there after all: nothing is signed for the yes to paying beside it.
+#[test]
+fn a_card_is_not_signed_for_a_loss_that_is_none_any_more() {
+    let mut c = found();
+    let signed = c.has_signed();
+    c.does(NbkAction::GiveUp(signed.compute_txid().to_string()));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    c.does(NbkAction::ReviewCard); // also about one that the owner was not told of
+    assert_eq!(c.rec().pay_again.ask, NbkAsk::PayAgain);
+    c.server.has(signed, None);
+    c.does(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
+    assert_eq!((c.screen(), c.rec().refused.clone()), (Route::NbkRecordCard, Some(NbkNoCard::Refused { why: NbkRefused::LookAgain })));
+    assert_eq!(c.open().pending_change(0), 0);
+    c.reviews_card();
+    assert!(c.step_page().can_send && c.step_page().review.warnings.iter().all(|w| w.why != NbkWarn::BothCouldGoThrough));
+}
+
+/// A gone card and a loss: one question after the other, and both answers go along.
+#[test]
+fn a_gone_card_and_a_loss_are_asked_about_one_after_the_other() {
+    let mut c = found();
+    let tx = c.has_card(NbkCardForm::Hash);
+    c.does(NbkAction::Refresh);
+    c.server.lacks(&tx);
+    c.does(NbkAction::SearchAgain(0));
+    let NbkMissing { steps, cards, .. } = c.page().missing.clone();
+    c.does(NbkAction::LetGoMissing(steps, cards.into_iter().map(|card| card.key).collect()));
+    let signed = c.has_signed().compute_txid().to_string();
+    c.does(NbkAction::GiveUp(signed));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    let gone = |c: &mut Case| {
+        c.does(NbkAction::ReviewCard);
+        assert_eq!((c.rec().question.ask, c.rec().pay_again.ask), (NbkCardAsk::GoneCards, NbkAsk::Nothing));
+        let keys = c.rec().question.cards.iter().map(|card| card.key.clone()).collect();
+        c.does(NbkAction::AnswerCard(0, NbkCardAsk::GoneCards, keys, NbkCardAnswer::AllTheSame));
+        assert_eq!((c.rec().question.ask, c.rec().pay_again.ask), (NbkCardAsk::Nothing, NbkAsk::PayAgain));
+        assert_eq!((c.screen(), c.rec().can_review), (Route::NbkRecordCard, false));
+    };
+    gone(&mut c);
+    c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::NotNow));
+    gone(&mut c); // the first yes is gone too
+    c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
+    c.until("the review", |c| c.screen() == Route::NbkStepReview);
+}
+
+/// As a note: until the server has answered, it is not known whether the one before went.
+#[test]
+fn no_card_is_reviewed_while_a_note_is_sent() {
+    let mut c = found();
+    c.does(NbkAction::WriteNote);
+    c.app.tap(NbkAction::NoteText("a note".into()));
+    c.app.tap(NbkAction::ReviewNote);
+    c.until("the review", |c| c.screen() == Route::NbkReview && c.still());
+    c.server.holds(Some("/tx"));
+    c.app.tap(NbkAction::Send(c.app.st.view.nbk_review.id.clone()));
+    c.until("it is given to the server", |c| c.server.asked_for("/tx") == 1);
+    c.goes_back();
+    c.app.tap(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    c.app.tap(NbkAction::ReviewCard);
+    let why = NbkRefused::NotebookWaits { why: NbkWhy::EarlierNotSure };
+    assert_eq!((c.screen(), c.rec().refused.clone()), (Route::NbkRecordCard, Some(NbkNoCard::Refused { why })));
+    assert!(c.rec().can_review && c.rec().review_button != "Preparing…");
+    c.server.holds(None);
+    c.until("the answer", |c| !c.app.st.keys.nbk.write.is_sending() && c.still());
+    c.reviews_card();
 }
 
 /// One that a restore found is shared only after the owner said that it is theirs, and that is kept.

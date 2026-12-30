@@ -13,12 +13,14 @@ use app_core::notebook_store::clean_contact_name;
 use app_core::notes_core::note_format::card::CardHash;
 use app_core::notes_core::note_format::contact::PlacedCard;
 use app_core::notes_core::note_format::hand_over::CardPointer;
+use app_core::notes_core::note_format::parse::Txid;
 
 use super::super::nbk_card_facts::{not_accepted, other_in};
 use super::super::nbk_work::{CardGiven, CardLook, GivenCard, Known, NewCardWanted, OwnCardPage, People};
 use super::write::Person;
 use super::*;
 use crate::copy::notebooks_cards as text;
+use crate::copy::notebooks_write::question;
 use crate::secret::Secret;
 
 /// No card, link or file is longer (docs/NOTE-FORMAT.md 7.7): what is, no worker sees.
@@ -35,6 +37,17 @@ struct Recording {
     refused: Option<NbkNoCard>,
     /// The question about the gone cards is open.
     asks_gone: bool,
+    /// The lost ones that `NbkAsk::PayAgain` is about now. Empty: it is not open.
+    asked: Vec<Txid>,
+    /// The gone cards that the owner said yes to before that question.
+    despite: Vec<CardHash>,
+}
+
+impl Recording {
+    /// No question is open, and no yes is left of one.
+    fn ask_nothing(&mut self) {
+        (self.asks_gone, self.asked, self.despite) = Default::default();
+    }
 }
 
 /// The page for a card that came in.
@@ -62,6 +75,8 @@ struct Page {
 struct Signed {
     turn: u64,
     number: u32,
+    /// The transaction whose high fee the owner said yes to.
+    high_fee: Option<Txid>,
 }
 
 #[derive(Default)]
@@ -107,6 +122,13 @@ impl Cards {
         let Cards { people, not_saved: _, own, not_now: _, asks_proof_off: _, recording, making, reviewed, adding, page, comparing } = self;
         people.all.is_empty() && people.mine.is_empty() && own.is_none() && recording.is_none() && making.is_none()
             && reviewed.is_none() && adding.is_none() && page.is_none() && comparing.is_none()
+    }
+
+    /// To that of the review on the page, which has this id.
+    pub fn agrees_to_high_fee(&mut self, id: Option<Txid>) {
+        if let Some(reviewed) = &mut self.reviewed {
+            reviewed.high_fee = id;
+        }
     }
 
     fn known(&self, number: u32) -> Option<&Known> {
@@ -155,7 +177,8 @@ impl State {
             NbkAction::RecordCard(which, form) => self.open_recording(which, form),
             NbkAction::CardName(name) => {
                 if let Some(recording) = &mut self.keys.nbk.cards.recording {
-                    (recording.name, recording.refused, recording.asks_gone) = (name, None, false);
+                    (recording.name, recording.refused) = (name, None);
+                    recording.ask_nothing();
                     self.keys.nbk.cards.making = None; // it would be another name
                 }
             }
@@ -209,7 +232,7 @@ impl State {
         }
         let reviewed = cards.reviewed.take_if(|_| screen != Route::NbkStepReview);
         let adding = cards.adding.take_if(|_| screen != Route::NbkAddContact);
-        if let Some(Signed { turn, number }) = reviewed {
+        if let Some(Signed { turn, number, .. }) = reviewed {
             self.drop_bytes(number, turn);
         }
         if adding.is_some() {
@@ -322,7 +345,7 @@ impl State {
         let own = nbk.rows[&number].facts.own_card.as_ref().filter(|_| which == NbkWhichCard::Again);
         let name = Secret::from(own.map_or("", |(_, name)| name.as_str()));
         let comes_back = nbk.cards.own.is_none();
-        nbk.cards.recording = Some(Recording { number, which, form, from, name, refused: None, asks_gone: false });
+        nbk.cards.recording = Some(Recording { number, which, form, from, name, refused: None, asks_gone: false, asked: Vec::new(), despite: Vec::new() });
         if comes_back {
             self.open_own_card(from); // from the notebook: back leads to the own card
         }
@@ -335,21 +358,54 @@ impl State {
         if self.view.ui.screen != Route::NbkRecordCard || nbk.cards.making.is_some() {
             return;
         }
-        let Some(recording) = nbk.cards.recording.as_mut().filter(|page| page.refused.is_none() && !page.asks_gone) else { return };
+        let Some(recording) = &mut nbk.cards.recording else { return };
+        let is_refused = recording.refused.as_ref().is_some_and(|why| !why.can_pass());
+        if is_refused || recording.asks_gone || !recording.asked.is_empty() {
+            return;
+        }
+        recording.refused = None; // what the last one failed of can be over
+        // Until the server answers, it is not known whether that one was sent.
+        if nbk.write.is_sending() {
+            recording.refused = Some(NbkNoCard::Refused { why: NbkRefused::NotebookWaits { why: NbkWhy::EarlierNotSure } });
+            return;
+        }
         if nbk.rows.get(&recording.number).is_some_and(|row| !row.facts.page.gone_cards.is_empty()) {
             recording.asks_gone = true; // nothing is signed before the answer
             return;
         }
-        self.sign_card(Vec::new());
+        self.sign_card_or_ask(Vec::new());
+    }
+
+    /// As before each note: nothing is signed beside something lost without a yes.
+    fn sign_card_or_ask(&mut self, despite: Vec<CardHash>) {
+        let nbk = &mut self.keys.nbk;
+        let Some(number) = nbk.cards.recording.as_ref().map(|recording| recording.number) else { return };
+        let lost = nbk.may_still_arrive(number);
+        match &mut nbk.cards.recording {
+            Some(recording) if !lost.is_empty() => (recording.asked, recording.despite) = (lost, despite),
+            _ => self.sign_card(despite, Vec::new()),
+        }
+    }
+
+    /// The answer to `NbkAsk::PayAgain` on the page to record a card: about those that it was asked of.
+    pub(super) fn answer_beside_lost(&mut self, ask: NbkAsk, answer: NbkAnswer) {
+        let recording = self.keys.nbk.cards.recording.as_mut().filter(|page| ask == NbkAsk::PayAgain && !page.asked.is_empty());
+        let Some(recording) = recording else { return };
+        let (agreed, despite) = (std::mem::take(&mut recording.asked), std::mem::take(&mut recording.despite));
+        match answer {
+            NbkAnswer::PayAgain => self.sign_card(despite, agreed),
+            NbkAnswer::NotNow => {}
+            _ => (recording.asked, recording.despite) = (agreed, despite), // no answer to this
+        }
     }
 
     /// Asks a worker for the signed bytes and their page. Nothing leaves the device.
-    fn sign_card(&mut self, despite: Vec<CardHash>) {
+    fn sign_card(&mut self, despite: Vec<CardHash>, agreed: Vec<Txid>) {
         let nbk = &mut self.keys.nbk;
         let Some(Recording { number, which, form, name, .. }) = &nbk.cards.recording else { return };
         let (number, Some(row)) = (*number, nbk.rows.get(number)) else { return };
         let turn = nbk.write.next_turn();
-        nbk.cards.making = Some(Signed { turn, number });
+        nbk.cards.making = Some(Signed { turn, number, high_fee: None });
         let wanted = NewCardWanted {
             turn,
             number,
@@ -359,6 +415,7 @@ impl State {
             name: name.clone(),
             proof: row.facts.proof != NbkSenderProof::Off,
             despite,
+            agreed,
         };
         nbk.says(|open| open.says_new_card(wanted));
         self.start_card_job(Job::ReviewCard(number));
@@ -390,13 +447,13 @@ impl State {
         if self.view.ui.screen != Route::NbkStepReview || !page.can_send || !page.may_send() || page.review.id != id {
             return;
         }
-        let Some(Signed { turn, number }) = self.keys.nbk.cards.reviewed.take() else { return };
+        let Some(Signed { turn, number, high_fee }) = self.keys.nbk.cards.reviewed.take() else { return };
         let page = std::mem::take(&mut *self.view.nbk_step_review);
         let Some(url) = self.base_url() else {
             self.drop_bytes(number, turn);
             return self.step_not_sent(NbkRefused::ServerMissing);
         };
-        self.give_to_server(url, number, turn, &page.review, true);
+        self.give_to_server(url, (number, turn), &page.review, high_fee, true);
     }
 
     /// Nothing went out: the page to record is there again, and says why.
@@ -450,7 +507,7 @@ impl State {
                 if let Some(recording) = &mut cards.recording {
                     recording.asks_gone = false;
                 }
-                self.sign_card(keys.iter().filter_map(|key| key_of(key)).collect());
+                self.sign_card_or_ask(keys.iter().filter_map(|key| key_of(key)).collect());
             }
             (NbkCardAsk::GoneCards, NbkCardAnswer::NotNow) => {
                 if let Some(recording) = &mut cards.recording {
@@ -605,7 +662,7 @@ impl State {
         }
         // Who sent the notes that are there goes by the new card.
         if let Some(number) = self.reader() {
-            self.look_at_notebooks(Job::One { number, whole: false });
+            self.look_again(Job::One { number, whole: false });
         }
     }
 
@@ -832,6 +889,7 @@ impl Notebooks {
             refused_notice: page.refused.as_ref().map(text::no_card).unwrap_or_default(),
             refused: page.refused.clone(),
             question: text::card_question(ask, &name, gone),
+            pay_again: question(if page.asked.is_empty() { NbkAsk::Nothing } else { NbkAsk::PayAgain }, &[]),
             name,
             ..Default::default()
         };

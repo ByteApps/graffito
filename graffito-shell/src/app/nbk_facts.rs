@@ -3,6 +3,8 @@
 //!
 //! No rest arm below: a new variant in the engine stops this from compiling.
 
+use std::collections::BTreeSet;
+
 use app_core::bitcoin;
 use app_core::derive::btc_network;
 use app_core::notebook_account::{Notebook, CHANGE};
@@ -29,6 +31,11 @@ pub(in crate::app) struct Facts {
     /// or it is not known. With the name on that card.
     pub proof: NbkSenderProof,
     pub own_card: Option<(bool, String)>,
+    /// What was lost and the owner was told of. It is on no page any more, and it may still
+    /// arrive: they are asked before each new note.
+    pub told_lost: Vec<Txid>,
+    /// The own transactions that the server has, each by its very id.
+    pub there: BTreeSet<String>,
 }
 
 /// What the book alone says, and no server.
@@ -40,6 +47,30 @@ pub(in crate::app) struct FromBook {
     missing: NbkMissing,
     proof: NbkSenderProof,
     own_card: Option<(bool, String)>,
+    told_lost: Vec<Txid>,
+    there: BTreeSet<String>,
+}
+
+/// What the server showed that it does not have, when it was asked last. Nothing else is given up or
+/// let go: "not known" can mean that it cannot say.
+#[derive(Default)]
+pub(in crate::app) struct NotThere {
+    /// Own transactions of the journal.
+    pub sent: BTreeSet<Txid>,
+    /// What was final once: only after a search of the whole notebook, on a server that the owner
+    /// chose.
+    pub settled: Option<store::Missing>,
+}
+
+impl NotThere {
+    /// Of one that nobody says to have. With it go its other versions, so each of them counts.
+    pub fn give_up(&self, book: &store::Book, id: Txid) -> NbkGiveUp {
+        match book.versions_to_give_up(id) {
+            None => NbkGiveUp::AfterRestart,
+            Some(versions) if versions.is_subset(&self.sent) => NbkGiveUp::Offered,
+            Some(_) => NbkGiveUp::NotOffered,
+        }
+    }
 }
 
 /// An id as nodes write it.
@@ -65,9 +96,11 @@ pub(in crate::app) fn store_refused(why: &store::StoreError) -> NbkWhy {
         store::StoreError::Backup(_) => NbkWhy::BackupNotOff,
         store::StoreError::Changed => NbkWhy::FileChanged,
         store::StoreError::Waits => NbkWhy::EarlierNotSure,
-        store::StoreError::TellFirst => NbkWhy::LostNotTold,
+        // Not agreed: the owner is asked with the next tap on "review".
+        store::StoreError::TellFirst | store::StoreError::LostNotAgreed => NbkWhy::LostNotTold,
         store::StoreError::NotShown(_) => NbkWhy::ServerProofWrong,
-        store::StoreError::Refused(_) => NbkWhy::ProgramError,
+        // The review page asks about a high fee, and has no button before the yes.
+        store::StoreError::HighFeeNotAgreed | store::StoreError::Refused(_) => NbkWhy::ProgramError,
         store::StoreError::Addresses(_) => NbkWhy::AddressesWrong,
     }
 }
@@ -272,15 +305,20 @@ pub(in crate::app) fn proof_of(book: &store::Book) -> (NbkSenderProof, Option<(b
     (proof, card)
 }
 
+pub(in crate::app) fn told_lost(book: &store::Book) -> Vec<Txid> {
+    book.lost().iter().filter(|lost| lost.is_told()).map(|lost| lost.entry.txid()).collect()
+}
+
 impl FromBook {
-    /// `scan` is only for telling the own addresses. `missing`: what the last search of the whole
-    /// notebook did not find.
+    /// `scan` is only for telling the own addresses.
     pub fn new(
         book: &store::Book,
         scan: Option<&NotebookScan>,
         notebook: &Notebook,
-        missing: Option<&store::Missing>,
+        not_there: &NotThere,
     ) -> Self {
+        // Also a higher fee that did not get to the server, which has the version before it.
+        let not_arrived = |id: &Txid| scan.is_some_and(|scan| book.older_one_waits(id, scan));
         let not_sure: Vec<Txid> = book.not_sure().map(store::Entry::txid).collect();
         let is_own = |script: &[u8]| scan.is_some_and(|scan| scan.is_own(script));
         // Only the newest one, a note, and in no block that the scan has seen.
@@ -297,11 +335,12 @@ impl FromBook {
         };
         let waiting = |entry: &store::Entry| {
             let (id, what) = (entry.txid(), sent(entry.meant()));
-            let sent = !not_sure.contains(&id);
+            let sent = !not_sure.contains(&id) && !not_arrived(&id);
             let give_up = match sent {
                 true => NbkGiveUp::NotOffered,
-                false if book.may_give_up(id) => NbkGiveUp::Offered,
-                false => NbkGiveUp::AfterRestart,
+                // The server has another version of it, so it is not given up.
+                false if not_arrived(&id) => NbkGiveUp::NotOffered,
+                false => not_there.give_up(book, id),
             };
             let text = text::waiting_text(sent, give_up).into();
             let offer = match () {
@@ -315,15 +354,20 @@ impl FromBook {
         let card = |hash, known: Option<(u8, &str)>| {
             NbkCard { key: hex::encode(hash), number: known.map(|k| k.0), name: known.map_or(String::new(), |k| k.1.into()) }
         };
-        let missing = missing.map_or_else(NbkMissing::default, |missing| NbkMissing {
+        let missing = not_there.settled.as_ref().map_or_else(NbkMissing::default, |missing| NbkMissing {
             steps: missing.steps().iter().map(id_text).collect(),
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
             text: text::MISSING.into(),
         });
         let (proof, own_card) = proof_of(book);
+        let seen = scan.into_iter().flat_map(|scan| scan.transactions.iter());
+        let seen = seen.filter(|(id, tx)| tx.whose == Whose::Own && !book.journal().iter().any(|e| e.txid() == **id));
+        let known = book.journal().iter().map(store::Entry::txid).filter(|id| book.server_has(id));
         FromBook {
+            there: seen.map(|(id, _)| *id).chain(known).map(|id| id_text(&id)).collect(),
+            told_lost: told_lost(book),
             waiting: book.journal().iter().rev().map(waiting).collect(),
-            lost: book.lost().iter().map(lost).collect(),
+            lost: book.lost().iter().filter(|l| !l.is_told()).map(lost).collect(),
             gone_cards: book.gone_cards().map(|gone| card(gone.card, Some((gone.number, &gone.name)))).collect(),
             missing,
             proof,
@@ -386,7 +430,7 @@ impl Facts {
         facts
     }
 
-    /// After a refresh. `missing`: see [`FromBook::new`]. `refused`: a file that could not be written.
+    /// After a refresh. `refused`: a file that could not be written.
     pub fn from_state(
         index: &store::IndexRow,
         scan: &NotebookScan,
@@ -394,14 +438,14 @@ impl Facts {
         state: &engine::NotebookState,
         session: &engine::Session,
         book: &store::Book,
-        missing: Option<&store::Missing>,
+        not_there: &NotThere,
         refused: Option<&store::StoreError>,
     ) -> Self {
         let shown = state.notes.iter().filter(|row| !row.marks.hidden);
         let notes: Vec<_> = shown.map(|row| note(row, scan, session.text(&row.txid))).collect();
         let mut waits_for: Vec<_> = [goes_on(&state.goes_on), cards(&state.cards)].into_iter().flatten().collect();
         waits_for.extend(refused.map(|why| (store_refused(why), NbkStops::Everything)));
-        let from_book = FromBook::new(book, Some(scan), notebook, missing);
+        let from_book = FromBook::new(book, Some(scan), notebook, not_there);
         let pressing = waits_for.iter().any(|(_, stops)| *stops != NbkStops::Nothing);
         let status = match refused {
             // The server's proof was refused, not the disk.
@@ -423,14 +467,9 @@ impl Facts {
     pub fn set_book(&mut self, from_book: FromBook) {
         let page = &mut self.page;
         page.gone_cards_text = if from_book.gone_cards.is_empty() { String::new() } else { text::GONE_CARDS.into() };
-        FromBook {
-            waiting: page.waiting,
-            lost: page.lost,
-            gone_cards: page.gone_cards,
-            missing: page.missing,
-            proof: self.proof,
-            own_card: self.own_card,
-        } = from_book;
+        let FromBook { waiting, lost, gone_cards, missing, told_lost, there, proof, own_card } = from_book;
+        (page.waiting, page.lost, page.gone_cards, page.missing) = (waiting, lost, gone_cards, missing);
+        (self.told_lost, self.there, self.proof, self.own_card) = (told_lost, there, proof, own_card);
     }
 
     pub fn name(&mut self, name: &str, archived: bool) {

@@ -1019,12 +1019,12 @@ pub(crate) fn lacking_beside(scan: &NotebookScan, book: &Book, journal: &[Entry]
 }
 
 /// The coins that a transaction made now can spend, by the rules of [`OwnTxs`]. `replaced`: as if
-/// this waiting transaction had not been made. An error if the scan and the journal do not fit
+/// these waiting transactions had not been made. An error if the scan and the journal do not fit
 /// together, as after a send that the scan does not have yet.
 pub(crate) fn coins_to_spend(
     scan: &NotebookScan,
     book: &Book,
-    replaced: Option<&Txid>,
+    replaced: &[Txid],
 ) -> Result<Vec<Coin>, NoAnswer> {
     coins_beside(scan, book.journal(), replaced)
 }
@@ -1033,7 +1033,7 @@ pub(crate) fn coins_to_spend(
 pub(crate) fn coins_beside(
     scan: &NotebookScan,
     journal: &[Entry],
-    replaced: Option<&Txid>,
+    replaced: &[Txid],
 ) -> Result<Vec<Coin>, NoAnswer> {
     let mut txs = OwnTxs::new(scan, journal);
     if let Some(why) = txs.trouble(journal) {
@@ -1046,14 +1046,18 @@ pub(crate) fn coins_beside(
     Ok(coins.filter(|coin| is_there(coin) && is_unspent(coin)).collect())
 }
 
-/// Which chain goes on with this journal, if the scan has all that was final once.
+/// Which chain goes on with this journal, if the scan has all that was final once. `replaced`: as
+/// in [`coins_to_spend`]; nothing in the scan may spend from these.
 pub(crate) fn chain_beside(
     scan: &NotebookScan,
     notebook: &Notebook,
     book: &Book,
     journal: &[Entry],
+    replaced: &[Txid],
 ) -> Result<GoesOn, NoAnswer> {
-    Ok(which_goes_on(&OwnTxs::new(scan, journal), notebook, book.cards())?.0)
+    let mut txs = OwnTxs::new(scan, journal);
+    txs.left_out.extend(replaced);
+    Ok(which_goes_on(&txs, notebook, book.cards())?.0)
 }
 
 /// The other coins, by the same rules: each is spent by a transaction that waits, and is free

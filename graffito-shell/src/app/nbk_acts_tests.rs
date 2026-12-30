@@ -50,7 +50,7 @@ impl Case {
     }
 
     /// An own note that is in the book, and not on the server.
-    fn has_signed(&mut self) -> bitcoin::Transaction {
+    pub(super) fn has_signed(&mut self) -> bitcoin::Transaction {
         let net = open_client(&self.server.url, Network::Regtest, None).unwrap();
         let raw = self.open().signs_a_note(&net, 0);
         self.does(NbkAction::Refresh);
@@ -444,6 +444,33 @@ fn addresses_of_payments_that_are_gone_are_shown_again() {
     assert_eq!(shown(&saved(&c.files())), shown(&saved(&book)));
 }
 
+/// The owner's node began to search its chain during the search: then it lists nothing, and no payment
+/// is gone for that. The job comes again.
+#[test]
+fn a_node_that_searches_by_now_shows_no_payment_as_gone() {
+    let mut c = found();
+    c.adds_bitcoin();
+    let paid: Vec<_> = (3..=21).step_by(2).map(|index| payment_to(0, index)).collect();
+    paid.iter().for_each(|tx| c.server.has(tx.clone(), None));
+    c.does(NbkAction::SearchAgain(0));
+    paid.iter().for_each(|tx| c.server.lacks(tx));
+    let files = c.files();
+    for searches in [true, false] {
+        let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
+        let open = c.open();
+        let server = Server_ { net: &net, watch: &|_| Ok(()), searches: &|| searches, height: &|| None, own_node: true, chosen: true };
+        let job = Job::One { number: 0, whole: true };
+        let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job, list: None, waits: false };
+        open.run(&server, &mut end);
+        assert_eq!((end.waits, c.files() == files), (searches, searches));
+        end.waits = false;
+        drop((end, open));
+        c.step();
+    }
+    c.until("the address", Case::still);
+    assert_eq!(c.adding().state, NbkAddress::ShownAgain);
+}
+
 #[cfg(unix)]
 #[test]
 fn an_address_that_cannot_be_saved_is_not_shown() {
@@ -541,6 +568,83 @@ fn what_the_server_had_is_given_up_only_after_a_restart() {
     c.unlocks();
     c.does(NbkAction::Refresh);
     assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)]);
+}
+
+/// "Not known" can mean that the server cannot say. Then nothing is offered, and what an earlier
+/// answer showed does not count any more.
+#[test]
+fn a_server_that_cannot_say_lets_nothing_be_given_up() {
+    let mut c = found();
+    c.server.is_blind(true);
+    let signed = c.has_signed();
+    let unsure = [(id(&signed), false, NbkGiveUp::NotOffered)];
+    assert_eq!(c.waits(), unsure);
+    c.app.tap(NbkAction::GiveUp(id(&signed)));
+    assert!(c.still(), "it is not offered, so nothing starts");
+    // The act looks again: the page can be older.
+    c.open().act(0, Given::GiveUp(signed.compute_txid().to_byte_array()));
+    c.until("all is done", Case::still);
+    assert_eq!((c.waits().len(), c.lost().len()), (1, 0));
+    c.server.is_blind(false);
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)]);
+    c.server.is_blind(true);
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.waits(), unsure);
+}
+
+/// The history of an address lists it, so the server has it, whatever it says of its place.
+#[test]
+fn what_a_search_lists_is_not_given_up() {
+    for height in [None, Some(109)] {
+        let mut c = found();
+        let signed = c.has_signed();
+        c.server.has(signed.clone(), height);
+        c.server.is_blind(true);
+        c.does(NbkAction::Refresh);
+        assert_eq!(c.waits(), [(id(&signed), true, NbkGiveUp::NotOffered)]);
+        c.server.lacks(&signed);
+        c.server.is_blind(false);
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::AfterRestart)], "it had it");
+    }
+}
+
+/// Between two questions it arrives, in a deep block: it did not take its own place, and the server
+/// has shown nothing wrong.
+#[test]
+fn a_transaction_does_not_replace_itself() {
+    let proof_is_wrong = |c: &Case| c.page().waits_for.iter().any(|w| w.why == NbkWhy::ServerProofWrong);
+    let mut c = found();
+    let signed = c.has_signed();
+    c.server.has(signed.clone(), Some(101));
+    for hidden in [None, Some(&signed)] {
+        c.server.hides(hidden);
+        c.server.faults.lock().unwrap().late = Some(format!("/tx/{}", id(&signed)));
+        c.does(NbkAction::Refresh);
+        assert!(c.server.faults.lock().unwrap().late.is_none(), "it was asked");
+        assert!(!proof_is_wrong(&c), "hidden: {}", hidden.is_some());
+        assert_eq!((c.waits().len(), c.lost().len()), (1, 0));
+    }
+    c.server.hides(None);
+    c.does(NbkAction::Refresh);
+    assert_eq!((c.waits().len(), c.lost().len(), c.page().notes.len()), (0, 0, 1));
+
+    // The same for the payment that it uses.
+    drop(c);
+    let mut c = opened();
+    let root = payment(7);
+    let paid = pays_with(&root, 0, 1, true);
+    c.server.lacks(&payment(0));
+    c.server.has(root, Some(90));
+    c.server.has(paid.clone(), Some(101));
+    c.does(NbkAction::RefreshList);
+    c.app.tap(NbkAction::Open(0));
+    let signed = c.has_signed();
+    c.server.hides(Some(&paid));
+    c.does(NbkAction::Refresh);
+    assert!(!proof_is_wrong(&c));
+    assert_eq!((c.waits().len(), c.waits()[0].0.clone(), c.lost().len()), (1, id(&signed), 0));
 }
 
 /// Another transaction in a deep block used the same coin. The page says so without the owner.
@@ -729,6 +833,117 @@ fn what_a_whole_search_lacks_is_let_go_only_as_it_was_shown() {
     assert!(c.page().gone_cards.is_empty() && c.page().gone_cards_text.is_empty());
 }
 
+/// A search that finds nothing is not enough: the server has to show that it does not have it. A node
+/// whose own search was stopped does not list what is in its chain.
+#[test]
+fn what_a_search_does_not_find_is_let_go_only_if_the_server_lacks_it() {
+    let mut c = found();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.does(NbkAction::Refresh);
+    c.server.hides(Some(&card));
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.page().status, NbkStatus::NeedsOwner, "it is missed");
+    assert_eq!(c.page().missing, NbkMissing::default(), "the server has it");
+    c.server.lacks(&card);
+    c.server.is_blind(true);
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.page().missing, NbkMissing::default(), "it cannot say");
+    c.server.is_blind(false);
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.page().missing.steps, [id(&card)]);
+}
+
+/// It says of a coin that was spent later that nobody spent it, and of what came later that it is not
+/// there. That stays so when it is asked again: its own result is then the last one.
+#[test]
+fn a_server_that_is_behind_shows_nothing_as_absent() {
+    let mut c = found();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.does(NbkAction::Refresh);
+    c.server.ends_at(Some(100));
+    for _ in 0..2 {
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.page().status, NbkStatus::NeedsOwner, "it is missed");
+        assert_eq!(c.page().missing, NbkMissing::default());
+    }
+    // It has all blocks, and the card is in none of them.
+    c.server.lacks(&card);
+    c.server.ends_at(Some(101));
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.page().missing.steps, [id(&card)]);
+
+    // The same for a note that was sent, and that no server had since the unlock.
+    drop(c);
+    let mut c = found();
+    let signed = c.has_signed();
+    let unsure = [(id(&signed), false, NbkGiveUp::NotOffered)];
+    c.server.has(payment_to(0, 3), Some(106));
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)]);
+    c.server.has(signed.clone(), Some(107));
+    c.server.ends_at(Some(105));
+    for _ in 0..2 {
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.waits(), unsure);
+    }
+    c.server.lacks(&signed);
+    c.server.ends_at(Some(106));
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)]);
+}
+
+/// Neither a chain that is much too long nor a block that is much too high shuts the way out for
+/// good.
+#[test]
+fn a_height_that_was_much_too_high_does_not_stay() {
+    let mut c = found();
+    let signed = c.has_signed();
+    let (offered, unsure) = ([(id(&signed), false, NbkGiveUp::Offered)], [(id(&signed), false, NbkGiveUp::NotOffered)]);
+    c.server.ends_at(Some(9_000_000));
+    c.does(NbkAction::SearchAgain(0));
+    c.server.ends_at(None);
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.waits(), offered, "it only said so");
+
+    // A payment in such a block, and then the right one.
+    c.server.has(payment_to(0, 3), Some(9_000_000));
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.waits(), unsure);
+    c.server.has(payment_to(0, 3), Some(106));
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.waits(), offered);
+
+    // One that never was: after a whole search and the next unlock.
+    c.server.has(payment_to(0, 5), Some(9_000_000));
+    c.does(NbkAction::SearchAgain(0));
+    c.server.lacks(&payment_to(0, 5));
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.waits(), unsure);
+    c.leaves();
+    c.comes_back();
+    c.unlocks();
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.waits(), offered);
+}
+
+/// The book has the hash of a card and not which transaction carries it: nobody can be asked for it,
+/// so nothing is let go.
+#[test]
+fn a_card_without_a_known_carrier_is_not_let_go() {
+    let mut c = opened();
+    let card = own_card(&c.server, RecordAs::Hash);
+    c.server.has(card.clone(), Some(101));
+    c.does(NbkAction::RefreshList);
+    c.app.tap(NbkAction::Open(0));
+    assert!(c.asks_for_a_name(), "so the list of cards does not have it");
+    c.server.lacks(&card);
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.page().status, NbkStatus::NeedsOwner, "it is missed");
+    assert_eq!(c.page().missing, NbkMissing::default());
+}
+
 /// The server that the app comes with is nobody's choice: it lets nothing go.
 #[test]
 fn only_a_server_of_the_owner_says_that_something_is_missing() {
@@ -742,7 +957,7 @@ fn only_a_server_of_the_owner_says_that_something_is_missing() {
         let watch = |_: &[&Notebook]| Ok(());
         let open = c.open();
         let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::One { number: 0, whole: true }, list: None, waits: false };
-        open.run(&Server_ { net: &net, watch: &watch, own_node: false, chosen }, &mut end);
+        open.run(&Server_ { net: &net, watch: &watch, searches: &|| false, height: &|| Some(110), own_node: false, chosen }, &mut end);
         drop((end, open));
         c.step();
         assert_eq!(!c.page().missing.steps.is_empty(), chosen);
@@ -759,7 +974,7 @@ fn the_name_of_the_card_is_asked_for_and_used_once() {
     c.server.has(card, Some(101));
     c.does(NbkAction::RefreshList);
     c.app.tap(NbkAction::Open(0));
-    let asks = |c: &Case| c.page().waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded);
+    let asks = Case::asks_for_a_name;
     assert!(asks(&c), "{:?}", c.page().waits_for);
     let asked = c.server.asked();
     c.does(NbkAction::NameCard("  ".into()));
@@ -788,4 +1003,177 @@ fn a_note_has_the_time_of_its_block_also_from_the_disk() {
     c.comes_back();
     c.unlocks();
     assert_eq!(c.page().notes[0].block_time, Some(time_of(105)));
+}
+
+/// A wallet whose newest card has only its hash in the chain: its page asks for the name.
+fn asks_for_the_name() -> Case {
+    let mut c = opened();
+    let card = own_card(&c.server, RecordAs::Hash);
+    c.server.has(card, Some(101));
+    c.does(NbkAction::RefreshList);
+    c.app.tap(NbkAction::Open(0));
+    assert!(c.asks_for_a_name());
+    c
+}
+
+impl Case {
+    fn asks_for_a_name(&self) -> bool {
+        self.page().waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded)
+    }
+}
+
+/// The name is asked for once. What came in between is not the owner's to type again.
+#[cfg(unix)]
+#[test]
+fn a_typed_name_stays_until_it_was_used() {
+    // The disk refuses.
+    let mut c = asks_for_the_name();
+    let folder = c.app.st.data_dir.join("nbk-local");
+    allow(&folder, false);
+    c.does(NbkAction::NameCard("Mia".into()));
+    allow(&folder, true);
+    assert_eq!(c.page().status, REFUSED);
+    c.does(NbkAction::Refresh);
+    assert!(!c.asks_for_a_name() && c.page().status == NbkStatus::UpToDate, "{:?}", c.page().waits_for);
+
+    // Somebody else writes the book, after the job did and before the card is written.
+    drop(c);
+    let mut c = asks_for_the_name();
+    let book = c.path("nbk-book");
+    let older = std::fs::read(&book).unwrap();
+    c.adds_bitcoin();
+    c.app.tap(NbkAction::Open(0));
+    assert_ne!(std::fs::read(&book).unwrap(), older);
+    let stop = AfterBook::stops();
+    c.app.tap(NbkAction::NameCard("Mia".into()));
+    c.until("the book is written", |_| stop.is_there());
+    std::fs::write(&book, older).unwrap();
+    drop(stop);
+    c.until("all is done", Case::still);
+    assert!(!c.asks_for_a_name() && c.page().status == NbkStatus::UpToDate, "{:?}", c.page().waits_for);
+}
+
+/// How often notebook 0 is looked at while `work` runs.
+fn looks_during(c: &mut Case, work: impl FnOnce(&mut Case)) -> usize {
+    let path = format!("/address/{}", paid_address().address);
+    let before = c.server.asked_for(&path);
+    work(c);
+    c.quiet();
+    c.until("all is done", Case::still);
+    c.quiet();
+    c.server.asked_for(&path) - before
+}
+
+/// The job is past the name when another one is typed: it runs once more, and with that one.
+#[test]
+fn a_name_that_is_typed_while_a_job_runs_is_used() {
+    let mut c = asks_for_the_name();
+    let looks = looks_during(&mut c, |c| {
+        c.waits_with_the_keys(NbkAction::NameCard("Bea".into()));
+        c.app.tap(NbkAction::NameCard("Mia".into()));
+        c.app.tap(NbkAction::NameCard("Mia".into()));
+        c.server.holds(None);
+    });
+    assert!(!c.asks_for_a_name(), "{:?}", c.page().waits_for);
+    assert_eq!(looks, 2, "once more, and not again and again");
+
+    // Not after a lock or an erase.
+    drop(c);
+    for erase in [false, true] {
+        let mut c = asks_for_the_name();
+        c.waits_with_the_keys(NbkAction::NameCard("Bea".into()));
+        c.app.tap(NbkAction::NameCard("Mia".into()));
+        assert_eq!(c.app.st.keys.nbk.again.len(), 1);
+        if erase { c.erases() } else { c.leaves() }
+        assert!(c.app.st.keys.nbk.again.is_empty());
+        let looks = looks_during(&mut c, |c| c.server.holds(None));
+        assert_eq!(looks, 0, "erase: {erase}");
+        if !erase {
+            c.comes_back();
+            c.unlocks();
+            assert_eq!(looks_during(&mut c, |_| {}), 0);
+        }
+    }
+}
+
+/// A change of the book is followed by a look, also if one is on its way. A plain second tap is not.
+#[test]
+fn a_change_while_a_job_waits_is_followed_by_one_more_look() {
+    let (mut c, give_up) = before_each_change()[0].1();
+    let looks = looks_during(&mut c, |c| {
+        let free = c.takes_the_lane();
+        c.app.tap(NbkAction::Refresh);
+        c.app.tap(NbkAction::Refresh);
+        assert!(c.app.st.keys.nbk.again.is_empty());
+        c.app.tap(give_up);
+        c.until("it is given up", |c| c.app.st.keys.nbk.doing.is_empty());
+        assert_eq!((c.lost().len(), c.app.st.keys.nbk.again.len()), (1, 1));
+        free.store(true, Ordering::SeqCst);
+    });
+    assert_eq!(looks, 2);
+
+    // A job that waits for the owner's node comes again by itself, so not twice.
+    let job = Job::One { number: 0, whole: false };
+    let nbk = &mut c.app.st.keys.nbk;
+    (nbk.busy.insert(job), nbk.again.insert(job));
+    let open = nbk.open.as_ref().unwrap().0.id;
+    c.app.st.notebooks_said(open, News::Waits(job));
+    let nbk = &c.app.st.keys.nbk;
+    assert!(nbk.again.is_empty() && nbk.busy.is_empty() && nbk.waiting.contains_key(&job));
+}
+
+// --- the key ---
+
+/// Somebody has the vault while they write, and a lock does not wait for that. The keys go when the
+/// write ends, although a job still has the notebooks in hand.
+#[test]
+fn a_lock_during_a_write_leaves_no_key() {
+    let archive: fn() -> (Case, NbkAction) = || (found(), NbkAction::Archive(0, true));
+    for (what, make) in [("the list", archive), ("the book", before_each_change()[0].1)] {
+        let (mut c, action) = make();
+        let open = c.open();
+        assert_eq!(open.kept(), Some(1));
+        let files = c.files();
+        let disk = hold_disk();
+        c.app.tap(action);
+        c.until("it waits for the disk", |_| open.kept().is_none());
+        c.leaves();
+        assert_eq!(open.kept(), None, "{what}: the lock waited");
+        drop(disk);
+        c.until("the write ends", |_| open.kept().is_some());
+        assert_eq!(open.kept(), Some(0), "{what}");
+        c.quiet();
+        assert!(c.files() == files, "{what}");
+    }
+}
+
+/// The key was asked for, and the action comes before the files are read. The page it was on is gone,
+/// so nothing of it happens, and the notebooks open as always.
+#[test]
+fn an_action_right_after_the_unlock_does_nothing() {
+    let create: fn() -> (Case, NbkAction) = || (found(), NbkAction::Create("Garden".into()));
+    let name: fn() -> (Case, NbkAction) = || (asks_for_the_name(), NbkAction::NameCard("Mia".into()));
+    for (what, make) in before_each_change().into_iter().chain([("create", create), ("name", name)]) {
+        let (mut c, action) = make();
+        let (before, rows, asks) = (shown(&c), c.list().rows.len(), c.asks_for_a_name());
+        c.leaves();
+        c.comes_back();
+        let (files, asked) = (c.files(), c.server.asked());
+        // It keeps the files closed until the action was there.
+        let disk = hold_disk();
+        c.app.tap(action);
+        assert_eq!(c.app.asked(), 1, "{what}: one prompt");
+        c.app.answer(key(PHRASE));
+        assert_eq!(c.list().status, NbkStatus::NotReadable { why: NbkNotReadable::Opening }, "{what}");
+        let nbk = &c.app.st.keys.nbk;
+        assert!(nbk.wanted.is_empty() && c.still(), "{what}");
+        drop(disk);
+        c.until("open", |c| c.list().status == NbkStatus::NotAsked);
+        c.quiet();
+        assert_eq!((c.server.asked(), c.app.asked()), (asked, 1), "{what}");
+        assert!(c.files() == files, "{what}");
+        c.does(NbkAction::SearchAgain(0));
+        assert!(shown(&c) == before && c.asks_for_a_name() == asks, "{what}: {:?}", c.page());
+        assert_eq!(c.list().rows.len(), rows, "{what}");
+    }
 }

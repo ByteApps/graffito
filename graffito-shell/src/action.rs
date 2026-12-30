@@ -346,6 +346,11 @@ pub enum ImportKeyAction {
     ImportFile,
     /// Slint callback `paste-import`.
     PasteImport,
+    /// The import field lost the focus, or the user closed the keyboard over
+    /// it. Native only (no Slint callback). It changes no text and answers
+    /// nothing; with the new notebooks on, the feedback may then say that
+    /// eight words may be a card's check words.
+    ImportFieldLeft,
 }
 
 /// Callbacks of the Slint `Quiz` global.
@@ -798,9 +803,9 @@ pub enum NbkAction {
     /// while a question is on the page (`NbkReviewView::can_send`). The only action that sends a note.
     /// Never what is on `Route::NbkStepReview`: that is `SendStep`.
     Send(String),
-    /// `NbkReviewView::id` of the page with the question (empty on the page of writing, which has
-    /// no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
-    /// another question does nothing. It NEVER sends: after a yes the owner still taps `Send`.
+    /// `NbkReviewView::id` of the page with the question (empty on the page of writing and on that to
+    /// record a card, which have no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
+    /// another question does nothing. It NEVER sends: after a yes the owner still taps `Send` or `SendStep`.
     Answer(String, crate::NbkAsk, crate::NbkAnswer),
     /// The id of a transaction of which it is not known whether it was sent. It is made again from
     /// the same coins and opens the review.

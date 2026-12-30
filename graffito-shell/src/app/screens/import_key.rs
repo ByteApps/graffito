@@ -126,10 +126,20 @@ pub(crate) fn import_suggestion_words(text: &str) -> Vec<&'static str> {
     }
 }
 
+/// Eight whole words of the BIP-39 list and nothing else: what the check
+/// words of a contact card (`short_code_words` in notes-core) look like, and
+/// never a recovery phrase, which has 12, 18 or 24.
+fn is_check_words(text: &str) -> bool {
+    text.len() <= IMPORT_MAX_CHARS
+        && text.split_whitespace().take(9).count() == 8
+        && text.split_whitespace().all(|w| bip39::Language::English.find_word(&lowercased(w)).is_some())
+}
+
 impl State {
 /// `text` is the typed key or phrase, borrowed from its wipe-on-drop holder
 /// (the action's `Secret`); this handler makes no plain copy of it.
 pub fn on_import_changed(&mut self, text: &str) {
+        let arrived = std::mem::take(&mut self.import_arrived);
         self.view.import_key.import_notice = "".into();
         self.import_text_changed(text); // may say that a waiting Confirm was given up
         let t = text.trim();
@@ -209,6 +219,32 @@ pub fn on_import_changed(&mut self, text: &str) {
         self.view.import_key.import_feedback_kind = kind;
         self.view.import_key.import_feedback_ok = ok;
         self.view.import_key.import_feedback = fb.into();
+        if arrived {
+            self.hint_at_check_words(t);
+        }
+    }
+
+/// The field lost the focus or its keyboard: nobody is typing in it now.
+pub fn on_import_field_left(&mut self) {
+        // Before the copy of the text: only the new notebooks have the hint.
+        if !self.keys.nbk.is_on() {
+            return;
+        }
+        if self.view.ui.screen == Route::ImportKey {
+            let text = self.view.import_key.import_text.clone();
+            self.hint_at_check_words(text.as_str());
+        }
+    }
+
+/// Says of eight words that they look like a card's, in the place of "8 of 12
+/// words". Not while someone types: a phrase has eight words on its way to
+/// twelve. The next `on_import_changed` replaces it.
+fn hint_at_check_words(&mut self, text: &str) {
+        if self.keys.nbk.is_on() && is_check_words(text) {
+            let hint = crate::copy::notebooks_cards::IMPORT_HAS_CHECK_WORDS;
+            self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Invalid(hint.into());
+            self.view.import_key.import_feedback = hint.into();
+        }
     }
 
 /// Show a failure that leaves the import text unchanged (clipboard empty,
@@ -305,6 +341,7 @@ pub fn on_paste_import(&mut self) {
                 // The view is pushed when this handler returns; the deferred
                 // invoke then runs against the pushed text.
                 self.view.import_key.import_text = text.as_str().into();
+                self.import_arrived = true;
                 self.effects.push(crate::Effect::Invoke(
                     crate::ImportKeyAction::ImportChanged(crate::Secret::from(text.as_str())).into(),
                 ));

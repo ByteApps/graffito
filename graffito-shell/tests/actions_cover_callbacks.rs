@@ -61,6 +61,7 @@ fn native_only(global: &str) -> &'static [&'static str] {
         "Onboarding" => &["DoorCreateDevice", "DoorCreateDice", "DoorCreateWithSalt", "DoorCreateDiceMixed"],
         "Dice" => &["DiceUseOnly", "DiceUseMixed"],
         "Home" => &["ShowOnlySenders"],
+        "ImportKey" => &["ImportFieldLeft"],
         "PayFrom" => &["RescanWallet"],
         // The "Block screenshots" switch exists only in the native apps (the Slint app's capture rules are unchanged),
         // "Ask to unlock" only in the Android one. The Slint app reaches its contacts from the picker only.

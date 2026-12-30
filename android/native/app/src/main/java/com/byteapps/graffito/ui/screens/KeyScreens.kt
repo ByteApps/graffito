@@ -13,9 +13,11 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.byteapps.graffito.ui.FolderIcon
+import com.byteapps.graffito.ui.OnKeyboardClosed
 import com.byteapps.graffito.ui.PasteIcon
 import com.byteapps.graffito.ui.QrScannerIcon
 import com.byteapps.graffito.ui.WithSensitiveToolbar
@@ -594,6 +596,8 @@ fun ImportKeyScreen(
     /** A screen lock check is up (`AndroidPlatformHost.checking`): the import is waiting for its answer. */
     lockCheckUp: Boolean,
     onText: (String) -> Long,
+    /** The field lost the focus, or the keyboard was closed over it: the shell may say something about its text that would disturb while typing. */
+    onLeft: () -> Unit,
     onPaste: () -> Unit,
     onScan: () -> Unit,
     onFile: () -> Unit,
@@ -617,6 +621,9 @@ fun ImportKeyScreen(
         focus.clearFocus()
         guard.run { onConfirm(field.text) }
     }
+    var focused by remember { mutableStateOf(false) }
+    // Closing the keyboard keeps the focus here, but nobody types any more.
+    OnKeyboardClosed { if (focused) onLeft() }
     val kind = view.importFeedbackKind
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     ScreenScaffold(
@@ -634,7 +641,11 @@ fun ImportKeyScreen(
     ) { pad ->
         ScreenColumn(pad, ime = false) {
             ShellTextField(
-                state = field, modifier = Modifier.testTag(Ids.IMPORT_FIELD),
+                state = field,
+                modifier = Modifier.testTag(Ids.IMPORT_FIELD).onFocusChanged { f ->
+                    if (focused && !f.isFocused) onLeft()
+                    focused = f.isFocused
+                },
                 label = "Recovery phrase or key", minLines = 4, sensitiveClipboard = true,
                 keyboardOptions = secretKeyboard(),
                 isError = kind is ImportFeedbackKind.Invalid,

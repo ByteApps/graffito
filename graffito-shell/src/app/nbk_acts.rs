@@ -4,9 +4,6 @@
 //! Only [`Open::create`] asks a server. The others are an [`Act`], each on a thread of its own and
 //! not on the lane of the scans, so that an address does not wait for the search of a node.
 
-use std::sync::PoisonError;
-use std::time::Duration;
-
 use app_core::notebook_account::{next_notebook_to_restore, RECEIVE};
 use app_core::notebook_keys::NotebookKeys;
 use app_core::notebook_store::{Book, StoreError};
@@ -16,7 +13,7 @@ use app_core::notes_core::note_format::parse::Txid;
 use super::super::nbk_facts::{is_in_a_block, FromBook};
 use super::super::pending::{post, Poster};
 use super::{Held, HeldBook, News, Open, Server, Trouble, Vault, NEW_ONES, TRIES};
-use crate::view::{NbkNoAddress, NbkWhyNoNew};
+use crate::view::{NbkGiveUp, NbkNoAddress, NbkWhyNoNew};
 
 /// The same act of the same notebook runs once at a time.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -194,9 +191,10 @@ impl Open {
             Given::Rename(name) => self.change_row(number, |row_name, _| *row_name = name.clone()),
             Given::Archive(away) => self.change_row(number, |_, archived| *archived = away),
             Given::GiveUp(id) => self.change_book(number, false, |held| {
-                let (keys, book) = good_book(held)?;
                 // It can be settled by now, or the server had it: the page says which.
-                if book.may_give_up(id) { Ok(book.give_up(keys, id)?) } else { Ok(()) }
+                let offered = matches!(&held.book, HeldBook::Good(book) if held.not_there.give_up(book, id) == NbkGiveUp::Offered);
+                let (keys, book) = good_book(held)?;
+                if offered { Ok(book.give_up(keys, id)?) } else { Ok(()) }
             }),
             Given::ToldOfLost(ids) => self.change_book(number, false, |held| {
                 let (keys, book) = good_book(held)?;
@@ -212,7 +210,7 @@ impl Open {
             }),
             Given::LetGoMissing(steps, cards) => self.change_book(number, true, |held| {
                 // Exactly these, or nothing: then the search that follows says what is missing.
-                let Some(agreed) = held.missing.take().and_then(|missing| missing.agreed(&steps, &cards)) else { return Ok(()) };
+                let Some(agreed) = held.not_there.settled.take().and_then(|missing| missing.agreed(&steps, &cards)) else { return Ok(()) };
                 let (keys, book) = good_book(held)?;
                 Ok(book.drop_missing(keys, agreed)?)
             }),
@@ -250,8 +248,8 @@ impl Open {
     ) -> Result<(), Trouble> {
         self.with_held(number, |held| {
             change(held)?;
-            let Held { keys, book: HeldBook::Good(book), scan, missing, .. } = held else { return Err(Trouble::NoAnswer) };
-            let now = Box::new(FromBook::new(book, scan.as_ref(), keys.notebook(), missing.as_ref()));
+            let Held { keys, book: HeldBook::Good(book), scan, not_there, .. } = held else { return Err(Trouble::NoAnswer) };
+            let now = Box::new(FromBook::new(book, scan.as_ref(), keys.notebook(), not_there));
             self.say(News::Did(Did::Book { number, now, whole }));
             Ok(())
         })
@@ -286,9 +284,7 @@ impl Open {
     pub(super) fn with_held<R>(&self, number: u32, mut work: impl FnMut(&mut Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
         let mut vault = self.vault()?;
         while vault.out.contains(&number) {
-            // Short, because the app can leave the screen without a word to `back`.
-            vault = self.back.wait_timeout(vault, Duration::from_millis(100)).unwrap_or_else(PoisonError::into_inner).0;
-            self.go_on()?;
+            vault = self.wait_for_a_job(vault)?;
         }
         let mut read_again = false;
         loop {

@@ -9,6 +9,11 @@ use crate::view::*;
 
 pub const NOT_A_PHRASE: &str = "These eight words are not a recovery phrase.";
 
+/// The import screen, when eight words were pasted or scanned, or the field was left with them.
+/// They may also be the first eight of a phrase.
+pub const IMPORT_HAS_CHECK_WORDS: &str =
+    "Eight words are not a whole recovery phrase. They may be the check words of a contact card.";
+
 pub fn locked() -> NbkNotice {
     notice("Locked", "Unlock to see this.", NbkWayOut::Unlock)
 }

@@ -17,14 +17,16 @@ use app_core::notes_core::note_format::card::Card;
 use app_core::notes_core::note_format::card_record::Present;
 use app_core::notes_core::note_format::coins::Place;
 use app_core::notes_core::note_format::parse::ParsedTx;
+use app_core::notebook_store::{Agreed, Entry};
 use app_core::notes_core::note_format::shape::Class;
 use app_core::notes_core::note_format::read::Note;
 use app_core::notes_core::note_format::text::clean_text;
 use app_core::notes_core::pq::PwCost;
+use zeroize::Zeroizing;
 
 use super::acts::good_book;
 use super::own::Made;
-use super::super::nbk_facts::{no_answer, store_refused, FromBook};
+use super::super::nbk_facts::{no_answer, store_refused, told_lost, FromBook};
 use super::super::nbk_review::{page, refused, Beside};
 use super::*;
 use crate::secret::Secret;
@@ -66,9 +68,8 @@ pub(in crate::app) struct Wanted {
     /// `None`: that of the server for `speed`.
     pub rate: Option<FeeRate>,
     pub speed: NbkFeeSpeed,
-    /// Lost ones of which the owner has just been told, and wants to pay again all the same.
-    pub told: Vec<Txid>,
-    pub pays_again: bool,
+    /// The lost ones that may still arrive, and beside which the owner wants to pay all the same.
+    pub agreed: Vec<Txid>,
     pub knows_public: bool,
     /// Scripts of contacts, with the name.
     pub names: Vec<(Vec<u8>, String)>,
@@ -80,6 +81,9 @@ pub(super) struct Ready {
     pub(super) made: Made,
     /// Whether the notes carried the sender proof when it was made.
     pub(super) proof: bool,
+    /// The lost ones beside which the owner wants to pay: these are forgotten in the write that saves
+    /// this one, and only there.
+    pub(super) agreed: Vec<Txid>,
 }
 
 /// What a note would cost.
@@ -99,6 +103,39 @@ pub(super) fn rates(of: &FeeRates) -> Rates {
     [of.economy, of.hour, of.fastest].map(|per_vb| ((per_vb * 1_000.0).ceil() as u64).max(1_000))
 }
 
+/// The text as the engine writes it. It is a copy of a private one, so it is wiped.
+pub(in crate::app) fn cleaned(text: &str) -> Option<Zeroizing<String>> {
+    clean_text(text).ok().map(Zeroizing::new)
+}
+
+/// Whether what came out of the signed bytes is what was typed. The engine has compared a public
+/// text. `opened`: the text of a private one.
+pub(in crate::app) fn is_meant(draft: &Draft, is_public: bool, brings_card: bool, opened: Option<&str>) -> bool {
+    if is_public != (draft.readers == NbkReaders::Everyone) {
+        return false;
+    }
+    let text = cleaned(draft.text.as_str());
+    is_public
+        || (text.is_some()
+            && opened == text.as_ref().map(|text| text.as_str())
+            && brings_card == (draft.introduce && draft.readers == NbkReaders::Contacts))
+}
+
+/// Bitcoin that the notebook would have if `without`, which wait, had not been made.
+fn sats_without(scan: &NotebookScan, without: &[Txid]) -> u64 {
+    let there = scan.coins.iter().filter(|found| {
+        found.spent_by.is_none_or(|by| without.contains(&by)) && !without.contains(&split_outpoint(&found.coin.outpoint).0)
+    });
+    there.map(|found| found.coin.sats).sum()
+}
+
+impl Held {
+    /// See [`Facts::told_lost`].
+    pub(super) fn told_lost(&self) -> Vec<Txid> {
+        if let HeldBook::Good(book) = &self.book { told_lost(book) } else { Vec::new() }
+    }
+}
+
 /// What the notebook knows of others before it is taken out.
 pub(super) struct Around {
     /// Scripts of this person in other notebooks.
@@ -107,6 +144,8 @@ pub(super) struct Around {
     paid: Vec<Vec<u8>>,
     /// Something public was written before.
     public: bool,
+    /// All versions of what is replaced.
+    versions: Vec<Txid>,
 }
 
 /// A server of which only what was asked before is known, or one whose answers are kept.
@@ -240,17 +279,21 @@ impl Open {
         done
     }
 
-    /// What all notebooks say of these scripts. `without`: a transaction that is replaced.
+    /// What all notebooks say of these scripts. `without`: a transaction that is replaced. None of
+    /// its versions counts: they pay the same, and only one can be in a block.
     pub(super) fn around(&self, number: u32, scripts: &[Vec<u8>], without: Option<&Txid>) -> Result<Around, Trouble> {
         let vault = self.vault()?;
-        let mut around = Around { own: Vec::new(), paid: Vec::new(), public: false };
+        let mut around = Around { own: Vec::new(), paid: Vec::new(), public: false, versions: Vec::new() };
+        if let (Some(id), Some(HeldBook::Good(book))) = (without, vault.held.get(&number).map(|held| &held.book)) {
+            around.versions = book.versions_of(id).into_iter().map(Entry::txid).collect();
+        }
         let pays = |tx: &ParsedTx| {
             let outputs = tx.outputs().iter().map(|output| output.script_pubkey.clone());
             outputs.filter(|script| scripts.contains(script)).collect::<Vec<_>>()
         };
         for (n, held) in &vault.held {
             if let HeldBook::Good(book) = &held.book {
-                let entries = book.journal().iter().filter(|entry| Some(&entry.txid()) != without);
+                let entries = book.journal().iter().filter(|entry| !around.versions.contains(&entry.txid()));
                 around.paid.extend(entries.flat_map(|entry| pays(entry.transaction())));
             }
             let Some(scan) = &held.scan else { continue };
@@ -260,7 +303,7 @@ impl Open {
             }
             for (id, tx) in scan.transactions.iter().filter(|(_, tx)| tx.whose == Whose::Own) {
                 around.public |= matches!(&tx.class, Class::Step { note: Note::Public { .. }, .. });
-                if Some(id) != without {
+                if !around.versions.contains(id) {
                     around.paid.extend(pays(&tx.tx));
                 }
             }
@@ -360,13 +403,7 @@ impl Open {
 
     fn make(&self, server: &Server<'_>, wanted: Wanted) -> Result<Result<NbkReviewView, NbkRefused>, Trouble> {
         let number = wanted.number;
-        self.outside(number, |held| {
-            let (keys, book) = good_book(held)?;
-            if !wanted.told.is_empty() {
-                book.told(keys, &wanted.told)?;
-            }
-            Ok(())
-        })?;
+        self.was_told(number, &wanted.agreed)?;
         self.look_at(server, number, false)?;
         let net = self.net(server);
         let rate = match (wanted.rate, &wanted.make) {
@@ -393,6 +430,11 @@ impl Open {
         let (material, around) = (self.material()?, self.around(number, &scripts, replaces.as_ref())?);
         self.outside(number, |held| {
             drop_ready(held, None);
+            // One that takes the place of another pays nobody anew.
+            let is_new = matches!(wanted.make, Make::Note(_));
+            if let Some(why) = not_agreed(good_book(held)?.1, &wanted.agreed, is_new) {
+                return Ok(Err(why));
+            }
             let made = with_writer(&net, &material, held, &around, &wanted.names, |from, book| match &wanted.make {
                 Make::Note(draft) => as_note(draft, |note| engine::write(from, book, note, rate)).map(|made| (made, None)),
                 Make::Again(id) => engine::send_again(from, book, id, rate).map(|made| (made, None)),
@@ -417,10 +459,9 @@ impl Open {
             let brings_card = inside.as_ref().is_some_and(|inside| inside.with_card);
             let opened = inside.map(|inside| Secret::from(inside.text));
             let meant = match &wanted.make {
-                Make::Note(draft) if !is_public => brings_card == (draft.introduce && draft.readers == NbkReaders::Contacts) && opened.as_ref().map(Secret::as_str) == clean_text(draft.text.as_str()).ok().as_deref(),
-                _ => true, // the engine compared a public text, and the bytes of a replaced note are the same
+                Make::Note(draft) => is_meant(draft, is_public, brings_card, opened.as_ref().map(Secret::as_str)),
+                Make::Again(_) | Make::Faster(_) => true, // the same bytes of the text
             };
-            let theirs: u64 = made.facts().outputs().iter().filter(|output| scripts.contains(&output.script)).map(|output| output.sats).sum();
             let beside = Beside {
                 number,
                 name: wanted.name.clone(),
@@ -430,22 +471,29 @@ impl Open {
                     _ => NbkReviewOf::NewNote,
                 },
                 opened,
-                // The scan has what is replaced: as if that had not been made.
-                has: sats_of(scan) + before.map_or(0, |before| before.fee + theirs),
+                has: sats_without(scan, &around.versions),
                 highest: scan.transactions.values().filter_map(|tx| tx.height).max(),
                 brings_card,
                 paid_before: around.paid.clone(),
-                pays_again: wanted.pays_again,
+                pays_again: !wanted.agreed.is_empty(),
                 first_public: !wanted.knows_public && !around.public,
             };
             let page = page(&made, beside);
             let proof = matches!(&held.book, HeldBook::Good(book) if book.proof().is_on());
-            held.ready = Some(Ready { turn: wanted.turn, made: Made::Note(made), proof });
+            held.ready = Some(Ready { turn: wanted.turn, made: Made::Note(made), proof, agreed: wanted.agreed });
             if !meant {
                 drop_ready(held, None);
                 return Ok(Err(NbkRefused::NotWhatWasMeant { problems: vec![NbkProblem::Text] }));
             }
             Ok(Ok(page))
+        })
+    }
+
+    /// The owner said yes to paying beside these, so they have seen them.
+    pub(super) fn was_told(&self, number: u32, agreed: &[Txid]) -> Result<(), Trouble> {
+        self.outside(number, |held| {
+            let (keys, book) = good_book(held)?;
+            Ok(book.told(keys, agreed)?)
         })
     }
 
@@ -473,10 +521,12 @@ impl Open {
     // --- sending ---
 
     /// The owner tapped "send" on the review with this number: saves that these bytes go out, gives
-    /// them to the server once, and says what it answered. `id`: as the page shows it.
-    pub fn send(&self, server: &Server<'_>, number: u32, turn: u64, id: &str) {
+    /// them to the server once, and says what it answered. `id`: as the page shows it. `high_fee`: the
+    /// transaction whose high fee the owner said yes to, or none.
+    pub fn send(&self, server: &Server<'_>, number: u32, turn: u64, id: &str, high_fee: Option<Txid>) {
         let saved = self.with_held(number, |held| {
-            let Some(ready) = held.ready.take().filter(|ready| ready.turn == turn && ready.made.facts().txid() == id) else {
+            // Another one stays: it is what the owner looks at now.
+            let Some(ready) = held.ready.take_if(|ready| ready.turn == turn && ready.made.facts().txid() == id) else {
                 return Ok(Err(NbkRefused::LookAgain));
             };
             let (keys, book) = good_book(held)?;
@@ -484,7 +534,8 @@ impl Open {
                 let _ = ready.made.discard(book, keys);
                 return Ok(Err(NbkRefused::LookAgain));
             }
-            Ok(Ok(ready.made.send(book, keys)?.into_bytes()))
+            let agreed = Agreed { lost: &ready.agreed, high_fee };
+            Ok(Ok(ready.made.send_agreed(book, keys, &agreed)?.into_bytes()))
         });
         let bytes = match saved {
             Ok(Ok(bytes)) => bytes,
@@ -514,12 +565,24 @@ impl Open {
         println!("cb: nbk send {state:?}");
         self.say(News::Sent(id.into(), state));
         let _ = self.with_held(number, |held| {
-            let Held { keys, book: HeldBook::Good(book), scan, missing, .. } = held else { return Ok(()) };
-            let now = Box::new(FromBook::new(book, scan.as_ref(), keys.notebook(), missing.as_ref()));
+            let Held { keys, book: HeldBook::Good(book), scan, not_there, .. } = held else { return Ok(()) };
+            let now = Box::new(FromBook::new(book, scan.as_ref(), keys.notebook(), not_there));
             self.say(News::Did(Did::Book { number, now, whole: false })); // and then the shell looks once
             Ok(())
         });
     }
+}
+
+/// Why nothing is signed beside what was lost, after a look. What the page knew can be older than the
+/// book: the look has told the page, so it asks next time. The book asks once more when it is sent.
+/// `is_new`: it takes the place of nothing.
+pub(super) fn not_agreed(book: &Book, agreed: &[Txid], is_new: bool) -> Option<NbkRefused> {
+    let lost: Vec<Txid> = book.lost().iter().map(|lost| lost.entry.txid()).collect();
+    if is_new && !lost.iter().all(|id| agreed.contains(id)) {
+        return Some(NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold });
+    }
+    // One of them is there after all: that may be the payment that the owner wanted to make again.
+    (!agreed.iter().all(|id| lost.contains(id))).then_some(NbkRefused::LookAgain)
 }
 
 /// A test stops a send here: [`AfterSave`].

@@ -146,6 +146,27 @@ pub enum NbkRefused {
     ProgramError,
 }
 
+impl NbkRefused {
+    /// Whether a refusal of the last review keeps the button off until the owner changes something.
+    /// Everything else can be over by itself, or by what the owner does elsewhere, so the same note can
+    /// be reviewed again: the reason is shown, and the next review finds out.
+    pub(crate) fn needs_a_change(&self) -> bool {
+        use NbkRefused as R;
+        match self {
+            R::NobodyChosen | R::TextEmpty | R::TextNotAllowed | R::TextTooLong | R::PasswordEmpty | R::PasswordsDiffer => true,
+            R::NoContactCard { .. } | R::TooLittle { .. } | R::Recipients | R::OtherNetwork => true,
+            R::NotTheNewest | R::InABlock | R::NotFromHere | R::FeeTooLow { .. } | R::NotReplaceable => true,
+            R::NotSigned | R::NotWhatWasMeant { .. } | R::ProgramError => true,
+            R::Locked | R::NotebookWaits { .. } | R::OwnCardsWait { .. } | R::LookAgain | R::RecordCardFirst => false,
+            R::PayToNotebookFirst | R::EmptyMailboxFirst | R::NoMoreCards | R::SearchFirst | R::JoinFirst => false,
+            R::WaitForABlock | R::NoBitcoin | R::BitcoinNotReady | R::NotEnoughBitcoin => false,
+            // Of the server's fee, or of the coins of now. That of a typed fee is found before.
+            R::AmountsTooHigh | R::TooLarge => false,
+            R::ServerMissing | R::TooFarBack | R::NoRandomNumbers | R::NotEnoughMemory => false,
+        }
+    }
+}
+
 // --- what it costs ---
 
 /// What a line of the costs is.
@@ -225,15 +246,17 @@ pub enum NbkAsk {
     NoLongerPrivate,
     /// The first public note ever.
     FirstPublicNote,
-    /// A payment was lost and may still arrive.
+    /// A payment was lost and may still arrive. Also on the page to record a card.
     PayAgain,
+    /// The fee of the review is 500 sat/vB or more. After `FirstPublicNote`, if both are asked.
+    HighFee,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NbkAnswer {
     /// Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
-    /// After the other two the review is closed and what was signed is dropped: back to the page it
+    /// After the other three the review is closed and what was signed is dropped: back to the page it
     /// came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
     /// review asks again. On a review of `NbkReviewOf::SendAgain` only the new bytes are dropped:
     /// see there.
@@ -242,7 +265,7 @@ pub enum NbkAnswer {
     KeepPrivate,
     AskForCard,
     MakePublic,
-    /// "I understand"
+    /// "I understand": to `FirstPublicNote` and `HighFee`.
     Understood,
     /// Both could go through. The warning stays on the review, and `NbkAction::Send` is still up to
     /// the owner.
@@ -440,7 +463,8 @@ pub struct NbkWriteView {
     pub warnings: Vec<NbkWarning>,
     /// "Review private note" or "Review public note", and "Preparing…" while it is signed.
     pub review_button: String,
-    /// False: the button is off, and `refused_notice` says why.
+    /// False: the button is off, and `refused_notice` says why. True with a `refused`: the last
+    /// review failed for that reason, and the same note can be reviewed again.
     pub can_review: bool,
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,
@@ -985,6 +1009,7 @@ pub struct NbkFasterView {
     pub same_text: String,
     pub warnings: Vec<NbkWarning>,
     pub review_button: String,
+    /// As [`NbkWriteView::can_review`].
     pub can_review: bool,
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,

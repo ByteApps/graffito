@@ -8,18 +8,22 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import com.byteapps.graffito.ui.addressLine
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -116,32 +120,38 @@ fun StatusLine(status: String, modifier: Modifier = Modifier) {
  * The shell's message inside a [PinnedBar]: always in view, above the keyboard. It wraps and takes the height it needs,
  * up to 40% of the screen ([PINNED_STATUS_MIN] with the keyboard up, so a large font still leaves room for the field).
  * A longer one scrolls in itself, with an arrow under it while more is below. Nothing without a message.
- * [error]: it is known to be one, and is coloured as [StatusLine] is.
+ * [error]: it is known to be one, and is coloured as [StatusLine] is. [errorIcon]: the same, said by an icon in the error colour before it.
  */
 @Composable
-fun PinnedStatus(status: String, tag: String = Ids.STATUS, error: Boolean = false) {
+fun PinnedStatus(status: String, tag: String = Ids.STATUS, error: Boolean = false, errorIcon: Boolean = false) {
     if (status.isEmpty()) return
     val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val share = (LocalConfiguration.current.screenHeightDp * 0.4f).dp
     val max = if (keyboardUp) PINNED_STATUS_MIN else maxOf(PINNED_STATUS_MIN, share)
     val scroll = rememberScrollState()
     Column {
-        Column(Modifier.heightIn(max = max).verticalScroll(scroll).padding(horizontal = screenMargin(), vertical = 12.dp)) {
-            // Not [StatusLine]: that one is error-coloured, and the shell does not say which of its messages are errors
+        Row(Modifier.heightIn(max = max).verticalScroll(scroll).padding(horizontal = screenMargin(), vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (errorIcon) Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+            // Not [StatusLine]: that one is error-coloured, and the shell says of few of its messages that they are errors
             // (a sync that finishes while Settings is open is one of them).
             Text(
-                status, Modifier.fillMaxWidth().testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
+                status, Modifier.weight(1f).testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
         }
-        // TalkBack reads the whole message, so the arrow is decoration.
-        if (scroll.canScrollForward) Icon(
-            Icons.Filled.KeyboardArrowDown, contentDescription = null,
-            Modifier.align(Alignment.CenterHorizontally).testTag(PINNED_STATUS_MORE),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        MoreBelow(scroll, PINNED_STATUS_MORE)
     }
+}
+
+/** An arrow under a text that scrolls with [scroll], while more of it is below. TalkBack reads the whole text, so it is decoration. */
+@Composable
+internal fun ColumnScope.MoreBelow(scroll: ScrollState, tag: String) {
+    if (scroll.canScrollForward) Icon(
+        Icons.Filled.KeyboardArrowDown, contentDescription = null,
+        Modifier.align(Alignment.CenterHorizontally).testTag(tag),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 private val PINNED_STATUS_MIN = 160.dp

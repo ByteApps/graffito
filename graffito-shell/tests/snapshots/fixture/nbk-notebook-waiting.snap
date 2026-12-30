@@ -538,6 +538,7 @@ Views {
         restore_refused: "",
         restore_confirming: false,
         cloud_backup_copy_may_be_there: false,
+        status_erase_failed: false,
     },
     modals: ModalsView {
         ready: true,
@@ -1600,6 +1601,12 @@ Views {
             title: "",
             text_len: 0,
             cards_len: 0,
+            answers: [],
+        },
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
             answers: [],
         },
         permanent_len: 0,

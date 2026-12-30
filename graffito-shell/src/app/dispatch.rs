@@ -188,6 +188,7 @@ impl State {
             ImportKeyAction::ImportConfirm(a0) => self.on_import_confirm(a0.as_str()),
             ImportKeyAction::ImportFile => self.on_import_file(),
             ImportKeyAction::PasteImport => self.on_paste_import(),
+            ImportKeyAction::ImportFieldLeft => self.on_import_field_left(),
             // The Slint `run()` still hand-wires its own (see the header);
             // the native driver opens the overlay here, like the other scans.
             ImportKeyAction::ImportScan => {
@@ -497,6 +498,7 @@ impl State {
             // flow back to Welcome spends the user's own randomness.
             if from == Route::ImportKey && self.view.ui.screen != Route::ImportKey {
                 self.view.import_key.import_notice = "".into();
+                self.import_arrived = false;
             }
             if from == Route::BackupWords && self.view.ui.screen == Route::Onboarding {
                 self.view.backup_words.entropy_salt = "".into();

@@ -6,6 +6,7 @@
 
 use super::nbk_contract_tests::{boot, every_action};
 use super::nbk_review::*;
+use super::nbk_work::{cleaned, is_meant, Draft};
 use super::*;
 use crate::copy::notebooks_write as text;
 use crate::view::*;
@@ -267,5 +268,61 @@ fn no_action_prints_the_text_or_the_password() {
         for said in [format!("{action:?}"), format!("{:?}", crate::Action::Nbk(action.clone())), format!("{action:#?}")] {
             assert!(!said.contains("PRIVATE") && said.contains("redacted"), "{said}");
         }
+    }
+}
+
+/// Public bytes of a draft that was private, and the other way round, are not what was meant.
+#[test]
+fn the_review_is_of_what_was_typed_and_for_whom() {
+    let draft = |readers, introduce| Draft { text: " the door ".into(), readers, to: Vec::new(), password: None, introduce };
+    // The type wipes this copy of the text.
+    let text: Option<zeroize::Zeroizing<String>> = cleaned(" the door ");
+    let text = text.as_ref().map(|text| text.as_str());
+    for readers in [NbkReaders::Everyone, NbkReaders::Contacts, NbkReaders::Myself, NbkReaders::NotChosen] {
+        let public = readers == NbkReaders::Everyone;
+        assert!(is_meant(&draft(readers, false), public, false, if public { None } else { text }), "{readers:?}");
+        assert!(!is_meant(&draft(readers, false), !public, false, text), "{readers:?}");
+        assert!(!is_meant(&draft(readers, false), !public, false, None), "{readers:?}");
+    }
+    let of = |introduce, brings, opened| is_meant(&draft(NbkReaders::Contacts, introduce), false, brings, opened);
+    assert!(of(true, true, text) && !of(true, false, text) && !of(false, true, text));
+    assert!(!of(false, false, None) && !of(false, false, Some("the window")));
+    let empty = Draft { text: "".into(), ..draft(NbkReaders::Myself, false) };
+    assert!(!is_meant(&empty, false, false, None), "no text on either side is no match");
+}
+
+/// Everything on the way of a note has the large stack: Rust's own 2 MiB hold for no thread here.
+#[test]
+fn the_threads_that_write_notes_have_a_large_stack() {
+    // One array, and no copy of it: more than the 2 MiB, and well within the 8.
+    let deep = || {
+        let mut there = [1u8; 5 << 20];
+        std::hint::black_box(&mut there).iter().map(|b| *b as usize).sum::<usize>()
+    };
+    assert_eq!(super::pending::worker("deep").spawn(deep).unwrap().join().unwrap(), 5 << 20);
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let read = |file: &str| std::fs::read_to_string(src.join(file)).unwrap();
+    let driver = read("driver.rs");
+    let shell = driver.split("Builder::new()").nth(1).unwrap();
+    assert!(shell.split(".spawn(").next().unwrap().contains(".stack_size(crate::app::pending::STACK)"));
+    let pending = read("app/pending.rs");
+    let lane = pending.split("pub fn spawn_scan_lane_worker").nth(1).unwrap();
+    assert!(lane.lines().nth(1).unwrap().contains("worker(\"scan-lane\").spawn("));
+    for file in ["nbk.rs", "nbk_acts.rs", "nbk_cards.rs", "nbk_own.rs", "nbk_people.rs", "nbk_send.rs", "nbk_work.rs", "nbk_write.rs"] {
+        let code = read(&format!("app/{file}"));
+        assert!(!code.contains("thread::spawn(") && !code.contains("Builder::new()"), "{file}");
+    }
+}
+
+/// What stops a second review of the same note is only what the owner can change.
+#[test]
+fn a_passing_failure_stops_no_second_review() {
+    use NbkRefused as R;
+    let why = NbkWhy::EarlierNotSure;
+    for passes in [R::ServerMissing, R::LookAgain, R::WaitForABlock, R::NotebookWaits { why }, R::OwnCardsWait { why }, R::NotEnoughBitcoin, R::Locked] {
+        assert!(!passes.needs_a_change(), "{passes:?}");
+    }
+    for stays in [R::TextTooLong, R::NoContactCard { recipient: 0 }, R::FeeTooLow { least: 1 }, R::NotWhatWasMeant { problems: vec![] }, R::InABlock] {
+        assert!(stays.needs_a_change(), "{stays:?}");
     }
 }

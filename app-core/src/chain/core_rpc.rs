@@ -1867,6 +1867,15 @@ impl CoreRpcTransport {
         Ok(status)
     }
 
+    /// The height of the chain, if the node has all blocks that it knows of. `None`: it lacks
+    /// some, or does not say. Asked anew each time.
+    pub fn complete_height(&self) -> Result<Option<u64>, Error> {
+        let info = self.rpc(None, "getblockchaininfo", serde_json::json!([]))?;
+        let height = |name: &str| info.get(name).and_then(|v| v.as_u64());
+        let loads = info.get("initialblockdownload").and_then(|v| v.as_bool()).unwrap_or(true);
+        Ok(height("blocks").filter(|blocks| !loads && height("headers") == Some(*blocks)))
+    }
+
     fn tip_height_rpc(&self) -> Result<u64, Error> {
         let v = self.rpc(None, "getblockcount", serde_json::json!([]))?;
         v.as_u64().ok_or_else(|| Error::Json("getblockcount: not a number".into()))

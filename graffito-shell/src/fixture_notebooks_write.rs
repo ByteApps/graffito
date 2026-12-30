@@ -270,6 +270,7 @@ fn review_state(name: &str) -> NbkReviewView {
             r.inputs[0].sats = Some(1_000_000);
             *r.outputs.last_mut().unwrap() = output(NbkOutputRole::Change, 841_706, A1);
             warn(&mut r, &[NbkWarn::HighFee]);
+            r.question = text::question(NbkAsk::HighFee, &[]);
         }
         "waits-own" => warn(&mut r, &[NbkWarn::InputWaitsOnOwn, NbkWarn::AddressUsedBefore { recipient: 0 }]),
         "waits-others" => warn(&mut r, &[NbkWarn::InputWaitsOnOthers]),

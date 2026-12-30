@@ -68,7 +68,7 @@ use crate::notebook_send::{enough_for_each, next_card, waits, Finishing, Known, 
 use crate::notebook_state::{
     Answers, CardList, CardsNotKnown, Contact, ContactChain, GoesOn, HeldCard, NotebookState, Place, Raw, WhyNew,
 };
-use crate::notebook_store::{Book, StoreError, ToSend};
+use crate::notebook_store::{Agreed, Book, StoreError, ToSend};
 
 // --- the own card: what goes in ---
 
@@ -291,12 +291,17 @@ impl PreparedCard {
     /// there are the bytes. Also [`StoreError::Changed`] if the owner changed the sender proof.
     /// The reach of a wallet needs no second look: an address that was confirmed stays so.
     pub fn send(self, book: &mut Book, keys: &NotebookKeys) -> Result<ToSend, StoreError> {
+        self.send_agreed(book, keys, &Agreed::default())
+    }
+
+    /// As [`Prepared::send_agreed`].
+    pub fn send_agreed(self, book: &mut Book, keys: &NotebookKeys, agreed: &Agreed<'_>) -> Result<ToSend, StoreError> {
         if book.proof().is_on() != self.card.card().has_promise() {
             // If this fails, the next opening of the book frees the address.
             let _ = self.discard(book, keys);
             return Err(StoreError::Changed);
         }
-        self.prepared.send(book, keys)
+        self.prepared.send_agreed(book, keys, agreed)
     }
 
     pub fn discard(self, book: &mut Book, keys: &NotebookKeys) -> Result<(), StoreError> {
