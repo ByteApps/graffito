@@ -1,5 +1,8 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -8,10 +11,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkNotice
+import uniffi.graffito_shell.NbkStatus
 import uniffi.graffito_shell.NbkWayOut
 
 /** "Notebooks" at the largest font: its states, and every button. */
@@ -62,7 +68,7 @@ class NbkListScreenTest : NbkLargeFontTest() {
             s.tap(tag(button), action)
             rule.onNodeWithTag(Ids.NBK_CREATE).assertIsNotEnabled()
             assertLastIsFree(tag(Ids.nbkRow(v.list.rows.last().number)))
-            if (v.list.newText.isNotEmpty()) rule.onNodeWithText(v.list.newText).assertExists()
+            reasonIsLast(v)
         }
         val list = s.fixture("nbk-list")
         launch(list.copy(list = list.list.copy(notice = NbkNotice("There are more notebooks", "The search added many and stopped.", "Look for more", NbkWayOut.LOOK_FURTHER))))
@@ -70,8 +76,41 @@ class NbkListScreenTest : NbkLargeFontTest() {
         for (name in listOf("nbk-list-two-unused", "nbk-list-making", "nbk-list-searching")) {
             val v = launch(name)
             rule.onNodeWithTag(Ids.NBK_CREATE).assertIsNotEnabled()
-            if (v.list.newText.isNotEmpty()) rule.onNodeWithText(v.list.newText).assertExists()
+            reasonIsLast(v)
         }
+    }
+
+    /** At this font the reason is the end of the list, not part of the pinned bar. */
+    private fun reasonIsLast(v: NbkShown) {
+        if (v.list.newText.isEmpty()) return
+        assertLastIsFree(tag(Ids.NBK_NEW_REASON))
+        rule.onNode(tag(Ids.NBK_NEW_REASON) and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.IndexForKey)), useUnmergedTree = true)
+            .assertExists()
+        rule.onNodeWithText(v.list.newText).assertExists()
+        val bar = rule.onNodeWithTag(Ids.NBK_CREATE).fetchSemanticsNode().boundsInRoot
+        val reason = rule.onNodeWithTag(Ids.NBK_NEW_REASON).fetchSemanticsNode().boundsInRoot
+        assertTrue("the reason $reason is under the button $bar", reason.bottom <= bar.top)
+    }
+
+    @Test fun aLongNameAndPreviewAreTwoLinesEach() {
+        val base = s.fixture("nbk-list")
+        val row = base.list.rows.first().copy(name = "A very long name of a notebook ".repeat(8), snippet = "A very long note ".repeat(20))
+        launch(base.copy(list = base.list.copy(rows = listOf(row))))
+        assertEquals(2, s.lines(row.name))
+        assertEquals(2, s.lines(row.snippet))
+    }
+
+    @Test fun aRowSaysOnlyWhatThePageDoesNot() {
+        val base = s.fixture("nbk-list")
+        val locked = NbkStatus.NotReadable(NbkNotReadable.LOCKED)
+        val first = base.list.rows.first()
+        val same = first.copy(status = locked, statusLine = "Said by the page")
+        val other = first.copy(number = first.number + 100u, status = NbkStatus.NeedsOwner, statusLine = "Said by this row")
+        val notice = NbkNotice("Graffito is locked", "Unlock to read your notebooks.", "Unlock", NbkWayOut.UNLOCK)
+        launch(base.copy(list = base.list.copy(status = locked, notice = notice, rows = listOf(same, other))))
+        s.reach(tag(Ids.nbkRow(other.number)))
+        rule.onNodeWithText(other.statusLine, useUnmergedTree = true).assertExists()
+        rule.onNodeWithText(same.statusLine, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test fun archivedAndLong() {

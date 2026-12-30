@@ -85,6 +85,8 @@ class NbkRootTest {
         launch("nbk-list", Route.NBK_LIST)
         rule.onNodeWithTag(Ids.TAB_NOTES).assertIsDisplayed().assertIsSelected()
         assertTrue("the second tab is Bitcoin with the new notebooks", tabSays(Ids.TAB_WALLET, "Bitcoin"))
+        rule.waitForIdle()
+        TestEnv.screenshot("nbk-root-list-tabs.png")
         for ((fixture, route) in listOf("nbk-notebook" to Route.NBK_NOTEBOOK, "nbk-add-bitcoin" to Route.NBK_ADD_BITCOIN)) {
             model.loadFixture(fixture)
             awaitOnly(route)

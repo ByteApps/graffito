@@ -4,6 +4,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
@@ -29,6 +30,16 @@ class NbkAddBitcoinScreenTest : NbkLargeFontTest() {
             copyAndShare(launch(name))
         }
         s.tapSending(tag(Ids.NAV_BACK), Action.Ui(UiAction.NavBack))
+    }
+
+    @Test fun whatIsOnTheWayComesAfterTheAddress() {
+        val v = launch("nbk-add-bitcoin-incoming")
+        val line = v.add.incoming.first().line
+        fun top(m: androidx.compose.ui.test.SemanticsMatcher) = rule.onNode(m).fetchSemanticsNode().positionInRoot.y
+        // Positions in a column that scrolls hold for what is out of sight too.
+        assertTrue(top(tag(Ids.NBK_ADDRESS)) < top(hasText(line)))
+        val qr = rule.onNodeWithTag(Ids.NBK_ADDRESS_QR).fetchSemanticsNode()
+        assertTrue("the QR code starts on the first screen", qr.boundsInRoot.height > 0f)
     }
 
     @Test fun theOldAddress() {

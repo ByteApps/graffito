@@ -8,6 +8,9 @@ import java.util.Locale
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkCardForm
+import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkRow
+import uniffi.graffito_shell.NbkStatus
 import uniffi.graffito_shell.NbkWayOut
 import uniffi.graffito_shell.NbkWhichCard
 
@@ -40,6 +43,18 @@ fun wayOutTag(way: NbkWayOut, number: UInt?): String = when (way) {
     NbkWayOut.NAME_CARD -> Ids.NBK_NAME_CARD
     NbkWayOut.RECORD_CARD -> Ids.NBK_RECORD_CARD
     NbkWayOut.LOOK_FURTHER -> Ids.NBK_LOOK_FURTHER
+}
+
+/**
+ * The status line of a row: nothing where the notice of the page is about the same status. The notice with "look
+ * further" is about something else, so beside it every row keeps its own.
+ */
+fun rowStatusLine(row: NbkRow, page: NbkListView): String {
+    val notice = page.notice
+    val noticeIsStatus = (notice.title.isNotEmpty() || notice.text.isNotEmpty()) && notice.wayOut != NbkWayOut.LOOK_FURTHER
+    // Whether it is the first search changes no word of a row.
+    val same = row.status == page.status || (row.status is NbkStatus.Searching && page.status is NbkStatus.Searching)
+    return if (noticeIsStatus && same) "" else row.statusLine
 }
 
 /** The time of a block in the phone's time zone: "Dec 27, 14:05", with the year when it is not this one. */

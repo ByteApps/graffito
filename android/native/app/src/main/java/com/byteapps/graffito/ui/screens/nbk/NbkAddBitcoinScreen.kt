@@ -15,6 +15,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -56,6 +57,8 @@ fun NbkAddBitcoinScreen(view: NbkAddBitcoinView, dispatch: (Action) -> Unit, onS
             val incoming: @Composable () -> Unit = {
                 for (payment in view.incoming) NbkCardBox("", icon = null) { NbkBody(payment.line) }
             }
+            // At a large font they come after the address, so that the QR code is on the first screen.
+            val incomingLast = LocalDensity.current.fontScale >= 1.5f
             val button = { wayOutAction(notice.wayOut, view.number)?.let(dispatch); Unit }
             if (view.address.isEmpty()) {
                 if (!notice.isEmpty()) NbkNoticeBlock(notice, Ids.NBK_ADDRESS_NOTICE, wayOutTag(notice.wayOut, view.number), onButton = button)
@@ -69,11 +72,12 @@ fun NbkAddBitcoinScreen(view: NbkAddBitcoinView, dispatch: (Action) -> Unit, onS
                         modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_USE_OLD_ADDRESS),
                     ) { Text(view.oldAddressButton) }
                 }
-                incoming()
+                if (!incomingLast) incoming()
                 Text(view.intro, side, style = MaterialTheme.typography.bodyLarge)
                 QrCode(view.addressQr, 248.dp, Modifier.testTag(Ids.NBK_ADDRESS_QR), description = "QR code of the address")
                 // Copy sends it unspaced.
                 GroupedAddress(view.address, side.testTag(Ids.NBK_ADDRESS), textAlign = TextAlign.Center)
+                if (incomingLast) incoming()
                 if (view.addressNote.isNotEmpty()) Text(
                     view.addressNote, side, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -88,6 +88,14 @@ class NbkScreen(private val rule: ComposeTestRule) {
         return on
     }
 
+    /** How many lines the one Text that is [text] is laid out in. */
+    fun lines(text: String): Int {
+        reach(androidx.compose.ui.test.hasText(text))
+        val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        rule.onNode(androidx.compose.ui.test.hasText(text), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single().lineCount
+    }
+
     fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
 
     fun actions(): List<Action> = sent.toList()
@@ -173,9 +181,10 @@ class NbkScreen(private val rule: ComposeTestRule) {
                 val node = rule.onAllNodes(bodies)[i]
                 val range = node.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
                 if (step > 1 && range.value() >= range.maxValue()) break
-                if (step == 1 && range.maxValue() > range.value()) moved = true
+                val before = range.value()
                 node.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 4000f) }
                 rule.waitForIdle()
+                if (rule.onAllNodes(bodies)[i].fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() != before) moved = true
             }
         }
         return moved

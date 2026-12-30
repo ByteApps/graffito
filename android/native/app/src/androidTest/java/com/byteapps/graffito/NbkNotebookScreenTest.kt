@@ -1,7 +1,11 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +16,7 @@ import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkCardForm
 import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkGiveUp
+import uniffi.graffito_shell.NbkNote
 import uniffi.graffito_shell.NbkOffer
 import uniffi.graffito_shell.NbkWayOut
 import uniffi.graffito_shell.NbkWhichCard
@@ -57,6 +62,7 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
         for (name in listOf("searching", "server-searching", "node-too-old", "node-deleted-blocks", "opening", "newer-app")) {
             val v = launch("nbk-notebook-$name").notebook
             rule.onNodeWithText(v.notice.title).assertExists()
+            if (name == "opening") rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertExists()
             val last = v.notes.lastOrNull()?.let { tag(Ids.nbkNote(it.id)) } ?: hasText(v.notice.text)
             assertLastIsFree(last, fab = Ids.NBK_WRITE_NOTE)
         }
@@ -72,6 +78,7 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
                 s.tap(tagIn(Ids.NBK_GIVE_UP, card))
                 s.tap(cancel())
                 s.tap(tagIn(Ids.NBK_GIVE_UP, card))
+                inTheDialog(w.giveUpTitle)
                 s.tap(inDialog(Ids.NBK_GIVE_UP), NbkAction.GiveUp(w.id))
             }
         }
@@ -114,6 +121,19 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
 
     @Test fun waitsForTheFile() = waitsFor(launch("nbk-notebook-waits-file").notebook)
 
+    /** A payment to nobody known: its words, and under them the address in groups of four. */
+    @Test fun theAddressOfAPaymentIsGrouped() {
+        val v = launch("nbk-notebook-waiting").notebook
+        val paid = v.waiting.flatMap { it.paid }.filter { it.person == null && it.address.isNotEmpty() }
+        assertTrue("a fixture pays an address", paid.isNotEmpty())
+        for (p in paid) {
+            val grouped = p.address.chunked(4).joinToString(" ")
+            s.reach(hasText(grouped))
+            rule.onNodeWithText(grouped, useUnmergedTree = true).assertExists()
+            rule.onNodeWithText(p.line, useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
     @Test fun whatWasLostIsLookedAt() {
         val v = launch("nbk-notebook-lost").notebook
         s.tap(tagIn(Ids.NBK_TOLD_OF_LOST, Ids.nbkWaitsFor(0)))
@@ -124,12 +144,23 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
 
     @Test fun goneAndMissingThings() {
         val gone = launch("nbk-notebook-cards-gone").notebook
+        rule.onNodeWithText(gone.goneCardsTitle).assertExists()
         s.tap(tag(Ids.NBK_TOLD_OF_CARDS), NbkAction.ToldOfCards(gone.goneCards.map { it.key }))
         val v = launch("nbk-notebook-missing").notebook
         waitsFor(v)
+        s.reach(hasText(v.missing.title))
+        rule.onNodeWithText(v.missing.title).assertExists()
+        for (step in v.missing.stepLines) {
+            // A step that is not known any more is its id.
+            if (step.line.isNotEmpty()) rule.onNodeWithText(step.line).assertExists()
+            for (paid in step.paid) rule.onNodeWithText(paid.line).assertExists()
+        }
+        assertTrue("one step is not known", v.missing.stepLines.any { it.line.isEmpty() })
         s.tap(tag(Ids.NBK_LET_GO_MISSING))
         s.tap(cancel())
         s.tap(tag(Ids.NBK_LET_GO_MISSING))
+        inTheDialog(v.missing.askTitle)
+        inTheDialog(v.missing.askText)
         s.tap(inDialog(Ids.NBK_LET_GO_MISSING), NbkAction.LetGoMissing(v.missing.steps, v.missing.cards.map { it.key }))
     }
 
@@ -143,6 +174,38 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
             }
             assertLastIsFree(tag(Ids.nbkNote(v.notes.last().id)), fab = Ids.NBK_WRITE_NOTE)
         }
+    }
+
+    private fun inTheDialog(text: String) {
+        assertTrue("no words to look for", text.isNotEmpty())
+        rule.onNode(hasText(text) and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertExists()
+    }
+
+    /** The row has what the from line does not say, and nothing of the longer text of the note's page. */
+    @Test fun aRowSaysOnlyWhatTheFromLineDoesNot() {
+        val base = s.fixture("nbk-notebook")
+        val note = base.notebook.notes.first().copy(fromDetail = "The whole detail, for the page of the note", rowDetail = "")
+        fun shown(n: NbkNote) = base.copy(notebook = base.notebook.copy(notes = listOf(n)))
+        fun says(text: String) = rule.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().size
+        launch(shown(note))
+        s.reach(tag(Ids.nbkNote(note.id)))
+        assertEquals(0, says(note.fromDetail))
+        val named = note.copy(rowDetail = "Another card is named")
+        launch(shown(named))
+        s.reach(hasText(named.rowDetail))
+        assertEquals(1, says(named.rowDetail))
+        assertEquals(0, says(named.fromDetail))
+    }
+
+    @Test fun aLongNoteIsThreeLinesAndItsOtherLinesAreWhole() {
+        val base = s.fixture("nbk-notebook")
+        val note = base.notebook.notes.first().let {
+            it.copy(text = "A very long note ".repeat(30), fromLine = "From somebody with a very long name ".repeat(4), rowDetail = "A long detail of the row ".repeat(6))
+        }
+        launch(base.copy(notebook = base.notebook.copy(notes = listOf(note))))
+        assertEquals(3, s.lines(note.text))
+        assertTrue(s.lines(note.fromLine) > 3)
+        assertTrue(s.lines(note.rowDetail) > 3)
     }
 
     /** A private note open on the page keeps it out of screenshots; without one it does not. */

@@ -1,17 +1,21 @@
 package com.byteapps.graffito
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import uniffi.graffito_shell.Route
 
 /**
  * Screenshots of every state of the pages of the new notebooks (`nbk-<fixture>-<variant>.png`, `-end` scrolled to the
  * end) and of their sheet, dialogs and menu: light and dark at the device's size, and at 200% font in 360 x 640 dp.
- * At the largest font no text may be cut off, but the previews and the long names that are capped on purpose.
+ * At the largest font no text may be cut off, but the previews, the note texts and the long names that are capped on
+ * purpose. A `-end` shot is kept only if it shows something else than the shot of the start.
  */
 class NbkScreenshotsTest {
     @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
@@ -45,11 +49,24 @@ class NbkScreenshotsTest {
         Triple("nbk-list", Ids.NBK_CREATE, "create"),
     )
 
-    private fun shoot(name: String) {
+    private fun shoot(name: String): Bitmap? {
         rule.waitForIdle()
         Thread.sleep(400) // a dialog's fade, a ripple
-        TestEnv.screenshot("$name.png")
+        return TestEnv.screenshot("$name.png")
     }
+
+    /** Whether two shots show the same under the status bar, whose clock goes on. */
+    private fun alike(a: Bitmap, b: Bitmap): Boolean {
+        fun body(bitmap: Bitmap) = Bitmap.createBitmap(bitmap, 0, bitmap.height / 12, bitmap.width, bitmap.height - bitmap.height / 12)
+        return body(a).sameAs(body(b))
+    }
+
+    /** The texts that are cut short on purpose: a long name in the bar or a row, the preview of a row, the text of a note. */
+    private fun cutOnPurpose(v: NbkShown): List<String> = when (v.route) {
+        Route.NBK_LIST -> (v.list.rows + v.list.archived).flatMap { listOf(it.name, it.snippet) }
+        Route.NBK_NOTEBOOK -> v.notebook.notes.map { it.text } + v.notebook.name
+        else -> emptyList()
+    }.filter { it.isNotEmpty() }
 
     private fun pass(variant: String, night: Boolean, scale: Float, small: Boolean) {
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
@@ -61,36 +78,40 @@ class NbkScreenshotsTest {
         }
         // Every state is shot and checked before anything fails: one bad state must not cost the others.
         val problems = mutableListOf<String>()
-        fun check(name: String, cutOnPurpose: String? = null) {
+        fun check(name: String, onPurpose: List<String>) {
             if (scale < 2f) return
             problems += TextOverflowCheck.findOverflows(rule)
                 // A sheet or a page that scrolls has text out of sight; the -end shot shows it.
-                .filterNot { "partly out of sight" in it || (cutOnPurpose != null && it.startsWith("\"${cutOnPurpose.take(80)}\"")) }
+                .filterNot { found -> "partly out of sight" in found || onPurpose.any { found.startsWith("\"${it.take(80)}\" (lines=") } }
                 .map { "$name: $it" }
         }
         fun state(name: String, body: () -> Unit) {
             runCatching(body).onFailure { problems += "$name: $it" }
         }
-        fun end(shot: String) {
-            if (small && s.scrollToTheEnd()) shoot("$shot-end")
+        fun end(shot: String, start: Bitmap?) {
+            if (!small || !s.scrollToTheEnd()) return
+            rule.waitForIdle()
+            Thread.sleep(400)
+            val end = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+            if (start == null || !alike(start, end)) TestEnv.saveBitmap("$shot-end.png", end)
         }
         for (name in fixtures) state(name) {
             val shown = s.fixture(name)
             s.launch(shown, configured = configured)
             if (name == "nbk-list-archived") s.press(androidx.compose.ui.test.hasText("Archived"))
-            shoot("$name-$variant")
-            // The one text cut on purpose: a long name in the bar, shown whole under it.
-            val cut = if (name == "nbk-notebook-long") shown.notebook.name else null
+            val start = shoot("$name-$variant")
+            val cut = cutOnPurpose(shown)
             check(name, cut)
-            end("$name-$variant")
+            end("$name-$variant", start)
             check(name, cut)
         }
         for ((name, button, shot) in over) state(shot) {
-            s.launch(s.fixture(name), configured = configured)
+            val shown = s.fixture(name)
+            s.launch(shown, configured = configured)
             s.press(androidx.compose.ui.test.hasTestTag(button))
-            shoot("nbk-over-$shot-$variant")
-            check(shot)
-            end("nbk-over-$shot-$variant")
+            val start = shoot("nbk-over-$shot-$variant")
+            check(shot, cutOnPurpose(shown))
+            end("nbk-over-$shot-$variant", start)
         }
         state("menu") {
             s.launch(s.fixture("nbk-notebook"), configured = configured)

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
@@ -49,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.MainButton
@@ -63,13 +65,15 @@ import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkListView
 import uniffi.graffito_shell.NbkNew
+import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkRow
 import uniffi.graffito_shell.NbkStatus
 import uniffi.graffito_shell.Route
 
 /**
  * "Notebooks": a row for each notebook, the archived ones under a row that opens them, and "New notebook" as the main
- * action. While there can be none, the button is off in a pinned bar, under the reason.
+ * action. While there can be none, the button is off in a pinned bar, under the reason; at a large font the reason is
+ * the last item of the list instead, so that the bar does not take the screen.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,7 +89,8 @@ fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
     val busy = view.status is NbkStatus.Searching
     val (refreshing, startRefresh) = rememberRefreshing(busy)
     val ready = view.newNotebook is NbkNew.Ready
-    val compactFab = list.canScrollBackward || LocalDensity.current.fontScale >= 1.5f
+    val large = LocalDensity.current.fontScale >= 1.5f
+    val compactFab = list.canScrollBackward || large
     val rows = view.rows.filter { it.name.contains(query, ignoreCase = true) || it.snippet.contains(query, ignoreCase = true) }
     ScreenScaffold(
         Route.NBK_LIST, "Notebooks", onBack = null, compact = true,
@@ -100,7 +105,7 @@ fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
                 text = { Text("New notebook") }, expanded = !compactFab, modifier = Modifier.testTag(Ids.NBK_CREATE),
             )
         },
-        bottomBar = { if (!ready) NewNotebookBar(view) },
+        bottomBar = { if (!ready) NewNotebookBar(view, showsReason = !large) },
     ) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); send(NbkAction.RefreshList) }, modifier = Modifier.fillMaxSize().padding(pad)) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = if (ready) 96.dp else 8.dp)) {
@@ -126,7 +131,7 @@ fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
                     )
                 }
                 items(rows, key = { "nbk-${it.number}" }) { row ->
-                    NbkListRow(row, archived = false, ::send)
+                    NbkListRow(row, rowStatusLine(row, view), archived = false, ::send)
                     HorizontalDivider()
                 }
                 if (view.archived.isNotEmpty()) item("archived") {
@@ -142,8 +147,14 @@ fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
                     )
                 }
                 if (showArchived) items(view.archived, key = { "arch-${it.number}" }) { row ->
-                    NbkListRow(row, archived = true, ::send)
+                    NbkListRow(row, rowStatusLine(row, view), archived = true, ::send)
                     HorizontalDivider()
+                }
+                if (!ready && large && view.newText.isNotEmpty()) item("new-reason") {
+                    Text(
+                        view.newText, Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 8.dp).testTag(Ids.NBK_NEW_REASON),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             }
         }
@@ -156,10 +167,10 @@ fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
 }
 
 @Composable
-private fun NewNotebookBar(view: NbkListView) {
+private fun NewNotebookBar(view: NbkListView, showsReason: Boolean) {
     PinnedBar {
         Column {
-            PinnedStatus(view.newText, tag = Ids.NBK_NEW_REASON)
+            if (showsReason) PinnedStatus(view.newText, tag = Ids.NBK_NEW_REASON)
             MainButton(
                 onClick = {}, enabled = false,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).heightIn(min = 48.dp).testTag(Ids.NBK_CREATE),
@@ -171,21 +182,20 @@ private fun NewNotebookBar(view: NbkListView) {
     }
 }
 
-/** One notebook. The name wraps and is never cut; the text of the newest note is a preview. */
+/** One notebook. A long name and the preview of the newest note are cut short; the rest wraps. */
 @Composable
-private fun NbkListRow(row: NbkRow, archived: Boolean, send: (NbkAction) -> Unit) {
+private fun NbkListRow(row: NbkRow, statusLine: String, archived: Boolean, send: (NbkAction) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(horizontal = rowInset()).testTag(Ids.nbkRow(row.number))) {
         ListItem(
-            headlineContent = { Text(row.name, style = MaterialTheme.typography.titleMedium) },
+            headlineContent = { Text(row.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             supportingContent = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (row.snippet.isNotEmpty()) Text(row.snippet)
+                    if (row.snippet.isNotEmpty()) Text(row.snippet, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(row.line, style = MaterialTheme.typography.bodySmall)
-                    if (row.statusLine.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
-                        Text(row.statusLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                    }
+                    if (statusLine.isNotEmpty()) NbkWarningLine(
+                        statusLine, if (row.status == NbkStatus.NotReadable(NbkNotReadable.LOCKED)) Icons.Filled.Lock else Icons.Filled.Warning,
+                    )
                     if (archived) TextButton(
                         onClick = { send(NbkAction.Archive(row.number, false)) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_ARCHIVE),

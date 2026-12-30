@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -25,7 +26,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.HoldSecure
@@ -68,8 +69,8 @@ import com.byteapps.graffito.ui.MainFab
 import com.byteapps.graffito.ui.PublicIcon
 import com.byteapps.graffito.ui.ScreenScaffold
 import com.byteapps.graffito.ui.SecureWindow
+import com.byteapps.graffito.ui.screens.GroupedAddress
 import com.byteapps.graffito.ui.screens.MonoText
-import com.byteapps.graffito.ui.screens.PendingClock
 import com.byteapps.graffito.ui.screens.rememberRefreshing
 import com.byteapps.graffito.ui.screens.screenMargin
 import uniffi.graffito_shell.Action
@@ -77,6 +78,7 @@ import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkGiveUp
 import uniffi.graffito_shell.NbkKind
+import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkNote
 import uniffi.graffito_shell.NbkOffer
 import uniffi.graffito_shell.NbkPaid
@@ -113,10 +115,12 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
     var titleCut by remember(view.name) { mutableStateOf(false) }
     // What a question is about is fixed when it is asked, so the answer is about what was seen.
     var givingUp by remember { mutableStateOf<NbkWaiting?>(null) }
-    var lettingGo by remember { mutableStateOf<Pair<List<String>, List<String>>?>(null) }
+    var lettingGo by remember { mutableStateOf<LetGoQuestion?>(null) }
     var naming by rememberSaveable { mutableStateOf(false) }
     var lookingAtLost by rememberSaveable { mutableStateOf(false) }
     val busy = view.status is NbkStatus.Searching
+    // Its files are being opened: a bar as while it is searched, but not something a pull would end.
+    val working = busy || view.status == NbkStatus.NotReadable(NbkNotReadable.OPENING)
     val (refreshing, startRefresh) = rememberRefreshing(busy)
     val block = if (!view.notice.isEmpty()) view.notice else view.empty
     val centred = view.notes.isEmpty() && !block.isEmpty()
@@ -172,21 +176,30 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                 }
                 item("bitcoin") { BitcoinCard(view, offersAdd = view.canAddBitcoin && !blockAdds) { send(NbkAction.AddBitcoin) } }
                 if (!centred && !view.notice.isEmpty()) item("status") {
-                    NbkNoticeCard(view.notice, Ids.NBK_STATUS, wayOutTag(view.notice.wayOut, view.number), busy) { wayOut(view.notice.wayOut) }
+                    NbkNoticeCard(view.notice, Ids.NBK_STATUS, wayOutTag(view.notice.wayOut, view.number), working) { wayOut(view.notice.wayOut) }
                 }
                 if (view.goneCards.isNotEmpty()) item("gone-cards") {
-                    NbkCardBox(view.goneCardsText) {
+                    NbkCardBox(view.goneCardsTitle) {
+                        NbkBody(view.goneCardsText)
                         for (card in view.goneCards) NbkBody(card.name.ifEmpty { "Contact card" })
                         val seen = view.goneCards.map { it.key }
                         NbkCardButton("OK", Ids.NBK_TOLD_OF_CARDS) { send(NbkAction.ToldOfCards(seen)) }
                     }
                 }
                 if (view.missing.text.isNotEmpty()) item("missing") {
-                    NbkCardBox(view.missing.text) {
-                        for (id in view.missing.steps) MonoText(id, middle = true)
-                        for (card in view.missing.cards) NbkBody(card.name.ifEmpty { "Contact card" })
-                        val seen = view.missing.steps to view.missing.cards.map { it.key }
-                        NbkCardButton("Let them go", Ids.NBK_LET_GO_MISSING) { lettingGo = seen }
+                    val missing = view.missing
+                    NbkCardBox(missing.title) {
+                        NbkBody(missing.text)
+                        for (step in missing.stepLines) {
+                            // Without a line Graffito no longer knows what it was.
+                            if (step.line.isEmpty()) MonoText(step.id, middle = true) else {
+                                NbkBody(step.line)
+                                PaidLines(step.paid)
+                            }
+                        }
+                        for (card in missing.cards) NbkBody(card.name.ifEmpty { "Contact card" })
+                        val question = LetGoQuestion(missing.askTitle, missing.askText, missing.steps, missing.cards.map { it.key })
+                        NbkCardButton("Let them go", Ids.NBK_LET_GO_MISSING) { lettingGo = question }
                     }
                 }
                 itemsIndexed(view.waitsFor, key = { i, _ -> "waits-$i" }) { i, waits ->
@@ -197,7 +210,7 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                     WaitingCard(waiting, ::send) { givingUp = waiting }
                 }
                 if (centred) item("block") {
-                    NbkNoticeBlock(block, Ids.NBK_STATUS, wayOutTag(block.wayOut, view.number), busy) { wayOut(block.wayOut) }
+                    NbkNoticeBlock(block, Ids.NBK_STATUS, wayOutTag(block.wayOut, view.number), working) { wayOut(block.wayOut) }
                 }
                 itemsIndexed(view.notes, key = { i, n -> "note-$i-${n.id}" }) { _, note ->
                     NoteRow(note, ::send)
@@ -209,14 +222,14 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
 
     givingUp?.let { waiting ->
         NbkQuestionDialog(
-            waiting.whatLine, waiting.text, "Give up", Ids.NBK_GIVE_UP, danger = true,
+            waiting.giveUpTitle, waiting.text, "Give up", Ids.NBK_GIVE_UP, danger = true,
             onConfirm = { givingUp = null; send(NbkAction.GiveUp(waiting.id)) }, onDismiss = { givingUp = null },
         )
     }
-    lettingGo?.let { (steps, cards) ->
+    lettingGo?.let { asked ->
         NbkQuestionDialog(
-            "", view.missing.text, "Let them go", Ids.NBK_LET_GO_MISSING, danger = true,
-            onConfirm = { lettingGo = null; send(NbkAction.LetGoMissing(steps, cards)) }, onDismiss = { lettingGo = null },
+            asked.title, asked.text, "Let them go", Ids.NBK_LET_GO_MISSING, danger = true,
+            onConfirm = { lettingGo = null; send(NbkAction.LetGoMissing(asked.steps, asked.cards)) }, onDismiss = { lettingGo = null },
         )
     }
     if (naming) {
@@ -231,6 +244,9 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
         send(NbkAction.ToldOfLost(seen))
     }
 }
+
+/** The question before "Let them go": its words and what it is about, as they were when it was asked. */
+private data class LetGoQuestion(val title: String, val text: String, val steps: List<String>, val cards: List<String>)
 
 @Composable
 private fun BitcoinCard(view: NbkView, offersAdd: Boolean, onAdd: () -> Unit) {
@@ -252,14 +268,23 @@ private fun BitcoinCard(view: NbkView, offersAdd: Boolean, onAdd: () -> Unit) {
 
 @Composable
 private fun PaidLines(paid: List<NbkPaid>) {
-    for (p in paid) NbkBody(p.line)
+    for (p in paid) {
+        // An address that ends the shell's line stands under its words, in groups of four.
+        if (p.person == null && p.address.isNotEmpty() && p.line.endsWith(p.address)) {
+            NbkBody(p.line.removeSuffix(p.address).trimEnd())
+            GroupedAddress(p.address)
+        } else NbkBody(p.line)
+    }
 }
 
 /** An own transaction that is in no block: what it is, whom it pays, and what can be done. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WaitingCard(waiting: NbkWaiting, send: (NbkAction) -> Unit, onGiveUp: () -> Unit) {
-    NbkCardBox(waiting.whatLine, Modifier.testTag(Ids.nbkWaiting(waiting.id)), icon = { PendingClock() }) {
+    NbkCardBox(waiting.whatLine, Modifier.testTag(Ids.nbkWaiting(waiting.id)), icon = {
+        val line = with(LocalDensity.current) { MaterialTheme.typography.titleSmall.lineHeight.toDp() }
+        Box(Modifier.height(line), contentAlignment = Alignment.Center) { NbkClock() }
+    }) {
         PaidLines(waiting.paid)
         NbkBody(waiting.text)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -301,8 +326,8 @@ private fun LostSheet(view: NbkView, onClose: () -> Unit, onSeen: (List<String>)
 }
 
 /**
- * One note. A sender is named by the shell's line alone, with what it says against them under the note; the round
- * picture has a letter only for a sender who is proven.
+ * One note. A sender is named by the shell's line alone, with what the row has against them under the note; the round
+ * picture has a letter only for a sender who is proven. Only the note's own text is cut short.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -325,20 +350,18 @@ private fun NoteRow(note: NbkNote, send: (NbkAction) -> Unit) {
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
                 Text(note.fromLine, Modifier.testTag(Ids.nbkNoteFrom(note.id)), style = label, color = muted, fontWeight = weight)
                 if (note.kindLine.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (note.kind is NbkKind.Private) Icons.Filled.Lock else PublicIcon, contentDescription = null, Modifier.size(16.dp), tint = muted)
+                    Icon(if (note.kind is NbkKind.Private) Icons.Filled.Lock else PublicIcon, contentDescription = null, Modifier.size(smallIconSize()), tint = muted)
                     Text(note.kindLine, style = label, color = muted)
                 }
                 if (note.unread) Badge(Modifier.semantics { contentDescription = "Unread" })
             }
-            Text(note.text, style = MaterialTheme.typography.bodyLarge)
+            Text(note.text, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (note.place is NbkPlace.Waiting) PendingClock()
+                if (note.place is NbkPlace.Waiting) NbkClock()
                 Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (note.fromDetail.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(16.dp))
-                Text(note.fromDetail, style = MaterialTheme.typography.bodySmall)
-            }
+            // Only what the from line does not say; the whole of it is on the note's page.
+            if (note.rowDetail.isNotEmpty()) NbkWarningLine(note.rowDetail)
         }
     } }
 }

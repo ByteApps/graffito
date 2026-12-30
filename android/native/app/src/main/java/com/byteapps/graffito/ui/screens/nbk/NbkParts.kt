@@ -36,11 +36,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.MainButton
+import com.byteapps.graffito.ui.ScheduleIcon
 import com.byteapps.graffito.ui.screens.screenMargin
 import com.byteapps.graffito.ui.secureDialogProperties
 import uniffi.graffito_shell.NbkNotice
@@ -58,6 +60,25 @@ internal val ContactCardIcon: ImageVector = ImageVector.Builder(
 ).build()
 
 internal fun NbkNotice.isEmpty() = title.isEmpty() && text.isEmpty()
+
+/** A small icon beside text: as high as a line of small text, so it grows with the font. */
+@Composable
+internal fun smallIconSize(): Dp = with(LocalDensity.current) { MaterialTheme.typography.bodySmall.lineHeight.toDp() }
+
+/** The clock of what waits, at [smallIconSize]. The words beside it say it, so no description. */
+@Composable
+internal fun NbkClock() {
+    Icon(ScheduleIcon, contentDescription = null, Modifier.size(smallIconSize()), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Small text with an icon centred on its first line. */
+@Composable
+internal fun NbkWarningLine(text: String, icon: ImageVector = Icons.Filled.Warning) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(icon, contentDescription = null, Modifier.size(smallIconSize()), tint = MaterialTheme.colorScheme.onSurface)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
 
 /** The tinted card of something to look at: its title, what it says, and what can be done. */
 @Composable
