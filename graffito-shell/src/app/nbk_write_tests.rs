@@ -598,7 +598,7 @@ fn the_pages_of_writing_name_the_owners_node() {
         named(&c.w().refused_notice.title, "");
 
         let sending = |c: &mut Case| {
-            c.app.st.keys.nbk.write.is_sending("1");
+            c.app.st.keys.nbk.write.now_sends("1");
             c.app.st.view.nbk_sent = NbkSentView { id: "1".into(), state: NbkSending::Sending, ..Default::default() };
         };
         for state in [NbkSending::Taken, NbkSending::NotSure, NbkSending::ServerRefused] {
@@ -1366,12 +1366,11 @@ fn a_lock_while_a_send_has_the_vault_leaves_no_key() {
         assert_eq!(open.kept(), Some(1));
         let disk = hold_disk();
         c.app.tap(NbkAction::Send(id));
-        c.until("it waits for the disk", |_| open.kept().is_none());
+        c.until("it waits for the disk", |_| open.waits_for_the_disk());
         c.leaves();
         assert_eq!(open.kept(), None, "the lock waited");
         drop(disk);
-        c.until("the write ends", |_| open.kept().is_some());
-        assert_eq!(open.kept(), Some(0));
+        c.until("the write ends, and no key is left", |_| open.kept() == Some(0));
         if erase {
             c.erases();
         }
@@ -1475,4 +1474,56 @@ fn a_higher_fee_that_was_refused_is_not_sent_for_a_server_that_cannot_say() {
     assert_eq!(c.s().state, NbkSending::Taken);
     let sent = c.server.sent();
     assert!(sent.iter().all(|tx| inputs(tx) == inputs(&first)));
+}
+
+/// A payment from another coin was lost, and the owner was told. "Speed up" and "Send again" pay
+/// nobody anew: neither asks, both go out, and the next new note asks all the same.
+#[test]
+fn a_loss_beside_it_asks_nothing_of_a_higher_fee_and_of_the_same_note_again() {
+    let c = opened();
+    c.server.has(payment_to(0, 3), Some(100)); // not of a mailbox, so a payment can take it
+    let mut c = finds(c);
+    c.does(NbkAction::WriteNote);
+    c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+    c.types(TEXT);
+    c.reviews();
+    c.says(NbkAsk::FirstPublicNote, NbkAnswer::Understood);
+    let old = c.sends();
+    let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
+    let to = app_core::notebook_confirm::Paid { script: [&[0, 20][..], &[9; 20]].concat(), sats: 5_000 };
+    let lost: bitcoin::Transaction = bitcoin::consensus::deserialize(&c.open().signs_a_payment(&net, 0, &to)).unwrap();
+    c.does(NbkAction::Refresh);
+    c.does(NbkAction::GiveUp(txid(&lost)));
+    c.does(NbkAction::ToldOfLost(vec![txid(&lost)]));
+    let is_told = |c: &Case| c.app.st.keys.nbk.rows[&0].facts.told_lost.len() == 1 && c.lost().is_empty();
+    assert!(is_told(&c));
+    let asks_nothing = |c: &Case| {
+        assert!(c.r().question.ask == NbkAsk::Nothing && c.r().can_send);
+        assert!(c.r().warnings.iter().all(|w| w.why != NbkWarn::BothCouldGoThrough));
+    };
+
+    c.app.tap(NbkAction::Faster(old.clone()));
+    c.until("what it cost", |c| c.app.st.view.nbk_faster.old_fee.is_some() && c.still());
+    c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Fast));
+    c.reviews();
+    asks_nothing(&c);
+    c.server.takes(Takes::NoAnswer { has_it: false });
+    let higher = c.sends();
+    c.does(NbkAction::Refresh);
+    assert!(is_told(&c));
+    c.app.tap(NbkAction::SendAgain(higher));
+    c.until("the review", |c| !c.r().id.is_empty() && c.still());
+    asks_nothing(&c);
+    c.server.takes(Takes::Yes);
+    c.sends();
+    let sent = c.server.sent();
+    assert!(c.s().state == NbkSending::Taken && inputs(&sent[0]) == inputs(sent.last().unwrap()));
+    assert!(inputs(&lost).iter().all(|coin| !inputs(&sent[0]).contains(coin) && sent.iter().all(|tx| coin.txid != tx.compute_txid())));
+
+    c.back();
+    assert!(is_told(&c));
+    c.does(NbkAction::WriteNote);
+    c.types("another one");
+    c.app.tap(NbkAction::ReviewNote);
+    assert_eq!(c.w().question.ask, NbkAsk::PayAgain);
 }

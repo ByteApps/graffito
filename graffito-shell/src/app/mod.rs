@@ -14,6 +14,7 @@ pub mod key_state;
 pub(in crate::app) mod cloud_key;
 mod seed_cell;
 mod nbk;
+mod nbk_card_facts;
 mod nbk_facts;
 mod nbk_review;
 mod nbk_work;

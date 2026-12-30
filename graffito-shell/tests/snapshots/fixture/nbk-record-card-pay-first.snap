@@ -1521,7 +1521,7 @@ Views {
         about: None,
         cost_line: "Costs a network fee, once, from “Diary”. How much is not known yet.",
         review_button: "Review card…",
-        can_review: false,
+        can_review: true,
         refused: Some(
             PayAddressFirst {
                 index: 20,
@@ -1533,6 +1533,12 @@ Views {
             title: "",
             text_len: 0,
             cards_len: 0,
+            answers: [],
+        },
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
             answers: [],
         },
         permanent_len: 108,

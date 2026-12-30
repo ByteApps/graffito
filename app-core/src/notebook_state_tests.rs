@@ -647,7 +647,7 @@ impl App {
     fn asks_with(&mut self, scan: &NotebookScan, server: &Server, typed: Option<&str>) -> NotebookState {
         let net = ChainClient::new(Named(self.source, server), NET);
         let who = who(self.n);
-        let unlocked = Unlocked { keys: &who.keys, own: &who.own, book: &mut self.book };
+        let unlocked = Unlocked { keys: &who.keys, own: &who.own, book: &mut self.book, others: &|_| false };
         self.session.refresh(&net, scan, unlocked, &self.contacts, typed).unwrap()
     }
 
@@ -1793,7 +1793,7 @@ fn what_is_not_of_one_notebook_is_refused() {
     let try_with = |scan: usize, keys: usize, own: usize, book: usize| {
         let mut app = App::new(book);
         let mut session = Session::new(&who(ANA).keys);
-        let unlocked = Unlocked { keys: &who(keys).keys, own: &who(own).own, book: &mut app.book };
+        let unlocked = Unlocked { keys: &who(keys).keys, own: &who(own).own, book: &mut app.book, others: &|_| false };
         session.refresh(&net, &world.scan(scan), unlocked, &[], None).is_ok()
     };
     assert!(try_with(ANA, ANA, ANA, ANA));

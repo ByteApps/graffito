@@ -308,7 +308,7 @@ fn the_threads_that_write_notes_have_a_large_stack() {
     let pending = read("app/pending.rs");
     let lane = pending.split("pub fn spawn_scan_lane_worker").nth(1).unwrap();
     assert!(lane.lines().nth(1).unwrap().contains("worker(\"scan-lane\").spawn("));
-    for file in ["nbk.rs", "nbk_acts.rs", "nbk_send.rs", "nbk_work.rs", "nbk_write.rs"] {
+    for file in ["nbk.rs", "nbk_acts.rs", "nbk_cards.rs", "nbk_own.rs", "nbk_people.rs", "nbk_send.rs", "nbk_work.rs", "nbk_write.rs"] {
         let code = read(&format!("app/{file}"));
         assert!(!code.contains("thread::spawn(") && !code.contains("Builder::new()"), "{file}");
     }
@@ -320,9 +320,9 @@ fn a_passing_failure_stops_no_second_review() {
     use NbkRefused as R;
     let why = NbkWhy::EarlierNotSure;
     for passes in [R::ServerMissing, R::LookAgain, R::WaitForABlock, R::NotebookWaits { why }, R::OwnCardsWait { why }, R::NotEnoughBitcoin, R::Locked] {
-        assert!(!needs_a_change(&passes), "{passes:?}");
+        assert!(!passes.needs_a_change(), "{passes:?}");
     }
     for stays in [R::TextTooLong, R::NoContactCard { recipient: 0 }, R::FeeTooLow { least: 1 }, R::NotWhatWasMeant { problems: vec![] }, R::InABlock] {
-        assert!(needs_a_change(&stays), "{stays:?}");
+        assert!(stays.needs_a_change(), "{stays:?}");
     }
 }

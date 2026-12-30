@@ -141,10 +141,10 @@ fn own_card(found: &cards::HandOver, key: &str, accepted: bool) -> NbkOwnCardVie
     let mut page = NbkOwnCardView { number: 0, name: "Diary".into(), ..Default::default() };
     match found {
         cards::HandOver::Ready(ready) => {
-            let cards::ToHandOver { form, code, number, name, has_promise, made_here, place: at } = &**ready;
+            let cards::ToHandOver { form, file: _, hash: _, code, number, name, has_promise, made_here, place: at } = &**ready;
             let (form, link) = match form {
                 cards::Form::Pointer(link) => (NbkCardForm::Whole, link),
-                cards::Form::File { file: _, link } => (NbkCardForm::Hash, link),
+                cards::Form::File { link } => (NbkCardForm::Hash, link),
             };
             page.state = NbkOwnCardState::Ready;
             (page.form, page.link) = (form, link.as_str().into());
@@ -455,6 +455,8 @@ fn a_card_is_shared_only_when_it_is_in_a_block_and_known_to_be_the_owners() {
     let ready = |form, made_here, accepted| {
         let to = cards::ToHandOver {
             form,
+            file: vec![1],
+            hash: [1; 32],
             code: ["one", "two", "three", "four", "five", "six", "seven", "eight"],
             number: 1,
             name: "Sam".into(),
@@ -464,7 +466,7 @@ fn a_card_is_shared_only_when_it_is_in_a_block_and_known_to_be_the_owners() {
         };
         own_card(&cards::HandOver::Ready(Box::new(to)), &key, accepted)
     };
-    let link = || cards::Form::File { file: vec![1], link: "the long link".into() };
+    let link = || cards::Form::File { link: "the long link".into() };
     let page = ready(link(), true, false);
     assert!(page.can_share && page.form == NbkCardForm::Hash && page.link.as_str() == "the long link");
     assert_eq!((page.words.words.len(), page.place), (8, NbkPlace::InBlock { height: 9, confirmations: None }));
@@ -565,7 +567,7 @@ fn every_reason_to_ask_has_a_text() {
     // All of `NotTaken` is one thing to say about the own card.
     assert_eq!(texts.len(), 5 + 6 + 1);
     for why in every_why_asked() {
-        let said = text::why_asked(why_asked(why), "Ana", "Ben");
+        let said = text::why_asked(why_asked(why), "Ana", "Ben", false);
         assert_eq!(said.is_empty(), why == cards::WhyAsked::NewContact, "{why:?}");
         if matches!(why, cards::WhyAsked::ChainBroken | cards::WhyAsked::ChainEnded | cards::WhyAsked::OtherChain) {
             assert!(said.starts_with("The server "), "{said}");
@@ -845,7 +847,7 @@ fn a_doubt_about_a_person_stays_and_a_server_is_named() {
         assert!(takes(never).starts_with("Words not compared.") && !takes(never).contains("again"));
     }
     for why in every_why_asked() {
-        assert!(!text::why_asked(why_asked(why), "Ana", "Ben").contains("ords again"), "{why:?}");
+        assert!(!text::why_asked(why_asked(why), "Ana", "Ben", false).contains("ords again"), "{why:?}");
         assert!(!text::contacts_see(NbkContactsSee::Asked { why: why_asked(why) }).contains("again"), "{why:?}");
     }
     use engine::ContactChain as C;
@@ -858,7 +860,7 @@ fn a_doubt_about_a_person_stays_and_a_server_is_named() {
     }
     let ended = [
         text::contact_chain(NbkContactChain::Ended).to_string(), text::own_chain(NbkStands::Ended, false), text::own_chain(NbkStands::Broken, false),
-        text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainEnded }), text::why_asked(NbkWhyAsked::ChainEnded, "Ana", ""),
+        text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainEnded }), text::why_asked(NbkWhyAsked::ChainEnded, "Ana", "", false),
         text::own_chain(NbkStands::PassedOn, true), text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainBroken }),
         crate::copy::notebooks::from_detail(&NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), &NbkByYou::Nothing),
     ];

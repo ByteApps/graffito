@@ -22,18 +22,21 @@ use app_core::notebook_state::{
     cards_after_restore, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, Unlocked,
 };
 use app_core::notebook_store::{
-    Answer, Book, Files, Index, IndexRow, Missing, Opened, Read, Restoring, Slot, StoreError, WhyRestore,
+    Answer, Book, Contacts, Files, Index, IndexRow, Missing, Opened, Read, Restoring, Slot, StoreError, WhyRestore,
 };
+use app_core::notes_core::note_format::card::Card;
 use app_core::notes_core::note_format::own_cards::OwnCards;
 use app_core::notes_core::note_format::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use app_core::notes_core::Network;
 use app_core::Error;
 
-use super::nbk_facts::{id_text, is_in_a_block, sats_of, Facts, NotThere};
+use super::nbk_facts::{id_text, is_in_a_block, proof_of, sats_of, Facts, NotThere};
 use super::pending::{post, Poster};
 use super::seed_cell::WeakCell;
 use super::State;
-use crate::view::{NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkWhyNoNew};
+use crate::view::{
+    NbkNoCard, NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkStepReviewView, NbkWhyNoNew,
+};
 
 /// What the owner does with a notebook.
 #[path = "nbk_acts.rs"]
@@ -43,7 +46,17 @@ pub(in crate::app) use acts::{next_number, Act, ActEnd, Did, Given, Shown, What}
 /// Writing: what it costs, the signed bytes, and sending them.
 #[path = "nbk_send.rs"]
 mod send;
-pub(in crate::app) use send::{is_meant, Draft, Make, Priced, Rates, Wanted, Whom};
+pub(in crate::app) use send::{Draft, Make, Priced, Rates, Wanted, Whom};
+
+/// The contacts: their file, and a card that came in.
+#[path = "nbk_people.rs"]
+mod people;
+pub(in crate::app) use people::{CardGiven, CardLook, Given as GivenCard, Known, People};
+
+/// The own card: handed over, and recorded.
+#[path = "nbk_own.rs"]
+mod own;
+pub(in crate::app) use own::{NewCardWanted, OwnCardPage};
 
 /// How often a scan is made again because the book changed or a card was not found.
 const TRIES: usize = 3;
@@ -84,6 +97,12 @@ pub(in crate::app) enum Job {
     Write(u32),
     /// Signs what [`Open::says_wanted`] has, for the owner to look at.
     Review(u32),
+    /// The own card of this notebook, to be handed over.
+    OwnCard(u32),
+    /// Signs the card of [`Open::says_new_card`], for the owner to look at.
+    ReviewCard(u32),
+    /// Looks at the card of [`Open::says_card_given`] with this notebook.
+    Card(u32),
 }
 
 /// Why a job, or a part of it, did not end as it should.
@@ -168,6 +187,16 @@ pub(in crate::app) enum News {
     /// This was not saved, so it was not sent.
     NotSent(String, NbkRefused),
     Sent(String, NbkSending),
+    /// The contacts as they are now.
+    People(People),
+    /// What the owner said of a contact was not saved.
+    PeopleNotSaved(NbkNotReadable),
+    /// What became of a card that was given, by the number of that look.
+    CardLooked(u64, Box<CardLook>),
+    CardAdded(u64, u32),
+    OwnCard(u32, Box<OwnCardPage>),
+    /// What came of a [`NewCardWanted`], by its number.
+    CardReviewed(u64, Result<Box<NbkStepReviewView>, NbkNoCard>),
     /// The last word of every [`Act`].
     Acted(Act),
     /// The last word of every job, also of one that never ran. `None`: the status of the list
@@ -299,6 +328,7 @@ struct Vault {
     files: Option<Files>,
     index: Index,
     slot: Option<Slot<Index>>,
+    people: people::Held,
     /// In boxes: one that is taken out leaves no key bytes behind.
     held: BTreeMap<u32, Box<Held>>,
     /// Those that a job has taken out ([`Open::take`]).
@@ -309,6 +339,9 @@ struct Vault {
 struct Alive {
     over: AtomicBool,
     cell: WeakCell,
+    /// How many wait for the disk now. Only tests ask. Not `cfg(test)`: the guard of network calls
+    /// (`net_thread_contract_tests.rs`) reads a file up to the first one.
+    waits: std::sync::atomic::AtomicUsize,
 }
 
 impl Alive {
@@ -319,7 +352,9 @@ impl Alive {
 
     /// Held for one step on the disk: an erase comes before it or after it.
     fn gate(&self) -> Option<MutexGuard<'static, ()>> {
+        self.waits.fetch_add(1, Ordering::SeqCst);
         let held = hold_disk();
+        self.waits.fetch_sub(1, Ordering::SeqCst);
         (!self.is_over()).then_some(held)
     }
 }
@@ -385,6 +420,9 @@ struct Said {
     cards: BTreeMap<u32, String>,
     /// What to sign, with its text and password.
     wanted: Option<Wanted>,
+    /// A card that somebody gave to the owner.
+    card: Option<CardGiven>,
+    new_card: Option<NewCardWanted>,
 }
 
 /// What a scan starts from. Nothing of it is secret.
@@ -414,7 +452,11 @@ impl Open {
     pub fn new(about: About, poster: Poster, cell: WeakCell, dir: PathBuf, host: Arc<dyn crate::Host>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let alive = Arc::new(Alive { over: AtomicBool::new(false), cell });
+        let alive = Arc::new(Alive {
+            over: AtomicBool::new(false),
+            cell,
+            waits: Default::default(),
+        });
         Open {
             id, about, poster, alive, dir, host,
             waited: Mutex::default(), vault: Mutex::default(), back: Condvar::new(), said: Mutex::default(),
@@ -522,14 +564,19 @@ impl Open {
             }
             Read::Newer => return Err(Trouble::Newer),
         };
+        vault.people = people::Held::open(&files, &self.material()?, self.about.network)?;
+        self.say(News::People(vault.people.shown()));
         let mut facts = Vec::new();
         if !index.notebooks.is_empty() {
             let material = self.material()?;
             for row in &index.notebooks {
                 let held = self.open_one(&files, &material, row.number)?;
-                let mut one = Facts::from_disk(row, held.scan.as_ref(), held.status());
-                one.told_lost = held.told_lost();
-                facts.push(one);
+                let mut known = Facts::from_disk(row, held.scan.as_ref(), held.status());
+                known.told_lost = held.told_lost();
+                if let HeldBook::Good(book) = &held.book {
+                    (known.proof, known.own_card) = proof_of(book);
+                }
+                facts.push(known);
                 vault.held.insert(row.number, Box::new(held));
             }
         }
@@ -561,6 +608,9 @@ impl Open {
                 self.review(server);
                 return;
             }
+            Job::OwnCard(number) => self.own_card(server, number),
+            Job::ReviewCard(_) => self.review_card(server),
+            Job::Card(number) => self.look_at_cards(server, number),
             Job::Create => {
                 self.say(News::Made(self.create(server)));
                 return;
@@ -580,6 +630,9 @@ impl Open {
             (Job::Create, _) => self.say(News::Made(Err(acts::no_new(&why)))),
             (Job::List | Job::Further, _) => end.list = status,
             (Job::Review(_), _) => self.no_review(&why),
+            (Job::OwnCard(number), _) => self.no_own_card(number),
+            (Job::ReviewCard(_), _) => self.no_review_of_card(&why),
+            (Job::Card(_), _) => self.no_look_at_card(),
             (Job::One { number, .. } | Job::Write(number), Some(status)) => self.say(News::Failed(number, status)),
             (Job::One { .. } | Job::Write(_), None) => {}
         }
@@ -927,9 +980,11 @@ impl Open {
         not_there.sent = answers.iter().filter(|(_, answer)| *answer == Answer::NotKnown).map(|(id, _)| *id).collect();
         or_shown(book.answer(keys, &answers), &mut refused)?;
         let typed = self.says().cards.get(&number).cloned();
-        let mut refresh = |book: &mut Book| {
-            let unlocked = Unlocked { keys, own, book };
-            let state = session.refresh(&net, scan, unlocked, &[], typed.as_deref()).map_err(|_| self.no_answer())?;
+        let mut contacts = self.people()?;
+        let others = |card: &Card| self.is_of_another(number, card);
+        let mut refresh = |book: &mut Book, contacts: &Contacts| {
+            let unlocked = Unlocked { keys, own, book, others: &others };
+            let state = session.refresh(&net, scan, unlocked, contacts.all(), typed.as_deref()).map_err(|_| self.no_answer())?;
             match state.cards {
                 CardList::NotKnown(CardsNotKnown::Store(why @ (StoreError::Changed | StoreError::Shut))) => {
                     Err(Trouble::from(why))
@@ -937,13 +992,18 @@ impl Open {
                 _ => Ok(state),
             }
         };
-        let mut state = refresh(book)?;
+        let mut state = refresh(book, &contacts)?;
         for _ in 1..ROUNDS {
             self.go_on()?;
-            if !state.unfinished {
+            // Saved before the facts are said: who sent a note goes by the cards that are held.
+            let others = match self.takes_over(&state, &mut contacts) {
+                Err(Trouble::Store(why)) => { refused = Some(why); false }
+                others => others?,
+            };
+            if !state.unfinished && !others {
                 break;
             }
-            state = refresh(book)?;
+            state = refresh(book, &contacts)?;
         }
         self.go_on()?;
         if lacks_a_card(&state) && !whole {
@@ -1259,6 +1319,12 @@ impl Open {
         self.vault.try_lock().ok().map(|vault| vault.held.len())
     }
 
+    /// While a test has the disk ([`hold_disk`]): a write waits for it now. That nobody can have the
+    /// vault does not say so: every action has it for a moment before.
+    pub fn waits_for_the_disk(&self) -> bool {
+        self.alive.waits.load(Ordering::SeqCst) > 0
+    }
+
     /// How many change addresses are taken for what was not sent.
     pub fn pending_change(&self, number: u32) -> usize {
         let count = |held: &mut Held| match &held.book {
@@ -1279,17 +1345,31 @@ impl Open {
 
     /// Signs a note with the coins of a notebook. The book has it as sent, and no server does.
     pub fn signs_a_note(&self, net: &ChainClient<AnyTransport>, number: u32) -> Vec<u8> {
-        use app_core::notebook_send::{write, NewNote, Writer};
+        use app_core::notebook_send::{write, NewNote};
+        let note = NewNote::Myself { text: "not sent", password: None };
+        self.signs(net, number, |writer, book| write(writer, book, &note, app_core::notes_core::note_format::build::FeeRate::per_vb(3).unwrap()))
+    }
+
+    /// The same with a payment, which has a coin of its own if one is there.
+    pub fn signs_a_payment(&self, net: &ChainClient<AnyTransport>, number: u32, to: &app_core::notebook_confirm::Paid) -> Vec<u8> {
+        self.signs(net, number, |writer, book| app_core::notebook_pay::pay(writer, book, to, app_core::notes_core::note_format::build::FeeRate::per_vb(3).unwrap()))
+    }
+
+    fn signs(
+        &self,
+        net: &ChainClient<AnyTransport>,
+        number: u32,
+        make: impl FnOnce(&app_core::notebook_send::Writer<'_, AnyTransport>, &mut Book) -> Result<app_core::notebook_send::Prepared, app_core::notebook_send::Refusal>,
+    ) -> Vec<u8> {
+        use app_core::notebook_send::Writer;
         let Ok(material) = self.material() else { panic!() };
         let Ok(mut vault) = self.vault() else { panic!() };
         let held = &mut **vault.held.get_mut(&number).unwrap();
         let Held { keys, own, session, book: HeldBook::Good(book), scan: Some(scan), .. } = held else { panic!() };
-        let state = session.refresh(net, scan, Unlocked { keys, own, book }, &[], None).unwrap();
+        let state = session.refresh(net, scan, Unlocked { keys, own, book, others: &|_| false }, &[], None).unwrap();
         let is_own = |script: &[u8]| scan.place_of(script).map(|place| (keys.notebook(), place));
         let writer = Writer { net, material: &material, keys, session, state: &state, scan, own: &is_own, contact: &|_| None };
-        let note = NewNote::Myself { text: "not sent", password: None };
-        let rate = app_core::notes_core::note_format::build::FeeRate::per_vb(3).unwrap();
-        let Ok(prepared) = write(&writer, book, &note, rate) else { panic!() };
+        let Ok(prepared) = make(&writer, book) else { panic!() };
         prepared.send(book, keys).unwrap().into_bytes()
     }
 }
@@ -1337,4 +1417,6 @@ fn after_the_book() {
 }
 
 #[cfg(test)]
-pub(in crate::app) use send::{cleaned, AfterSave};
+pub(in crate::app) use send::{cleaned, is_meant, AfterSave};
+#[cfg(test)]
+pub(in crate::app) use people::chain_now;

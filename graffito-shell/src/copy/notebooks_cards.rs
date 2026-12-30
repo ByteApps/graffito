@@ -3,7 +3,7 @@
 //! or a warning stands at the BEGINNING of its text. "Another wallet" is another app with the same
 //! phrase, and is the only use of that word here.
 
-use super::notebooks::{from_detail, from_line, notice, sats, waits_for, NOT_KNOWN_YET};
+use super::notebooks::{from_detail, from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET};
 use super::notebooks_write::refused as send_refused;
 use crate::view::*;
 
@@ -17,6 +17,51 @@ pub const IMPORT_HAS_CHECK_WORDS: &str =
 pub fn locked() -> NbkNotice {
     notice("Locked", "Unlock to see this.", NbkWayOut::Unlock)
 }
+
+/// The contacts are not there: why.
+pub fn contacts_not_read(why: NbkNotReadable) -> NbkNotice {
+    let text = match why {
+        NbkNotReadable::Opening => return NbkNotice::default(),
+        NbkNotReadable::Locked => return locked(),
+        NbkNotReadable::NewerApp => "A newer version of Graffito saved them. Update Graffito to use them.",
+        NbkNotReadable::FileMissing | NbkNotReadable::FileSetAside => {
+            "Their file is damaged and was put aside. Ask your contacts for their cards again, and compare the words."
+        }
+        NbkNotReadable::DiskRefused => "This device did not read or save them. Nothing was changed. Try again.",
+    };
+    notice("Your contacts are not there", text, NbkWayOut::Nothing)
+}
+
+/// A card is checked with a notebook, and there is none.
+pub fn no_notebook_yet() -> NbkNotice {
+    notice("No notebook yet", "Make a notebook first. Then you can add contacts.", NbkWayOut::Nothing)
+}
+
+pub fn name_refused() -> NbkNotice {
+    notice("This name does not fit", "Use a name of at most 40 characters on one line.", NbkWayOut::Nothing)
+}
+
+/// For a new name of a contact. Never which of the two is meant.
+pub fn name_of_another(name: &str) -> NbkNotice {
+    let text = format!("You already have a contact “{name}”. With the same name you could write to the wrong one.");
+    notice("Another contact has this name", &text, NbkWayOut::Nothing)
+}
+
+/// "It is my card" did not get into the file of the contacts, so the card is not shared.
+pub fn answer_not_saved(why: NbkNotReadable) -> NbkNotice {
+    let text = match why {
+        NbkNotReadable::Opening => return NbkNotice::default(),
+        NbkNotReadable::Locked => return locked(),
+        NbkNotReadable::NewerApp => "A newer version of Graffito saved what this belongs to. Update Graffito, then answer again.",
+        NbkNotReadable::FileMissing | NbkNotReadable::FileSetAside | NbkNotReadable::DiskRefused => {
+            "This device did not save it. Your card is not shared yet. Answer again."
+        }
+    };
+    notice("Your answer was not saved", text, NbkWayOut::Nothing)
+}
+
+pub const CARD_NOT_SAVED: &str = "The card was not saved as a file.";
+pub const PREPARING: &str = "Preparing…";
 
 fn or_unnamed(name: &str) -> &str {
     if name.is_empty() { "this person" } else { name }
@@ -446,13 +491,15 @@ pub fn second_name(name: &str, taken: &[String]) -> String {
     (2..).map(|n| format!("{name} {n}")).find(|n| !taken.contains(n)).unwrap_or_default()
 }
 
-/// Why it is asked for a contact who is there already. `other`: of `NbkNotTaken`.
-pub fn why_asked(why: NbkWhyAsked, name: &str, other: &str) -> String {
+/// Why it is asked for a contact who is there already. `other`: of `NbkNotTaken`. The server is named
+/// here, before the names of people are in the text.
+pub fn why_asked(why: NbkWhyAsked, name: &str, other: &str, own_node: bool) -> String {
+    let server = name_server("The server", own_node);
     let found = match why {
         NbkWhyAsked::NewContact => return String::new(),
-        NbkWhyAsked::ChainBroken => format!("The server shows that another app used the notebook of {name}."),
-        NbkWhyAsked::ChainEnded => format!("The server shows that {name} closed the notebook."),
-        NbkWhyAsked::OtherChain => format!("The server does not show that this card comes from the notebook of {name}."),
+        NbkWhyAsked::ChainBroken => format!("{server} shows that another app used the notebook of {name}."),
+        NbkWhyAsked::ChainEnded => format!("{server} shows that {name} closed the notebook."),
+        NbkWhyAsked::OtherChain => format!("{server} does not show that this card comes from the notebook of {name}."),
         NbkWhyAsked::WithoutProof => format!("This card has no sender proof, and the one you have of {name} has it."),
         NbkWhyAsked::NotTheNextCard => format!("This is not the next card after the one you have of {name}."),
         NbkWhyAsked::NotTaken { why } => return not_taken(Some(why), name, other).text,

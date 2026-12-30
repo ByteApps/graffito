@@ -72,6 +72,11 @@ pub fn name_server(text: &str, own_node: bool) -> String {
     if own_node { text.replace("The server", "Your node").replace("the server", "your node") } else { text.into() }
 }
 
+/// [`name_server`] for a whole notice.
+pub fn notice_names_server(notice: NbkNotice, own_node: bool) -> NbkNotice {
+    NbkNotice { title: name_server(&notice.title, own_node), text: name_server(&notice.text, own_node), ..notice }
+}
+
 /// The status in a few words, for a row of the list.
 pub fn status_line(status: NbkStatus) -> &'static str {
     match status {

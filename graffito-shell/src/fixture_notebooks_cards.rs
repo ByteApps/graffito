@@ -291,7 +291,7 @@ fn asks(name: &str, words: [&str; 8], whose: Option<NbkPerson>, why: NbkWhyAsked
     let theirs = whose.as_ref().map_or(name, |p| p.name.as_str()).to_string();
     let button = |add| NbkAddButton { add, label: text::add_label(add, known, new).into() };
     NbkAddContactView {
-        why_text: text::why_asked(why, &theirs, "Ben"),
+        why_text: text::why_asked(why, &theirs, "Ben", false),
         whose,
         fields: NbkFields::Typing,
         looked,

@@ -1,7 +1,7 @@
 use super::super::tests::*;
 use super::*;
 use crate::notebook_state::tests::*;
-use crate::notebook_store::Answer;
+use crate::notebook_store::{Answer, StoreError};
 
 fn again(now: &Now, app: &mut App, note: &Txid, per_kvb: u64) -> Result<Prepared, Refusal> {
     now.with(app, |writer, book| send_again(writer, book, note, FeeRate::per_kvb(per_kvb).unwrap()))
@@ -259,4 +259,42 @@ fn a_dishonest_server_gets_no_second_version() {
         assert!(entry.txid() == id && app.book.not_sure().count() == 1 && app.book.addresses().pending_change().count() == 0);
     }
     again(&Now::of(&world, &mut app), &mut app, &id, 2_000).unwrap();
+}
+
+/// A payment from another coin was lost, and the person was told. What takes the place of a waiting
+/// note pays nobody anew, so both ways to do that go through without a question, for every kind of note.
+#[test]
+fn a_told_loss_beside_it_asks_nothing_of_what_takes_the_place_of_a_note() {
+    let bo = card(BO, 0, true);
+    let (to_bo, paid) = ([to(bo.card())], [Paid { script: stranger(), sats: 700 }]);
+    let (world, _, _) = with_card(true);
+    for (i, note) in four(&to_bo, &paid).iter().enumerate() {
+        let (mut world, mut app) = (world.clone(), App::new(ANA));
+        let old = sent(&mut world, &mut app, note, None);
+        let other = Paid { script: script(BO, 0, 7), sats: 5_000 };
+        let lost = Now::of(&world, &mut app).with(&mut app, |writer, book| crate::notebook_pay::pay(writer, book, &other, rate(2))).unwrap();
+        let (lost, lost_raw) = unsure(&mut app, lost);
+        app.book.give_up(keys(ANA), lost).unwrap();
+        app.book.told(keys(ANA), &[lost]).unwrap();
+        let spends = |raw: &[u8]| ParsedTx::parse(raw).unwrap().inputs().iter().map(|input| input.spends).collect::<Vec<_>>();
+        assert!(spends(&lost_raw).iter().all(|coin| split_outpoint(coin).0 != old), "{i}: nor is it built on the note");
+        let still_lost = |app: &App, raw: &[u8]| {
+            assert!(spends(raw).iter().all(|coin| !spends(&lost_raw).contains(coin) && split_outpoint(coin).0 != lost), "{i}: they share nothing");
+            assert_eq!(app.book.lost().iter().map(|l| (l.entry.txid(), l.is_told())).collect::<Vec<_>>(), [(lost, true)], "{i}");
+        };
+        // A new note does need the yes.
+        let now = Now::of(&world, &mut app);
+        let new = now.write(&mut app, note).unwrap();
+        assert_eq!(new.send(&mut app.book, keys(ANA)).unwrap_err(), StoreError::LostNotAgreed, "{i}");
+
+        let higher = Now::of(&world, &mut app).speed_up(&mut app, &old, 9_000).unwrap();
+        let (higher, raw) = unsure(&mut app, higher);
+        still_lost(&app, &raw);
+        world = world.without(&old);
+        app.book.answer(keys(ANA), &[(old, Answer::NotKnown), (higher, Answer::NotKnown)]).unwrap();
+        let now = Now::of(&world, &mut app);
+        let third = again(&now, &mut app, &higher, 1_000).unwrap();
+        let (_, raw) = unsure(&mut app, third);
+        still_lost(&app, &raw);
+    }
 }

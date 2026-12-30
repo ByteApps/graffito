@@ -5108,7 +5108,8 @@ data class NbkContactsView (
     var `rows`: List<NbkContactRow>
     , 
     /**
-     * Instead of the rows when there is none.
+     * Instead of the rows when there is none. With rows it stands above them: the contacts of before
+     * were lost, and these are new. Until the next unlock.
      */
     var `empty`: NbkNotice
     , 
@@ -6319,7 +6320,8 @@ data class NbkOwnCardView (
     var `refused`: NbkNoCard?
     , 
     /**
-     * Why there is nothing to share: it waits, or it was refused.
+     * Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+     * saved, and the question is there still.
      */
     var `notice`: NbkNotice
     , 
@@ -7016,7 +7018,8 @@ data class NbkRecordCardView (
     var `reviewButton`: kotlin.String
     , 
     /**
-     * [`Self::may_review`]
+     * [`Self::may_review`]. True with a `refused`: the last review failed for that reason, and the
+     * same card can be reviewed again.
      */
     var `canReview`: kotlin.Boolean
     , 
@@ -7025,6 +7028,13 @@ data class NbkRecordCardView (
     var `refusedNotice`: NbkNotice
     , 
     var `question`: NbkCardQuestion
+    , 
+    /**
+     * `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
+     * beside it. Asked after `question`, before anything is signed, and answered with
+     * `NbkAction::Answer` and an empty id, as on the page of writing.
+     */
+    var `payAgain`: NbkQuestion
     
 ){
     
@@ -7059,6 +7069,7 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterOptionalTypeNbkNoCard.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkCardQuestion.read(buf),
+            FfiConverterTypeNbkQuestion.read(buf),
         )
     }
 
@@ -7080,7 +7091,8 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterBoolean.allocationSize(value.`canReview`) +
             FfiConverterOptionalTypeNbkNoCard.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
-            FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`)
+            FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`) +
+            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`)
     )
 
     override fun write(value: NbkRecordCardView, buf: ByteBuffer) {
@@ -7102,6 +7114,7 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterOptionalTypeNbkNoCard.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterTypeNbkCardQuestion.write(value.`question`, buf)
+            FfiConverterTypeNbkQuestion.write(value.`payAgain`, buf)
     }
 }
 
@@ -7702,7 +7715,8 @@ public object FfiConverterTypeNbkStays: FfiConverterRustBuffer<NbkStays> {
  * Page of the review of a contact card, a step inside the notebook, or the end of it
  * (`Route::NbkStepReview`). `review` has the facts, read from the signed bytes as on
  * `Route::NbkReview`, and says at each field what is not. Its own button is always empty: this page
- * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`.
+ * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`. The question on `review`
+ * (`NbkAsk::HighFee`) is answered with `NbkAction::Answer` and the id of `review`.
  */
 data class NbkStepReviewView (
     var `review`: NbkReviewView
@@ -15562,9 +15576,9 @@ sealed class NbkAction {
     }
     
     /**
-     * `NbkReviewView::id` of the page with the question (empty on the page of writing, which has
-     * no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
-     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send`.
+     * `NbkReviewView::id` of the page with the question (empty on the page of writing and on that to
+     * record a card, which have no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
+     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send` or `SendStep`.
      */
     data class Answer(
         val v1: kotlin.String, 
@@ -17552,7 +17566,7 @@ enum class NbkAsk {
      */
     FIRST_PUBLIC_NOTE,
     /**
-     * A payment was lost and may still arrive.
+     * A payment was lost and may still arrive. Also on the page to record a card.
      */
     PAY_AGAIN,
     /**
