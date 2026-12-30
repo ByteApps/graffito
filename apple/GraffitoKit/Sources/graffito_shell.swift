@@ -5795,7 +5795,8 @@ public func FfiConverterTypeNbkContactView_lift(_ buf: RustBuffer) throws -> Nbk
 public struct NbkContactsView: Equatable, Hashable {
     public var rows: [NbkContactRow]
     /**
-     * Instead of the rows when there is none.
+     * Instead of the rows when there is none. With rows it stands above them: the contacts of before
+     * were lost, and these are new. Until the next unlock.
      */
     public var empty: NbkNotice
     public var addButton: String
@@ -5804,7 +5805,8 @@ public struct NbkContactsView: Equatable, Hashable {
     // declare one manually.
     public init(rows: [NbkContactRow], 
         /**
-         * Instead of the rows when there is none.
+         * Instead of the rows when there is none. With rows it stands above them: the contacts of before
+         * were lost, and these are new. Until the next unlock.
          */empty: NbkNotice, addButton: String) {
         self.rows = rows
         self.empty = empty
@@ -7201,7 +7203,8 @@ public struct NbkOwnCardView: Equatable, Hashable {
     public var waits: [NbkStillWaits]
     public var refused: NbkNoCard?
     /**
-     * Why there is nothing to share: it waits, or it was refused.
+     * Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+     * saved, and the question is there still.
      */
     public var notice: NbkNotice
     /**
@@ -7270,7 +7273,8 @@ public struct NbkOwnCardView: Equatable, Hashable {
          * All that it waits for.
          */waits: [NbkStillWaits], refused: NbkNoCard?, 
         /**
-         * Why there is nothing to share: it waits, or it was refused.
+         * Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+         * saved, and the question is there still.
          */notice: NbkNotice, 
         /**
          * "Make a contact card…", "Record it again…". Empty: not offered.
@@ -8104,12 +8108,19 @@ public struct NbkRecordCardView: Equatable, Hashable {
      */
     public var reviewButton: String
     /**
-     * [`Self::may_review`]
+     * [`Self::may_review`]. True with a `refused`: the last review failed for that reason, and the
+     * same card can be reviewed again.
      */
     public var canReview: Bool
     public var refused: NbkNoCard?
     public var refusedNotice: NbkNotice
     public var question: NbkCardQuestion
+    /**
+     * `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
+     * beside it. Asked after `question`, before anything is signed, and answered with
+     * `NbkAction::Answer` and an empty id, as on the page of writing.
+     */
+    public var payAgain: NbkQuestion
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8137,8 +8148,14 @@ public struct NbkRecordCardView: Equatable, Hashable {
          * "Publish card…" or "Review new card".
          */reviewButton: String, 
         /**
-         * [`Self::may_review`]
-         */canReview: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion) {
+         * [`Self::may_review`]. True with a `refused`: the last review failed for that reason, and the
+         * same card can be reviewed again.
+         */canReview: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion, 
+        /**
+         * `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
+         * beside it. Asked after `question`, before anything is signed, and answered with
+         * `NbkAction::Answer` and an empty id, as on the page of writing.
+         */payAgain: NbkQuestion) {
         self.number = number
         self.name = name
         self.which = which
@@ -8157,6 +8174,7 @@ public struct NbkRecordCardView: Equatable, Hashable {
         self.refused = refused
         self.refusedNotice = refusedNotice
         self.question = question
+        self.payAgain = payAgain
     }
 
     
@@ -8192,7 +8210,8 @@ public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
                 canReview: FfiConverterBool.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
-                question: FfiConverterTypeNbkCardQuestion.read(from: &buf)
+                question: FfiConverterTypeNbkCardQuestion.read(from: &buf), 
+                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf)
         )
     }
 
@@ -8215,6 +8234,7 @@ public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
         FfiConverterOptionTypeNbkNoCard.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
+        FfiConverterTypeNbkQuestion.write(value.payAgain, into: &buf)
     }
 }
 
@@ -8977,7 +8997,8 @@ public func FfiConverterTypeNbkStays_lift(_ buf: RustBuffer) throws -> NbkStays 
  * Page of the review of a contact card, a step inside the notebook, or the end of it
  * (`Route::NbkStepReview`). `review` has the facts, read from the signed bytes as on
  * `Route::NbkReview`, and says at each field what is not. Its own button is always empty: this page
- * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`.
+ * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`. The question on `review`
+ * (`NbkAsk::HighFee`) is answered with `NbkAction::Answer` and the id of `review`.
  */
 public struct NbkStepReviewView: Equatable, Hashable {
     public var review: NbkReviewView
@@ -17402,9 +17423,9 @@ public enum NbkAction: Equatable, Hashable {
     case send(String
     )
     /**
-     * `NbkReviewView::id` of the page with the question (empty on the page of writing, which has
-     * no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
-     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send`.
+     * `NbkReviewView::id` of the page with the question (empty on the page of writing and on that to
+     * record a card, which have no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
+     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send` or `SendStep`.
      */
     case answer(String,NbkAsk,NbkAnswer
     )
@@ -18657,7 +18678,7 @@ public enum NbkAsk: Equatable, Hashable {
      */
     case firstPublicNote
     /**
-     * A payment was lost and may still arrive.
+     * A payment was lost and may still arrive. Also on the page to record a card.
      */
     case payAgain
     /**

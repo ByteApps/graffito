@@ -71,7 +71,7 @@ fn address(index: u32) -> String {
     notebook(0).address(0, index).unwrap().address
 }
 
-fn id(tx: &bitcoin::Transaction) -> String {
+pub(super) fn id(tx: &bitcoin::Transaction) -> String {
     tx.compute_txid().to_string()
 }
 
@@ -971,7 +971,11 @@ use super::super::super::nbk_work::Server as Server_;
 
 impl Case {
     /// One look with the owner's node, which said of its own search that it went well or did not.
-    fn node_looks(&mut self, whole: bool, no_index: Option<NoIndex>, searched_whole: bool) {
+    pub(super) fn node_looks(&mut self, whole: bool, no_index: Option<NoIndex>, searched_whole: bool) {
+        self.node_does(Job::One { number: 0, whole }, no_index, searched_whole);
+    }
+
+    pub(super) fn node_does(&mut self, job: Job, no_index: Option<NoIndex>, searched_whole: bool) {
         let net = open_client(&self.server.url, Network::Regtest, None).unwrap();
         let open = self.open();
         let height = || net.tip_height().ok();
@@ -979,13 +983,13 @@ impl Case {
             net: &net, watch: &|_| Ok(()), searches: &|| false, height: &height,
             searched_whole: &|_| searched_whole, no_index: &|| no_index, own_node: true, chosen: true,
         };
-        let mut end = End { poster: self.app.st.poster.clone(), id: open.id, job: Job::One { number: 0, whole }, list: None, waits: false };
+        let mut end = End { poster: self.app.st.poster.clone(), id: open.id, job, list: None, waits: false };
         open.run(&server, &mut end);
         drop((end, open));
         self.step();
     }
 
-    fn locks_and_unlocks(&mut self) {
+    pub(super) fn locks_and_unlocks(&mut self) {
         self.leaves();
         self.comes_back();
         self.app.tap(NbkAction::Unlock);
@@ -1402,12 +1406,11 @@ fn a_lock_during_a_write_leaves_no_key() {
         let files = c.files();
         let disk = hold_disk();
         c.app.tap(action);
-        c.until("it waits for the disk", |_| open.kept().is_none());
+        c.until("it waits for the disk", |_| open.waits_for_the_disk());
         c.leaves();
         assert_eq!(open.kept(), None, "{what}: the lock waited");
         drop(disk);
-        c.until("the write ends", |_| open.kept().is_some());
-        assert_eq!(open.kept(), Some(0), "{what}");
+        c.until("the write ends, and no key is left", |_| open.kept() == Some(0));
         c.quiet();
         assert!(c.files() == files, "{what}");
     }

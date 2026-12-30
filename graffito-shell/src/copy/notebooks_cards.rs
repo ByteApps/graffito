@@ -18,6 +18,51 @@ pub fn locked() -> NbkNotice {
     notice("Locked", "Unlock to see this.", NbkWayOut::Unlock)
 }
 
+/// The contacts are not there: why.
+pub fn contacts_not_read(why: NbkNotReadable) -> NbkNotice {
+    let text = match why {
+        NbkNotReadable::Opening => return NbkNotice::default(),
+        NbkNotReadable::Locked => return locked(),
+        NbkNotReadable::NewerApp => "A newer version of Graffito saved them. Update Graffito to use them.",
+        NbkNotReadable::FileMissing | NbkNotReadable::FileSetAside => {
+            "Their file is damaged and was put aside. Ask your contacts for their cards again, and compare the words."
+        }
+        NbkNotReadable::DiskRefused => "This device did not read or save them. Nothing was changed. Try again.",
+    };
+    notice("Your contacts are not there", text, NbkWayOut::Nothing)
+}
+
+/// A card is checked with a notebook, and there is none.
+pub fn no_notebook_yet() -> NbkNotice {
+    notice("No notebook yet", "Make a notebook first. Then you can add contacts.", NbkWayOut::Nothing)
+}
+
+pub fn name_refused() -> NbkNotice {
+    notice("This name does not fit", "Use a name of at most 40 characters on one line.", NbkWayOut::Nothing)
+}
+
+/// For a new name of a contact. Never which of the two is meant.
+pub fn name_of_another(name: &str) -> NbkNotice {
+    let text = format!("You already have a contact “{name}”. With the same name you could write to the wrong one.");
+    notice("Another contact has this name", &text, NbkWayOut::Nothing)
+}
+
+/// "It is my card" did not get into the file of the contacts, so the card is not shared.
+pub fn answer_not_saved(why: NbkNotReadable) -> NbkNotice {
+    let text = match why {
+        NbkNotReadable::Opening => return NbkNotice::default(),
+        NbkNotReadable::Locked => return locked(),
+        NbkNotReadable::NewerApp => "A newer version of Graffito saved what this belongs to. Update Graffito, then answer again.",
+        NbkNotReadable::FileMissing | NbkNotReadable::FileSetAside | NbkNotReadable::DiskRefused => {
+            "This device did not save it. Your card is not shared yet. Answer again."
+        }
+    };
+    notice("Your answer was not saved", text, NbkWayOut::Nothing)
+}
+
+pub const CARD_NOT_SAVED: &str = "The card was not saved as a file.";
+pub const PREPARING: &str = "Preparing…";
+
 fn or_unnamed(name: &str) -> &str {
     if name.is_empty() { "this person" } else { name }
 }
@@ -509,6 +554,16 @@ pub fn not_accepted(why: NbkNotAccepted) -> NbkNotice {
             notice("Something went wrong in Graffito", "No card was added. Close Graffito and open it again.", Nothing)
         }
     }
+}
+
+/// Instead of [`not_accepted`]: the owner's own node answered, and cannot find what is not of an own
+/// notebook.
+pub fn node_cannot_find_card(still_building: bool) -> NbkNotice {
+    let text = match still_building {
+        false => "Your node cannot find the transaction of this card: it has no transaction index. Turn it on (txindex=1), or use another server for this.",
+        true => "Your node cannot find the transaction of this card yet: it is still building its transaction index. Try again when it is done, or use another server for this.",
+    };
+    notice("Not checked yet", text, NbkWayOut::TryAgain)
 }
 
 /// Title and text of the page. The rest of `Asks` stands beside the words.

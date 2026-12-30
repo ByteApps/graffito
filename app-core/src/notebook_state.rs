@@ -68,7 +68,7 @@ use zeroize::Zeroizing;
 use crate::chain::places::{txid_hex, Spender, TxPlace};
 use crate::chain::{ChainClient, Transport};
 use crate::notebook_account::{Notebook, CHANGE, GAP, RECEIVE};
-use crate::notebook_cards::{Checks, NotTaken, Seen, Trust};
+use crate::notebook_cards::{Checks, NotTaken, OtherNotebooks, Seen, Trust};
 use crate::notebook_keys::NotebookKeys;
 use crate::notebook_scan::{NotebookScan, ScannedTx, Whose};
 use crate::notebook_store::{Book, Entry, GoneCard, Marks, Settled, StoreError, FINAL};
@@ -424,6 +424,8 @@ pub struct Unlocked<'a> {
     pub keys: &'a NotebookKeys,
     pub own: &'a OwnCards,
     pub book: &'a mut Book,
+    /// For the next card of a contact: it is not taken over if it has something of these.
+    pub others: OtherNotebooks<'a>,
 }
 
 /// Why [`Session::open_with_password`] did not open a note.
@@ -1329,7 +1331,7 @@ impl Session {
         &mut self,
         net: &ChainClient<T>,
         scan: &NotebookScan,
-        Unlocked { keys, own, book }: Unlocked<'_>,
+        Unlocked { keys, own, book, others }: Unlocked<'_>,
         contacts: &[Contact],
         typed: Option<&str>,
     ) -> Result<NotebookState, Error> {
@@ -1390,7 +1392,7 @@ impl Session {
         self.forget_what_is_gone(scan);
         let not_yet = self.open_all(&txs, keys, &mut answers);
         let lines = self.walk_all(&mut answers, source, contacts);
-        let checks = Checks::new(keys, own, scan, book.addresses(), contacts)?;
+        let checks = Checks::new(keys, own, scan, book.addresses(), contacts, others)?;
         let states = contact_states(&checks, &lines);
         let known = known_cards(contacts, &lines, &states);
         let listed: BTreeMap<Txid, (&ScannedTx, &Note)> = txs.notes().map(|(id, t, note)| (*id, (t, note))).collect();

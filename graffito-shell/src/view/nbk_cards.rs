@@ -11,13 +11,14 @@
 //! What is proven about the sender of a note is [`NbkNote::proven`] and nothing here: a contact
 //! whose words were compared, a mark of the owner and a card behind a note do not prove it.
 //!
-//! Nothing fills these views yet outside of fixtures.
+//! `app/nbk_cards.rs` fills those of the own card and of contacts. Who sent a note and closing are only
+//! in fixtures yet.
 //! A lock already empties them (`app/nbk.rs`).
 
 use super::nbk_write::NoticeShape;
 use super::{
-    NbkAfter, NbkAsk, NbkCard, NbkClosed, NbkFields, NbkHasCard, NbkNote, NbkNotice, NbkPerson, NbkPlace, NbkRefused,
-    NbkReviewView, NbkStays, NbkWhat, NbkWhy,
+    NbkAfter, NbkAsk, NbkCard, NbkClosed, NbkFields, NbkHasCard, NbkNote, NbkNotice, NbkPerson, NbkPlace, NbkQuestion,
+    NbkRefused, NbkReviewView, NbkStays, NbkWhat, NbkWhy,
 };
 use crate::copy::notebooks_cards as text;
 use crate::qr::QrMatrix;
@@ -147,6 +148,20 @@ pub enum NbkNoCard {
     RecordFirst { why: NbkWhyRecord },
     /// An error of the program.
     NotThisCard,
+}
+
+impl NbkNoCard {
+    /// Whether the same card can be asked for once more, as [`NbkRefused::needs_a_change`] says it of a
+    /// note: it can be over by itself, by the next look or by what the owner does elsewhere.
+    pub(crate) fn can_pass(&self) -> bool {
+        match self {
+            NbkNoCard::Refused { why: NbkRefused::Locked } => false,
+            NbkNoCard::Refused { why } => !why.needs_a_change(),
+            NbkNoCard::CardsNotKnown { .. } | NbkNoCard::GoneCardNotTold | NbkNoCard::ProofSetting => true,
+            NbkNoCard::PayAddressFirst { .. } | NbkNoCard::PaymentWaits { .. } => true,
+            NbkNoCard::Fault { .. } | NbkNoCard::NoCardYet | NbkNoCard::RecordFirst { .. } | NbkNoCard::NotThisCard => false,
+        }
+    }
 }
 
 /// What a card waits for before it can be shared.
@@ -395,7 +410,8 @@ pub struct NbkOwnCardView {
     /// All that it waits for.
     pub waits: Vec<NbkStillWaits>,
     pub refused: Option<NbkNoCard>,
-    /// Why there is nothing to share: it waits, or it was refused.
+    /// Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+    /// saved, and the question is there still.
     pub notice: NbkNotice,
     /// "Make a contact card…", "Record it again…". Empty: not offered.
     pub record_button: String,
@@ -479,15 +495,20 @@ pub struct NbkRecordCardView {
     pub permanent: String,
     /// "Publish card…" or "Review new card".
     pub review_button: String,
-    /// [`Self::may_review`]
+    /// [`Self::may_review`]. True with a `refused`: the last review failed for that reason, and the
+    /// same card can be reviewed again.
     pub can_review: bool,
     pub refused: Option<NbkNoCard>,
     pub refused_notice: NbkNotice,
     pub question: NbkCardQuestion,
+    /// `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
+    /// beside it. Asked after `question`, before anything is signed, and answered with
+    /// `NbkAction::Answer` and an empty id, as on the page of writing.
+    pub pay_again: NbkQuestion,
 }
 debug_withholds!(NbkRecordCardView {
     number, name, which, form, title, intro, what_you_get, fields, card_name, sender_proof, about, cost_line,
-    review_button, can_review, refused, question;
+    review_button, can_review, refused, question, pay_again;
     permanent;
     refused_notice
 });
@@ -495,7 +516,9 @@ debug_withholds!(NbkRecordCardView {
 impl NbkRecordCardView {
     /// THE definition of [`Self::can_review`].
     pub fn may_review(&self) -> bool {
-        self.refused.is_none() && self.question.ask == NbkCardAsk::Nothing
+        self.refused.as_ref().is_none_or(NbkNoCard::can_pass)
+            && self.question.ask == NbkCardAsk::Nothing
+            && self.pay_again.ask == NbkAsk::Nothing
     }
 
     /// As [`super::NbkWriteView::lock`].
@@ -605,7 +628,8 @@ pub struct NbkContactRow {
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkContactsView {
     pub rows: Vec<NbkContactRow>,
-    /// Instead of the rows when there is none.
+    /// Instead of the rows when there is none. With rows it stands above them: the contacts of before
+    /// were lost, and these are new. Until the next unlock.
     pub empty: NbkNotice,
     pub add_button: String,
 }
@@ -1236,7 +1260,8 @@ impl NbkCloseView {
 /// Page of the review of a contact card, a step inside the notebook, or the end of it
 /// (`Route::NbkStepReview`). `review` has the facts, read from the signed bytes as on
 /// `Route::NbkReview`, and says at each field what is not. Its own button is always empty: this page
-/// is sent with `NbkAction::SendStep`, never with `NbkAction::Send`.
+/// is sent with `NbkAction::SendStep`, never with `NbkAction::Send`. The question on `review`
+/// (`NbkAsk::HighFee`) is answered with `NbkAction::Answer` and the id of `review`.
 #[derive(Clone, Default, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkStepReviewView {

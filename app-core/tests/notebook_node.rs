@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use app_core::chain::{http_client, AnyTransport, ChainClient, NoIndex, Spender, TxLookupStatus, TxPlace};
 use app_core::identity::{generate_mnemonic, index_fp8, KeyMaterial};
 use app_core::notebook_account::Notebook;
+use app_core::notebook_cards::{look_at_card, CardWalks, For, Given, NotAccepted, Reader, Unfinished};
 use app_core::notebook_confirm::{Paid, What};
 use app_core::notebook_keys::{CardsToMake, NotebookKeys};
 use app_core::notebook_pay::{empty_mailboxes, end, join_before_end, pay, After, Moving, WhyStays};
@@ -26,6 +27,7 @@ use app_core::notebook_send::{speed_up, what_is_missing, write, NewNote, Prepare
 use app_core::notebook_state::{CardList, CardsNotKnown, GoesOn, NotebookState, Session, Unlocked, WhyNew};
 use app_core::notebook_store::{Answer, Book, Files, Index, Read};
 use app_core::notes_core::note_format::build::FeeRate;
+use app_core::notes_core::note_format::hand_over::{CardPointer, HandOverError};
 use app_core::notes_core::note_format::own_cards::OwnCards;
 use app_core::notes_core::note_format::parse::{split_outpoint, Txid};
 use app_core::notes_core::Network;
@@ -184,7 +186,7 @@ impl Person {
         self.book.scanned(&self.keys, &before, after).unwrap();
         let answers = answers(&net, &self.book);
         self.book.answer(&self.keys, &answers).unwrap();
-        let unlocked = Unlocked { keys: &self.keys, own: &self.own, book: &mut self.book };
+        let unlocked = Unlocked { keys: &self.keys, own: &self.own, book: &mut self.book, others: &|_| false };
         let state = self.session.refresh(&net, &scan, unlocked, &[], None).unwrap();
         Now { scan, state }
     }
@@ -336,6 +338,24 @@ fn a_step_that_is_gone_is_told_from_one_that_the_node_cannot_find() {
     let of_the_step = if node.has_index() { TxLookupStatus::Found(false) } else { says };
     assert_eq!(net.tx_lookup_status(&txid_hex(&gone)), of_the_step, "also after it was in a block");
     assert_ne!(net.who_spent(&coins).unwrap(), [Spender::Nobody]);
+
+    // A card of somebody else, in a transaction in a block that the watched wallet does not have.
+    let block = node.rpc("getblock", json!([node.rpc("getbestblockhash", json!([]))]));
+    let mut txid: Txid = hex::decode(block["tx"][0].as_str().unwrap()).unwrap().try_into().unwrap();
+    txid.reverse();
+    let (found, nowhere) = match node.has_index() {
+        true => (NotAccepted::Refused(HandOverError::NotRecorded), NotAccepted::Unfinished(Unfinished::NotFound)),
+        false => (NotAccepted::Unfinished(Unfinished::NoAnswer), NotAccepted::Unfinished(Unfinished::NoAnswer)),
+    };
+    let now = ana.looks(&node);
+    for (txid, says) in [(txid, found), ([7; 32], nowhere)] {
+        let reader = Reader {
+            net: &net, keys: &ana.keys, own: &ana.own, scan: &now.scan, addresses: ana.book.addresses(), contacts: &[], others: &|_| false,
+        };
+        let link = CardPointer { network: NET, txid }.to_text();
+        let looked = look_at_card(&reader, &mut CardWalks::new(), Given::Text(&link), For::NewContact(0));
+        assert_eq!(looked.map(drop), Err(says));
+    }
     eprintln!("a_step_that_is_gone (index: {}, step {}): PASS", node.has_index(), txid_hex(&gone));
 }
 

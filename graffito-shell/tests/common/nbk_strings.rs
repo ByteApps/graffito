@@ -121,11 +121,12 @@ impl Strings {
         self.card_question(question);
         let NbkRecordCardView {
             number: _, name, which: _, form: _, title, intro, what_you_get, fields: _, card_name, sender_proof: _, about: _, cost_line,
-            permanent, review_button, can_review: _, refused: _, refused_notice, question,
+            permanent, review_button, can_review: _, refused: _, refused_notice, question, pay_again,
         } = &*v.nbk_record_card;
         self.rest([name, title, intro, &card_name.as_str().to_string(), cost_line, permanent, review_button]);
         self.rest.extend(what_you_get.iter().cloned());
         self.notice(refused_notice);
+        self.question(pay_again);
         self.card_question(question);
         let NbkCardSettingsView {
             number: _, name, sender_proof: _, proof_text, card_has_proof: _, about: _, about_per_note: _, cost_text, record_first: _,

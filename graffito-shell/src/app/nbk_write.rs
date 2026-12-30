@@ -10,7 +10,7 @@ use app_core::notes_core::address::Recipient;
 use app_core::notes_core::note_format::build::{dust_limit, FeeRate};
 use app_core::notes_core::note_format::card::Card;
 
-use super::super::nbk_review::{cost, high_fee, needs_a_change, of_the_bitcoin, paid, sent, short};
+use super::super::nbk_review::{cost, high_fee, of_the_bitcoin, paid, sent, short};
 use super::super::nbk_work::{Draft, Make, Priced, Rates, Wanted, Whom};
 use super::*;
 use crate::copy::notebooks_write as text;
@@ -19,7 +19,7 @@ use crate::secret::Secret;
 /// What nodes relay by default, in sats for 1,000 vB.
 const LEAST_RATE: u64 = 1_000;
 
-/// A saved contact, as far as a note needs it. Nothing fills these yet: contacts come later.
+/// A saved contact, as far as a note needs it ([`State::set_people`]).
 #[derive(Clone)]
 pub(super) struct Person {
     pub number: u32,
@@ -101,7 +101,7 @@ struct Writing {
     /// The lost ones that `NbkAsk::PayAgain` is about: a yes is about these, and no later one.
     asked: Vec<Txid>,
     /// Why the last recipient was not taken, or the last review not made. Until the next change, or
-    /// the next review if [`needs_a_change`] says that this one can be asked for again.
+    /// the next review if [`NbkRefused::needs_a_change`] says that this one can be asked for again.
     refused: Option<NbkRefused>,
     /// Goes up with every change.
     version: u64,
@@ -144,6 +144,8 @@ struct Sending {
     number: u32,
     id: String,
     draft: Option<Writing>,
+    /// It is no note: its page is that of the own card.
+    is_step: bool,
 }
 
 #[derive(Default)]
@@ -162,6 +164,16 @@ pub(super) struct Writes {
     pub(super) people: Vec<Person>,
 }
 
+impl Notebooks {
+    /// What was lost, told or not: `NbkAsk::PayAgain` is asked about these before each new
+    /// transaction.
+    pub(super) fn may_still_arrive(&self, number: u32) -> Vec<Txid> {
+        let Some(row) = self.rows.get(&number) else { return Vec::new() };
+        let untold = row.facts.page.lost.iter().filter_map(|lost| id_of(&lost.id));
+        untold.chain(row.facts.told_lost.iter().copied()).collect()
+    }
+}
+
 impl Writes {
     /// The notebooks are closed: nothing that was signed counts, and no worker is heard any more.
     pub fn close(&mut self) {
@@ -176,7 +188,18 @@ impl Writes {
     /// Nothing that was typed is left.
     pub fn lock(&mut self) {
         self.page = None;
+        self.people.clear();
         self.close();
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.sending.is_some()
+    }
+
+    /// The number of a new wish: no other one of a note or a card has it.
+    pub fn next_turn(&mut self) -> u64 {
+        self.turn += 1;
+        self.turn
     }
 
     fn person(&self, contact: Option<u32>) -> Option<&Person> {
@@ -191,7 +214,7 @@ impl Writes {
 
     /// What the draft lacks by itself.
     fn lacks(&self, page: &Writing) -> Option<NbkRefused> {
-        if let Some(why) = page.refused.as_ref().filter(|why| needs_a_change(why)) {
+        if let Some(why) = page.refused.as_ref().filter(|why| why.needs_a_change()) {
             return Some(why.clone());
         }
         let private = page.readers != NbkReaders::Everyone;
@@ -322,7 +345,8 @@ impl Writing {
 impl State {
     /// The actions of writing. The key is here for those that need it ([`State::unlock_first`]).
     pub(super) fn on_write(&mut self, a: NbkAction) {
-        let answers_review = matches!(a, NbkAction::Answer(..)) && self.view.ui.screen == Route::NbkReview;
+        let on_review = matches!(self.view.ui.screen, Route::NbkReview | Route::NbkStepReview);
+        let answers_review = matches!(a, NbkAction::Answer(..)) && on_review;
         match a {
             NbkAction::WriteNote => self.open_writing(),
             NbkAction::ReviewNote => self.review_note(),
@@ -448,10 +472,31 @@ impl State {
         self.price_draft();
     }
 
+    /// The contacts are these now. What was sealed for another card of somebody goes, and the page
+    /// says to look again.
+    pub(super) fn set_people(&mut self, people: Vec<Person>) {
+        let writes = &mut self.keys.nbk.write;
+        writes.people = people;
+        let sealed = writes.reviewed.as_ref().map(|r| &r.cards).or(writes.making.as_ref().map(|m| &m.cards));
+        if sealed.is_some_and(|cards| writes.cards(cards.iter().map(|(contact, _)| *contact)) != *cards) {
+            let on_review = self.view.ui.screen == Route::NbkReview;
+            self.drop_review();
+            if on_review {
+                self.refuse_review(NbkRefused::LookAgain);
+            } else if let Some(page) = &mut self.keys.nbk.write.page {
+                page.refused = Some(NbkRefused::LookAgain);
+            }
+        }
+        if let Some(page) = &mut self.keys.nbk.write.page {
+            page.version += 1;
+        }
+        self.price_draft();
+    }
+
     // --- the review ---
 
     /// Why the notebook takes no new note now.
-    fn notebook_waits(&self, number: u32, private_to_contacts: bool) -> Option<NbkRefused> {
+    pub(super) fn notebook_waits(&self, number: u32, private_to_contacts: bool) -> Option<NbkRefused> {
         let nbk = &self.keys.nbk;
         match nbk.closed() {
             Some(NbkStatus::NotReadable { why: NbkNotReadable::Locked }) => return Some(NbkRefused::Locked),
@@ -459,7 +504,7 @@ impl State {
             None => {}
         }
         // Until the server answers, it is not known whether that one was sent.
-        if nbk.write.sending.is_some() {
+        if nbk.write.is_sending() {
             return Some(NbkRefused::NotebookWaits { why: NbkWhy::EarlierNotSure });
         }
         let page = &nbk.rows.get(&number)?.facts.page;
@@ -479,7 +524,7 @@ impl State {
         let waits = self.notebook_waits(page.number, page.readers == NbkReaders::Contacts);
         waits.or_else(|| nbk.write.lacks(page)).or_else(|| match &page.priced {
             // Of the draft, or of the bitcoin of now. Everything else the review finds out.
-            Some((version, Some(Err(why)))) if *version == page.version && (needs_a_change(why) || of_the_bitcoin(why)) => Some(why.clone()),
+            Some((version, Some(Err(why)))) if *version == page.version && (why.needs_a_change() || of_the_bitcoin(why)) => Some(why.clone()),
             _ => None,
         })
     }
@@ -495,11 +540,8 @@ impl State {
                 if page.ask != NbkAsk::Nothing || self.cannot_review(page).is_some() {
                     return;
                 }
-                let lost = self.keys.nbk.rows.get(&page.number).map(|row| {
-                    let untold = row.facts.page.lost.iter().filter_map(|lost| id_of(&lost.id));
-                    untold.chain(row.facts.told_lost.iter().copied()).collect::<Vec<_>>()
-                });
-                if let Some(lost) = lost.filter(|lost| !lost.is_empty()) {
+                let lost = self.keys.nbk.may_still_arrive(page.number);
+                if !lost.is_empty() {
                     if let Some(page) = &mut self.keys.nbk.write.page {
                         // Nothing is signed before the answer.
                         (page.ask, page.asked, page.refused) = (NbkAsk::PayAgain, lost, None);
@@ -620,12 +662,12 @@ impl State {
         }
     }
 
-    fn drop_bytes(&self, number: u32, turn: u64) {
+    pub(super) fn drop_bytes(&self, number: u32, turn: u64) {
         self.beside("nbk-drop", move |open| open.drop_review(number, turn));
     }
 
     /// `work` on a thread of its own: it reads or writes on the disk. `false`: there is none.
-    fn beside(&self, name: &str, work: impl FnOnce(&Open) + Send + 'static) -> bool {
+    pub(super) fn beside(&self, name: &str, work: impl FnOnce(&Open) + Send + 'static) -> bool {
         let nbk = &self.keys.nbk;
         let Some(Unlocked(open)) = nbk.open.as_ref().filter(|_| nbk.ready) else { return false };
         let open = Arc::downgrade(open);
@@ -658,8 +700,11 @@ impl State {
     fn answer_note(&mut self, id: &str, ask: NbkAsk, answer: NbkAnswer) {
         match self.view.ui.screen {
             Route::NbkWrite if id.is_empty() => self.answer_draft(ask, answer),
-            Route::NbkReview => {
-                let review = &mut self.view.nbk_review;
+            Route::NbkRecordCard if id.is_empty() => self.answer_beside_lost(ask, answer),
+            screen @ (Route::NbkReview | Route::NbkStepReview) => {
+                let step = &mut self.view.nbk_step_review;
+                let is_step = screen == Route::NbkStepReview;
+                let review = if is_step { &mut step.review } else { &mut *self.view.nbk_review };
                 if review.id != id || review.question.ask != ask || ask == NbkAsk::Nothing {
                     return;
                 }
@@ -672,7 +717,9 @@ impl State {
                     NbkAnswer::Understood if ask == NbkAsk::HighFee => {
                         review.question = NbkQuestion::default();
                         review.can_send = review.may_send();
-                        if let Some(reviewed) = &mut self.keys.nbk.write.reviewed {
+                        if is_step {
+                            self.keys.nbk.cards.agrees_to_high_fee(id_of(id));
+                        } else if let Some(reviewed) = &mut self.keys.nbk.write.reviewed {
                             reviewed.high_fee = id_of(id);
                         }
                     }
@@ -681,6 +728,8 @@ impl State {
                     }
                     _ => {}
                 }
+                let step = &mut self.view.nbk_step_review;
+                step.can_send = step.may_send();
             }
             _ => {}
         }
@@ -726,7 +775,6 @@ impl State {
         }
         let Some(Reviewed { turn, number, cards, high_fee }) = self.keys.nbk.write.reviewed.take() else { return };
         let writes = &self.keys.nbk.write;
-        let network = self.network;
         let same_cards = writes.cards(cards.iter().map(|(contact, _)| *contact)) == cards;
         let Some(url) = self.base_url().filter(|_| same_cards) else {
             self.drop_bytes(number, turn);
@@ -734,13 +782,20 @@ impl State {
             return;
         };
         let review = std::mem::take(&mut *self.view.nbk_review);
+        self.give_to_server(url, (number, turn), &review, high_fee, false);
+    }
+
+    /// What `review` was made of goes out, once. The page after sending says how it ended. `high_fee`:
+    /// the transaction whose high fee the owner said yes to.
+    pub(super) fn give_to_server(&mut self, url: String, (number, turn): (u32, u64), review: &NbkReviewView, high_fee: Option<Txid>, is_step: bool) {
+        let (id, network) = (review.id.as_str(), self.network);
         let (title, body, _) = text::sending(NbkSending::Sending);
         self.view.nbk_sent = NbkSentView {
             number,
             name: review.name.clone(),
             id: id.into(),
             what: sent(&review.what),
-            paid: paid(&review),
+            paid: paid(review),
             state: NbkSending::Sending,
             title: title.into(),
             text: body.into(),
@@ -748,11 +803,11 @@ impl State {
         };
         self.view.ui.screen = Route::NbkSent;
         let writes = &mut self.keys.nbk.write;
-        let draft = writes.page.take_if(|_| review.of == NbkReviewOf::NewNote);
+        let draft = writes.page.take_if(|_| !is_step && review.of == NbkReviewOf::NewNote);
         if draft.is_some() {
             self.view.nbk_write = NbkWriteView::default(); // the client empties its fields
         }
-        writes.sending = Some(Sending { number, id: id.into(), draft });
+        writes.sending = Some(Sending { number, id: id.into(), draft, is_step });
 
         let login = self.core_rpc_login_source(network);
         let own_node = core_node_key(&url).is_some();
@@ -784,7 +839,11 @@ impl State {
     /// The book did not take it, so nothing went out. The draft is there again.
     pub(super) fn not_sent(&mut self, id: &str, why: NbkRefused) {
         let writes = &mut self.keys.nbk.write;
-        let Some(Sending { number, draft, .. }) = writes.sending.take_if(|sending| sending.id == id) else { return };
+        let Some(Sending { number, draft, is_step, .. }) = writes.sending.take_if(|sending| sending.id == id) else { return };
+        if is_step {
+            self.view.nbk_sent = NbkSentView::default();
+            return self.step_not_sent(why);
+        }
         if writes.page.is_none() {
             writes.page = draft;
         }
@@ -1073,11 +1132,11 @@ impl State {
 
 impl Raising {
     fn cannot_review(&self, rate: Option<FeeRate>) -> Option<NbkRefused> {
-        if let Some(why) = self.refused.as_ref().filter(|why| needs_a_change(why)) {
+        if let Some(why) = self.refused.as_ref().filter(|why| why.needs_a_change()) {
             return Some(why.clone());
         }
         match (&self.before, rate) {
-            (Some(Err(why)), _) if needs_a_change(why) => Some(why.clone()),
+            (Some(Err(why)), _) if why.needs_a_change() => Some(why.clone()),
             (Some(Ok(before)), Some(rate)) if rate.fee(1_000) < before.least => Some(NbkRefused::FeeTooLow { least: before.least }),
             _ => self.fee.refused(),
         }

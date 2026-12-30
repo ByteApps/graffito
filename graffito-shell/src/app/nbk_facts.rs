@@ -12,6 +12,7 @@ use app_core::notebook_account::{Notebook, CHANGE};
 use app_core::notebook_scan::{NotebookScan, Whose};
 use app_core::notebook_state as engine;
 use app_core::notebook_store as store;
+use app_core::notes_core::note_format::card_record::Present;
 use app_core::notes_core::note_format::parse::{ParsedTx, Txid};
 
 use crate::copy::notebooks as text;
@@ -27,6 +28,10 @@ pub(in crate::app) struct Facts {
     /// Some of it is in a block. `None`: it was never searched.
     pub used: Option<bool>,
     pub incoming: Vec<NbkIncoming>,
+    /// The setting, and whether the present own card promises the same. `None`: there is no card,
+    /// or it is not known. With the name on that card.
+    pub proof: NbkSenderProof,
+    pub own_card: Option<(bool, String)>,
     /// What was lost and the owner was told of. It is on no page any more, and it may still
     /// arrive: they are asked before each new note.
     pub told_lost: Vec<Txid>,
@@ -41,6 +46,8 @@ pub(in crate::app) struct FromBook {
     lost: Vec<NbkLost>,
     gone_cards: Vec<NbkCard>,
     missing: NbkMissing,
+    proof: NbkSenderProof,
+    own_card: Option<(bool, String)>,
     told_lost: Vec<Txid>,
     there: BTreeSet<String>,
 }
@@ -138,7 +145,8 @@ fn cards(list: &engine::CardList) -> Option<(NbkWhy, NbkStops)> {
     Some((why, NbkStops::PrivateNotes))
 }
 
-/// The contacts have no names yet: `person` gives none, and no contact is handed to the engine.
+/// Without the names: those are put in when the page is shown (`app/nbk_cards.rs`), since they can
+/// change without a look at the notebook.
 fn from(sender: &engine::Sender) -> NbkFrom {
     let person = |contact| NbkPerson { contact, name: String::new() };
     match sender {
@@ -181,7 +189,7 @@ fn closed(why: engine::Closed) -> NbkClosed {
     }
 }
 
-fn place(at: engine::Place) -> NbkPlace {
+pub(in crate::app) fn place(at: engine::Place) -> NbkPlace {
     match at {
         engine::Place::Waiting => NbkPlace::Waiting,
         engine::Place::InBlock { height, confirmations } => NbkPlace::InBlock { height, confirmations },
@@ -247,7 +255,7 @@ fn note(row: &engine::NoteRow, scan: &NotebookScan, opened: Option<&str>) -> Nbk
         engine::What::CannotRead => (NbkKind::CannotRead, None, ""),
     };
     // A mark counts only for the contact whose card is saved with it: without that it would follow
-    // the name. No contact is known here yet, so it is of nobody.
+    // the name. Nothing sets one yet, so it is of nobody.
     let by_you = NbkByYou::Nothing;
     let place = place(row.place);
     NbkNote {
@@ -294,6 +302,20 @@ pub(in crate::app) fn set_status(page: &mut NbkView, status: NbkStatus) {
 pub(in crate::app) fn set_row_status(row: &mut NbkRow, status: NbkStatus) {
     row.status = status;
     row.status_line = text::status_line(status).into();
+}
+
+/// The setting of the sender proof, and what the present own card promises.
+pub(in crate::app) fn proof_of(book: &store::Book) -> (NbkSenderProof, Option<(bool, String)>) {
+    let proof = match book.proof() {
+        store::Proof::On => NbkSenderProof::On,
+        store::Proof::Off => NbkSenderProof::Off,
+        store::Proof::OnAskOnce => NbkSenderProof::OnAskOnce,
+    };
+    let card = match book.cards().present() {
+        Present::Card(card) => Some((card.card().card().has_promise(), card.card().card().name().into())),
+        Present::NoCard(_) | Present::NotKnown => None,
+    };
+    (proof, card)
 }
 
 pub(in crate::app) fn told_lost(book: &store::Book) -> Vec<Txid> {
@@ -355,6 +377,7 @@ impl FromBook {
             text,
             can_let_go,
         });
+        let (proof, own_card) = proof_of(book);
         let seen = scan.into_iter().flat_map(|scan| scan.transactions.iter());
         let seen = seen.filter(|(id, tx)| tx.whose == Whose::Own && !book.journal().iter().any(|e| e.txid() == **id));
         let known = book.journal().iter().map(store::Entry::txid).filter(|id| book.server_has(id));
@@ -365,6 +388,8 @@ impl FromBook {
             lost: book.lost().iter().filter(|l| !l.is_told()).map(lost).collect(),
             gone_cards: book.gone_cards().map(|gone| card(gone.card, Some((gone.number, &gone.name)))).collect(),
             missing,
+            proof,
+            own_card,
         }
     }
 }
@@ -460,9 +485,9 @@ impl Facts {
     pub fn set_book(&mut self, from_book: FromBook) {
         let page = &mut self.page;
         page.gone_cards_text = if from_book.gone_cards.is_empty() { String::new() } else { text::GONE_CARDS.into() };
-        let FromBook { waiting, lost, gone_cards, missing, told_lost, there } = from_book;
+        let FromBook { waiting, lost, gone_cards, missing, told_lost, there, proof, own_card } = from_book;
         (page.waiting, page.lost, page.gone_cards, page.missing) = (waiting, lost, gone_cards, missing);
-        (self.told_lost, self.there) = (told_lost, there);
+        (self.told_lost, self.there, self.proof, self.own_card) = (told_lost, there, proof, own_card);
     }
 
     pub fn name(&mut self, name: &str, archived: bool) {
@@ -484,5 +509,6 @@ impl Facts {
         self.page = self.locked.clone();
         (self.row.newest, self.row.unread) = (NbkNewest::NotKnown, None);
         self.row.snippet.clear();
+        self.own_card = None; // its name; the book says it again
     }
 }
