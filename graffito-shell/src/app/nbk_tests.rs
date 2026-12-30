@@ -34,6 +34,9 @@ mod acts;
 /// Writing, reviewing and sending.
 #[path = "nbk_write_tests.rs"]
 mod write;
+/// The own card and the contacts.
+#[path = "nbk_cards_tests.rs"]
+mod cards;
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const LONG: Duration = Duration::from_secs(20);
@@ -484,6 +487,18 @@ impl Case {
     fn unlocks(&mut self) {
         self.app.tap(NbkAction::Unlock);
         assert_eq!(self.app.asked(), 1, "one prompt");
+        self.is_open_again();
+    }
+
+    /// Not the first time in this test.
+    fn unlocks_again(&mut self) {
+        let before = self.app.asked();
+        self.app.tap(NbkAction::Unlock);
+        assert_eq!(self.app.asked(), before + 1, "one prompt");
+        self.is_open_again();
+    }
+
+    fn is_open_again(&mut self) {
         self.app.answer(key(PHRASE));
         self.until("open again", |c| !matches!(c.list().status, NbkStatus::NotReadable { .. }));
     }
@@ -569,22 +584,33 @@ fn made_elsewhere(
     server: &Server,
     make: impl FnOnce(OnOther<'_>, &app_core::notes_core::note_format::own_cards::OwnCards, &mut app_core::notebook_store::Book) -> Vec<u8>,
 ) -> bitcoin::Transaction {
+    made_with(PHRASE, 0, server, make)
+}
+
+/// The same for any phrase: also somebody else has a device.
+fn made_with(
+    phrase: &str,
+    number: u32,
+    server: &Server,
+    make: impl FnOnce(OnOther<'_>, &app_core::notes_core::note_format::own_cards::OwnCards, &mut app_core::notebook_store::Book) -> Vec<u8>,
+) -> bitcoin::Transaction {
     use app_core::notebook_keys::{CardsToMake, NotebookKeys};
     use app_core::notebook_scan::search_notebook;
     use app_core::notebook_send::Writer;
     use app_core::notebook_state::{cards_after_restore, Session, Unlocked};
     use app_core::notebook_store::{Files, Opened};
     let net = open_client(&server.url, Network::Regtest, None).unwrap();
-    let material = parse_key_material(PHRASE, Network::Regtest).unwrap();
-    let keys = NotebookKeys::from_key(&material, Network::Regtest, 0).unwrap();
+    let material = parse_key_material(phrase, Network::Regtest).unwrap();
+    let keys = NotebookKeys::from_key(&material, Network::Regtest, number).unwrap();
     let own = CardsToMake::of(&material, keys.notebook()).unwrap().make().unwrap();
-    let files = Files::new(&crate::app::test_dir::test_dir("nbk-note"), Network::Regtest, "73c5da0a", |_| Ok(())).unwrap();
+    let phrase = app_core::identity::index_fp8(&material, Network::Regtest).unwrap();
+    let files = Files::new(&crate::app::test_dir::test_dir("nbk-note"), Network::Regtest, &phrase, |_| Ok(())).unwrap();
     let Ok(Opened::Restore(restoring)) = files.open_book(&keys, &own) else { panic!() };
     let (scan, _) = search_notebook(&net, keys.notebook()).unwrap();
     let Ok((found, settled)) = cards_after_restore(&net, &scan, &own, None) else { panic!() };
     let mut book = restoring.finish(&keys, &scan, &found, &settled).unwrap();
     let mut session = Session::new(&keys);
-    let unlocked = Unlocked { keys: &keys, own: &own, book: &mut book };
+    let unlocked = Unlocked { keys: &keys, own: &own, book: &mut book, others: &|_| false };
     let state = session.refresh(&net, &scan, unlocked, &[], None).unwrap();
     let is_own = |script: &[u8]| scan.place_of(script).map(|place| (keys.notebook(), place));
     let writer = Writer {

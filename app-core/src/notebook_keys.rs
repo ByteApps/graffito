@@ -102,6 +102,17 @@ impl BookKey {
         Ok(made)
     }
 
+    /// For a file that belongs to the phrase and not to one notebook: the contacts, with the key of
+    /// notebook 0 and a kind of their own ([`Self::mac`]).
+    pub(crate) fn from_key(material: &KeyMaterial, network: Network, number: u32) -> Result<Self, Error> {
+        Notebook::from_key(material, network, number)?;
+        Self::from_master(&master(material)?, network, number)
+    }
+
+    pub(crate) fn is_of(&self, network: Network, phrase: &str) -> bool {
+        self.network == network && self.phrase == phrase
+    }
+
     pub(crate) fn phrase(&self) -> &str {
         &self.phrase
     }

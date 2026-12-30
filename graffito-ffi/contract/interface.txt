@@ -621,6 +621,7 @@ record NbkRecordCardView
   refused: Option<NbkNoCard>
   refused_notice: NbkNotice
   question: NbkCardQuestion
+  pay_again: NbkQuestion
 record NbkRestoredCard
   number: u8
   name: String

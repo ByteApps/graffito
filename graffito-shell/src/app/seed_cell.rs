@@ -270,6 +270,11 @@ impl SeedCell {
         self.inner().away
     }
 
+    /// How often the app has left the screen: another number after something means that it left meanwhile.
+    pub(in crate::app) fn absences(&self) -> u64 {
+        self.inner().epoch
+    }
+
     /// Called on a worker: which stay on screen this is, once the app is there.
     /// `None` when it has not come back after `wait`.
     pub(in crate::app) fn wait_here(&self, wait: Duration) -> Option<u64> {

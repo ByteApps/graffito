@@ -132,6 +132,8 @@ pub struct TestHost {
     clipboard: Mutex<Option<String>>,
     pick_error: Mutex<Option<String>>,
     pick_text: Mutex<Option<Zeroizing<String>>>,
+    pick_file: Mutex<Option<Vec<u8>>>,
+    during_pick: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// `keep_out_of_backup` fails while this is set.
     pub backup_mark_fails: std::sync::atomic::AtomicBool,
 }
@@ -161,6 +163,16 @@ impl TestHost {
         *self.pick_text.lock().expect("pick_text") = Some(Zeroizing::new(text.to_string()));
     }
 
+    /// The next `pick_file` gives a file with these bytes.
+    pub fn next_pick_bytes(&self, file: &[u8]) {
+        *self.pick_file.lock().expect("pick_file") = Some(file.to_vec());
+    }
+
+    /// What happens while the next file picker is open: on Android the app leaves the screen.
+    pub fn during_next_pick(&self, happens: impl FnOnce() + Send + 'static) {
+        *self.during_pick.lock().expect("during_pick") = Some(Box::new(happens));
+    }
+
     fn rec(&self, c: HostCall) {
         self.calls.lock().expect("calls").push(c);
     }
@@ -182,6 +194,13 @@ impl Host for TestHost {
     }
     fn pick_file(&self, _filters: FileFilters<'_>, _secret: bool) -> Result<Option<PickedFile>, String> {
         self.rec(HostCall::PickFile);
+        let happens = self.during_pick.lock().expect("during_pick").take();
+        if let Some(happens) = happens {
+            happens();
+        }
+        if let Some(file) = self.pick_file.lock().expect("pick_file").take() {
+            return Ok(Some(PickedFile { name: "picked.graffito-card".into(), data: Zeroizing::new(file) }));
+        }
         if let Some(e) = self.pick_error.lock().expect("pick_error").take() {
             return Err(e);
         }

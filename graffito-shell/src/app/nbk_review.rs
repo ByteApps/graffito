@@ -359,25 +359,6 @@ pub(super) fn high_fee(page: &NbkReviewView) -> NbkQuestion {
     text::question(if is_high { NbkAsk::HighFee } else { NbkAsk::Nothing }, &[])
 }
 
-/// Whether a refusal of the last review keeps the button off until the owner changes something.
-/// Everything else can be over by itself, or by what the owner does elsewhere, so the same note can
-/// be reviewed again: the reason is shown, and the next review finds out.
-pub(super) fn needs_a_change(why: &NbkRefused) -> bool {
-    use NbkRefused as R;
-    match why {
-        R::NobodyChosen | R::TextEmpty | R::TextNotAllowed | R::TextTooLong | R::PasswordEmpty | R::PasswordsDiffer => true,
-        R::NoContactCard { .. } | R::TooLittle { .. } | R::Recipients | R::OtherNetwork => true,
-        R::NotTheNewest | R::InABlock | R::NotFromHere | R::FeeTooLow { .. } | R::NotReplaceable => true,
-        R::NotSigned | R::NotWhatWasMeant { .. } | R::ProgramError => true,
-        R::Locked | R::NotebookWaits { .. } | R::OwnCardsWait { .. } | R::LookAgain | R::RecordCardFirst => false,
-        R::PayToNotebookFirst | R::EmptyMailboxFirst | R::NoMoreCards | R::SearchFirst | R::JoinFirst => false,
-        R::WaitForABlock | R::NoBitcoin | R::BitcoinNotReady | R::NotEnoughBitcoin => false,
-        // Of the server's fee, or of the coins of now. That of a typed fee is found before.
-        R::AmountsTooHigh | R::TooLarge => false,
-        R::ServerMissing | R::TooFarBack | R::NoRandomNumbers | R::NotEnoughMemory => false,
-    }
-}
-
 /// Too little for what the draft pays, by an estimate that is made again with every change and look.
 pub(super) fn of_the_bitcoin(why: &NbkRefused) -> bool {
     matches!(why, NbkRefused::NoBitcoin | NbkRefused::NotEnoughBitcoin | NbkRefused::AmountsTooHigh | NbkRefused::TooLarge)

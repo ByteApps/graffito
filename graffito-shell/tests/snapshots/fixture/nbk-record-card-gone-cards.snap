@@ -1528,6 +1528,12 @@ Views {
                 },
             ],
         },
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         permanent_len: 108,
         refused_notice: NbkNotice {
             title: "",

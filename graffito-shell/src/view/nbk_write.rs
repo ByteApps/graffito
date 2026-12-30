@@ -146,6 +146,27 @@ pub enum NbkRefused {
     ProgramError,
 }
 
+impl NbkRefused {
+    /// Whether a refusal of the last review keeps the button off until the owner changes something.
+    /// Everything else can be over by itself, or by what the owner does elsewhere, so the same note can
+    /// be reviewed again: the reason is shown, and the next review finds out.
+    pub(crate) fn needs_a_change(&self) -> bool {
+        use NbkRefused as R;
+        match self {
+            R::NobodyChosen | R::TextEmpty | R::TextNotAllowed | R::TextTooLong | R::PasswordEmpty | R::PasswordsDiffer => true,
+            R::NoContactCard { .. } | R::TooLittle { .. } | R::Recipients | R::OtherNetwork => true,
+            R::NotTheNewest | R::InABlock | R::NotFromHere | R::FeeTooLow { .. } | R::NotReplaceable => true,
+            R::NotSigned | R::NotWhatWasMeant { .. } | R::ProgramError => true,
+            R::Locked | R::NotebookWaits { .. } | R::OwnCardsWait { .. } | R::LookAgain | R::RecordCardFirst => false,
+            R::PayToNotebookFirst | R::EmptyMailboxFirst | R::NoMoreCards | R::SearchFirst | R::JoinFirst => false,
+            R::WaitForABlock | R::NoBitcoin | R::BitcoinNotReady | R::NotEnoughBitcoin => false,
+            // Of the server's fee, or of the coins of now. That of a typed fee is found before.
+            R::AmountsTooHigh | R::TooLarge => false,
+            R::ServerMissing | R::TooFarBack | R::NoRandomNumbers | R::NotEnoughMemory => false,
+        }
+    }
+}
+
 // --- what it costs ---
 
 /// What a line of the costs is.
@@ -225,7 +246,7 @@ pub enum NbkAsk {
     NoLongerPrivate,
     /// The first public note ever.
     FirstPublicNote,
-    /// A payment was lost and may still arrive.
+    /// A payment was lost and may still arrive. Also on the page to record a card.
     PayAgain,
     /// The fee of the review is 500 sat/vB or more. After `FirstPublicNote`, if both are asked.
     HighFee,
