@@ -170,7 +170,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         // These bring, stage or make the key they use.
         | Action::BackupWords(BackupWordsAction::BackupContinue | BackupWordsAction::RegenerateWords)
         | Action::ImportKey(ImportKeyAction::ImportChanged(_) | ImportKeyAction::ImportConfirm(_) | ImportKeyAction::ImportScan
-            | ImportKeyAction::ImportFile | ImportKeyAction::PasteImport)
+            | ImportKeyAction::ImportFile | ImportKeyAction::PasteImport | ImportKeyAction::ImportFieldLeft)
         | Action::Quiz(QuizAction::QuizSubmit(_))
         | Action::Onboarding(OnboardingAction::DoorImport | OnboardingAction::DoorCreate(_) | OnboardingAction::DoorCreateDevice(_)
             | OnboardingAction::DoorCreateDice(_) | OnboardingAction::DoorCreateDiceMixed | OnboardingAction::DoorCreateWithSalt(_) | OnboardingAction::KeyLostAcknowledgeReplace

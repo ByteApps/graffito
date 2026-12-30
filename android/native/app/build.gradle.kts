@@ -80,6 +80,8 @@ tasks.configureEach {
 // Gradle would call the tests up to date after a change there. The whole folder: a new test may read another file.
 tasks.withType<Test>().configureEach {
     inputs.dir("../../../graffito-shell/src").withPropertyName("shellSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    // BackupRulesTest: what may leave the phone.
+    inputs.files("src/main/AndroidManifest.xml", "src/main/res/xml").withPropertyName("backupRules").withPathSensitivity(PathSensitivity.RELATIVE)
     // BackupRecordTest: the golden vectors it shares with Rust.
     inputs.file("../../../graffito-platform/tests/vectors/backup-records.txt").withPropertyName("backupVectors")
         .withPathSensitivity(PathSensitivity.RELATIVE)

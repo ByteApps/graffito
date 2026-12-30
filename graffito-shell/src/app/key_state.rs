@@ -771,7 +771,7 @@ impl State {
             fees_fetch_gen: _, fees_failed: _, fees_node: _, fees_no_estimate: _,
             fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
             pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
-            block_screenshots_saved: _, can_ask_to_unlock: _, asks_before_import: _, asks_import_questions: _, ask_to_unlock_saved: _, saved_key_present: _, welcome_answers: _,
+            block_screenshots_saved: _, can_ask_to_unlock: _, asks_before_import: _, asks_import_questions: _, import_arrived, ask_to_unlock_saved: _, saved_key_present: _, welcome_answers: _,
             create_replace_ack, boot_check_pending: _, unlock_asked: _, seed_store_failures: _, unlock_unproven: _, welcome_busy: _, new_word_count: _,
             funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
             bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
@@ -819,6 +819,7 @@ impl State {
         *person_pass = None;
         *import_asked = None;
         *create_replace_ack = CreateReplaceAck::None;
+        *import_arrived = false;
         *pq_passphrase_generated = None;
         *pq_imported = None; // the reset deletes its item too
         material.clear(); // in place: every handle to the cell is emptied

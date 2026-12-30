@@ -109,6 +109,7 @@ import-key.feedback
 import-key.field
 import-key.import-changed
 import-key.import-confirm
+import-key.import-field-left
 import-key.import-file
 import-key.import-scan
 import-key.paste-import

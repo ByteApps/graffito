@@ -1117,6 +1117,7 @@ record UiView
   restore_refused: String
   restore_confirming: bool
   cloud_backup_copy_may_be_there: bool
+  status_erase_failed: bool
 enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)
@@ -1263,6 +1264,7 @@ enum ImportKeyAction
   ImportScan
   ImportFile
   PasteImport
+  ImportFieldLeft
 enum ImportQuestion
   None
   PublishedPhrase
