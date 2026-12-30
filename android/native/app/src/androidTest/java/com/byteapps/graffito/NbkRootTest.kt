@@ -2,34 +2,49 @@ package com.byteapps.graffito
 
 import android.os.SystemClock
 import android.view.WindowManager
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.ScreenViews
+import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.Modal
+import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkClosed
 import uniffi.graffito_shell.NbkKind
 import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.Route
@@ -210,5 +225,181 @@ class NbkRootTest {
             val flags = (root.rootView.layoutParams as WindowManager.LayoutParams).flags
             assertEquals("the rename dialog, private text $secure", secure, flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
         }
+    }
+
+    private val state = mutableStateOf<ScreenViews?>(null)
+    private val sent = CopyOnWriteArrayList<Action>()
+
+    private fun views(name: String) = GraffitoApp.newFixture(name).let { app -> ScreenViews.of(app).also { app.close() } }
+
+    /** What the shell has once the notebook is left: the list, and the private texts closed (`close_private_texts`). A fixture keeps them open. */
+    private fun left(v: ScreenViews) = v.copy(ui = v.ui.copy(screen = Route.NBK_LIST), nbk = closed(v.nbk))
+
+    private fun closed(v: NbkView) = v.copy(
+        notes = v.notes.map { if (it.kind is NbkKind.Private && it.closed == null) it.copy(closed = NbkClosed.NOT_YET, text = NOT_OPENED) else it },
+        showsPrivateText = false,
+    )
+
+    private fun contentSecure(): Boolean {
+        var on = false
+        content!!.onActivity { on = it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+        return on
+    }
+
+    private fun frame() = rule.mainClock.advanceTimeBy(16)
+
+    /** The open notebook at the root, with a shell that answers a back as the real one does; then the clock stands still. */
+    private fun openNotebook(): String {
+        state.value = views("nbk-notebook")
+        content = launchComposeAwaiting(
+            rule, "a new notebook at the root", ready = { count(Ids.screen(Route.NBK_NOTEBOOK)) == 1 },
+            content = { a ->
+                a.enableEdgeToEdge()
+                a.setContent {
+                    GraffitoTheme {
+                        GraffitoContent(state.value!!, { sent.add(it); if (it == BACK) state.value = left(state.value!!) }, blockScreenshots = true)
+                    }
+                }
+            },
+        )
+        rule.waitUntil(WAIT_MS) { contentSecure() }
+        rule.mainClock.autoAdvance = false
+        return privateTexts(state.value!!.nbk).first().also { assertTrue(shows(it)) }
+    }
+
+    /** The system's back, and then some frames into the way out: both pages are drawn. */
+    private fun leaveByBack() {
+        TestEnv.systemBack()
+        val end = SystemClock.uptimeMillis() + WAIT_MS
+        while (BACK !in sent && SystemClock.uptimeMillis() < end) SystemClock.sleep(20)
+        assertEquals(1, sent.count { it == BACK })
+        repeat(4) { frame() }
+        assertTrue("in the middle of the way out", count(Ids.screen(Route.NBK_NOTEBOOK)) == 1 && count(Ids.screen(Route.NBK_LIST)) == 1)
+    }
+
+    /** Lets the way out end. How many frames had the page. */
+    private fun restOfTheWay(eachFrame: () -> Unit): Int {
+        var frames = 0
+        while (count(Ids.screen(Route.NBK_NOTEBOOK)) > 0) { assertTrue("the page does not go", ++frames < 120); eachFrame(); frame() }
+        return frames
+    }
+
+    @Test fun theTextStaysAndIsSecureOnTheWayOut() {
+        val text = openNotebook()
+        leaveByBack()
+        val frames = restOfTheWay {
+            assertTrue("the text stays", shows(text))
+            assertFalse("a row changed", shows(NOT_OPENED))
+            assertTrue("secure", contentSecure())
+        }
+        assertTrue("$frames frames", frames > 1)
+        assertFalse(shows(text))
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(WAIT_MS) { !contentSecure() }
+    }
+
+    /** One frame after [change] in the middle of the way out the text is gone, and what the shell has later does not bring it back. */
+    private fun goesAtOnce(change: () -> Unit) {
+        val text = openNotebook()
+        val before = state.value!!
+        leaveByBack()
+        assertTrue(shows(text))
+        rule.runOnUiThread(change)
+        repeat(2) { frame() } // the write reaches the composition in the first, at the latest
+        assertEquals("still on its way out", 1, count(Ids.screen(Route.NBK_NOTEBOOK)))
+        assertFalse(shows(text))
+        rule.runOnUiThread { state.value = left(before) }
+        restOfTheWay { assertFalse("it came back", shows(text)) }
+    }
+
+    @Test fun aLockOnTheWayOutTakesTheTextAtOnce() = goesAtOnce {
+        state.value = state.value!!.copy(nbk = views("nbk-notebook-locked").nbk)
+    }
+
+    /** The shell has no notebook then: the page it hands out is an empty one, which is not "locked". */
+    @Test fun anEraseOnTheWayOutTakesTheTextAtOnce() = goesAtOnce {
+        state.value = state.value!!.copy(nbk = views("nbk-list").nbk)
+    }
+
+    /** The app is paused before the shell hears that it left; the page does not wait for the shell. */
+    @Test fun leavingTheAppOnTheWayOutTakesTheTextAtOnce() {
+        val text = openNotebook()
+        leaveByBack()
+        assertTrue(shows(text))
+        // The rule finds no page in a paused activity, so the page is asked itself.
+        val page = rule.onNodeWithTag(Ids.screen(Route.NBK_NOTEBOOK)).fetchSemanticsNode().root as RootForTest
+        fun drawn() = page.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false)
+        fun drawnText() = drawn().any { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }
+        assertTrue(drawnText())
+        content!!.moveToState(Lifecycle.State.STARTED)
+        content!!.onActivity { rule.mainClock.scheduler.advanceTimeBy(32) }
+        assertTrue("still on its way out", drawn().any { it.config.getOrNull(SemanticsProperties.TestTag) == Ids.screen(Route.NBK_NOTEBOOK) })
+        assertFalse("paused", drawnText())
+        content!!.moveToState(Lifecycle.State.RESUMED)
+        restOfTheWay { assertFalse("it came back", shows(text)) }
+    }
+
+    /** A back gesture that is let go changes nothing, and a page that comes back in the middle of the way draws the shell's view. */
+    @Test fun aCancelledBackShowsTheLiveView() {
+        val text = openNotebook()
+        val open = state.value!!
+        content!!.onActivity {
+            it.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 500f, 0f, BackEventCompat.EDGE_LEFT))
+            it.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(200f, 500f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        repeat(4) { frame() }
+        rule.runOnUiThread { state.value = open.copy(nbk = closed(open.nbk)) }
+        content!!.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        repeat(4) { frame() }
+        assertFalse("a cancelled back sends nothing", BACK in sent)
+        assertTrue("live after the cancelled gesture", shows(NOT_OPENED) && !shows(text))
+
+        rule.runOnUiThread { state.value = open }
+        repeat(4) { frame() }
+        assertTrue(shows(text))
+        leaveByBack()
+        rule.runOnUiThread { state.value = open.copy(nbk = closed(open.nbk)) }
+        repeat(2) { frame() }
+        assertTrue("live after it came back", shows(NOT_OPENED) && !shows(text))
+        rule.onAllNodesWithTag(Ids.NBK_WRITE_NOTE)[0].performClick() // bare-click-ok: the clock of the test stands still, and nothing moves
+        frame()
+        assertTrue("it takes taps again", Action.Nbk(NbkAction.WriteNote) in sent)
+    }
+
+    @Test fun aLeavingPageTakesNoTaps() {
+        openNotebook()
+        val row = rule.onAllNodesWithTag(Ids.NBK_OPEN_NOTE)[0]
+        val at = row.fetchSemanticsNode().boundsInRoot.center
+        leaveByBack()
+        // An accessibility service acts on the node, a finger on what lies there.
+        row.performSemanticsAction(SemanticsActions.OnClick)
+        rule.onAllNodes(isRoot())[0].performTouchInput { click(at) }
+        assertTrue("$sent", sent.none { it is Action.Nbk && it.v1 is NbkAction.OpenNote })
+        restOfTheWay {}
+        assertTrue("$sent", sent.none { it is Action.Nbk && it.v1 is NbkAction.OpenNote })
+    }
+
+    /** Once the page is gone nothing holds the view with the texts. */
+    @Test fun nothingIsKeptAfterTheWayOut() {
+        openNotebook()
+        val view = WeakReference(state.value!!.nbk)
+        leaveByBack()
+        restOfTheWay {}
+        rule.mainClock.autoAdvance = true
+        // Compose and the test's own state let go of what they had before only when they are written again.
+        val end = SystemClock.uptimeMillis() + WAIT_MS
+        while (view.get() != null && SystemClock.uptimeMillis() < end) {
+            rule.runOnUiThread { state.value = state.value!!.copy() }
+            rule.waitForIdle()
+            Runtime.getRuntime().gc()
+            System.runFinalization()
+            SystemClock.sleep(100)
+        }
+        assertNull("the view with the texts is still held", view.get())
+    }
+
+    private companion object {
+        val BACK: Action = Action.Ui(UiAction.NavBack)
+        const val NOT_OPENED = "Not opened yet."
     }
 }

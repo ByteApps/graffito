@@ -27,12 +27,14 @@ fun NbkScreens(
     secureWindow: SecureWindow,
     /** What "Share address" does: the platform share sheet. A test takes it instead. */
     onShare: ((String) -> Unit)? = null,
+    /** The shell is on another page already, and this one is animating away. */
+    leaving: Boolean = false,
 ) {
     val context = LocalContext.current
     val back = { dispatch(Action.Ui(UiAction.NavBack)) }
     when (route) {
         Route.NBK_LIST -> NbkListScreen(list, dispatch)
-        Route.NBK_NOTEBOOK -> NbkNotebookScreen(notebook, dispatch, secureWindow, back)
+        Route.NBK_NOTEBOOK -> NbkNotebookScreen(notebook, dispatch, secureWindow, back, leaving)
         Route.NBK_ADD_BITCOIN -> NbkAddBitcoinScreen(addBitcoin, dispatch, onShare = onShare ?: { shareText(context, it) }, onBack = back)
         else -> Unit
     }

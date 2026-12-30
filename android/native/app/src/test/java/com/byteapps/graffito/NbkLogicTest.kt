@@ -1,18 +1,29 @@
 package com.byteapps.graffito
 
 import com.byteapps.graffito.ui.screens.nbk.formatBlockTime
+import com.byteapps.graffito.ui.screens.nbk.mayStillShow
 import com.byteapps.graffito.ui.screens.nbk.rowStatusLine
 import java.time.ZoneOffset
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.graffito_shell.NbkByYou
+import uniffi.graffito_shell.NbkClosed
+import uniffi.graffito_shell.NbkFrom
+import uniffi.graffito_shell.NbkKind
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkMissing
 import uniffi.graffito_shell.NbkNew
 import uniffi.graffito_shell.NbkNewest
 import uniffi.graffito_shell.NbkNotReadable
+import uniffi.graffito_shell.NbkNote
 import uniffi.graffito_shell.NbkNotice
+import uniffi.graffito_shell.NbkPlace
 import uniffi.graffito_shell.NbkRow
 import uniffi.graffito_shell.NbkStatus
+import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.NbkWayOut
 
 class NbkLogicTest {
@@ -50,5 +61,34 @@ class NbkLogicTest {
         assertEquals("Says so", rowStatusLine(row(locked), page(locked, NbkNotice("", "", "", NbkWayOut.NOTHING))))
         // "Look further" is not about the status.
         assertEquals("Says so", rowStatusLine(row(locked), page(locked, notice(NbkWayOut.LOOK_FURTHER))))
+    }
+
+    private fun note(id: String, text: String, closed: NbkClosed?) = NbkNote(
+        id, NbkFrom.Myself, null, NbkByYou.Nothing, false, "You", "", NbkKind.Private(false), "Private", closed, text, NbkPlace.Waiting, "Waiting", null, false, "",
+    )
+
+    private fun notebook(number: UInt, name: String, status: NbkStatus, notes: List<NbkNote>): NbkView {
+        val none = NbkNotice("", "", "", NbkWayOut.NOTHING)
+        return NbkView(
+            number, name, status, none, null, "", false, notes, none, notes.any { it.closed == null }, false, emptyList(), emptyList(), emptyList(),
+            emptyList(), "", NbkMissing(emptyList(), emptyList(), "", "", emptyList(), "", ""), "",
+        )
+    }
+
+    @Test fun aLeavingPageKeepsItsTextsOnlyWhileTheNotebookIsOpen() {
+        val last = notebook(0u, "Diary", NbkStatus.UpToDate, listOf(note("a", "Secret", null), note("b", "Another", null)))
+        val closed = listOf(note("a", "Not opened yet.", NbkClosed.NOT_YET), note("b", "Not opened yet.", NbkClosed.NOT_YET))
+        fun live(number: UInt = 0u, name: String = "Diary", status: NbkStatus = NbkStatus.UpToDate, notes: List<NbkNote> = closed) =
+            notebook(number, name, status, notes)
+        assertTrue("left", mayStillShow(last, live()))
+        for (status in listOf(NbkStatus.NotAsked, NbkStatus.Searching(false, false), NbkStatus.ServerUnreachable(false), NbkStatus.NeedsOwner))
+            assertTrue("$status", mayStillShow(last, live(status = status)))
+        assertTrue("a note came meanwhile", mayStillShow(last, live(notes = listOf(note("c", "New", null)) + closed)))
+        for (why in NbkNotReadable.values()) assertFalse("$why", mayStillShow(last, live(status = NbkStatus.NotReadable(why))))
+        // What the shell has without a wallet: its number is the first notebook's, and it is not "locked".
+        assertFalse("erased", mayStillShow(last, live(name = "", status = NbkStatus.NotAsked, notes = emptyList())))
+        assertFalse("other notes", mayStillShow(last, live(notes = closed.take(1))))
+        assertFalse("another notebook", mayStillShow(last, live(number = 1u)))
+        assertFalse("another name", mayStillShow(last, live(name = "Family")))
     }
 }

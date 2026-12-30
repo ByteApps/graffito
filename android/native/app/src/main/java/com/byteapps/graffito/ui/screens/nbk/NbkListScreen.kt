@@ -2,6 +2,8 @@ package com.byteapps.graffito.ui.screens.nbk
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +33,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -46,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -175,10 +179,20 @@ private fun NewNotebookBar(view: NbkListView, showsReason: Boolean) {
                 onClick = {}, enabled = false,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).heightIn(min = 48.dp).testTag(Ids.NBK_CREATE),
             ) {
-                if (view.newNotebook is NbkNew.Making) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+                if (view.newNotebook is NbkNew.Making) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(with(LocalDensity.current) { 18.sp.toDp() }), color = LocalContentColor.current, strokeWidth = 2.dp)
                 Text("New notebook", textAlign = TextAlign.Center)
             }
         }
+    }
+}
+
+/** "24,300 sats · 12 notes": at a large font it breaks between the two, not inside a number. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BitcoinAndNotes(line: String) {
+    val parts = line.split(" · ")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        parts.forEachIndexed { i, part -> Text(if (i < parts.lastIndex) "$part ·" else part, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -192,7 +206,7 @@ private fun NbkListRow(row: NbkRow, statusLine: String, archived: Boolean, send:
             supportingContent = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (row.snippet.isNotEmpty()) Text(row.snippet, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(row.line, style = MaterialTheme.typography.bodySmall)
+                    BitcoinAndNotes(row.line)
                     if (statusLine.isNotEmpty()) NbkWarningLine(
                         statusLine, if (row.status == NbkStatus.NotReadable(NbkNotReadable.LOCKED)) Icons.Filled.Lock else Icons.Filled.Warning,
                     )

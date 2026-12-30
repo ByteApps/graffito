@@ -44,9 +44,12 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -61,6 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.HoldSecure
 import com.byteapps.graffito.ui.LocalOverlaySecurity
@@ -93,17 +99,60 @@ import uniffi.graffito_shell.Route
 /**
  * One notebook: what it has, what the owner has to look at, and its notes, the newest first, with "Write a note" as the
  * floating button. While a private note is open on it, the page and every dialog over it are kept out of screenshots.
+ *
+ * [leaving]: the page is animating away. The shell has closed the private texts in [view] by then, so the page draws what
+ * it last showed ([rememberDrawn]), and nothing on it does anything.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NbkNotebookScreen(view: NbkView, dispatch: (Action) -> Unit, secureWindow: SecureWindow, onBack: () -> Unit) {
-    val private = view.showsPrivateText
+fun NbkNotebookScreen(view: NbkView, dispatch: (Action) -> Unit, secureWindow: SecureWindow, onBack: () -> Unit, leaving: Boolean = false) {
+    val drawn = rememberDrawn(view, leaving)
+    // By what is drawn, not by what the shell has now.
+    val private = drawn.showsPrivateText
     if (private) HoldSecure(secureWindow)
     val security = LocalOverlaySecurity.current
     CompositionLocalProvider(LocalOverlaySecurity provides security.copy(overSecureScreen = security.overSecureScreen || private)) {
-        NotebookPage(view, dispatch, onBack)
+        // One call for both, so that a page that comes back is the same page.
+        NotebookPage(drawn, if (leaving) NOTHING_SENT else dispatch, if (leaving) ({}) else onBack)
     }
 }
+
+private val NOTHING_SENT: (Action) -> Unit = {}
+
+/**
+ * What the page draws: [live], and while it is [leaving] the view it drew last, as long as [mayStillShow] allows it and
+ * the app is in front. That view is only in this composition. Once it is dropped it does not come back.
+ */
+@Composable
+private fun rememberDrawn(live: NbkView, leaving: Boolean): NbkView {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var last by remember { mutableStateOf<NbkView?>(null, referentialEqualityPolicy()) }
+    var inFront by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    // Not left to the views: the shell hears of it only when the activity stops, and from then on nothing is composed.
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> inFront = true
+                Lifecycle.Event.ON_PAUSE -> { inFront = false; last = null }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); last = null }
+    }
+    val kept = if (leaving && inFront) last?.takeIf { mayStillShow(it, live) } else null
+    SideEffect { last = if (leaving) kept else live.takeIf { inFront } }
+    return kept ?: live
+}
+
+/**
+ * Whether a page that is leaving may still draw [last], now that the shell has [live]. The shell's state decides: a lock,
+ * and the opening after it, make the notebook one that cannot be read, and after an erase, or with another wallet or
+ * network, it is not there. Leaving alone closes the texts of the same notes and changes nothing else.
+ */
+internal fun mayStillShow(last: NbkView, live: NbkView): Boolean =
+    live.status !is NbkStatus.NotReadable && live.number == last.number && live.name == last.name &&
+        live.notes.map { it.id }.containsAll(last.notes.map { it.id })
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
