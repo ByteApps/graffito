@@ -1131,6 +1131,7 @@ Views {
                 place_line: "Pending",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "a345019260997500db0a180a479ea36f08c88934740e0c9eaf8093ed2805e7d8",
@@ -1163,6 +1164,7 @@ Views {
                     1798380300,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "db0a180a479ea36f08c88934740e0c9eaf8093ed2805e7d8763879639cb6d40a",
@@ -1193,6 +1195,7 @@ Views {
                     1798370400,
                 ),
                 unread: true,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "08c88934740e0c9eaf8093ed2805e7d8763879639cb6d40aacbcf8a8c3564c64",
@@ -1214,6 +1217,7 @@ Views {
                     1798315320,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "af8093ed2805e7d8763879639cb6d40aacbcf8a8c3564c6485696ab3979f5308",
@@ -1244,6 +1248,7 @@ Views {
                     1798303500,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "763879639cb6d40aacbcf8a8c3564c6485696ab3979f530803df9ec472ee2938",
@@ -1265,6 +1270,7 @@ Views {
                     1798135920,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
         ],
         empty: NbkNotice {
@@ -1322,6 +1328,7 @@ Views {
                 text: "Waits for a block.",
                 give_up: NotOffered,
                 offer: Nothing,
+                give_up_title: "",
             },
             NbkWaiting {
                 id: "6d6b7812c6c0fd3948faf7f981c6a6b2cc000e28eb3ac1ade5d1d07c127707cf",
@@ -1332,6 +1339,7 @@ Views {
                 text: "It is not known whether this was sent. You can give it up, but it may still arrive.",
                 give_up: Offered,
                 offer: SendAgain,
+                give_up_title: "Give up this note?",
             },
             NbkWaiting {
                 id: "48faf7f981c6a6b2cc000e28eb3ac1ade5d1d07c127707cf3b1cc0d55052ed76",
@@ -1349,6 +1357,7 @@ Views {
                 text: "It is not known whether this will arrive. Start Graffito again to give it up.",
                 give_up: AfterRestart,
                 offer: SendAgain,
+                give_up_title: "",
             },
             NbkWaiting {
                 id: "cc000e28eb3ac1ade5d1d07c127707cf3b1cc0d55052ed76b7def3a9460e773f",
@@ -1359,6 +1368,7 @@ Views {
                 text: "It is not known whether this was sent.",
                 give_up: NotOffered,
                 offer: SendAgain,
+                give_up_title: "",
             },
         ],
         lost: [],
@@ -1368,7 +1378,12 @@ Views {
             steps: [],
             cards: [],
             text: "",
+            title: "",
+            step_lines: [],
+            ask_title: "",
+            ask_text: "",
         },
+        gone_cards_title: "",
     },
     nbk_add_bitcoin: NbkAddBitcoinView {
         number: 0,
@@ -1762,6 +1777,7 @@ Views {
             place_line: "",
             block_time: None,
             unread: false,
+            row_detail_len: 0,
         },
         compared: NoContact,
         compare_button: "",

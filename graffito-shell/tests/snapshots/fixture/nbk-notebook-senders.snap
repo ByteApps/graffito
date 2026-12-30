@@ -1139,6 +1139,7 @@ Views {
                 place_line: "Block 231,390",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "edc4a631d6ae2a449cdf588971cc51ba1bef2371ab056746fee4788065b2dbf4",
@@ -1166,6 +1167,7 @@ Views {
                 place_line: "Block 231,389",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "9cdf588971cc51ba1bef2371ab056746fee4788065b2dbf4b50dd1ec987db6fc",
@@ -1193,6 +1195,7 @@ Views {
                 place_line: "Block 231,388",
                 block_time: None,
                 unread: false,
+                row_detail_len: 76,
             },
             NbkNote {
                 id: "1bef2371ab056746fee4788065b2dbf4b50dd1ec987db6fca4edb2607e8480f6",
@@ -1220,6 +1223,7 @@ Views {
                 place_line: "Pending",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "fee4788065b2dbf4b50dd1ec987db6fca4edb2607e8480f674da8f1a117d1f7d",
@@ -1246,6 +1250,7 @@ Views {
                 place_line: "Block 231,386",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "b50dd1ec987db6fca4edb2607e8480f674da8f1a117d1f7d1eda3872e2e246aa",
@@ -1274,6 +1279,7 @@ Views {
                 place_line: "Block 231,385",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "a4edb2607e8480f674da8f1a117d1f7d1eda3872e2e246aae5e7c774d4964693",
@@ -1302,6 +1308,7 @@ Views {
                 place_line: "Block 231,384",
                 block_time: None,
                 unread: false,
+                row_detail_len: 55,
             },
             NbkNote {
                 id: "74da8f1a117d1f7d1eda3872e2e246aae5e7c774d496469348f9c4044324e6cc",
@@ -1330,6 +1337,7 @@ Views {
                 place_line: "Block 231,383",
                 block_time: None,
                 unread: false,
+                row_detail_len: 69,
             },
             NbkNote {
                 id: "1eda3872e2e246aae5e7c774d496469348f9c4044324e6cc4167d566aea7c538",
@@ -1358,6 +1366,7 @@ Views {
                 place_line: "Block 231,382",
                 block_time: None,
                 unread: false,
+                row_detail_len: 41,
             },
             NbkNote {
                 id: "e5e7c774d496469348f9c4044324e6cc4167d566aea7c538e11604dc5a29554f",
@@ -1386,6 +1395,7 @@ Views {
                 place_line: "Block 231,381",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "48f9c4044324e6cc4167d566aea7c538e11604dc5a29554fb7b823e3a763ce2f",
@@ -1409,6 +1419,7 @@ Views {
                 place_line: "Block 231,380",
                 block_time: None,
                 unread: false,
+                row_detail_len: 39,
             },
             NbkNote {
                 id: "4167d566aea7c538e11604dc5a29554fb7b823e3a763ce2fea10cbe1a4e8235f",
@@ -1435,6 +1446,7 @@ Views {
                 place_line: "Block 231,379",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "e11604dc5a29554fb7b823e3a763ce2fea10cbe1a4e8235f9bd74eeac1eb4067",
@@ -1456,6 +1468,7 @@ Views {
                 place_line: "Block 231,378",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "b7b823e3a763ce2fea10cbe1a4e8235f9bd74eeac1eb4067e002a12a2a854a58",
@@ -1482,6 +1495,7 @@ Views {
                 place_line: "Block 231,377",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "ea10cbe1a4e8235f9bd74eeac1eb4067e002a12a2a854a584d90565bb292a526",
@@ -1515,6 +1529,7 @@ Views {
                 place_line: "Block 231,376",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
         ],
         empty: NbkNotice {
@@ -1534,7 +1549,12 @@ Views {
             steps: [],
             cards: [],
             text: "",
+            title: "",
+            step_lines: [],
+            ask_title: "",
+            ask_text: "",
         },
+        gone_cards_title: "",
     },
     nbk_add_bitcoin: NbkAddBitcoinView {
         number: 0,
@@ -1928,6 +1948,7 @@ Views {
             place_line: "",
             block_time: None,
             unread: false,
+            row_detail_len: 0,
         },
         compared: NoContact,
         compare_button: "",
@@ -2100,14 +2121,19 @@ Views {
 note: "From Ana" / "" / "Hello."
 note: "From Ana" / "" / "Hello."
 note: "From Ana" / "This note names another contact card. A reply goes to Ana, not to that card." / "Hello."
+row: "This note names another contact card. A reply goes to Ana, not to that card."
 note: "Not proven yet: Ana" / "Not proven before it is in a block." / "Hello."
 note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "Hello."
 note: "Says it’s from Ana" / "The sender cannot be checked. Not checked yet." / "Hello."
 note: "Says it’s from Ana" / "The sender cannot be checked. Not proven. The server’s answers do not fit together." / "Hello."
+row: "Not proven. The server’s answers do not fit together."
 note: "Says it’s from Ana" / "The sender cannot be checked. New notes from this notebook cannot be checked. Ask for the new card." / "Hello."
+row: "New notes from this notebook cannot be checked. Ask for the new card."
 note: "Says it’s from Ana" / "The sender cannot be checked. The server shows this notebook as closed." / "Hello."
+row: "The server shows this notebook as closed."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Hello."
 note: "Unknown sender" / "It fits more than one of your contacts." / "Hello."
+row: "It fits more than one of your contacts."
 note: "Picked by you: Ben" / "You picked this name. The sender cannot be checked." / "Hello."
 note: "You" / "" / "Hello."
 note: "Verified by you: Ana" / "Sent from Ana’s notebook. The sender cannot be checked." / "Hello."

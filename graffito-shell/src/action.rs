@@ -14,7 +14,7 @@ use crate::secret::Secret;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ShellTab {
-    /// The notebook list (`Route::Notebooks`).
+    /// The notebook list (`Route::Notebooks`; with the new notebooks `Route::NbkList`).
     Notes,
     /// The coins screen (`Route::Coins`).
     Wallet,

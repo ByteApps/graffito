@@ -877,6 +877,7 @@ impl Open {
         let before = last.replace(scan);
         let Some(scan) = &*last else { return Err(Trouble::Over) };
         before.iter().chain([scan]).for_each(|scan| blocks.saw(scan));
+        not_there.keep_what(before.as_ref(), scan, keys.notebook());
         let answers = answers(&net, server, book, scan, before.as_ref(), blocks).map_err(|why| self.failed(why))?;
         not_there.sent = answers.iter().filter(|(_, answer)| *answer == Answer::NotKnown).map(|(id, _)| *id).collect();
         or_shown(book.answer(keys, &answers), &mut refused)?;

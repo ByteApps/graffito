@@ -77,7 +77,8 @@ fn never_searched(number: u32, name: &str, status: NbkStatus) -> NbkRow {
 
 fn set_new(l: &mut NbkListView, new: NbkNew) {
     l.new_notebook = new;
-    l.new_text = text::new_text(new).into();
+    let own_node = matches!(l.status, NbkStatus::ServerUnreachable { own_node: true });
+    l.new_text = text::name_server(text::new_text(new), own_node);
 }
 
 fn set_list_status(l: &mut NbkListView, status: NbkStatus) {
@@ -184,7 +185,8 @@ fn paid(who: Option<NbkPerson>, address: &str, sats: u64) -> NbkPaid {
 pub(crate) fn waiting(n: u64, what: NbkSent, paid: Vec<NbkPaid>, sent: bool, give_up: NbkGiveUp) -> NbkWaiting {
     let what_line = text::sent_line(what).into();
     let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
-    NbkWaiting { id: id(n), what, what_line, paid, sent, text: text::waiting_text(sent, give_up).into(), give_up, offer }
+    let give_up_title = if give_up == NbkGiveUp::Offered { text::give_up_title(what).into() } else { String::new() };
+    NbkWaiting { id: id(n), what, what_line, paid, sent, text: text::waiting_text(sent, give_up).into(), give_up, offer, give_up_title }
 }
 
 fn lost(n: u64, what: NbkSent, paid: Vec<NbkPaid>, why: NbkWhyLost) -> NbkLost {
@@ -404,11 +406,21 @@ fn notebook_state(name: &str) -> NbkView {
         "cards-gone" => {
             needs_owner(&mut b, Vec::new());
             b.gone_cards = vec![card(60, Some((3, "Mia"))), card(61, Some((4, "Mia at work")))];
-            b.gone_cards_text = text::GONE_CARDS.into();
+            (b.gone_cards_title, b.gone_cards_text) = (text::GONE_CARDS_TITLE.into(), text::GONE_CARDS.into());
         }
         "missing" => {
             needs_owner(&mut b, because(Everything, &[NbkWhy::ScanIncomplete]));
-            b.missing = NbkMissing { steps: vec![id(70)], cards: vec![card(71, Some((5, "Mia"))), card(72, None)], text: text::MISSING.into() };
+            let to_ana = vec![paid(ana(), A3, 1_000)];
+            let line = text::missing_line(NbkSent::ToContacts { password: false }, &to_ana);
+            b.missing = NbkMissing {
+                steps: vec![id(70), id(73)],
+                cards: vec![card(71, Some((5, "Mia"))), card(72, None)],
+                text: text::MISSING.into(),
+                title: text::MISSING_TITLE.into(),
+                step_lines: vec![NbkMissingStep { id: id(70), line, paid: to_ana }, NbkMissingStep { id: id(73), ..Default::default() }],
+                ask_title: text::LET_GO_TITLE.into(),
+                ask_text: text::LET_GO.into(),
+            };
         }
         "long" => {
             b.name = LONG_NAME.into();

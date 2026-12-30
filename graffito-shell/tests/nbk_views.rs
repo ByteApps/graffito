@@ -171,6 +171,7 @@ fn the_two_facts_about_notes_are_never_out_of_step() {
         for n in &v.nbk.notes {
             let same = NbkNote::sent_by(n.from.clone(), n.not_sure, n.by_you.clone());
             assert_eq!((n.proven, &n.from_line, &n.from_detail), (same.proven, &same.from_line, &same.from_detail), "{name}");
+            assert_eq!(n.row_detail, same.row_detail, "{name}");
             assert_eq!(n.proven, n.from_line.starts_with("From"), "{name}: {}", n.from_line);
             proven[n.proven as usize] += 1;
         }
@@ -255,6 +256,12 @@ fn rows_and_reasons_are_filled() {
             assert!(!n.text.is_empty() && !n.from_line.is_empty() && !n.place_line.is_empty(), "{name}: {n:?}");
             assert!(n.block_time.is_none() || n.place != NbkPlace::Waiting, "{name}: a time without a block");
         }
+        assert_eq!(v.nbk.gone_cards.is_empty(), v.nbk.gone_cards_title.is_empty() && v.nbk.gone_cards_text.is_empty(), "{name}");
+        let missing = &v.nbk.missing;
+        for said in [&missing.title, &missing.ask_title, &missing.ask_text] {
+            assert_eq!(said.is_empty(), missing.text.is_empty(), "{name}");
+        }
+        assert!(missing.steps.iter().eq(missing.step_lines.iter().map(|step| &step.id)), "{name}: a line for each step");
         for w in &v.nbk.waits_for {
             assert!(!w.notice.title.is_empty() && !w.notice.text.is_empty(), "{name}: {w:?}");
             assert_eq!(w.notice.button.is_empty(), w.notice.way_out == NbkWayOut::Nothing, "{name}: {w:?}");

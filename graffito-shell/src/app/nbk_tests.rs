@@ -21,7 +21,7 @@ use super::super::seed_cell::{SeedCell, SeedOrigin};
 use super::super::unlock_tests::{key, App};
 use super::*;
 use crate::driver::Ctx;
-use crate::{ModalsAction, SettingsAction, TestHost, UiAction};
+use crate::{ModalsAction, NotebooksAction, SettingsAction, ShellTab, TestHost, UiAction};
 
 #[path = "../../../app-core/tests/common/mock_rpc.rs"]
 mod mock_rpc;
@@ -726,16 +726,17 @@ fn text_of_page(page: &NbkView) -> String {
     let NbkView {
         number: _, name, status: _, notice, sats: _, bitcoin_line, can_add_bitcoin: _, notes, empty, shows_private_text: _,
         unfinished: _, waits_for, waiting, lost, gone_cards, gone_cards_text, missing,
+        gone_cards_title,
     } = page;
     let of = |note: &NbkNote| {
         let NbkNote {
             id, from: _, not_sure: _, by_you: _, proven: _, from_line, from_detail, kind: _, kind_line, closed: _, text,
-            place: _, place_line, block_time: _, unread: _,
+            place: _, place_line, block_time: _, unread: _, row_detail,
         } = note;
-        [id, from_line, from_detail, kind_line, text, place_line].map(String::as_str).join(" ")
+        [id, from_line, from_detail, kind_line, text, place_line, row_detail].map(String::as_str).join(" ")
     };
     let notes: String = notes.iter().map(of).collect();
-    format!("{name} {bitcoin_line} {notes} {gone_cards_text} {notice:?} {empty:?} {waits_for:?} {waiting:?} {lost:?} {gone_cards:?} {missing:?}")
+    format!("{name} {bitcoin_line} {notes} {gone_cards_title} {gone_cards_text} {notice:?} {empty:?} {waits_for:?} {waiting:?} {lost:?} {gone_cards:?} {missing:?}")
 }
 
 fn text_of_row(row: &NbkRow) -> String {
@@ -763,6 +764,101 @@ fn the_text_of_a_private_note_goes_with_the_lock() {
     assert_eq!(kept(&c), [false; 3]);
     let [note] = &c.page().notes[..] else { panic!("{:?}", c.page()) };
     assert_eq!(note.closed, Some(NbkClosed::Locked));
+}
+
+/// Away from the notebook its private texts are not in the views, and back on it they are at once:
+/// no server is asked, and no prompt comes.
+#[test]
+fn a_notebook_that_is_left_shows_no_private_text() {
+    let mut c = found();
+    c.server.has(own_note(&c.server), Some(101));
+    c.looks(NbkAction::Refresh);
+    let there = c.page().clone();
+    assert!(there.shows_private_text && text_of_page(&there).contains(SECRET));
+    let asked = |c: &Case| (c.server.asked.lock().unwrap().len(), c.app.asked());
+    let gone = |c: &Case, screen| {
+        assert_eq!(c.app.st.view.ui.screen, screen);
+        assert!(!text_of_page(c.page()).contains(SECRET) && !c.page().shows_private_text, "{screen:?}");
+        let [note] = &c.page().notes[..] else { panic!("{:?}", c.page()) };
+        assert_eq!((note.closed, note.text.as_str()), (Some(NbkClosed::NotYet), "Not opened yet."));
+        assert_eq!((&note.id, &c.page().name), (&there.notes[0].id, &there.name), "the rest stays");
+    };
+    for leave in [UiAction::NavBack, UiAction::SelectTab(ShellTab::Notes)] {
+        let before = asked(&c);
+        c.app.tap(leave);
+        gone(&c, Route::NbkList);
+        c.step();
+        gone(&c, Route::NbkList);
+        c.app.tap(NbkAction::Open(0));
+        assert!(*c.page() == there, "{:?}", c.page());
+        assert_eq!(asked(&c), before, "nothing is asked for");
+    }
+    c.app.tap(UiAction::SelectTab(ShellTab::Settings));
+    gone(&c, Route::Settings);
+    c.app.tap(NbkAction::Open(0));
+    // A page over it, and back.
+    c.looks(NbkAction::AddBitcoin);
+    gone(&c, Route::NbkAddBitcoin);
+    c.app.tap(UiAction::NavBack);
+    assert!(c.app.st.view.ui.screen == Route::NbkNotebook && text_of_page(c.page()).contains(SECRET) && c.page().shows_private_text);
+}
+
+/// The Notes tab, the start after the unlock, and every way back to the list of notebooks.
+#[test]
+fn the_list_of_notebooks_is_the_new_one_only_with_the_flag() {
+    for (on, list) in [(true, Route::NbkList), (false, Route::Notebooks)] {
+        let mut c = case(on);
+        c.erases();
+        assert_eq!(c.app.st.view.ui.screen, Route::Onboarding);
+        // The start of the app: it asks for the saved key by itself, and the answer opens the wallet.
+        c.app.st.begin_boot_saved_key_check();
+        c.app.st.apply_unlock_result(Ok(Some(PHRASE.to_string().into())));
+        c.app.effects();
+        assert_eq!(c.app.st.view.ui.screen, list, "after the unlock");
+        for tab in [ShellTab::Wallet, ShellTab::Settings] {
+            c.app.tap(UiAction::SelectTab(tab));
+            assert!(c.app.st.view.ui.screen != list);
+            c.app.tap(UiAction::SelectTab(ShellTab::Notes));
+            assert_eq!(c.app.st.view.ui.screen, list, "on: {on}");
+            c.app.tap(UiAction::SelectTab(tab));
+            c.app.tap(UiAction::NavBack);
+            assert_eq!(c.app.st.view.ui.screen, list, "back from {tab:?}, on: {on}");
+        }
+        for open in [NotebooksAction::SettingsOpen.into(), crate::Action::from(UiAction::OpenActivity)] {
+            c.app.tap(open);
+            assert!(c.app.st.view.ui.screen != list);
+            // Not Home, which leads to the list only as long as no old notebook is open.
+            assert_eq!(c.app.st.view.ui.return_screen, Route::Notebooks, "on: {on}");
+            c.app.tap(UiAction::NavBack);
+            assert_eq!(c.app.st.view.ui.screen, list, "back from a page over the list, on: {on}");
+        }
+        // Also while it is locked.
+        c.leaves();
+        c.app.tap(UiAction::SelectTab(ShellTab::Settings));
+        c.app.tap(UiAction::SelectTab(ShellTab::Notes));
+        assert_eq!(c.app.st.view.ui.screen, list, "locked, on: {on}");
+    }
+    // No phrase, no new notebooks: the new list would be empty for good.
+    let mut c = case(true);
+    c.app.st.notebooks_fp8 = None;
+    c.app.tap(UiAction::SelectTab(ShellTab::Notes));
+    assert_eq!(c.app.st.view.ui.screen, Route::Notebooks);
+}
+
+/// The views of a page say it by the server that is set.
+#[test]
+fn a_page_names_the_owners_node() {
+    let (mut c, _node) = loading_node();
+    let facts = Facts::default();
+    c.app.st.keys.nbk.rows.insert(0, Row { facts, looking: None });
+    let page = &mut c.app.st.keys.nbk.rows.get_mut(&0).unwrap().facts.page;
+    page.waits_for = vec![text::waits_for(NbkWhy::ServerProofWrong, NbkStops::Everything)];
+    page.set_notes(vec![NbkNote::sent_by(NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), NbkByYou::Nothing)]);
+    c.app.st.keys.nbk.list = NbkStatus::ServerUnreachable { own_node: true };
+    c.app.tap(NbkAction::Open(0));
+    assert_eq!(c.page().waits_for[0].notice.title, "Your node’s answers do not fit together");
+    assert_eq!(c.page().notes[0].row_detail, "Your node shows this notebook as closed.");
+    assert_eq!(c.list().new_text, "Your node does not answer, so it is not known which notebooks are used.");
 }
 
 /// The pages of writing, cards, contacts, a note and closing, from a fixture: all that the shell

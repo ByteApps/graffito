@@ -3,15 +3,18 @@
 //!
 //! No rest arm below: a new variant in the engine stops this from compiling.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use app_core::bitcoin;
 use app_core::derive::btc_network;
 use app_core::notebook_account::{Notebook, CHANGE};
-use app_core::notebook_scan::{NotebookScan, Whose};
+use app_core::notebook_scan::{NotebookScan, ScannedTx, Whose};
 use app_core::notebook_state as engine;
 use app_core::notebook_store as store;
+use app_core::notes_core::note_format::card_record::CardRecord;
 use app_core::notes_core::note_format::parse::{ParsedTx, Txid};
+use app_core::notes_core::note_format::read::Note;
+use app_core::notes_core::note_format::shape::Class;
 
 use crate::copy::notebooks as text;
 use crate::view::*;
@@ -46,6 +49,9 @@ pub(in crate::app) struct NotThere {
     /// What was final once: only after a search of the whole notebook, on a server that the owner
     /// chose.
     pub settled: Option<store::Missing>,
+    /// What each step was that was in a block and that the scan lacks now, as the last scan with it
+    /// says. Not on the disk: after a lock only the ids are left.
+    pub what: BTreeMap<Txid, (NbkSent, Vec<NbkPaid>)>,
 }
 
 impl NotThere {
@@ -55,6 +61,18 @@ impl NotThere {
             None => NbkGiveUp::AfterRestart,
             Some(versions) if versions.is_subset(&self.sent) => NbkGiveUp::Offered,
             Some(_) => NbkGiveUp::NotOffered,
+        }
+    }
+
+    /// Every own step that was in a block in the scan `before` and is not in the scan `now`.
+    pub fn keep_what(&mut self, before: Option<&NotebookScan>, now: &NotebookScan, notebook: &Notebook) {
+        self.what.retain(|id, _| !now.transactions.contains_key(id));
+        let Some(before) = before else { return };
+        let left = before.transactions.iter().filter(|(id, _)| !now.transactions.contains_key(*id));
+        for (id, there) in left.filter(|(_, there)| there.whose == Whose::Own && there.height.is_some()) {
+            if let Some(what) = meant(there, notebook) {
+                self.what.insert(*id, (what, paid(&there.tx, None, notebook, |script| before.is_own(script))));
+            }
         }
     }
 }
@@ -179,6 +197,21 @@ fn sent(as_: store::SentAs) -> NbkSent {
     }
 }
 
+/// What a step of the chain was. `None`: this version cannot read it.
+fn meant(step: &ScannedTx, notebook: &Notebook) -> Option<NbkSent> {
+    let (Class::Step { note, .. } | Class::End { note }) = &step.class else { return None };
+    match note {
+        Note::Public { .. } => Some(NbkSent::Public),
+        Note::SelfNote { password, .. } => Some(NbkSent::Myself { password: *password }),
+        Note::ContactNote { password, .. } | Note::PairNote { password, .. } => Some(NbkSent::ToContacts { password: *password }),
+        Note::UncheckedCard(_) => CardRecord::of(&step.tx, notebook.network()).map(|_| NbkSent::Card),
+        Note::CardHash(_) => Some(NbkSent::CardHash),
+        Note::Payment => Some(NbkSent::Payment),
+        Note::End => Some(NbkSent::End),
+        Note::NotANote | Note::CannotRead(_) => None,
+    }
+}
+
 fn why_lost(why: store::WhyLost) -> NbkWhyLost {
     match why {
         store::WhyLost::CoinSpent { confirmations } => NbkWhyLost::CoinSpent { confirmations },
@@ -299,15 +332,25 @@ impl FromBook {
             // "Speed up" is not offered before it does something.
             let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
             let (what_line, paid) = (text::sent_line(what).into(), whom(entry));
-            NbkWaiting { id: id_text(&id), what, what_line, paid, sent, text, give_up, offer }
+            let give_up_title = if give_up == NbkGiveUp::Offered { text::give_up_title(what).into() } else { String::new() };
+            NbkWaiting { id: id_text(&id), what, what_line, paid, sent, text, give_up, offer, give_up_title }
         };
         let card = |hash, known: Option<(u8, &str)>| {
             NbkCard { key: hex::encode(hash), number: known.map(|k| k.0), name: known.map_or(String::new(), |k| k.1.into()) }
+        };
+        let step = |id: &Txid| {
+            let known = not_there.what.get(id);
+            let line = known.map_or_else(String::new, |(what, paid)| text::missing_line(*what, paid));
+            NbkMissingStep { id: id_text(id), line, paid: known.map_or_else(Vec::new, |(_, paid)| paid.clone()) }
         };
         let missing = not_there.settled.as_ref().map_or_else(NbkMissing::default, |missing| NbkMissing {
             steps: missing.steps().iter().map(id_text).collect(),
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
             text: text::MISSING.into(),
+            title: text::MISSING_TITLE.into(),
+            step_lines: missing.steps().iter().map(step).collect(),
+            ask_title: text::LET_GO_TITLE.into(),
+            ask_text: text::LET_GO.into(),
         });
         FromBook {
             waiting: book.journal().iter().rev().map(waiting).collect(),
@@ -408,7 +451,8 @@ impl Facts {
 
     pub fn set_book(&mut self, from_book: FromBook) {
         let page = &mut self.page;
-        page.gone_cards_text = if from_book.gone_cards.is_empty() { String::new() } else { text::GONE_CARDS.into() };
+        let (title, text) = if from_book.gone_cards.is_empty() { ("", "") } else { (text::GONE_CARDS_TITLE, text::GONE_CARDS) };
+        (page.gone_cards_title, page.gone_cards_text) = (title.into(), text.into());
         FromBook { waiting: page.waiting, lost: page.lost, gone_cards: page.gone_cards, missing: page.missing } = from_book;
     }
 

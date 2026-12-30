@@ -70,6 +70,10 @@ pub(in crate::app) struct Notebooks {
     doing: BTreeSet<Act>,
     /// The notebook of the open page.
     shown: Option<u32>,
+    /// Its page is on the screen, as the views were filled last. Only then the opened private texts
+    /// are in them; [`Facts::page`] keeps those until the lock, so that nothing is asked for again
+    /// when the owner comes back.
+    page_open: bool,
     /// What "Add bitcoin" shows.
     adding: Option<Adding>,
     /// The rename dialog is about this one, and not about an old notebook.
@@ -181,6 +185,15 @@ impl State {
             forget_pages(&mut self.view);
             self.keys.nbk.forget();
             self.keys.nbk.about = about.clone();
+        }
+        // Wherever a wallet opens, a tab leads or back goes to the list of notebooks, it is this one.
+        // A wallet without a recovery phrase has no new notebooks: it stays with the old list.
+        if about.is_some() && self.view.ui.screen == Route::Notebooks {
+            self.view.ui.screen = Route::NbkList;
+        }
+        let page_open = self.view.ui.screen == Route::NbkNotebook;
+        if std::mem::replace(&mut self.keys.nbk.page_open, page_open) != page_open && self.keys.nbk.shown.is_some() {
+            self.keys.nbk.stale = true;
         }
         let unlocked = self.has_material() && !self.keys.material.is_away();
         if about.is_some() && !unlocked {
@@ -661,7 +674,7 @@ impl State {
         let stopped_there = nbk.more && matches!(status, NbkStatus::SearchStopped { .. });
         let notice = if stopped_there { text::more_notebooks() } else { text::list_notice(status) };
         let new_notebook = nbk.new_one(closed);
-        let new_text = text::new_text(new_notebook).into();
+        let new_text = text::name_server(text::new_text(new_notebook), own_node);
         let mut list = NbkListView { offered: true, status, notice, new_notebook, new_text, ..Default::default() };
         for row in nbk.rows.values() {
             let mut shown = row.facts.row.clone();
@@ -677,6 +690,10 @@ impl State {
             let mut page = row.facts.page.clone();
             if let Some(status) = closed.or(row.looking) {
                 set_status(&mut page, status);
+            }
+            page.name_server(own_node);
+            if !nbk.page_open {
+                page.close_private_texts();
             }
             page
         });

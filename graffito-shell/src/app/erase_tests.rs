@@ -164,6 +164,18 @@ fn a_new_wallet_after_a_left_key(door: usize, deletes_again: bool) -> App {
     app
 }
 
+/// The list of the new notebooks says it too.
+#[test]
+fn a_left_quantum_key_is_said_over_the_new_list() {
+    let mut app = launched(true, armor(7));
+    app.st.keys.nbk = crate::app::nbk::Notebooks::new(true);
+    quantum_delete_fails();
+    app.erase();
+    SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().keeps = true);
+    app.import(OTHER);
+    assert_eq!((app.st.view.ui.screen, app.status()), (Route::NbkList, copy::QUANTUM_KEY_LEFT));
+}
+
 #[test]
 fn a_new_wallet_deletes_the_quantum_key_an_erase_left() {
     for door in 0..3 {

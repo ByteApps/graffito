@@ -1142,6 +1142,7 @@ Views {
                 place_line: "Block 231,300",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "ca95c5ed4674c3b889903e60fee23b887faa6920c2f066e41eafa446fa132791",
@@ -1167,6 +1168,7 @@ Views {
                 place_line: "Block 231,299",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "89903e60fee23b887faa6920c2f066e41eafa446fa1327915831d4749b323ffb",
@@ -1197,6 +1199,7 @@ Views {
                 place_line: "Block 231,298",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "7faa6920c2f066e41eafa446fa1327915831d4749b323ffb79b39921ea1d102c",
@@ -1222,6 +1225,7 @@ Views {
                 place_line: "Block 231,297",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "1eafa446fa1327915831d4749b323ffb79b39921ea1d102c5c311a4c0b544c6f",
@@ -1252,6 +1256,7 @@ Views {
                 place_line: "Block 231,296",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "5831d4749b323ffb79b39921ea1d102c5c311a4c0b544c6f36d860cce95cfba9",
@@ -1277,6 +1282,7 @@ Views {
                 place_line: "Block 231,295",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "c1c1a6b1b4a115825d4f2c18e7ae010488a1baa1fb845b5a0a1e3f6cf13f4f5a",
@@ -1296,6 +1302,7 @@ Views {
                 place_line: "Block 231,290",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "5d4f2c18e7ae010488a1baa1fb845b5a0a1e3f6cf13f4f5aae10e6d56910e1c5",
@@ -1315,6 +1322,7 @@ Views {
                 place_line: "Block 231,289",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "88a1baa1fb845b5a0a1e3f6cf13f4f5aae10e6d56910e1c529a721ca0fa0d8a2",
@@ -1334,6 +1342,7 @@ Views {
                 place_line: "Block 231,288",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
         ],
         empty: NbkNotice {
@@ -1353,7 +1362,12 @@ Views {
             steps: [],
             cards: [],
             text: "",
+            title: "",
+            step_lines: [],
+            ask_title: "",
+            ask_text: "",
         },
+        gone_cards_title: "",
     },
     nbk_add_bitcoin: NbkAddBitcoinView {
         number: 0,
@@ -1747,6 +1761,7 @@ Views {
             place_line: "",
             block_time: None,
             unread: false,
+            row_detail_len: 0,
         },
         compared: NoContact,
         compare_button: "",

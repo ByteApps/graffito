@@ -453,6 +453,7 @@ fn sent_by(place: usize, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: Nb
         proven: sender.proven,
         from_line: sender.from_line,
         from_detail: sender.from_detail,
+        row_detail: sender.row_detail,
         ..n
     }
 }

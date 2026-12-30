@@ -11,8 +11,13 @@ pub const NO_NOTEBOOKS_YET: &str = "No notebooks yet";
 pub const COPY_ADDRESS: &str = "Copy address";
 pub const COPY_NEW_ADDRESS: &str = "Copy new address";
 pub const USE_OLD_ADDRESS: &str = "Use the old address anyway";
-pub const GONE_CARDS: &str = "These contact cards are not on the chain any more. Each may still arrive.";
-pub const MISSING: &str = "A search of the whole notebook did not find these. Let them go only if another server does not have them either. Your contacts may need your new contact card after that.";
+/// Not "did not arrive": one that the owner let go was in a block once.
+pub const GONE_CARDS_TITLE: &str = "Contact cards not on the chain";
+pub const GONE_CARDS: &str = "A search of the whole notebook did not find these cards. Each may still arrive.";
+pub const MISSING_TITLE: &str = "Not found in a full search";
+pub const MISSING: &str = "They were in a block before. Let them go only if another server does not have them either. Your contacts may need your new contact card after that.";
+pub const LET_GO_TITLE: &str = "Let these go?";
+pub const LET_GO: &str = "Ask another server first: it may have them. If you let them go, this notebook goes on without them, and your contacts may need your new contact card.";
 const EMPTY_NO_BITCOIN: &str =
     "This notebook has no bitcoin yet. Add some to write your first note. Each note costs a small network fee.";
 const EMPTY_WITH_BITCOIN: &str = "Each note costs a small network fee.";
@@ -59,6 +64,12 @@ pub(super) fn notice(title: &str, text: &str, way_out: NbkWayOut) -> NbkNotice {
         NbkWayOut::LookFurther => "Look for more",
     };
     NbkNotice { title: title.into(), text: text.into(), button: button.into(), way_out }
+}
+
+/// `text` of the new notebooks, as it is said of this server. The texts are written for "the server";
+/// only the owner's own node is "your node". Never for a text with a name or a note in it.
+pub fn name_server(text: &str, own_node: bool) -> String {
+    if own_node { text.replace("The server", "Your node").replace("the server", "your node") } else { text.into() }
 }
 
 /// The status in a few words, for a row of the list.
@@ -235,9 +246,7 @@ pub fn from_line(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou
 pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou) -> String {
     let picked = matches!(by_you, NbkByYou::Picked { .. });
     let mut out = match from {
-        NbkFrom::Contact { person, proof: NbkProof::ChainNamesAnotherCard } => {
-            format!("This note names another contact card. A reply goes to {}, not to that card.", person.name)
-        }
+        NbkFrom::Contact { person, proof: NbkProof::ChainNamesAnotherCard } => names_another_card(person),
         NbkFrom::Contact { proof: NbkProof::SenderProof | NbkProof::Chain, .. } | NbkFrom::Myself => String::new(),
         _ if picked => "You picked this name. The sender cannot be checked.".into(),
         NbkFrom::NotebookOf { person } | NbkFrom::NotOpen { notebook_of: Some(person) } => {
@@ -246,7 +255,20 @@ pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByY
         NbkFrom::SaysItIsFrom { .. } => "The sender cannot be checked.".into(),
         NbkFrom::Unknown | NbkFrom::NotOpen { notebook_of: None } => String::new(),
     };
-    let why = match not_sure {
+    let why = why_not_sure(not_sure);
+    if !out.is_empty() && !why.is_empty() {
+        out.push(' ');
+    }
+    out + why
+}
+
+fn names_another_card(person: &NbkPerson) -> String {
+    format!("This note names another contact card. A reply goes to {}, not to that card.", person.name)
+}
+
+/// The end of [`from_detail`]: no name is in it.
+pub fn why_not_sure(not_sure: Option<NbkNotSure>) -> &'static str {
+    match not_sure {
         None => "",
         Some(NbkNotSure::Waiting) => "Not proven before it is in a block.",
         Some(NbkNotSure::NotChecked) => "Not checked yet.",
@@ -255,11 +277,24 @@ pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByY
         Some(NbkNotSure::ChainEnded) => "The server shows this notebook as closed.",
         Some(NbkNotSure::SeveralContacts) => "It fits more than one of your contacts.",
         Some(NbkNotSure::NotOnChain) => "It does not come from the notebook of any contact card you have.",
-    };
-    if !out.is_empty() && !why.is_empty() {
-        out.push(' ');
     }
-    out + why
+}
+
+/// What a row of the notes says under [`from_line`]: of [`from_detail`] only what that line does not
+/// say in other words. That a name is not proven is in the line in every state, so nothing here has
+/// to say it.
+pub fn row_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>) -> String {
+    if let NbkFrom::Contact { person, proof: NbkProof::ChainNamesAnotherCard } = from {
+        return names_another_card(person);
+    }
+    match not_sure {
+        // "Not proven yet", "Not proven", "Says it’s from", or the owner's own word; and the row says "Pending".
+        None | Some(NbkNotSure::Waiting | NbkNotSure::NotChecked | NbkNotSure::NotOnChain) => "",
+        Some(
+            NbkNotSure::ServerContradictsItself | NbkNotSure::ChainBroken | NbkNotSure::ChainEnded | NbkNotSure::SeveralContacts,
+        ) => why_not_sure(not_sure),
+    }
+    .into()
 }
 
 pub fn kind_line(kind: NbkKind) -> &'static str {
@@ -323,6 +358,28 @@ pub fn paid_line(person: Option<&NbkPerson>, address: &str, n: u64) -> String {
         Some(person) => format!("{} to {}", sats(n), person.name),
         None if address.is_empty() => format!("{} to something without an address", sats(n)),
         None => format!("{} to {address}", sats(n)),
+    }
+}
+
+/// "Private note to Ana and Ben". Without the names if one of those it paid is not known by name:
+/// then [`NbkMissingStep::paid`] says it.
+pub fn missing_line(what: NbkSent, paid: &[NbkPaid]) -> String {
+    let names: Option<Vec<&str>> = paid.iter().map(|p| p.person.as_ref().map(|p| p.name.as_str())).collect();
+    let what = sent_line(what);
+    match names.as_deref() {
+        None | Some([]) => what.into(),
+        Some([one]) => format!("{what} to {one}"),
+        Some([all @ .., last]) => format!("{what} to {} and {last}", all.join(", ")),
+    }
+}
+
+/// The question before `NbkAction::GiveUp`. Under it stands [`waiting_text`].
+pub fn give_up_title(what: NbkSent) -> &'static str {
+    match what {
+        NbkSent::Public | NbkSent::ToContacts { .. } | NbkSent::Myself { .. } => "Give up this note?",
+        NbkSent::Card | NbkSent::CardHash => "Give up this contact card?",
+        NbkSent::Payment => "Give up this payment?",
+        NbkSent::End => "Give up closing this notebook?",
     }
 }
 

@@ -352,16 +352,20 @@ pub struct NbkNote {
     /// not say; then `place_line` is shown. A miner sets it, so it can be an hour or two off.
     pub block_time: Option<u64>,
     pub unread: bool,
+    /// What a row of the notes shows under `from_line`: the part of `from_detail` that the line does
+    /// not say already. Mostly empty. The note's own page and "About the sender" say all of it.
+    pub row_detail: String,
 }
 
 impl NbkNote {
     /// A note with all that is said of its sender, and nothing else yet. The one way to fill these
-    /// six fields, so that they cannot say different things.
+    /// seven fields, so that they cannot say different things.
     pub fn sent_by(from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou) -> Self {
         NbkNote {
             proven: from.is_proven(not_sure),
             from_line: text::from_line(&from, not_sure, &by_you),
             from_detail: text::from_detail(&from, not_sure, &by_you),
+            row_detail: text::row_detail(&from, not_sure),
             from,
             not_sure,
             by_you,
@@ -373,13 +377,23 @@ impl NbkNote {
     pub fn is_private_and_open(&self) -> bool {
         matches!(self.kind, NbkKind::Private { .. }) && self.closed.is_none()
     }
+
+    /// See [`NbkView::name_server`]. Only the reason at the end: a name stays as it is.
+    fn name_server(&mut self, own_node: bool) {
+        let why = text::why_not_sure(self.not_sure);
+        for said in [&mut self.from_detail, &mut self.row_detail] {
+            if let Some(before) = said.strip_suffix(why) {
+                *said = format!("{before}{}", text::name_server(why, own_node));
+            }
+        }
+    }
 }
 
 impl fmt::Debug for NbkNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let NbkNote {
             id, from, not_sure, by_you, proven, from_line, from_detail, kind, kind_line, closed, text, place, place_line,
-            block_time, unread,
+            block_time, unread, row_detail,
         } = self;
         f.debug_struct("NbkNote")
             .field("id", id)
@@ -397,6 +411,7 @@ impl fmt::Debug for NbkNote {
             .field("place_line", place_line)
             .field("block_time", block_time)
             .field("unread", unread)
+            .field("row_detail_len", &row_detail.len())
             .finish()
     }
 }
@@ -480,6 +495,9 @@ pub struct NbkWaiting {
     pub give_up: NbkGiveUp,
     /// `SendAgain` exactly while `sent` is false. Both open the review, which shows whom it pays.
     pub offer: NbkOffer,
+    /// The title of the question before `NbkAction::GiveUp`: "Give up this note?". `text` is under
+    /// it. Empty unless `give_up` is `Offered`.
+    pub give_up_title: String,
 }
 
 /// Why an own transaction was lost.
@@ -521,6 +539,26 @@ pub struct NbkCard {
     pub name: String,
 }
 
+/// One of [`NbkMissing::steps`]. `Debug` withholds to whom it went.
+#[derive(Clone, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NbkMissingStep {
+    /// The id of its transaction.
+    pub id: String,
+    /// "Private note to Ana", or only "Private note" if somebody it paid is no contact: see `paid`.
+    /// Empty: Graffito does not know any more what it was. Show the id then.
+    pub line: String,
+    /// As [`NbkWaiting::paid`].
+    pub paid: Vec<NbkPaid>,
+}
+
+impl fmt::Debug for NbkMissingStep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NbkMissingStep { id, line, paid } = self;
+        f.debug_struct("NbkMissingStep").field("id", id).field("line_len", &line.len()).field("paid", paid).finish()
+    }
+}
+
 /// What the book of the notebook has and a search of the whole notebook did not find.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -530,6 +568,13 @@ pub struct NbkMissing {
     pub cards: Vec<NbkCard>,
     /// Empty: nothing is missing.
     pub text: String,
+    /// Over `text`.
+    pub title: String,
+    /// One for each of `steps`, in their order.
+    pub step_lines: Vec<NbkMissingStep>,
+    /// The question before `NbkAction::LetGoMissing`.
+    pub ask_title: String,
+    pub ask_text: String,
 }
 
 /// What a notebook waits for. In this order: what the last refresh found, the own contact cards,
@@ -625,9 +670,30 @@ pub struct NbkView {
     /// Empty: none.
     pub gone_cards_text: String,
     pub missing: NbkMissing,
+    /// Over `gone_cards_text`. Empty: none.
+    pub gone_cards_title: String,
 }
 
 impl NbkView {
+    /// "Your node" in place of "the server", if it is the owner's own.
+    pub fn name_server(&mut self, own_node: bool) {
+        self.notes.iter_mut().for_each(|note| note.name_server(own_node));
+        for NbkWaitsFor { notice, .. } in &mut self.waits_for {
+            notice.title = text::name_server(&notice.title, own_node);
+            notice.text = text::name_server(&notice.text, own_node);
+        }
+    }
+
+    /// The private notes as they are before they are opened.
+    pub fn close_private_texts(&mut self) {
+        let mut notes = std::mem::take(&mut self.notes);
+        for note in notes.iter_mut().filter(|note| note.is_private_and_open()) {
+            note.closed = Some(NbkClosed::NotYet);
+            note.text = text::note_text(note.kind, note.closed, "");
+        }
+        self.set_notes(notes);
+    }
+
     /// Sets the notes, and with them [`Self::shows_private_text`]. The one way to set either.
     pub fn set_notes(&mut self, notes: Vec<NbkNote>) {
         self.shows_private_text = notes.iter().any(NbkNote::is_private_and_open);

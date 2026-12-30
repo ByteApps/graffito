@@ -248,7 +248,7 @@ pub fn on_set_coins_segment(&mut self, seg: String) {
 
 pub fn on_open_activity(&mut self) {
         println!("cb: open-activity");
-        self.view.ui.return_screen = if self.view.ui.screen == Route::Notebooks { Route::Notebooks } else { Route::Home };
+        self.view.ui.return_screen = if matches!(self.view.ui.screen, Route::Notebooks | Route::NbkList) { Route::Notebooks } else { Route::Home };
         self.update_activity();
         self.view.ui.status = "".into();
         self.view.ui.screen = Route::Activity;
