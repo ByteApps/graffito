@@ -45,6 +45,8 @@ pub(in crate::app) struct Known {
     /// The one in use.
     pub card: Card,
     pub hash: CardHash,
+    /// All that this contact ever had: a mark names one of them.
+    pub cards: Vec<CardHash>,
     pub words: NbkCheckWords,
     pub compared: bool,
     pub stopped: bool,
@@ -84,6 +86,8 @@ pub(in crate::app) struct CardGiven {
 pub(in crate::app) enum Given {
     Text(Secret),
     File(Vec<u8>),
+    /// The one behind this note of the notebook that looks.
+    BehindNote(Txid),
 }
 
 /// What became of it.
@@ -149,6 +153,7 @@ impl Held {
                 number: contact.number,
                 name: self.now.name(contact.number)?.into(),
                 hash,
+                cards: contact.cards.iter().map(|held| held.card.card.hash(&held.card.origin)).collect(),
                 words: NbkCheckWords::of(short_code_words(&hash)),
                 compared: contact.is_compared(),
                 stopped: contact.is_stopped(),
@@ -274,14 +279,23 @@ impl Open {
 
     fn judge(&self, server: &Server<'_>, number: u32, turn: u64, given: &Given, whose: Option<u32>) -> Result<CardLook, Trouble> {
         let (net, people) = (self.net(server), self.people()?);
+        let behind = match given {
+            Given::BehindNote(note) => match self.card_of_note(server, number, note)? {
+                Ok(card) => Some(card),
+                Err(why) => return Ok(CardLook::NotAccepted(why)),
+            },
+            Given::Text(_) | Given::File(_) => None,
+        };
         let mut walks = {
             let held = &mut self.vault()?.people;
             held.asks = None;
             held.walks.remove(&number).unwrap_or_default()
         };
-        let given = match given {
-            Given::Text(text) => engine::Given::Text(text.as_str().trim()),
-            Given::File(file) => engine::Given::File(file),
+        let given = match (given, &behind) {
+            (_, Some(card)) => engine::Given::Card(card),
+            (Given::Text(text), None) => engine::Given::Text(text.as_str().trim()),
+            (Given::File(file), None) => engine::Given::File(file),
+            (Given::BehindNote(_), None) => return Err(Trouble::NoAnswer), // it has one here
         };
         let whose = whose.map_or(For::NewContact(people.next_number()), For::Contact);
         let looked = self.outside(number, |held| {
@@ -345,12 +359,14 @@ impl Open {
         }
     }
 
-    /// Something waits for a [`Job::Card`] or a [`Job::ReviewCard`] that ended before it came.
+    /// Something waits for one of these jobs that ended before it came.
     pub fn has_card_job(&self, job: Job) -> bool {
         let said = self.says();
         match job {
             Job::Card(_) => said.card.is_some(),
             Job::ReviewCard(_) => said.new_card.is_some(),
+            Job::Password(_) => said.typed.is_some(),
+            Job::Behind(_) => said.behind.is_some(),
             _ => false,
         }
     }

@@ -3,12 +3,15 @@
 //!
 //! No rest arm below: a new variant in the engine stops this from compiling.
 
+use std::collections::BTreeMap;
+
 use app_core::bitcoin;
 use app_core::derive::btc_network;
 use app_core::notebook_account::{Notebook, CHANGE};
 use app_core::notebook_scan::{NotebookScan, Whose};
 use app_core::notebook_state as engine;
 use app_core::notebook_store as store;
+use app_core::notes_core::note_format::card::CardHash;
 use app_core::notes_core::note_format::card_record::Present;
 use app_core::notes_core::note_format::parse::{ParsedTx, Txid};
 
@@ -29,6 +32,9 @@ pub(in crate::app) struct Facts {
     /// or it is not known. With the name on that card.
     pub proof: NbkSenderProof,
     pub own_card: Option<(bool, String)>,
+    /// By [`NbkNote::id`], what the owner says of the sender: whether the note named the contact then,
+    /// and the card of the contact. Who has that card is looked up when the note is shown.
+    pub marks: BTreeMap<String, (bool, CardHash)>,
 }
 
 /// What the book alone says, and no server.
@@ -132,7 +138,7 @@ fn not_sure(why: engine::NotSure) -> NbkNotSure {
     }
 }
 
-fn closed(why: engine::Closed) -> NbkClosed {
+pub(in crate::app) fn closed(why: engine::Closed) -> NbkClosed {
     match why {
         engine::Closed::Locked => NbkClosed::Locked,
         engine::Closed::PasswordNeeded => NbkClosed::PasswordNeeded,
@@ -208,8 +214,7 @@ fn note(row: &engine::NoteRow, scan: &NotebookScan, opened: Option<&str>) -> Nbk
         engine::What::End => (NbkKind::End, None, ""),
         engine::What::CannotRead => (NbkKind::CannotRead, None, ""),
     };
-    // A mark counts only for the contact whose card is saved with it: without that it would follow
-    // the name. Nothing sets one yet, so it is of nobody.
+    // The mark of the owner comes with the names: see [`Facts::marks`].
     let by_you = NbkByYou::Nothing;
     let place = place(row.place);
     NbkNote {
@@ -224,6 +229,18 @@ fn note(row: &engine::NoteRow, scan: &NotebookScan, opened: Option<&str>) -> Nbk
         place_line: text::place_line(place),
         ..NbkNote::sent_by(from(&row.sender), row.not_sure.map(not_sure), by_you)
     }
+}
+
+/// All that is said of its sender, in a note that is there: the six fields of [`NbkNote::sent_by`].
+pub(in crate::app) fn set_sender(note: &mut NbkNote, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou) {
+    let NbkNote { from, not_sure, by_you, proven, from_line, from_detail, .. } = NbkNote::sent_by(from, not_sure, by_you);
+    (note.from, note.not_sure, note.by_you, note.proven) = (from, not_sure, by_you, proven);
+    (note.from_line, note.from_detail) = (from_line, from_detail);
+}
+
+/// A mark that was saved without a card is of nobody: it would follow the name.
+fn mark(marks: &store::Marks) -> Option<(bool, CardHash)> {
+    marks.sender.map(|card| (marks.verified_by_you, card))
 }
 
 /// Bitcoin that no transaction spends, waiting payments to the notebook with it.
@@ -411,13 +428,47 @@ impl Facts {
             None => NbkStatus::UpToDate,
         };
         let mut facts = Facts::new(index, Some((scan, notes)), status);
-        facts.row.unread = Some(facts.page.notes.iter().filter(|n| n.unread).count() as u32);
+        facts.marks = state.notes.iter().filter_map(|row| Some((id_text(&row.txid), mark(&row.marks)?))).collect();
+        facts.count_unread();
         let page = &mut facts.page;
         page.unfinished = state.unfinished;
         page.waits_for = waits_for.into_iter().map(|(why, stops)| text::waits_for(why, stops)).collect();
         page.can_add_bitcoin = true;
         facts.set_book(from_book);
         facts
+    }
+
+    fn count_unread(&mut self) {
+        self.row.unread = Some(self.page.notes.iter().filter(|n| n.unread).count() as u32);
+    }
+
+    /// What the book has of one note now.
+    pub fn set_marks(&mut self, id: &str, marks: &store::Marks) {
+        if let Some(note) = self.page.notes.iter_mut().find(|note| note.id == id) {
+            note.unread &= !marks.read;
+        }
+        match mark(marks) {
+            Some(mark) => drop(self.marks.insert(id.into(), mark)),
+            None => drop(self.marks.remove(id)),
+        }
+        if self.row.unread.is_some() {
+            self.count_unread();
+        }
+    }
+
+    /// A private note was tried with a password: its text, or why it is closed all the same. Who sent
+    /// it only a refresh says, and until then that is not checked.
+    pub fn set_text(&mut self, id: &str, what: Result<String, NbkClosed>) {
+        let mut notes = std::mem::take(&mut self.page.notes);
+        if let Some(note) = notes.iter_mut().find(|note| note.id == id && matches!(note.kind, NbkKind::Private { .. })) {
+            note.closed = what.as_ref().err().copied();
+            note.text = text::note_text(note.kind, note.closed, what.as_deref().unwrap_or_default());
+            if let (Ok(_), NbkFrom::NotOpen { notebook_of }) = (&what, &note.from) {
+                let from = notebook_of.clone().map_or(NbkFrom::Unknown, |person| NbkFrom::NotebookOf { person });
+                set_sender(note, from, Some(NbkNotSure::NotChecked), NbkByYou::Nothing);
+            }
+        }
+        self.page.set_notes(notes);
     }
 
     pub fn set_book(&mut self, from_book: FromBook) {
@@ -453,5 +504,6 @@ impl Facts {
         (self.row.newest, self.row.unread) = (NbkNewest::NotKnown, None);
         self.row.snippet.clear();
         self.own_card = None; // its name; the book says it again
+        self.marks.clear();
     }
 }

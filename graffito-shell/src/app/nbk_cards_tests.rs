@@ -9,6 +9,10 @@ use app_core::notes_core::note_format::parse::ParsedTx;
 use super::acts::allow;
 use super::*;
 
+/// The page of one note.
+#[path = "nbk_note_tests.rs"]
+mod note;
+
 /// Somebody else.
 const THEIRS: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 /// And one who copies.
@@ -822,7 +826,7 @@ fn a_note_has_the_name_of_a_contact_and_no_proof_by_it() {
         NbkFrom::NotOpen { notebook_of: Some(person) },
     ] {
         let mut note = NbkNote::sent_by(named, None, NbkByYou::Nothing);
-        c.app.st.keys.nbk.cards.name_sender(&mut note);
+        c.app.st.keys.nbk.cards.name_sender(&mut note, None);
         assert!(matches!(note.from, NbkFrom::Unknown | NbkFrom::NotOpen { notebook_of: None }) && !note.proven);
         assert!(!note.from_line.contains("friend") && !note.from_detail.contains("friend"));
     }

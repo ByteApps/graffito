@@ -5,8 +5,6 @@
 //! with its cards, the look by its number. "Compared" comes only from the owner's tap, and what is
 //! shown of a contact is what was saved. What a page holds goes when it is left
 //! ([`State::settle_cards`]) and at a lock.
-//!
-//! Who sent a note has names here, and no marks and no page of its own yet.
 
 use app_core::notebook_cards::NotAccepted;
 use app_core::notebook_store::clean_contact_name;
@@ -15,6 +13,7 @@ use app_core::notes_core::note_format::contact::PlacedCard;
 use app_core::notes_core::note_format::hand_over::CardPointer;
 
 use super::super::nbk_card_facts::{not_accepted, other_in};
+use super::super::nbk_facts::set_sender;
 use super::super::nbk_work::{CardGiven, CardLook, GivenCard, Known, NewCardWanted, OwnCardPage, People};
 use super::write::Person;
 use super::*;
@@ -47,6 +46,8 @@ struct Adding {
     name: Secret,
     /// Why the last tap on "add" did nothing.
     bad_name: bool,
+    /// It was behind a note.
+    behind_note: bool,
 }
 
 /// The page of one contact.
@@ -117,20 +118,55 @@ impl Cards {
         self.known(number).map(|known| NbkPerson { contact: number, name: known.name.clone() })
     }
 
-    /// Puts the names to who sent a note. Somebody who is no contact any more is nobody.
-    pub fn name_sender(&self, note: &mut NbkNote) {
-        let from = match &note.from {
-            NbkFrom::Myself | NbkFrom::Unknown | NbkFrom::NotOpen { notebook_of: None } => return,
-            NbkFrom::Contact { person, proof } => self.person(person.contact).map(|person| NbkFrom::Contact { person, proof: *proof }),
-            NbkFrom::NotebookOf { person } => self.person(person.contact).map(|person| NbkFrom::NotebookOf { person }),
-            NbkFrom::SaysItIsFrom { person } => self.person(person.contact).map(|person| NbkFrom::SaysItIsFrom { person }),
-            NbkFrom::NotOpen { notebook_of: Some(person) } => Some(NbkFrom::NotOpen { notebook_of: self.person(person.contact) }),
+    /// Puts the names to who sent a note, and what the owner says of it. Somebody who is no contact any
+    /// more is nobody, also in a mark.
+    pub fn name_sender(&self, note: &mut NbkNote, mark: Option<&(bool, CardHash)>) {
+        let named = sender_in(&note.from).map(|person| person.contact);
+        let person = named.and_then(|contact| self.person(contact));
+        let from = match (&note.from, person) {
+            (NbkFrom::Myself, _) => NbkFrom::Myself,
+            (NbkFrom::NotOpen { .. }, person) => NbkFrom::NotOpen { notebook_of: person },
+            (NbkFrom::Contact { proof, .. }, Some(person)) => NbkFrom::Contact { person, proof: *proof },
+            (NbkFrom::NotebookOf { .. }, Some(person)) => NbkFrom::NotebookOf { person },
+            (NbkFrom::SaysItIsFrom { .. }, Some(person)) => NbkFrom::SaysItIsFrom { person },
+            (NbkFrom::Unknown | NbkFrom::Contact { .. } | NbkFrom::NotebookOf { .. } | NbkFrom::SaysItIsFrom { .. }, _) => NbkFrom::Unknown,
         };
-        let not_sure = note.not_sure.filter(|_| from.is_some());
-        let said = NbkNote::sent_by(from.unwrap_or(NbkFrom::Unknown), not_sure, note.by_you.clone());
-        let NbkNote { from, not_sure, by_you, proven, from_line, from_detail, .. } = said;
-        (note.from, note.not_sure, note.by_you, note.proven) = (from, not_sure, by_you, proven);
-        (note.from_line, note.from_detail) = (from_line, from_detail);
+        let not_sure = note.not_sure.filter(|_| named.is_none() || sender_in(&from).is_some());
+        let marked = mark.and_then(|(verified, card)| {
+            let known = self.people.all.iter().find(|known| known.cards.contains(card))?;
+            Some((*verified, self.person(known.number)?))
+        });
+        let by_you = match marked {
+            None => NbkByYou::Nothing,
+            Some((true, person)) if named == Some(person.contact) => NbkByYou::Verified,
+            Some((_, person)) => NbkByYou::Picked { person },
+        };
+        set_sender(note, from, not_sure, by_you);
+    }
+
+    /// Whether the owner compared the words of the contact that the note names.
+    pub fn compared_sender(&self, note: &NbkNote) -> NbkCompared {
+        sender_in(&note.from).and_then(|person| self.known(person.contact)).map_or(NbkCompared::NoContact, compared)
+    }
+
+    pub fn everybody(&self) -> Vec<NbkPerson> {
+        let mut all: Vec<_> = self.people.all.iter().filter_map(|known| self.person(known.number)).collect();
+        all.sort_by_key(|person| (person.name.to_lowercase(), person.contact));
+        all
+    }
+
+    /// The one in use.
+    pub fn card_of(&self, contact: u32) -> Option<CardHash> {
+        self.known(contact).map(|known| known.hash)
+    }
+}
+
+/// Whom a note names, proven or not.
+fn sender_in(from: &NbkFrom) -> Option<&NbkPerson> {
+    match from {
+        NbkFrom::Myself | NbkFrom::Unknown | NbkFrom::NotOpen { notebook_of: None } => None,
+        NbkFrom::Contact { person, .. } | NbkFrom::NotebookOf { person } | NbkFrom::SaysItIsFrom { person }
+        | NbkFrom::NotOpen { notebook_of: Some(person) } => Some(person),
     }
 }
 
@@ -233,7 +269,7 @@ impl State {
     }
 
     /// A job for cards, with what it is about already said. Without a server its answer comes now.
-    fn start_card_job(&mut self, job: Job) {
+    pub(super) fn start_card_job(&mut self, job: Job) {
         if self.base_url().is_none() {
             self.card_job_without_answer(job);
         } else if !self.keys.nbk.busy.contains(&job) {
@@ -271,6 +307,7 @@ impl State {
                     self.card_looked(turn, CardLook::NotAccepted(why));
                 }
             }
+            Job::Behind(_) => self.note_without_answer(job),
             _ => {}
         }
     }
@@ -478,7 +515,7 @@ impl State {
         nbk.shown.filter(|number| nbk.rows.contains_key(number)).or_else(|| nbk.rows.keys().next().copied())
     }
 
-    fn open_adding(&mut self, whose: Option<u32>) {
+    pub(super) fn open_adding(&mut self, whose: Option<u32>) {
         let cards = &mut self.keys.nbk.cards;
         if whose.is_some_and(|number| cards.known(number).is_none()) {
             return;
@@ -491,8 +528,9 @@ impl State {
             looking: false,
             name: Secret::default(),
             bad_name: false,
+            behind_note: false,
         });
-        self.view.ui.screen = Route::NbkAddContact;
+        (self.view.ui.return_screen, self.view.ui.screen) = (Route::NbkContacts, Route::NbkAddContact);
     }
 
     fn look_at_text(&mut self, given: Secret) {
@@ -538,12 +576,18 @@ impl State {
     }
 
     fn look_at_given(&mut self, given: GivenCard, text: Secret) {
-        let Some(reader) = self.reader() else { return }; // the page says that there is no notebook
+        if let Some(reader) = self.reader() { // else the page says that there is no notebook
+            self.look_at_given_with(reader, given, text);
+        }
+    }
+
+    pub(super) fn look_at_given_with(&mut self, reader: u32, given: GivenCard, text: Secret) {
         let nbk = &mut self.keys.nbk;
         let turn = nbk.write.next_turn();
         let Some(adding) = &mut nbk.cards.adding else { return };
         (adding.turn, adding.looking, adding.looked, adding.bad_name) = (turn, true, None, false);
         (adding.text, adding.name) = (text, Secret::default());
+        adding.behind_note = matches!(given, GivenCard::BehindNote(_));
         let whose = adding.whose;
         nbk.says(|open| open.says_card_given(CardGiven { turn, given, whose }));
         self.start_card_job(Job::Card(reader));
@@ -665,7 +709,9 @@ impl State {
 
     fn open_comparing(&mut self, number: u32) {
         let from = self.view.ui.screen;
-        if from == Route::NbkContact && self.keys.nbk.cards.page.as_ref().is_some_and(|page| page.number == number) {
+        let note = &self.view.nbk_note_page;
+        let of_note = from == Route::NbkNotePage && !note.compare_button.is_empty() && sender_in(&note.note.from).is_some_and(|person| person.contact == number);
+        if of_note || from == Route::NbkContact && self.keys.nbk.cards.page.as_ref().is_some_and(|page| page.number == number) {
             self.keys.nbk.cards.comparing = Some(number);
             (self.view.ui.return_screen, self.view.ui.screen) = (from, Route::NbkCompare);
         }
@@ -679,6 +725,11 @@ impl State {
         // The page says what is saved, and not what was tapped.
         self.view.ui.screen = Route::NbkContact;
         match said {
+            NbkWordsSaid::Match if self.view.ui.return_screen == Route::NbkNotePage => self.view.ui.screen = Route::NbkNotePage,
+            NbkWordsSaid::Differ if self.keys.nbk.cards.page.is_none() => self.open_contact(number),
+            _ => {}
+        }
+        match said {
             NbkWordsSaid::Match => {
                 self.beside("nbk-contact", move |open| open.people_say(|people| people.code_was_compared(number, &hash)));
             }
@@ -687,7 +738,10 @@ impl State {
     }
 
     fn write_to(&mut self, number: u32) {
-        let on_page = self.view.ui.screen == Route::NbkContact && self.keys.nbk.cards.known(number).is_some();
+        let note = &self.view.nbk_note_page;
+        let of_note = self.view.ui.screen == Route::NbkNotePage && !note.about.write_button.is_empty()
+            && sender_in(&note.note.from).is_some_and(|person| person.contact == number);
+        let on_page = (of_note || self.view.ui.screen == Route::NbkContact) && self.keys.nbk.cards.known(number).is_some();
         let Some(reader) = self.reader().filter(|_| on_page) else { return };
         self.keys.nbk.shown = Some(reader);
         self.on_write(NbkAction::WriteNote);
@@ -928,6 +982,10 @@ impl Cards {
             };
         }
         (view.title, view.text) = text::looked(&looked, same.as_ref().map(|person| person.name.as_str()));
+        if adding.behind_note && looked == NbkLooked::Asks {
+            view.text = text::card_behind_note(same.as_ref().map(|_| view.text.as_str()));
+            view.leave_button = text::BACK_TO_NOTE.into();
+        }
         (view.whose, view.looked, view.same_name) = (whose, looked, same);
         view
     }

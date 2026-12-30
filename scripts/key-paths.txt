@@ -151,6 +151,9 @@ graffito-shell/src/app/nbk_own.rs
 graffito-shell/src/app/nbk_people.rs
 graffito-shell/src/app/nbk_card_facts.rs
 graffito-shell/src/app/nbk_cards_tests.rs
+graffito-shell/src/app/nbk_note.rs
+graffito-shell/src/app/nbk_open.rs
+graffito-shell/src/app/nbk_note_tests.rs
 # The setting that puts the system prompt before the boot read of the saved key, here and through the bridge.
 graffito-shell/src/app/ask_to_unlock_tests.rs
 graffito-ffi/src/ask_to_unlock_tests.rs

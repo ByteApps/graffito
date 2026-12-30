@@ -76,6 +76,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             // before is there any more, so `Send` then sends nothing.
             | NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_)
             | NbkAction::ReviewCard | NbkAction::SendStep(_)
+            // They open a note, or write in the book of its notebook.
+            | NbkAction::OpenWithPassword(..) | NbkAction::MarkVerified(..) | NbkAction::MarkFrom(..) | NbkAction::Unmark(_)
             // They read the own card, or write in the book.
             | NbkAction::OwnCard | NbkAction::SaveCardFile | NbkAction::SetSenderProof(_) | NbkAction::AnswerCard(..)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
         Action::AccountPicker(AccountPickerAction::AccountsPage(_)) => other_accounts,
@@ -150,11 +152,9 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | NbkAction::OpenContact(_) | NbkAction::SaveContactName(_) | NbkAction::RemoveContact(_)
             | NbkAction::CompareWords(_) | NbkAction::WordsSaid(..) | NbkAction::AnswerContact(..)
             | NbkAction::WriteTo(_) | NbkAction::OpenNote(_) | NbkAction::AboutSender(..)
-            | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..) | NbkAction::MarkVerified(..)
-            | NbkAction::MarkFrom(..) | NbkAction::Unmark(_) | NbkAction::CloseNotebook
+            | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..) | NbkAction::CloseNotebook
             | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_) | NbkAction::ReviewClose
-            | NbkAction::ReceivedSats | NbkAction::MoveReceived | NbkAction::AllBitcoin
-            | NbkAction::OpenWithPassword(..))
+            | NbkAction::ReceivedSats | NbkAction::MoveReceived | NbkAction::AllBitcoin)
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)

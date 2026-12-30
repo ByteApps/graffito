@@ -11,9 +11,8 @@
 //! What is proven about the sender of a note is [`NbkNote::proven`] and nothing here: a contact
 //! whose words were compared, a mark of the owner and a card behind a note do not prove it.
 //!
-//! `app/nbk_cards.rs` fills those of the own card and of contacts. Who sent a note and closing are only
-//! in fixtures yet.
-//! A lock already empties them (`app/nbk.rs`).
+//! `app/nbk_cards.rs` fills those of the own card and of contacts, `app/nbk_note.rs` that of one note.
+//! Closing and the bitcoin of all are only in fixtures yet. A lock empties all of them (`app/nbk.rs`).
 
 use super::nbk_write::NoticeShape;
 use super::{

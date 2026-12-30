@@ -418,6 +418,7 @@ pub fn card_question(ask: NbkCardAsk, notebook: &str, cards: Vec<NbkCard>) -> Nb
 // --- somebody else's card ---
 
 pub const ADD_CONTACT: &str = "Add contact";
+pub const BACK_TO_NOTE: &str = "Back to note";
 pub const DONT_ADD: &str = "Don’t add";
 pub const DO_THEY_MATCH: &str = "Do the words match?";
 pub const NAME_ON_CARD: &str = "The name written on the card. You can change it.";
@@ -568,6 +569,13 @@ pub fn looked(what: &NbkLooked, same_name: Option<&str>) -> (String, String) {
     }
 }
 
+/// Instead of the text of [`looked`], for a card that was behind a note. `same_name`: what is said
+/// because a contact has that name.
+pub fn card_behind_note(same_name: Option<&str>) -> String {
+    const BEHIND: &str = "Not a contact of yours. This card was behind a note, and anyone can write any name on a card. This card does not prove who sent the note.";
+    same_name.map_or(BEHIND.into(), |text| format!("{BEHIND} {text}"))
+}
+
 // --- contacts ---
 
 pub const COMPARE_WORDS: &str = "Compare words";
@@ -650,6 +658,8 @@ pub fn contact_answer(answer: NbkContactAnswer) -> &'static str {
 pub const WHO_SENT: &str = "Who sent this note?";
 pub const ONLY_THIS_NOTE: &str = "Only this note is marked. The app cannot check your choice.";
 pub const SENT_FROM: &str = "Sent from this address";
+
+pub const MARK_NOT_SAVED: &str = "The mark was not saved.";
 
 pub fn mark_button(mark: NbkMark) -> &'static str {
     match mark {

@@ -32,7 +32,7 @@ use super::pending::{post, Poster};
 use super::seed_cell::WeakCell;
 use super::State;
 use crate::view::{
-    NbkNoCard, NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkStepReviewView, NbkWhyNoNew,
+    NbkCardBehind, NbkNoCard, NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkStepReviewView, NbkWhyNoNew,
 };
 
 /// What the owner does with a notebook.
@@ -54,6 +54,11 @@ pub(in crate::app) use people::{CardGiven, CardLook, Given as GivenCard, Known, 
 #[path = "nbk_own.rs"]
 mod own;
 pub(in crate::app) use own::{NewCardWanted, OwnCardPage};
+
+/// One note: its password, the card behind it, and the owner's marks.
+#[path = "nbk_open.rs"]
+mod note;
+pub(in crate::app) use note::{Tried, Typed};
 
 /// How often a scan is made again because the book changed or a card was not found.
 const TRIES: usize = 3;
@@ -99,6 +104,10 @@ pub(in crate::app) enum Job {
     ReviewCard(u32),
     /// Looks at the card of [`Open::says_card_given`] with this notebook.
     Card(u32),
+    /// Opens a note with the password of [`Open::says_password`]. It asks no server.
+    Password(u32),
+    /// Looks for the card behind the note of [`Open::says_behind`].
+    Behind(u32),
 }
 
 /// Why a job, or a part of it, did not end as it should.
@@ -190,6 +199,11 @@ pub(in crate::app) enum News {
     /// What became of a card that was given, by the number of that look.
     CardLooked(u64, Box<CardLook>),
     CardAdded(u64, u32),
+    /// What came of a password, by the number of that try.
+    Tried { number: u32, turn: u64, note: Txid, tried: Tried },
+    Behind(u64, NbkCardBehind),
+    /// A mark of the owner was not saved.
+    NotMarked,
     OwnCard(u32, Box<OwnCardPage>),
     /// What came of a [`NewCardWanted`], by its number.
     CardReviewed(u64, Result<Box<NbkStepReviewView>, NbkNoCard>),
@@ -354,6 +368,10 @@ struct Said {
     /// A card that somebody gave to the owner.
     card: Option<CardGiven>,
     new_card: Option<NewCardWanted>,
+    /// The password of a note, only until a job takes it.
+    typed: Option<Typed>,
+    /// The note whose card is looked for, with the number of that look.
+    behind: Option<(u64, Txid)>,
 }
 
 /// What a scan starts from. Nothing of it is secret.
@@ -514,6 +532,8 @@ impl Open {
             Job::OwnCard(number) => self.own_card(server, number),
             Job::ReviewCard(_) => self.review_card(server),
             Job::Card(number) => self.look_at_cards(server, number),
+            Job::Password(number) => self.try_passwords(number),
+            Job::Behind(number) => self.look_behind(server, number),
             Job::Create => {
                 self.say(News::Made(self.create(server)));
                 return;
@@ -538,6 +558,7 @@ impl Open {
             (Job::Card(_), _) => self.no_look_at_card(),
             (Job::One { number, .. } | Job::Write(number), Some(status)) => self.say(News::Failed(number, status)),
             (Job::One { .. } | Job::Write(_), None) => {}
+            (Job::Password(_) | Job::Behind(_), _) => {} // its end says it
         }
     }
 
@@ -1196,3 +1217,5 @@ fn after_the_book() {
 pub(in crate::app) use send::AfterSave;
 #[cfg(test)]
 pub(in crate::app) use people::chain_now;
+#[cfg(test)]
+pub(in crate::app) use note::WhileOpening;
