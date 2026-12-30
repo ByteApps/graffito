@@ -75,8 +75,14 @@ pub(crate) fn write_now(world: &World, app: &mut App, note: &NewNote<'_>) -> Res
 
 /// The person confirms, and the network has it.
 pub(crate) fn sends(world: &mut World, app: &mut App, note: Prepared, at: Where) -> Txid {
+    sends_beside(world, app, note, at, &[])
+}
+
+/// The person said yes to this one although `lost` may still arrive.
+pub(crate) fn sends_beside(world: &mut World, app: &mut App, note: Prepared, at: Where, lost: &[Txid]) -> Txid {
     let id = crate::chain::places::txid_from_hex(note.facts().txid()).unwrap();
-    let bytes = note.send(&mut app.book, keys(app.n)).unwrap().into_bytes();
+    let agreed = Agreed { lost, high_fee: None };
+    let bytes = note.send_agreed(&mut app.book, keys(app.n), &agreed).unwrap().into_bytes();
     // The next start of the app knows of it already.
     assert_eq!(app.open_again().journal().last().unwrap().txid(), id);
     check_with_bitcoin(world, &bytes);
@@ -1344,7 +1350,7 @@ fn own_notes_that_a_server_hides_have_a_way_out() {
     assert_eq!(told_first, Refusal::Store(StoreError::TellFirst));
     app.book.told(keys(ANA), &[young]).unwrap();
     let note = write_now(&empty, &mut app, &public("again")).unwrap();
-    sends(&mut empty, &mut app, note, None);
+    sends_beside(&mut empty, &mut app, note, None, &[young]);
 }
 
 /// Only what is missing goes. The rest stays, and another question comes first.

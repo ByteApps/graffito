@@ -135,6 +135,8 @@ struct Reviewed {
     number: u32,
     /// The cards that it was sealed for, by contact.
     cards: Vec<(u32, Option<Card>)>,
+    /// The transaction whose high fee the owner said yes to.
+    high_fee: Option<Txid>,
 }
 
 /// What was sent last, until the page says how it ended.
@@ -372,6 +374,7 @@ impl State {
             // Only a private note has a password, and only one to contacts brings the card.
             NbkAction::PasswordOn(_) => page.readers != NbkReaders::Everyone,
             NbkAction::NotePassword(_) | NbkAction::NotePasswordAgain(_) => page.password_on,
+            NbkAction::BringCard(false) if page.brings_card => true, // it can be why there is no estimate
             NbkAction::BringCard(_) => {
                 page.readers == NbkReaders::Contacts && matches!(&page.priced, Some((_, Some(Ok(Priced { card: Some(_), .. })))))
             }
@@ -576,7 +579,7 @@ impl State {
         };
         match made {
             Ok(page) => {
-                writes.reviewed = Some(Reviewed { turn, number, cards });
+                writes.reviewed = Some(Reviewed { turn, number, cards, high_fee: None });
                 self.view.nbk_review = page;
                 if from != Route::NbkReview {
                     self.view.ui.return_screen = from;
@@ -669,6 +672,9 @@ impl State {
                     NbkAnswer::Understood if ask == NbkAsk::HighFee => {
                         review.question = NbkQuestion::default();
                         review.can_send = review.may_send();
+                        if let Some(reviewed) = &mut self.keys.nbk.write.reviewed {
+                            reviewed.high_fee = id_of(id);
+                        }
                     }
                     NbkAnswer::NotNow => {
                         self.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {});
@@ -718,7 +724,7 @@ impl State {
         if self.view.ui.screen != Route::NbkReview || !review.can_send || !review.may_send() || review.id != id {
             return;
         }
-        let Some(Reviewed { turn, number, cards }) = self.keys.nbk.write.reviewed.take() else { return };
+        let Some(Reviewed { turn, number, cards, high_fee }) = self.keys.nbk.write.reviewed.take() else { return };
         let writes = &self.keys.nbk.write;
         let network = self.network;
         let same_cards = writes.cards(cards.iter().map(|(contact, _)| *contact)) == cards;
@@ -758,7 +764,7 @@ impl State {
                 Ok(net) => {
                     let watch = |_: &[&Notebook]| Ok(());
                     let (searches, height) = (|| super::node_searches(&net), || super::complete_height(&net));
-                    open.send(&Server { net: &net, watch: &watch, searches: &searches, height: &height, own_node, chosen: false }, number, turn, &sends);
+                    open.send(&Server { net: &net, watch: &watch, searches: &searches, height: &height, own_node, chosen: false }, number, turn, &sends, high_fee);
                 }
                 Err(_) => {
                     open.drop_review(number, turn);
@@ -953,6 +959,8 @@ impl State {
         let costs = text::costs(fee, rate, &names, Some(theirs), fee.map(|fee| fee.saturating_add(theirs)), facts.sats);
         let card = priced.and_then(|priced| priced.card).filter(|_| page.readers == NbkReaders::Contacts);
         let bring_card = match card {
+            // Also without an estimate: the owner can take back what they chose.
+            None if page.brings_card && page.readers == NbkReaders::Contacts => NbkBringCard::Chosen { extra: None },
             None => NbkBringCard::NotOffered,
             Some(extra) if page.brings_card => NbkBringCard::Chosen { extra },
             Some(extra) => NbkBringCard::Offered { extra },

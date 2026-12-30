@@ -105,9 +105,9 @@ pub(super) fn store_refused(why: &store::StoreError) -> NbkWhy {
         store::StoreError::Backup(_) => NbkWhy::BackupNotOff,
         store::StoreError::Changed => NbkWhy::FileChanged,
         store::StoreError::Waits => NbkWhy::EarlierNotSure,
-        store::StoreError::TellFirst => NbkWhy::LostNotTold,
+        store::StoreError::TellFirst | store::StoreError::LostNotAgreed => NbkWhy::LostNotTold,
         store::StoreError::NotShown(_) => NbkWhy::ServerProofWrong,
-        store::StoreError::Refused(_) => NbkWhy::ProgramError,
+        store::StoreError::HighFeeNotAgreed | store::StoreError::Refused(_) => NbkWhy::ProgramError,
         store::StoreError::Addresses(_) => NbkWhy::AddressesWrong,
     }
 }
@@ -133,6 +133,8 @@ fn card_store_stops(why: &store::StoreError) -> NbkStops {
         | store::StoreError::Backup(_)
         | store::StoreError::Changed
         | store::StoreError::NotShown(_)
+        | store::StoreError::LostNotAgreed // of a send alone, never of the cards
+        | store::StoreError::HighFeeNotAgreed
         | store::StoreError::Refused(_)
         | store::StoreError::Addresses(_) => NbkStops::PrivateNotes,
     }
@@ -163,7 +165,8 @@ fn cards(list: &engine::CardList) -> Option<(NbkWhy, NbkStops)> {
 }
 
 /// `GoesOn`, `CardList`, a refused store and `WhyRecord`: each reason has its own fact, and each
-/// fact comes from one. Only that a card cannot be named is said by two parts of the engine.
+/// fact comes from one. Only that a card cannot be named is said by two parts of the engine, and a
+/// yes that is missing at the send has no fact of its own: the pages ask for it before.
 #[test]
 fn each_reason_of_the_engine_has_one_fact() {
     use engine::{CardList, CardsNotKnown, GoesOn, NoAnswer, WhyNew};

@@ -486,6 +486,47 @@ fn the_own_card_goes_along_only_when_the_owner_wants_it() {
     assert_eq!(c.r().brings_card, NbkGoesAlong::OwnCard);
 }
 
+/// With the card the bitcoin does not reach, so there is no estimate. The choice is still there, and
+/// can be taken back: without the card the note is affordable.
+#[test]
+fn a_card_that_costs_too_much_can_be_left_out_again() {
+    let mut c = opened();
+    let card = own_card(&c.server, app_core::notebook_cards::RecordAs::Whole);
+    c.server.has(card, Some(105));
+    c.does(NbkAction::RefreshList);
+    c.app.tap(NbkAction::Open(0));
+    if c.page().waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded) {
+        c.does(NbkAction::NameCard("Mia".into()));
+    }
+    c.app.st.keys.nbk.write.people = vec![ana(0)];
+    c.does(NbkAction::WriteNote);
+    c.types(TEXT);
+    c.app.tap(NbkAction::AddContact(1));
+    c.until("the offer", |c| matches!(c.w().bring_card, NbkBringCard::Offered { extra: Some(1..) }));
+    c.prices();
+    let costs = c.w().costs.clone();
+    // What stays is just enough for a change, so nothing is left for the card.
+    let least = app_core::notes_core::note_format::build::MIN_CHANGE;
+    let all = costs.to_recipients.unwrap() + costs.stays.unwrap() - least;
+    let key = c.w().recipients[0].key.clone();
+    c.app.tap(NbkAction::RecipientSats(key, all));
+    c.until("the price", |c| c.w().costs.to_recipients == Some(all) && c.w().can_review && c.still());
+    let without = c.prices();
+    c.app.tap(NbkAction::BringCard(true));
+    c.until("the refusal", |c| c.w().refused == Some(NbkRefused::NotEnoughBitcoin) && c.still());
+    assert_eq!((c.w().bring_card, c.w().costs.fee), (NbkBringCard::Chosen { extra: None }, None));
+    assert!(!c.w().bring_card_text.is_empty() && !c.w().can_review);
+    c.app.tap(NbkAction::BringCard(false));
+    assert_eq!(c.w().bring_card, NbkBringCard::NotOffered, "not known yet");
+    assert_eq!(c.prices(), without);
+    assert!(c.w().can_review && c.w().refused.is_none());
+    // Or the owner keeps it, and pays less.
+    c.app.tap(NbkAction::BringCard(true));
+    c.until("the refusal", |c| c.w().refused.is_some() && c.still());
+    c.app.tap(NbkAction::RecipientSats(c.w().recipients[0].key.clone(), 1_000));
+    c.until("the price with it", |c| matches!(c.w().bring_card, NbkBringCard::Chosen { extra: Some(1..) }));
+}
+
 // --- sending ---
 
 /// What became of it is not known: the notebook waits, and "Send again" is the same coins.
@@ -1021,8 +1062,8 @@ fn a_send_of_another_turn_leaves_the_bytes_of_this_one() {
     let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
     let watch = |_: &[&Notebook]| Ok(());
     let server = super::super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, own_node: false, chosen: false };
-    open.send(&server, 0, 0, &id);
-    open.send(&server, 0, u64::MAX, &id);
+    open.send(&server, 0, 0, &id, None);
+    open.send(&server, 0, u64::MAX, &id, None);
     drop(open);
     c.step();
     assert!(c.server.sent().is_empty() && c.r().can_send);
@@ -1101,6 +1142,48 @@ fn a_high_fee_of_the_server_needs_a_yes() {
     c.says(NbkAsk::HighFee, NbkAnswer::Understood);
     c.sends();
     assert_eq!(c.server.sent().len(), given + 2);
+}
+
+/// The worker sends nothing for a page that forgot to ask: the book wants the yes to these bytes.
+#[test]
+fn a_high_fee_without_the_yes_is_not_sent_by_the_worker() {
+    let c = opened();
+    let mut coin = payment(0);
+    coin.output[0].value = bitcoin::Amount::from_sat(2_000_000);
+    *c.server.chain.lock().unwrap() = vec![(coin, Some(100))];
+    c.server.names_a_fee_of(600);
+    let mut c = finds(c);
+    c.does(NbkAction::WriteNote);
+    c.types(TEXT);
+    c.reviews();
+    assert_eq!(c.r().question.ask, NbkAsk::HighFee);
+    let id = c.r().id.clone();
+    let review = &mut c.app.st.view.nbk_review;
+    review.question = NbkQuestion::default();
+    review.can_send = true;
+    c.app.tap(NbkAction::Send(id));
+    c.until("the refusal", |c| c.r().refused.is_some());
+    assert_eq!((c.server.asked_for(POSTED), c.taken()), (0, 0));
+    assert!(c.page().waiting.is_empty() && c.at() == Route::NbkReview);
+}
+
+/// The lost one is there after all, and the owner has said yes to paying beside it. It may be the
+/// same payment, so nothing is signed, and they look again.
+#[test]
+fn a_yes_about_a_loss_that_is_none_any_more_signs_nothing() {
+    let mut c = found();
+    let signed = c.has_signed();
+    c.does(NbkAction::GiveUp(txid(&signed)));
+    c.does(NbkAction::ToldOfLost(vec![txid(&signed)]));
+    c.does(NbkAction::WriteNote);
+    c.types(TEXT);
+    c.until("ready", |c| c.w().can_review && c.still());
+    c.app.tap(NbkAction::ReviewNote);
+    assert_eq!(c.w().question.ask, NbkAsk::PayAgain);
+    c.server.has(signed, None);
+    c.says(NbkAsk::PayAgain, NbkAnswer::PayAgain);
+    c.until("the refusal", |c| c.w().refused.is_some() && c.still());
+    assert_eq!((c.w().refused.clone(), c.at(), c.taken()), (Some(NbkRefused::LookAgain), Route::NbkWrite, 0));
 }
 
 /// Ana's new card has to be compared. The page does not go public because of that.

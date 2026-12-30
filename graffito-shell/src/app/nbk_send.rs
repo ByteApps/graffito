@@ -17,7 +17,7 @@ use app_core::notes_core::note_format::card::Card;
 use app_core::notes_core::note_format::card_record::Present;
 use app_core::notes_core::note_format::coins::Place;
 use app_core::notes_core::note_format::parse::ParsedTx;
-use app_core::notebook_store::Entry;
+use app_core::notebook_store::{Agreed, Entry};
 use app_core::notes_core::note_format::shape::Class;
 use app_core::notes_core::note_format::read::Note;
 use app_core::notes_core::note_format::text::clean_text;
@@ -423,9 +423,14 @@ impl Open {
             // What the page knew can be older than the book: nothing is signed beside a lost one that
             // the owner did not say yes to. The look above has told the page, so it asks next time.
             let (_, book) = good_book(held)?;
-            let agreed = |id: Txid| wanted.agreed.contains(&id);
-            if matches!(wanted.make, Make::Note(_)) && !book.lost().iter().all(|lost| agreed(lost.entry.txid())) {
+            // The book asks once more when it is sent.
+            let lost: Vec<Txid> = book.lost().iter().map(|lost| lost.entry.txid()).collect();
+            if matches!(wanted.make, Make::Note(_)) && !lost.iter().all(|id| wanted.agreed.contains(id)) {
                 return Ok(Err(NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold }));
+            }
+            // One of them is there after all: that may be the payment that the owner wanted to make again.
+            if !wanted.agreed.iter().all(|id| lost.contains(id)) {
+                return Ok(Err(NbkRefused::LookAgain));
             }
             let made = with_writer(&net, &material, held, &around, &wanted.names, |from, book| match &wanted.make {
                 Make::Note(draft) => as_note(draft, |note| engine::write(from, book, note, rate)).map(|made| (made, None)),
@@ -505,8 +510,9 @@ impl Open {
     // --- sending ---
 
     /// The owner tapped "send" on the review with this number: saves that these bytes go out, gives
-    /// them to the server once, and says what it answered. `id`: as the page shows it.
-    pub fn send(&self, server: &Server<'_>, number: u32, turn: u64, id: &str) {
+    /// them to the server once, and says what it answered. `id`: as the page shows it. `high_fee`: the
+    /// transaction whose high fee the owner said yes to, or none.
+    pub fn send(&self, server: &Server<'_>, number: u32, turn: u64, id: &str, high_fee: Option<Txid>) {
         let saved = self.with_held(number, |held| {
             // Another one stays: it is what the owner looks at now.
             let Some(ready) = held.ready.take_if(|ready| ready.turn == turn && ready.made.facts().txid() == id) else {
@@ -517,7 +523,8 @@ impl Open {
                 let _ = ready.made.discard(book, keys);
                 return Ok(Err(NbkRefused::LookAgain));
             }
-            Ok(Ok(ready.made.send_beside(book, keys, &ready.agreed)?.into_bytes()))
+            let agreed = Agreed { lost: &ready.agreed, high_fee };
+            Ok(Ok(ready.made.send_agreed(book, keys, &agreed)?.into_bytes()))
         });
         let bytes = match saved {
             Ok(Ok(bytes)) => bytes,

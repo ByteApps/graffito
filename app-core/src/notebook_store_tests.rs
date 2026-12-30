@@ -1325,14 +1325,20 @@ fn what_was_lost_survives_a_stop_until_the_person_was_told() {
         let beside = c.world.moved(1, r.index, 2);
         assert_eq!(book.save_send(keys(), &beside, change, None).unwrap_err(), StoreError::TellFirst);
         book.told(keys(), &[id(&c.child)]).unwrap();
-        book.save_send(keys(), &beside, change, None).unwrap();
-        assert_eq!((journal(&good(&c.dir)), lost(&good(&c.dir))), ([id(&beside)].into(), BTreeSet::new()));
+        assert_eq!(book.save_send(keys(), &beside, change, None).unwrap_err(), StoreError::LostNotAgreed);
         assert_eq!(told(&good(&c.dir)), both, "nobody said yes to paying beside them");
+        let lost_ones = [id(&c.first), id(&c.child)];
+        book.save_send_agreed(keys(), &beside, change, None, &beside_all(&lost_ones)).unwrap();
+        assert_eq!((journal(&good(&c.dir)), lost(&good(&c.dir))), ([id(&beside)].into(), BTreeSet::new()));
     }
 }
 
+fn beside_all(lost: &[Txid]) -> Agreed<'_> {
+    Agreed { lost, high_fee: None }
+}
+
 /// "Both could go through" is asked before each payment, until the person said yes to one that is
-/// saved. No restart, no search and no other send forgets what they were told of.
+/// saved: the book takes none beside a loss without a yes to exactly what is lost. No restart, no search and no other send forgets what they were told of.
 #[test]
 fn what_the_person_was_told_of_stays_until_a_yes_is_saved() {
     let c = chain(None);
@@ -1342,7 +1348,11 @@ fn what_the_person_was_told_of_stays_until_a_yes_is_saved() {
     let send = |book: &mut Book, agreed: &[Txid]| {
         let (r, change) = reserved(book);
         let facts = c.world.moved(1, r.index, 2);
-        book.save_send_beside(keys(), &facts, change, None, agreed).map(drop)
+        let sent = book.save_send_agreed(keys(), &facts, change, None, &beside_all(agreed)).map(drop);
+        if sent.is_err() {
+            book.release(keys(), r).unwrap();
+        }
+        sent
     };
     // A yes to one that they were not told of is no yes.
     assert_eq!(send(&mut good(&c.dir), &[first, child]), Err(StoreError::TellFirst));
@@ -1356,21 +1366,31 @@ fn what_the_person_was_told_of_stays_until_a_yes_is_saved() {
     book.answer(keys(), &[(first, Answer::NotKnown), (child, Answer::NoAnswer)]).unwrap();
     assert_eq!(std::fs::read(c.dir.at(BOOK)).unwrap(), before);
 
-    // Something else was sent, without a question.
-    send(&mut book, &[]).unwrap();
-    assert_eq!(told(&good(&c.dir)), both);
-    // A yes that was not saved, and one that was; and only what it was about.
+    // Without a yes, with one to a part of it, and with one that is also about something that is not
+    // lost (any more), nothing goes and nothing is forgotten.
+    for agreed in [&[][..], &[first], &[child], &[first, child, [7; 32]]] {
+        assert_eq!(send(&mut book, agreed), Err(StoreError::LostNotAgreed), "{}", agreed.len());
+        assert_eq!((told(&good(&c.dir)), journal(&good(&c.dir))), (both.clone(), BTreeSet::new()));
+    }
+    // A yes that was not saved, and one that was.
     for (fault, saved) in [(Fault::Before, false), (Fault::During, false), (Fault::After, true)] {
         std::fs::write(c.dir.at(BOOK), &before).unwrap();
         let mut book = good(&c.dir);
         let (r, change) = reserved(&mut book);
         let facts = c.world.moved(1, r.index, 2);
         fail_at(1, fault);
-        assert_eq!(book.save_send_beside(keys(), &facts, change, None, &[first]).map(drop), Err(BROKEN));
+        assert_eq!(book.save_send_agreed(keys(), &facts, change, None, &beside_all(&[first, child])).map(drop), Err(BROKEN));
         heal();
         assert_eq!(told(&book), both);
-        assert_eq!(told(&good(&c.dir)), if saved { [child].into() } else { both.clone() }, "{fault:?}");
+        assert_eq!(told(&good(&c.dir)), if saved { BTreeSet::new() } else { both.clone() }, "{fault:?}");
     }
+
+    // What spends the coin of the first one takes its place, and that of what was built on it.
+    std::fs::write(c.dir.at(BOOK), &before).unwrap();
+    let mut book = good(&c.dir);
+    let (r, change) = reserved(&mut book);
+    book.save_send(keys(), &c.world.moved(0, r.index, 4), change, None).unwrap();
+    assert_eq!(told(&good(&c.dir)), both, "and nobody said yes to paying beside them");
 
     // The server has one after all: it is in the journal again, and can be lost as something new.
     std::fs::write(c.dir.at(BOOK), &before).unwrap();
@@ -1450,15 +1470,85 @@ fn what_was_built_on_something_that_is_gone_comes_back_only_in_a_final_block() {
     let (first, child) = (id(&c.first), id(&c.child));
     let mut book = good(&c.dir);
     book.answer(keys(), &[(first, c.never.clone())]).unwrap();
-    // The person paid once more in place of the first one.
+    // The person sent it again with other bytes, and the book forgot the first one alone.
     book.told(keys(), &[first, child]).unwrap();
     let (r, change) = reserved(&mut book);
-    let beside = c.world.moved(1, r.index, 2);
-    book.save_send_beside(keys(), &beside, change, None, &[first]).unwrap();
+    let beside = c.world.moved(0, r.index, 4);
+    book.save_send_agreed(keys(), &beside, change, None, &beside_all(&[first])).unwrap();
     book.answer(keys(), &[(child, Answer::Waiting), (c.other, Answer::NotKnown)]).unwrap();
     assert_eq!((journal(&book), told(&book)), ([id(&beside)].into(), [child].into()));
     book.answer(keys(), &[(child, DEEP), (c.other, Answer::NotKnown)]).unwrap();
     assert!(journal(&good(&c.dir)) == [id(&beside)].into() && good(&c.dir).lost().is_empty());
+}
+
+/// A higher fee, or the same once more, of what is in the journal pays nobody anew: that something
+/// else is lost asks nothing. It does as soon as somebody gets more than before.
+#[test]
+fn what_takes_the_place_of_a_waiting_one_needs_no_yes_beside_a_loss() {
+    let dir = Dir::new();
+    let world = World::new(&[60_000, 50_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let waits = world.paid(&[0], stranger(), 20_000, r.index, 2);
+    book.save_send(keys(), &waits, change, None).unwrap();
+    book.answer(keys(), &[(id(&waits), Answer::Waiting)]).unwrap();
+    let (r1, change1) = reserved(&mut book);
+    let gone = world.paid(&[1], stranger(), 20_000, r1.index, 2);
+    book.save_send(keys(), &gone, change1, None).unwrap();
+    book.give_up(keys(), id(&gone)).unwrap();
+    book.told(keys(), &[id(&gone)]).unwrap();
+
+    let same = Change::AsBefore(r.index);
+    let more = world.paid(&[0], stranger(), 20_001, r.index, 4);
+    let mut other = stranger();
+    *other.last_mut().unwrap() ^= 1;
+    let others = world.paid(&[0], other, 20_000, r.index, 4);
+    for facts in [&more, &others] {
+        assert_eq!(book.save_send(keys(), facts, same, None).unwrap_err(), StoreError::LostNotAgreed);
+    }
+    book.save_send(keys(), &world.paid(&[0], stranger(), 20_000, r.index, 4), same, None).unwrap();
+    assert_eq!(told(&good(&dir)), [id(&gone)].into(), "nobody said yes to paying beside it");
+
+    // The one in the journal keeps the lost one out, with its coin. One without that coin does not.
+    let dir = Dir::new();
+    let mut book = new_book(&dir);
+    let (r1, change1) = reserved(&mut book);
+    let gone = world.paid(&[1], stranger(), 20_000, r1.index, 2);
+    book.save_send(keys(), &gone, change1, None).unwrap();
+    book.give_up(keys(), id(&gone)).unwrap();
+    book.told(keys(), &[id(&gone)]).unwrap();
+    let (r, change) = reserved(&mut book);
+    let instead = world.paid(&[0, 1], stranger(), 20_000, r.index, 2);
+    book.save_send(keys(), &instead, change, None).unwrap();
+    book.answer(keys(), &[(id(&instead), Answer::Waiting)]).unwrap();
+    let less = world.paid(&[0], stranger(), 20_000, r.index, 6);
+    let same = Change::AsBefore(r.index);
+    assert_eq!(book.save_send(keys(), &less, same, None).unwrap_err(), StoreError::LostNotAgreed);
+    book.save_send(keys(), &world.paid(&[0, 1], stranger(), 20_000, r.index, 6), same, None).unwrap();
+}
+
+/// A server or a slip can name any fee. The yes is for one transaction, and no other version of it.
+#[test]
+fn a_high_fee_needs_a_yes_for_this_very_transaction() {
+    let dir = Dir::new();
+    let world = World::new(&[600_000]);
+    let mut book = new_book(&dir);
+    let (r, change) = reserved(&mut book);
+    let [under, high, higher] = [499, 500, 501].map(|fee| world.moved(0, r.index, fee));
+    let limit = crate::notebook_confirm::HIGH_FEE_PER_KVB;
+    assert!(under.fee_per_kvb() < Some(limit) && high.fee_per_kvb() >= Some(limit));
+    assert!(high.warnings().contains(&crate::notebook_confirm::Warning::HighFee));
+    let before = std::fs::read(dir.at(BOOK)).unwrap();
+    for high_fee in [None, Some(id(&under)), Some(id(&higher))] {
+        let agreed = Agreed { lost: &[], high_fee };
+        assert_eq!(book.save_send_agreed(keys(), &high, change, None, &agreed).unwrap_err(), StoreError::HighFeeNotAgreed);
+    }
+    assert_eq!(book.save_send(keys(), &high, change, None).unwrap_err(), StoreError::HighFeeNotAgreed);
+    assert_eq!(std::fs::read(dir.at(BOOK)).unwrap(), before);
+    book.save_send(keys(), &under, change, None).unwrap();
+    let agreed = Agreed { lost: &[], high_fee: Some(id(&high)) };
+    book.save_send_agreed(keys(), &high, Change::AsBefore(r.index), None, &agreed).unwrap();
+    assert_eq!(journal(&good(&dir)), [id(&under), id(&high)].into());
 }
 
 /// The very same transaction, made and confirmed again, is not in the book twice.
@@ -1518,9 +1608,9 @@ fn on_a_strangers_payment(dir: &Dir, steps: u32) -> (World, Facts, Vec<u8>) {
 }
 
 /// Sends coin 1, which has nothing to do with the others.
-fn send_beside(book: &mut Book, world: &World) -> Result<(), StoreError> {
+fn send_beside(book: &mut Book, world: &World, agreed: &[Txid]) -> Result<(), StoreError> {
     let (r, change) = reserved(book);
-    let sent = book.save_send(keys(), &world.moved(1, r.index, 2), change, None).map(drop);
+    let sent = book.save_send_agreed(keys(), &world.moved(1, r.index, 2), change, None, &beside_all(agreed)).map(drop);
     if sent.is_err() {
         book.release(keys(), r).unwrap();
     }
@@ -1541,7 +1631,7 @@ fn a_send_from_a_payment_that_the_sender_replaced_does_not_block_the_notebook() 
     let mut book = good(&dir);
     for _ in 0..3 {
         book.answer(keys(), &[(id(&ours), Answer::NotKnown)]).unwrap();
-        assert_eq!(send_beside(&mut book, &world), Err(StoreError::Waits));
+        assert_eq!(send_beside(&mut book, &world, &[]), Err(StoreError::Waits));
     }
     let gone = |made_by: &[u8], spender: &[u8], coin_from: &[u8], confirmations| {
         let [made_by, spender, coin_from] = [made_by, spender, coin_from].map(<[u8]>::to_vec);
@@ -1569,9 +1659,10 @@ fn a_send_from_a_payment_that_the_sender_replaced_does_not_block_the_notebook() 
     let mut book = good(&dir);
     assert_eq!(book.lost()[0].why, WhyLost::CoinNeverMade { confirmations: FINAL });
     assert_eq!(book.to_ask(), [id(&ours), id(&instead)].into());
-    assert_eq!(send_beside(&mut book, &world), Err(StoreError::TellFirst));
+    assert_eq!(send_beside(&mut book, &world, &[]), Err(StoreError::TellFirst));
     book.told(keys(), &[id(&ours)]).unwrap();
-    send_beside(&mut book, &world).unwrap();
+    assert_eq!(send_beside(&mut book, &world, &[]), Err(StoreError::LostNotAgreed));
+    send_beside(&mut book, &world, &[id(&ours)]).unwrap();
 }
 
 /// Two steps back there is no evidence, and a server may have none at all: the person decides.
@@ -1584,7 +1675,7 @@ fn a_send_that_no_answer_settles_can_be_given_up() {
     let deep = Answer::CoinNeverMade { made_by, spender, coin_from, confirmations: FINAL };
     let mut book = good(&dir);
     assert!(matches!(book.answer(keys(), &[(id(&ours), deep)]), Err(StoreError::NotShown(_))));
-    assert_eq!(send_beside(&mut book, &world), Err(StoreError::Waits));
+    assert_eq!(send_beside(&mut book, &world, &[]), Err(StoreError::Waits));
 
     // Another version of it, and one that spends its change.
     let index = book.journal()[0].change_index().unwrap();
@@ -1622,9 +1713,11 @@ fn a_send_that_no_answer_settles_can_be_given_up() {
     let (up, built) = (WhyLost::GivenUp, WhyLost::BuiltOnLost);
     assert_eq!(why, [(id(&ours), up), (id(&again), up), (id(&child), built)].into());
     let given_up = std::fs::read(dir.at(BOOK)).unwrap();
-    assert_eq!(send_beside(&mut book, &world), Err(StoreError::TellFirst));
-    book.told(keys(), &all.iter().copied().collect::<Vec<_>>()).unwrap();
-    send_beside(&mut book, &world).unwrap();
+    assert_eq!(send_beside(&mut book, &world, &[]), Err(StoreError::TellFirst));
+    let each: Vec<_> = all.iter().copied().collect();
+    book.told(keys(), &each).unwrap();
+    assert_eq!(send_beside(&mut book, &world, &[id(&again)]), Err(StoreError::LostNotAgreed));
+    send_beside(&mut book, &world, &each).unwrap();
 
     // It is there after all, and with it every version, or a later one would take the place of one.
     let versions = BTreeSet::from([id(&ours), id(&again)]);
@@ -2350,6 +2443,13 @@ fn only_a_whole_search_says_that_a_payment_is_gone() {
     assert_eq!(gone(&book, &whole), [(RECEIVE, 3)], "not the change that is on its way");
     let quick = scan_notebook(&world, keys().notebook(), &mut book.addresses().clone(), Some(&whole), Reach::Refresh { cards: 1 });
     assert_eq!(gone(&book, &quick.unwrap()), []);
+    // Given up it may still arrive, also after the owner was told.
+    let sent_id = id(&facts);
+    book.give_up(keys(), sent_id).unwrap();
+    assert_eq!(gone(&book, &whole), [(RECEIVE, 3)]);
+    book.told(keys(), &[sent_id]).unwrap();
+    assert_eq!(told(&book), [sent_id].into());
+    assert_eq!(gone(&book, &whole), [(RECEIVE, 3)], "nor the change of a lost one");
     world.put(&sent, None);
     assert_eq!(gone(&book, &world.scan()), [(RECEIVE, 3)]);
 }

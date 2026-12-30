@@ -89,9 +89,11 @@ pub(in crate::app) fn store_refused(why: &store::StoreError) -> NbkWhy {
         store::StoreError::Backup(_) => NbkWhy::BackupNotOff,
         store::StoreError::Changed => NbkWhy::FileChanged,
         store::StoreError::Waits => NbkWhy::EarlierNotSure,
-        store::StoreError::TellFirst => NbkWhy::LostNotTold,
+        // Not agreed: the owner is asked with the next tap on "review".
+        store::StoreError::TellFirst | store::StoreError::LostNotAgreed => NbkWhy::LostNotTold,
         store::StoreError::NotShown(_) => NbkWhy::ServerProofWrong,
-        store::StoreError::Refused(_) => NbkWhy::ProgramError,
+        // The review page asks about a high fee, and has no button before the yes.
+        store::StoreError::HighFeeNotAgreed | store::StoreError::Refused(_) => NbkWhy::ProgramError,
         store::StoreError::Addresses(_) => NbkWhy::AddressesWrong,
     }
 }
