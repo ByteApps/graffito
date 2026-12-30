@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
@@ -108,16 +109,23 @@ class WaveOneScreensTest {
     }
     private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
 
+    /** Closing the keyboard over the import field sends an action of its own, which [KeyboardInsetsTest] looks at. */
     private fun backSendsNavBack() {
+        val left = Action.ImportKey(ImportKeyAction.ImportFieldLeft)
+        fun sent() = model.app.dispatched().filter { it != left }
+        fun waitSent(want: List<Action>) {
+            rule.waitUntil(WAIT_MS) { sent() == want }
+            assertEquals(want, sent())
+        }
         hideKeyboard()
         rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
-        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+        waitSent(listOf(Action.Ui(UiAction.NavBack)))
         model.app.clearDispatched()
         TestEnv.systemBack()
         // A focused text field may spend the first system back on closing the keyboard.
         val want = listOf(Action.Ui(UiAction.NavBack))
-        try { rule.waitUntil(WAIT_MS / 2) { model.app.dispatched() == want } } catch (e: Throwable) { TestEnv.systemBack() }
-        waitDispatched(want)
+        try { rule.waitUntil(WAIT_MS / 2) { sent() == want } } catch (e: Throwable) { TestEnv.systemBack() }
+        waitSent(want)
     }
 
     @Test fun welcomeWithoutASavedKeyMakesCreateThePrimaryAndSendsEveryCreatePathAsOneAction() {
@@ -407,6 +415,19 @@ class WaveOneScreensTest {
         rule.onNodeWithTag(Ids.IMPORT_FEEDBACK).assertTextContains("OK", substring = true)
         rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsEnabled().settledClick(rule)
         waitDispatched(listOf(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(text)))))
+    }
+
+    /** Import takes the focus from the field, which is how the shell learns that nobody types in it now. */
+    @Test fun leavingTheImportFieldIsSentOnceAndNotBeforeItHadTheFocus() {
+        launch("import-key-valid", Route.IMPORT_KEY)
+        val text = model.views.value!!.importKey.importText.reveal()
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).settledClick(rule)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).assertIsFocused()
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).settledClick(rule)
+        waitDispatched(listOf(
+            Action.ImportKey(ImportKeyAction.ImportFieldLeft),
+            Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(text))),
+        ))
     }
 
     @Test fun importRendersTheCoreKinds() {

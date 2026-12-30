@@ -346,6 +346,11 @@ pub enum ImportKeyAction {
     ImportFile,
     /// Slint callback `paste-import`.
     PasteImport,
+    /// The import field lost the focus, or the user closed the keyboard over
+    /// it. Native only (no Slint callback). It changes no text and answers
+    /// nothing; with the new notebooks on, the feedback may then say that
+    /// eight words may be a card's check words.
+    ImportFieldLeft,
 }
 
 /// Callbacks of the Slint `Quiz` global.
