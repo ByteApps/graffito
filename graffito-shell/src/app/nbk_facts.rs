@@ -40,7 +40,7 @@ pub(in crate::app) fn id_text(id: &[u8; 32]) -> String {
     hex::encode(id.iter().rev().copied().collect::<Vec<_>>())
 }
 
-fn no_answer(why: engine::NoAnswer) -> NbkWhy {
+pub(in crate::app) fn no_answer(why: engine::NoAnswer) -> NbkWhy {
     match why {
         engine::NoAnswer::NotInScan => NbkWhy::SentNotFound,
         engine::NoAnswer::TwoSpends => NbkWhy::TwoSpends,
@@ -261,6 +261,11 @@ impl FromBook {
     ) -> Self {
         let not_sure: Vec<Txid> = book.not_sure().map(store::Entry::txid).collect();
         let is_own = |script: &[u8]| scan.is_some_and(|scan| scan.is_own(script));
+        // Only the newest one, a note, and in no block that the scan has seen.
+        let is_note = |of| matches!(of, store::SentAs::Public | store::SentAs::ToContacts { .. } | store::SentAs::Myself { .. });
+        let waits = |id: &Txid| scan.is_some_and(|scan| scan.transactions.get(id).is_some_and(|tx| tx.height.is_none()));
+        let newest = book.journal().last().filter(|entry| is_note(entry.meant()) && waits(&entry.txid()));
+        let faster = newest.map(store::Entry::txid);
         let whom = |e: &store::Entry| paid(e.transaction(), e.change_index(), notebook, is_own);
         let lost = |l: &store::Lost| {
             let (what, why) = (sent(l.entry.meant()), why_lost(l.why));
@@ -277,8 +282,11 @@ impl FromBook {
                 false => NbkGiveUp::AfterRestart,
             };
             let text = text::waiting_text(sent, give_up).into();
-            // "Speed up" is not offered before it does something.
-            let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
+            let offer = match () {
+                () if !sent => NbkOffer::SendAgain,
+                () if faster == Some(id) => NbkOffer::Faster,
+                () => NbkOffer::Nothing,
+            };
             let (what_line, paid) = (text::sent_line(what).into(), whom(entry));
             NbkWaiting { id: id_text(&id), what, what_line, paid, sent, text, give_up, offer }
         };

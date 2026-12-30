@@ -41,7 +41,7 @@ pub(super) fn every_action() -> Vec<NbkAction> {
         AnswerContact(1, NbkContactAsk::Remove, NbkContactAnswer::Remove), WriteTo(1), OpenNote("a".into()),
         AboutSender("a".into(), true), LookAtSenderCard("a".into()), PickSender("a".into(), true), MarkVerified("a".into(), 1),
         MarkFrom("a".into(), 1), Unmark("a".into()), CloseNotebook, CloseToNotebook(1), CloseToAddress("a".into()), ReviewClose,
-        ReceivedSats, MoveReceived, SendStep("a".into()), AllBitcoin, OpenWithPassword("a".into(), "b".into()), LookFurther,
+        ReceivedSats, MoveReceived, SendStep("a".into()), AllBitcoin, OpenWithPassword("a".into(), "b".into()), LookFurther, NotePasswordAgain("b".into()),
     ]
 }
 

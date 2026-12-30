@@ -15,6 +15,8 @@ pub const YOUR_NOTE: &str = "Your note";
 pub const EXACTLY_THIS: &str = "Anyone will see exactly this";
 pub const ASK_FOR_CARD: &str = "Ask for their card";
 pub const SEND_AGAIN: &str = "Send again";
+pub const SPEED_UP: &str = "Speed up";
+pub const PREPARING: &str = "Preparing…";
 pub const REVIEW_FEE: &str = "Review higher fee";
 pub const ONLY_THE_FEE: &str = "Only the fee changes. The text and who gets it stay the same.";
 
@@ -85,6 +87,7 @@ pub fn password_text(state: NbkPasswordState) -> &'static str {
         NbkPasswordState::Weak => {
             "Easy to guess. Use a longer password. If it is lost, nobody can open the note, not even you."
         }
+        NbkPasswordState::Differs => "The two passwords are not the same.",
         NbkPasswordState::Typed => {
             "Tell it to the readers in another way. If it is lost, nobody can open the note, not even you."
         }
@@ -187,6 +190,7 @@ pub fn refused(why: &NbkRefused, name: &str) -> NbkNotice {
             notice("A character cannot be sent", "The text has an invisible character. Delete it, or type the text again.", Nothing)
         }
         NbkRefused::TextTooLong => notice("Too long", "This note does not fit in one transaction. Make it shorter.", Nothing),
+        NbkRefused::PasswordsDiffer => notice("", "Type the same password in both fields.", Nothing),
         NbkRefused::PasswordEmpty => notice("", "Type a password, or turn it off.", Nothing),
         NbkRefused::NotebookWaits { why } => waits_for(*why, NbkStops::Everything).notice,
         NbkRefused::OwnCardsWait { why } => waits_for(*why, NbkStops::PrivateNotes).notice,
@@ -482,6 +486,11 @@ pub fn output_line(role: &NbkOutputRole, n: u64) -> String {
 /// "1 in, 4 out"
 pub fn details_line(inputs: usize, outputs: usize) -> String {
     format!("{inputs} in, {outputs} out")
+}
+
+/// Behind [`details_line`]: the lock height, with which the network takes it only in a later block.
+pub fn not_before(height: u32) -> String {
+    format!(", not before block {}", commas(u64::from(height) + 1))
 }
 
 /// `name`: of the contact.

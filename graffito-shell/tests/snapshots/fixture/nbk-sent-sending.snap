@@ -1316,6 +1316,7 @@ Views {
         text: <redacted, 0 bytes>,
         password_state: Off,
         password: <redacted, 0 bytes>,
+        password_again: <redacted, 0 bytes>,
         password_cost: Strong,
         password_text: "",
         bring_card: NotOffered,
@@ -1417,10 +1418,24 @@ Views {
                 password: false,
             },
         ),
+        paid: [
+            NbkPaid {
+                person: Some(
+                    NbkPerson {
+                        contact: 1,
+                        name_len: 3,
+                    },
+                ),
+                address_len: 44,
+                sats: 294,
+                line_len: 15,
+            },
+        ],
         state: Sending,
         title: "Sending",
         text: "Keep Graffito open.",
         again_button: "",
+        faster_button: "",
     },
     nbk_faster: NbkFasterView {
         number: 0,

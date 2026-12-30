@@ -20,7 +20,7 @@ use crate::notebook_state::tests::{
 use crate::notebook_state::{By, Contact, HeldCard, Sender};
 use crate::notebook_store::Answer;
 
-const SECRET: &str = "the garden key is under the blue pot";
+pub(crate) const SECRET: &str = "the garden key is under the blue pot";
 
 const NAME: &str = "Ana of the harbour";
 
@@ -69,7 +69,7 @@ impl Now {
     }
 }
 
-fn write_now(world: &World, app: &mut App, note: &NewNote<'_>) -> Result<Prepared, Refusal> {
+pub(crate) fn write_now(world: &World, app: &mut App, note: &NewNote<'_>) -> Result<Prepared, Refusal> {
     Now::of(world, app).write(app, note)
 }
 
@@ -129,15 +129,15 @@ pub(crate) fn public(text: &str) -> NewNote<'_> {
     NewNote::Public { text, to: &[] }
 }
 
-fn myself(text: &str) -> NewNote<'_> {
+pub(crate) fn myself(text: &str) -> NewNote<'_> {
     NewNote::Myself { text, password: None }
 }
 
-fn to(card: &Card) -> To<'_> {
+pub(crate) fn to(card: &Card) -> To<'_> {
     To { card: Some(card), sats: 600 }
 }
 
-fn private<'a>(text: &'a str, to: &'a [To<'a>]) -> NewNote<'a> {
+pub(crate) fn private<'a>(text: &'a str, to: &'a [To<'a>]) -> NewNote<'a> {
     NewNote::Private { text, to, password: None, introduce: false }
 }
 

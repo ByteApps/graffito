@@ -195,7 +195,7 @@ fn refused_on(page: Page, why: &NbkRefused) -> NbkNotice {
         NbkRefused::TextEmpty
         | NbkRefused::TextNotAllowed
         | NbkRefused::TextTooLong
-        | NbkRefused::PasswordEmpty
+        | NbkRefused::PasswordEmpty | NbkRefused::PasswordsDiffer
         | NbkRefused::NoContactCard { .. }
         | NbkRefused::TooLittle { .. }
         | NbkRefused::NotEnoughMemory

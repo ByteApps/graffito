@@ -391,8 +391,8 @@ fn an_erase_empties_the_new_notebooks_and_keeps_that_they_are_offered() {
         let v = &app.st.view;
         assert_eq!(v.nbk_list, NbkListView { offered, ..Default::default() });
         assert!(v.nbk == NbkView::default() && v.nbk_add_bitcoin == NbkAddBitcoinView::default(), "{offered}");
-        assert!(v.nbk_write == NbkWriteView::default() && v.nbk_review == NbkReviewView::default(), "{offered}");
-        assert!(v.nbk_sent == NbkSentView::default() && v.nbk_faster == NbkFasterView::default(), "{offered}");
+        assert!(v.nbk_write == NbkWriteView::default() && *v.nbk_review == NbkReviewView::default(), "{offered}");
+        assert!(v.nbk_sent == NbkSentView::default() && *v.nbk_faster == NbkFasterView::default(), "{offered}");
         assert_eq!(v.nbk_write.fields, NbkFields::Clear, "the client empties what was typed");
         assert!(*v.nbk_own_card == NbkOwnCardView::default() && *v.nbk_record_card == NbkRecordCardView::default(), "{offered}");
         assert!(*v.nbk_card_settings == NbkCardSettingsView::default() && v.nbk_contacts == NbkContactsView::default(), "{offered}");

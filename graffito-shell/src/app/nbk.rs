@@ -23,6 +23,10 @@ use crate::copy::notebooks as text;
 use crate::view::*;
 use crate::{NbkAction, Route};
 
+/// Writing, reviewing and sending.
+#[path = "nbk_write.rs"]
+mod write;
+
 /// How long a job waits before it asks a node again that searches or loads.
 const ASK_AGAIN: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
 
@@ -68,6 +72,8 @@ pub(in crate::app) struct Notebooks {
     shown: Option<u32>,
     /// What "Add bitcoin" shows.
     adding: Option<Adding>,
+    /// Writing: what is typed, and the review on the page.
+    write: Box<write::Writes>,
     /// The rename dialog is about this one, and not about an old notebook.
     renaming: Option<u32>,
     /// The views do not say all of the above yet.
@@ -109,6 +115,7 @@ impl Notebooks {
         self.busy.clear();
         self.waiting.clear();
         self.doing.clear();
+        self.write.close();
         (self.more, self.no_new) = (false, None);
         if let Some(adding) = &mut self.adding {
             (adding.shown, adding.old, adding.again) = (None, false, false);
@@ -143,9 +150,10 @@ fn lock_pages(v: &mut Views) {
     v.nbk_compare.lock();
     v.nbk_note_page.lock();
     v.nbk_close.lock();
-    v.nbk_review = NbkReviewView::default();
+    *v.nbk_review = NbkReviewView::default();
     *v.nbk_step_review = NbkStepReviewView::default();
-    v.nbk_faster = NbkFasterView::default(); // says to whom the note went
+    *v.nbk_faster = NbkFasterView::default(); // says to whom the note went
+    write::lock_sent(&mut v.nbk_sent);
     // It can list cards by name. Without it no answer counts.
     v.nbk_card_settings.question = NbkCardQuestion::default();
     v.nbk_card_settings.can_make_card = false;
@@ -180,6 +188,7 @@ impl State {
         let unlocked = self.has_material() && !self.keys.material.is_away();
         if about.is_some() && !unlocked {
             self.end_renaming();
+            self.keys.nbk.write.lock();
             lock_pages(&mut self.view); // also what came back after the lock
         }
         let server = self.base_url();
@@ -191,6 +200,7 @@ impl State {
             nbk.server = server;
             self.open_notebooks(about);
         }
+        self.settle_writing();
         if std::mem::take(&mut self.keys.nbk.stale) {
             self.paint_notebooks();
         }
@@ -203,6 +213,7 @@ impl State {
         }
         if self.keys.nbk.about.is_some() {
             self.end_renaming();
+            self.keys.nbk.write.lock();
             lock_pages(&mut self.view);
         }
     }
@@ -248,7 +259,7 @@ impl State {
         }
     }
 
-    /// The actions of the new notebooks. Those of writing, cards and contacts are not wired yet.
+    /// The actions of the new notebooks. Those of cards and contacts are not wired yet.
     pub(in crate::app) fn on_nbk(&mut self, a: NbkAction) {
         if !self.keys.nbk.on {
             return;
@@ -332,6 +343,7 @@ impl State {
                     !ids.is_empty()
                 });
                 if let Some(number) = number {
+                    self.keys.nbk.write.told_of_lost(number);
                     self.act(number, Given::ToldOfLost(ids.iter().filter_map(|id| id_of(id)).collect()));
                 }
             }
@@ -363,8 +375,7 @@ impl State {
                     self.look_at_notebooks(Job::One { number, whole: false });
                 }
             }
-            // Writing and sending.
-            NbkAction::WriteNote
+            a @ (NbkAction::WriteNote
             | NbkAction::AddContact(_)
             | NbkAction::AddAddress(_)
             | NbkAction::RemoveRecipient(_)
@@ -377,13 +388,14 @@ impl State {
             | NbkAction::BringCard(_)
             | NbkAction::FeeSpeed(_)
             | NbkAction::FeeRate(_)
-            | NbkAction::AskForCard(_)
+            | NbkAction::NotePasswordAgain(_)
             | NbkAction::ReviewNote
             | NbkAction::Send(_)
             | NbkAction::Answer(..)
             | NbkAction::SendAgain(_)
-            | NbkAction::Faster(_)
+            | NbkAction::Faster(_)) => self.on_write(a),
             // Cards, contacts, who sent a note, closing, the bitcoin of all.
+            NbkAction::AskForCard(_)
             | NbkAction::OwnCard
             | NbkAction::SaveCardFile
             | NbkAction::RecordCard(..)
@@ -554,6 +566,7 @@ impl State {
                 if self.keys.nbk.adding.as_ref().is_some_and(|adding| self.asks_for_address(adding.number)) {
                     self.ask_for_address();
                 }
+                self.write_again();
             }
             News::Looking(number, status) => {
                 if let Some(row) = nbk.rows.get_mut(&number) {
@@ -563,10 +576,18 @@ impl State {
             News::Seen(facts) => {
                 let number = facts.row.number;
                 nbk.rows.insert(number, Row { facts: *facts, looking: None });
+                self.follow_sent(number);
                 if self.asks_for_address(number) {
                     self.ask_for_address();
                 }
             }
+            News::Rates(rates) => self.can_price(rates),
+            News::CanPrice => self.can_price(None),
+            News::Priced(version, priced) => self.priced(version, priced),
+            News::Before(id, before) => self.before(id, before),
+            News::Reviewed(turn, made) => self.reviewed(turn, made),
+            News::NotSent(id, why) => self.not_sent(&id, why),
+            News::Sent(id, state) => self.sent(&id, state),
             News::More => nbk.more = true,
             News::Made(done) => nbk.no_new = done.err(),
             News::Did(Did::Address(number, shown)) => {
@@ -601,6 +622,9 @@ impl State {
                 }
                 if nbk.busy.is_empty() && nbk.waiting.is_empty() {
                     nbk.rows.values_mut().for_each(|row| row.looking = None);
+                }
+                if let Job::Review(number) = job {
+                    self.review_ended(number);
                 }
             }
             News::Waits(job) => {
@@ -662,6 +686,7 @@ impl State {
         let adding = nbk.adding.as_ref().and_then(|adding| Some(adding.page(&nbk.rows.get(&adding.number)?.facts, closed)));
         (self.view.nbk_list, self.view.nbk) = (list, page.unwrap_or_default());
         self.view.nbk_add_bitcoin = adding.unwrap_or_default();
+        self.paint_writing();
     }
 }
 
@@ -784,7 +809,8 @@ impl Notebooks {
         match job {
             Job::Create => self.no_new = Some(NbkWhyNoNew::ServerUnreachable), // there is no server
             Job::List | Job::Further => self.list = status,
-            Job::One { number, .. } => self.set_status(number, status),
+            Job::One { number, .. } | Job::Write(number) => self.set_status(number, status),
+            Job::Review(_) => {} // the page says it
         }
     }
 

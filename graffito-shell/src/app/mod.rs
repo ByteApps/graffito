@@ -15,6 +15,7 @@ pub(in crate::app) mod cloud_key;
 mod seed_cell;
 mod nbk;
 mod nbk_facts;
+mod nbk_review;
 mod nbk_work;
 mod person;
 pub(crate) mod away;

@@ -2,7 +2,7 @@
 //! of `view/nbk_write.rs`. Everything is invented, as in [`crate::fixture_notebooks`].
 
 use crate::copy::notebooks_write as text;
-use crate::fixture_notebooks::{id, list, notebook, person, wait_for_not_sure, waiting, A1, A3, A5, ALL_SATS, LONG_NAME, LONG_PERSON};
+use crate::fixture_notebooks::{id, list, notebook, paid, person, wait_for_not_sure, waiting, A1, A3, A5, ALL_SATS, LONG_NAME, LONG_PERSON};
 use crate::route::Route;
 use crate::view::*;
 
@@ -129,6 +129,7 @@ fn write_state(name: &str) -> NbkWriteView {
         "password" | "password-weak" => {
             let weak = name == "password-weak";
             w.password = if weak { "ana1" } else { PASSWORD }.into();
+            w.password_again = w.password.clone();
             w.password_state = if weak { NbkPasswordState::Weak } else { NbkPasswordState::Typed };
             settle(&mut w, Some(666), Some(HAS));
         }
@@ -330,10 +331,12 @@ fn sent(state: NbkSending) -> NbkSentView {
         name: "Diary".into(),
         id: id(200),
         what: Some(NbkSent::ToContacts { password: false }),
+        paid: vec![paid(Some(person(1, "Ana")), A3, DUST)],
         state,
         title: title.into(),
         text: body.into(),
         again_button: again.into(),
+        faster_button: if state == NbkSending::Taken { text::SPEED_UP.into() } else { String::new() },
     }
 }
 
@@ -372,10 +375,10 @@ pub(crate) fn draft(v: &mut Views) {
         Route::NbkWrite => v.nbk_write = to_ana(),
         Route::NbkReview => {
             v.nbk_write = to_ana();
-            v.nbk_review = review_ana();
+            *v.nbk_review = review_ana();
         }
         Route::NbkSent => v.nbk_sent = sent(NbkSending::Taken),
-        Route::NbkFaster => v.nbk_faster = faster(None),
+        Route::NbkFaster => *v.nbk_faster = faster(None),
         _ => {}
     }
 }
@@ -392,7 +395,7 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
         v.nbk_write = write_state(rest);
     } else if let Some(rest) = name.strip_prefix("nbk-review-") {
         v.ui.screen = Route::NbkReview;
-        v.nbk_review = review_state(rest);
+        *v.nbk_review = review_state(rest);
         match v.nbk_review.of {
             NbkReviewOf::NewNote => {}
             NbkReviewOf::SendAgain { .. } => {
@@ -401,7 +404,7 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
             }
             NbkReviewOf::HigherFee { .. } => {
                 v.ui.return_screen = Route::NbkFaster;
-                v.nbk_faster = faster(None);
+                *v.nbk_faster = faster(None);
             }
         }
     } else if let Some(rest) = name.strip_prefix("nbk-sent-") {
@@ -414,7 +417,7 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
         });
     } else if let Some(rest) = name.strip_prefix("nbk-faster-") {
         v.ui.screen = Route::NbkFaster;
-        v.nbk_faster = faster(Some(match rest {
+        *v.nbk_faster = faster(Some(match rest {
             "too-low" => NbkRefused::FeeTooLow { least: 3_000 },
             "in-a-block" => NbkRefused::InABlock,
             "not-the-newest" => NbkRefused::NotTheNewest,

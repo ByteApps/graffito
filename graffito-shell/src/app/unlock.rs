@@ -71,7 +71,10 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         // These open the book of a notebook or make its keys. While locked no page offers them. The
         // others do nothing while locked, so that no search asks for a fingerprint.
         Action::Nbk(NbkAction::Unlock | NbkAction::Create(_) | NbkAction::UseOldAddress | NbkAction::GiveUp(_)
-            | NbkAction::ToldOfLost(_) | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
+            | NbkAction::ToldOfLost(_) | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_)
+            // They sign, or open the book of what was sent. After the prompt nothing that was signed
+            // before is there any more, so `Send` then sends nothing.
+            | NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
         Action::AccountPicker(AccountPickerAction::AccountsPage(_)) => other_accounts,
         Action::AccountPicker(AccountPickerAction::ShowMoreAccounts) => {
             let v = &st.view.account_picker;
@@ -132,12 +135,11 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         | Action::Nbk(NbkAction::RefreshList | NbkAction::LookFurther | NbkAction::Open(_)
             | NbkAction::RenameStart(_) | NbkAction::Archive(..) | NbkAction::Refresh | NbkAction::SearchAgain(_)
             | NbkAction::AddBitcoin
-            // When these are wired, `ReviewNote`, `SendAgain` and `Send` will need the key.
             | NbkAction::WriteNote | NbkAction::AddContact(_) | NbkAction::AddAddress(_) | NbkAction::RemoveRecipient(_)
             | NbkAction::RecipientSats(..) | NbkAction::SetReaders(_) | NbkAction::NoteText(_) | NbkAction::PasswordOn(_)
             | NbkAction::NotePassword(_) | NbkAction::PasswordCost(_) | NbkAction::BringCard(_) | NbkAction::FeeSpeed(_)
-            | NbkAction::FeeRate(_) | NbkAction::AskForCard(_) | NbkAction::ReviewNote | NbkAction::Send(_)
-            | NbkAction::Answer(..) | NbkAction::SendAgain(_) | NbkAction::Faster(_)
+            | NbkAction::FeeRate(_) | NbkAction::AskForCard(_) | NbkAction::NotePasswordAgain(_)
+            | NbkAction::Answer(..) | NbkAction::Faster(_)
             // Which of these will need the key is in `unlock_tests::decided`.
             | NbkAction::OwnCard | NbkAction::SaveCardFile | NbkAction::RecordCard(..) | NbkAction::CardName(_)
             | NbkAction::ReviewCard | NbkAction::CardSettings | NbkAction::SetSenderProof(_)

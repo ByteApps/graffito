@@ -19,7 +19,8 @@
 //! 3. [`Prepared::send`] when the person confirms, [`Prepared::discard`] when not. After an error
 //!    of either nothing is sent. [`StoreError::Refused`] is shown, and never answered with a restore.
 //!
-//! [`crate::notebook_pay`] makes what carries no text with the same parts.
+//! [`crate::notebook_pay`] makes what carries no text with the same parts. [`send_again`], [`cost`] and
+//! the text that is read out of the signed bytes are in `notebook_again.rs`.
 //!
 //! The random bytes of a sealing are drawn in `notes_core::note_format` and nowhere else.
 
@@ -358,13 +359,50 @@ impl Prepared {
 
 /// Writes a new note. It follows the step that the state says, or starts a chain if the state
 /// says that none is open. The change address is reserved in the book.
-pub fn write<'a, T: Transport>(
+pub fn write<T: Transport>(
     from: &Writer<'_, T>,
     book: &mut Book,
-    note: &NewNote<'a>,
+    note: &NewNote<'_>,
     fee_rate: FeeRate,
 ) -> Result<Prepared, Refusal> {
     let of = book.moment();
+    let Drafted { draft, recipients, chain, starts_chain, coins, cards, known, first, tip } =
+        drafted(from, book, note, fee_rate, false)?;
+    let meant = match *note {
+        NewNote::Public { text, .. } => Meant::Public { text, to: &recipients, behind: None },
+        NewNote::Private { password, .. } => Meant::ToContacts { to: &recipients, password: password.is_some() },
+        NewNote::Myself { password, .. } => Meant::Myself { password: password.is_some() },
+    };
+
+    let finishing = Finishing { from, chain, coins: &coins, cards, tip, fee_rate };
+    let (facts, change) =
+        from.reserving(book, |book, index| finishing.finish(book, &known.fetched, &draft, &meant, index))?;
+    let (input_waits, after, stays) = (waits(&first), After::ChainGoesOn, Stays::default());
+    Ok(Prepared { facts, change, card: None, input_waits, starts_chain, replaces: None, after, stays, of })
+}
+
+/// A note that is sealed, and nothing of it signed or reserved.
+struct Drafted<'a, T: Transport> {
+    draft: Draft,
+    recipients: Vec<Paid>,
+    chain: OpenChain,
+    starts_chain: Option<WhyNew>,
+    coins: Vec<Coin>,
+    cards: Cards,
+    known: Known<'a, T>,
+    first: FirstInput,
+    tip: Option<u32>,
+}
+
+/// `only_the_size`: as if there were no password, so that Argon2 does not run. That is nothing to
+/// send: [`cost`] throws it away.
+fn drafted<'w, 'n, T: Transport>(
+    from: &Writer<'w, T>,
+    book: &Book,
+    note: &NewNote<'n>,
+    fee_rate: FeeRate,
+    only_the_size: bool,
+) -> Result<Drafted<'w, T>, Refusal> {
     let (chain, starts_chain, coins) = from.starts(book)?;
     let recipients = note.recipients()?;
     let cards = next_card(book);
@@ -378,30 +416,22 @@ pub fn write<'a, T: Transport>(
         NoteInput::NoCoin => return Err(Refusal::NoCoin),
     };
     let tip = from.tip();
-    let (draft, meant) = match *note {
+    let draft = match *note {
         NewNote::Public { text, .. } => {
             let to = recipients.iter().map(|to| TxOut { value: to.sats, script_pubkey: to.script.clone() });
-            let draft = Draft::public(first, to.collect(), text, None)?;
-            (draft, Meant::Public { text, to: &recipients, behind: None })
+            Draft::public(first, to.collect(), text, None)?
         }
         NewNote::Private { text, to, password, introduce } => {
-            let with_card = |(at, to): (usize, &To<'a>)| Ok((to.card.ok_or(Refusal::NoContactCard(at))?, to.sats));
+            let with_card = |(at, to): (usize, &To<'n>)| Ok((to.card.ok_or(Refusal::NoContactCard(at))?, to.sats));
             let to: Vec<(&Card, u64)> = to.iter().enumerate().map(with_card).collect::<Result<_, Refusal>>()?;
-            let sealed = Sealing { from, book, chain, first, tip, text, password, introduce };
-            let draft = sealed.draft(&known, &to)?;
-            (draft, Meant::ToContacts { to: &recipients, password: password.is_some() })
+            let sealed = Sealing { from, book, chain, first, tip, text, password, introduce, only_the_size };
+            sealed.draft(&known, &to)?
         }
         NewNote::Myself { text, password } => {
-            let draft = Draft::self_note(first, from.keys.self_notes(), text, password)?;
-            (draft, Meant::Myself { password: password.is_some() })
+            Draft::self_note(first, from.keys.self_notes(), text, password.filter(|_| !only_the_size))?
         }
     };
-
-    let finishing = Finishing { from, chain, coins: &coins, cards, tip, fee_rate };
-    let (facts, change) =
-        from.reserving(book, |book, index| finishing.finish(book, &known.fetched, &draft, &meant, index))?;
-    let (input_waits, after, stays) = (waits(&first), After::ChainGoesOn, Stays::default());
-    Ok(Prepared { facts, change, card: None, input_waits, starts_chain, replaces: None, after, stays, of })
+    Ok(Drafted { draft, recipients, chain, starts_chain, coins, cards, known, first, tip })
 }
 
 /// The newest note again with a higher fee: the same bytes of the text, the same recipients, the
@@ -421,6 +451,12 @@ pub fn speed_up<T: Transport>(
     note: &Txid,
     fee_rate: FeeRate,
 ) -> Result<Prepared, Refusal> {
+    let old = waiting(from, book, note)?;
+    old.replaced(from, book, fee_rate)
+}
+
+/// The one of [`speed_up`], if it can be replaced.
+fn waiting<T: Transport>(from: &Writer<'_, T>, book: &Book, note: &Txid) -> Result<Old, Refusal> {
     let of = book.moment();
     let (chain, _) = from.follows(book)?;
     let coins = coins_to_spend(from.scan, book, Some(note))?;
@@ -447,58 +483,73 @@ pub fn speed_up<T: Transport>(
         return Err(Refusal::NotTheNewest);
     }
     let paid = from.paid(&entry, &coins)?;
-    let least = paid.least_rate()?;
-    // The rate itself: the fee for 1,000 vB.
-    if fee_rate.fee(1_000) < least {
-        return Err(Refusal::FeeTooLow { least });
-    }
-    if entry.meant() == SentAs::Payment {
-        return crate::notebook_pay::again(from, book, Old { entry, chain, coins, paid, of }, fee_rate);
-    }
-    let index = entry.change_index().ok_or(not_replaceable.clone())?;
+    Ok(Old { entry, chain, coins, paid, of })
+}
 
-    let network = from.keys.notebook().network();
-    let card = match CardRecord::of(old, network) {
-        Some(record) => {
-            let card = book.cards().card_of(&record).map(|card| card.card().clone());
-            Some(card.ok_or(Refusal::OwnCard(CardsNotKnown::CannotName))?)
+impl Old {
+    /// The same with another fee, from the same coins.
+    fn replaced<T: Transport>(
+        self,
+        from: &Writer<'_, T>,
+        book: &mut Book,
+        fee_rate: FeeRate,
+    ) -> Result<Prepared, Refusal> {
+        let least = self.paid.least_rate()?;
+        // The rate itself: the fee for 1,000 vB.
+        if fee_rate.fee(1_000) < least {
+            return Err(Refusal::FeeTooLow { least });
         }
-        None => None,
-    };
-    let (Shape::WithChange { recipients, .. }, Class::Step { note: read, .. }) = (shape(old), classify(old)) else {
-        return Err(not_replaceable);
-    };
-    let to: Vec<Paid> =
-        recipients.iter().map(|to| Paid { script: to.script_pubkey.clone(), sats: to.value }).collect();
-    // What the person confirmed before, as the authenticated book has it.
-    let meant = match (entry.meant(), &read, card.as_ref().map(OwnCard::card)) {
-        (SentAs::Public, Note::Public { text, trailer }, card) => {
-            let behind = match (trailer, card) {
-                (None, _) => None,
-                (Some(Trailer::CardPointer(id)), _) => Some(MeantBehind::CardPointer(*id)),
-                (Some(Trailer::CardHash(_)), Some(card)) => Some(MeantBehind::CardHash(card)),
-                (Some(Trailer::CardHash(_)), None) => return Err(not_replaceable),
-            };
-            Meant::Public { text, to: &to, behind }
+        if self.entry.meant() == SentAs::Payment {
+            return crate::notebook_pay::again(from, book, self, fee_rate);
         }
-        (SentAs::ToContacts { password }, ..) => Meant::ToContacts { to: &to, password },
-        (SentAs::Myself { password }, ..) => Meant::Myself { password },
-        (SentAs::Card, _, Some(card)) => Meant::Card(card),
-        (SentAs::CardHash, _, Some(card)) => Meant::CardHash(card),
-        _ => return Err(not_replaceable),
-    };
+        let Old { entry, coins, of, .. } = self;
+        let (old, note) = (entry.transaction(), entry.txid());
+        let not_replaceable = Refusal::Build(BuildError::NotReplaceable);
+        let index = entry.change_index().ok_or(not_replaceable.clone())?;
 
-    let cards = next_card(book);
-    let mut known = Known::new(from, book);
-    let first = known.ask(|facts| replacement_input(old, &coins, cards, facts))?;
-    let draft = Draft::to_replace(old, first, &coins)?;
-    // As if the old one had not been made.
-    let chain = if first.continues() { OpenChain::At(first.coin().outpoint) } else { OpenChain::None };
-    let finishing = Finishing { from, chain, coins: &coins, cards, tip: from.tip(), fee_rate };
-    let facts = finishing.finish(book, &known.fetched, &draft, &meant, index)?;
-    let (change, input_waits) = (Change::AsBefore(index), waits(&first));
-    let (starts_chain, replaces, after, stays) = (None, Some(*note), After::ChainGoesOn, Stays::default());
-    Ok(Prepared { facts, change, card, input_waits, starts_chain, replaces, after, stays, of })
+        let network = from.keys.notebook().network();
+        let card = match CardRecord::of(old, network) {
+            Some(record) => {
+                let card = book.cards().card_of(&record).map(|card| card.card().clone());
+                Some(card.ok_or(Refusal::OwnCard(CardsNotKnown::CannotName))?)
+            }
+            None => None,
+        };
+        let (Shape::WithChange { recipients, .. }, Class::Step { note: read, .. }) = (shape(old), classify(old)) else {
+            return Err(not_replaceable);
+        };
+        let to: Vec<Paid> =
+            recipients.iter().map(|to| Paid { script: to.script_pubkey.clone(), sats: to.value }).collect();
+        // What the person confirmed before, as the authenticated book has it.
+        let meant = match (entry.meant(), &read, card.as_ref().map(OwnCard::card)) {
+            (SentAs::Public, Note::Public { text, trailer }, card) => {
+                let behind = match (trailer, card) {
+                    (None, _) => None,
+                    (Some(Trailer::CardPointer(id)), _) => Some(MeantBehind::CardPointer(*id)),
+                    (Some(Trailer::CardHash(_)), Some(card)) => Some(MeantBehind::CardHash(card)),
+                    (Some(Trailer::CardHash(_)), None) => return Err(not_replaceable),
+                };
+                Meant::Public { text, to: &to, behind }
+            }
+            (SentAs::ToContacts { password }, ..) => Meant::ToContacts { to: &to, password },
+            (SentAs::Myself { password }, ..) => Meant::Myself { password },
+            (SentAs::Card, _, Some(card)) => Meant::Card(card),
+            (SentAs::CardHash, _, Some(card)) => Meant::CardHash(card),
+            _ => return Err(not_replaceable),
+        };
+
+        let cards = next_card(book);
+        let mut known = Known::new(from, book);
+        let first = known.ask(|facts| replacement_input(old, &coins, cards, facts))?;
+        let draft = Draft::to_replace(old, first, &coins)?;
+        // As if the old one had not been made.
+        let chain = if first.continues() { OpenChain::At(first.coin().outpoint) } else { OpenChain::None };
+        let finishing = Finishing { from, chain, coins: &coins, cards, tip: from.tip(), fee_rate };
+        let facts = finishing.finish(book, &known.fetched, &draft, &meant, index)?;
+        let (change, input_waits) = (Change::AsBefore(index), waits(&first));
+        let (starts_chain, replaces, after, stays) = (None, Some(note), After::ChainGoesOn, Stays::default());
+        Ok(Prepared { facts, change, card, input_waits, starts_chain, replaces, after, stays, of })
+    }
 }
 
 /// What was final once and what `searched`, a search of the whole notebook made just now, does
@@ -628,11 +679,7 @@ impl<T: Transport> Writer<'_, T> {
     /// all: without an answer nothing is written.
     fn follows(&self, book: &Book) -> Result<(OpenChain, Option<WhyNew>), Refusal> {
         let chain = self.state.goes_on.for_writing()?;
-        let one = self.session.check(self.scan, self.keys).is_ok() && is_book_of(book, self.keys);
-        // Before anything is sealed: that these are the keys to sign with.
-        if !one || self.keys.notebook().private_key(self.material, RECEIVE, 0).is_err() {
-            return Err(Refusal::OtherNotebook);
-        }
+        self.is_one(book)?;
         // The state can be older than the book, which learns of final steps from every refresh.
         let missing = lacking(self.scan, book)?;
         if !missing.steps.is_empty() || !missing.cards.is_empty() {
@@ -643,6 +690,15 @@ impl<T: Transport> Writer<'_, T> {
             GoesOn::At(_) | GoesOn::NoAnswer(_) => None,
         };
         Ok((chain, starts))
+    }
+
+    fn is_one(&self, book: &Book) -> Result<(), Refusal> {
+        let one = self.session.check(self.scan, self.keys).is_ok() && is_book_of(book, self.keys);
+        // Before anything is sealed: that these are the keys to sign with.
+        if !one || self.keys.notebook().private_key(self.material, RECEIVE, 0).is_err() {
+            return Err(Refusal::OtherNotebook);
+        }
+        Ok(())
     }
 
     /// The height of the newest block, if the server says one that fits the scan. Without one the
@@ -814,6 +870,8 @@ struct Sealing<'a, 'w, T: Transport> {
     text: &'a str,
     password: Option<(&'a str, PwCost)>,
     introduce: bool,
+    /// See [`drafted`].
+    only_the_size: bool,
 }
 
 impl<T: Transport> Sealing<'_, '_, T> {
@@ -873,17 +931,18 @@ impl<T: Transport> Sealing<'_, '_, T> {
         sender: &SenderCard<'_>,
     ) -> Result<Draft, Refusal> {
         let (first, key) = (self.first, self.from.keys.sent_notes());
+        let password = self.password.filter(|_| !self.only_the_size);
         if let ([(card, sats)], false, Some(tip)) = (to, self.introduce, self.tip) {
             let setups = self.placed_setups();
             let pair = known.with_facts(|facts| usable_pair_key(first, key, card, sender, &setups, tip, facts));
             if let Some(pair) = pair {
-                return Ok(Draft::pair_note(&pair, key, *sats, self.text, self.password)?);
+                return Ok(Draft::pair_note(&pair, key, *sats, self.text, password)?);
             }
         }
         Ok(match (to, self.password) {
             // The first note to one contact brings the key for the later ones.
             ([to], None) => Draft::setup_note(first, key, *to, sender, self.text)?,
-            _ => Draft::contact_note(first, key, to, sender, self.text, self.password)?,
+            _ => Draft::contact_note(first, key, to, sender, self.text, password)?,
         })
     }
 
@@ -972,6 +1031,10 @@ impl<T: Transport> Finishing<'_, '_, T> {
         Ok(facts)
     }
 }
+
+#[path = "notebook_again.rs"]
+mod again;
+pub use again::{cost, paid_before, send_again, Before, Cost, Inside};
 
 #[cfg(test)]
 #[path = "notebook_send_tests.rs"]

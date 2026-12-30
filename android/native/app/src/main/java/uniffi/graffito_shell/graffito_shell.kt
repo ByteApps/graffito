@@ -7131,7 +7131,8 @@ data class NbkReviewView (
     var `lockTime`: NbkLockTime
     , 
     /**
-     * "1 in, 4 out"
+     * "1 in, 4 out". With ", not before block 231,409" if the lock height is above every block that
+     * this notebook has seen: only the server says how high the chain is.
      */
     var `detailsLine`: kotlin.String
     , 
@@ -7432,6 +7433,11 @@ data class NbkSentView (
      */
     var `what`: NbkSent?
     , 
+    /**
+     * Whom it pays, as the reviewed bytes had it. Empty: nobody else, or Graffito is locked.
+     */
+    var `paid`: List<NbkPaid>
+    , 
     var `state`: NbkSending
     , 
     var `title`: kotlin.String
@@ -7442,6 +7448,11 @@ data class NbkSentView (
      * "Send again". Empty: not offered.
      */
     var `againButton`: kotlin.String
+    , 
+    /**
+     * "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
+     */
+    var `fasterButton`: kotlin.String
     
 ){
     
@@ -7462,7 +7473,9 @@ public object FfiConverterTypeNbkSentView: FfiConverterRustBuffer<NbkSentView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalTypeNbkSent.read(buf),
+            FfiConverterSequenceTypeNbkPaid.read(buf),
             FfiConverterTypeNbkSending.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
@@ -7474,10 +7487,12 @@ public object FfiConverterTypeNbkSentView: FfiConverterRustBuffer<NbkSentView> {
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterOptionalTypeNbkSent.allocationSize(value.`what`) +
+            FfiConverterSequenceTypeNbkPaid.allocationSize(value.`paid`) +
             FfiConverterTypeNbkSending.allocationSize(value.`state`) +
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`text`) +
-            FfiConverterString.allocationSize(value.`againButton`)
+            FfiConverterString.allocationSize(value.`againButton`) +
+            FfiConverterString.allocationSize(value.`fasterButton`)
     )
 
     override fun write(value: NbkSentView, buf: ByteBuffer) {
@@ -7485,10 +7500,12 @@ public object FfiConverterTypeNbkSentView: FfiConverterRustBuffer<NbkSentView> {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`id`, buf)
             FfiConverterOptionalTypeNbkSent.write(value.`what`, buf)
+            FfiConverterSequenceTypeNbkPaid.write(value.`paid`, buf)
             FfiConverterTypeNbkSending.write(value.`state`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`text`, buf)
             FfiConverterString.write(value.`againButton`, buf)
+            FfiConverterString.write(value.`fasterButton`, buf)
     }
 }
 
@@ -8073,7 +8090,7 @@ data class NbkWriteView (
     var `askCardButton`: kotlin.String
     , 
     /**
-     * `Clear` comes with an empty `text` and `password`: see [`Self::lock`].
+     * `Clear` comes with an empty `text`, `password` and `password_again`: see [`Self::lock`].
      */
     var `fields`: NbkFields
     , 
@@ -8085,9 +8102,14 @@ data class NbkWriteView (
     var `passwordState`: NbkPasswordState
     , 
     /**
-     * What was typed. It is saved nowhere.
+     * What was typed. It is saved nowhere, and has to be typed again after every lock.
      */
     var `password`: Secret
+    , 
+    /**
+     * The second field (`NbkAction::NotePasswordAgain`), treated in every way as the first one.
+     */
+    var `passwordAgain`: Secret
     , 
     var `passwordCost`: NbkPasswordCost
     , 
@@ -8123,7 +8145,7 @@ data class NbkWriteView (
     var `warnings`: List<NbkWarning>
     , 
     /**
-     * "Review private note" or "Review public note".
+     * "Review private note" or "Review public note", and "Preparing…" while it is signed.
      */
     var `reviewButton`: kotlin.String
     , 
@@ -8165,6 +8187,7 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterTypeSecret.read(buf),
             FfiConverterTypeNbkPasswordState.read(buf),
             FfiConverterTypeSecret.read(buf),
+            FfiConverterTypeSecret.read(buf),
             FfiConverterTypeNbkPasswordCost.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNbkBringCard.read(buf),
@@ -8195,6 +8218,7 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterTypeSecret.allocationSize(value.`text`) +
             FfiConverterTypeNbkPasswordState.allocationSize(value.`passwordState`) +
             FfiConverterTypeSecret.allocationSize(value.`password`) +
+            FfiConverterTypeSecret.allocationSize(value.`passwordAgain`) +
             FfiConverterTypeNbkPasswordCost.allocationSize(value.`passwordCost`) +
             FfiConverterString.allocationSize(value.`passwordText`) +
             FfiConverterTypeNbkBringCard.allocationSize(value.`bringCard`) +
@@ -8224,6 +8248,7 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterTypeSecret.write(value.`text`, buf)
             FfiConverterTypeNbkPasswordState.write(value.`passwordState`, buf)
             FfiConverterTypeSecret.write(value.`password`, buf)
+            FfiConverterTypeSecret.write(value.`passwordAgain`, buf)
             FfiConverterTypeNbkPasswordCost.write(value.`passwordCost`, buf)
             FfiConverterString.write(value.`passwordText`, buf)
             FfiConverterTypeNbkBringCard.write(value.`bringCard`, buf)
@@ -15056,8 +15081,8 @@ public object FfiConverterTypeModalsAction : FfiConverterRustBuffer<ModalsAction
 
 /**
  * The new notebooks. Native-only: no Slint twin. Without
- * `NbkListView::offered` none of them does anything. With it, those down to
- * `NameCard` and `LookFurther` have an effect; the others are taken and change no view yet. The
+ * `NbkListView::offered` none of them does anything. With it, those down to `Faster` except
+ * `AskForCard`, and the last two, have an effect; the others are taken and change no view yet. The
  * client sends `RefreshList` when it shows the list: nothing is asked of a server by itself.
  * `number` is `NbkRow::number`, never a place in the list.
  */
@@ -15837,6 +15862,18 @@ sealed class NbkAction {
     object LookFurther : NbkAction()
     
     
+    /**
+     * The whole second password, after each change.
+     */
+    data class NotePasswordAgain(
+        val v1: uniffi.graffito_shell.Secret) : NbkAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -16050,6 +16087,9 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 FfiConverterTypeSecret.read(buf),
                 )
             72 -> NbkAction.LookFurther
+            73 -> NbkAction.NotePasswordAgain(
+                FfiConverterTypeSecret.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -16559,6 +16599,13 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
                 4UL
             )
         }
+        is NbkAction.NotePasswordAgain -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: NbkAction, buf: ByteBuffer) {
@@ -16921,6 +16968,11 @@ public object FfiConverterTypeNbkAction : FfiConverterRustBuffer<NbkAction>{
             }
             is NbkAction.LookFurther -> {
                 buf.putInt(72)
+                Unit
+            }
+            is NbkAction.NotePasswordAgain -> {
+                buf.putInt(73)
+                FfiConverterTypeSecret.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -20766,7 +20818,11 @@ enum class NbkPasswordState {
      * Easy to guess. The note can still be sent.
      */
     WEAK,
-    TYPED;
+    TYPED,
+    /**
+     * The two fields do not have the same. The note cannot be reviewed.
+     */
+    DIFFERS;
 
     
 
@@ -21672,6 +21728,12 @@ sealed class NbkRefused {
     
     
     /**
+     * The two that were typed are not the same.
+     */
+    object PasswordsDiffer : NbkRefused()
+    
+    
+    /**
      * See [`super::NbkWaitsFor`]: the same reason stands on the page of the notebook.
      */
     data class NotebookWaits(
@@ -21865,50 +21927,51 @@ public object FfiConverterTypeNbkRefused : FfiConverterRustBuffer<NbkRefused>{
             4 -> NbkRefused.TextNotAllowed
             5 -> NbkRefused.TextTooLong
             6 -> NbkRefused.PasswordEmpty
-            7 -> NbkRefused.NotebookWaits(
+            7 -> NbkRefused.PasswordsDiffer
+            8 -> NbkRefused.NotebookWaits(
                 FfiConverterTypeNbkWhy.read(buf),
                 )
-            8 -> NbkRefused.OwnCardsWait(
+            9 -> NbkRefused.OwnCardsWait(
                 FfiConverterTypeNbkWhy.read(buf),
                 )
-            9 -> NbkRefused.LookAgain
-            10 -> NbkRefused.RecordCardFirst
-            11 -> NbkRefused.PayToNotebookFirst
-            12 -> NbkRefused.EmptyMailboxFirst
-            13 -> NbkRefused.NoMoreCards
-            14 -> NbkRefused.SearchFirst
-            15 -> NbkRefused.JoinFirst
-            16 -> NbkRefused.WaitForABlock
-            17 -> NbkRefused.NoContactCard(
+            10 -> NbkRefused.LookAgain
+            11 -> NbkRefused.RecordCardFirst
+            12 -> NbkRefused.PayToNotebookFirst
+            13 -> NbkRefused.EmptyMailboxFirst
+            14 -> NbkRefused.NoMoreCards
+            15 -> NbkRefused.SearchFirst
+            16 -> NbkRefused.JoinFirst
+            17 -> NbkRefused.WaitForABlock
+            18 -> NbkRefused.NoContactCard(
                 FfiConverterUInt.read(buf),
                 )
-            18 -> NbkRefused.TooLittle(
+            19 -> NbkRefused.TooLittle(
                 FfiConverterUInt.read(buf),
                 FfiConverterULong.read(buf),
                 )
-            19 -> NbkRefused.Recipients
-            20 -> NbkRefused.OtherNetwork
-            21 -> NbkRefused.NoBitcoin
-            22 -> NbkRefused.BitcoinNotReady
-            23 -> NbkRefused.NotEnoughBitcoin
-            24 -> NbkRefused.AmountsTooHigh
-            25 -> NbkRefused.TooLarge
-            26 -> NbkRefused.ServerMissing
-            27 -> NbkRefused.TooFarBack
-            28 -> NbkRefused.NoRandomNumbers
-            29 -> NbkRefused.NotEnoughMemory
-            30 -> NbkRefused.NotTheNewest
-            31 -> NbkRefused.InABlock
-            32 -> NbkRefused.NotFromHere
-            33 -> NbkRefused.FeeTooLow(
+            20 -> NbkRefused.Recipients
+            21 -> NbkRefused.OtherNetwork
+            22 -> NbkRefused.NoBitcoin
+            23 -> NbkRefused.BitcoinNotReady
+            24 -> NbkRefused.NotEnoughBitcoin
+            25 -> NbkRefused.AmountsTooHigh
+            26 -> NbkRefused.TooLarge
+            27 -> NbkRefused.ServerMissing
+            28 -> NbkRefused.TooFarBack
+            29 -> NbkRefused.NoRandomNumbers
+            30 -> NbkRefused.NotEnoughMemory
+            31 -> NbkRefused.NotTheNewest
+            32 -> NbkRefused.InABlock
+            33 -> NbkRefused.NotFromHere
+            34 -> NbkRefused.FeeTooLow(
                 FfiConverterULong.read(buf),
                 )
-            34 -> NbkRefused.NotReplaceable
-            35 -> NbkRefused.NotSigned
-            36 -> NbkRefused.NotWhatWasMeant(
+            35 -> NbkRefused.NotReplaceable
+            36 -> NbkRefused.NotSigned
+            37 -> NbkRefused.NotWhatWasMeant(
                 FfiConverterSequenceTypeNbkProblem.read(buf),
                 )
-            37 -> NbkRefused.ProgramError
+            38 -> NbkRefused.ProgramError
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -21945,6 +22008,12 @@ public object FfiConverterTypeNbkRefused : FfiConverterRustBuffer<NbkRefused>{
             )
         }
         is NbkRefused.PasswordEmpty -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is NbkRefused.PasswordsDiffer -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -22171,135 +22240,139 @@ public object FfiConverterTypeNbkRefused : FfiConverterRustBuffer<NbkRefused>{
                 buf.putInt(6)
                 Unit
             }
-            is NbkRefused.NotebookWaits -> {
+            is NbkRefused.PasswordsDiffer -> {
                 buf.putInt(7)
-                FfiConverterTypeNbkWhy.write(value.`why`, buf)
                 Unit
             }
-            is NbkRefused.OwnCardsWait -> {
+            is NbkRefused.NotebookWaits -> {
                 buf.putInt(8)
                 FfiConverterTypeNbkWhy.write(value.`why`, buf)
                 Unit
             }
-            is NbkRefused.LookAgain -> {
+            is NbkRefused.OwnCardsWait -> {
                 buf.putInt(9)
+                FfiConverterTypeNbkWhy.write(value.`why`, buf)
                 Unit
             }
-            is NbkRefused.RecordCardFirst -> {
+            is NbkRefused.LookAgain -> {
                 buf.putInt(10)
                 Unit
             }
-            is NbkRefused.PayToNotebookFirst -> {
+            is NbkRefused.RecordCardFirst -> {
                 buf.putInt(11)
                 Unit
             }
-            is NbkRefused.EmptyMailboxFirst -> {
+            is NbkRefused.PayToNotebookFirst -> {
                 buf.putInt(12)
                 Unit
             }
-            is NbkRefused.NoMoreCards -> {
+            is NbkRefused.EmptyMailboxFirst -> {
                 buf.putInt(13)
                 Unit
             }
-            is NbkRefused.SearchFirst -> {
+            is NbkRefused.NoMoreCards -> {
                 buf.putInt(14)
                 Unit
             }
-            is NbkRefused.JoinFirst -> {
+            is NbkRefused.SearchFirst -> {
                 buf.putInt(15)
                 Unit
             }
-            is NbkRefused.WaitForABlock -> {
+            is NbkRefused.JoinFirst -> {
                 buf.putInt(16)
                 Unit
             }
-            is NbkRefused.NoContactCard -> {
+            is NbkRefused.WaitForABlock -> {
                 buf.putInt(17)
+                Unit
+            }
+            is NbkRefused.NoContactCard -> {
+                buf.putInt(18)
                 FfiConverterUInt.write(value.`recipient`, buf)
                 Unit
             }
             is NbkRefused.TooLittle -> {
-                buf.putInt(18)
+                buf.putInt(19)
                 FfiConverterUInt.write(value.`recipient`, buf)
                 FfiConverterULong.write(value.`least`, buf)
                 Unit
             }
             is NbkRefused.Recipients -> {
-                buf.putInt(19)
-                Unit
-            }
-            is NbkRefused.OtherNetwork -> {
                 buf.putInt(20)
                 Unit
             }
-            is NbkRefused.NoBitcoin -> {
+            is NbkRefused.OtherNetwork -> {
                 buf.putInt(21)
                 Unit
             }
-            is NbkRefused.BitcoinNotReady -> {
+            is NbkRefused.NoBitcoin -> {
                 buf.putInt(22)
                 Unit
             }
-            is NbkRefused.NotEnoughBitcoin -> {
+            is NbkRefused.BitcoinNotReady -> {
                 buf.putInt(23)
                 Unit
             }
-            is NbkRefused.AmountsTooHigh -> {
+            is NbkRefused.NotEnoughBitcoin -> {
                 buf.putInt(24)
                 Unit
             }
-            is NbkRefused.TooLarge -> {
+            is NbkRefused.AmountsTooHigh -> {
                 buf.putInt(25)
                 Unit
             }
-            is NbkRefused.ServerMissing -> {
+            is NbkRefused.TooLarge -> {
                 buf.putInt(26)
                 Unit
             }
-            is NbkRefused.TooFarBack -> {
+            is NbkRefused.ServerMissing -> {
                 buf.putInt(27)
                 Unit
             }
-            is NbkRefused.NoRandomNumbers -> {
+            is NbkRefused.TooFarBack -> {
                 buf.putInt(28)
                 Unit
             }
-            is NbkRefused.NotEnoughMemory -> {
+            is NbkRefused.NoRandomNumbers -> {
                 buf.putInt(29)
                 Unit
             }
-            is NbkRefused.NotTheNewest -> {
+            is NbkRefused.NotEnoughMemory -> {
                 buf.putInt(30)
                 Unit
             }
-            is NbkRefused.InABlock -> {
+            is NbkRefused.NotTheNewest -> {
                 buf.putInt(31)
                 Unit
             }
-            is NbkRefused.NotFromHere -> {
+            is NbkRefused.InABlock -> {
                 buf.putInt(32)
                 Unit
             }
-            is NbkRefused.FeeTooLow -> {
+            is NbkRefused.NotFromHere -> {
                 buf.putInt(33)
+                Unit
+            }
+            is NbkRefused.FeeTooLow -> {
+                buf.putInt(34)
                 FfiConverterULong.write(value.`least`, buf)
                 Unit
             }
             is NbkRefused.NotReplaceable -> {
-                buf.putInt(34)
-                Unit
-            }
-            is NbkRefused.NotSigned -> {
                 buf.putInt(35)
                 Unit
             }
-            is NbkRefused.NotWhatWasMeant -> {
+            is NbkRefused.NotSigned -> {
                 buf.putInt(36)
+                Unit
+            }
+            is NbkRefused.NotWhatWasMeant -> {
+                buf.putInt(37)
                 FfiConverterSequenceTypeNbkProblem.write(value.`problems`, buf)
                 Unit
             }
             is NbkRefused.ProgramError -> {
-                buf.putInt(37)
+                buf.putInt(38)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

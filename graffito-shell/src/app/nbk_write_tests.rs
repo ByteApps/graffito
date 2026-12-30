@@ -1,0 +1,890 @@
+//! Writing in a new notebook, from the empty page to what the server took: driven by the actions
+//! of the client, against the server of `nbk_tests.rs`. It counts what was given to that server.
+
+use app_core::notes_core::note_format::card::Card;
+
+use super::super::write::Person;
+use super::acts::allow;
+use super::super::super::nbk_work::AfterSave;
+use super::*;
+
+const TEXT: &str = "Ask about the blue door";
+/// Long enough not to be called weak, and of this test alone.
+const GOOD: &str = "vN7#qLw2!tRz9@xKb4$mGd6%yHs8^cJf3&pW5*uEn1+";
+const OTHER_PHRASE: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+const POSTED: &str = "/tx";
+
+/// An address of nobody here.
+fn stranger(n: u8) -> String {
+    let script = bitcoin::ScriptBuf::from_bytes([&[0, 20][..], &[n; 20]].concat());
+    bitcoin::Address::from_script(&script, bitcoin::Network::Regtest).unwrap().to_string()
+}
+
+/// A contact card that somebody else made.
+fn card(number: usize) -> Card {
+    use app_core::notebook_keys::{CardsToMake, NotebookKeys};
+    static CARDS: std::sync::OnceLock<Vec<Card>> = std::sync::OnceLock::new();
+    CARDS.get_or_init(|| {
+        let material = parse_key_material(OTHER_PHRASE, Network::Regtest).unwrap();
+        let keys = NotebookKeys::from_key(&material, Network::Regtest, 0).unwrap();
+        let own = CardsToMake::of(&material, keys.notebook()).unwrap().make().unwrap();
+        [0, 1].map(|n| own.card(n, "Ana", true).unwrap().card().clone()).to_vec()
+    })[number].clone()
+}
+
+fn ana(number: usize) -> Person {
+    Person { number: 1, name: "Ana".into(), card: Some(card(number)), to_compare: false }
+}
+
+fn txid(tx: &bitcoin::Transaction) -> String {
+    tx.compute_txid().to_string()
+}
+
+fn inputs(tx: &bitcoin::Transaction) -> Vec<bitcoin::OutPoint> {
+    tx.input.iter().map(|input| input.previous_output).collect()
+}
+
+/// The page of writing is open and has asked the server all that it asks.
+fn writing() -> Case {
+    let mut c = found();
+    c.does(NbkAction::WriteNote);
+    c
+}
+
+impl Case {
+    fn w(&self) -> &NbkWriteView {
+        &self.app.st.view.nbk_write
+    }
+
+    fn r(&self) -> &NbkReviewView {
+        &self.app.st.view.nbk_review
+    }
+
+    fn s(&self) -> &NbkSentView {
+        &self.app.st.view.nbk_sent
+    }
+
+    fn at(&self) -> Route {
+        self.app.st.view.ui.screen
+    }
+
+    fn types(&mut self, text: &str) {
+        self.app.tap(NbkAction::NoteText(text.into()));
+    }
+
+    fn prices(&mut self) -> u64 {
+        self.until("a price", |c| c.w().costs.fee.is_some() && !c.app.st.keys.nbk.write.is_pricing());
+        self.w().costs.fee.unwrap()
+    }
+
+    /// Taps "review", and waits for the page.
+    fn reviews(&mut self) {
+        self.app.tap(NbkAction::ReviewNote);
+        self.until("the review", |c| c.at() == Route::NbkReview && !c.r().id.is_empty());
+        self.until("all is done", Case::still);
+    }
+
+    /// Sends what is on the page. The answer is heard, and the notebook was looked at again.
+    fn sends(&mut self) -> String {
+        let id = self.r().id.clone();
+        self.app.tap(NbkAction::Send(id.clone()));
+        self.until("an answer", |c| c.s().state != NbkSending::Sending);
+        self.until("a look", |c| c.page().waiting.iter().any(|w| w.id == id));
+        self.quiet();
+        self.until("all is done", Case::still);
+        id
+    }
+
+    fn says(&mut self, ask: NbkAsk, answer: NbkAnswer) {
+        let id = if self.at() == Route::NbkReview { self.r().id.clone() } else { String::new() };
+        self.app.tap(NbkAction::Answer(id, ask, answer));
+    }
+
+    fn back(&mut self) {
+        self.app.tap(UiAction::NavBack);
+    }
+
+    /// Nothing was given to the server, and nothing of what was typed or signed is on a page.
+    fn nothing_left(&self) {
+        assert!(self.server.sent().is_empty());
+        let v = &self.app.st.view;
+        assert!(v.nbk_write.text.is_empty() && v.nbk_write.password.is_empty() && v.nbk_write.password_again.is_empty());
+        assert!(v.nbk_write.recipients.is_empty() && v.nbk_write.fields == NbkFields::Clear);
+        assert_eq!(*v.nbk_review, NbkReviewView::default());
+        assert!(v.nbk_sent.paid.is_empty() && v.nbk_sent.state != NbkSending::Sending);
+        assert_eq!(*v.nbk_faster, NbkFasterView::default());
+        assert!(!format!("{v:?}").contains(TEXT));
+    }
+
+    /// Change addresses that are taken for something that was not sent.
+    fn taken(&self) -> usize {
+        self.open().pending_change(0)
+    }
+}
+
+// --- writing ---
+
+#[test]
+fn a_note_starts_private_and_its_cost_is_known_without_a_server() {
+    let mut c = writing();
+    let w = c.w().clone();
+    assert_eq!((w.readers, w.password_state, w.bring_card), (NbkReaders::Myself, NbkPasswordState::Off, NbkBringCard::NotOffered));
+    assert!(w.shows_private_text && w.fields == NbkFields::Typing && w.review_button == "Review private note");
+    assert_eq!((w.refused, w.costs.fee), (Some(NbkRefused::TextEmpty), None));
+    let asked = c.server.asked.lock().unwrap().len();
+    c.types(TEXT);
+    let short = c.prices();
+    c.types(&TEXT.repeat(8));
+    c.until("a higher price", |c| c.w().costs.fee > Some(short));
+    c.types(TEXT);
+    c.until("the first price", |c| c.w().costs.fee == Some(short));
+    assert!(c.w().can_review && c.w().cost_line.starts_with("Costs about "));
+    assert_eq!(c.server.asked.lock().unwrap().len(), asked, "somebody types, and no server hears of it");
+
+    c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Fast));
+    c.until("the higher fee", |c| c.w().costs.fee.is_some_and(|fee| fee > 2 * short));
+    c.app.tap(NbkAction::FeeRate(2_000));
+    c.until("the same rate", |c| c.w().costs.fee == Some(short));
+    c.app.tap(NbkAction::FeeRate(900));
+    assert_eq!(c.w().refused, Some(NbkRefused::FeeTooLow { least: 1_000 }));
+    c.app.tap(NbkAction::FeeRate(600_000));
+    assert!(c.w().warnings.iter().any(|w| w.why == NbkWarn::HighFee));
+    c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Normal));
+    c.reviews();
+    assert_eq!(c.r().costs.fee, Some(short), "the estimate is what it then costs");
+}
+
+/// Without a card a private note is not possible, and it never becomes public by itself.
+#[test]
+fn a_private_note_stays_private_until_the_owner_says_otherwise() {
+    use NbkAsk::NoLongerPrivate;
+    // Nothing on the page yet: it says "public" before anything is typed.
+    let mut c = writing();
+    c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+    assert_eq!((c.w().readers, c.w().question.ask), (NbkReaders::Everyone, NbkAsk::Nothing));
+    assert!(!c.w().shows_private_text && c.w().readers_line.contains("Anyone") && c.w().review_button == "Review public note");
+    assert_eq!(c.w().recipients[0].sats, 294);
+    // What has no card cannot be private again, and a public note has no password.
+    c.app.tap(NbkAction::SetReaders(NbkReaders::Contacts));
+    c.app.tap(NbkAction::PasswordOn(true));
+    assert_eq!((c.w().readers, c.w().password_state), (NbkReaders::Everyone, NbkPasswordState::Off));
+    let key = c.w().recipients[0].key.clone();
+    c.app.tap(NbkAction::RemoveRecipient(key));
+    c.app.tap(NbkAction::SetReaders(NbkReaders::Myself));
+    assert_eq!(c.w().readers, NbkReaders::Myself);
+
+    // With a text on it the page asks.
+    c.types(TEXT);
+    for answer in [NbkAnswer::NotNow, NbkAnswer::KeepPrivate, NbkAnswer::MakePublic] {
+        c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+        assert_eq!((c.w().readers, c.w().question.ask, c.w().can_review), (NbkReaders::Contacts, NoLongerPrivate, false), "{answer:?}");
+        assert_eq!(c.w().refused, Some(NbkRefused::NoContactCard { recipient: 0 }));
+        c.does(NbkAction::ReviewNote);
+        assert_eq!(c.at(), Route::NbkWrite);
+        c.says(NbkAsk::PayAgain, NbkAnswer::MakePublic); // an answer to another question
+        assert_eq!(c.w().question.ask, NoLongerPrivate);
+        c.says(NoLongerPrivate, answer);
+        match answer {
+            NbkAnswer::NotNow => {
+                assert_eq!((c.w().readers, c.w().can_review), (NbkReaders::Contacts, false));
+                c.does(NbkAction::ReviewNote);
+                assert_eq!(c.at(), Route::NbkWrite);
+                let key = c.w().recipients[0].key.clone();
+                c.app.tap(NbkAction::RemoveRecipient(key));
+            }
+            NbkAnswer::KeepPrivate => assert!(c.w().readers == NbkReaders::Myself && c.w().recipients.is_empty()),
+            _ => assert_eq!(c.w().readers, NbkReaders::Everyone),
+        }
+        assert_eq!(c.w().text.as_str(), TEXT);
+    }
+}
+
+#[test]
+fn a_recipient_that_cannot_be_paid_is_refused_without_its_text() {
+    let mut c = writing();
+    c.types(TEXT);
+    for wrong in ["", "PRIVATE KEY", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"] {
+        c.app.tap(NbkAction::AddAddress(wrong.into()));
+        assert_eq!(c.w().refused, Some(NbkRefused::Recipients), "{wrong}");
+        assert!(c.w().recipients.is_empty() && !format!("{:?}{}", c.app.st.view, c.w().refused_notice.text).contains("PRIVATE KEY"));
+    }
+    c.app.tap(NbkAction::SetReaders(NbkReaders::Everyone));
+    c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+    c.app.tap(NbkAction::AddAddress(stranger(7).to_uppercase().as_str().into()));
+    assert_eq!((c.w().recipients.len(), c.w().refused.clone()), (1, Some(NbkRefused::Recipients)));
+    let key = c.w().recipients[0].key.clone();
+    c.app.tap(NbkAction::RecipientSats(key.clone(), 293));
+    assert_eq!(c.w().refused, Some(NbkRefused::TooLittle { recipient: 0, least: 294 }));
+    c.app.tap(NbkAction::RecipientSats(key.clone(), 1_000_000));
+    c.until("too much", |c| c.w().refused == Some(NbkRefused::NotEnoughBitcoin));
+    c.app.tap(NbkAction::RecipientSats(key, 1_000));
+    let fee = c.prices();
+    assert_eq!((c.w().costs.total, c.w().costs.stays), (Some(fee + 1_000), Some(24_300 - fee - 1_000)));
+}
+
+#[test]
+fn a_password_is_typed_twice_and_again_after_every_lock() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.app.tap(NbkAction::NotePassword(GOOD.into())); // it is off
+    assert!(c.w().password.is_empty());
+    c.app.tap(NbkAction::PasswordOn(true));
+    assert_eq!((c.w().password_state, c.w().refused.clone()), (NbkPasswordState::Empty, Some(NbkRefused::PasswordEmpty)));
+    c.app.tap(NbkAction::NotePassword("ana1".into()));
+    assert_eq!((c.w().password_state, c.w().refused.clone()), (NbkPasswordState::Weak, Some(NbkRefused::PasswordsDiffer)));
+    c.app.tap(NbkAction::NotePassword(GOOD.into()));
+    assert_eq!(c.w().password_state, NbkPasswordState::Typed);
+    c.app.tap(NbkAction::NotePasswordAgain("another".into()));
+    assert_eq!((c.w().password_state, c.w().refused.clone()), (NbkPasswordState::Differs, Some(NbkRefused::PasswordsDiffer)));
+    c.does(NbkAction::ReviewNote);
+    assert_eq!(c.at(), Route::NbkWrite);
+    c.app.tap(NbkAction::NotePasswordAgain(GOOD.into()));
+    c.app.tap(NbkAction::PasswordCost(NbkPasswordCost::Standard));
+    let fee = c.prices();
+    c.reviews();
+    assert_eq!(c.r().what, NbkWhat::Myself { password: true });
+    assert_eq!((c.r().text.as_str(), c.r().text_from, c.r().costs.fee), (TEXT, NbkTextFrom::OpenedAgain, Some(fee)));
+
+    c.leaves();
+    c.nothing_left();
+    c.comes_back();
+    c.unlocks();
+    assert_eq!(c.at(), Route::NbkNotebook, "there is no review any more");
+    c.does(NbkAction::WriteNote);
+    assert!(c.w().password_state == NbkPasswordState::Off && c.w().password.is_empty() && c.w().text.is_empty());
+}
+
+// --- the review ---
+
+#[test]
+fn the_review_says_what_the_signed_bytes_say_and_exactly_these_are_sent() {
+    let mut c = writing();
+    c.types("  Ask about the blue door\r\nand the key ");
+    c.reviews();
+    let r = c.r().clone();
+    assert_eq!((&r.what, r.text_from), (&NbkWhat::Myself { password: false }, NbkTextFrom::OpenedAgain));
+    // As it was sealed, and not as it was typed.
+    assert!(r.text.as_str().contains("blue door\nand the key") && !r.text.as_str().contains('\r'), "{}", r.text.as_str());
+    assert!(r.shows_private_text && r.can_send && r.send_button == "Send private note" && r.first == NbkFirstNote::No);
+    let fee = r.costs.fee.unwrap();
+    assert_eq!((r.costs.total, r.costs.stays), (Some(fee), Some(24_300 - fee)));
+    // The server says that the chain is at 110; what this notebook has seen ends at 100.
+    assert_eq!(r.lock_time, NbkLockTime::Height { height: 110 });
+    assert_eq!(r.details_line, format!("1 in, {} out, not before block 111", r.outputs.len()));
+    assert!(c.server.sent().is_empty(), "nothing leaves before the tap");
+
+    // Another id, and then the right one twice at once.
+    c.app.tap(NbkAction::Send("00".repeat(32)));
+    assert_eq!(c.at(), Route::NbkReview);
+    c.app.tap(NbkAction::Send(r.id.clone()));
+    assert_eq!((c.at(), c.s().state), (Route::NbkSent, NbkSending::Sending));
+    c.app.tap(NbkAction::Send(r.id.clone()));
+    c.until("the server has it", |c| c.s().state == NbkSending::Taken);
+    c.until("it is on the page", |c| c.page().waiting.iter().any(|w| w.id == r.id && w.sent));
+    c.app.tap(NbkAction::Send(r.id.clone()));
+    c.until("all is done", Case::still);
+    c.quiet();
+    let [sent] = &c.server.sent()[..] else { panic!("sent once") };
+    assert_eq!(txid(sent), r.id);
+    let outputs: Vec<_> = sent.output.iter().map(|output| output.value.to_sat()).collect();
+    assert_eq!(outputs, r.outputs.iter().map(|output| output.sats).collect::<Vec<_>>());
+    assert_eq!((c.s().what, c.s().paid.len(), c.s().faster_button.as_str()), (Some(NbkSent::Myself { password: false }), 0, "Speed up"));
+    assert!(c.page().notes.iter().any(|note| note.id == r.id && note.text == r.text.as_str()));
+    // The next note starts with an empty page.
+    c.back();
+    c.does(NbkAction::WriteNote);
+    assert!(c.w().text.is_empty());
+}
+
+/// The first public note is asked about, and no answer sends.
+#[test]
+fn a_public_note_is_said_to_be_public_and_waits_for_the_answer() {
+    let mut c = writing();
+    c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+    c.types(TEXT);
+    c.reviews();
+    let r = c.r().clone();
+    assert!(matches!(r.what, NbkWhat::Public { .. }) && !r.shows_private_text && r.text_label == "Anyone will see exactly this");
+    assert_eq!((r.question.ask, r.can_send, r.send_button.as_str()), (NbkAsk::FirstPublicNote, false, "Publish public note"));
+    assert_eq!(r.costs.total, Some(r.costs.fee.unwrap() + 294), "what leaves is more than the fee");
+    c.app.tap(NbkAction::Send(r.id.clone()));
+    assert_eq!(c.at(), Route::NbkReview);
+    c.app.tap(NbkAction::Answer("another".into(), NbkAsk::FirstPublicNote, NbkAnswer::Understood));
+    assert!(!c.r().can_send);
+    // Not now: back to the draft as it was.
+    c.says(NbkAsk::FirstPublicNote, NbkAnswer::NotNow);
+    assert_eq!((c.at(), c.w().text.as_str(), c.w().recipients.len()), (Route::NbkWrite, TEXT, 1));
+    c.reviews();
+    assert_ne!(c.r().question.ask, NbkAsk::Nothing);
+    c.says(NbkAsk::FirstPublicNote, NbkAnswer::Understood);
+    assert!(c.r().can_send && c.server.sent().is_empty(), "the owner still has to send it");
+    c.sends();
+    assert_eq!(c.s().paid.iter().map(|paid| (paid.address.clone(), paid.sats)).collect::<Vec<_>>(), [(stranger(7), 294)]);
+    // Nobody is asked twice, and the address is one that was paid before.
+    c.back();
+    c.does(NbkAction::WriteNote);
+    c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+    c.types("again");
+    c.prices();
+    assert!(c.w().recipients[0].used_before && c.w().warnings.iter().any(|w| w.why == NbkWarn::AddressUsedBefore { recipient: 0 }));
+    c.reviews();
+    assert_eq!(c.r().question.ask, NbkAsk::Nothing);
+    let warnings: Vec<_> = c.r().warnings.iter().map(|w| w.why).collect();
+    assert!(warnings.contains(&NbkWarn::InputWaitsOnOwn) && warnings.contains(&NbkWarn::AddressUsedBefore { recipient: 0 }));
+}
+
+/// Whatever leaves the page or changes the draft: the review is gone, its id sends nothing, and
+/// its change address is free. On the page itself nothing changes the draft.
+#[test]
+fn a_review_ends_with_its_draft_and_its_page() {
+    let mut c = writing();
+    c.types(TEXT);
+    let ways: [(&str, fn(&mut Case)); 6] = [
+        ("back", |_| {}),
+        ("the text", |c| c.types("another text")),
+        ("the readers", |c| c.app.tap(NbkAction::SetReaders(NbkReaders::Everyone))),
+        ("the fee", |c| c.app.tap(NbkAction::FeeRate(3_000))),
+        ("another tab", |c| c.app.tap(UiAction::SelectTab(crate::ShellTab::Settings))),
+        ("the server", |c| {
+            let other = c.server.url.replace("127.0.0.1", "localhost");
+            c.app.st.node_urls.insert("regtest".into(), other);
+            c.app.effects();
+            c.until("open again", |c| !matches!(c.list().status, NbkStatus::NotReadable { .. }));
+        }),
+    ];
+    for (what, change) in ways {
+        c.app.tap(NbkAction::Open(0));
+        c.does(NbkAction::WriteNote);
+        c.until("ready", |c| c.w().can_review);
+        c.reviews();
+        if c.r().question.ask != NbkAsk::Nothing {
+            c.says(NbkAsk::FirstPublicNote, NbkAnswer::Understood);
+        }
+        let review = c.r().clone();
+        assert!(review.can_send, "{what}");
+        c.types("typed on another page");
+        c.app.tap(NbkAction::FeeRate(9_000));
+        c.app.tap(NbkAction::AddAddress(stranger(9).as_str().into()));
+        assert_eq!((c.at(), c.r()), (Route::NbkReview, &review), "{what}");
+        if !matches!(what, "another tab" | "the server") {
+            c.back();
+            assert_eq!(c.at(), Route::NbkWrite);
+        }
+        change(&mut c);
+        assert!(c.r().id.is_empty(), "{what}: {:?}", c.r());
+        c.app.tap(NbkAction::Send(review.id.clone()));
+        c.until("the address is free", |c| c.taken() == 0);
+        assert!(c.server.sent().is_empty() && c.at() != Route::NbkSent, "{what}");
+    }
+}
+
+/// The owner goes back while it is being signed: the page does not come after them.
+#[test]
+fn a_review_that_comes_too_late_is_dropped() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.waits_with_the_keys(NbkAction::ReviewNote);
+    assert!(!c.w().can_review && c.w().review_button == "Preparing…");
+    c.app.tap(NbkAction::ReviewNote);
+    c.types("another text");
+    c.server.holds(None);
+    c.until("all is done", Case::still);
+    assert_eq!((c.at(), c.r().id.as_str()), (Route::NbkWrite, ""));
+    // And one that is asked for meanwhile is of the new text.
+    c.waits_with_the_keys(NbkAction::ReviewNote);
+    c.types("the third text");
+    c.app.tap(NbkAction::ReviewNote);
+    c.server.holds(None);
+    c.until("the review", |c| !c.r().id.is_empty());
+    assert_eq!(c.r().text.as_str(), "the third text");
+    c.until("only its address is taken", |c| c.taken() == 1);
+}
+
+// --- a contact ---
+
+/// Sealed for the card, with the name on the review, and only as long as that is the card.
+#[test]
+fn a_note_to_a_contact_goes_with_the_card_that_it_was_reviewed_with() {
+    let mut c = writing();
+    c.app.st.keys.nbk.write.people = vec![ana(0), Person { number: 2, name: "Ben".into(), card: Some(card(1)), to_compare: true }];
+    c.app.tap(NbkAction::AddContact(9)); // nobody
+    assert!(c.w().recipients.is_empty());
+    c.app.tap(NbkAction::AddContact(1));
+    c.app.tap(NbkAction::AddContact(1));
+    assert_eq!((c.w().recipients.len(), c.w().readers), (1, NbkReaders::Contacts));
+    c.types(TEXT);
+    let first = c.prices();
+    c.reviews();
+    let r = c.r().clone();
+    assert_eq!(r.what, NbkWhat::ToContacts { recipients: 1, password: false, with_earlier_key: false });
+    assert!(r.what_line.starts_with("Private note to Ana. Only you and Ana can read it."), "{}", r.what_line);
+    assert!(matches!(r.first, NbkFirstNote::Yes { .. }) && r.first_note.text.contains("Ana") && r.text.as_str() == TEXT);
+    assert_eq!((r.costs.fee, r.costs.to_recipients), (Some(first), Some(294)));
+
+    // The card is another one before the tap.
+    c.app.st.keys.nbk.write.people[0] = ana(1);
+    c.app.tap(NbkAction::Send(r.id.clone()));
+    assert_eq!((c.at(), c.r().refused.clone(), c.r().can_send), (Route::NbkReview, Some(NbkRefused::LookAgain), false));
+    c.app.tap(NbkAction::Send(r.id));
+    c.until("the address is free", |c| c.taken() == 0);
+    assert!(c.server.sent().is_empty());
+    c.back();
+    // Or while it is being signed.
+    c.app.tap(NbkAction::FeeRate(2_000));
+    c.until("ready", |c| c.w().can_review && c.still());
+    c.waits_with_the_keys(NbkAction::ReviewNote);
+    c.app.st.keys.nbk.write.people[0] = ana(0);
+    c.server.holds(None);
+    c.until("the review", |c| !c.r().id.is_empty());
+    c.app.tap(NbkAction::Send(c.r().id.clone()));
+    assert_eq!((c.at(), c.r().refused.clone()), (Route::NbkReview, Some(NbkRefused::LookAgain)));
+    c.app.st.keys.nbk.write.people[0] = ana(1);
+    c.until("the address is free", |c| c.taken() == 0);
+    c.back();
+    // Or it has to be compared: then there is none.
+    c.app.st.keys.nbk.write.people[0].to_compare = true;
+    c.app.tap(NbkAction::FeeRate(2_000));
+    assert_eq!(c.w().refused, Some(NbkRefused::NoContactCard { recipient: 0 }));
+    assert_eq!(c.w().recipients[0].card, NbkHasCard::HasToBeCompared);
+    c.app.st.keys.nbk.write.people[0].to_compare = false;
+    c.app.tap(NbkAction::FeeRate(2_000));
+    c.reviews();
+    c.sends();
+    let paid = bitcoin::ScriptBuf::from_bytes(card(1).mailbox_script());
+    assert!(c.server.sent()[0].output.iter().any(|output| output.script_pubkey == paid));
+}
+
+/// With an own card that is known the page offers to bring it, and it is off.
+#[test]
+fn the_own_card_goes_along_only_when_the_owner_wants_it() {
+    let mut c = opened();
+    let card = own_card(&c.server, app_core::notebook_cards::RecordAs::Whole);
+    c.server.has(card, Some(105));
+    c.does(NbkAction::RefreshList);
+    c.app.tap(NbkAction::Open(0));
+    if c.page().waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded) {
+        c.does(NbkAction::NameCard("Mia".into()));
+    }
+    c.app.st.keys.nbk.write.people = vec![ana(0)];
+    c.does(NbkAction::WriteNote);
+    c.types(TEXT);
+    c.prices();
+    assert_eq!(c.w().bring_card, NbkBringCard::NotOffered, "it is for nobody else");
+    c.app.tap(NbkAction::AddContact(1));
+    c.until("the offer", |c| matches!(c.w().bring_card, NbkBringCard::Offered { extra: Some(1..) }));
+    let without = c.prices();
+    let NbkBringCard::Offered { extra: Some(extra) } = c.w().bring_card else { panic!() };
+    c.app.tap(NbkAction::BringCard(true));
+    c.until("the price with it", |c| c.w().costs.fee == Some(without + extra));
+    c.reviews();
+    assert_eq!((c.r().brings_card, c.r().costs.fee), (NbkGoesAlong::OwnCard, Some(without + extra)));
+    // It is read from the bytes, so also when they go again.
+    c.server.takes(Takes::NoAnswer { has_it: false });
+    let id = c.sends();
+    c.app.tap(NbkAction::SendAgain(id));
+    c.until("the review", |c| !c.r().id.is_empty());
+    assert_eq!(c.r().brings_card, NbkGoesAlong::OwnCard);
+}
+
+// --- sending ---
+
+/// What became of it is not known: the notebook waits, and "Send again" is the same coins.
+#[test]
+fn after_no_answer_the_same_note_goes_again_and_nothing_else() {
+    for how in [Takes::NoAnswer { has_it: false }, Takes::Refuses, Takes::Pretends, Takes::Lies] {
+        let mut c = writing();
+        c.types(TEXT);
+        c.reviews();
+        c.server.takes(how);
+        let id = c.sends();
+        let state = if how == Takes::Refuses { NbkSending::ServerRefused } else { NbkSending::NotSure };
+        assert_eq!((c.s().state, c.s().again_button.as_str()), (state, "Send again"));
+        let first = c.server.sent();
+        assert!(first.iter().all(|tx| txid(tx) == id), "only the reviewed bytes");
+        // Nothing else can be written meanwhile.
+        c.back();
+        c.does(NbkAction::WriteNote);
+        c.types("another one");
+        assert_eq!(c.w().refused, Some(NbkRefused::NotebookWaits { why: NbkWhy::EarlierNotSure }));
+        c.does(NbkAction::ReviewNote);
+        assert_eq!(c.at(), Route::NbkWrite);
+        c.back();
+
+        c.app.tap(NbkAction::SendAgain("00".repeat(32)));
+        assert_eq!(c.at(), Route::NbkNotebook);
+        // Looked at and left: the first one is as before.
+        c.app.tap(NbkAction::SendAgain(id.clone()));
+        c.until("the review", |c| !c.r().id.is_empty());
+        assert_eq!((c.r().of.clone(), c.r().text.as_str()), (NbkReviewOf::SendAgain { id: id.clone() }, TEXT));
+        c.back();
+        assert_eq!(c.at(), Route::NbkNotebook);
+        c.does(NbkAction::Refresh);
+        assert!(c.page().waiting.iter().any(|w| w.id == id && w.offer == NbkOffer::SendAgain) && c.page().waiting.len() == 1);
+        assert_eq!(c.server.sent().len(), first.len());
+
+        c.app.tap(NbkAction::SendAgain(id.clone()));
+        c.until("the review", |c| !c.r().id.is_empty());
+        c.server.takes(Takes::Yes);
+        let again = c.sends();
+        assert_ne!(again, id);
+        let sent = c.server.sent();
+        assert_eq!((sent.len(), inputs(&sent[first.len()])), (first.len() + 1, inputs(&first[0])));
+        assert_eq!(c.s().state, NbkSending::Taken);
+        assert_eq!(c.page().notes.iter().filter(|note| note.text == TEXT).count(), 1);
+    }
+}
+
+/// What the server answers is not believed when it names something else, also before the look.
+#[test]
+fn an_answer_with_another_id_is_no_yes() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    c.server.takes(Takes::Lies);
+    c.server.holds(Some(TIP)); // the look waits
+    let id = c.r().id.clone();
+    c.app.tap(NbkAction::Send(id));
+    c.until("an answer", |c| c.s().state != NbkSending::Sending);
+    assert_eq!(c.s().state, NbkSending::NotSure);
+}
+
+/// The answer is lost and the server has it: the look afterwards says so, and nobody sends it again.
+#[test]
+fn a_server_that_took_it_without_a_word_is_believed_by_the_look() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    c.server.takes(Takes::NoAnswer { has_it: true });
+    let id = c.sends();
+    c.until("the look says it", |c| c.s().state == NbkSending::Taken);
+    assert!(c.page().waiting.iter().any(|w| w.id == id && w.sent && w.offer == NbkOffer::Faster));
+}
+
+#[cfg(unix)]
+#[test]
+fn what_the_disk_does_not_take_is_not_sent() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    let folder = c.app.st.data_dir.join("nbk-local");
+    allow(&folder, false);
+    c.app.tap(NbkAction::Send(c.r().id.clone()));
+    c.until("the refusal", |c| c.r().refused.is_some());
+    allow(&folder, true);
+    assert_eq!(c.r().refused, Some(NbkRefused::NotebookWaits { why: NbkWhy::DiskRefused }));
+    assert!(c.at() == Route::NbkReview && !c.r().can_send && c.server.sent().is_empty());
+    assert_eq!(c.server.asked_for(POSTED), 0);
+    c.back();
+    assert_eq!((c.at(), c.w().text.as_str()), (Route::NbkWrite, TEXT));
+    c.reviews();
+    c.sends();
+    assert_eq!(c.server.sent().len(), 1);
+}
+
+/// Only the fee: the text, whom it pays and the coins stay, and only the newest one can be raised.
+#[test]
+fn speed_up_changes_the_fee_and_nothing_else() {
+    let mut c = writing();
+    c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+    c.types(TEXT);
+    c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Economy));
+    c.reviews();
+    c.says(NbkAsk::FirstPublicNote, NbkAnswer::Understood);
+    let id = c.sends();
+    let old = c.r().costs.fee;
+    assert_eq!(old, None, "nothing is left on the review");
+    c.app.tap(NbkAction::Faster("00".repeat(32)));
+    assert_eq!(c.at(), Route::NbkSent);
+    c.app.tap(NbkAction::Faster(id.clone()));
+    let f = |c: &Case| c.app.st.view.nbk_faster.clone();
+    c.until("what it cost", |c| f(c).old_fee.is_some() && c.still());
+    c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Economy));
+    assert!(matches!(f(&c).refused, Some(NbkRefused::FeeTooLow { least }) if Some(least) == f(&c).least_per_kvb));
+    c.does(NbkAction::ReviewNote);
+    assert_eq!(c.at(), Route::NbkFaster);
+    c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Fast));
+    let page = f(&c);
+    assert!(page.can_review && page.costs.to_recipients == Some(294));
+    c.reviews();
+    let r = c.r().clone();
+    assert_eq!(r.of, NbkReviewOf::HigherFee { id: id.clone(), old_fee: page.old_fee.unwrap() });
+    assert!(r.costs.fee.unwrap().abs_diff(page.costs.fee.unwrap()) <= 5 && r.costs.fee > page.old_fee);
+    assert_eq!((r.text.as_str(), r.costs.stays, r.question.ask), (TEXT, Some(24_300 - r.costs.fee.unwrap() - 294), NbkAsk::Nothing));
+    // Left once, and it goes back to where the fee is chosen.
+    c.back();
+    assert_eq!(c.at(), Route::NbkFaster);
+    c.reviews();
+    let new = c.sends();
+    let [one, two] = &c.server.sent()[..] else { panic!() };
+    assert!(txid(one) == id && txid(two) == new && inputs(one) == inputs(two));
+    assert_eq!(one.output.iter().map(|o| &o.script_pubkey).collect::<Vec<_>>(), two.output.iter().map(|o| &o.script_pubkey).collect::<Vec<_>>());
+    c.server.has(two.clone(), Some(106));
+    c.server.chain.lock().unwrap().retain(|(tx, height)| tx != two || height.is_some());
+    c.does(NbkAction::Refresh);
+    assert!(c.page().waiting.iter().all(|w| w.offer != NbkOffer::Faster), "it is in a block");
+}
+
+/// First it is said that the lost one may still arrive, and only an explicit yes pays beside it.
+#[test]
+fn paying_again_after_a_loss_needs_a_yes_every_time() {
+    let mut c = writing();
+    c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+    c.types(TEXT);
+    c.reviews();
+    c.says(NbkAsk::FirstPublicNote, NbkAnswer::Understood);
+    c.server.takes(Takes::NoAnswer { has_it: false });
+    let id = c.sends();
+    c.back();
+    c.does(NbkAction::GiveUp(id.clone()));
+    assert_eq!(c.lost().len(), 1);
+    c.server.takes(Takes::Yes);
+    let given = c.server.sent().len();
+    c.does(NbkAction::WriteNote);
+    c.app.tap(NbkAction::AddAddress(stranger(7).as_str().into()));
+    c.types(TEXT);
+    for round in 0..2 {
+        c.until("ready", |c| c.w().can_review);
+        c.app.tap(NbkAction::ReviewNote);
+        assert_eq!((c.at(), c.w().question.ask), (Route::NbkWrite, NbkAsk::PayAgain), "{round}");
+        assert!(c.w().question.text.contains("may still arrive") && c.w().question.text.contains("both could go through"));
+        c.does(NbkAction::ReviewNote);
+        assert!(c.r().id.is_empty() && c.taken() == 0, "nothing is signed before the answer");
+        if round == 0 {
+            c.says(NbkAsk::PayAgain, NbkAnswer::NotNow);
+            assert_eq!((c.lost().len(), c.w().text.as_str()), (1, TEXT));
+        }
+    }
+    c.says(NbkAsk::PayAgain, NbkAnswer::PayAgain);
+    c.until("the review", |c| !c.r().id.is_empty());
+    assert!(c.r().warnings.iter().any(|w| w.why == NbkWarn::BothCouldGoThrough) && c.r().can_send);
+    assert_eq!(c.server.sent().len(), given, "the yes sends nothing");
+    // The owner leaves. The next one asks again, although the loss is not on the page any more.
+    c.back();
+    c.until("ready", |c| c.w().can_review && c.still());
+    c.app.tap(NbkAction::ReviewNote);
+    assert_eq!(c.w().question.ask, NbkAsk::PayAgain);
+    c.says(NbkAsk::PayAgain, NbkAnswer::PayAgain);
+    c.until("the review", |c| !c.r().id.is_empty());
+    c.sends();
+    assert_eq!(c.server.sent().len(), given + 1);
+}
+
+// --- the lock and the erase ---
+
+/// In each phase: nothing is left, nothing goes out afterwards, and the id of before sends nothing.
+#[test]
+fn a_lock_or_an_erase_in_any_phase_ends_all_of_it() {
+    let phases: [(&str, fn(&mut Case)); 3] = [
+        ("typing", |c| c.types(TEXT)),
+        ("signing", |c| { c.waits_with_the_keys(NbkAction::ReviewNote); }),
+        ("reviewing", Case::reviews),
+    ];
+    for (phase, goes_there) in phases {
+        for erase in [false, true] {
+            let mut c = writing();
+            c.app.tap(NbkAction::PasswordOn(true));
+            c.app.tap(NbkAction::NotePassword(GOOD.into()));
+            c.app.tap(NbkAction::NotePasswordAgain(GOOD.into()));
+            c.app.tap(NbkAction::PasswordCost(NbkPasswordCost::Standard));
+            c.types(TEXT);
+            goes_there(&mut c);
+            let (id, open) = (c.r().id.clone(), Arc::downgrade(&c.open()));
+            if erase { c.erases() } else { c.leaves() }
+            c.nothing_left();
+            c.server.holds(None);
+            c.until("no worker has the keys", |_| open.upgrade().is_none());
+            c.nothing_left();
+            if erase {
+                assert_eq!(c.files().len(), 0, "{phase}: {:?}", c.files().keys());
+                continue;
+            }
+            c.comes_back();
+            // The tap of before, after the prompt.
+            c.app.tap(NbkAction::Send(id));
+            c.app.answer(key(PHRASE));
+            c.until("open again", |c| !matches!(c.list().status, NbkStatus::NotReadable { .. }));
+            c.quiet();
+            assert!(c.server.sent().is_empty(), "{phase}");
+            assert_eq!(c.taken(), 0, "{phase}");
+        }
+    }
+}
+
+/// The book has it, and the server was asked or not: afterwards it is not known, and "Send again"
+/// is there.
+#[test]
+fn a_lock_while_it_is_sent_leaves_it_not_sure() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    c.server.holds(Some(POSTED));
+    let id = c.r().id.clone();
+    let open = Arc::downgrade(&c.open());
+    c.app.tap(NbkAction::Send(id.clone()));
+    c.until("it is given to the server", |c| c.server.asked_for(POSTED) == 1);
+    c.server.takes(Takes::Refuses);
+    c.leaves();
+    assert_eq!((c.s().state, c.s().paid.len()), (NbkSending::NotSure, 0));
+    c.server.holds(None);
+    c.until("no worker has the keys", |_| open.upgrade().is_none());
+    assert_eq!(c.s().state, NbkSending::NotSure, "nobody says anything after the lock");
+    c.comes_back();
+    c.unlocks();
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
+    assert!(c.page().waiting.iter().any(|w| w.id == id && !w.sent && w.offer == NbkOffer::SendAgain));
+    assert_eq!(c.server.sent().len(), 1);
+}
+
+/// The setting of the sender proof is another one than the reviewed bytes had.
+#[test]
+fn a_changed_sender_proof_ends_the_review() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    c.open().set_proof(0, false);
+    c.app.tap(NbkAction::Send(c.r().id.clone()));
+    c.until("the refusal", |c| c.r().refused.is_some());
+    assert_eq!((c.r().refused.clone(), c.at()), (Some(NbkRefused::LookAgain), Route::NbkReview));
+    assert!(c.server.sent().is_empty() && c.taken() == 0);
+}
+
+/// Saved, and locked before a byte went out: none goes out afterwards.
+#[test]
+fn a_lock_between_the_save_and_the_server_sends_nothing() {
+    for erase in [false, true] {
+        let mut c = writing();
+        c.types(TEXT);
+        c.reviews();
+        let (id, open) = (c.r().id.clone(), Arc::downgrade(&c.open()));
+        let stop = AfterSave::stop();
+        c.app.tap(NbkAction::Send(id.clone()));
+        c.until("the book is saved", |_| stop.is_there());
+        if erase { c.erases() } else { c.leaves() }
+        drop(stop);
+        c.until("no worker has the keys", |_| open.upgrade().is_none());
+        assert_eq!((c.server.asked_for(POSTED), c.server.sent().len()), (0, 0));
+        if erase {
+            assert_eq!(c.files().len(), 0, "{:?}", c.files().keys());
+            continue;
+        }
+        c.comes_back();
+        c.unlocks();
+        c.app.tap(NbkAction::Open(0));
+        c.does(NbkAction::Refresh);
+        assert!(c.page().waiting.iter().any(|w| w.id == id && w.offer == NbkOffer::SendAgain));
+        assert!(c.server.sent().is_empty());
+    }
+}
+
+/// Another server while it is being sent: nobody hears the answer, and the page does not wait.
+#[test]
+fn another_server_while_it_is_sent_leaves_it_not_sure() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    c.server.holds(Some(POSTED));
+    c.app.tap(NbkAction::Send(c.r().id.clone()));
+    c.until("it is given to the server", |c| c.server.asked_for(POSTED) == 1);
+    let other = c.server.url.replace("127.0.0.1", "localhost");
+    c.app.st.node_urls.insert("regtest".into(), other);
+    c.app.effects();
+    assert_eq!((c.s().state, c.s().again_button.as_str()), (NbkSending::NotSure, "Send again"));
+    c.server.holds(None);
+}
+
+/// Unlocked on the page of writing: the page is empty, and no server hears of the unlock.
+#[test]
+fn an_unlock_on_the_page_of_writing_asks_no_server() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.prices();
+    let asked = c.server.asked.lock().unwrap().len();
+    c.leaves();
+    c.comes_back();
+    c.unlocks();
+    c.quiet();
+    assert_eq!((c.at(), c.w().text.as_str(), c.w().fields), (Route::NbkWrite, "", NbkFields::Typing));
+    c.types("another text");
+    c.quiet();
+    assert_eq!(c.server.asked.lock().unwrap().len(), asked);
+    assert!(c.w().costs.fee.is_none() && c.w().can_review, "not known, and no reason against it");
+    c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Fast));
+    c.reviews();
+    assert_eq!((c.r().text.as_str(), c.r().costs.fee_per_kvb), ("another text", Some(5_000)), "as fast as was chosen");
+}
+
+/// The page of a higher fee says to whom a note went. After the lock there is nothing of it.
+#[test]
+fn a_lock_or_an_erase_on_the_page_of_a_higher_fee_empties_it() {
+    for (erase, signing) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut c = writing();
+        c.types(TEXT);
+        c.reviews();
+        let id = c.sends();
+        c.app.tap(NbkAction::Faster(id));
+        c.until("what it cost", |c| c.app.st.view.nbk_faster.old_fee.is_some() && c.still());
+        c.app.tap(NbkAction::FeeSpeed(NbkFeeSpeed::Fast));
+        if signing {
+            c.waits_with_the_keys(NbkAction::ReviewNote);
+        }
+        let open = Arc::downgrade(&c.open());
+        if erase { c.erases() } else { c.leaves() }
+        assert_eq!(*c.app.st.view.nbk_faster, NbkFasterView::default());
+        c.server.holds(None);
+        c.until("no worker has the keys", |_| open.upgrade().is_none());
+        if !erase {
+            c.comes_back();
+            c.unlocks();
+            c.quiet();
+            assert_eq!((c.at(), c.taken()), (Route::NbkNotebook, 0));
+        }
+        assert!(c.r().id.is_empty() && c.server.sent().len() == 1);
+    }
+}
+
+/// The server has the bytes and has not answered: after the erase nothing of it is left or said.
+#[test]
+fn an_erase_while_it_is_sent_leaves_nothing() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    c.server.holds(Some(POSTED));
+    let open = Arc::downgrade(&c.open());
+    c.app.tap(NbkAction::Send(c.r().id.clone()));
+    c.until("it is given to the server", |c| c.server.asked_for(POSTED) == 1);
+    c.erases();
+    c.server.holds(None);
+    c.until("no worker has the keys", |_| open.upgrade().is_none());
+    c.step();
+    assert_eq!((c.files().len(), c.s()), (0, &NbkSentView::default()), "{:?}", c.files().keys());
+}
+
+/// A server that cannot be reached: the review says so, and what is unknown is not made up.
+#[test]
+fn without_a_server_nothing_is_signed_and_nothing_is_guessed() {
+    let mut c = found();
+    c.server.broken.store(true, Ordering::SeqCst);
+    c.does(NbkAction::WriteNote);
+    c.types(TEXT);
+    c.until("all is done", Case::still);
+    assert_eq!((c.w().costs.fee, c.w().cost_line.as_str()), (None, ""));
+    c.app.tap(NbkAction::ReviewNote);
+    c.until("the refusal", |c| c.w().refused.is_some());
+    assert_eq!((c.at(), c.w().refused.clone(), c.taken()), (Route::NbkWrite, Some(NbkRefused::ServerMissing), 0));
+    assert_eq!(c.w().text.as_str(), TEXT);
+}
+
+/// No price, text or name is in what the app prints of these pages.
+#[test]
+fn nothing_typed_is_in_the_debug_of_the_state() {
+    let mut c = writing();
+    c.app.st.keys.nbk.write.people = vec![ana(0)];
+    c.app.tap(NbkAction::AddContact(1));
+    c.types(TEXT);
+    c.reviews();
+    let said = format!("{:?}", c.app.st.view);
+    assert!(!said.contains(TEXT) && !said.contains("Ana"));
+    let addresses: Vec<_> = c.r().outputs.iter().map(|output| &output.address).filter(|a| !a.is_empty()).collect();
+    assert!(!addresses.is_empty() && addresses.iter().all(|a| !said.contains(a.as_str())));
+}

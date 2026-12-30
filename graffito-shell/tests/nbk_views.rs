@@ -778,7 +778,7 @@ fn the_review_of_a_step_has_its_own_button() {
         }
         let ins: u64 = r.inputs.iter().map(|i| i.sats.unwrap()).sum();
         assert_eq!(ins - r.outputs.iter().map(|o| o.sats).sum::<u64>(), r.costs.fee.unwrap(), "{name}");
-        assert_eq!(v.nbk_review, NbkReviewView::default(), "{name}");
+        assert_eq!(*v.nbk_review, NbkReviewView::default(), "{name}");
         // The flag of the review inside counts for the page: only what everyone can read is not hidden.
         assert_eq!(r.shows_private_text, !matches!(r.what, NbkWhat::Public { .. }), "{name}");
         seen.insert(s.send_button.clone());

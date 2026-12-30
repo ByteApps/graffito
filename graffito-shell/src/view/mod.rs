@@ -664,9 +664,9 @@ pub struct Views {
     pub nbk_add_bitcoin: NbkAddBitcoinView,
     /// Native-only: writing, reviewing and sending a note of theirs.
     pub nbk_write: NbkWriteView,
-    pub nbk_review: NbkReviewView,
+    pub nbk_review: Box<NbkReviewView>,
     pub nbk_sent: NbkSentView,
-    pub nbk_faster: NbkFasterView,
+    pub nbk_faster: Box<NbkFasterView>,
     /// Native-only: contact cards, contacts, who sent a note, closing, and the bitcoin of all of them.
     // The large ones are boxed: a whole `Views` lies on the stack of the shell and of every test.
     pub nbk_own_card: Box<NbkOwnCardView>,

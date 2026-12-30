@@ -8333,7 +8333,8 @@ public struct NbkReviewView: Equatable, Hashable {
     public var vsize: UInt64
     public var lockTime: NbkLockTime
     /**
-     * "1 in, 4 out"
+     * "1 in, 4 out". With ", not before block 231,409" if the lock height is above every block that
+     * this notebook has seen: only the server says how high the chain is.
      */
     public var detailsLine: String
     /**
@@ -8412,7 +8413,8 @@ public struct NbkReviewView: Equatable, Hashable {
          * "This is permanent. Nobody can take it back."
          */permanent: String, costs: NbkCosts, inputs: [NbkInput], outputs: [NbkOutput], vsize: UInt64, lockTime: NbkLockTime, 
         /**
-         * "1 in, 4 out"
+         * "1 in, 4 out". With ", not before block 231,409" if the lock height is above every block that
+         * this notebook has seen: only the server says how high the chain is.
          */detailsLine: String, 
         /**
          * All of them are shown, in this order, over the button.
@@ -8724,6 +8726,10 @@ public struct NbkSentView: Equatable, Hashable {
      * `None`: nothing was sent.
      */
     public var what: NbkSent?
+    /**
+     * Whom it pays, as the reviewed bytes had it. Empty: nobody else, or Graffito is locked.
+     */
+    public var paid: [NbkPaid]
     public var state: NbkSending
     public var title: String
     public var text: String
@@ -8731,24 +8737,36 @@ public struct NbkSentView: Equatable, Hashable {
      * "Send again". Empty: not offered.
      */
     public var againButton: String
+    /**
+     * "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
+     */
+    public var fasterButton: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(number: UInt32, name: String, id: String, 
         /**
          * `None`: nothing was sent.
-         */what: NbkSent?, state: NbkSending, title: String, text: String, 
+         */what: NbkSent?, 
+        /**
+         * Whom it pays, as the reviewed bytes had it. Empty: nobody else, or Graffito is locked.
+         */paid: [NbkPaid], state: NbkSending, title: String, text: String, 
         /**
          * "Send again". Empty: not offered.
-         */againButton: String) {
+         */againButton: String, 
+        /**
+         * "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
+         */fasterButton: String) {
         self.number = number
         self.name = name
         self.id = id
         self.what = what
+        self.paid = paid
         self.state = state
         self.title = title
         self.text = text
         self.againButton = againButton
+        self.fasterButton = fasterButton
     }
 
     
@@ -8771,10 +8789,12 @@ public struct FfiConverterTypeNbkSentView: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 id: FfiConverterString.read(from: &buf), 
                 what: FfiConverterOptionTypeNbkSent.read(from: &buf), 
+                paid: FfiConverterSequenceTypeNbkPaid.read(from: &buf), 
                 state: FfiConverterTypeNbkSending.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
                 text: FfiConverterString.read(from: &buf), 
-                againButton: FfiConverterString.read(from: &buf)
+                againButton: FfiConverterString.read(from: &buf), 
+                fasterButton: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8783,10 +8803,12 @@ public struct FfiConverterTypeNbkSentView: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterOptionTypeNbkSent.write(value.what, into: &buf)
+        FfiConverterSequenceTypeNbkPaid.write(value.paid, into: &buf)
         FfiConverterTypeNbkSending.write(value.state, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterString.write(value.againButton, into: &buf)
+        FfiConverterString.write(value.fasterButton, into: &buf)
     }
 }
 
@@ -9547,7 +9569,7 @@ public struct NbkWriteView: Equatable, Hashable {
      */
     public var askCardButton: String
     /**
-     * `Clear` comes with an empty `text` and `password`: see [`Self::lock`].
+     * `Clear` comes with an empty `text`, `password` and `password_again`: see [`Self::lock`].
      */
     public var fields: NbkFields
     /**
@@ -9556,9 +9578,13 @@ public struct NbkWriteView: Equatable, Hashable {
     public var text: Secret
     public var passwordState: NbkPasswordState
     /**
-     * What was typed. It is saved nowhere.
+     * What was typed. It is saved nowhere, and has to be typed again after every lock.
      */
     public var password: Secret
+    /**
+     * The second field (`NbkAction::NotePasswordAgain`), treated in every way as the first one.
+     */
+    public var passwordAgain: Secret
     public var passwordCost: NbkPasswordCost
     /**
      * Empty while it is off.
@@ -9584,7 +9610,7 @@ public struct NbkWriteView: Equatable, Hashable {
      */
     public var warnings: [NbkWarning]
     /**
-     * "Review private note" or "Review public note".
+     * "Review private note" or "Review public note", and "Preparing…" while it is signed.
      */
     public var reviewButton: String
     /**
@@ -9616,14 +9642,17 @@ public struct NbkWriteView: Equatable, Hashable {
          * "Ask for their card". Empty: not offered.
          */askCardButton: String, 
         /**
-         * `Clear` comes with an empty `text` and `password`: see [`Self::lock`].
+         * `Clear` comes with an empty `text`, `password` and `password_again`: see [`Self::lock`].
          */fields: NbkFields, 
         /**
          * What was typed.
          */text: Secret, passwordState: NbkPasswordState, 
         /**
-         * What was typed. It is saved nowhere.
-         */password: Secret, passwordCost: NbkPasswordCost, 
+         * What was typed. It is saved nowhere, and has to be typed again after every lock.
+         */password: Secret, 
+        /**
+         * The second field (`NbkAction::NotePasswordAgain`), treated in every way as the first one.
+         */passwordAgain: Secret, passwordCost: NbkPasswordCost, 
         /**
          * Empty while it is off.
          */passwordText: String, bringCard: NbkBringCard, 
@@ -9640,7 +9669,7 @@ public struct NbkWriteView: Equatable, Hashable {
          * What the owner should know before the review: a high fee, an address used before.
          */warnings: [NbkWarning], 
         /**
-         * "Review private note" or "Review public note".
+         * "Review private note" or "Review public note", and "Preparing…" while it is signed.
          */reviewButton: String, 
         /**
          * False: the button is off, and `refused_notice` says why.
@@ -9657,6 +9686,7 @@ public struct NbkWriteView: Equatable, Hashable {
         self.text = text
         self.passwordState = passwordState
         self.password = password
+        self.passwordAgain = passwordAgain
         self.passwordCost = passwordCost
         self.passwordText = passwordText
         self.bringCard = bringCard
@@ -9701,6 +9731,7 @@ public struct FfiConverterTypeNbkWriteView: FfiConverterRustBuffer {
                 text: FfiConverterTypeSecret.read(from: &buf), 
                 passwordState: FfiConverterTypeNbkPasswordState.read(from: &buf), 
                 password: FfiConverterTypeSecret.read(from: &buf), 
+                passwordAgain: FfiConverterTypeSecret.read(from: &buf), 
                 passwordCost: FfiConverterTypeNbkPasswordCost.read(from: &buf), 
                 passwordText: FfiConverterString.read(from: &buf), 
                 bringCard: FfiConverterTypeNbkBringCard.read(from: &buf), 
@@ -9731,6 +9762,7 @@ public struct FfiConverterTypeNbkWriteView: FfiConverterRustBuffer {
         FfiConverterTypeSecret.write(value.text, into: &buf)
         FfiConverterTypeNbkPasswordState.write(value.passwordState, into: &buf)
         FfiConverterTypeSecret.write(value.password, into: &buf)
+        FfiConverterTypeSecret.write(value.passwordAgain, into: &buf)
         FfiConverterTypeNbkPasswordCost.write(value.passwordCost, into: &buf)
         FfiConverterString.write(value.passwordText, into: &buf)
         FfiConverterTypeNbkBringCard.write(value.bringCard, into: &buf)
@@ -17168,8 +17200,8 @@ public func FfiConverterTypeModalsAction_lift(_ buf: RustBuffer) throws -> Modal
 
 /**
  * The new notebooks. Native-only: no Slint twin. Without
- * `NbkListView::offered` none of them does anything. With it, those down to
- * `NameCard` and `LookFurther` have an effect; the others are taken and change no view yet. The
+ * `NbkListView::offered` none of them does anything. With it, those down to `Faster` except
+ * `AskForCard`, and the last two, have an effect; the others are taken and change no view yet. The
  * client sends `RefreshList` when it shows the list: nothing is asked of a server by itself.
  * `number` is `NbkRow::number`, never a place in the list.
  */
@@ -17522,6 +17554,11 @@ public enum NbkAction: Equatable, Hashable {
      * as many as it likes.
      */
     case lookFurther
+    /**
+     * The whole second password, after each change.
+     */
+    case notePasswordAgain(Secret
+    )
 
 
 
@@ -17739,6 +17776,9 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
         )
         
         case 72: return .lookFurther
+        
+        case 73: return .notePasswordAgain(try FfiConverterTypeSecret.read(from: &buf)
+        )
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -18107,6 +18147,11 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
         case .lookFurther:
             writeInt(&buf, Int32(72))
         
+        
+        case let .notePasswordAgain(v1):
+            writeInt(&buf, Int32(73))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
         }
     }
 }
@@ -22710,6 +22755,10 @@ public enum NbkPasswordState: Equatable, Hashable {
      */
     case weak
     case typed
+    /**
+     * The two fields do not have the same. The note cannot be reviewed.
+     */
+    case differs
 
 
 
@@ -22739,6 +22788,8 @@ public struct FfiConverterTypeNbkPasswordState: FfiConverterRustBuffer {
         
         case 4: return .typed
         
+        case 5: return .differs
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -22761,6 +22812,10 @@ public struct FfiConverterTypeNbkPasswordState: FfiConverterRustBuffer {
         
         case .typed:
             writeInt(&buf, Int32(4))
+        
+        
+        case .differs:
+            writeInt(&buf, Int32(5))
         
         }
     }
@@ -23495,6 +23550,10 @@ public enum NbkRefused: Equatable, Hashable {
     case textTooLong
     case passwordEmpty
     /**
+     * The two that were typed are not the same.
+     */
+    case passwordsDiffer
+    /**
      * See [`super::NbkWaitsFor`]: the same reason stands on the page of the notebook.
      */
     case notebookWaits(why: NbkWhy
@@ -23606,73 +23665,75 @@ public struct FfiConverterTypeNbkRefused: FfiConverterRustBuffer {
         
         case 6: return .passwordEmpty
         
-        case 7: return .notebookWaits(why: try FfiConverterTypeNbkWhy.read(from: &buf)
+        case 7: return .passwordsDiffer
+        
+        case 8: return .notebookWaits(why: try FfiConverterTypeNbkWhy.read(from: &buf)
         )
         
-        case 8: return .ownCardsWait(why: try FfiConverterTypeNbkWhy.read(from: &buf)
+        case 9: return .ownCardsWait(why: try FfiConverterTypeNbkWhy.read(from: &buf)
         )
         
-        case 9: return .lookAgain
+        case 10: return .lookAgain
         
-        case 10: return .recordCardFirst
+        case 11: return .recordCardFirst
         
-        case 11: return .payToNotebookFirst
+        case 12: return .payToNotebookFirst
         
-        case 12: return .emptyMailboxFirst
+        case 13: return .emptyMailboxFirst
         
-        case 13: return .noMoreCards
+        case 14: return .noMoreCards
         
-        case 14: return .searchFirst
+        case 15: return .searchFirst
         
-        case 15: return .joinFirst
+        case 16: return .joinFirst
         
-        case 16: return .waitForABlock
+        case 17: return .waitForABlock
         
-        case 17: return .noContactCard(recipient: try FfiConverterUInt32.read(from: &buf)
+        case 18: return .noContactCard(recipient: try FfiConverterUInt32.read(from: &buf)
         )
         
-        case 18: return .tooLittle(recipient: try FfiConverterUInt32.read(from: &buf), least: try FfiConverterUInt64.read(from: &buf)
+        case 19: return .tooLittle(recipient: try FfiConverterUInt32.read(from: &buf), least: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 19: return .recipients
+        case 20: return .recipients
         
-        case 20: return .otherNetwork
+        case 21: return .otherNetwork
         
-        case 21: return .noBitcoin
+        case 22: return .noBitcoin
         
-        case 22: return .bitcoinNotReady
+        case 23: return .bitcoinNotReady
         
-        case 23: return .notEnoughBitcoin
+        case 24: return .notEnoughBitcoin
         
-        case 24: return .amountsTooHigh
+        case 25: return .amountsTooHigh
         
-        case 25: return .tooLarge
+        case 26: return .tooLarge
         
-        case 26: return .serverMissing
+        case 27: return .serverMissing
         
-        case 27: return .tooFarBack
+        case 28: return .tooFarBack
         
-        case 28: return .noRandomNumbers
+        case 29: return .noRandomNumbers
         
-        case 29: return .notEnoughMemory
+        case 30: return .notEnoughMemory
         
-        case 30: return .notTheNewest
+        case 31: return .notTheNewest
         
-        case 31: return .inABlock
+        case 32: return .inABlock
         
-        case 32: return .notFromHere
+        case 33: return .notFromHere
         
-        case 33: return .feeTooLow(least: try FfiConverterUInt64.read(from: &buf)
+        case 34: return .feeTooLow(least: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 34: return .notReplaceable
+        case 35: return .notReplaceable
         
-        case 35: return .notSigned
+        case 36: return .notSigned
         
-        case 36: return .notWhatWasMeant(problems: try FfiConverterSequenceTypeNbkProblem.read(from: &buf)
+        case 37: return .notWhatWasMeant(problems: try FfiConverterSequenceTypeNbkProblem.read(from: &buf)
         )
         
-        case 37: return .programError
+        case 38: return .programError
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -23706,135 +23767,139 @@ public struct FfiConverterTypeNbkRefused: FfiConverterRustBuffer {
             writeInt(&buf, Int32(6))
         
         
-        case let .notebookWaits(why):
+        case .passwordsDiffer:
             writeInt(&buf, Int32(7))
-            FfiConverterTypeNbkWhy.write(why, into: &buf)
-            
         
-        case let .ownCardsWait(why):
+        
+        case let .notebookWaits(why):
             writeInt(&buf, Int32(8))
             FfiConverterTypeNbkWhy.write(why, into: &buf)
             
         
-        case .lookAgain:
+        case let .ownCardsWait(why):
             writeInt(&buf, Int32(9))
+            FfiConverterTypeNbkWhy.write(why, into: &buf)
+            
         
-        
-        case .recordCardFirst:
+        case .lookAgain:
             writeInt(&buf, Int32(10))
         
         
-        case .payToNotebookFirst:
+        case .recordCardFirst:
             writeInt(&buf, Int32(11))
         
         
-        case .emptyMailboxFirst:
+        case .payToNotebookFirst:
             writeInt(&buf, Int32(12))
         
         
-        case .noMoreCards:
+        case .emptyMailboxFirst:
             writeInt(&buf, Int32(13))
         
         
-        case .searchFirst:
+        case .noMoreCards:
             writeInt(&buf, Int32(14))
         
         
-        case .joinFirst:
+        case .searchFirst:
             writeInt(&buf, Int32(15))
         
         
-        case .waitForABlock:
+        case .joinFirst:
             writeInt(&buf, Int32(16))
         
         
-        case let .noContactCard(recipient):
+        case .waitForABlock:
             writeInt(&buf, Int32(17))
+        
+        
+        case let .noContactCard(recipient):
+            writeInt(&buf, Int32(18))
             FfiConverterUInt32.write(recipient, into: &buf)
             
         
         case let .tooLittle(recipient,least):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(19))
             FfiConverterUInt32.write(recipient, into: &buf)
             FfiConverterUInt64.write(least, into: &buf)
             
         
         case .recipients:
-            writeInt(&buf, Int32(19))
-        
-        
-        case .otherNetwork:
             writeInt(&buf, Int32(20))
         
         
-        case .noBitcoin:
+        case .otherNetwork:
             writeInt(&buf, Int32(21))
         
         
-        case .bitcoinNotReady:
+        case .noBitcoin:
             writeInt(&buf, Int32(22))
         
         
-        case .notEnoughBitcoin:
+        case .bitcoinNotReady:
             writeInt(&buf, Int32(23))
         
         
-        case .amountsTooHigh:
+        case .notEnoughBitcoin:
             writeInt(&buf, Int32(24))
         
         
-        case .tooLarge:
+        case .amountsTooHigh:
             writeInt(&buf, Int32(25))
         
         
-        case .serverMissing:
+        case .tooLarge:
             writeInt(&buf, Int32(26))
         
         
-        case .tooFarBack:
+        case .serverMissing:
             writeInt(&buf, Int32(27))
         
         
-        case .noRandomNumbers:
+        case .tooFarBack:
             writeInt(&buf, Int32(28))
         
         
-        case .notEnoughMemory:
+        case .noRandomNumbers:
             writeInt(&buf, Int32(29))
         
         
-        case .notTheNewest:
+        case .notEnoughMemory:
             writeInt(&buf, Int32(30))
         
         
-        case .inABlock:
+        case .notTheNewest:
             writeInt(&buf, Int32(31))
         
         
-        case .notFromHere:
+        case .inABlock:
             writeInt(&buf, Int32(32))
         
         
-        case let .feeTooLow(least):
+        case .notFromHere:
             writeInt(&buf, Int32(33))
+        
+        
+        case let .feeTooLow(least):
+            writeInt(&buf, Int32(34))
             FfiConverterUInt64.write(least, into: &buf)
             
         
         case .notReplaceable:
-            writeInt(&buf, Int32(34))
-        
-        
-        case .notSigned:
             writeInt(&buf, Int32(35))
         
         
-        case let .notWhatWasMeant(problems):
+        case .notSigned:
             writeInt(&buf, Int32(36))
+        
+        
+        case let .notWhatWasMeant(problems):
+            writeInt(&buf, Int32(37))
             FfiConverterSequenceTypeNbkProblem.write(problems, into: &buf)
             
         
         case .programError:
-            writeInt(&buf, Int32(37))
+            writeInt(&buf, Int32(38))
         
         }
     }

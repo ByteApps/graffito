@@ -1032,7 +1032,7 @@ impl GraffitoApp {
     }
 
     pub fn nbk_review(&self) -> NbkReviewView {
-        self.shared.state.lock().unwrap().views.nbk_review.clone()
+        (*self.shared.state.lock().unwrap().views.nbk_review).clone()
     }
 
     pub fn nbk_sent(&self) -> NbkSentView {
@@ -1040,7 +1040,7 @@ impl GraffitoApp {
     }
 
     pub fn nbk_faster(&self) -> NbkFasterView {
-        self.shared.state.lock().unwrap().views.nbk_faster.clone()
+        (*self.shared.state.lock().unwrap().views.nbk_faster).clone()
     }
 
     pub fn nbk_own_card(&self) -> NbkOwnCardView {
