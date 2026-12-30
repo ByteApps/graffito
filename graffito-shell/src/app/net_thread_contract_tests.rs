@@ -38,6 +38,10 @@ const KNOWN_BLOCKING: &[(&str, &str, &str, &str)] = &[
     ("pending.rs", "open_client_watched", "open_client(", "constructor wrapper; every caller is checked on its own"),
     ("nbk_work.rs", "tx_places", ".tx_places(", "`Asked` hands the call on, whoever makes it"),
     ("nbk_work.rs", "answers", ".tx_places(", "part of the job that `look_at_notebooks` gives to the scan lane"),
+    ("nbk_work.rs", "none_is_there", ".tx_places(", "part of the same job, only called by `take_into` behind `answers`"),
+    ("nbk_work.rs", "spenders", ".who_spent(", "part of the same job, only called by `answers` and `none_is_there`"),
+    ("nbk_work.rs", "took", ".tx_places(", "part of the same job, only called by `answers`"),
+    ("nbk_work.rs", "took", ".fetch_tx_hex(", "part of the same job, only called by `answers`"),
 ];
 
 type Found = (String, usize, String, &'static str);

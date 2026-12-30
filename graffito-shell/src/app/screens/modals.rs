@@ -411,6 +411,9 @@ pub fn on_pq_imported_copy_private(&mut self) {
     }
 
 pub fn on_nb_rename_save(&mut self, name: String) {
+        if self.rename_new_notebook(&name) {
+            return;
+        }
         let sel = self.view.ui.nb_rename_index;
         if sel < 0 {
             return;

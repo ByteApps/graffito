@@ -17201,8 +17201,8 @@ public func FfiConverterTypeModalsAction_lift(_ buf: RustBuffer) throws -> Modal
 
 /**
  * The new notebooks. Native-only: no Slint twin. Without
- * `NbkListView::offered` none of them does anything. With it, `RefreshList`, `Unlock`, `Open`,
- * `Refresh` and `SearchAgain` have an effect; the others are taken and change no view yet. The
+ * `NbkListView::offered` none of them does anything. With it, those down to
+ * `NameCard` and `LookFurther` have an effect; the others are taken and change no view yet. The
  * client sends `RefreshList` when it shows the list: nothing is asked of a server by itself.
  * `number` is `NbkRow::number`, never a place in the list.
  */
@@ -17549,6 +17549,12 @@ public enum NbkAction: Equatable, Hashable {
      */
     case openWithPassword(String,Secret
     )
+    /**
+     * A search for notebooks stopped with many new ones (`NbkWayOut::LookFurther`): look for more.
+     * `RefreshList` looks at what is there and adds no further ones, because a server can make up
+     * as many as it likes.
+     */
+    case lookFurther
 
 
 
@@ -17764,6 +17770,8 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
         
         case 71: return .openWithPassword(try FfiConverterString.read(from: &buf), try FfiConverterTypeSecret.read(from: &buf)
         )
+        
+        case 72: return .lookFurther
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -18128,6 +18136,10 @@ public struct FfiConverterTypeNbkAction: FfiConverterRustBuffer {
             FfiConverterString.write(v1, into: &buf)
             FfiConverterTypeSecret.write(v2, into: &buf)
             
+        
+        case .lookFurther:
+            writeInt(&buf, Int32(72))
+        
         }
     }
 }
@@ -25145,6 +25157,10 @@ public enum NbkWayOut: Equatable, Hashable {
      * Records the contact card again: `NbkAction::RecordCard`.
      */
     case recordCard
+    /**
+     * Only on the list: `NbkAction::LookFurther`.
+     */
+    case lookFurther
 
 
 
@@ -25181,6 +25197,8 @@ public struct FfiConverterTypeNbkWayOut: FfiConverterRustBuffer {
         case 7: return .nameCard
         
         case 8: return .recordCard
+        
+        case 9: return .lookFurther
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -25220,6 +25238,10 @@ public struct FfiConverterTypeNbkWayOut: FfiConverterRustBuffer {
         
         case .recordCard:
             writeInt(&buf, Int32(8))
+        
+        
+        case .lookFurther:
+            writeInt(&buf, Int32(9))
         
         }
     }

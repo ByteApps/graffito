@@ -213,6 +213,7 @@ nbk.give-up
 nbk.input.<n>
 nbk.let-go-missing
 nbk.look-at-sender-card
+nbk.look-further
 nbk.lost.<key>
 nbk.mark-from
 nbk.mark-verified

@@ -87,6 +87,8 @@ pub enum NbkWayOut {
     NameCard,
     /// Records the contact card again: `NbkAction::RecordCard`.
     RecordCard,
+    /// Only on the list: `NbkAction::LookFurther`.
+    LookFurther,
 }
 
 /// A text with an optional button. Empty `title` and `text`: nothing to show. Empty `button`: none.

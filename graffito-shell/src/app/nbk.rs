@@ -11,10 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use app_core::chain::{AnyTransport, ChainClient};
 use app_core::notebook_account::Notebook;
+use app_core::notes_core::note_format::parse::Txid;
 
 use super::nbk_facts::{set_row_status, set_status, Facts};
-use super::nbk_work::{hold_disk, About, End, Job, News, Open, Server};
+use super::nbk_work::{hold_disk, next_number, About, Act, ActEnd, Did, End, Given, Job, News, Open, Server, Shown, What};
 use super::pending::{open_client, post, scan_lane_submit, NetOpGuard};
 use super::screens::core_node_key;
 use super::State;
@@ -47,6 +49,9 @@ pub(in crate::app) struct Notebooks {
     failed: Option<NbkStatus>,
     /// Asked for and not ended.
     busy: BTreeSet<Job>,
+    /// Asked for while the same job ran, with something that this one may not have seen any more: they
+    /// start once more when it ends. The owner has no way to stop a job but a lock, which ends these too.
+    again: BTreeSet<Job>,
     /// They come again when the owner's node has searched further. Nothing of them runs or keeps
     /// keys meanwhile. With the number of the wait: a job that was started again by hand is not
     /// started by an earlier wait too.
@@ -57,10 +62,31 @@ pub(in crate::app) struct Notebooks {
     rows: BTreeMap<u32, Row>,
     /// What the last search for notebooks said.
     list: NbkStatus,
+    /// That one stopped with as many new notebooks as searches add by themselves.
+    more: bool,
+    /// Why the last new notebook was not made, until the next search for notebooks.
+    no_new: Option<NbkWhyNoNew>,
+    /// Asked for on the disk and not ended.
+    doing: BTreeSet<Act>,
     /// The notebook of the open page.
     shown: Option<u32>,
+    /// What "Add bitcoin" shows.
+    adding: Option<Adding>,
+    /// The rename dialog is about this one, and not about an old notebook.
+    renaming: Option<u32>,
     /// The views do not say all of the above yet.
     stale: bool,
+}
+
+/// The page "Add bitcoin".
+struct Adding {
+    number: u32,
+    /// `None`: asked for.
+    shown: Option<Result<Shown, NbkNoAddress>>,
+    /// The owner wants the used one.
+    old: bool,
+    /// Something was seen while the address was asked for: ask once more.
+    again: bool,
 }
 
 /// The shell's hold on [`Open`]: without it no worker goes on.
@@ -85,7 +111,13 @@ impl Notebooks {
         self.server = None;
         self.wanted.clear();
         self.busy.clear();
+        self.again.clear();
         self.waiting.clear();
+        self.doing.clear();
+        (self.more, self.no_new) = (false, None);
+        if let Some(adding) = &mut self.adding {
+            (adding.shown, adding.old, adding.again) = (None, false, false);
+        }
         for row in self.rows.values_mut() {
             row.looking = None;
             row.facts.lock();
@@ -145,12 +177,14 @@ impl State {
         let watch = self.ident.as_ref().is_none_or(|ident| ident.is_watch());
         let about = self.notebooks_fp8.clone().filter(|_| !watch).map(|phrase| About { phrase, network: self.network });
         if self.keys.nbk.about != about {
+            self.end_renaming();
             forget_pages(&mut self.view);
             self.keys.nbk.forget();
             self.keys.nbk.about = about.clone();
         }
         let unlocked = self.has_material() && !self.keys.material.is_away();
         if about.is_some() && !unlocked {
+            self.end_renaming();
             lock_pages(&mut self.view); // also what came back after the lock
         }
         let server = self.base_url();
@@ -173,7 +207,15 @@ impl State {
             self.keys.nbk.close();
         }
         if self.keys.nbk.about.is_some() {
+            self.end_renaming();
             lock_pages(&mut self.view);
+        }
+    }
+
+    /// The dialog goes with what it is about.
+    fn end_renaming(&mut self) {
+        if self.keys.nbk.renaming.take().is_some() {
+            self.on_nb_rename_cancel();
         }
     }
 
@@ -183,6 +225,7 @@ impl State {
     /// Before that, a worker that is in the middle of a file waits for that process as long: 4 s in
     /// all, and what the disk takes. No worker asks a server or the key store meanwhile.
     pub(in crate::app) fn erase_notebooks(&mut self) -> bool {
+        self.end_renaming();
         self.keys.nbk.forget();
         // A worker writes before this or not at all.
         let _held = hold_disk();
@@ -210,8 +253,7 @@ impl State {
         }
     }
 
-    /// The actions of the new notebooks. Those of writing, cards and contacts, of "Add bitcoin"
-    /// and of the list itself (a new one, its name, the archive) are not wired yet.
+    /// The actions of the new notebooks. Those of writing, cards and contacts are not wired yet.
     pub(in crate::app) fn on_nbk(&mut self, a: NbkAction) {
         if !self.keys.nbk.on {
             return;
@@ -219,7 +261,14 @@ impl State {
         match a {
             NbkAction::RefreshList => {
                 self.try_to_open_again();
-                self.look_at_notebooks(Job::List);
+                if !self.keys.nbk.busy.contains(&Job::Further) {
+                    self.look_at_notebooks(Job::List);
+                }
+            }
+            NbkAction::LookFurther => {
+                if self.keys.nbk.more && !self.keys.nbk.looks_at_list() {
+                    self.look_at_notebooks(Job::Further);
+                }
             }
             // The seed is here by now ([`State::unlock_first`]).
             NbkAction::Unlock => self.try_to_open_again(),
@@ -240,18 +289,87 @@ impl State {
                     self.look_at_notebooks(Job::One { number, whole: true });
                 }
             }
-            NbkAction::Create(_)
-            | NbkAction::RenameStart(_)
-            | NbkAction::Archive(..)
-            | NbkAction::AddBitcoin
-            | NbkAction::UseOldAddress
-            | NbkAction::GiveUp(_)
-            | NbkAction::ToldOfLost(_)
-            | NbkAction::ToldOfCards(_)
-            | NbkAction::LetGoMissing(..)
-            | NbkAction::NameCard(_)
+            NbkAction::Create(name) => {
+                if self.keys.nbk.new_one(self.keys.nbk.closed()) == NbkNew::Ready {
+                    self.keys.nbk.says(|open| open.says_name(name));
+                    self.look_at_notebooks(Job::Create);
+                }
+            }
+            NbkAction::RenameStart(number) => {
+                let nbk = &mut self.keys.nbk;
+                if let Some(row) = nbk.rows.get(&number).filter(|_| nbk.ready) {
+                    let name = row.facts.row.name.clone();
+                    if let Ok(index) = i32::try_from(number) {
+                        nbk.renaming = Some(number);
+                        (self.view.ui.nb_rename_index, self.view.modals.nb_rename_input) = (index, name.into());
+                    }
+                }
+            }
+            NbkAction::Archive(number, away) => {
+                self.act(number, Given::Archive(away));
+            }
+            NbkAction::AddBitcoin => {
+                if let Some(number) = self.keys.nbk.shown.filter(|number| self.keys.nbk.rows.contains_key(number)) {
+                    self.keys.nbk.adding = Some(Adding { number, shown: None, old: false, again: false });
+                    self.keys.nbk.stale = true;
+                    self.view.ui.screen = Route::NbkAddBitcoin;
+                    self.ask_for_address();
+                    // Whether the address was paid meanwhile, and what is on its way.
+                    self.look_at_notebooks(Job::One { number, whole: false });
+                }
+            }
+            NbkAction::UseOldAddress => {
+                if let Some(adding) = &mut self.keys.nbk.adding {
+                    adding.old = matches!(&adding.shown, Some(Ok(Shown { before: Some(_), .. })));
+                    self.keys.nbk.stale = true;
+                }
+            }
+            // Below, only what the open page shows: what it does not, the owner did not see.
+            NbkAction::GiveUp(id) => {
+                let offered = |page: &NbkView| page.waiting.iter().any(|w| w.id == id && w.give_up == NbkGiveUp::Offered);
+                if let (Some(number), Some(id)) = (self.keys.nbk.shows(offered), id_of(&id)) {
+                    self.act(number, Given::GiveUp(id));
+                }
+            }
+            NbkAction::ToldOfLost(mut ids) => {
+                let number = self.keys.nbk.shows(|page| {
+                    ids.retain(|id| page.lost.iter().any(|lost| lost.id == *id));
+                    !ids.is_empty()
+                });
+                if let Some(number) = number {
+                    self.act(number, Given::ToldOfLost(ids.iter().filter_map(|id| id_of(id)).collect()));
+                }
+            }
+            NbkAction::ToldOfCards(mut keys) => {
+                let number = self.keys.nbk.shows(|page| {
+                    keys.retain(|key| page.gone_cards.iter().any(|card| card.key == *key));
+                    !keys.is_empty()
+                });
+                if let Some(number) = number {
+                    self.act(number, Given::ToldOfCards(keys.iter().filter_map(|key| key_of(key)).collect()));
+                }
+            }
+            NbkAction::LetGoMissing(steps, cards) => {
+                let same = |page: &NbkView| {
+                    let shown: BTreeSet<_> = page.missing.cards.iter().map(|card| &card.key).collect();
+                    !page.missing.text.is_empty()
+                        && steps.iter().collect::<BTreeSet<_>>() == page.missing.steps.iter().collect()
+                        && cards.iter().collect::<BTreeSet<_>>() == shown
+                };
+                if let Some(number) = self.keys.nbk.shows(same) {
+                    let steps = steps.iter().filter_map(|id| id_of(id)).collect();
+                    self.act(number, Given::LetGoMissing(steps, cards.iter().filter_map(|key| key_of(key)).collect()));
+                }
+            }
+            NbkAction::NameCard(name) => {
+                let asked = |page: &NbkView| page.waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded);
+                if let Some(number) = self.keys.nbk.shows(asked).filter(|_| !name.trim().is_empty()) {
+                    self.keys.nbk.says(|open| open.says_card(number, name));
+                    self.look_again(Job::One { number, whole: false });
+                }
+            }
             // Writing and sending.
-            | NbkAction::WriteNote
+            NbkAction::WriteNote
             | NbkAction::AddContact(_)
             | NbkAction::AddAddress(_)
             | NbkAction::RemoveRecipient(_)
@@ -312,10 +430,72 @@ impl State {
         self.settle_notebooks();
     }
 
+    /// "Save" in the rename dialog. `false`: it is about an old notebook.
+    pub(in crate::app) fn rename_new_notebook(&mut self, name: &str) -> bool {
+        let Some(number) = self.keys.nbk.renaming else { return false };
+        let name = name.trim();
+        let name = if name.is_empty() { app_core::notebooks::default_name(number) } else { name.into() };
+        // The dialog stays while the last name is being written.
+        if self.act(number, Given::Rename(name)) {
+            self.end_renaming();
+        }
+        true
+    }
+
+    /// The rename dialog of the old notebooks opens, or a dialog was closed.
+    pub(in crate::app) fn not_renaming_new_notebook(&mut self) {
+        self.keys.nbk.renaming = None;
+    }
+
+    /// Does `given` on a thread of its own: it writes. `false`: not now.
+    fn act(&mut self, number: u32, given: Given) -> bool {
+        let nbk = &mut self.keys.nbk;
+        let Some(Unlocked(open)) = nbk.open.as_ref().filter(|_| nbk.ready && nbk.rows.contains_key(&number)) else { return false };
+        let act = Act { number, what: given.what() };
+        if !nbk.doing.insert(act) {
+            return false;
+        }
+        let end = ActEnd { poster: self.poster.clone(), id: open.id, act };
+        let open = Arc::downgrade(open);
+        let work = move || {
+            let _end = end;
+            if let Some(open) = open.upgrade() {
+                open.act(number, given);
+            }
+        };
+        // Without a thread `end` says that it ended.
+        std::thread::Builder::new().name("nbk-act".into()).spawn(work).is_ok()
+    }
+
+    fn ask_for_address(&mut self) {
+        if let Some(number) = self.keys.nbk.adding.as_ref().map(|adding| adding.number) {
+            let asked = self.act(number, Given::Address);
+            if let Some(adding) = &mut self.keys.nbk.adding {
+                adding.again = !asked;
+            }
+        }
+    }
+
+    /// Only while its page is open: nothing is handed out that nobody sees.
+    fn asks_for_address(&self, number: u32) -> bool {
+        self.view.ui.screen == Route::NbkAddBitcoin
+            && self.keys.nbk.adding.as_ref().is_some_and(|adding| adding.number == number && !adding.old)
+    }
+
     fn try_to_open_again(&mut self) {
         if self.keys.nbk.failed.is_some() {
             self.keys.nbk.close();
             self.settle_notebooks();
+        }
+    }
+
+    /// As [`Self::look_at_notebooks`]. If the same job runs, it can be past what this one is for: then
+    /// once more when it ends.
+    fn look_again(&mut self, what: Job) {
+        if self.keys.nbk.busy.contains(&what) {
+            self.keys.nbk.again.insert(what);
+        } else {
+            self.look_at_notebooks(what);
         }
     }
 
@@ -341,6 +521,10 @@ impl State {
         };
         let login = self.core_rpc_login_source(network);
         let own_node = core_node_key(&url).is_some();
+        let chosen = self.node_urls.contains_key(network.as_str());
+        if matches!(what, Job::List | Job::Further) {
+            (self.keys.nbk.more, self.keys.nbk.no_new) = (false, None);
+        }
         self.keys.nbk.busy.insert(what);
         self.keys.nbk.waiting.remove(&what);
         self.keys.nbk.stale = true;
@@ -354,7 +538,9 @@ impl State {
             match open_client(&url, network, login.creds_for(&url)) {
                 Ok(net) => {
                     let watch = |notebooks: &[&Notebook]| net.register_notebooks(notebooks, 0);
-                    open.run(&Server { net: &net, watch: &watch, own_node }, &mut end);
+                    let searches = || node_searches(&net);
+                    let height = || complete_height(&net);
+                    open.run(&Server { net: &net, watch: &watch, searches: &searches, height: &height, own_node, chosen }, &mut end);
                 }
                 Err(why) => open.no_server(why, own_node, &mut end),
             }
@@ -382,6 +568,9 @@ impl State {
                 for job in std::mem::take(&mut nbk.wanted) {
                     self.look_at_notebooks(job);
                 }
+                if self.keys.nbk.adding.as_ref().is_some_and(|adding| self.asks_for_address(adding.number)) {
+                    self.ask_for_address();
+                }
             }
             News::Looking(number, status) => {
                 if let Some(row) = nbk.rows.get_mut(&number) {
@@ -389,18 +578,57 @@ impl State {
                 }
             }
             News::Seen(facts) => {
-                nbk.rows.insert(facts.row.number, Row { facts: *facts, looking: None });
+                let number = facts.row.number;
+                nbk.rows.insert(number, Row { facts: *facts, looking: None });
+                if self.asks_for_address(number) {
+                    self.ask_for_address();
+                }
+            }
+            News::More => nbk.more = true,
+            News::Made(done) => nbk.no_new = done.err(),
+            News::Did(Did::Address(number, shown)) => {
+                if let Some(adding) = nbk.adding.as_mut().filter(|adding| adding.number == number) {
+                    adding.shown = Some(shown);
+                }
+            }
+            News::Did(Did::Listed(number, name, archived)) => {
+                if let Some(row) = nbk.rows.get_mut(&number) {
+                    row.facts.name(&name, archived);
+                }
+            }
+            News::Did(Did::Book { number, now, whole }) => {
+                if let Some(row) = nbk.rows.get_mut(&number) {
+                    row.facts.set_book(*now);
+                }
+                self.look_again(Job::One { number, whole });
+            }
+            News::Acted(act) => {
+                nbk.doing.remove(&act);
+                let again = nbk.adding.as_ref().is_some_and(|adding| adding.again && adding.number == act.number);
+                if act.what == What::Address && again && self.asks_for_address(act.number) {
+                    self.ask_for_address();
+                }
             }
             News::Failed(number, status) => nbk.set_status(number, status),
             News::Ended(job, list) => {
                 nbk.busy.remove(&job);
                 nbk.list = list.unwrap_or(nbk.list);
+                if list == Some(NbkStatus::UpToDate) {
+                    nbk.no_new = None; // also if it was refused after this search was asked for
+                }
                 if nbk.busy.is_empty() && nbk.waiting.is_empty() {
                     nbk.rows.values_mut().for_each(|row| row.looking = None);
+                }
+                if nbk.again.remove(&job) {
+                    self.look_at_notebooks(job);
                 }
             }
             News::Waits(job) => {
                 nbk.busy.remove(&job);
+                nbk.again.remove(&job); // it comes again
+                // The owner's wish for more is in the list by now. It must not start the count
+                // again with every question.
+                let job = if job == Job::Further { Job::List } else { job };
                 nbk.waits += 1;
                 let (wait, poster) = (nbk.waits, self.poster.clone());
                 nbk.waiting.insert(job, wait);
@@ -424,19 +652,17 @@ impl State {
     fn paint_notebooks(&mut self) {
         let own_node = self.base_url().is_some_and(|url| core_node_key(&url).is_some());
         let nbk = &self.keys.nbk;
-        let closed = match (&nbk.about, &nbk.open, nbk.failed) {
-            (None, ..) => Some(NbkStatus::NotAsked),
-            (_, _, Some(why)) => Some(why),
-            (_, None, _) => Some(NbkStatus::NotReadable { why: NbkNotReadable::Locked }),
-            _ if !nbk.ready => Some(NbkStatus::NotReadable { why: NbkNotReadable::Opening }),
-            _ => None,
-        };
+        let closed = nbk.closed();
         let status = match closed {
             Some(why) => why,
-            None if nbk.busy.contains(&Job::List) || nbk.waiting.contains_key(&Job::List) => NbkStatus::Searching { first: nbk.rows.is_empty(), own_node },
+            None if nbk.looks_at_list() => NbkStatus::Searching { first: nbk.rows.is_empty(), own_node },
             None => nbk.list,
         };
-        let mut list = NbkListView { offered: true, status, notice: text::list_notice(status), ..Default::default() };
+        let stopped_there = nbk.more && matches!(status, NbkStatus::SearchStopped { .. });
+        let notice = if stopped_there { text::more_notebooks() } else { text::list_notice(status) };
+        let new_notebook = nbk.new_one(closed);
+        let new_text = text::new_text(new_notebook).into();
+        let mut list = NbkListView { offered: true, status, notice, new_notebook, new_text, ..Default::default() };
         for row in nbk.rows.values() {
             let mut shown = row.facts.row.clone();
             if let Some(status) = closed.or(row.looking) {
@@ -454,14 +680,148 @@ impl State {
             }
             page
         });
+        let adding = nbk.adding.as_ref().and_then(|adding| Some(adding.page(&nbk.rows.get(&adding.number)?.facts, closed)));
         (self.view.nbk_list, self.view.nbk) = (list, page.unwrap_or_default());
+        self.view.nbk_add_bitcoin = adding.unwrap_or_default();
+    }
+}
+
+/// Whether the owner's node searches its chain now, or does not say. Other servers have no search.
+fn node_searches(net: &ChainClient<AnyTransport>) -> bool {
+    match &net.transport {
+        AnyTransport::Core(node) => !node.preflight().is_ok_and(|node| node.wallet_scanning == Some(false)),
+        _ => false,
+    }
+}
+
+/// How long the chain of the server is. `None`: it does not say, or a node knows of blocks that it
+/// does not have yet.
+fn complete_height(net: &ChainClient<AnyTransport>) -> Option<u64> {
+    match &net.transport {
+        AnyTransport::Core(node) => node.complete_height().ok()?,
+        _ => net.tip_height().ok(),
+    }
+}
+
+/// As `id_text` wrote it.
+fn id_of(id: &str) -> Option<Txid> {
+    let mut bytes = key_of(id)?;
+    bytes.reverse();
+    Some(bytes)
+}
+
+fn key_of(key: &str) -> Option<[u8; 32]> {
+    hex::decode(key).ok()?.try_into().ok()
+}
+
+impl Adding {
+    /// `closed`: why no notebook is open.
+    fn page(&self, facts: &Facts, closed: Option<NbkStatus>) -> NbkAddBitcoinView {
+        let (state, address) = match (closed, &self.shown) {
+            (Some(NbkStatus::NotReadable { why }), _) => match why {
+                NbkNotReadable::Opening => (NbkAddress::NotAsked, None),
+                NbkNotReadable::Locked => (NbkAddress::NotYet { why: NbkNoAddress::Locked }, None),
+                NbkNotReadable::NewerApp => (NbkAddress::NotYet { why: NbkNoAddress::NewerApp }, None),
+                NbkNotReadable::FileMissing | NbkNotReadable::FileSetAside | NbkNotReadable::DiskRefused => {
+                    (NbkAddress::NotYet { why: NbkNoAddress::DiskRefused }, None)
+                }
+            },
+            (Some(_), _) | (None, None) => (NbkAddress::NotAsked, None),
+            (None, Some(Err(why))) => (NbkAddress::NotYet { why: *why }, None),
+            (None, Some(Ok(Shown { address, again, before }))) => match before {
+                Some(before) if self.old => (NbkAddress::UsedAnyway, Some(before)),
+                // Whoever has it could link the payments: this comes before the other one.
+                _ if *again => (NbkAddress::ShownAgain, Some(address)),
+                Some(_) => (NbkAddress::FreshAfterUsed, Some(address)),
+                None => (NbkAddress::New, Some(address)),
+            },
+        };
+        let name = facts.row.name.clone();
+        let mut page = NbkAddBitcoinView {
+            number: self.number,
+            state,
+            address_note: text::address_note(state).into(),
+            notice: text::address_notice(state),
+            incoming: facts.incoming.clone(),
+            ..Default::default()
+        };
+        if let Some(address) = address {
+            page.intro = text::add_intro(&name);
+            page.address = address.clone();
+            page.address_qr = crate::qr::qr_matrix(&address.to_uppercase());
+            page.copy_button = text::COPY_ADDRESS.into();
+        }
+        if state == NbkAddress::FreshAfterUsed {
+            page.old_address_button = text::USE_OLD_ADDRESS.into();
+            page.copy_button = text::COPY_NEW_ADDRESS.into();
+        }
+        page.name = name;
+        page
     }
 }
 
 impl Notebooks {
+    /// Why no notebook is open.
+    fn closed(&self) -> Option<NbkStatus> {
+        match (&self.about, &self.open, self.failed) {
+            (None, ..) => Some(NbkStatus::NotAsked),
+            (_, _, Some(why)) => Some(why),
+            (_, None, _) => Some(NbkStatus::NotReadable { why: NbkNotReadable::Locked }),
+            _ if !self.ready => Some(NbkStatus::NotReadable { why: NbkNotReadable::Opening }),
+            _ => None,
+        }
+    }
+
+    fn looks_at_list(&self) -> bool {
+        [Job::List, Job::Further].iter().any(|job| self.busy.contains(job) || self.waiting.contains_key(job))
+    }
+
+    /// Whether "New notebook" works. A new one comes only behind a search for all of them: a
+    /// number that another device uses would be given twice.
+    fn new_one(&self, closed: Option<NbkStatus>) -> NbkNew {
+        let refused = |why| NbkNew::Refused { why };
+        match closed.unwrap_or(self.list) {
+            NbkStatus::NotReadable { why } => match why {
+                NbkNotReadable::Locked => refused(NbkWhyNoNew::Locked),
+                NbkNotReadable::NewerApp => refused(NbkWhyNoNew::NewerApp),
+                NbkNotReadable::DiskRefused => refused(NbkWhyNoNew::DiskRefused),
+                NbkNotReadable::Opening | NbkNotReadable::FileMissing | NbkNotReadable::FileSetAside => NbkNew::NotAsked,
+            },
+            _ if self.looks_at_list() => refused(NbkWhyNoNew::StillSearching),
+            _ if self.busy.contains(&Job::Create) => NbkNew::Making,
+            NbkStatus::NotAsked | NbkStatus::NeedsOwner => NbkNew::NotAsked,
+            NbkStatus::Searching { .. } => refused(NbkWhyNoNew::StillSearching),
+            NbkStatus::SearchStopped { .. } => refused(NbkWhyNoNew::SearchStopped),
+            NbkStatus::ServerUnreachable { .. } => refused(NbkWhyNoNew::ServerUnreachable),
+            NbkStatus::NodeCannot { .. } => refused(NbkWhyNoNew::NodeCannot),
+            NbkStatus::UpToDate => {
+                let rows: Vec<_> = self.rows.iter().map(|(number, row)| (*number, row.facts.used)).collect();
+                match (self.no_new, next_number(&rows)) {
+                    (Some(why), _) | (None, Err(why)) => refused(why),
+                    (None, Ok(_)) => NbkNew::Ready,
+                }
+            }
+        }
+    }
+
+    /// The notebook of the open page, if the page is as `sees` wants it. A locked one has nothing
+    /// to do on it.
+    fn shows(&self, sees: impl FnOnce(&NbkView) -> bool) -> Option<u32> {
+        let number = self.shown.filter(|_| self.ready)?;
+        sees(&self.rows.get(&number)?.facts.page).then_some(number)
+    }
+
+    /// For the job that comes next.
+    fn says(&self, say: impl FnOnce(&Open)) {
+        if let Some(Unlocked(open)) = &self.open {
+            say(open);
+        }
+    }
+
     fn did_not_run(&mut self, job: Job, status: NbkStatus) {
         match job {
-            Job::List => self.list = status,
+            Job::Create => self.no_new = Some(NbkWhyNoNew::ServerUnreachable), // there is no server
+            Job::List | Job::Further => self.list = status,
             Job::One { number, .. } => self.set_status(number, status),
         }
     }

@@ -91,7 +91,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::chain::places::{txid_from_hex, txid_hex};
-use crate::notebook_account::{AddressBook, Notebook, Reservation, Settle, BOOK_VERSION as ADDRESSES_VERSION, CHANGE};
+use crate::notebook_account::{
+    AddressBook, History, Notebook, Reservation, Settle, BOOK_VERSION as ADDRESSES_VERSION, CHANGE, RECEIVE,
+};
 use crate::notebook_confirm::{Facts, Role, What};
 use crate::notebook_keys::{BookKey, NotebookKeys};
 use crate::notebook_scan::{FullScan, NeverUsed, NotebookScan, SCAN_VERSION};
@@ -219,6 +221,9 @@ pub struct IndexRow {
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Index {
     pub notebooks: Vec<IndexRow>,
+    /// How many of them searches have put here since the owner last asked for more. A server can
+    /// make up as many as it likes, so the caller stops at a number of its own.
+    pub found: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -228,6 +233,7 @@ struct SavedIndex {
     network: String,
     phrase: String,
     notebooks: Vec<IndexRow>,
+    found: u32,
 }
 
 /// Read alone first: a newer version may have fields that this one refuses.
@@ -388,8 +394,9 @@ impl Files {
     }
 
     /// Whether a notebook has left a book or a scan, also one that was set aside or not
-    /// finished.
-    fn has_left(&self, number: u32) -> Result<bool, StoreError> {
+    /// finished. [`Self::new_notebook`] refuses such a number.
+    pub fn has_left(&self, number: u32) -> Result<bool, StoreError> {
+        let _entered = self.enter()?;
         let of = |kind| self.slot::<()>(kind, Some(number)).path;
         let names = [of("nbk-book"), of("nbk-scan")];
         for entry in std::fs::read_dir(self.local()).map_err(disk)? {
@@ -456,7 +463,7 @@ impl Files {
             let saved: SavedIndex = serde_json::from_str(text).map_err(|_| Bad::Unreadable)?;
             let ours = (saved.version, saved.network.as_str(), saved.phrase.as_str())
                 == (INDEX_VERSION, self.network.as_str(), self.phrase.as_str());
-            let index = Index { notebooks: saved.notebooks };
+            let index = Index { notebooks: saved.notebooks, found: saved.found };
             (ours && index.each_once()).then_some(index).ok_or(Bad::Unreadable)
         })
     }
@@ -470,6 +477,7 @@ impl Files {
             network: self.network.as_str().into(),
             phrase: self.phrase.clone(),
             notebooks: index.notebooks.clone(),
+            found: index.found,
         };
         let text = serde_json::to_string(&saved).map_err(|_| StoreError::Refused("the list cannot be saved"))?;
         self.write(slot, text.as_bytes())
@@ -545,6 +553,7 @@ impl Files {
             journal: Vec::new(),
             lost: Vec::new(),
             marks: BTreeMap::new(),
+            top_up: None,
         };
         Book::start(self, book, keys, state)
     }
@@ -737,6 +746,7 @@ impl Restoring {
             journal: Vec::new(),
             lost: Vec::new(),
             marks: BTreeMap::new(),
+            top_up: None,
         };
         let slot = Slot { path: self.slot.path.clone(), seen: self.slot.seen, of: PhantomData };
         Book::start(&self.files, slot, keys, state)
@@ -911,6 +921,17 @@ pub struct Marks {
     pub verified_by_you: bool,
     /// The card of the contact whom the owner picked as the sender.
     pub sender: Option<CardHash>,
+}
+
+/// The address for a payment to the notebook that the owner was shown last, by its index on the
+/// receive chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TopUp {
+    pub index: u32,
+    /// The one shown before it, if that was paid.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub before: Option<u32>,
 }
 
 /// What a transaction of the journal was meant to be. Whom it pays and a public text are in
@@ -1170,6 +1191,7 @@ struct State {
     /// What the person has not been told yet. Nothing is here and in the journal.
     lost: Vec<Lost>,
     marks: BTreeMap<Txid, Marks>,
+    top_up: Option<TopUp>,
 }
 
 impl Book {
@@ -1377,6 +1399,24 @@ impl Book {
     /// if the server has them after all. Refused if the server has had one of them since the
     /// book was opened.
     pub fn give_up(&mut self, keys: &NotebookKeys, id: Txid) -> Result<(), StoreError> {
+        let state = self.given_up(id)?;
+        self.save(keys, state)?;
+        self.known.retain(|id| self.state.journal.iter().any(|entry| entry.txid() == *id));
+        Ok(())
+    }
+
+    /// What [`Self::give_up`] would give up: this one and all other versions of it. What is built on
+    /// them is not said, as no server has that without them. `None`: it would refuse, because the
+    /// server has had one of them since the book was opened, or because it is not in the journal.
+    ///
+    /// That the server has never said to have one is no proof that it lacks it. So a caller offers
+    /// this only for those that the server has shown not to have.
+    pub fn versions_to_give_up(&self, id: Txid) -> Option<BTreeSet<Txid>> {
+        let up = self.given_up(id).ok()?.lost.into_iter().skip(self.state.lost.len());
+        Some(up.filter(|lost| lost.why == WhyLost::GivenUp).map(|lost| lost.entry.txid()).collect())
+    }
+
+    fn given_up(&self, id: Txid) -> Result<State, StoreError> {
         let mut state = self.state.clone();
         let Some(at) = state.journal.iter().position(|entry| entry.txid() == id) else {
             return Err(StoreError::Refused("not in the journal"));
@@ -1403,9 +1443,7 @@ impl Book {
             state.forget_cards();
         }
         state.lost.extend(gone);
-        self.save(keys, state)?;
-        self.known.retain(|id| self.state.journal.iter().any(|entry| entry.txid() == *id));
-        Ok(())
+        Ok(state)
     }
 
     /// Which transactions the server is asked about for [`Self::answer`]: the journal, what was
@@ -1450,6 +1488,42 @@ impl Book {
         self.change(keys, |state| {
             state.addresses = after;
             Ok(())
+        })
+    }
+
+    /// Says in `after`, which the scan has filled, which payments are gone
+    /// ([`AddressBook::mark_gone`]): those that a search of the WHOLE notebook has asked for and
+    /// did not find. Never the address of something in the journal, which the server may not have
+    /// yet, nor of something lost that the owner was not told of. Any other scan changes nothing.
+    pub fn mark_gone(&self, scan: &NotebookScan, after: &mut AddressBook) -> Result<(), StoreError> {
+        if !scan.is_whole() {
+            return Ok(());
+        }
+        let own = self.state.journal.iter().chain(self.state.lost.iter().map(|lost| &lost.entry));
+        let paid: BTreeSet<&[u8]> =
+            own.flat_map(|entry| entry.tx.outputs()).map(|output| &output.script_pubkey[..]).collect();
+        for (chain, index) in after.used().collect::<Vec<_>>() {
+            let address = self.notebook.address(chain, index).map_err(StoreError::Addresses)?;
+            if scan.history_of(chain, index) == Some(History::None) && !paid.contains(&address.spk[..]) {
+                after.mark_gone(chain, index).map_err(StoreError::Addresses)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The address to show for a payment to the notebook ([`AddressBook::next_top_up`]). It is on
+    /// the disk as shown before the caller has it, and stays the same until it is paid.
+    pub fn top_up(&mut self, keys: &NotebookKeys) -> Result<TopUp, StoreError> {
+        let index = self.state.addresses.next_top_up().map_err(StoreError::Addresses)?;
+        let last = self.state.top_up;
+        let is_paid = |index: &u32| self.state.addresses.is_paid(RECEIVE, *index);
+        if let Some(TopUp { before, .. }) = last.filter(|last| last.index == index) {
+            return Ok(TopUp { index, before: before.filter(is_paid) }); // that payment can be gone by now
+        }
+        let now = TopUp { index, before: last.map(|last| last.index).filter(is_paid) };
+        self.change(keys, |state| {
+            state.top_up = Some(now);
+            Ok(now)
         })
     }
 
@@ -1996,6 +2070,7 @@ impl State {
                     sender: m.sender.map(hex::encode),
                 })
                 .collect(),
+            top_up: self.top_up,
         };
         serde_json::to_string(&saved).map_err(|_| failed())
     }
@@ -2094,8 +2169,13 @@ impl State {
                 return Err(Bad::Unreadable);
             }
         }
-        let proof = saved.proof;
-        Ok(State { addresses, cards, carriers, cards_to_find, settled, gone_cards, proof, journal, lost, marks })
+        let (proof, top_up) = (saved.proof, saved.top_up);
+        // The even ones are mailboxes.
+        let shown = top_up.iter().flat_map(|shown| [Some(shown.index), shown.before]).flatten();
+        if shown.into_iter().any(|index| index % 2 == 0 || notebook.address(RECEIVE, index).is_err()) {
+            return Err(Bad::Unreadable);
+        }
+        Ok(State { addresses, cards, carriers, cards_to_find, settled, gone_cards, proof, journal, lost, marks, top_up })
     }
 }
 
@@ -2119,6 +2199,8 @@ struct SavedBook {
     journal: Vec<SavedEntry>,
     lost: Vec<SavedLost>,
     marks: Vec<SavedMarks>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    top_up: Option<TopUp>,
 }
 
 #[derive(Serialize, Deserialize)]

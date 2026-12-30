@@ -446,7 +446,7 @@ fn the_index_and_the_scan_come_back() {
     drop(new_book(&dir));
     let Read::Good(mut index, mut slot) = files.read_index().unwrap() else { panic!() };
     assert!(index.notebooks[0].name == "Diary" && index.notebooks[0].number == 0);
-    index.notebooks[0].balance_sats = 5;
+    (index.notebooks[0].balance_sats, index.found) = (5, 7);
     files.write_index(&mut slot, &index).unwrap();
     assert!(matches!(files.read_index().unwrap(), Read::Good(read, _) if read == index));
 
@@ -2221,4 +2221,93 @@ fn erase_does_not_stop_at_a_lock_of_another_process() {
     drop(theirs);
     assert_eq!(book.set_proof(keys(), false), Err(StoreError::Disk(ErrorKind::NotFound)));
     assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+// --- the address that the owner was shown ---
+
+/// It is in the file before the caller has it. The same one again writes nothing, also after a
+/// restart, and the one before it is named only if it was paid.
+#[test]
+fn a_shown_address_is_saved_first_and_stays_until_it_is_paid() {
+    for fault in [Fault::Before, Fault::During, Fault::After] {
+        let dir = Dir::new();
+        let mut book = new_book(&dir);
+        fail_at(1, fault);
+        assert_eq!(book.top_up(keys()), Err(BROKEN), "{fault:?}");
+        heal();
+        let mut book = good(&dir);
+        assert_eq!(book.top_up(keys()), Ok(TopUp { index: 1, before: None }));
+        let written = body(&dir);
+        assert_eq!(good(&dir).top_up(keys()), book.top_up(keys()));
+        assert_eq!(body(&dir), written, "nothing more is written");
+
+        let before = book.addresses().clone();
+        let mut after = before.clone();
+        after.mark_used(RECEIVE, 1, false).unwrap();
+        book.scanned(keys(), &before, after).unwrap();
+        assert_eq!(book.top_up(keys()), Ok(TopUp { index: 3, before: Some(1) }));
+        assert_eq!(good(&dir).top_up(keys()), Ok(TopUp { index: 3, before: Some(1) }));
+        // The payment to it is gone: nothing was paid before 3.
+        let before = book.addresses().clone();
+        let mut after = before.clone();
+        after.mark_gone(RECEIVE, 1).unwrap();
+        book.scanned(keys(), &before, after).unwrap();
+        assert_eq!(book.top_up(keys()), Ok(TopUp { index: 3, before: None }));
+        assert!(book.addresses().is_used(RECEIVE, 1) && !book.addresses().is_paid(RECEIVE, 1));
+    }
+}
+
+/// Only what a whole search asked for and did not find is gone, and never what an own transaction
+/// pays that the server may not have yet.
+#[test]
+fn only_a_whole_search_says_that_a_payment_is_gone() {
+    let dir = Dir::new();
+    let mut world = World::new(&[60_000]);
+    let scan = world.scan();
+    let mut book = restoring(&dir).finish(keys(), &scan, &world.restored(), &Settled::none()).unwrap();
+    let (r, change) = reserved(&mut book);
+    let facts = world.moved(0, r.index, 2);
+    let sent = book.save_send(keys(), &facts, change, None).unwrap();
+    let before = book.addresses().clone();
+    let mut paid = before.clone();
+    paid.mark_used(RECEIVE, 3, false).unwrap();
+    book.scanned(keys(), &before, paid).unwrap();
+
+    let gone = |book: &Book, scan: &NotebookScan| {
+        let mut after = book.addresses().clone();
+        book.mark_gone(scan, &mut after).unwrap();
+        let is_gone = |(chain, index): &(usize, u32)| !after.is_paid(*chain, *index);
+        after.used().filter(is_gone).collect::<Vec<_>>()
+    };
+    let whole = world.scan();
+    assert_eq!(gone(&book, &whole), [(RECEIVE, 3)], "not the change that is on its way");
+    let quick = scan_notebook(&world, keys().notebook(), &mut book.addresses().clone(), Some(&whole), Reach::Refresh { cards: 1 });
+    assert_eq!(gone(&book, &quick.unwrap()), []);
+    world.put(&sent, None);
+    assert_eq!(gone(&book, &world.scan()), [(RECEIVE, 3)]);
+}
+
+#[test]
+fn a_shown_address_is_read_strictly() {
+    let read = |top_up: Option<serde_json::Value>| {
+        let dir = Dir::new();
+        new_book(&dir).top_up(keys()).unwrap();
+        let mut book: serde_json::Value = serde_json::from_str(&body(&dir)).unwrap();
+        assert_eq!(book["top_up"], serde_json::json!({"index": 1, "before": null}));
+        match top_up {
+            Some(top_up) => book["top_up"] = top_up,
+            None => drop(book.as_object_mut().unwrap().remove("top_up")),
+        }
+        std::fs::write(dir.at(BOOK), frame(keys().book_key(), 1, &book.to_string())).unwrap();
+        matches!(open(&dir), Opened::Good(_))
+    };
+    assert!(read(Some(serde_json::Value::Null)) && read(Some(serde_json::json!({"index": 5, "before": 3}))));
+    assert!(!read(None), "it lacks the field");
+    for bad in [
+        serde_json::json!({"index": 2, "before": null}), serde_json::json!({"index": 3, "before": 2}),
+        serde_json::json!({"index": 3}), serde_json::json!({"index": u32::MAX, "before": null}),
+        serde_json::json!({"index": 3, "before": null, "more": 1}),
+    ] {
+        assert!(!read(Some(bad.clone())), "{bad}");
+    }
 }

@@ -68,8 +68,10 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         Action::Settings(SettingsAction::SetNetwork(n)) =>
             Network::from_str_opt(n).is_some_and(|n| n != st.network) && app_key_env().is_none(),
         Action::Settings(SettingsAction::RevealPublic) => app_key_env().is_none(),
-        // The others do nothing while locked, so that no search asks for a fingerprint.
-        Action::Nbk(NbkAction::Unlock) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
+        // These open the book of a notebook or make its keys. While locked no page offers them. The
+        // others need no key or do nothing while locked, so that no search asks for a fingerprint.
+        Action::Nbk(NbkAction::Unlock | NbkAction::Create(_) | NbkAction::GiveUp(_)
+            | NbkAction::ToldOfLost(_) | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
         Action::AccountPicker(AccountPickerAction::AccountsPage(_)) => other_accounts,
         Action::AccountPicker(AccountPickerAction::ShowMoreAccounts) => {
             let v = &st.view.account_picker;
@@ -127,10 +129,9 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             // The restored key was read already, after its own prompt, and waits.
             | UiAction::ConfirmRestore(..) | UiAction::CancelRestore)
         // These do nothing while locked, or are not wired yet: each of the latter is looked at again.
-        | Action::Nbk(NbkAction::RefreshList | NbkAction::Open(_) | NbkAction::Create(_)
+        | Action::Nbk(NbkAction::RefreshList | NbkAction::LookFurther | NbkAction::Open(_)
             | NbkAction::RenameStart(_) | NbkAction::Archive(..) | NbkAction::Refresh | NbkAction::SearchAgain(_)
-            | NbkAction::AddBitcoin | NbkAction::UseOldAddress | NbkAction::GiveUp(_) | NbkAction::ToldOfLost(_)
-            | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_)
+            | NbkAction::AddBitcoin | NbkAction::UseOldAddress
             // When these are wired, `ReviewNote`, `SendAgain` and `Send` will need the key.
             | NbkAction::WriteNote | NbkAction::AddContact(_) | NbkAction::AddAddress(_) | NbkAction::RemoveRecipient(_)
             | NbkAction::RecipientSats(..) | NbkAction::SetReaders(_) | NbkAction::NoteText(_) | NbkAction::PasswordOn(_)

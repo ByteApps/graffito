@@ -12,7 +12,7 @@ pub const COPY_ADDRESS: &str = "Copy address";
 pub const COPY_NEW_ADDRESS: &str = "Copy new address";
 pub const USE_OLD_ADDRESS: &str = "Use the old address anyway";
 pub const GONE_CARDS: &str = "These contact cards are not on the chain any more. Each may still arrive.";
-pub const MISSING: &str = "A search of the whole notebook did not find these. Let them go only if another server does not have them either.";
+pub const MISSING: &str = "A search of the whole notebook did not find these. Let them go only if another server does not have them either. Your contacts may need your new contact card after that.";
 const EMPTY_NO_BITCOIN: &str =
     "This notebook has no bitcoin yet. Add some to write your first note. Each note costs a small network fee.";
 const EMPTY_WITH_BITCOIN: &str = "Each note costs a small network fee.";
@@ -56,6 +56,7 @@ pub(super) fn notice(title: &str, text: &str, way_out: NbkWayOut) -> NbkNotice {
         NbkWayOut::LookAtLost => "Look at it",
         NbkWayOut::NameCard => "Type the name",
         NbkWayOut::RecordCard => "Record the card again",
+        NbkWayOut::LookFurther => "Look for more",
     };
     NbkNotice { title: title.into(), text: text.into(), button: button.into(), way_out }
 }
@@ -178,6 +179,15 @@ pub fn list_notice(status: NbkStatus) -> NbkNotice {
         | NbkStatus::NeedsOwner => {}
     }
     out
+}
+
+/// The search added as many notebooks as it does without being asked again.
+pub fn more_notebooks() -> NbkNotice {
+    notice(
+        "There are more notebooks",
+        "The search added many and stopped. Look for more only if you know that you have more.",
+        NbkWayOut::LookFurther,
+    )
 }
 
 /// Why there is no new notebook. Empty unless refused.

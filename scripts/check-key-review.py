@@ -498,6 +498,8 @@ SWEEP_TERMS = re.compile("|".join([
     r"sighash|PSBT|[Pp]sbt|(?<![A-Za-z])sign_",
     # what makes or sends a transaction of a notebook with the parts that sign it
     r"notebook_send::",
+    # the opened keys of a notebook, named by the code that holds or passes them
+    r"\bNotebookKeys\b",
     # the same vocabulary in any case, and the words the terms above miss (bare keychain or keystore,
     # seed or recovery phrase, ECDH, KDFs, curve and HD-key crates)
     r"(?i:xprv|xpriv|tprv|\bwif\b|seed.?phrase|recovery.?phrase|passphrase|(?<![a-z])argon2?|ml.?kem|mlkem|kyber|ecdh|x25519"
@@ -1858,6 +1860,9 @@ def self_test():
             code, out = sw(r)
             expect("sweep: each way to change which certificates are trusted hits",
                    [line for i, line in enumerate(tls) if "src/t%d.rs" % i not in out], [])
+            r = sweep_repo(dict(hit, **{"src/k.rs": "fn f(keys: &NotebookKeys) {}\n", "src/l.rs": "struct NotebookKeysView; struct MyNotebookKeys;\n"}))
+            code, out = sw(r)
+            expect("sweep: NotebookKeys hits, as a whole word only", (code, "src/k.rs" in out, "src/l.rs" in out), (1, True, False))
             r = sweep_repo(dict(hit, **{"src/j.rs": "// no status-code jargon here\n"}))
             expect("sweep: \"jargon\" is not an argon hit", sw(r)[0], 0)
             r = sweep_repo(dict(hit, **{"Foo.swift": "let k = Cipher\n", "a/b/AndroidManifest.xml": "<application android:allowBackup=\"true\"/>\n", "x.entitlements": "<key>keychain-access-groups</key>\n"}))

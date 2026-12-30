@@ -1383,6 +1383,7 @@ enum NbkAction
   SendStep(String)
   AllBitcoin
   OpenWithPassword(String, Secret)
+  LookFurther
 enum NbkAddAs
   WordsMatch
   WithoutComparing
@@ -1813,6 +1814,7 @@ enum NbkWayOut
   LookAtLost
   NameCard
   RecordCard
+  LookFurther
 enum NbkWhat
   Nothing
   Public(behind: NbkBehind)
