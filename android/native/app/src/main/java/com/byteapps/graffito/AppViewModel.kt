@@ -300,6 +300,9 @@ class AppViewModel(private val application: Application, private val options: St
             fundingWalletScreen = pick(ViewSection.FUNDING_WALLET_SCREEN, cur?.fundingWalletScreen) { app.fundingWalletScreen() },
             privateKeys = pick(ViewSection.PRIVATE_KEYS, cur?.privateKeys) { app.privateKeys() },
             quantumKeys = pick(ViewSection.QUANTUM_KEYS, cur?.quantumKeys) { app.quantumKeys() },
+            nbkList = pick(ViewSection.NBK_LIST, cur?.nbkList) { app.nbkList() },
+            nbk = pick(ViewSection.NBK, cur?.nbk) { app.nbk() },
+            nbkAddBitcoin = pick(ViewSection.NBK_ADD_BITCOIN, cur?.nbkAddBitcoin) { app.nbkAddBitcoin() },
             applied = appliedBySection,
         )
         lastRead = fresh
