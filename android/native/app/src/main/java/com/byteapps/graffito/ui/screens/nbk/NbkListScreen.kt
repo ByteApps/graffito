@@ -1,0 +1,220 @@
+package com.byteapps.graffito.ui.screens.nbk
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.byteapps.graffito.Ids
+import com.byteapps.graffito.ui.MainButton
+import com.byteapps.graffito.ui.MainExtendedFab
+import com.byteapps.graffito.ui.ScreenScaffold
+import com.byteapps.graffito.ui.screens.PinnedBar
+import com.byteapps.graffito.ui.screens.PinnedStatus
+import com.byteapps.graffito.ui.screens.rememberRefreshing
+import com.byteapps.graffito.ui.screens.rowInset
+import com.byteapps.graffito.ui.screens.screenMargin
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkNew
+import uniffi.graffito_shell.NbkRow
+import uniffi.graffito_shell.NbkStatus
+import uniffi.graffito_shell.Route
+
+/**
+ * "Notebooks": a row for each notebook, the archived ones under a row that opens them, and "New notebook" as the main
+ * action. While there can be none, the button is off in a pinned bar, under the reason.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
+    fun send(a: NbkAction) = dispatch(Action.Nbk(a))
+    // Sent whenever the list is shown.
+    LaunchedEffect(Unit) { send(NbkAction.RefreshList) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
+    var naming by rememberSaveable { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    val busy = view.status is NbkStatus.Searching
+    val (refreshing, startRefresh) = rememberRefreshing(busy)
+    val ready = view.newNotebook is NbkNew.Ready
+    val compactFab = list.canScrollBackward || LocalDensity.current.fontScale >= 1.5f
+    val rows = view.rows.filter { it.name.contains(query, ignoreCase = true) || it.snippet.contains(query, ignoreCase = true) }
+    ScreenScaffold(
+        Route.NBK_LIST, "Notebooks", onBack = null, compact = true,
+        actions = {
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Filled.Search, contentDescription = "Search notebooks")
+            }
+        },
+        floatingActionButton = {
+            if (ready) MainExtendedFab(
+                onClick = { naming = true }, icon = { Icon(Icons.Filled.Add, contentDescription = if (compactFab) "New notebook" else null) },
+                text = { Text("New notebook") }, expanded = !compactFab, modifier = Modifier.testTag(Ids.NBK_CREATE),
+            )
+        },
+        bottomBar = { if (!ready) NewNotebookBar(view) },
+    ) { pad ->
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); send(NbkAction.RefreshList) }, modifier = Modifier.fillMaxSize().padding(pad)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = if (ready) 96.dp else 8.dp)) {
+                if (searching) item("search") {
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search notebooks") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 8.dp),
+                    )
+                }
+                val notice = view.notice
+                if (!notice.isEmpty()) item("notice") {
+                    val button = { wayOutAction(notice.wayOut, null)?.let(dispatch); Unit }
+                    if (view.rows.isEmpty()) NbkNoticeBlock(notice, Ids.NBK_STATUS, wayOutTag(notice.wayOut, null), busy, button)
+                    else NbkNoticeCard(notice, Ids.NBK_STATUS, wayOutTag(notice.wayOut, null), busy, button)
+                }
+                val none = if (view.rows.isEmpty()) view.emptyText else if (rows.isEmpty()) "No notebook matches that search." else ""
+                if (none.isNotEmpty()) item("empty") {
+                    Text(
+                        none, Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 24.dp), textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                items(rows, key = { "nbk-${it.number}" }) { row ->
+                    NbkListRow(row, archived = false, ::send)
+                    HorizontalDivider()
+                }
+                if (view.archived.isNotEmpty()) item("archived") {
+                    ListItem(
+                        headlineContent = { Text("Archived") },
+                        trailingContent = {
+                            Icon(
+                                if (showArchived) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                contentDescription = if (showArchived) "Hide archived" else "Show archived",
+                            )
+                        },
+                        modifier = Modifier.padding(horizontal = rowInset()).heightIn(min = 56.dp).clickable { showArchived = !showArchived },
+                    )
+                }
+                if (showArchived) items(view.archived, key = { "arch-${it.number}" }) { row ->
+                    NbkListRow(row, archived = true, ::send)
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+    // The shell counts it only while it is ready, so the question goes when that ends.
+    if (naming && ready) NbkNameDialog(
+        "New notebook", "", "Create", Ids.NBK_CREATE, allowEmpty = true,
+        onConfirm = { naming = false; send(NbkAction.Create(it)) }, onDismiss = { naming = false },
+    )
+}
+
+@Composable
+private fun NewNotebookBar(view: NbkListView) {
+    PinnedBar {
+        Column {
+            PinnedStatus(view.newText, tag = Ids.NBK_NEW_REASON)
+            MainButton(
+                onClick = {}, enabled = false,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).heightIn(min = 48.dp).testTag(Ids.NBK_CREATE),
+            ) {
+                if (view.newNotebook is NbkNew.Making) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+                Text("New notebook", textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
+/** One notebook. The name wraps and is never cut; the text of the newest note is a preview. */
+@Composable
+private fun NbkListRow(row: NbkRow, archived: Boolean, send: (NbkAction) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = rowInset()).testTag(Ids.nbkRow(row.number))) {
+        ListItem(
+            headlineContent = { Text(row.name, style = MaterialTheme.typography.titleMedium) },
+            supportingContent = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (row.snippet.isNotEmpty()) Text(row.snippet)
+                    Text(row.line, style = MaterialTheme.typography.bodySmall)
+                    if (row.statusLine.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+                        Text(row.statusLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    if (archived) TextButton(
+                        onClick = { send(NbkAction.Archive(row.number, false)) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_ARCHIVE),
+                        contentPadding = PaddingValues(0.dp),
+                    ) { Text("Restore") }
+                }
+            },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val unread = row.unread ?: 0u
+                    if (unread > 0u) Badge(Modifier.semantics { contentDescription = "$unread unread" }) { Text(if (unread > 999u) "999+" else "$unread") }
+                    if (!archived) Box {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Notebook options")
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Rename") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_RENAME),
+                                onClick = { menu = false; send(NbkAction.RenameStart(row.number)) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Archive") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_ARCHIVE),
+                                onClick = { menu = false; send(NbkAction.Archive(row.number, true)) },
+                            )
+                        }
+                    }
+                }
+            },
+            modifier = Modifier.heightIn(min = 72.dp).clickable { send(NbkAction.Open(row.number)) }.testTag(Ids.NBK_OPEN),
+        )
+    }
+}
