@@ -655,7 +655,9 @@ fn copying_the_public_quantum_key_reads_it_again_or_says_why() {
 fn a_refresh_without_the_seed_applies_what_needs_no_key_and_says_so() {
     use app_core::notes_core::bundle::{BundleUtxo, OnchainTx, SyncBundle};
     let (public, private) = ("aa".repeat(32), "bb".repeat(32));
-    for (secret, on) in [(false, Route::Notebooks), (true, Route::Notebooks), (true, Route::Coins)] {
+    for (secret, on) in [(false, Route::Notebooks), (true, Route::Notebooks), (true, Route::Coins), (true, Route::NbkList)] {
+        // From the new list no old notebook can be opened.
+        let says = secret && on != Route::NbkList;
         let mut st = super::money_text_tests::wallet(ABANDON, &[50_000], &[], &[]);
         st.view.ui.screen = on;
         let material = parse_key_material(ABANDON, Network::Regtest).unwrap();
@@ -706,13 +708,13 @@ fn a_refresh_without_the_seed_applies_what_needs_no_key_and_says_so() {
         let locked = Store::load(&path).unwrap();
         assert_eq!((locked.balance(), locked.notes.len(), locked.addr_stats.is_none()), (7_000, 1, true));
         assert_eq!(locked.notes[0].text.as_deref(), Some("for all"));
-        assert_eq!(st.view.ui.status, if secret { copy::NOTES_NEED_UNLOCK } else { "" });
+        assert_eq!(st.view.ui.status, if says { copy::NOTES_NEED_UNLOCK } else { "" });
         let cursor = scan_cursor(&locked);
         assert!(cursor.known_confirmed.contains(&private), "its coin alone would end the walk");
         assert_eq!(cursor.must_see.contains(&private), secret);
         // The spending scan that follows does not hide it.
         st.show_spending_scan(SpendingScanStart::AfterNotebooks);
-        assert_eq!(st.view.ui.status == copy::NOTES_NEED_UNLOCK, secret);
+        assert_eq!(st.view.ui.status == copy::NOTES_NEED_UNLOCK, says);
 
         st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
         refresh(&mut st);

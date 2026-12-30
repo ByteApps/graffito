@@ -34,6 +34,9 @@ pub(in crate::app) struct Facts {
     pub told_lost: Vec<Txid>,
     /// The own transactions that the server has, each by its very id.
     pub there: BTreeSet<String>,
+    /// The private notes that a refresh got to, open or not, also the hidden ones. `None`: there was no
+    /// refresh since the unlock.
+    pub tried: Option<BTreeSet<Txid>>,
 }
 
 /// What the book alone says, and no server.
@@ -59,6 +62,12 @@ pub(in crate::app) struct NotThere {
     /// What each step was that was in a block and that the scan lacks now, as the last scan with it
     /// says. Not on the disk: after a lock only the ids are left.
     pub what: BTreeMap<Txid, (NbkSent, Vec<NbkPaid>)>,
+}
+
+/// The private notes that a refresh got to.
+pub(in crate::app) fn tried(notes: &[engine::NoteRow]) -> BTreeSet<Txid> {
+    let tried = |row: &&engine::NoteRow| matches!(row.what, engine::What::Private { closed, .. } if closed != Some(engine::Closed::NotYet));
+    notes.iter().filter(tried).map(|row| row.txid).collect()
 }
 
 impl NotThere {
@@ -479,7 +488,15 @@ impl Facts {
         page.waits_for = waits_for.into_iter().map(|(why, stops)| text::waits_for(why, stops)).collect();
         page.can_add_bitcoin = true;
         facts.set_book(from_book);
+        facts.tried = Some(tried(&state.notes));
         facts
+    }
+
+    /// Whether another refresh gets further: some notes are left, and this one got to one that the
+    /// refresh `before` did not get to. So it ends when all were tried, whatever is still left.
+    pub fn gets_further(&self, before: Option<&Facts>) -> bool {
+        let Some(now) = self.tried.as_ref().filter(|_| self.page.unfinished) else { return false };
+        before.and_then(|before| before.tried.as_ref()).is_none_or(|before| !now.is_subset(before))
     }
 
     pub fn set_book(&mut self, from_book: FromBook) {

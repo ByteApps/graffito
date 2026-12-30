@@ -716,7 +716,7 @@ fun GraffitoContent(
                 Route.QUANTUM_KEYS -> QuantumKeysScreen(ui, views.quantumKeys, lockCheckUp, dispatch, input, onBack = back)
                 // The shell goes to these only with its own switch for the new notebooks on.
                 in NBK_ROUTES -> NbkScreens(
-                    r, views.nbkList, views.nbk, views.nbkAddBitcoin, dispatch, sw, onShare = share,
+                    r, views.ui.status, views.nbkList, views.nbk, views.nbkAddBitcoin, dispatch, sw, onShare = share,
                     // From the same snapshot as the views, so a page never takes the views after it left for its own.
                     leaving = r != route,
                 )

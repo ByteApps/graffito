@@ -105,6 +105,14 @@ class NbkScreenshotsTest {
             end("$name-$variant", start)
             check(name, cut)
         }
+        for (name in listOf("nbk-list", "nbk-list-empty")) state("$name-status") {
+            val shown = s.fixture(name).copy(status = LONG_STATUS)
+            s.launch(shown, configured = configured)
+            val start = shoot("$name-status-$variant")
+            val cut = cutOnPurpose(shown)
+            check("$name-status", cut)
+            end("$name-status-$variant", start)
+        }
         for ((name, button, shot) in over) state(shot) {
             val shown = s.fixture(name)
             s.launch(shown, configured = configured)

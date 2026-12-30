@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,7 @@ import com.byteapps.graffito.ui.MainExtendedFab
 import com.byteapps.graffito.ui.ScreenScaffold
 import com.byteapps.graffito.ui.screens.PinnedBar
 import com.byteapps.graffito.ui.screens.PinnedStatus
+import com.byteapps.graffito.ui.screens.StatusLine
 import com.byteapps.graffito.ui.screens.rememberRefreshing
 import com.byteapps.graffito.ui.screens.rowInset
 import com.byteapps.graffito.ui.screens.screenMargin
@@ -78,10 +80,12 @@ import uniffi.graffito_shell.Route
  * "Notebooks": a row for each notebook, the archived ones under a row that opens them, and "New notebook" as the main
  * action. While there can be none, the button is off in a pinned bar, under the reason; at a large font the reason is
  * the last item of the list instead, so that the bar does not take the screen.
+ *
+ * [status]: the shell's message for this screen, over the notice of the list itself.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
+fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit) {
     fun send(a: NbkAction) = dispatch(Action.Nbk(a))
     // Sent whenever the list is shown.
     LaunchedEffect(Unit) { send(NbkAction.RefreshList) }
@@ -90,6 +94,13 @@ fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
+    // The list keeps its first row in place, so a message that comes over it would be out of sight.
+    val shown = remember { arrayOf("") }
+    SideEffect {
+        val atTop = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
+        if (status != shown[0] && status.isNotEmpty() && atTop) list.requestScrollToItem(0)
+        shown[0] = status
+    }
     val busy = view.status is NbkStatus.Searching
     val (refreshing, startRefresh) = rememberRefreshing(busy)
     val ready = view.newNotebook is NbkNew.Ready
@@ -121,6 +132,7 @@ fun NbkListScreen(view: NbkListView, dispatch: (Action) -> Unit) {
                         modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 8.dp),
                     )
                 }
+                if (status.isNotEmpty()) item("status") { StatusLine(status, Modifier.padding(horizontal = screenMargin(), vertical = 8.dp)) }
                 val notice = view.notice
                 if (!notice.isEmpty()) item("notice") {
                     val button = { wayOutAction(notice.wayOut, null)?.let(dispatch); Unit }

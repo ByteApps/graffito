@@ -36,6 +36,8 @@ struct Row {
     facts: Facts,
     /// While a job looks at it.
     looking: Option<NbkStatus>,
+    /// Received notes are left, and the next refresh gets to more of them.
+    goes_on: bool,
 }
 
 /// The notebooks of the wallet that is open. The keys are in [`Open`], which goes at the lock.
@@ -61,7 +63,7 @@ pub(in crate::app) struct Notebooks {
     /// started by an earlier wait too.
     waiting: BTreeMap<Job, u64>,
     waits: u64,
-    /// The server that `open` works with.
+    /// The server that is set, also while locked. All pages name it by this.
     server: Option<String>,
     rows: BTreeMap<u32, Row>,
     /// What the last search for notebooks said.
@@ -123,7 +125,6 @@ impl Notebooks {
         self.open = None;
         self.ready = false;
         self.failed = None;
-        self.server = None;
         self.wanted.clear();
         self.busy.clear();
         self.again.clear();
@@ -208,7 +209,7 @@ impl State {
         if std::mem::replace(&mut self.keys.nbk.page_open, page_open) != page_open && self.keys.nbk.shown.is_some() {
             self.keys.nbk.stale = true;
         }
-        let own_node = self.keys.nbk.own_node(); // before they are closed
+        let own_node = self.keys.nbk.own_node(); // of the server till now
         let unlocked = self.has_material() && !self.keys.material.is_away();
         if about.is_some() && !unlocked {
             self.end_renaming();
@@ -220,19 +221,38 @@ impl State {
         if nbk.open.is_some() && (!unlocked || nbk.server != server) {
             nbk.close();
         }
-        if let Some(about) = about.filter(|_| unlocked && nbk.open.is_none() && nbk.failed.is_none()) {
+        if nbk.server != server {
             nbk.server = server;
+            nbk.stale |= about.is_some();
+        }
+        if let Some(about) = about.filter(|_| unlocked && nbk.open.is_none() && nbk.failed.is_none()) {
             self.open_notebooks(about);
         }
         self.settle_writing(own_node);
+        self.go_on_with_notes();
         if std::mem::take(&mut self.keys.nbk.stale) {
             self.paint_notebooks();
         }
     }
 
+    /// The open page has received notes that the last refresh did not get to: the next refresh. One at a
+    /// time, and none after an error or after one that got no further.
+    fn go_on_with_notes(&mut self) {
+        let nbk = &mut self.keys.nbk;
+        let Some(number) = nbk.shown.filter(|_| self.view.ui.screen == Route::NbkNotebook) else { return };
+        if nbk.open.is_none() || !nbk.ready || !nbk.busy.is_empty() || !nbk.waiting.is_empty() {
+            return;
+        }
+        let Some(row) = nbk.rows.get_mut(&number) else { return };
+        let good = matches!(row.facts.page.status, NbkStatus::UpToDate | NbkStatus::NeedsOwner);
+        if good && std::mem::take(&mut row.goes_on) {
+            self.look_at_notebooks(Job::One { number, whole: false });
+        }
+    }
+
     /// The app leaves the screen: the notebooks and their pages, at once, also if it is back before the next publish.
     pub(in crate::app) fn lock_notebooks(&mut self) {
-        let own_node = self.keys.nbk.own_node(); // before they are closed
+        let own_node = self.keys.nbk.own_node();
         if self.keys.nbk.open.is_some() {
             self.keys.nbk.close();
         }
@@ -291,6 +311,7 @@ impl State {
         }
         match a {
             NbkAction::RefreshList => {
+                self.scan_again_after_failure();
                 self.try_to_open_again();
                 if !self.keys.nbk.busy.contains(&Job::Further) {
                     self.look_at_notebooks(Job::List);
@@ -513,6 +534,20 @@ impl State {
             && self.keys.nbk.adding.as_ref().is_some_and(|adding| adding.number == number && !adding.old)
     }
 
+    /// The list shows what a scan of the old notebooks or of the spending wallet says too. If one failed,
+    /// a refresh of the list is the only one there.
+    fn scan_again_after_failure(&mut self) {
+        let status = &self.view.ui.status;
+        if self.view.ui.screen != Route::NbkList || !crate::copy::is_sync_failure(status) {
+            return;
+        }
+        if crate::copy::is_notes_sync_failure(status) {
+            self.on_refresh_notebooks();
+        } else {
+            self.spending_refresh_async();
+        }
+    }
+
     fn try_to_open_again(&mut self) {
         if self.keys.nbk.failed.is_some() {
             self.keys.nbk.close();
@@ -595,7 +630,7 @@ impl State {
             News::Opened(Ok((facts, list))) => {
                 (nbk.ready, nbk.list) = (true, list);
                 // What was kept while locked is from the same files, and older.
-                nbk.rows = facts.into_iter().map(|facts| (facts.row.number, Row { facts, looking: None })).collect();
+                nbk.rows = facts.into_iter().map(|facts| (facts.row.number, Row { facts, looking: None, goes_on: false })).collect();
                 for job in std::mem::take(&mut nbk.wanted) {
                     self.look_at_notebooks(job);
                 }
@@ -611,7 +646,8 @@ impl State {
             }
             News::Seen(facts) => {
                 let number = facts.row.number;
-                nbk.rows.insert(number, Row { facts: *facts, looking: None });
+                let goes_on = facts.gets_further(nbk.rows.get(&number).map(|row| &row.facts));
+                nbk.rows.insert(number, Row { facts: *facts, looking: None, goes_on });
                 self.follow_sent(number);
                 if self.asks_for_address(number) {
                     self.ask_for_address();
@@ -693,8 +729,8 @@ impl State {
     }
 
     fn paint_notebooks(&mut self) {
-        let own_node = self.base_url().is_some_and(|url| core_node_key(&url).is_some());
         let nbk = &self.keys.nbk;
+        let own_node = nbk.own_node();
         let closed = nbk.closed();
         let status = match closed {
             Some(why) => why,

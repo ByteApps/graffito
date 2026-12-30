@@ -81,9 +81,19 @@ class NbkLogicTest {
         fun live(number: UInt = 0u, name: String = "Diary", status: NbkStatus = NbkStatus.UpToDate, notes: List<NbkNote> = closed) =
             notebook(number, name, status, notes)
         assertTrue("left", mayStillShow(last, live()))
-        for (status in listOf(NbkStatus.NotAsked, NbkStatus.Searching(false, false), NbkStatus.ServerUnreachable(false), NbkStatus.NeedsOwner))
+        for (status in listOf(NbkStatus.Searching(false, false), NbkStatus.ServerUnreachable(false), NbkStatus.NeedsOwner))
             assertTrue("$status", mayStillShow(last, live(status = status)))
         assertTrue("a note came meanwhile", mayStillShow(last, live(notes = listOf(note("c", "New", null)) + closed)))
+        // A lock and the opening after it as one change: nothing was asked since.
+        assertFalse("opened again", mayStillShow(last, live(status = NbkStatus.NotAsked)))
+        for (why in NbkClosed.entries - NbkClosed.NOT_YET)
+            assertFalse("$why", mayStillShow(last, live(notes = listOf(closed[0], note("b", "Closed", why)))))
+        assertFalse("open again", mayStillShow(last, live(notes = last.notes)))
+        // What was closed before may be closed in any way, and a public note has no lock.
+        val some = notebook(0u, "Diary", NbkStatus.UpToDate, listOf(note("a", "Secret", null), note("b", "Password", NbkClosed.PASSWORD_NEEDED), note("c", "Hello", null).copy(kind = NbkKind.Public)))
+        assertTrue("only what was open counts", mayStillShow(some, live(notes = listOf(closed[0]) + some.notes.drop(1))))
+        val shut = notebook(0u, "Diary", NbkStatus.NotAsked, closed)
+        assertTrue("nothing was open", mayStillShow(shut, live(status = NbkStatus.NotAsked)))
         for (why in NbkNotReadable.values()) assertFalse("$why", mayStillShow(last, live(status = NbkStatus.NotReadable(why))))
         // What the shell has without a wallet: its number is the first notebook's, and it is not "locked".
         assertFalse("erased", mayStillShow(last, live(name = "", status = NbkStatus.NotAsked, notes = emptyList())))

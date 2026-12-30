@@ -81,6 +81,7 @@ import com.byteapps.graffito.ui.screens.rememberRefreshing
 import com.byteapps.graffito.ui.screens.screenMargin
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkClosed
 import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkGiveUp
 import uniffi.graffito_shell.NbkKind
@@ -101,7 +102,8 @@ import uniffi.graffito_shell.Route
  * floating button. While a private note is open on it, the page and every dialog over it are kept out of screenshots.
  *
  * [leaving]: the page is animating away. The shell has closed the private texts in [view] by then, so the page draws what
- * it last showed ([rememberDrawn]), and nothing on it does anything.
+ * it last showed ([rememberDrawn]), and nothing on it does anything. If it was kept out of screenshots, it stays so until it
+ * is gone, also when the text goes first: the window would be open again before the frame without the text is on the screen.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,9 +111,12 @@ fun NbkNotebookScreen(view: NbkView, dispatch: (Action) -> Unit, secureWindow: S
     val drawn = rememberDrawn(view, leaving)
     // By what is drawn, not by what the shell has now.
     val private = drawn.showsPrivateText
-    if (private) HoldSecure(secureWindow)
+    val held = remember { booleanArrayOf(false) }
+    val hold = private || (leaving && held[0])
+    SideEffect { held[0] = hold }
+    if (hold) HoldSecure(secureWindow)
     val security = LocalOverlaySecurity.current
-    CompositionLocalProvider(LocalOverlaySecurity provides security.copy(overSecureScreen = security.overSecureScreen || private)) {
+    CompositionLocalProvider(LocalOverlaySecurity provides security.copy(overSecureScreen = security.overSecureScreen || hold)) {
         // One call for both, so that a page that comes back is the same page.
         NotebookPage(drawn, if (leaving) NOTHING_SENT else dispatch, if (leaving) ({}) else onBack)
     }
@@ -149,17 +154,22 @@ private fun rememberDrawn(live: NbkView, leaving: Boolean): NbkView {
  * Whether a page that is leaving may still draw [last], now that the shell has [live]. The shell's state decides: a lock,
  * and the opening after it, make the notebook one that cannot be read, and after an erase, or with another wallet or
  * network, it is not there. Leaving alone closes the texts of the same notes and changes nothing else.
+ *
+ * A lock and the opening after it can come as one change. Then the texts are closed as after leaving, but no server was
+ * asked since ([NbkStatus.NotAsked]), and without that there was no text to show.
  */
-internal fun mayStillShow(last: NbkView, live: NbkView): Boolean =
-    live.status !is NbkStatus.NotReadable && live.number == last.number && live.name == last.name &&
-        live.notes.map { it.id }.containsAll(last.notes.map { it.id })
+internal fun mayStillShow(last: NbkView, live: NbkView): Boolean {
+    val open = last.notes.filter { it.kind is NbkKind.Private && it.closed == null }.map { it.id }
+    return live.status !is NbkStatus.NotReadable && live.number == last.number && live.name == last.name &&
+        live.notes.map { it.id }.containsAll(last.notes.map { it.id }) &&
+        live.notes.filter { it.closed == NbkClosed.NOT_YET }.map { it.id }.containsAll(open) &&
+        (open.isEmpty() || live.status !is NbkStatus.NotAsked)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -> Unit) {
     fun send(a: NbkAction) = dispatch(Action.Nbk(a))
-    // Some received notes were not tried yet.
-    LaunchedEffect(view.number, view.unfinished) { if (view.unfinished) send(NbkAction.Refresh) }
     var menu by remember { mutableStateOf(false) }
     var titleCut by remember(view.name) { mutableStateOf(false) }
     // What a question is about is fixed when it is asked, so the answer is about what was seen.

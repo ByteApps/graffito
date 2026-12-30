@@ -7871,7 +7871,7 @@ data class NbkView (
     var `showsPrivateText`: kotlin.Boolean
     , 
     /**
-     * Some received notes were not tried yet: refresh again.
+     * Some received notes were not tried yet. The shell goes on by itself while the page is open.
      */
     var `unfinished`: kotlin.Boolean
     , 

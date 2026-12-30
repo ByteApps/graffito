@@ -587,7 +587,7 @@ fn the_pages_of_writing_name_the_owners_node() {
             let all = format!("{title} {text}");
             assert!(all.contains(is) && !all.contains(is_not), "own: {own}: {all}");
         };
-        c.app.st.keys.nbk.rows.insert(0, Row { facts: Facts::default(), looking: None });
+        c.app.st.keys.nbk.rows.insert(0, Row { facts: Facts::default(), looking: None, goes_on: false });
         c.app.tap(NbkAction::Open(0));
         c.app.tap(NbkAction::WriteNote);
         assert_eq!(c.at(), Route::NbkWrite);
@@ -617,6 +617,12 @@ fn the_pages_of_writing_name_the_owners_node() {
         }
         assert_eq!(c.s().state, NbkSending::NotSure);
         named(&c.s().title, &c.s().text);
+        if leaves {
+            // Also what is said while nothing is open.
+            sending(&mut c);
+            c.app.st.sent("1", NbkSending::ServerRefused);
+            named(&c.s().title, &c.s().text);
+        }
     }
     // A name is no server.
     let about = super::super::write::refused_notice(&NbkRefused::NoContactCard { recipient: 0 }, "the server", true);

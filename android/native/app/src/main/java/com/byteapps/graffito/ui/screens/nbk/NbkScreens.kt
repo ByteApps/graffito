@@ -20,6 +20,8 @@ val NBK_ROUTES = setOf(Route.NBK_LIST, Route.NBK_NOTEBOOK, Route.NBK_ADD_BITCOIN
 @Composable
 fun NbkScreens(
     route: Route,
+    /** The shell's message for the screen (`ui.status`). The list shows it. */
+    status: String,
     list: NbkListView,
     notebook: NbkView,
     addBitcoin: NbkAddBitcoinView,
@@ -33,7 +35,7 @@ fun NbkScreens(
     val context = LocalContext.current
     val back = { dispatch(Action.Ui(UiAction.NavBack)) }
     when (route) {
-        Route.NBK_LIST -> NbkListScreen(list, dispatch)
+        Route.NBK_LIST -> NbkListScreen(status, list, dispatch)
         Route.NBK_NOTEBOOK -> NbkNotebookScreen(notebook, dispatch, secureWindow, back, leaving)
         Route.NBK_ADD_BITCOIN -> NbkAddBitcoinScreen(addBitcoin, dispatch, onShare = onShare ?: { shareText(context, it) }, onBack = back)
         else -> Unit

@@ -167,7 +167,8 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
     @Test fun sendersClosedNotesAndLongNames() {
         for (name in listOf("senders", "closed-notes", "long")) {
             val v = launch("nbk-notebook-$name").notebook
-            if (name == "closed-notes") assertTrue("unfinished: it asks once", Action.Nbk(NbkAction.Refresh) in s.actions())
+            // The shell goes on by itself with the notes that are left ("closed-notes").
+            assertEquals("the page asks for nothing by itself", emptyList<Action>(), s.actions())
             for (note in v.notes) {
                 s.reach(tag(Ids.nbkNote(note.id)))
                 rule.onNode(tag(Ids.nbkNoteFrom(note.id)), useUnmergedTree = true).assertExists()

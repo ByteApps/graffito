@@ -1,13 +1,17 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
@@ -34,6 +38,39 @@ class NbkListScreenTest : NbkLargeFontTest() {
             s.tap(tag(Ids.NBK_ARCHIVE), NbkAction.Archive(row.number, true))
         }
         assertLastIsFree(tag(Ids.nbkRow(v.list.rows.last().number)), fab = Ids.NBK_CREATE)
+    }
+
+    /** The shell's message is over the list, whether it is there first or comes later, and scrolls with it. */
+    @Test fun theMessageOfTheShell() {
+        for (name in listOf("nbk-list-empty", "nbk-list", "nbk-list-locked", "nbk-list-long")) {
+            val v = s.fixture(name)
+            assertEquals("the fixture has none", "", v.status)
+            launch(v)
+            rule.onNodeWithTag(Ids.STATUS).assertDoesNotExist()
+            s.show(v.copy(status = LONG_STATUS))
+            rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed()
+            launch(v.copy(status = LONG_STATUS))
+            rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed().assertTextEquals(LONG_STATUS)
+            assertTrue("$name: it is not in the list", rule.onAllNodes(tag(Ids.STATUS) and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.IndexForKey))).fetchSemanticsNodes().size == 1)
+            assertEquals(emptyList<String>(), TextOverflowCheck.findOverflows(rule).filter { LONG_STATUS.take(20) in it })
+            assertReadToItsEnd("$name: the message", tag(Ids.STATUS))
+            if (v.list.rows.isEmpty()) rule.onNodeWithText(v.list.emptyText).assertExists()
+            else assertLastIsFree(tag(Ids.nbkRow(v.list.rows.last().number)), fab = Ids.NBK_CREATE)
+        }
+    }
+
+    /** The first item of the list: it starts in view, and its end can be scrolled into view, also when it is higher than the list. */
+    private fun assertReadToItsEnd(what: String, item: SemanticsMatcher) {
+        s.reach(item)
+        val list = SemanticsMatcher.keyIsDefined(SemanticsProperties.IndexForKey)
+        val view = rule.onNode(list).fetchSemanticsNode().boundsInWindow
+        val before = rule.onNode(item).fetchSemanticsNode()
+        assertTrue("$what starts at ${before.positionInWindow.y}, the list at $view", before.positionInWindow.y >= view.top - 1.5f)
+        val below = before.positionInWindow.y + before.size.height - view.bottom
+        if (below > 0f) rule.onNode(list).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, below) }
+        rule.waitForIdle()
+        val after = rule.onNode(item).fetchSemanticsNode()
+        assertTrue("$what ends at ${after.positionInWindow.y + after.size.height}, the list at $view", after.positionInWindow.y + after.size.height <= view.bottom + 1.5f)
     }
 
     @Test fun aNewNotebook() {

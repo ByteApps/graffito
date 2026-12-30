@@ -9297,7 +9297,7 @@ public struct NbkView: Equatable, Hashable {
      */
     public var showsPrivateText: Bool
     /**
-     * Some received notes were not tried yet: refresh again.
+     * Some received notes were not tried yet. The shell goes on by itself while the page is open.
      */
     public var unfinished: Bool
     /**
@@ -9340,7 +9340,7 @@ public struct NbkView: Equatable, Hashable {
          * recording and the app switcher, as the note page does. False while Graffito is locked.
          */showsPrivateText: Bool, 
         /**
-         * Some received notes were not tried yet: refresh again.
+         * Some received notes were not tried yet. The shell goes on by itself while the page is open.
          */unfinished: Bool, 
         /**
          * The most pressing first. Empty: it can write.

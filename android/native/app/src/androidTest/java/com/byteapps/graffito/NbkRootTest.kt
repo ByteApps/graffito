@@ -46,6 +46,7 @@ import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkClosed
 import uniffi.graffito_shell.NbkKind
+import uniffi.graffito_shell.NbkStatus
 import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.UiAction
@@ -107,6 +108,16 @@ class NbkRootTest {
             awaitOnly(route)
             assertEquals(fixture, 0, count(Ids.TAB_NOTES))
         }
+    }
+
+    @Test fun theListShowsTheMessageOfTheShell() {
+        val list = views("nbk-list").let { it.copy(ui = it.ui.copy(status = LONG_STATUS)) }
+        content = launchComposeAwaiting(
+            rule, "the new list at the root", ready = { count(Ids.screen(Route.NBK_LIST)) == 1 },
+            content = { a -> a.enableEdgeToEdge(); a.setContent { GraffitoTheme { GraffitoContent(list, {}) } } },
+        )
+        rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed()
+        assertTrue(shows(LONG_STATUS))
     }
 
     @Test fun withoutTheNewNotebooksTheSecondTabStaysWallet() {
@@ -298,18 +309,29 @@ class NbkRootTest {
         rule.waitUntil(WAIT_MS) { !contentSecure() }
     }
 
-    /** One frame after [change] in the middle of the way out the text is gone, and what the shell has later does not bring it back. */
+    /**
+     * One frame after [change] in the middle of the way out the text is gone, and what the shell has later does not bring it
+     * back. The window stays secure until the page is gone: the screen can still show the frame before.
+     */
     private fun goesAtOnce(change: () -> Unit) {
         val text = openNotebook()
         val before = state.value!!
         leaveByBack()
         assertTrue(shows(text))
         rule.runOnUiThread(change)
-        repeat(2) { frame() } // the write reaches the composition in the first, at the latest
+        // The write reaches the composition in the first, at the latest.
+        repeat(2) { frame(); assertTrue("secure while the text goes", contentSecure()) }
         assertEquals("still on its way out", 1, count(Ids.screen(Route.NBK_NOTEBOOK)))
         assertFalse(shows(text))
         rule.runOnUiThread { state.value = left(before) }
-        restOfTheWay { assertFalse("it came back", shows(text)) }
+        restOfTheWay { assertFalse("it came back", shows(text)); assertTrue("secure until it is gone", contentSecure()) }
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(WAIT_MS) { !contentSecure() }
+    }
+
+    /** As one change: no server was asked since, and the texts are closed as after leaving. */
+    @Test fun aLockAndTheOpeningAfterItOnTheWayOutTakeTheTextAtOnce() = goesAtOnce {
+        state.value = state.value!!.let { it.copy(nbk = it.nbk.copy(status = NbkStatus.NotAsked)) }
     }
 
     @Test fun aLockOnTheWayOutTakesTheTextAtOnce() = goesAtOnce {
@@ -335,8 +357,30 @@ class NbkRootTest {
         content!!.onActivity { rule.mainClock.scheduler.advanceTimeBy(32) }
         assertTrue("still on its way out", drawn().any { it.config.getOrNull(SemanticsProperties.TestTag) == Ids.screen(Route.NBK_NOTEBOOK) })
         assertFalse("paused", drawnText())
+        assertTrue("secure after the text went", contentSecure())
         content!!.moveToState(Lifecycle.State.RESUMED)
-        restOfTheWay { assertFalse("it came back", shows(text)) }
+        restOfTheWay { assertFalse("it came back", shows(text)); assertTrue("secure until it is gone", contentSecure()) }
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(WAIT_MS) { !contentSecure() }
+    }
+
+    /** A page that stays open is not secure any more once its private text is closed. */
+    @Test fun aPageThatStaysIsReleasedWithItsText() {
+        val text = openNotebook()
+        val open = state.value!!
+        rule.runOnUiThread { state.value = open.copy(nbk = closed(open.nbk)) }
+        repeat(2) { frame() }
+        assertTrue(shows(NOT_OPENED) && !shows(text))
+        assertFalse(contentSecure())
+        // Back from the way out it is such a page again.
+        rule.runOnUiThread { state.value = open }
+        repeat(2) { frame() }
+        assertTrue(contentSecure())
+        leaveByBack()
+        rule.runOnUiThread { state.value = open.copy(nbk = closed(open.nbk)) }
+        repeat(2) { frame() }
+        assertEquals(1, count(Ids.screen(Route.NBK_NOTEBOOK)))
+        assertFalse(contentSecure())
     }
 
     /** A back gesture that is let go changes nothing, and a page that comes back in the middle of the way draws the shell's view. */

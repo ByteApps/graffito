@@ -29,7 +29,7 @@ import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.Route
 
 /** What a fixture of the new notebooks shows. */
-data class NbkShown(val route: Route, val list: NbkListView, val notebook: NbkView, val add: NbkAddBitcoinView)
+data class NbkShown(val route: Route, val list: NbkListView, val notebook: NbkView, val add: NbkAddBitcoinView, val status: String = "")
 
 /** The fixtures of the new notebooks on their pages, with what the page sends kept. For the Nbk* tests. */
 class NbkScreen(private val rule: ComposeTestRule) {
@@ -41,7 +41,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
 
     fun fixture(name: String): NbkShown {
         val app = GraffitoApp.newFixture(name)
-        return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin()).also { app.close() }
+        return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status).also { app.close() }
     }
 
     /** [blocking]: bind the capture holder to the window with "Block screenshots" on, which makes a private page black. */
@@ -62,13 +62,19 @@ class NbkScreen(private val rule: ComposeTestRule) {
                     GraffitoTheme {
                         state.value?.let { v ->
                             androidx.compose.runtime.key(v.route) {
-                                NbkScreens(v.route, v.list, v.notebook, v.add, { sent.add(it) }, holder, onShare = { shared.add(it) })
+                                NbkScreens(v.route, v.status, v.list, v.notebook, v.add, { sent.add(it) }, holder, onShare = { shared.add(it) })
                             }
                         }
                     }
                 }
             },
         )
+        rule.waitForIdle()
+    }
+
+    /** The same page with another view. */
+    fun show(shown: NbkShown) {
+        rule.runOnUiThread { state.value = shown }
         rule.waitForIdle()
     }
 
@@ -190,3 +196,6 @@ class NbkScreen(private val rule: ComposeTestRule) {
         return moved
     }
 }
+
+/** A message as long as the longest that the shell has for a list. */
+const val LONG_STATUS = "The last change could not be saved. The list may show an older state until the next refresh, and what you see here may be out of date. Pull down to try again."

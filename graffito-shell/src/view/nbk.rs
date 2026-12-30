@@ -659,7 +659,7 @@ pub struct NbkView {
     /// The opened text of a private note is in `notes`: hide the page from screenshots, screen
     /// recording and the app switcher, as the note page does. False while Graffito is locked.
     pub shows_private_text: bool,
-    /// Some received notes were not tried yet: refresh again.
+    /// Some received notes were not tried yet. The shell goes on by itself while the page is open.
     pub unfinished: bool,
     /// The most pressing first. Empty: it can write.
     pub waits_for: Vec<NbkWaitsFor>,
@@ -678,6 +678,7 @@ impl NbkView {
     /// "Your node" in place of "the server", if it is the owner's own.
     pub fn name_server(&mut self, own_node: bool) {
         self.notes.iter_mut().for_each(|note| note.name_server(own_node));
+        // No name can be in these: `text::waits_for` gets none.
         for NbkWaitsFor { notice, .. } in &mut self.waits_for {
             notice.title = text::name_server(&notice.title, own_node);
             notice.text = text::name_server(&notice.text, own_node);
