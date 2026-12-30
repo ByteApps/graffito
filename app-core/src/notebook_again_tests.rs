@@ -1,7 +1,7 @@
 use super::super::tests::*;
 use super::*;
 use crate::notebook_state::tests::*;
-use crate::notebook_store::Answer;
+use crate::notebook_store::{Answer, StoreError};
 
 fn again(now: &Now, app: &mut App, note: &Txid, per_kvb: u64) -> Result<Prepared, Refusal> {
     now.with(app, |writer, book| send_again(writer, book, note, FeeRate::per_kvb(per_kvb).unwrap()))
@@ -169,4 +169,132 @@ fn the_least_higher_fee_is_known_before() {
     let now = Now::of(&world, &mut app);
     let why = now.with(&mut app, |writer, book| paid_before(writer, book, &id)).unwrap_err();
     assert_eq!(why, Refusal::NotTheNewest);
+}
+
+/// The higher fee did not get to the server and the older version still waits there. The whole
+/// notebook waits, and the way out is the new one once more, in the place of both.
+#[test]
+fn a_higher_fee_that_did_not_arrive_goes_again() {
+    let bo = card(BO, 0, true);
+    let (to_bo, paid) = ([to(bo.card())], [Paid { script: stranger(), sats: 700 }]);
+    let (world, _, _) = with_card(true);
+    for (i, note) in four(&to_bo, &paid).iter().enumerate() {
+        let (mut world, mut app) = (world.clone(), App::new(ANA));
+        let old = sent(&mut world, &mut app, note, None);
+        let new = Now::of(&world, &mut app).speed_up(&mut app, &old, 9_000).unwrap();
+        let (new, raw) = unsure(&mut app, new);
+        // The server is asked: it has the old one, and not the new one. Also after a restart.
+        for restart in [false, true] {
+            if restart {
+                app.book = app.open_again();
+            }
+            app.book.answer(keys(ANA), &[(old, Answer::Waiting), (new, Answer::NotKnown)]).unwrap();
+            let now = Now::of(&world, &mut app);
+            assert!(app.book.older_one_waits(&new, &now.scan) && !app.book.older_one_waits(&old, &now.scan));
+            assert_eq!(now.write(&mut app, note).unwrap_err(), Refusal::NoAnswer(NoAnswer::NotInScan));
+            assert_eq!(now.speed_up(&mut app, &old, 50_000).unwrap_err(), Refusal::NoAnswer(NoAnswer::NotInScan));
+            // Only the last version.
+            assert_eq!(again(&now, &mut app, &old, 50_000).unwrap_err(), Refusal::LookAgain);
+        }
+        let now = Now::of(&world, &mut app);
+        let third = again(&now, &mut app, &new, 1_000).unwrap();
+        assert!(third.facts().fee_per_kvb().unwrap() >= 9_900, "{i}: a server that has the second one takes it");
+        let (third, third_raw) = unsure(&mut app, third);
+        let tx = |raw: &[u8]| ParsedTx::parse(raw).unwrap();
+        let coins = |tx: &ParsedTx| tx.inputs().iter().map(|input| input.spends).collect::<Vec<_>>();
+        assert!(coins(&tx(&third_raw)) == coins(&tx(&raw)) && coins(world.tx(&old)) == coins(&tx(&raw)), "{i}");
+        check_with_bitcoin(&world, &third_raw);
+        world = world.without(&old);
+        world.put(third_raw, None);
+        app.book.answer(keys(ANA), &[(third, Answer::Waiting), (old, Answer::NotKnown), (new, Answer::NotKnown)]).unwrap();
+        let now = Now::of(&world, &mut app);
+        assert_eq!(split_outpoint(&goes_on_at(&now.state)).0, third, "{i}: one chain");
+        assert!(app.book.journal().iter().all(|entry| !app.book.older_one_waits(&entry.txid(), &now.scan)));
+    }
+
+    // The old one is in a block: nothing takes its place any more.
+    let (mut world, mut app, _) = with_card(true);
+    let old = sent(&mut world, &mut app, &myself(SECRET), None);
+    let new = Now::of(&world, &mut app).speed_up(&mut app, &old, 9_000).unwrap();
+    let (new, _) = unsure(&mut app, new);
+    app.book.answer(keys(ANA), &[(old, Answer::Waiting), (new, Answer::NotKnown)]).unwrap();
+    let before = Now::of(&world, &mut app);
+    world.is_at(&old, Some((TIP, 1)));
+    let now = Now::of(&world, &mut app);
+    assert!(!app.book.older_one_waits(&new, &now.scan));
+    assert!(again(&now, &mut app, &new, 20_000).is_err());
+    // Somebody else with the phrase has built on it.
+    let mut other = world.clone();
+    other.is_at(&old, None);
+    sent(&mut other, &mut App::new(ANA), &public("from another device"), None);
+    let seen = Now::of(&other, &mut app);
+    assert_eq!(again(&seen, &mut app, &new, 20_000).unwrap_err(), Refusal::NotTheNewest);
+    again(&before, &mut app, &new, 20_000).unwrap();
+}
+
+/// A server that says another amount for a coin, or does not name it: no signature is made with
+/// it, the entry stays as it was, and with an honest answer it goes.
+#[test]
+fn a_dishonest_server_gets_no_second_version() {
+    let (world, mut app, _) = with_card(true);
+    let note = write_now(&world, &mut app, &myself(SECRET)).unwrap();
+    let (id, raw) = unsure(&mut app, note);
+    let coin = ParsedTx::parse(&raw).unwrap().inputs()[0].spends;
+    type Change = fn(&mut Vec<crate::notebook_scan::ScannedCoin>, usize);
+    let changes: [(&str, Change); 4] = [
+        ("more", |coins, at| coins[at].coin.sats += 5_000),
+        ("less", |coins, at| coins[at].coin.sats -= 1_000),
+        ("nothing", |coins, at| coins[at].coin.sats = 0),
+        ("no coin", |coins, at| {
+            coins.remove(at);
+        }),
+    ];
+    for (what, change) in changes {
+        let mut now = Now::of(&world, &mut app);
+        let at = now.scan.coins.iter().position(|found| found.coin.outpoint == coin).unwrap();
+        change(&mut now.scan.coins, at);
+        let why = again(&now, &mut app, &id, 2_000).unwrap_err();
+        assert!(matches!(why, Refusal::NotWhatWasMeant(_) | Refusal::LookAgain | Refusal::Build(BuildError::Amounts) | Refusal::NotSigned), "{what}: {why:?}");
+        let [entry] = app.book.journal() else { panic!("{what}") };
+        assert!(entry.txid() == id && app.book.not_sure().count() == 1 && app.book.addresses().pending_change().count() == 0);
+    }
+    again(&Now::of(&world, &mut app), &mut app, &id, 2_000).unwrap();
+}
+
+/// A payment from another coin was lost, and the person was told. What takes the place of a waiting
+/// note pays nobody anew, so both ways to do that go through without a question, for every kind of note.
+#[test]
+fn a_told_loss_beside_it_asks_nothing_of_what_takes_the_place_of_a_note() {
+    let bo = card(BO, 0, true);
+    let (to_bo, paid) = ([to(bo.card())], [Paid { script: stranger(), sats: 700 }]);
+    let (world, _, _) = with_card(true);
+    for (i, note) in four(&to_bo, &paid).iter().enumerate() {
+        let (mut world, mut app) = (world.clone(), App::new(ANA));
+        let old = sent(&mut world, &mut app, note, None);
+        let other = Paid { script: script(BO, 0, 7), sats: 5_000 };
+        let lost = Now::of(&world, &mut app).with(&mut app, |writer, book| crate::notebook_pay::pay(writer, book, &other, rate(2))).unwrap();
+        let (lost, lost_raw) = unsure(&mut app, lost);
+        app.book.give_up(keys(ANA), lost).unwrap();
+        app.book.told(keys(ANA), &[lost]).unwrap();
+        let spends = |raw: &[u8]| ParsedTx::parse(raw).unwrap().inputs().iter().map(|input| input.spends).collect::<Vec<_>>();
+        assert!(spends(&lost_raw).iter().all(|coin| split_outpoint(coin).0 != old), "{i}: nor is it built on the note");
+        let still_lost = |app: &App, raw: &[u8]| {
+            assert!(spends(raw).iter().all(|coin| !spends(&lost_raw).contains(coin) && split_outpoint(coin).0 != lost), "{i}: they share nothing");
+            assert_eq!(app.book.lost().iter().map(|l| (l.entry.txid(), l.is_told())).collect::<Vec<_>>(), [(lost, true)], "{i}");
+        };
+        // A new note does need the yes.
+        let now = Now::of(&world, &mut app);
+        let new = now.write(&mut app, note).unwrap();
+        assert_eq!(new.send(&mut app.book, keys(ANA)).unwrap_err(), StoreError::LostNotAgreed, "{i}");
+
+        let higher = Now::of(&world, &mut app).speed_up(&mut app, &old, 9_000).unwrap();
+        let (higher, raw) = unsure(&mut app, higher);
+        still_lost(&app, &raw);
+        world = world.without(&old);
+        app.book.answer(keys(ANA), &[(old, Answer::NotKnown), (higher, Answer::NotKnown)]).unwrap();
+        let now = Now::of(&world, &mut app);
+        let third = again(&now, &mut app, &higher, 1_000).unwrap();
+        let (_, raw) = unsure(&mut app, third);
+        still_lost(&app, &raw);
+    }
 }

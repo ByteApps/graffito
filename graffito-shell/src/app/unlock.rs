@@ -69,8 +69,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             Network::from_str_opt(n).is_some_and(|n| n != st.network) && app_key_env().is_none(),
         Action::Settings(SettingsAction::RevealPublic) => app_key_env().is_none(),
         // These open the book of a notebook or make its keys. While locked no page offers them. The
-        // others do nothing while locked, so that no search asks for a fingerprint.
-        Action::Nbk(NbkAction::Unlock | NbkAction::Create(_) | NbkAction::UseOldAddress | NbkAction::GiveUp(_)
+        // others need no key or do nothing while locked, so that no search asks for a fingerprint.
+        Action::Nbk(NbkAction::Unlock | NbkAction::Create(_) | NbkAction::GiveUp(_)
             | NbkAction::ToldOfLost(_) | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_)
             // They sign, or open the book of what was sent. After the prompt nothing that was signed
             // before is there any more, so `Send` then sends nothing.
@@ -139,7 +139,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         // These do nothing while locked, or are not wired yet: each of the latter is looked at again.
         | Action::Nbk(NbkAction::RefreshList | NbkAction::LookFurther | NbkAction::Open(_)
             | NbkAction::RenameStart(_) | NbkAction::Archive(..) | NbkAction::Refresh | NbkAction::SearchAgain(_)
-            | NbkAction::AddBitcoin
+            | NbkAction::AddBitcoin | NbkAction::UseOldAddress
             | NbkAction::WriteNote | NbkAction::AddContact(_) | NbkAction::AddAddress(_) | NbkAction::RemoveRecipient(_)
             | NbkAction::RecipientSats(..) | NbkAction::SetReaders(_) | NbkAction::NoteText(_) | NbkAction::PasswordOn(_)
             | NbkAction::NotePassword(_) | NbkAction::PasswordCost(_) | NbkAction::BringCard(_) | NbkAction::FeeSpeed(_)
@@ -174,7 +174,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         // These bring, stage or make the key they use.
         | Action::BackupWords(BackupWordsAction::BackupContinue | BackupWordsAction::RegenerateWords)
         | Action::ImportKey(ImportKeyAction::ImportChanged(_) | ImportKeyAction::ImportConfirm(_) | ImportKeyAction::ImportScan
-            | ImportKeyAction::ImportFile | ImportKeyAction::PasteImport)
+            | ImportKeyAction::ImportFile | ImportKeyAction::PasteImport | ImportKeyAction::ImportFieldLeft)
         | Action::Quiz(QuizAction::QuizSubmit(_))
         | Action::Onboarding(OnboardingAction::DoorImport | OnboardingAction::DoorCreate(_) | OnboardingAction::DoorCreateDevice(_)
             | OnboardingAction::DoorCreateDice(_) | OnboardingAction::DoorCreateDiceMixed | OnboardingAction::DoorCreateWithSalt(_) | OnboardingAction::KeyLostAcknowledgeReplace

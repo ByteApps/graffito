@@ -68,7 +68,7 @@ use crate::notebook_send::{enough_for_each, next_card, waits, Finishing, Known, 
 use crate::notebook_state::{
     Answers, CardList, CardsNotKnown, Contact, ContactChain, GoesOn, HeldCard, NotebookState, Place, Raw, WhyNew,
 };
-use crate::notebook_store::{Book, StoreError, ToSend};
+use crate::notebook_store::{Agreed, Book, StoreError, ToSend};
 
 // --- the own card: what goes in ---
 
@@ -291,12 +291,17 @@ impl PreparedCard {
     /// there are the bytes. Also [`StoreError::Changed`] if the owner changed the sender proof.
     /// The reach of a wallet needs no second look: an address that was confirmed stays so.
     pub fn send(self, book: &mut Book, keys: &NotebookKeys) -> Result<ToSend, StoreError> {
+        self.send_agreed(book, keys, &Agreed::default())
+    }
+
+    /// As [`Prepared::send_agreed`].
+    pub fn send_agreed(self, book: &mut Book, keys: &NotebookKeys, agreed: &Agreed<'_>) -> Result<ToSend, StoreError> {
         if book.proof().is_on() != self.card.card().has_promise() {
             // If this fails, the next opening of the book frees the address.
             let _ = self.discard(book, keys);
             return Err(StoreError::Changed);
         }
-        self.prepared.send(book, keys)
+        self.prepared.send_agreed(book, keys, agreed)
     }
 
     pub fn discard(self, book: &mut Book, keys: &NotebookKeys) -> Result<(), StoreError> {
@@ -323,6 +328,9 @@ pub enum StillWaits {
 /// The present own card for a contact. No `Debug`: it has the card.
 pub struct ToHandOver {
     pub form: Form,
+    /// The card as a file (7.7), also of one that is whole on the chain. It was read back.
+    pub file: Vec<u8>,
+    pub hash: CardHash,
     /// The card code, all eight words. Not a recovery phrase.
     pub code: [&'static str; 8],
     pub number: u8,
@@ -339,8 +347,8 @@ pub struct ToHandOver {
 pub enum Form {
     /// The whole card is on the chain.
     Pointer(String),
-    /// Only its hash is there. The file and the link have the card itself.
-    File { file: Vec<u8>, link: String },
+    /// Only its hash is there. The file and this link have the card itself.
+    File { link: String },
 }
 
 // --- the own card ---
@@ -470,6 +478,10 @@ pub fn hand_over<T: Transport>(from: &Writer<'_, T>, book: &Book) -> Result<Hand
     let network = from.keys.notebook().network();
     let record = CardRecord::of(&recorded.tx, network).ok_or(NoCard::NotThisCard)?;
     // Read as the contact will read it.
+    let file = present.to_file();
+    if PlacedCard::from_file(&file, network).as_ref() != Ok(&present) {
+        return Err(NoCard::NotThisCard);
+    }
     let (form, read) = match record.recorded() {
         Recorded::Card(_) => {
             let pointer = CardPointer { network, txid: present.carrier }.to_text();
@@ -477,11 +489,10 @@ pub fn hand_over<T: Transport>(from: &Writer<'_, T>, book: &Book) -> Result<Hand
             (Form::Pointer(pointer), read)
         }
         Recorded::Hash(_) => {
-            let (file, link) = (present.to_file(), present.to_link());
-            let read = PlacedCard::from_file(&file, network);
-            let same = PlacedCard::from_link(&link, network) == read;
+            let link = present.to_link();
+            let read = PlacedCard::from_link(&link, network);
             let read = read.and_then(|read| read.check_carrier(&recorded.tx).map(|()| read));
-            (Form::File { file, link }, if same { read } else { Err(HandOverError::Unreadable) })
+            (Form::File { link }, read)
         }
     };
     if read.as_ref() != Ok(&present) {
@@ -490,9 +501,12 @@ pub fn hand_over<T: Transport>(from: &Writer<'_, T>, book: &Book) -> Result<Hand
     let made_here = matches!(book.cards().card_of(&record), Some(WrittenCard::MadeHere(_)));
     let row = from.state.notes.iter().find(|row| row.txid == present.carrier).ok_or(Refusal::LookAgain)?;
     let card = &present.card;
+    let hash = card.hash(&present.origin);
     Ok(HandOver::Ready(Box::new(ToHandOver {
         form,
-        code: short_code_words(&card.hash(&present.origin)),
+        file,
+        hash,
+        code: short_code_words(&hash),
         number: card.number(),
         name: card.name().to_owned(),
         has_promise: card.has_promise(),
@@ -657,6 +671,23 @@ pub struct Reader<'a, T: Transport> {
     /// [`Book::addresses`] as it is now: it can have given one since that scan.
     pub addresses: &'a AddressBook,
     pub contacts: &'a [Contact],
+    pub others: OtherNotebooks<'a>,
+}
+
+/// Whether a card has a key or an address of ANOTHER notebook of the same phrase
+/// ([`has_part_of`]). For a contact it is then as wrong as one with something of this notebook. It
+/// is asked during a look at the server, so its owner may not hold a lock meanwhile that it needs.
+pub type OtherNotebooks<'a> = &'a dyn Fn(&Card) -> bool;
+
+/// Whether a card has a key or an address of this notebook.
+pub fn has_part_of(
+    keys: &NotebookKeys,
+    own: &OwnCards,
+    scan: &NotebookScan,
+    addresses: &AddressBook,
+    card: &Card,
+) -> Result<bool, crate::Error> {
+    Ok(Checks::new(keys, own, scan, addresses, &[], &|_| false)?.is_ours(card))
 }
 
 /// A card as it came.
@@ -734,6 +765,7 @@ struct SeenContact {
     number: u32,
     cards: Vec<(CardHash, Txid)>,
     stopped: bool,
+    over: Option<Over>,
 }
 
 impl Seen {
@@ -742,6 +774,7 @@ impl Seen {
             number: contact.number,
             cards: contact.cards.iter().map(|held| hash_and_place(&held.card)).collect(),
             stopped: contact.trust.stopped,
+            over: contact.trust.over,
         };
         Seen(contacts.iter().map(seen).collect())
     }
@@ -770,6 +803,8 @@ pub struct Takes {
     cards: Vec<PlacedCard>,
     /// The one after these was not accepted.
     stops: bool,
+    /// The chain is over after these.
+    over: Option<Over>,
     of: Seen,
 }
 
@@ -785,14 +820,14 @@ impl Takes {
     }
 
     /// In order. The last one is the newest. There can be none: then [`Self::put`] only remembers
-    /// that the next one was not accepted.
+    /// that the next one was not accepted, or that the chain is over.
     pub fn cards(&self) -> &[PlacedCard] {
         &self.cards
     }
 
     pub fn put(self, contacts: &mut [Contact]) -> Result<(), Late> {
         let contact = same_as_before(contacts, &self.of, self.contact)?;
-        contact.take(self.cards, self.stops);
+        contact.take(self.cards, self.stops, self.over);
         Ok(())
     }
 }
@@ -872,15 +907,19 @@ impl Asks {
     }
 
     /// The person said yes. The contact counts as not compared until the code was compared, also
-    /// if an earlier card was.
+    /// if an earlier card was. The card in use can be accepted once more, when its chain counted as
+    /// over: it is there once all the same.
     pub fn by_hand(self, contacts: &mut Vec<Contact>) -> Result<(), Late> {
         let new = HeldCard { card: self.card, by_hand: true };
         let trust = Trust::default();
         match self.whose {
             For::Contact(number) => {
                 let contact = same_as_before(contacts, &self.of, number)?;
-                contact.take(self.before, false);
-                contact.cards.push(new);
+                contact.take(self.before, false, None);
+                match contact.cards.last_mut().filter(|in_use| in_use.card == new.card) {
+                    Some(in_use) => in_use.by_hand = true,
+                    None => contact.cards.push(new),
+                }
                 contact.trust = trust;
             }
             For::NewContact(number) => {
@@ -900,7 +939,7 @@ impl Asks {
 /// (7.6). `Debug` shows no card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotTaken {
-    /// It is a card of this notebook, or has an address or a key of it.
+    /// It is a card of this notebook, or has an address or a key of it, or of another own one.
     Ours,
     /// It has a key or the mailbox of a card of this contact, or of the next one on this contact's
     /// chain, also if that one was refused. The screen says and offers the same as for
@@ -923,6 +962,7 @@ pub(crate) struct Checks<'a> {
     /// Own addresses that the scan does not have: some can have been given since.
     newer: BTreeSet<Vec<u8>>,
     pub(crate) contacts: &'a [Contact],
+    others: OtherNotebooks<'a>,
 }
 
 impl<'a> Checks<'a> {
@@ -933,13 +973,14 @@ impl<'a> Checks<'a> {
         scan: &'a NotebookScan,
         addresses: &AddressBook,
         contacts: &'a [Contact],
+        others: OtherNotebooks<'a>,
     ) -> Result<Self, crate::Error> {
-        Ok(Checks { own, scan, newer: scan.not_asked(addresses, keys.notebook())?, contacts })
+        Ok(Checks { own, scan, newer: scan.not_asked(addresses, keys.notebook())?, contacts, others })
     }
 
     fn is_ours(&self, card: &Card) -> bool {
         let mailbox = card.mailbox_script();
-        self.own.shares_a_key(card) || self.scan.is_own(&mailbox) || self.newer.contains(&mailbox)
+        self.own.shares_a_key(card) || self.scan.is_own(&mailbox) || self.newer.contains(&mailbox) || (self.others)(card)
     }
 
     /// Another contact than `whose` who has or had a card with a key of this one.
@@ -1047,12 +1088,48 @@ pub struct Trust {
     /// The next card was not accepted, so none is taken over without asking until a person
     /// accepts one by hand: the reason may be gone the next time, and the card is the same.
     stopped: bool,
+    /// A server showed that the chain of the card in use is over. No later answer takes that back,
+    /// only a card that a person accepts by hand: another server, or the same one later, may say
+    /// nothing of it.
+    over: Option<Over>,
+}
+
+/// How the chain of a contact came to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    Broken,
+    Ended,
+}
+
+impl Over {
+    pub(crate) fn of(chain: ContactChain) -> Option<Self> {
+        match chain {
+            ContactChain::Broken => Some(Over::Broken),
+            ContactChain::Ended => Some(Over::Ended),
+            ContactChain::Checked
+            | ContactChain::Waiting
+            | ContactChain::NotChecked
+            | ContactChain::NotRecorded
+            | ContactChain::ServerContradictsItself => None,
+        }
+    }
+
+    fn why_asked(self) -> WhyAsked {
+        match self {
+            Over::Broken => WhyAsked::ChainBroken,
+            Over::Ended => WhyAsked::ChainEnded,
+        }
+    }
 }
 
 impl serde::Serialize for Trust {
     fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let compared = self.compared.map(hex::encode);
-        serde_json::json!({"compared": compared, "stopped": self.stopped}).serialize(to)
+        let over = self.over.map(|over| match over {
+            Over::Broken => "broken",
+            Over::Ended => "ended",
+        });
+        serde_json::json!({"compared": compared, "stopped": self.stopped, "over": over}).serialize(to)
     }
 }
 
@@ -1061,7 +1138,12 @@ impl<'de> serde::Deserialize<'de> for Trust {
         let saved = serde_json::Value::deserialize(from)?;
         let compared = saved.get("compared").and_then(|hash| hex::decode(hash.as_str()?).ok()?.try_into().ok());
         let stopped = !matches!(saved.get("stopped"), None | Some(serde_json::Value::Bool(false)));
-        Ok(Trust { compared, stopped })
+        let over = match saved.get("over") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(over) if over == "ended" => Some(Over::Ended),
+            Some(_) => Some(Over::Broken),
+        };
+        Ok(Trust { compared, stopped, over })
     }
 }
 
@@ -1090,21 +1172,39 @@ impl Contact {
         self.trust.stopped
     }
 
-    fn take(&mut self, cards: Vec<PlacedCard>, stops: bool) {
+    /// The chain of the card in use is over: no private note is sealed for that card, until a person
+    /// accepts one by hand.
+    pub fn chain_is_over(&self) -> Option<Over> {
+        self.trust.over
+    }
+
+    /// A server showed it. For a caller who could not save it at once: [`NotebookState::take_over`]
+    /// does it for a refresh.
+    pub fn set_over(&mut self, over: Over) {
+        self.trust.over = Some(over);
+    }
+
+    fn take(&mut self, cards: Vec<PlacedCard>, stops: bool, over: Option<Over>) {
         self.cards.extend(cards.into_iter().map(|card| HeldCard { card, by_hand: false }));
         self.trust.stopped |= stops;
+        self.trust.over = over.or(self.trust.over);
     }
 }
 
 impl NotebookState {
+    /// Whether these are the contacts that it was made with. What it says of others is old.
+    pub fn is_of(&self, contacts: &[Contact]) -> bool {
+        Seen::of(contacts) == self.of
+    }
+
     /// Puts to all contacts what the refresh took over for them, and remembers whose next card was
-    /// not accepted. They have to be as they were then.
+    /// not accepted, and whose chain is over. They have to be as they were then.
     pub fn take_over(&self, contacts: &mut [Contact]) -> Result<(), Late> {
-        if Seen::of(contacts) != self.of {
+        if !self.is_of(contacts) {
             return Err(Late);
         }
         for (contact, found) in contacts.iter_mut().zip(&self.contacts) {
-            contact.take(found.taken.clone(), found.not_taken.is_some());
+            contact.take(found.taken.clone(), found.not_taken.is_some(), Over::of(found.chain));
         }
         Ok(())
     }
@@ -1119,7 +1219,7 @@ pub enum NotAccepted {
     /// have changed that.
     NotSigned,
     /// It names an address of this notebook as its mailbox, or has a key of it, and it is not a
-    /// card of it.
+    /// card of it. Or it has something of another own notebook.
     OwnMailbox,
     /// There is no answer yet: the same card is looked at again later.
     Unfinished(Unfinished),
@@ -1232,7 +1332,10 @@ pub fn look_at_card<T: Transport>(
     for contact in reader.contacts {
         if let Some(at) = contact.cards.iter().position(|held| held.card == new) {
             let in_use = at + 1 == contact.cards.len();
-            return Ok(Looked::AlreadyHeld { contact: contact.number, in_use });
+            let again = in_use && whose == For::Contact(contact.number) && contact.trust.over.is_some();
+            if !again {
+                return Ok(Looked::AlreadyHeld { contact: contact.number, in_use });
+            }
         }
     }
     is_recorded(&mut answers, source, &new)?;
@@ -1262,28 +1365,59 @@ pub fn look_at_card<T: Transport>(
     }
 
     let of = Seen::of(reader.contacts);
-    let Some((_, held)) = held else {
+    let Some((contact, held)) = held else {
         let named_by = namers.keys().next();
         let why = named_by.map_or(WhyAsked::NewContact, |other| WhyAsked::NotTaken(NotTaken::NamedBy(*other)));
         let before = Vec::new();
         return Ok(Looked::Asks(Box::new(Asks { whose, card: new, before, why, same_keys: false, of })));
     };
+    // The chain counted as over: then nothing is taken over from it without asking.
+    let over = contact.trust.over;
+    if let (Some(over), true) = (over, *held == new) {
+        // The card in use once more. Not while its chain is over: the next refresh would only say so again.
+        return match chain_to_its_end(walks, &mut answers, source, held) {
+            WalkEnd::Proven(_) | WalkEnd::NotProven => {
+                let (before, why) = (Vec::new(), over.why_asked());
+                Ok(Looked::Asks(Box::new(Asks { whose, card: new, before, why, same_keys: true, of })))
+            }
+            WalkEnd::ChainBroken | WalkEnd::ChainEnded => Ok(Looked::AlreadyHeld { contact: number, in_use: true }),
+            WalkEnd::WaitingForConfirmation => Err(Unfinished::ChainWaits.into()),
+            WalkEnd::NotChecked => Err(Unfinished::ChainNotChecked.into()),
+            WalkEnd::SourceContradictsItself => Err(Unfinished::ServerContradictsItself.into()),
+        };
+    }
     let checked = walks.walk(&mut answers, source, held, &new.carrier);
     let judged = judge(held, &new, &checked.walk());
     walks.keep(held, checked);
-    let (why, mut before) = match judged? {
-        Judged::Unfinished(why) => return Err(why.into()),
-        Judged::Same => return Ok(Looked::AlreadyHeld { contact: number, in_use: true }),
-        Judged::Takes(cards) => (None, cards),
-        Judged::Asks { why, before } => (Some(why), before),
+    let (why, mut before) = match (judged?, over) {
+        (Judged::Unfinished(why), _) => return Err(why.into()),
+        (Judged::Same, None) => return Ok(Looked::AlreadyHeld { contact: number, in_use: true }),
+        (Judged::Same, Some(over)) => (Some(over.why_asked()), Vec::new()),
+        (Judged::Takes(cards), over) => (over.map(Over::why_asked), cards),
+        (Judged::Asks { why, before }, _) => (Some(why), before),
     };
     let why = match (why, cut_beside_others(&checks, source, walks, &mut answers, number, &mut before)) {
-        (None, None) => return Ok(Looked::Takes(Takes { contact: number, cards: before, stops: false, of })),
+        (None, None) => return Ok(Looked::Takes(Takes { contact: number, cards: before, stops: false, over: None, of })),
         (_, Some(why)) => WhyAsked::NotTaken(why),
         (Some(why), None) => why,
     };
+    before.pop_if(|last| *last == new); // it comes after these, by hand
     let same_keys = same_keys(&held.card, &new.card);
     Ok(Looked::Asks(Box::new(Asks { whose, card: new, before, why, same_keys, of })))
+}
+
+/// The walk of [`follow_contact`]: no step can be the transaction before the card, so it goes to the
+/// end of the chain.
+fn chain_to_its_end<T: Transport>(
+    walks: &mut CardWalks,
+    answers: &mut Answers<'_, T>,
+    source: ChainSource,
+    held: &PlacedCard,
+) -> WalkEnd {
+    let checked = walks.walk(answers, source, held, &split_outpoint(&held.origin).0);
+    let end = checked.end();
+    walks.keep(held, checked);
+    end
 }
 
 impl<T: Transport> Reader<'_, T> {
@@ -1295,7 +1429,7 @@ impl<T: Transport> Reader<'_, T> {
             (Ok(scan), Ok(book)) if are_of(scan, book) => {}
             _ => return Err(NotAccepted::MixedUp),
         }
-        Checks::new(self.keys, self.own, self.scan, self.addresses, self.contacts).map_err(|_| NotAccepted::MixedUp)
+        Checks::new(self.keys, self.own, self.scan, self.addresses, self.contacts, self.others).map_err(|_| NotAccepted::MixedUp)
     }
 }
 
@@ -1335,7 +1469,7 @@ fn cut_beside_others<T: Transport>(
 pub struct Followed {
     pub chain: ContactChain,
     /// The cards that came since. `None`: none, or the chain is not checked to its end yet. It is
-    /// put to the contact also when it has no card: a refusal is remembered.
+    /// put to the contact also when it has no card: a refusal is remembered, and that the chain is over.
     pub takes: Option<Takes>,
     /// Why the card after these was not taken over: "the next card of this contact was not
     /// accepted".
@@ -1379,7 +1513,9 @@ pub fn follow_contact<T: Transport>(
     let mut cards = if no_answer { Vec::new() } else { taken? };
     let not_taken = cut_beside_others(&checks, source, walks, &mut answers, contact, &mut cards);
     let stops = not_taken.is_some() && !found.trust.stopped;
-    let takes = (stops || !cards.is_empty()).then(|| Takes { contact, cards, stops, of: Seen::of(reader.contacts) });
+    let over = Over::of(chain).filter(|over| found.trust.over != Some(*over));
+    let is_new = stops || over.is_some() || !cards.is_empty();
+    let takes = is_new.then(|| Takes { contact, cards, stops, over, of: Seen::of(reader.contacts) });
     Ok(Followed { chain, takes, not_taken })
 }
 

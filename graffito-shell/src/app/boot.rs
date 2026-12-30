@@ -298,6 +298,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         can_ask_to_unlock: opts.can_ask_to_unlock,
         asks_before_import: opts.asks_before_import,
         asks_import_questions: opts.asks_import_questions,
+        import_arrived: false,
         ask_to_unlock_saved,
         ask_off: AskOff::Idle,
         saved_key_present: false,

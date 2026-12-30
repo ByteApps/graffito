@@ -68,7 +68,7 @@ use zeroize::Zeroizing;
 use crate::chain::places::{txid_hex, Spender, TxPlace};
 use crate::chain::{ChainClient, Transport};
 use crate::notebook_account::{Notebook, CHANGE, GAP, RECEIVE};
-use crate::notebook_cards::{Checks, NotTaken, Seen, Trust};
+use crate::notebook_cards::{Checks, NotTaken, OtherNotebooks, Seen, Trust};
 use crate::notebook_keys::NotebookKeys;
 use crate::notebook_scan::{NotebookScan, ScannedTx, Whose};
 use crate::notebook_store::{Book, Entry, GoneCard, Marks, Settled, StoreError, FINAL};
@@ -424,6 +424,8 @@ pub struct Unlocked<'a> {
     pub keys: &'a NotebookKeys,
     pub own: &'a OwnCards,
     pub book: &'a mut Book,
+    /// For the next card of a contact: it is not taken over if it has something of these.
+    pub others: OtherNotebooks<'a>,
 }
 
 /// Why [`Session::open_with_password`] did not open a note.
@@ -1019,12 +1021,12 @@ pub(crate) fn lacking_beside(scan: &NotebookScan, book: &Book, journal: &[Entry]
 }
 
 /// The coins that a transaction made now can spend, by the rules of [`OwnTxs`]. `replaced`: as if
-/// this waiting transaction had not been made. An error if the scan and the journal do not fit
+/// these waiting transactions had not been made. An error if the scan and the journal do not fit
 /// together, as after a send that the scan does not have yet.
 pub(crate) fn coins_to_spend(
     scan: &NotebookScan,
     book: &Book,
-    replaced: Option<&Txid>,
+    replaced: &[Txid],
 ) -> Result<Vec<Coin>, NoAnswer> {
     coins_beside(scan, book.journal(), replaced)
 }
@@ -1033,7 +1035,7 @@ pub(crate) fn coins_to_spend(
 pub(crate) fn coins_beside(
     scan: &NotebookScan,
     journal: &[Entry],
-    replaced: Option<&Txid>,
+    replaced: &[Txid],
 ) -> Result<Vec<Coin>, NoAnswer> {
     let mut txs = OwnTxs::new(scan, journal);
     if let Some(why) = txs.trouble(journal) {
@@ -1046,14 +1048,18 @@ pub(crate) fn coins_beside(
     Ok(coins.filter(|coin| is_there(coin) && is_unspent(coin)).collect())
 }
 
-/// Which chain goes on with this journal, if the scan has all that was final once.
+/// Which chain goes on with this journal, if the scan has all that was final once. `replaced`: as
+/// in [`coins_to_spend`]; nothing in the scan may spend from these.
 pub(crate) fn chain_beside(
     scan: &NotebookScan,
     notebook: &Notebook,
     book: &Book,
     journal: &[Entry],
+    replaced: &[Txid],
 ) -> Result<GoesOn, NoAnswer> {
-    Ok(which_goes_on(&OwnTxs::new(scan, journal), notebook, book.cards())?.0)
+    let mut txs = OwnTxs::new(scan, journal);
+    txs.left_out.extend(replaced);
+    Ok(which_goes_on(&txs, notebook, book.cards())?.0)
 }
 
 /// The other coins, by the same rules: each is spent by a transaction that waits, and is free
@@ -1325,7 +1331,7 @@ impl Session {
         &mut self,
         net: &ChainClient<T>,
         scan: &NotebookScan,
-        Unlocked { keys, own, book }: Unlocked<'_>,
+        Unlocked { keys, own, book, others }: Unlocked<'_>,
         contacts: &[Contact],
         typed: Option<&str>,
     ) -> Result<NotebookState, Error> {
@@ -1384,7 +1390,7 @@ impl Session {
         self.forget_what_is_gone(scan);
         let not_yet = self.open_all(&txs, keys, &mut answers);
         let lines = self.walk_all(&mut answers, source, contacts);
-        let checks = Checks::new(keys, own, scan, book.addresses(), contacts)?;
+        let checks = Checks::new(keys, own, scan, book.addresses(), contacts, others)?;
         let states = contact_states(&checks, &lines);
         let known = known_cards(contacts, &lines, &states);
         let listed: BTreeMap<Txid, (&ScannedTx, &Note)> = txs.notes().map(|(id, t, note)| (*id, (t, note))).collect();

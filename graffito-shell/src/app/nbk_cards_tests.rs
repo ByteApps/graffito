@@ -142,8 +142,10 @@ impl Case {
 
     fn sends_step(&mut self) {
         let id = self.step_page().review.id.clone();
-        self.app.tap(NbkAction::SendStep(id));
+        self.app.tap(NbkAction::SendStep(id.clone()));
         self.until("an answer", |c| c.app.st.view.nbk_sent.state != NbkSending::Sending);
+        // The book is told after the answer, and only then the shell looks.
+        self.until("the book", |c| c.app.st.keys.nbk.rows.values().any(|row| row.facts.page.waiting.iter().any(|w| w.id == id)));
         self.quiet();
         self.until("all is done", Case::still);
     }
@@ -283,6 +285,11 @@ fn a_card_that_the_disk_does_not_take_is_not_sent() {
     c.until("the answer", |c| c.screen() == Route::NbkRecordCard && c.still());
     allow(&folder, true);
     assert!(matches!(c.rec().refused, Some(NbkNoCard::Refused { .. })) && c.server.sent().is_empty());
+    // Back leads to a page that says something.
+    c.goes_back();
+    assert_eq!(c.screen(), Route::NbkOwnCard);
+    c.until("the own card", |c| c.o().state != NbkOwnCardState::default() && c.still());
+    assert_eq!((c.o().state, c.o().refused.clone()), (NbkOwnCardState::Refused, Some(NbkNoCard::NoCardYet)));
 }
 
 /// Duty 23: no new card while a gone one is untold.
@@ -312,6 +319,190 @@ fn a_gone_card_is_asked_about_before_a_new_one_is_signed() {
     c.until("the review", |c| c.screen() == Route::NbkStepReview);
 }
 
+/// Notebook 0 with enough bitcoin for a high fee, something lost that the owner was told of, and the
+/// page to record a card.
+fn a_card_beside_a_loss() -> Case {
+    let c = opened();
+    let mut coin = payment(0);
+    coin.output[0].value = bitcoin::Amount::from_sat(2_000_000);
+    *c.server.chain.lock().unwrap() = vec![(coin, Some(100))];
+    let mut c = finds(c);
+    let signed = c.has_signed().compute_txid().to_string();
+    c.does(NbkAction::GiveUp(signed.clone()));
+    c.does(NbkAction::ToldOfLost(vec![signed]));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    c
+}
+
+/// Recording a card pays too. So its pages ask what the pages of a note ask, each time anew, and what
+/// was answered goes to the book.
+#[test]
+fn a_card_beside_a_loss_and_at_a_high_fee_needs_both_answers() {
+    let mut c = a_card_beside_a_loss();
+    c.server.names_a_fee_of(600);
+    let says = |c: &mut Case, id: &str, ask, answer| c.app.tap(NbkAction::Answer(id.into(), ask, answer));
+    let asks_first = |c: &mut Case| {
+        assert!(c.rec().can_review);
+        c.does(NbkAction::ReviewCard);
+        assert_eq!((c.screen(), c.rec().pay_again.ask, c.rec().can_review), (Route::NbkRecordCard, NbkAsk::PayAgain, false));
+        c.does(NbkAction::ReviewCard);
+        assert_eq!((c.screen(), c.open().pending_change(0)), (Route::NbkRecordCard, 0), "nothing is signed before the answer");
+    };
+    let reviews_it = |c: &mut Case| {
+        says(c, "", NbkAsk::PayAgain, NbkAnswer::PayAgain);
+        c.until("the review", |c| c.screen() == Route::NbkStepReview && c.still());
+        let page = c.step_page().clone();
+        assert!(page.review.warnings.iter().any(|w| w.why == NbkWarn::BothCouldGoThrough));
+        assert_eq!((page.review.question.ask, page.can_send, page.review.can_send), (NbkAsk::HighFee, false, false));
+        c.app.tap(NbkAction::SendStep(page.review.id.clone()));
+        c.quiet();
+        assert_eq!((c.screen(), c.server.asked_for("/tx")), (Route::NbkStepReview, 0));
+        page.review.id
+    };
+    asks_first(&mut c);
+    // No answer to another question, and "not now" asks again the next time.
+    says(&mut c, "", NbkAsk::HighFee, NbkAnswer::Understood);
+    says(&mut c, "", NbkAsk::PayAgain, NbkAnswer::Understood);
+    assert_eq!((c.screen(), c.rec().pay_again.ask), (Route::NbkRecordCard, NbkAsk::PayAgain));
+    says(&mut c, "", NbkAsk::PayAgain, NbkAnswer::NotNow);
+    assert_eq!(c.rec().pay_again, NbkQuestion::default());
+    asks_first(&mut c);
+    // Another name is another card.
+    c.app.tap(NbkAction::CardName("Mia S.".into()));
+    assert_eq!(c.rec().pay_again.ask, NbkAsk::Nothing);
+    asks_first(&mut c);
+    let first = reviews_it(&mut c);
+    says(&mut c, &"00".repeat(32), NbkAsk::HighFee, NbkAnswer::Understood);
+    assert!(!c.step_page().can_send);
+    says(&mut c, &first, NbkAsk::HighFee, NbkAnswer::NotNow);
+    assert_eq!(c.screen(), Route::NbkRecordCard);
+    c.until("the address is free", |c| c.open().pending_change(0) == 0 && c.still());
+
+    // Both yes are over when the review is left, and at a lock.
+    asks_first(&mut c);
+    let id = reviews_it(&mut c);
+    says(&mut c, &id, NbkAsk::HighFee, NbkAnswer::Understood);
+    assert!(c.step_page().can_send && c.step_page().review.question.ask == NbkAsk::Nothing && !c.step_page().review.can_send);
+    c.goes_back();
+    c.until("the address is free", |c| c.open().pending_change(0) == 0 && c.still());
+    asks_first(&mut c);
+    let id = reviews_it(&mut c);
+    says(&mut c, &id, NbkAsk::HighFee, NbkAnswer::Understood);
+    c.leaves();
+    c.no_card_left();
+    c.comes_back();
+    c.unlocks();
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    asks_first(&mut c);
+    let id = reviews_it(&mut c);
+    says(&mut c, &id, NbkAsk::HighFee, NbkAnswer::Understood);
+    c.sends_step();
+    assert_eq!((c.server.sent().len(), c.app.st.view.nbk_sent.state), (1, NbkSending::Taken));
+    let facts = &c.app.st.keys.nbk.rows[&0].facts;
+    assert!(facts.told_lost.is_empty() && facts.page.lost.is_empty(), "the yes was saved with the card");
+}
+
+/// Pages that forgot to ask: the worker signs nothing beside a loss, and sends nothing at a high fee.
+#[test]
+fn a_card_without_the_yes_is_refused_behind_the_pages() {
+    let mut c = a_card_beside_a_loss();
+    let told = std::mem::take(&mut c.app.st.keys.nbk.rows.get_mut(&0).unwrap().facts.told_lost);
+    assert_eq!(told.len(), 1);
+    c.does(NbkAction::ReviewCard);
+    let why = NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold };
+    assert_eq!((c.screen(), c.rec().refused.clone(), c.open().pending_change(0)), (Route::NbkRecordCard, Some(NbkNoCard::Refused { why }), 0));
+    // The look has told the page, so the next tap asks.
+    assert!(c.rec().can_review);
+    c.does(NbkAction::ReviewCard);
+    assert_eq!((c.rec().pay_again.ask, c.rec().refused.clone()), (NbkAsk::PayAgain, None));
+
+    c.server.names_a_fee_of(600);
+    c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
+    c.until("the review", |c| c.screen() == Route::NbkStepReview && c.still());
+    let page = &mut c.app.st.view.nbk_step_review;
+    page.review.question = NbkQuestion::default();
+    page.can_send = true;
+    let id = page.review.id.clone();
+    c.app.tap(NbkAction::SendStep(id));
+    c.until("the refusal", |c| c.screen() == Route::NbkRecordCard && c.still());
+    assert!(c.rec().refused.is_some() && c.page().waiting.is_empty());
+    assert_eq!((c.server.asked_for("/tx"), c.open().pending_change(0)), (0, 0));
+    assert_eq!(c.app.st.keys.nbk.rows[&0].facts.told_lost, told, "nothing was sent, so it is asked again");
+}
+
+/// The lost one is there after all: nothing is signed for the yes to paying beside it.
+#[test]
+fn a_card_is_not_signed_for_a_loss_that_is_none_any_more() {
+    let mut c = found();
+    let signed = c.has_signed();
+    c.does(NbkAction::GiveUp(signed.compute_txid().to_string()));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    c.does(NbkAction::ReviewCard); // also about one that the owner was not told of
+    assert_eq!(c.rec().pay_again.ask, NbkAsk::PayAgain);
+    c.server.has(signed, None);
+    c.does(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
+    assert_eq!((c.screen(), c.rec().refused.clone()), (Route::NbkRecordCard, Some(NbkNoCard::Refused { why: NbkRefused::LookAgain })));
+    assert_eq!(c.open().pending_change(0), 0);
+    c.reviews_card();
+    assert!(c.step_page().can_send && c.step_page().review.warnings.iter().all(|w| w.why != NbkWarn::BothCouldGoThrough));
+}
+
+/// A gone card and a loss: one question after the other, and both answers go along.
+#[test]
+fn a_gone_card_and_a_loss_are_asked_about_one_after_the_other() {
+    let mut c = found();
+    let tx = c.has_card(NbkCardForm::Hash);
+    c.does(NbkAction::Refresh);
+    c.server.lacks(&tx);
+    c.does(NbkAction::SearchAgain(0));
+    let NbkMissing { steps, cards, .. } = c.page().missing.clone();
+    c.does(NbkAction::LetGoMissing(steps, cards.into_iter().map(|card| card.key).collect()));
+    let signed = c.has_signed().compute_txid().to_string();
+    c.does(NbkAction::GiveUp(signed));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    let gone = |c: &mut Case| {
+        c.does(NbkAction::ReviewCard);
+        assert_eq!((c.rec().question.ask, c.rec().pay_again.ask), (NbkCardAsk::GoneCards, NbkAsk::Nothing));
+        let keys = c.rec().question.cards.iter().map(|card| card.key.clone()).collect();
+        c.does(NbkAction::AnswerCard(0, NbkCardAsk::GoneCards, keys, NbkCardAnswer::AllTheSame));
+        assert_eq!((c.rec().question.ask, c.rec().pay_again.ask), (NbkCardAsk::Nothing, NbkAsk::PayAgain));
+        assert_eq!((c.screen(), c.rec().can_review), (Route::NbkRecordCard, false));
+    };
+    gone(&mut c);
+    c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::NotNow));
+    gone(&mut c); // the first yes is gone too
+    c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
+    c.until("the review", |c| c.screen() == Route::NbkStepReview);
+}
+
+/// As a note: until the server has answered, it is not known whether the one before went.
+#[test]
+fn no_card_is_reviewed_while_a_note_is_sent() {
+    let mut c = found();
+    c.does(NbkAction::WriteNote);
+    c.app.tap(NbkAction::NoteText("a note".into()));
+    c.app.tap(NbkAction::ReviewNote);
+    c.until("the review", |c| c.screen() == Route::NbkReview && c.still());
+    c.server.holds(Some("/tx"));
+    c.app.tap(NbkAction::Send(c.app.st.view.nbk_review.id.clone()));
+    c.until("it is given to the server", |c| c.server.asked_for("/tx") == 1);
+    c.goes_back();
+    c.app.tap(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    c.app.tap(NbkAction::ReviewCard);
+    let why = NbkRefused::NotebookWaits { why: NbkWhy::EarlierNotSure };
+    assert_eq!((c.screen(), c.rec().refused.clone()), (Route::NbkRecordCard, Some(NbkNoCard::Refused { why })));
+    assert!(c.rec().can_review && c.rec().review_button != "Preparing…");
+    c.server.holds(None);
+    c.until("the answer", |c| !c.app.st.keys.nbk.write.is_sending() && c.still());
+    c.reviews_card();
+}
+
 /// One that a restore found is shared only after the owner said that it is theirs, and that is kept.
 #[test]
 fn a_card_found_by_a_restore_waits_for_the_owner() {
@@ -339,6 +530,82 @@ fn a_card_found_by_a_restore_waits_for_the_owner() {
     c.app.tap(NbkAction::Open(0));
     c.does(NbkAction::OwnCard);
     assert!(c.o().can_share && c.o().question.ask == NbkCardAsk::Nothing, "it was saved");
+}
+
+/// The answer is not in the file: the page says it, and asks again.
+#[cfg(unix)]
+#[test]
+fn it_is_my_card_that_was_not_saved_is_said() {
+    let mut c = opened();
+    let tx = own_card(&c.server, RecordAs::Whole);
+    c.server.has(tx, Some(101));
+    c.does(NbkAction::RefreshList);
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::OwnCard);
+    let keys: Vec<String> = c.o().question.cards.iter().map(|card| card.key.clone()).collect();
+    let mine = NbkAction::AnswerCard(0, NbkCardAsk::FoundCard, keys, NbkCardAnswer::ItIsMine);
+    let folder = c.app.st.data_dir.join("nbk-local");
+    assert!(c.o().notice.title.is_empty());
+    allow(&folder, false);
+    c.app.tap(mine.clone());
+    c.until("the reason", |c| !c.o().notice.title.is_empty());
+    allow(&folder, true);
+    assert!(!c.o().can_share && c.o().question.ask == NbkCardAsk::FoundCard && !c.o().notice.text.is_empty());
+    c.goes_back();
+    c.does(NbkAction::OwnCard);
+    assert!(c.o().notice.title.is_empty() && c.o().question.ask == NbkCardAsk::FoundCard);
+    c.app.tap(mine);
+    c.until("it is shared", |c| c.o().can_share);
+    assert!(c.o().notice.title.is_empty());
+}
+
+/// "Record it again, it has no sender proof" is over once the proof is off, on both pages.
+#[test]
+fn nothing_has_to_be_recorded_again_once_the_proof_is_off() {
+    let mut c = found();
+    let off = |c: &mut Case| {
+        c.does(NbkAction::SetSenderProof(false));
+        c.does(NbkAction::AnswerCard(0, NbkCardAsk::TurnOffProof, vec![], NbkCardAnswer::TurnOff));
+        assert_eq!(c.set().sender_proof, NbkSenderProof::Off);
+    };
+    c.does(NbkAction::CardSettings);
+    off(&mut c);
+    c.has_card(NbkCardForm::Whole);
+    c.does(NbkAction::Refresh);
+    c.does(NbkAction::CardSettings);
+    c.does(NbkAction::SetSenderProof(true));
+    // The settings are opened anew, so that the server has said what is wrong with the card.
+    c.goes_back();
+    c.does(NbkAction::CardSettings);
+    assert_eq!(c.set().record_first, Some(NbkWhyRecord::WithoutProof));
+    off(&mut c);
+    assert_eq!(c.set().record_first, None);
+    c.goes_back();
+    c.does(NbkAction::OwnCard);
+    assert!(c.o().can_share, "{:?}", c.o().refused);
+}
+
+/// The page of the own card stays open below that of recording, and says what is so when it is back.
+#[test]
+fn the_page_of_the_own_card_follows_the_book() {
+    let mut c = found();
+    c.does(NbkAction::CardSettings);
+    c.does(NbkAction::SetSenderProof(false));
+    c.does(NbkAction::AnswerCard(0, NbkCardAsk::TurnOffProof, vec![], NbkCardAnswer::TurnOff));
+    c.has_card(NbkCardForm::Whole);
+    c.does(NbkAction::Refresh);
+    c.does(NbkAction::OwnCard);
+    assert!(c.o().can_share, "{:?}", c.o().refused);
+    let proof = |c: &mut Case, on: bool| {
+        c.app.st.act(0, Given::Proof(on)); // the settings, saved while the page is open again
+        c.until("the book", |c| c.app.st.keys.nbk.doing.is_empty());
+        c.until("a look", |c| c.o().state != NbkOwnCardState::default() && c.still());
+    };
+    proof(&mut c, true);
+    assert_eq!(c.o().refused, Some(NbkNoCard::RecordFirst { why: NbkWhyRecord::WithoutProof }));
+    assert!(!c.o().can_share);
+    proof(&mut c, false);
+    assert!(c.o().refused.is_none() && c.o().can_share);
 }
 
 #[test]
@@ -675,12 +942,119 @@ fn nothing_is_sealed_for_a_contact_whose_chain_is_over() {
     assert_eq!((c.p().can_get_private, c.people()), (Some(NbkHasCard::Yes), vec![("Ana", true, false)]));
 }
 
+/// What was found is still so after a lock, a restart and with another answer of a server. Nothing is
+/// sealed for that card until the owner takes one by hand; the same one is enough.
+#[test]
+fn a_chain_that_is_over_is_so_after_a_lock_and_a_restart() {
+    for (over, broken) in [(NbkContactChain::Ended, false), (NbkContactChain::Broken, true)] {
+        let (mut c, link) = with_ana();
+        c.gives(&link);
+        c.adds(NbkAddAs::WordsMatch);
+        let away = made_with(THEIRS, 0, &c.server, |writer, _, book| {
+            let rest = [&[0, 20][..], &[9; 20]].concat();
+            let Ok(made) = app_core::notebook_pay::end(writer, book, &[], &rest, two_sats()) else { panic!() };
+            made.send(book, writer.keys).unwrap().into_bytes()
+        });
+        if broken {
+            // The engine's own tests have a broken chain on a server.
+            c.open().people_say(|people| people.change(|all| {
+                all[0].set_over(app_core::notebook_cards::Over::Broken);
+                Ok(())
+            }));
+        } else {
+            c.server.has(away.clone(), Some(105));
+            c.does(NbkAction::Open(0));
+            c.does(NbkAction::Refresh);
+        }
+        let is_over = |c: &mut Case, when: &str| {
+            c.app.tap(NbkAction::Contacts);
+            c.app.tap(NbkAction::OpenContact(0));
+            assert_eq!((c.p().chain, c.p().can_get_private), (over, Some(NbkHasCard::HasToBeCompared)), "{when}");
+            assert!(!c.p().new_card_button.is_empty());
+            c.app.tap(NbkAction::WriteTo(0));
+            c.until("the page of writing", Case::still);
+            assert_eq!(c.app.st.view.nbk_write.recipients[0].card, NbkHasCard::HasToBeCompared, "{when}");
+            c.goes_back();
+        };
+        c.until("it is known", |c| c.app.st.keys.nbk.write.people[0].to_compare);
+        is_over(&mut c, "found");
+
+        // A server that says nothing of what comes after the card, and one that denies it.
+        for (silent, when) in [(true, "silent"), (false, "denied")] {
+            for restart in [false, true] {
+                c.leaves();
+                c.comes_back();
+                if restart {
+                    c.app.st.keys.nbk = Notebooks::new(true);
+                }
+                c.server.lacks(&away);
+                c.server.is_blind(silent);
+                if restart {
+                    c.app.effects();
+                }
+                c.unlocks_again();
+                is_over(&mut c, when);
+                c.does(NbkAction::Open(0));
+                c.does(NbkAction::Refresh);
+                is_over(&mut c, when);
+            }
+        }
+
+        // The same card by hand: not while the server shows that the chain is over.
+        if !broken {
+            c.server.has(away.clone(), Some(105));
+            c.app.tap(NbkAction::AddContactCard(Some(0)));
+            c.pastes(&link);
+            assert!(matches!(c.a().looked, NbkLooked::AlreadyHeld { in_use: true, .. }), "{:?}", c.a().looked);
+            // The next server does not know of the end. What this one showed is forgotten at the lock.
+            c.server.lacks(&away);
+            c.leaves();
+            c.comes_back();
+            c.unlocks_again();
+        }
+        c.app.tap(NbkAction::AddContactCard(Some(0)));
+        c.pastes(&link);
+        assert_eq!(c.a().why, Some(if broken { NbkWhyAsked::ChainBroken } else { NbkWhyAsked::ChainEnded }), "{:?}", c.a().looked);
+        c.adds(NbkAddAs::WordsMatch);
+        assert_eq!((c.p().can_get_private, c.people()), (Some(NbkHasCard::Yes), vec![("Ana", true, false)]));
+        c.does(NbkAction::Refresh);
+        assert!(!c.app.st.keys.nbk.write.people[0].to_compare);
+    }
+}
+
+/// The disk refuses while the chain is found to be over: it is known all the same, and saved later.
+#[cfg(unix)]
+#[test]
+fn a_chain_that_is_over_is_known_also_when_the_disk_refuses() {
+    let (mut c, link) = with_ana();
+    c.gives(&link);
+    c.adds(NbkAddAs::WordsMatch);
+    let away = made_with(THEIRS, 0, &c.server, |writer, _, book| {
+        let rest = [&[0, 20][..], &[9; 20]].concat();
+        let Ok(made) = app_core::notebook_pay::end(writer, book, &[], &rest, two_sats()) else { panic!() };
+        made.send(book, writer.keys).unwrap().into_bytes()
+    });
+    c.server.has(away.clone(), Some(105));
+    let folder = c.app.st.data_dir.join("nbk-local");
+    let before = c.files()[CONTACTS].clone();
+    allow(&folder, false);
+    c.does(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
+    allow(&folder, true);
+    assert!(c.app.st.keys.nbk.write.people[0].to_compare && c.files()[CONTACTS] == before);
+    c.server.lacks(&away);
+    // The book is another one: what was seen of the chain so far is gone with the old one.
+    std::fs::remove_file(c.path("nbk-book")).unwrap();
+    c.does(NbkAction::Refresh);
+    assert!(c.app.st.keys.nbk.write.people[0].to_compare && c.files()[CONTACTS] != before);
+}
+
 #[test]
 fn silence_of_a_server_mends_no_chain() {
     use super::super::super::nbk_work::chain_now;
     use NbkContactChain::*;
     for over in [Broken, Ended] {
-        assert_eq!((chain_now(Some(over), NotChecked), chain_now(Some(over), Checked)), (over, Checked));
+        assert_eq!((chain_now(Some(over), NotChecked), chain_now(Some(over), Checked)), (over, over));
         assert_eq!((chain_now(Some(Checked), over), chain_now(None, over)), (over, over));
     }
     assert_eq!((chain_now(None, NotChecked), chain_now(Some(Checked), NotChecked)), (NotChecked, NotChecked));
@@ -722,6 +1096,206 @@ fn a_card_comes_out_of_a_file_and_no_other_file_does() {
     c.host.fail_next_pick("no");
     c.app.tap(NbkAction::CardFile);
     assert!(matches!(c.a().looked, NbkLooked::NotAccepted { .. }) && c.people().is_empty());
+}
+
+/// On Android the file picker puts the app into the background, and that locks. What was picked is
+/// looked at when the notebooks are open again, for the contact that it was meant for.
+#[test]
+fn a_card_picked_while_the_app_was_away_is_looked_at_after_the_lock() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Then { Unlocks, LeavesAgain, GoesBack, Erases }
+    let away = |c: &Case, returns: bool| {
+        let (cell, poster) = (c.app.st.keys.material.clone(), c.app.st.poster.clone());
+        c.host.during_next_pick(move || {
+            crate::app::away::leave(&cell, &poster, &Arc::new(AtomicBool::new(true)), LONG, |_, _| Ok(true));
+            if returns {
+                cell.come_back();
+            }
+        });
+    };
+    for then in [Then::Unlocks, Then::LeavesAgain, Then::GoesBack, Then::Erases] {
+        for returns in [false, true] {
+            let mut c = knows_ana();
+            let next = their_card(&c.server, THEIRS, "Ana", RecordAs::Hash, 105);
+            let file = {
+                // Only its owner has the card behind a hash.
+                let material = parse_key_material(THEIRS, Network::Regtest).unwrap();
+                let keys = app_core::notebook_keys::NotebookKeys::from_key(&material, Network::Regtest, 0).unwrap();
+                let own = app_core::notebook_keys::CardsToMake::of(&material, keys.notebook()).unwrap().make().unwrap();
+                let card = own.card(1, "Ana", true).unwrap().card().clone();
+                PlacedCard { card, origin: parsed(&next).inputs()[0].spends, carrier: parsed(&next).txid() }.to_file()
+            };
+            c.app.tap(NbkAction::AddContactCard(Some(0)));
+            c.host.next_pick_bytes(&file);
+            away(&c, returns);
+            c.app.tap(NbkAction::CardFile);
+            c.step();
+            assert_eq!(c.list().status, LOCKED, "{then:?}");
+            assert!(c.a().card.is_empty() && c.a().whose.is_none() && c.app.st.keys.nbk.write.people.is_empty());
+            assert!(c.app.st.keys.nbk.cards.has_picked());
+            match then {
+                Then::Unlocks => {}
+                Then::LeavesAgain => c.leaves(), // still the same lock
+                Then::GoesBack => {
+                    c.goes_back();
+                    c.no_card_left();
+                }
+                Then::Erases => {
+                    c.comes_back();
+                    c.erases();
+                    c.no_card_left();
+                    continue;
+                }
+            }
+            c.comes_back();
+            c.unlocks();
+            c.until("all is done", Case::still);
+            assert!(!c.app.st.keys.nbk.cards.has_picked());
+            if then == Then::GoesBack {
+                c.app.tap(NbkAction::AddContactCard(Some(0)));
+                assert_eq!(c.a().looked, NbkLooked::NotAsked);
+                continue;
+            }
+            let person = NbkPerson { contact: 0, name: "Ana".into() };
+            assert_eq!(c.a().looked, NbkLooked::Takes { person: person.clone(), compared: NbkCompared::NotCompared }, "{then:?}");
+            assert_eq!(c.a().whose, Some(person));
+            // It outlived one lock.
+            c.leaves();
+            c.no_card_left();
+        }
+    }
+    // No card, and no file: the page is there again for the same contact.
+    for (picks, looked) in [(Some("no card"), NbkLooked::NotAccepted { why: NbkNotAccepted::Unreadable }), (None, NbkLooked::NotAsked)] {
+        let mut c = knows_ana();
+        c.app.tap(NbkAction::AddContactCard(Some(0)));
+        if let Some(text) = picks {
+            c.host.next_pick(text);
+        }
+        away(&c, true);
+        c.app.tap(NbkAction::CardFile);
+        c.step();
+        assert_eq!(c.list().status, LOCKED);
+        c.unlocks();
+        c.until("all is done", Case::still);
+        assert_eq!((c.a().looked.clone(), c.a().whose.as_ref().map(|person| person.contact)), (looked, Some(0)));
+    }
+}
+
+/// The next card of a contact has an address of another own notebook. It is not taken over, and the
+/// card of before stays in use.
+#[test]
+fn a_next_card_with_something_of_another_own_notebook_stops() {
+    use app_core::notes_core::note_format::own_cards::OwnCards;
+    let mut c = found();
+    c.server.has(payment(1), Some(100));
+    c.does(NbkAction::RefreshList);
+    assert_eq!(c.rows().len(), 2);
+    sats_for(&c.server, THEIRS, 0);
+    // Her program makes a second card with our mailbox. The first one names it.
+    let material = parse_key_material(THEIRS, Network::Regtest).unwrap();
+    let keys = app_core::notebook_keys::NotebookKeys::from_key(&material, Network::Regtest, 0).unwrap();
+    let hers = {
+        let mut mailboxes: Vec<[u8; 20]> =
+            (0..=255).map(|n| keys.notebook().mailbox(n).unwrap().spk[2..].try_into().unwrap()).collect();
+        mailboxes[1] = notebook(1).address(0, 1).unwrap().spk[2..].try_into().unwrap();
+        OwnCards::from_keys(keys.cards(), &mailboxes.try_into().unwrap()).unwrap()
+    };
+    let with_card = |tx: &bitcoin::Transaction, number: u8| {
+        let record = [&[0xff, 1, 3][..], hers.card(number, "Ana", true).unwrap().card().as_bytes()].concat();
+        let mut tx = tx.clone();
+        let data = tx.output.iter_mut().filter(|output| output.script_pubkey.is_op_return());
+        for (output, part) in data.zip(record.chunks(80)) {
+            let push = bitcoin::script::PushBytesBuf::try_from(part.to_vec()).unwrap();
+            output.script_pubkey = bitcoin::ScriptBuf::new_op_return(push);
+        }
+        tx
+    };
+    let signed = |mut tx: bitcoin::Transaction, spent: &bitcoin::TxOut| {
+        use bitcoin::sighash::{EcdsaSighashType, SighashCache};
+        let of = |chain, index| keys.notebook().address(chain, index).unwrap().spk == spent.script_pubkey.as_bytes();
+        let (chain, index) = (0..2).flat_map(|chain| (0..20).map(move |index| (chain, index))).find(|(c, i)| of(*c, *i)).unwrap();
+        let key = keys.notebook().private_key(&material, chain, index).unwrap();
+        let hash = SighashCache::new(&tx)
+            .p2wpkh_signature_hash(0, &spent.script_pubkey, spent.value, EcdsaSighashType::All).unwrap();
+        let (secp, secret) = (bitcoin::secp256k1::Secp256k1::new(), bitcoin::secp256k1::SecretKey::from_slice(&*key.seckey).unwrap());
+        let signature = secp.sign_ecdsa(&bitcoin::secp256k1::Message::from_digest(hash.to_byte_array()), &secret);
+        tx.input[0].witness =
+            bitcoin::Witness::p2wpkh(&bitcoin::ecdsa::Signature::sighash_all(signature), &secret.public_key(&secp));
+        tx
+    };
+    let real = their_card(&c.server, THEIRS, "Ana", RecordAs::Whole, 101);
+    c.server.lacks(&real);
+    let coin = {
+        let chain = c.server.chain.lock().unwrap();
+        let from = real.input[0].previous_output;
+        chain.iter().find(|(tx, _)| tx.compute_txid() == from.txid).unwrap().0.output[from.vout as usize].clone()
+    };
+    assert_eq!(real.input.len(), 1);
+    let first = signed(with_card(&real, 0), &coin);
+    c.server.has(first.clone(), Some(101));
+    c.gives(&link_to(&first));
+    c.adds(NbkAddAs::WordsMatch);
+    let mut second = with_card(&real, 1);
+    let at = second.output.iter().position(|output| !output.script_pubkey.is_op_return()).unwrap();
+    second.input[0].previous_output = bitcoin::OutPoint { txid: first.compute_txid(), vout: at as u32 };
+    let second = signed(second, &first.output[at]);
+    c.server.has(second.clone(), Some(105));
+    assert_eq!(placed(&second).card.mailbox_script(), notebook(1).address(0, 1).unwrap().spk);
+    // After an unlock too, when only notebook 0 is opened.
+    c.leaves();
+    c.comes_back();
+    c.unlocks();
+    c.does(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.people(), [("Ana", true, true)]);
+    let mailbox = c.app.st.keys.nbk.write.people[0].card.as_ref().unwrap().mailbox_script();
+    assert_eq!(mailbox, placed(&first).card.mailbox_script());
+    c.app.tap(NbkAction::OpenContact(0));
+    assert_eq!(c.p().not_taken, Some(NbkNotTaken::Ours));
+    c.app.tap(NbkAction::AddContactCard(Some(0)));
+    c.pastes(&link_to(&second));
+    assert_eq!(c.a().looked, NbkLooked::NotAccepted { why: NbkNotAccepted::OwnAddress });
+}
+
+/// The file could not be read, so everybody is gone. That is said until the next unlock, also beside
+/// somebody new.
+#[test]
+fn lost_contacts_are_said_also_beside_a_new_one() {
+    let (mut c, link) = with_ana();
+    c.gives(&link);
+    c.adds(NbkAddAs::WordsMatch);
+    c.leaves();
+    std::fs::write(c.path("nbk-cards"), "what is this").unwrap();
+    c.comes_back();
+    c.unlocks();
+    c.app.tap(NbkAction::Contacts);
+    let lost = c.app.st.view.nbk_contacts.empty.clone();
+    assert!(c.people().is_empty() && lost.text.contains("damaged"), "{}", lost.text);
+    c.gives(&link);
+    c.adds(NbkAddAs::WordsMatch);
+    c.app.tap(NbkAction::Contacts);
+    assert_eq!((c.people(), &c.app.st.view.nbk_contacts.empty), (vec![("Ana", true, false)], &lost));
+    c.leaves();
+    c.comes_back();
+    c.unlocks_again();
+    assert!(c.people().len() == 1 && c.app.st.view.nbk_contacts.empty.title.is_empty());
+}
+
+#[test]
+fn a_new_name_that_another_contact_has_is_said_and_not_refused() {
+    let mut c = knows_ana();
+    sats_for(&c.server, COPIER, 0);
+    let ben = their_card(&c.server, COPIER, "Ben", RecordAs::Whole, 106);
+    c.gives(&link_to(&ben));
+    c.adds(NbkAddAs::WordsMatch);
+    assert!(c.p().notice.title.is_empty());
+    c.app.tap(NbkAction::ContactName("ben".into()));
+    assert!(c.p().notice.title.is_empty(), "it is the same contact");
+    c.app.tap(NbkAction::ContactName(" ana ".into()));
+    assert!(c.p().notice.text.contains("Ana") && !format!("{:?}", c.p()).contains("Ana"));
+    c.app.tap(NbkAction::SaveContactName(1));
+    c.until("the name", |c| c.people().iter().any(|(name, ..)| *name == "ana"));
+    assert_eq!(c.people().len(), 2);
 }
 
 /// Whatever the server says of a card, it is sent once and never called sent without a reason.

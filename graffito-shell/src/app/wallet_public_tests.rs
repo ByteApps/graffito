@@ -404,6 +404,7 @@ fn only_listed_places_read_the_session_key() {
         ("cloud_key.rs", 2),              // never the seed: a restored key waits in a slot that the background empties, and is copied from there
         ("key_state.rs", 16),             // the cell's own functions, activate, the test copy; its two copies count twice
         ("nbk.rs", 2),                    // opens the notebooks for a worker: is it here, the cell to watch
+        ("nbk_cards.rs", 2),              // never the seed: whether the app was away while a file was picked (two)
         ("nbk_work.rs", 1),               // the keys of the notebooks, at the opening and for a new one
         ("pending.rs", 1),                // scan results of other notebooks: private notes
         ("person.rs", 4),                 // never the seed: a handle for the worker, whether the app is away

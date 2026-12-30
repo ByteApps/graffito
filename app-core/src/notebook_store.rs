@@ -59,7 +59,9 @@
 //!   spends the same coins again. So only one of the two can ever get into a block, and
 //!   nobody is paid twice;
 //! - what turned out not to get into a block is in [`Book::lost`], from the same write that takes
-//!   it out of the journal. Nothing else is sent until the person has seen it ([`Book::told`]);
+//!   it out of the journal. Nothing else is sent until the person has seen it ([`Book::told`]),
+//!   and it stays there after that, for the question before the next payment, until the person
+//!   has said yes to one ([`Agreed::lost`]) or the server has it after all;
 //! - what never gets an answer can be given up by the person ([`Book::give_up`]);
 //! - what was sent is not sent again from here: the journal has it without its signatures.
 //!
@@ -84,7 +86,7 @@ use bitcoin::hashes::{hash160, Hash};
 use notes_core::note_format::card::CardHash;
 use notes_core::note_format::card_record::{CardRecord, Present, SavedCardsError, WrittenCards, SAVED_CARDS_VERSION};
 use notes_core::note_format::own_cards::{AfterRestore, OwnCard, OwnCards};
-use notes_core::note_format::parse::{split_outpoint, ParsedTx, Txid};
+use notes_core::note_format::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use notes_core::note_format::shape::classify;
 use notes_core::note_format::signed::Signed;
 use notes_core::Network;
@@ -95,7 +97,7 @@ use crate::chain::places::{txid_from_hex, txid_hex};
 use crate::notebook_account::{
     AddressBook, History, Notebook, Reservation, Settle, BOOK_VERSION as ADDRESSES_VERSION, CHANGE, RECEIVE,
 };
-use crate::notebook_confirm::{Facts, Role, What};
+use crate::notebook_confirm::{Facts, Role, What, HIGH_FEE_PER_KVB};
 use crate::notebook_keys::{BookKey, NotebookKeys};
 use crate::notebook_scan::{FullScan, NeverUsed, NotebookScan, SCAN_VERSION};
 use crate::notebook_state::{lacking, GoesOn, NoAnswer};
@@ -150,6 +152,13 @@ pub enum StoreError {
     Waits,
     /// The person has not been told yet what was lost ([`Book::lost`], [`Book::told`]).
     TellFirst,
+    /// The person was told of something that was lost and would be paid beside, and has not said yes
+    /// to this payment beside it, or their yes is about something else than what is lost now
+    /// ([`Agreed::lost`]).
+    LostNotAgreed,
+    /// The fee is at least [`HIGH_FEE_PER_KVB`], and the person has not said yes to it for this very
+    /// transaction ([`Agreed::high_fee`]).
+    HighFeeNotAgreed,
     /// From [`Book::answer`]: these had an [`Answer::Never`] or [`Answer::CoinNeverMade`] whose
     /// bytes do not show it. All other answers ARE applied and saved.
     NotShown(NotShown),
@@ -170,6 +179,8 @@ impl core::fmt::Display for StoreError {
             StoreError::Waits => f.write_str("it is not known whether an earlier transaction was sent"),
             StoreError::Refused(why) => f.write_str(why),
             StoreError::TellFirst => f.write_str("first see which earlier transactions may not have been sent"),
+            StoreError::LostNotAgreed => f.write_str("an earlier transaction may still arrive, and nobody agreed to this one beside it"),
+            StoreError::HighFeeNotAgreed => f.write_str("nobody agreed to the high fee"),
             StoreError::NotShown(_) => f.write_str("the server gave no proof of what it says"),
             StoreError::Addresses(e) => write!(f, "{e}"),
         }
@@ -1062,6 +1073,16 @@ pub struct Lost {
     by: Option<Txid>,
     /// For [`WhyLost::BuiltOnLost`]: the one whose output it spends.
     parent: Option<Txid>,
+    /// The person has seen it.
+    told: bool,
+}
+
+impl Lost {
+    /// The person knows of it ([`Book::told`]). It MAY STILL ARRIVE all the same, so they are
+    /// asked before each payment beside it.
+    pub fn is_told(&self) -> bool {
+        self.told
+    }
 }
 
 impl core::fmt::Debug for Lost {
@@ -1118,6 +1139,18 @@ pub enum Answer {
         coin_from: Vec<u8>,
         confirmations: u32,
     },
+}
+
+/// What the person said yes to before one send, for [`Book::save_send_agreed`]. The default is
+/// nothing. A caller fills in what was ANSWERED, never what the book or the transaction asks for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Agreed<'a> {
+    /// The lost ones ([`Lost::is_told`]) beside which they want to pay, although each may still
+    /// arrive.
+    pub lost: &'a [Txid],
+    /// The transaction whose high fee they want to pay. The id is of its coins, outputs and amounts,
+    /// so of its fee too: a yes to one says nothing of another version of it.
+    pub high_fee: Option<Txid>,
 }
 
 /// Where the change of a transaction goes, for [`Book::save_send`].
@@ -1201,7 +1234,8 @@ struct State {
     proof: Proof,
     /// The latest at the end.
     journal: Vec<Entry>,
-    /// What the person has not been told yet. Nothing is here and in the journal.
+    /// Each stays after the person was told, for the question before the next payment. Nothing is
+    /// here and in the journal.
     lost: Vec<Lost>,
     marks: BTreeMap<Txid, Marks>,
     top_up: Option<TopUp>,
@@ -1389,20 +1423,22 @@ impl Book {
         &self.state.journal
     }
 
-    /// What will not be in a block and has nothing in its place, until [`Self::told`]. The
-    /// person has to be told, and warned before paying again: see [`Lost`].
+    /// What will not be in a block and has nothing in its place, also what the person was told of
+    /// ([`Lost::is_told`]). They have to be told, and asked before EACH payment beside it, until
+    /// they have said yes to one: see [`Lost`] and [`Self::save_send_agreed`].
     pub fn lost(&self) -> &[Lost] {
         &self.state.lost
     }
 
-    /// The person has seen that these were lost AND that each may still arrive. From here on
-    /// nobody asks for them any more.
+    /// The person has seen that these were lost AND that each may still arrive. They stay in
+    /// [`Self::lost`].
     pub fn told(&mut self, keys: &NotebookKeys, seen: &[Txid]) -> Result<(), StoreError> {
-        if !self.state.lost.iter().any(|lost| seen.contains(&lost.entry.txid())) {
+        let news = |lost: &Lost| !lost.told && seen.contains(&lost.entry.txid());
+        if !self.state.lost.iter().any(news) {
             return Ok(());
         }
         self.change(keys, |state| {
-            state.lost.retain(|lost| !seen.contains(&lost.entry.txid()));
+            state.lost.iter_mut().filter(|lost| news(lost)).for_each(|lost| lost.told = true);
             Ok(())
         })
     }
@@ -1418,10 +1454,15 @@ impl Book {
         Ok(())
     }
 
-    /// Whether [`Self::give_up`] would do it. `false`: the server has had it since the book was
-    /// opened, or it is not in the journal.
-    pub fn may_give_up(&self, id: Txid) -> bool {
-        self.given_up(id).is_ok()
+    /// What [`Self::give_up`] would give up: this one and all other versions of it. What is built on
+    /// them is not said, as no server has that without them. `None`: it would refuse, because the
+    /// server has had one of them since the book was opened, or because it is not in the journal.
+    ///
+    /// That the server has never said to have one is no proof that it lacks it. So a caller offers
+    /// this only for those that the server has shown not to have.
+    pub fn versions_to_give_up(&self, id: Txid) -> Option<BTreeSet<Txid>> {
+        let up = self.given_up(id).ok()?.lost.into_iter().skip(self.state.lost.len());
+        Some(up.filter(|lost| lost.why == WhyLost::GivenUp).map(|lost| lost.entry.txid()).collect())
     }
 
     fn given_up(&self, id: Txid) -> Result<State, StoreError> {
@@ -1429,7 +1470,7 @@ impl Book {
         let Some(at) = state.journal.iter().position(|entry| entry.txid() == id) else {
             return Err(StoreError::Refused("not in the journal"));
         };
-        let up = |entry| Lost { entry, why: WhyLost::GivenUp, by: None, parent: None };
+        let up = |entry| Lost { entry, why: WhyLost::GivenUp, by: None, parent: None, told: false };
         let mut gone = vec![up(state.journal.remove(at))];
         while let Some(at) = state.journal.iter().position(|e| gone.iter().any(|g| rivals(&g.entry.tx, &e.tx))) {
             gone.push(up(state.journal.remove(at)));
@@ -1441,7 +1482,7 @@ impl Book {
             Some((at, parent(e).or(on)?))
         }) {
             let entry = state.journal.remove(at);
-            built.push(Lost { entry, why: WhyLost::BuiltOnLost, by: None, parent: Some(parent) });
+            built.push(Lost { entry, why: WhyLost::BuiltOnLost, by: None, parent: Some(parent), told: false });
         }
         gone.extend(built);
         if gone.iter().any(|lost| self.seen.contains(&lost.entry.txid())) {
@@ -1502,7 +1543,8 @@ impl Book {
     /// Says in `after`, which the scan has filled, which payments are gone
     /// ([`AddressBook::mark_gone`]): those that a search of the WHOLE notebook has asked for and
     /// did not find. Never the address of something in the journal, which the server may not have
-    /// yet, nor of something lost that the owner was not told of. Any other scan changes nothing.
+    /// yet, nor of something lost: that may still arrive, also after the owner was told. Any other scan
+    /// changes nothing.
     pub fn mark_gone(&self, scan: &NotebookScan, after: &mut AddressBook) -> Result<(), StoreError> {
         if !scan.is_whole() {
             return Ok(());
@@ -1597,6 +1639,35 @@ impl Book {
         self.state.journal.iter().filter(move |entry| !settled(entry))
     }
 
+    /// Whether the server has this very transaction of the journal, as it said last. A rival of it
+    /// that is there says nothing of this one.
+    pub fn server_has(&self, id: &Txid) -> bool {
+        self.known.contains(id)
+    }
+
+    /// All of the journal that spend a coin of `id`, with itself: only one of them can be in a block.
+    pub fn versions_of(&self, id: &Txid) -> Vec<&Entry> {
+        let journal = &self.state.journal;
+        let of = journal.iter().find(|entry| entry.txid() == *id);
+        journal.iter().filter(|entry| of.is_some_and(|of| rivals(&entry.tx, &of.tx))).collect()
+    }
+
+    /// Whether `id` is the last version of a transaction that the server has in an older version
+    /// only, and that one in no block that `scan` has seen: what was to take its place did not get
+    /// there. An older one that is not in the scan counts too: that shows no absence. It is as
+    /// unsure as one of [`Self::not_sure`], and [`send_again`](crate::notebook_send::send_again)
+    /// is the way out for both.
+    pub fn older_one_waits(&self, id: &Txid, scan: &NotebookScan) -> bool {
+        let journal = &self.state.journal;
+        let Some(at) = journal.iter().position(|entry| entry.txid() == *id) else { return false };
+        let version = |entry: &&Entry| rivals(&entry.tx, &journal[at].tx);
+        // A server that cannot say, or is behind, can leave it out of the scan and shows no absence.
+        let waits = |entry: &Entry| scan.transactions.get(&entry.txid()).is_none_or(|tx| tx.height.is_none());
+        !self.server_has(id)
+            && !journal[at + 1..].iter().any(|later| version(&later))
+            && journal[..at].iter().filter(version).any(|older| self.server_has(&older.txid()) && waits(older))
+    }
+
     /// Writes down that a confirmed transaction is about to be sent, all in one step: its
     /// journal entry, its change address and every other address of THIS notebook that it pays
     /// as used, and the new card. Only then it gives the bytes. After an error nothing may be
@@ -1612,8 +1683,10 @@ impl Book {
     /// transaction takes its place. What takes the place of an entry spends a coin of it and of
     /// each of its rivals, so that only one of all of them can be in a block.
     ///
-    /// [`StoreError::TellFirst`] while there is something in [`Self::lost`], unless this
-    /// transaction takes the place of one there with all its versions, or is that one.
+    /// [`StoreError::TellFirst`] while there is something in [`Self::lost`] that the person was not
+    /// told of, unless this transaction takes the place of one there with all its versions, or is
+    /// that one. [`StoreError::LostNotAgreed`] and [`StoreError::HighFeeNotAgreed`] if it needs a
+    /// yes: that goes with [`Self::save_send_agreed`].
     ///
     /// This is the only way to the bytes. This compiles:
     ///
@@ -1650,6 +1723,28 @@ impl Book {
         change: Change,
         card: Option<&OwnCard>,
     ) -> Result<ToSend, StoreError> {
+        self.save_send_agreed(keys, facts, change, card, &Agreed::default())
+    }
+
+    /// [`Self::save_send`] with what the person said yes to. It is refused, whoever calls:
+    ///
+    /// - [`StoreError::LostNotAgreed`] unless [`Agreed::lost`] has all that they were told of and that
+    ///   both this one and it could be paid. That is not what this one takes the place of, nor what
+    ///   was built on that; and a higher fee or the same once more of what is in the journal pays
+    ///   nobody anew. Also if one of `agreed` is not lost any more: it may have arrived.
+    /// - [`StoreError::HighFeeNotAgreed`] from [`HIGH_FEE_PER_KVB`] on, unless [`Agreed::high_fee`] is
+    ///   this very transaction.
+    ///
+    /// Those of [`Agreed::lost`] leave [`Self::lost`] in the same write, and only here, so a yes to a
+    /// payment that was not sent asks again.
+    pub fn save_send_agreed(
+        &mut self,
+        keys: &NotebookKeys,
+        facts: &Facts,
+        change: Change,
+        card: Option<&OwnCard>,
+        agreed: &Agreed<'_>,
+    ) -> Result<ToSend, StoreError> {
         let raw = facts.bytes_to_send().ok_or(StoreError::Refused("this transaction must not be sent"))?.to_vec();
         let tx = ParsedTx::parse(&raw).map_err(|_| StoreError::Refused("not a transaction"))?;
         let meant = SentAs::of(facts.what()).ok_or(StoreError::Refused("not a transaction of a notebook"))?;
@@ -1657,6 +1752,7 @@ impl Book {
             return Err(StoreError::Refused("a transaction of another notebook"));
         }
         self.may_go(&tx)?;
+        self.is_agreed(facts, &tx, agreed)?;
 
         let mut next = self.state.clone();
         let index = self.take_change(&mut next.addresses, facts, &tx, change)?;
@@ -1692,7 +1788,8 @@ impl Book {
         }
         next.journal.retain(|entry| entry.txid() != tx.txid());
         next.journal.push(Entry::new(&raw, index, meant)?);
-        next.lost.retain(|lost| lost.entry.txid() != tx.txid());
+        let done = |lost: &Lost| lost.told && agreed.lost.contains(&lost.entry.txid());
+        next.lost.retain(|lost| lost.entry.txid() != tx.txid() && !done(lost));
         self.save(keys, next)?;
         // Which of the rivals the server has is open again, and so is all that spends from them.
         let journal = &self.state.journal;
@@ -1728,7 +1825,7 @@ impl Book {
         }
         // Beside one that was lost nothing goes before the person knows of it. What takes the
         // place of one takes that of its other versions too.
-        let lost = &self.state.lost;
+        let lost: Vec<&Lost> = self.state.lost.iter().filter(|lost| !lost.told).collect();
         let instead: Vec<_> = lost.iter().filter(|lost| rivals(&lost.entry.tx, tx)).collect();
         let version = |l: &Lost| instead.iter().any(|i| rivals(&i.entry.tx, &l.entry.tx));
         let beside = lost.iter().any(|l| version(l) && !rivals(&l.entry.tx, tx));
@@ -1740,6 +1837,51 @@ impl Book {
             return Err(StoreError::Waits);
         }
         Ok(())
+    }
+
+    /// The two questions of [`Self::save_send_agreed`].
+    fn is_agreed(&self, facts: &Facts, tx: &ParsedTx, agreed: &Agreed<'_>) -> Result<(), StoreError> {
+        let told = || self.state.lost.iter().filter(|lost| lost.told);
+        let is_told = |id: &Txid| told().any(|lost| lost.entry.txid() == *id);
+        let asked = |lost: &Lost| agreed.lost.contains(&lost.entry.txid());
+        let gone = self.gone_with(tx);
+        let beside = !self.pays_nobody_anew(facts, tx) && told().any(|l| !gone.contains(&l.entry.txid()) && !asked(l));
+        if beside || !agreed.lost.iter().all(is_told) {
+            return Err(StoreError::LostNotAgreed);
+        }
+        // A fee that is not known is none that anybody agreed to.
+        let is_high = facts.fee_per_kvb().is_none_or(|rate| rate >= HIGH_FEE_PER_KVB);
+        if is_high && agreed.high_fee != Some(tx.txid()) {
+            return Err(StoreError::HighFeeNotAgreed);
+        }
+        Ok(())
+    }
+
+    /// What cannot be in a block with `tx`: all that spend a coin of it, and what is built on those.
+    fn gone_with(&self, tx: &ParsedTx) -> BTreeSet<Txid> {
+        let all = || self.state.journal.iter().chain(self.state.lost.iter().map(|lost| &lost.entry));
+        let mut gone: BTreeSet<Txid> = all().filter(|entry| rivals(&entry.tx, tx)).map(Entry::txid).collect();
+        while let Some(entry) =
+            all().find(|e| !gone.contains(&e.txid()) && gone.iter().any(|id| spends_from(&e.tx, id)))
+        {
+            gone.insert(entry.txid());
+        }
+        gone
+    }
+
+    /// Whether it takes the place of something in the journal and changes nothing for anybody else: it
+    /// spends all coins of that one, so it keeps out all that that one kept out, and each output to
+    /// others is one of the replaced one too.
+    fn pays_nobody_anew(&self, facts: &Facts, tx: &ParsedTx) -> bool {
+        let spends = |coin: &Outpoint| tx.inputs().iter().any(|input| input.spends == *coin);
+        self.state.journal.iter().filter(|entry| entry.tx.inputs().iter().all(|i| spends(&i.spends))).any(|entry| {
+            let mut before: Vec<_> = entry.tx.outputs().iter().map(|o| (&o.script_pubkey, o.value)).collect();
+            let others = facts.outputs().iter().filter(|o| matches!(o.role, Role::Recipient { .. } | Role::Unknown));
+            others.into_iter().all(|output| {
+                let at = before.iter().position(|(script, sats)| **script == output.script && *sats == output.sats);
+                at.map(|at| before.swap_remove(at)).is_some()
+            })
+        })
     }
 
     /// Settles the change address. Gives its index if the transaction has a change.
@@ -1888,9 +2030,9 @@ impl State {
         self.cards_to_find = true;
     }
 
-    /// What is in the journal and what was lost.
-    fn ids(&self) -> (Vec<Txid>, Vec<Txid>) {
-        let lost = self.lost.iter().map(|lost| lost.entry.txid());
+    /// What is in the journal, and what was lost, with whether the person was told.
+    fn ids(&self) -> (Vec<Txid>, Vec<(Txid, bool)>) {
+        let lost = self.lost.iter().map(|lost| (lost.entry.txid(), lost.told));
         (self.journal.iter().map(Entry::txid).collect(), lost.collect())
     }
 
@@ -1968,7 +2110,7 @@ impl State {
     /// The entry at `at` can never be made, because `by` is final.
     fn ended(&mut self, at: usize, why: WhyLost, by: Txid) {
         let entry = self.journal.remove(at);
-        self.never(vec![Lost { entry, why, by: Some(by), parent: None }], None);
+        self.never(vec![Lost { entry, why, by: Some(by), parent: None, told: false }], None);
     }
 
     fn in_block(&mut self, at: usize, confirmations: u32) -> Result<(), StoreError> {
@@ -1991,7 +2133,7 @@ impl State {
             std::mem::take(&mut self.journal).into_iter().partition(|e| rivals(&e.tx, &made.tx));
         self.journal = rest;
         let why = WhyLost::CoinSpent { confirmations };
-        let ended = |entry| Lost { entry, why, by: Some(made.txid()), parent: None };
+        let ended = |entry| Lost { entry, why, by: Some(made.txid()), parent: None, told: false };
         self.never(dead.into_iter().map(ended).collect(), Some(&made));
         Ok(())
     }
@@ -2007,12 +2149,12 @@ impl State {
     /// `dead` have left the journal. What spends their outputs leaves it too. Those with nothing
     /// in their place are lost.
     fn never(&mut self, mut dead: Vec<Lost>, made: Option<&Entry>) {
-        while let Some(Lost { entry, why, by, parent }) = dead.pop() {
+        while let Some(Lost { entry, why, by, parent, told }) = dead.pop() {
             let id = entry.txid();
             let (more, rest): (Vec<_>, _) =
                 std::mem::take(&mut self.journal).into_iter().partition(|e| spends_from(&e.tx, &id));
             self.journal = rest;
-            let built = |entry| Lost { entry, why: WhyLost::BuiltOnLost, by, parent: Some(id) };
+            let built = |entry| Lost { entry, why: WhyLost::BuiltOnLost, by, parent: Some(id), told: false };
             dead.extend(more.into_iter().map(built));
 
             let others = self.journal.iter().chain(dead.iter().map(|lost| &lost.entry)).chain(made);
@@ -2026,7 +2168,7 @@ impl State {
                 }
             }
             if instead.is_empty() {
-                self.lost.push(Lost { entry, why, by, parent });
+                self.lost.push(Lost { entry, why, by, parent, told });
             }
         }
     }
@@ -2065,6 +2207,7 @@ impl State {
                     why: lost.why,
                     by: lost.by.as_ref().map(txid_hex),
                     parent: lost.parent.as_ref().map(txid_hex),
+                    told: lost.told,
                 })
                 .collect(),
             marks: self
@@ -2137,9 +2280,9 @@ impl State {
         };
         let journal = saved.journal.into_iter().map(&mut entry).collect::<Result<_, Bad>>()?;
         let mut lost = Vec::new();
-        for SavedLost { entry: saved, why, by, parent } in saved.lost {
+        for SavedLost { entry: saved, why, by, parent, told } in saved.lost {
             let id = |text: Option<String>| text.as_deref().map(txid_from_hex).transpose().map_err(no);
-            lost.push(Lost { entry: entry(saved)?, why, by: id(by)?, parent: id(parent)? });
+            lost.push(Lost { entry: entry(saved)?, why, by: id(by)?, parent: id(parent)?, told });
         }
         let card_hash = |text: String| {
             let mut hash = CardHash::default();
@@ -2230,6 +2373,7 @@ struct SavedLost {
     by: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     parent: Option<String>,
+    told: bool,
 }
 
 #[derive(Serialize, Deserialize)]

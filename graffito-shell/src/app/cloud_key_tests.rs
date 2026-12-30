@@ -1954,8 +1954,14 @@ fn settings_shows_the_bound_choice() {
         assert_eq!(u.cloud_backup_note, note, "{case}");
         assert_eq!((u.icloud_enabled, u.cloud_backup_can_set_lock), (availability == Available, availability == NoScreenLock), "{case}");
         assert_eq!(u.cloud_backup_label, copy::GOOGLE_BACKUP_SWITCH);
-        // The risk is said by the choice, whatever the switch shows.
-        let info = if fields.key_cloud_backup == Some(true) { copy::GOOGLE_ON_SETTINGS_DETAIL } else { "" };
+        // The risk is said by the choice, whatever the switch shows; the way to turn it off
+        // only where the switch can do that, or its button.
+        let info = match (fields.key_cloud_backup, availability) {
+            (Some(true), NoScreenLock) => copy::GOOGLE_ON_NO_LOCK_DETAIL,
+            (Some(true), Available) if !shows_on => copy::GOOGLE_ON_NOT_THERE_DETAIL,
+            (Some(true), _) => copy::GOOGLE_ON_SETTINGS_DETAIL,
+            _ => "",
+        };
         assert_eq!(u.cloud_backup_info, info, "{case}");
     }
     // A wallet that was not read from the key store says nothing about the choice, and

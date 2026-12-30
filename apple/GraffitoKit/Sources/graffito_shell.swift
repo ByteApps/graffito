@@ -5795,7 +5795,8 @@ public func FfiConverterTypeNbkContactView_lift(_ buf: RustBuffer) throws -> Nbk
 public struct NbkContactsView: Equatable, Hashable {
     public var rows: [NbkContactRow]
     /**
-     * Instead of the rows when there is none.
+     * Instead of the rows when there is none. With rows it stands above them: the contacts of before
+     * were lost, and these are new. Until the next unlock.
      */
     public var empty: NbkNotice
     public var addButton: String
@@ -5804,7 +5805,8 @@ public struct NbkContactsView: Equatable, Hashable {
     // declare one manually.
     public init(rows: [NbkContactRow], 
         /**
-         * Instead of the rows when there is none.
+         * Instead of the rows when there is none. With rows it stands above them: the contacts of before
+         * were lost, and these are new. Until the next unlock.
          */empty: NbkNotice, addButton: String) {
         self.rows = rows
         self.empty = empty
@@ -6066,6 +6068,9 @@ public struct NbkFasterView: Equatable, Hashable {
     public var sameText: String
     public var warnings: [NbkWarning]
     public var reviewButton: String
+    /**
+     * As [`NbkWriteView::can_review`].
+     */
     public var canReview: Bool
     public var refused: NbkRefused?
     public var refusedNotice: NbkNotice
@@ -6084,7 +6089,10 @@ public struct NbkFasterView: Equatable, Hashable {
          */costs: NbkCosts, 
         /**
          * "Only the fee changes. The text and who gets it stay the same."
-         */sameText: String, warnings: [NbkWarning], reviewButton: String, canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice) {
+         */sameText: String, warnings: [NbkWarning], reviewButton: String, 
+        /**
+         * As [`NbkWriteView::can_review`].
+         */canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice) {
         self.number = number
         self.name = name
         self.id = id
@@ -7183,7 +7191,8 @@ public struct NbkOwnCardView: Equatable, Hashable {
     public var waits: [NbkStillWaits]
     public var refused: NbkNoCard?
     /**
-     * Why there is nothing to share: it waits, or it was refused.
+     * Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+     * saved, and the question is there still.
      */
     public var notice: NbkNotice
     /**
@@ -7252,7 +7261,8 @@ public struct NbkOwnCardView: Equatable, Hashable {
          * All that it waits for.
          */waits: [NbkStillWaits], refused: NbkNoCard?, 
         /**
-         * Why there is nothing to share: it waits, or it was refused.
+         * Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+         * saved, and the question is there still.
          */notice: NbkNotice, 
         /**
          * "Make a contact card…", "Record it again…". Empty: not offered.
@@ -8086,12 +8096,19 @@ public struct NbkRecordCardView: Equatable, Hashable {
      */
     public var reviewButton: String
     /**
-     * [`Self::may_review`]
+     * [`Self::may_review`]. True with a `refused`: the last review failed for that reason, and the
+     * same card can be reviewed again.
      */
     public var canReview: Bool
     public var refused: NbkNoCard?
     public var refusedNotice: NbkNotice
     public var question: NbkCardQuestion
+    /**
+     * `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
+     * beside it. Asked after `question`, before anything is signed, and answered with
+     * `NbkAction::Answer` and an empty id, as on the page of writing.
+     */
+    public var payAgain: NbkQuestion
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8119,8 +8136,14 @@ public struct NbkRecordCardView: Equatable, Hashable {
          * "Publish card…" or "Review new card".
          */reviewButton: String, 
         /**
-         * [`Self::may_review`]
-         */canReview: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion) {
+         * [`Self::may_review`]. True with a `refused`: the last review failed for that reason, and the
+         * same card can be reviewed again.
+         */canReview: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion, 
+        /**
+         * `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
+         * beside it. Asked after `question`, before anything is signed, and answered with
+         * `NbkAction::Answer` and an empty id, as on the page of writing.
+         */payAgain: NbkQuestion) {
         self.number = number
         self.name = name
         self.which = which
@@ -8139,6 +8162,7 @@ public struct NbkRecordCardView: Equatable, Hashable {
         self.refused = refused
         self.refusedNotice = refusedNotice
         self.question = question
+        self.payAgain = payAgain
     }
 
     
@@ -8174,7 +8198,8 @@ public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
                 canReview: FfiConverterBool.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
-                question: FfiConverterTypeNbkCardQuestion.read(from: &buf)
+                question: FfiConverterTypeNbkCardQuestion.read(from: &buf), 
+                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf)
         )
     }
 
@@ -8197,6 +8222,7 @@ public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
         FfiConverterOptionTypeNbkNoCard.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
+        FfiConverterTypeNbkQuestion.write(value.payAgain, into: &buf)
     }
 }
 
@@ -8959,7 +8985,8 @@ public func FfiConverterTypeNbkStays_lift(_ buf: RustBuffer) throws -> NbkStays 
  * Page of the review of a contact card, a step inside the notebook, or the end of it
  * (`Route::NbkStepReview`). `review` has the facts, read from the signed bytes as on
  * `Route::NbkReview`, and says at each field what is not. Its own button is always empty: this page
- * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`.
+ * is sent with `NbkAction::SendStep`, never with `NbkAction::Send`. The question on `review`
+ * (`NbkAsk::HighFee`) is answered with `NbkAction::Answer` and the id of `review`.
  */
 public struct NbkStepReviewView: Equatable, Hashable {
     public var review: NbkReviewView
@@ -9614,7 +9641,8 @@ public struct NbkWriteView: Equatable, Hashable {
      */
     public var reviewButton: String
     /**
-     * False: the button is off, and `refused_notice` says why.
+     * False: the button is off, and `refused_notice` says why. True with a `refused`: the last
+     * review failed for that reason, and the same note can be reviewed again.
      */
     public var canReview: Bool
     public var refused: NbkRefused?
@@ -9672,7 +9700,8 @@ public struct NbkWriteView: Equatable, Hashable {
          * "Review private note" or "Review public note", and "Preparing…" while it is signed.
          */reviewButton: String, 
         /**
-         * False: the button is off, and `refused_notice` says why.
+         * False: the button is off, and `refused_notice` says why. True with a `refused`: the last
+         * review failed for that reason, and the same note can be reviewed again.
          */canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice, question: NbkQuestion) {
         self.number = number
         self.name = name
@@ -13205,7 +13234,8 @@ public struct UiView: Equatable, Hashable {
     /**
      * `in`. The detail of Settings' info hint for the row, with the risk: there while the
      * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
-     * Empty on the first-run pages. When it is non-empty the row has no supporting text:
+     * While it is off for a missing screen lock the detail never asks to turn it off.
+     * Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
      * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
      * with it.
      */
@@ -13277,14 +13307,22 @@ public struct UiView: Equatable, Hashable {
     /**
      * `in`. A copy of the key saved on this phone may be in this phone's Google backup,
      * also while the switch shows off: for the question before an erase. Unknown counts
-     * as true, and so does a backup that is only paused: the copy was removed because the
-     * screen lock is gone, and the choice is still on. False: without Google's backup; with no wallet open; for a lost key, whose
-     * copy an erase leaves alone; and once a read showed no entry, a removed one or
-     * another key's, with no store about this key open. After a removal the copy online
-     * goes with the phone's next backup, which nobody can see. True is no promise that an
-     * erase removes it: a copy that Graffito can't read stays.
+     * as true, and so does a copy that was removed on this phone, by the owner or because
+     * the screen lock is gone: the one online goes with the phone's next backup, which
+     * nobody can see. False: without Google's backup; with no wallet open; for a lost key,
+     * whose copy an erase leaves alone; and once a read showed no copy of this key, with
+     * no store about it open and none removed here. True is no promise that an erase
+     * removes it: a copy that Graffito can't read stays, and so does the one of a saved
+     * key that doesn't open.
      */
     public var cloudBackupCopyMayBeThere: Bool
+    /**
+     * `in`. Native-only, Android. True while `status` says that a confirmed erase failed
+     * before it removed anything: an error, so its line has the error icon. Derived from
+     * `status`, so it clears when that is cleared or replaced. False says nothing about any
+     * other status: not that it is no error.
+     */
+    public var statusEraseFailed: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -13645,7 +13683,8 @@ public struct UiView: Equatable, Hashable {
         /**
          * `in`. The detail of Settings' info hint for the row, with the risk: there while the
          * owner's CHOICE is on, also when the switch shows off (not ready, no screen lock).
-         * Empty on the first-run pages. When it is non-empty the row has no supporting text:
+         * While it is off for a missing screen lock the detail never asks to turn it off.
+         * Its paragraphs are parted by an empty line. Empty on the first-run pages. When it is non-empty the row has no supporting text:
          * `cloud_backup_note` is the hint's own, and the icon of `cloud_backup_removing` goes
          * with it.
          */cloudBackupInfo: String, 
@@ -13703,13 +13742,20 @@ public struct UiView: Equatable, Hashable {
         /**
          * `in`. A copy of the key saved on this phone may be in this phone's Google backup,
          * also while the switch shows off: for the question before an erase. Unknown counts
-         * as true, and so does a backup that is only paused: the copy was removed because the
-         * screen lock is gone, and the choice is still on. False: without Google's backup; with no wallet open; for a lost key, whose
-         * copy an erase leaves alone; and once a read showed no entry, a removed one or
-         * another key's, with no store about this key open. After a removal the copy online
-         * goes with the phone's next backup, which nobody can see. True is no promise that an
-         * erase removes it: a copy that Graffito can't read stays.
-         */cloudBackupCopyMayBeThere: Bool) {
+         * as true, and so does a copy that was removed on this phone, by the owner or because
+         * the screen lock is gone: the one online goes with the phone's next backup, which
+         * nobody can see. False: without Google's backup; with no wallet open; for a lost key,
+         * whose copy an erase leaves alone; and once a read showed no copy of this key, with
+         * no store about it open and none removed here. True is no promise that an erase
+         * removes it: a copy that Graffito can't read stays, and so does the one of a saved
+         * key that doesn't open.
+         */cloudBackupCopyMayBeThere: Bool, 
+        /**
+         * `in`. Native-only, Android. True while `status` says that a confirmed erase failed
+         * before it removed anything: an error, so its line has the error icon. Derived from
+         * `status`, so it clears when that is cleared or replaced. False says nothing about any
+         * other status: not that it is no error.
+         */statusEraseFailed: Bool) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
@@ -13839,6 +13885,7 @@ public struct UiView: Equatable, Hashable {
         self.restoreRefused = restoreRefused
         self.restoreConfirming = restoreConfirming
         self.cloudBackupCopyMayBeThere = cloudBackupCopyMayBeThere
+        self.statusEraseFailed = statusEraseFailed
     }
 
     
@@ -13985,7 +14032,8 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 restoreNetworks: FfiConverterSequenceString.read(from: &buf), 
                 restoreRefused: FfiConverterString.read(from: &buf), 
                 restoreConfirming: FfiConverterBool.read(from: &buf), 
-                cloudBackupCopyMayBeThere: FfiConverterBool.read(from: &buf)
+                cloudBackupCopyMayBeThere: FfiConverterBool.read(from: &buf), 
+                statusEraseFailed: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -14119,6 +14167,7 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterString.write(value.restoreRefused, into: &buf)
         FfiConverterBool.write(value.restoreConfirming, into: &buf)
         FfiConverterBool.write(value.cloudBackupCopyMayBeThere, into: &buf)
+        FfiConverterBool.write(value.statusEraseFailed, into: &buf)
     }
 }
 
@@ -16505,6 +16554,13 @@ public enum ImportKeyAction: Equatable, Hashable {
      * Slint callback `paste-import`.
      */
     case pasteImport
+    /**
+     * The import field lost the focus, or the user closed the keyboard over
+     * it. Native only (no Slint callback). It changes no text and answers
+     * nothing; with the new notebooks on, the feedback may then say that
+     * eight words may be a card's check words.
+     */
+    case importFieldLeft
 
 
 
@@ -16538,6 +16594,8 @@ public struct FfiConverterTypeImportKeyAction: FfiConverterRustBuffer {
         
         case 5: return .pasteImport
         
+        case 6: return .importFieldLeft
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -16566,6 +16624,10 @@ public struct FfiConverterTypeImportKeyAction: FfiConverterRustBuffer {
         
         case .pasteImport:
             writeInt(&buf, Int32(5))
+        
+        
+        case .importFieldLeft:
+            writeInt(&buf, Int32(6))
         
         }
     }
@@ -17349,9 +17411,9 @@ public enum NbkAction: Equatable, Hashable {
     case send(String
     )
     /**
-     * `NbkReviewView::id` of the page with the question (empty on the page of writing, which has
-     * no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
-     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send`.
+     * `NbkReviewView::id` of the page with the question (empty on the page of writing and on that to
+     * record a card, which have no id yet), its `NbkQuestion::ask`, and the answer. An answer for another review or to
+     * another question does nothing. It NEVER sends: after a yes the owner still taps `Send` or `SendStep`.
      */
     case answer(String,NbkAsk,NbkAnswer
     )
@@ -18481,7 +18543,7 @@ public enum NbkAnswer: Equatable, Hashable {
     
     /**
      * Nothing is sent. After `NoLongerPrivate` the draft stays private and cannot be reviewed.
-     * After the other two the review is closed and what was signed is dropped: back to the page it
+     * After the other three the review is closed and what was signed is dropped: back to the page it
      * came from, with the draft as it was. The lost payment stays in `NbkView::lost`, and the next
      * review asks again. On a review of `NbkReviewOf::SendAgain` only the new bytes are dropped:
      * see there.
@@ -18494,7 +18556,7 @@ public enum NbkAnswer: Equatable, Hashable {
     case askForCard
     case makePublic
     /**
-     * "I understand"
+     * "I understand": to `FirstPublicNote` and `HighFee`.
      */
     case understood
     /**
@@ -18604,9 +18666,13 @@ public enum NbkAsk: Equatable, Hashable {
      */
     case firstPublicNote
     /**
-     * A payment was lost and may still arrive.
+     * A payment was lost and may still arrive. Also on the page to record a card.
      */
     case payAgain
+    /**
+     * The fee of the review is 500 sat/vB or more. After `FirstPublicNote`, if both are asked.
+     */
+    case highFee
 
 
 
@@ -18636,6 +18702,8 @@ public struct FfiConverterTypeNbkAsk: FfiConverterRustBuffer {
         
         case 4: return .payAgain
         
+        case 5: return .highFee
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -18658,6 +18726,10 @@ public struct FfiConverterTypeNbkAsk: FfiConverterRustBuffer {
         
         case .payAgain:
             writeInt(&buf, Int32(4))
+        
+        
+        case .highFee:
+            writeInt(&buf, Int32(5))
         
         }
     }

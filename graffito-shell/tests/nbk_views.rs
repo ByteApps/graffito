@@ -425,7 +425,7 @@ fn questions_have_a_way_back() {
             }
         }
     }
-    assert_eq!(seen, [NbkAsk::NoLongerPrivate, NbkAsk::FirstPublicNote, NbkAsk::PayAgain]);
+    assert_eq!(seen, [NbkAsk::NoLongerPrivate, NbkAsk::FirstPublicNote, NbkAsk::HighFee, NbkAsk::PayAgain]);
     let pay = fixture("nbk-review-pay-again").unwrap().nbk_review;
     assert!(pay.question.title == "Both could go through" && pay.question.text.contains("may still arrive"));
 }

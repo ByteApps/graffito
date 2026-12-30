@@ -2,7 +2,14 @@
 //!
 //! It decides for whom a private note is sealed and who counts as compared, so it is
 //! authenticated as a whole like a book: with the [`BookKey`] of notebook 0, and the kind
-//! `nbk-cards`, which no book has. An OLDER file of the same phrase passes, as with a book.
+//! `nbk-cards`, which no book has.
+//!
+//! An OLDER copy of the file passes: it was right once, and nothing in it or beside it says that a
+//! newer one was written. Whoever can write to the folder of this app can put one back. Then the
+//! contacts are those of that day. Somebody who was removed is there again. A card that was replaced
+//! since is in use, and counts as compared if it did then. What was found later is forgotten: that a
+//! next card was not accepted, and that a chain is over. The next refresh finds these two again, if
+//! the server shows them. Nobody gets in who was never accepted, and no card that the owner never had.
 //!
 //! Each contact is written with its cards and its [`Trust`], all contacts in one write: one is
 //! wrong without the other. Before that, the reader of the next start reads those bytes.
@@ -81,7 +88,7 @@ struct SavedCard {
 pub fn clean_contact_name(typed: &str) -> Option<String> {
     let name = typed.trim();
     // Also what turns the direction of a text around: a name could then read like another one.
-    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
     let good = !name.is_empty() && name.chars().count() <= MAX_CONTACT_NAME && !name.contains(hidden);
     good.then(|| name.to_owned())
 }

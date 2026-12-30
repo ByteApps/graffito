@@ -10,24 +10,24 @@ use app_core::notebook_account::RECEIVE;
 use app_core::notebook_confirm::{Facts as Signed, Paid};
 use app_core::notebook_pay::{pay, After};
 use app_core::notebook_send::{Prepared, Writer};
-use app_core::notebook_store::ToSend;
+use app_core::notebook_store::{Agreed, ToSend};
 use app_core::notes_core::note_format::build::{FeeRate, MIN_CHANGE};
 use app_core::notes_core::note_format::card::CardHash;
-use app_core::notes_core::note_format::card_record::{Present, Recorded, WrittenCard};
-use app_core::notes_core::note_format::contact::PlacedCard;
+use app_core::notes_core::note_format::card_record::{Recorded, WrittenCard};
+use app_core::notes_core::note_format::parse::Txid;
 
 use super::super::nbk_card_facts::{contacts_see, no_card, own_chain, still_waits};
 use super::super::nbk_facts::place;
 use super::super::nbk_review::{page, Beside};
 use super::acts::good_book;
-use super::send::{drop_ready, rates, why_not, with_writer_and_cards, Ready};
+use super::send::{drop_ready, not_agreed, rates, why_not, with_writer_and_cards, Ready};
 use super::*;
 use crate::copy::notebooks_cards as text;
 use crate::copy::notebooks_write::after_text;
 use crate::secret::Secret;
 use crate::view::*;
 
-/// What was signed: only [`Self::send`] gives the bytes.
+/// What was signed: only [`Self::send_agreed`] gives the bytes.
 pub(super) enum Made {
     Note(Prepared),
     /// Its own `send` also looks at the setting of the sender proof.
@@ -42,10 +42,10 @@ impl Made {
         }
     }
 
-    pub fn send(self, book: &mut Book, keys: &NotebookKeys) -> Result<ToSend, StoreError> {
+    pub fn send_agreed(self, book: &mut Book, keys: &NotebookKeys, agreed: &Agreed<'_>) -> Result<ToSend, StoreError> {
         match self {
-            Made::Note(made) => made.send(book, keys),
-            Made::Card(made) => made.send(book, keys),
+            Made::Note(made) => made.send_agreed(book, keys, agreed),
+            Made::Card(made) => made.send_agreed(book, keys, agreed),
         }
     }
 
@@ -78,6 +78,8 @@ pub(in crate::app) struct NewCardWanted {
     pub proof: bool,
     /// The gone cards that the owner saw and said yes to.
     pub despite: Vec<CardHash>,
+    /// The lost ones beside which the owner said yes to paying.
+    pub agreed: Vec<Txid>,
 }
 
 impl OwnCardPage {
@@ -89,14 +91,6 @@ impl OwnCardPage {
         let view = NbkOwnCardView { number, state, notice, record_button: button.into(), refused: Some(why), ..Default::default() };
         OwnCardPage { view, hash: None, file: Vec::new() }
     }
-}
-
-/// The present card and where it is, as it goes into a file.
-fn present(book: &Book) -> Option<(CardHash, PlacedCard)> {
-    let Present::Card(present) = book.cards().present() else { return None };
-    let (card, origin) = (present.card().card().clone(), *present.origin());
-    let hash = card.hash(&origin);
-    Some((hash, PlacedCard { card, origin, carrier: *book.carrier(&hash)? }))
 }
 
 fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState, book: &Book) -> OwnCardPage {
@@ -111,7 +105,7 @@ fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState,
         Ok(HandOver::Ready(card)) => {
             let (form, link) = match card.form {
                 Form::Pointer(link) => (NbkCardForm::Whole, link),
-                Form::File { link, .. } => (NbkCardForm::Hash, link),
+                Form::File { link } => (NbkCardForm::Hash, link),
             };
             let qr: Vec<_> = Some(crate::qr::qr_matrix(&link)).filter(|qr| *qr != Default::default()).into_iter().collect();
             let offers_whole = form == NbkCardForm::Hash;
@@ -132,8 +126,7 @@ fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState,
                 publish_text: if offers_whole { text::PUT_ON_BITCOIN_TEXT.into() } else { String::new() },
                 ..Default::default()
             };
-            let (hash, file) = present(book).map_or((None, Vec::new()), |(hash, card)| (Some(hash), card.to_file()));
-            OwnCardPage { view, hash, file }
+            OwnCardPage { view, hash: Some(card.hash), file: card.file }
         }
     };
     let view = &mut page.view;
@@ -239,6 +232,7 @@ impl Open {
 
     fn make_card(&self, server: &Server<'_>, wanted: NewCardWanted) -> Result<Result<NbkStepReviewView, NbkNoCard>, Trouble> {
         let number = wanted.number;
+        self.was_told(number, &wanted.agreed)?;
         self.look_at(server, number, false)?;
         let net = self.net(server);
         let [_, normal, _] = rates(&net.fee_rates().map_err(|why| self.failed(why))?);
@@ -262,6 +256,10 @@ impl Open {
         let (material, around) = (self.material()?, self.around(number, &[], None)?);
         self.outside(number, |held| {
             drop_ready(held, None);
+            // Also the same card once more is paid anew.
+            if let Some(why) = not_agreed(good_book(held)?.1, &wanted.agreed, true) {
+                return Ok(Err(NbkNoCard::Refused { why }));
+            }
             let made = with_writer_and_cards(&net, &material, held, &around, &[], |from, own, book| {
                 match engine::record_card(from, own, book, &new, rate) {
                     Err(NoCard::PayMailboxFirst(index)) => pay_first(from, book, index, rate).map(Made::Note),
@@ -282,7 +280,7 @@ impl Open {
                 highest: scan.transactions.values().filter_map(|tx| tx.height).max(),
                 brings_card: false,
                 paid_before: Vec::new(),
-                pays_again: false,
+                pays_again: !wanted.agreed.is_empty(),
                 first_public: false,
             };
             let (review, see) = match &made {
@@ -295,7 +293,7 @@ impl Open {
             };
             let view = NbkStepReviewView::of(review, see, None);
             let proof = good_book(held)?.1.proof().is_on();
-            held.ready = Some(Ready { turn: wanted.turn, made, proof });
+            held.ready = Some(Ready { turn: wanted.turn, made, proof, agreed: wanted.agreed });
             Ok(Ok(view))
         })
     }

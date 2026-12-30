@@ -139,7 +139,7 @@ fn bos_scan() -> &'static NotebookScan {
 fn bo_reads<'a>(net: &'a ChainClient<Named<'a>>, contacts: &'a [Contact]) -> Reader<'a, Named<'a>> {
     static BOOK: std::sync::OnceLock<AddressBook> = std::sync::OnceLock::new();
     let addresses = BOOK.get_or_init(|| AddressBook::new(keys(BO).notebook()).unwrap());
-    Reader { net, keys: keys(BO), own: &who(BO).own, scan: bos_scan(), addresses, contacts }
+    Reader { net, keys: keys(BO), own: &who(BO).own, scan: bos_scan(), addresses, contacts, others: &|_| false }
 }
 
 struct Looks {
@@ -247,9 +247,9 @@ fn a_first_card_goes_from_ana_to_bo() {
 
         let mut bo = Looks::new();
         let mut ways = vec![Given::Text(text_of(&given))];
-        if let Form::File { file, .. } = &given.form {
-            ways.push(Given::File(file));
-        }
+        // Also of one that is whole on the chain.
+        ways.push(Given::File(&given.file));
+        assert_eq!(given.hash, own.hash(&origin));
         for way in ways {
             let found = asks(bo.at(&world.server(), way, AS_NEW));
             assert_eq!((found.whose(), found.why(), found.same_keys()), (AS_NEW, WhyAsked::NewContact, false));
@@ -524,6 +524,47 @@ fn a_card_that_is_not_written_down_is_not_sent() {
     assert!(app.book.journal().is_empty() && app.open_again().cards().cards().next().is_none());
 }
 
+/// A card goes through the same questions as a note: a loss that it would go beside, and a high fee.
+#[test]
+fn a_card_needs_the_same_yes_as_a_note() {
+    let mut world = World::new();
+    for n in 2..4 {
+        world.funding(n, vec![notes_core::tx::TxOut { value: 900_000, script_pubkey: script(ANA, RECEIVE, 1) }], Some((150, 1)));
+    }
+    let mut app = App::new(ANA);
+    let own = &who(ANA).own;
+    // A payment that was given up, and the person was told.
+    let now = Now::of(&world, &mut app);
+    let lost = now.write(&mut app, &public("lost")).unwrap();
+    let spent: Vec<_> = lost.facts().inputs().iter().map(|input| input.outpoint).collect();
+    let bytes = lost.send(&mut app.book, keys(ANA)).unwrap().into_bytes();
+    let lost = ParsedTx::parse(&bytes).unwrap().txid();
+    app.book.give_up(keys(ANA), lost).unwrap();
+    app.book.told(keys(ANA), &[lost]).unwrap();
+
+    let mut now = Now::of(&world, &mut app);
+    now.scan.coins.retain(|found| !spent.contains(&found.coin.outpoint)); // it takes another coin
+    let make = |app: &mut App| now.with(app, |writer, book| record_card(writer, own, book, &NEXT, rate(600))).unwrap();
+    let id_of = |made: &PreparedCard| crate::chain::places::txid_from_hex(made.facts().txid()).unwrap();
+    let beside = [lost];
+    for (yes, high, why) in [
+        (&[][..], true, StoreError::LostNotAgreed),
+        (&beside[..], false, StoreError::HighFeeNotAgreed),
+    ] {
+        let made = make(&mut app);
+        let agreed = Agreed { lost: yes, high_fee: high.then(|| id_of(&made)) };
+        assert_eq!(made.send_agreed(&mut app.book, keys(ANA), &agreed).unwrap_err(), why);
+        assert!(app.book.journal().is_empty() && app.book.cards().cards().next().is_none());
+        assert_eq!(app.book.addresses().pending_change().count(), 0);
+    }
+    let made = make(&mut app);
+    assert_eq!(made.send(&mut app.book, keys(ANA)).unwrap_err(), StoreError::LostNotAgreed);
+    let made = make(&mut app);
+    let agreed = Agreed { lost: &beside, high_fee: Some(id_of(&made)) };
+    made.send_agreed(&mut app.book, keys(ANA), &agreed).unwrap();
+    assert!(app.book.lost().is_empty() && app.open_again().cards().cards().count() == 1);
+}
+
 // --- a card that is held ---
 
 #[test]
@@ -669,7 +710,7 @@ fn contacts_see_what_the_owner_was_told() {
         let followed = bo.follows(&server, 7);
         // The same card once more moves to the later record, and nobody is asked.
         let without_asking = told == by_itself || told == ContactsSee::NothingNew;
-        assert_eq!(followed.takes.is_some(), without_asking, "{case}");
+        assert_eq!(followed.takes.is_some_and(|takes| !takes.cards().is_empty()), without_asking, "{case}");
         let looked = bo.at(&server, Given::Text(text_of(&given)), AS_ANA);
         match told {
             ContactsSee::TakesItsPlace { .. } | ContactsSee::NothingNew => {
@@ -755,7 +796,10 @@ fn after_a_break_the_card_is_recorded_before_a_private_note() {
     assert!(private_to_bo(&world, &mut app).is_ok());
     let mut bo = Looks::with(bo_holds);
     let followed = bo.follows(&world.server(), 7);
-    assert!(followed.chain == ContactChain::Broken && followed.takes.is_none());
+    assert_eq!(followed.chain, ContactChain::Broken);
+    // Nothing but that is saved.
+    let takes = followed.takes.unwrap();
+    assert!(takes.cards().is_empty() && takes.over == Some(Over::Broken) && !takes.stops);
 }
 
 /// The end of the notebook is no break.
@@ -770,6 +814,91 @@ fn after_the_end_contacts_are_asked() {
     let asks = asks(bo.at(&world.server(), Given::Text(text_of(&given)), AS_ANA));
     assert_eq!((asks.why(), asks.same_keys()), (WhyAsked::ChainEnded, true));
     assert_eq!(bo.follows(&world.server(), 7).chain, ContactChain::Ended);
+}
+
+/// A chain that is over stays so, whatever a server says later: until a person accepts a card by hand,
+/// also the same one once more, which has to be compared again.
+#[test]
+fn a_chain_that_is_over_is_remembered_until_a_card_by_hand() {
+    for (over, why) in [(Over::Broken, WhyAsked::ChainBroken), (Over::Ended, WhyAsked::ChainEnded)] {
+        let (mut world, mut app, first) = with_card(true);
+        let ana = world.placed(ANA, 0, &first);
+        let before = world.clone();
+        let (mut with_next, mut her_app, same) = with_card(true);
+        assert_eq!(first, same);
+        let (next, _) = records(&mut with_next, &mut her_app, &NEXT, Some((230, 1)));
+        match over {
+            Over::Broken => breaks(&mut world, &mut app, Some((210, 1))),
+            Over::Ended => { world.ends(ANA, Some((210, 1))); }
+        }
+        let mut bo = Looks::with(ana.clone());
+        bo.contacts[0].code_was_compared(&ana.card.hash(&ana.origin)).unwrap();
+        let earlier = bo.contacts.clone();
+        let late = Asks { whose: AS_ANA, card: ana.clone(), before: vec![], why, same_keys: true, of: Seen::of(&earlier) };
+
+        // Both ways find it, and it is saved with the contact.
+        refreshed(&world, &bo.contacts).1.take_over(&mut bo.contacts).unwrap();
+        let mut followed = Looks { contacts: earlier, walks: CardWalks::new() };
+        followed.follows(&world.server(), 7).takes.unwrap().put(&mut followed.contacts).unwrap();
+        assert!(followed.follows(&world.server(), 7).takes.is_none(), "it is known by now");
+        for contacts in [&bo.contacts, &followed.contacts] {
+            assert_eq!((contacts[0].chain_is_over(), contacts[0].is_compared()), (Some(over), true));
+        }
+        bo.contacts = saved_and_read(&bo.contacts);
+        let quiet = Server { no_spenders: true, ..world.server() };
+        for server in [&quiet, &before.server()] {
+            let mut bo_app = App::new(BO);
+            bo_app.contacts = bo.contacts.clone();
+            let state = bo_app.asks(&before.scan(BO), server);
+            assert!(Over::of(state.contacts[0].chain).is_none());
+            state.take_over(&mut bo.contacts).unwrap();
+            assert_eq!(bo.contacts[0].chain_is_over(), Some(over));
+        }
+        assert_eq!(late.by_hand(&mut bo.contacts), Err(Late), "a look from before it was over");
+
+        // The card in use once more: only when its chain is not over, to its end.
+        let looked = bo.at(&world.server(), Given::Card(&ana), AS_ANA);
+        assert!(matches!(looked, Ok(Looked::AlreadyHeld { contact: 7, in_use: true })), "{looked:?}");
+        bo.walks = CardWalks::new();
+        let looked = bo.at(&quiet, Given::Card(&ana), AS_ANA);
+        assert!(matches!(looked, Err(NotAccepted::Unfinished(_))), "{looked:?}");
+        let looked = bo.at(&before.server(), Given::Card(&ana), For::NewContact(8));
+        assert!(matches!(looked, Ok(Looked::AlreadyHeld { contact: 7, in_use: true })), "{looked:?}");
+        let again = asks(bo.at(&before.server(), Given::Card(&ana), AS_ANA));
+        assert_eq!((again.why(), again.same_keys(), again.card_hash()), (why, true, ana.card.hash(&ana.origin)));
+        let mut same = bo.contacts.clone();
+        again.by_hand(&mut same).unwrap();
+        assert!(same[0].cards.len() == 1 && same[0].trust == Trust::default(), "once, and to be compared");
+        let mut bo_app = App::new(BO);
+        bo_app.contacts = same.clone();
+        bo_app.sees(&before).take_over(&mut same).unwrap();
+        assert_eq!(same[0].chain_is_over(), None);
+
+        // The next card on that chain is not taken over without asking either.
+        let asked = asks(bo.at(&with_next.server(), Given::Transaction(next), AS_ANA));
+        assert_eq!(asked.why(), why);
+        asked.by_hand(&mut bo.contacts).unwrap();
+        assert_eq!((bo.held(7), bo.contacts[0].chain_is_over()), (vec![(0, true), (1, true)], None));
+    }
+}
+
+/// Another own notebook is as much the owner's as the one that looks.
+#[test]
+fn a_card_with_something_of_another_own_notebook_is_not_taken_over() {
+    let theirs = script(ANA2, RECEIVE, 3);
+    let (world, mut bo, [one, two]) = cys_next_names(theirs.clone());
+    let (server, others) = (world.server(), |card: &Card| card.mailbox_script() == theirs);
+    let net = ChainClient::new(Named("a", &server), NET);
+    let before = bo.contacts.clone();
+    let reader = Reader { others: &others, ..bo_reads(&net, &before) };
+    let looked = look_at_card(&reader, &mut bo.walks, Given::Transaction(one), AS_ANA);
+    assert_eq!(looked.unwrap_err(), NotAccepted::OwnMailbox);
+    let asked = asks(look_at_card(&reader, &mut bo.walks, Given::Transaction(two), AS_ANA));
+    assert_eq!((asked.why(), asked.before.len()), (WhyAsked::NotTaken(NotTaken::Ours), 0));
+    let followed = follow_contact(&reader, &mut bo.walks, 7).unwrap();
+    assert_eq!(followed.not_taken, Some(NotTaken::Ours));
+    followed.takes.unwrap().put(&mut bo.contacts).unwrap();
+    assert!(bo.contacts[0].is_stopped() && bo.contacts[0].cards.len() == 1);
 }
 
 // --- a card that comes in ---
@@ -1632,6 +1761,11 @@ fn compared_is_of_the_card_that_was_compared() {
     ] {
         read.trust = serde_json::from_str(text).unwrap();
         assert_eq!((read.is_compared(), read.is_stopped()), (false, stopped), "{text}");
+        assert_eq!(read.chain_is_over(), None, "{text}");
+    }
+    for (text, over) in [(r#""ended""#, Some(Over::Ended)), (r#""broken""#, Some(Over::Broken)), ("null", None), ("7", Some(Over::Broken))] {
+        let trust: Trust = serde_json::from_str(&format!(r#"{{"over":{text}}}"#)).unwrap();
+        assert_eq!(trust.over, over, "{text}");
     }
 }
 

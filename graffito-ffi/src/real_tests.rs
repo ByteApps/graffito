@@ -1827,6 +1827,8 @@ fn the_new_notebooks_are_offered_only_when_the_app_asks() {
     assert_eq!(f.app.nbk_list(), graffito_shell::NbkListView::default());
     f.app.shutdown();
     let dir = std::env::temp_dir().join(format!("graffito-ffi-nbk-{}", std::process::id()));
+    std::env::remove_var("APP_KEY"); // for Welcome, below; `f` holds the lock
+    mem_delete_key();
     let config = AppConfig {
         data_dir: dir.to_string_lossy().into_owned(),
         network: Some("regtest".into()),
@@ -1841,6 +1843,29 @@ fn the_new_notebooks_are_offered_only_when_the_app_asks() {
         assert!(std::time::Instant::now() < end, "never offered");
         std::thread::sleep(Duration::from_millis(10));
     }
+    // The hint about a card's check words comes through the real order of a paste.
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(std::time::Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let words = "shield aware surprise author amused stock exist game";
+    let hint = graffito_shell::copy::notebooks_cards::IMPORT_HAS_CHECK_WORDS;
+    let said = || app.import_key().import_feedback;
+    wait("terms", &|| app.route() == Route::Terms);
+    app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    wait("welcome", &|| on_welcome(&app) && !app.onboarding().welcome_busy);
+    app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
+    wait("import", &|| app.route() == Route::ImportKey);
+    *f.host.clipboard.lock().unwrap() = Some(words.into());
+    app.dispatch(Action::ImportKey(ImportKeyAction::PasteImport));
+    wait("the hint after a paste", &|| said() == hint);
+    app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from(words))));
+    wait("no hint for what is typed", &|| said() == "8 of 12 words");
+    app.dispatch(Action::ImportKey(ImportKeyAction::ImportFieldLeft));
+    wait("the hint after leaving", &|| said() == hint);
     app.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }

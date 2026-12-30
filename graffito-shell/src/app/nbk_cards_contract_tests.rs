@@ -141,10 +141,10 @@ fn own_card(found: &cards::HandOver, key: &str, accepted: bool) -> NbkOwnCardVie
     let mut page = NbkOwnCardView { number: 0, name: "Diary".into(), ..Default::default() };
     match found {
         cards::HandOver::Ready(ready) => {
-            let cards::ToHandOver { form, code, number, name, has_promise, made_here, place: at } = &**ready;
+            let cards::ToHandOver { form, file: _, hash: _, code, number, name, has_promise, made_here, place: at } = &**ready;
             let (form, link) = match form {
                 cards::Form::Pointer(link) => (NbkCardForm::Whole, link),
-                cards::Form::File { file: _, link } => (NbkCardForm::Hash, link),
+                cards::Form::File { link } => (NbkCardForm::Hash, link),
             };
             page.state = NbkOwnCardState::Ready;
             (page.form, page.link) = (form, link.as_str().into());
@@ -455,6 +455,8 @@ fn a_card_is_shared_only_when_it_is_in_a_block_and_known_to_be_the_owners() {
     let ready = |form, made_here, accepted| {
         let to = cards::ToHandOver {
             form,
+            file: vec![1],
+            hash: [1; 32],
             code: ["one", "two", "three", "four", "five", "six", "seven", "eight"],
             number: 1,
             name: "Sam".into(),
@@ -464,7 +466,7 @@ fn a_card_is_shared_only_when_it_is_in_a_block_and_known_to_be_the_owners() {
         };
         own_card(&cards::HandOver::Ready(Box::new(to)), &key, accepted)
     };
-    let link = || cards::Form::File { file: vec![1], link: "the long link".into() };
+    let link = || cards::Form::File { link: "the long link".into() };
     let page = ready(link(), true, false);
     assert!(page.can_share && page.form == NbkCardForm::Hash && page.link.as_str() == "the long link");
     assert_eq!((page.words.words.len(), page.place), (8, NbkPlace::InBlock { height: 9, confirmations: None }));

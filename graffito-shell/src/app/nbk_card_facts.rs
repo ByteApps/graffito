@@ -95,6 +95,13 @@ pub(super) fn contacts_see(see: engine::ContactsSee) -> NbkContactsSee {
     }
 }
 
+pub(super) fn chain_over(over: engine::Over) -> NbkContactChain {
+    match over {
+        engine::Over::Broken => NbkContactChain::Broken,
+        engine::Over::Ended => NbkContactChain::Ended,
+    }
+}
+
 pub(super) fn contact_chain(chain: ContactChain) -> NbkContactChain {
     match chain {
         ContactChain::Checked => NbkContactChain::Checked,

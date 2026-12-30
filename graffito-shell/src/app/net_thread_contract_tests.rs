@@ -38,13 +38,14 @@ const KNOWN_BLOCKING: &[(&str, &str, &str, &str)] = &[
     ("pending.rs", "open_client_watched", "open_client(", "constructor wrapper; every caller is checked on its own"),
     ("nbk_work.rs", "tx_places", ".tx_places(", "`Asked` hands the call on, whoever makes it"),
     ("nbk_work.rs", "answers", ".tx_places(", "part of the job that `look_at_notebooks` gives to the scan lane"),
-    ("nbk_work.rs", "asked", ".tx_places(", "part of the same job, only called by `answers`"),
-    ("nbk_work.rs", "asked", ".fetch_tx_hex(", "part of the same job, only called by `answers`"),
-    ("nbk_work.rs", "asked", ".who_spent(", "part of the same job, only called by `answers`"),
     ("nbk_send.rs", "get_ready_to_write", ".fee_rates(", "a job that `look_at_notebooks` gives to the scan lane"),
     ("nbk_send.rs", "make", ".fee_rates(", "part of `Job::Review`, likewise"),
     ("nbk_own.rs", "make_card", ".fee_rates(", "part of `Job::ReviewCard`, likewise"),
     ("nbk_write.rs", "give_to_server", "open_client(", "in what `beside` runs on a thread of its own"),
+    ("nbk_work.rs", "none_is_there", ".tx_places(", "part of the same job, only called by `take_into` behind `answers`"),
+    ("nbk_work.rs", "spenders", ".who_spent(", "part of the same job, only called by `answers` and `none_is_there`"),
+    ("nbk_work.rs", "took", ".tx_places(", "part of the same job, only called by `answers`"),
+    ("nbk_work.rs", "took", ".fetch_tx_hex(", "part of the same job, only called by `answers`"),
 ];
 
 type Found = (String, usize, String, &'static str);
