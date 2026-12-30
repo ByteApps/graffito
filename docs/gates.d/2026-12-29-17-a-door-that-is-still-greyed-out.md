@@ -1,0 +1,1 @@
+- 2026-12-29: an emulator test tapped "Import" on Welcome while the shell still looked for a saved key; the button was greyed out, the tap did nothing and the merge queue failed. `settledClick` waits until a door of Welcome is open. A test that taps right after a launch waits for the control, not only for the route.

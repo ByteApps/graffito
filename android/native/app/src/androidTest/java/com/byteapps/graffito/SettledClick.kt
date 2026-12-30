@@ -1,6 +1,8 @@
 package com.byteapps.graffito
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.performClick
@@ -26,6 +28,7 @@ fun SemanticsNodeInteraction.settledClick(rule: ComposeTestRule): SemanticsNodeI
     if (!quiet) TestEnv.awaitInputTargetStable()
     android.util.Log.i("FlowTiming", "settledClick path=${if (quiet) "fast" else "settle"}")
     try { performScrollTo() } catch (e: AssertionError) { /* not in a scroll container */ }
+    awaitOpenDoor(rule)
     val t0 = System.currentTimeMillis()
     var last: Rect? = null
     var since = t0
@@ -38,6 +41,23 @@ fun SemanticsNodeInteraction.settledClick(rule: ComposeTestRule): SemanticsNodeI
     }
     return performClick()
 }
+
+/**
+ * The doors of Welcome are greyed out while the shell looks for a saved key, and a tap on one then does nothing: that was
+ * SavedWalletCreateGuardTest in the merge queue, 0.3 s too early. So a door is waited for, up to [DOOR_WAIT_MS], and then
+ * tapped anyway. Only the doors: some tests tap other disabled controls on purpose.
+ */
+private fun SemanticsNodeInteraction.awaitOpenDoor(rule: ComposeTestRule) {
+    val t0 = System.currentTimeMillis()
+    while (System.currentTimeMillis() - t0 < DOOR_WAIT_MS) {
+        val config = try { fetchSemanticsNode().config } catch (e: Throwable) { return }
+        if (config.getOrNull(SemanticsProperties.TestTag)?.startsWith("onboarding.door") != true || !config.contains(SemanticsProperties.Disabled)) return
+        Thread.sleep(50)
+        rule.waitForIdle()
+    }
+}
+
+private const val DOOR_WAIT_MS = 10_000L
 
 /** When the keyboard was last seen up (a hide animation outlives the "shown" flag): until 3 s later, always settle. */
 private var imeSeenAt = 0L
