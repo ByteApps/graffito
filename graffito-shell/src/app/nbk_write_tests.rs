@@ -1312,12 +1312,11 @@ fn a_lock_while_a_send_has_the_vault_leaves_no_key() {
         assert_eq!(open.kept(), Some(1));
         let disk = hold_disk();
         c.app.tap(NbkAction::Send(id));
-        c.until("it waits for the disk", |_| open.kept().is_none());
+        c.until("it waits for the disk", |_| open.waits_for_the_disk());
         c.leaves();
         assert_eq!(open.kept(), None, "the lock waited");
         drop(disk);
-        c.until("the write ends", |_| open.kept().is_some());
-        assert_eq!(open.kept(), Some(0));
+        c.until("the write ends, and no key is left", |_| open.kept() == Some(0));
         if erase {
             c.erases();
         }

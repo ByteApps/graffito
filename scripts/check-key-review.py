@@ -658,6 +658,9 @@ KEY_NAMES_RS = (
     "from_bip86", "entropy_to_indices", "entropy_to_mnemonic", "mnemonic_to_seed", "Xprv", "to_xprv", "derive_hardened",
     "derive_path", "seed_mnemonic", "seed_master", "derive_leaf", "derive_spending_leaf", "taproot_tweak_seckey",
     "MlKemSecret",
+    # app_core::notebook_store::Contacts and graffito-shell's nbk_people.rs: a card is accepted or called compared
+    # (`Contacts::accept` is matched with its context in KEY_CALL_TERMS_RS)
+    "code_was_compared", "people_say", "accept_card",
     # notes_core::note_format::self_note
     "SelfNoteKey", "seal_self_note", "open_self_note", "PrivateText",
     # notes_core::note_format::xwing, own_cards, contact_note, inner, sender
@@ -702,6 +705,8 @@ KEY_CALL_TERMS_RS = re.compile("|".join([
     r"\bpassphrase\s+as\s+\w+\s*[;,}]",
     # the cloud backup's fields in config.json, in code or as the name of a value
     r"\bkey_backup_\w+|\bkey_cloud_backup\b",
+    # a card is accepted for a contact: for it a private note is sealed
+    r"\bContacts\s*(?:>\s*)?::\s*accept\b|\b(?:people|contacts)\s*\.\s*accept\s*\(",
     r"\b(?:%s)\b" % "|".join(KEY_NAMES_RS),
 ]))
 
@@ -2074,6 +2079,8 @@ def self_test():
                 for line in ("    let x = st.%s;" % name, '    config.remove("%s");' % name):
                     code, out = kc({"graffito-shell/src/app/new.rs": line + "\n"})
                     expect("key-call: %r is a problem" % line, (code, name in out), (1, True))
+            for line in ("let (s, _) = listener.accept()?;", "    contacts.accepted();", "let accept_cards = 1;", "// people.accept(asks)"):
+                expect("key-call: %r accepts no card" % line, kc({"src/a.rs": line + "\n"})[0], 0)
             for line in ("use graffito_shell::app::x::{cloud_backup_clear as c};", "    let ok = presence_gate(p);", "    let f = BackupFields::load(&v);",
                          "    let id = backup_id(&t);", "    let t = key_text(r);", "    remove_invalidated_key(a)?;"):
                 expect("key-call: %r in an unlisted shell file is a problem" % line, kc({"graffito-shell/src/view/new.rs": line + "\n"})[0], 1)
@@ -2200,6 +2207,10 @@ def self_test():
                     ("    let _ = State::r#activate(st, &m, false);", "activate"),
                     ("    let _ = st.r#keys.r#material.is_some();", "keys.material"),
                     ("    r#boot_keys::unlock_gated(ctx);", "boot_keys"),
+                    ("    open.change_people(|people| people.accept(*asks, name, true));", "people.accept("),
+                    ("    let id = contacts .accept(asks, name, false)?;", "contacts .accept("),
+                    ("    let f = Contacts::accept;", "Contacts::accept"),
+                    ("    let f = <Contacts>::accept;", "Contacts>::accept"),
                     ("    boot_keys::r#unlock_saved(ctx, st.asks_to_unlock());", "boot_keys")):
                 n, out = with_line(line)
                 expect("driver: %r is a problem, as %r" % (line.strip(), term),

@@ -24,6 +24,7 @@ use app_core::notebook_state::{
 use app_core::notebook_store::{
     Answer, Book, Contacts, Files, Index, IndexRow, Missing, Opened, Read, Restoring, Slot, StoreError, WhyRestore,
 };
+use app_core::notes_core::note_format::card::Card;
 use app_core::notes_core::note_format::own_cards::OwnCards;
 use app_core::notes_core::note_format::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use app_core::notes_core::Network;
@@ -337,6 +338,9 @@ struct Vault {
 struct Alive {
     over: AtomicBool,
     cell: WeakCell,
+    /// How many wait for the disk now. Only tests ask. Not `cfg(test)`: the guard of network calls
+    /// (`net_thread_contract_tests.rs`) reads a file up to the first one.
+    waits: std::sync::atomic::AtomicUsize,
 }
 
 impl Alive {
@@ -347,7 +351,9 @@ impl Alive {
 
     /// Held for one step on the disk: an erase comes before it or after it.
     fn gate(&self) -> Option<MutexGuard<'static, ()>> {
+        self.waits.fetch_add(1, Ordering::SeqCst);
         let held = hold_disk();
+        self.waits.fetch_sub(1, Ordering::SeqCst);
         (!self.is_over()).then_some(held)
     }
 }
@@ -445,7 +451,11 @@ impl Open {
     pub fn new(about: About, poster: Poster, cell: WeakCell, dir: PathBuf, host: Arc<dyn crate::Host>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let alive = Arc::new(Alive { over: AtomicBool::new(false), cell });
+        let alive = Arc::new(Alive {
+            over: AtomicBool::new(false),
+            cell,
+            waits: Default::default(),
+        });
         Open {
             id, about, poster, alive, dir, host,
             waited: Mutex::default(), vault: Mutex::default(), back: Condvar::new(), said: Mutex::default(),
@@ -969,8 +979,9 @@ impl Open {
         or_shown(book.answer(keys, &answers), &mut refused)?;
         let typed = self.says().cards.get(&number).cloned();
         let mut contacts = self.people()?;
+        let others = |card: &Card| self.is_of_another(number, card);
         let mut refresh = |book: &mut Book, contacts: &Contacts| {
-            let unlocked = Unlocked { keys, own, book };
+            let unlocked = Unlocked { keys, own, book, others: &others };
             let state = session.refresh(&net, scan, unlocked, contacts.all(), typed.as_deref()).map_err(|_| self.no_answer())?;
             match state.cards {
                 CardList::NotKnown(CardsNotKnown::Store(why @ (StoreError::Changed | StoreError::Shut))) => {
@@ -1306,6 +1317,12 @@ impl Open {
         self.vault.try_lock().ok().map(|vault| vault.held.len())
     }
 
+    /// While a test has the disk ([`hold_disk`]): a write waits for it now. That nobody can have the
+    /// vault does not say so: every action has it for a moment before.
+    pub fn waits_for_the_disk(&self) -> bool {
+        self.alive.waits.load(Ordering::SeqCst) > 0
+    }
+
     /// How many change addresses are taken for what was not sent.
     pub fn pending_change(&self, number: u32) -> usize {
         let count = |held: &mut Held| match &held.book {
@@ -1347,7 +1364,7 @@ impl Open {
         let Ok(mut vault) = self.vault() else { panic!() };
         let held = &mut **vault.held.get_mut(&number).unwrap();
         let Held { keys, own, session, book: HeldBook::Good(book), scan: Some(scan), .. } = held else { panic!() };
-        let state = session.refresh(net, scan, Unlocked { keys, own, book }, &[], None).unwrap();
+        let state = session.refresh(net, scan, Unlocked { keys, own, book, others: &|_| false }, &[], None).unwrap();
         let is_own = |script: &[u8]| scan.place_of(script).map(|place| (keys.notebook(), place));
         let writer = Writer { net, material: &material, keys, session, state: &state, scan, own: &is_own, contact: &|_| None };
         let Ok(prepared) = make(&writer, book) else { panic!() };

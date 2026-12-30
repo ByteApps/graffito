@@ -177,7 +177,7 @@ impl Person {
         self.book.scanned(&self.keys, &before, after).unwrap();
         let answers = answers(&net, &self.book);
         self.book.answer(&self.keys, &answers).unwrap();
-        let unlocked = Unlocked { keys: &self.keys, own: &self.own, book: &mut self.book };
+        let unlocked = Unlocked { keys: &self.keys, own: &self.own, book: &mut self.book, others: &|_| false };
         let state = self.session.refresh(&net, &scan, unlocked, &[], None).unwrap();
         Now { scan, state }
     }

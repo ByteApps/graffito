@@ -41,6 +41,25 @@ pub fn name_refused() -> NbkNotice {
     notice("This name does not fit", "Use a name of at most 40 characters on one line.", NbkWayOut::Nothing)
 }
 
+/// For a new name of a contact. Never which of the two is meant.
+pub fn name_of_another(name: &str) -> NbkNotice {
+    let text = format!("You already have a contact “{name}”. With the same name you could write to the wrong one.");
+    notice("Another contact has this name", &text, NbkWayOut::Nothing)
+}
+
+/// "It is my card" did not get into the file of the contacts, so the card is not shared.
+pub fn answer_not_saved(why: NbkNotReadable) -> NbkNotice {
+    let text = match why {
+        NbkNotReadable::Opening => return NbkNotice::default(),
+        NbkNotReadable::Locked => return locked(),
+        NbkNotReadable::NewerApp => "A newer version of Graffito saved what this belongs to. Update Graffito, then answer again.",
+        NbkNotReadable::FileMissing | NbkNotReadable::FileSetAside | NbkNotReadable::DiskRefused => {
+            "This device did not save it. Your card is not shared yet. Answer again."
+        }
+    };
+    notice("Your answer was not saved", text, NbkWayOut::Nothing)
+}
+
 pub const CARD_NOT_SAVED: &str = "The card was not saved as a file.";
 pub const PREPARING: &str = "Preparing…";
 

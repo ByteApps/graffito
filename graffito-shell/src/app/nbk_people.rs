@@ -7,15 +7,17 @@
 //!
 //! A card is judged with one notebook, the one of the page or the first that there is. A card
 //! that has a key or the address of ANOTHER own notebook is refused in the same way as one of this
-//! one. In memory only, and gone at the lock: how far chains were walked, and the card that the
-//! owner is asked about.
+//! one, also when a refresh finds it as the next one of a contact. That a chain is over is saved with
+//! the contact. In memory only, and gone at the lock: how else the chains stand, how far they were
+//! walked, and the card that the owner is asked about.
 
-use app_core::notebook_cards::{self as engine, Asks, CardWalks, For, Late, Looked, Reader, Unfinished};
+use app_core::notebook_cards::{self as engine, Asks, CardWalks, For, Late, Looked, Over, Reader, Unfinished};
 use app_core::notebook_state::Contact;
 use app_core::notebook_store::{Contacts, ContactsKey};
 use app_core::notes_core::note_format::card::{short_code_words, Card, CardHash};
+use app_core::notes_core::note_format::contact::PlacedCard;
 
-use super::super::nbk_card_facts::{contact_chain, not_accepted, not_taken, why_asked};
+use super::super::nbk_card_facts::{chain_over, contact_chain, not_accepted, not_taken, why_asked};
 use super::*;
 use crate::secret::Secret;
 use crate::view::{NbkCheckWords, NbkContactChain, NbkNotAccepted, NbkNotTaken, NbkUnfinished, NbkWhyAsked};
@@ -27,9 +29,10 @@ pub(super) struct Held {
     slot: Option<Slot<Contacts>>,
     now: Contacts,
     /// Without a slot: why the file is not there. `FileSetAside`: it could not be read, and the
-    /// contacts start anew.
+    /// contacts start anew; said until the next unlock.
     why: Option<NbkNotReadable>,
-    /// By contact: why the last refresh did not take the next card, and how the chain stands.
+    /// By contact: why the last refresh did not take the next card, and how the chain stands. That one
+    /// is over is here too, for as long as the disk does not take it.
     refused: BTreeMap<u32, NbkNotTaken>,
     chains: BTreeMap<u32, NbkContactChain>,
     walks: BTreeMap<u32, CardWalks>,
@@ -83,7 +86,8 @@ pub(in crate::app) struct CardGiven {
 
 pub(in crate::app) enum Given {
     Text(Secret),
-    File(Vec<u8>),
+    /// Out of a file.
+    Card(Box<PlacedCard>),
 }
 
 /// What became of it.
@@ -113,10 +117,22 @@ fn not_readable(why: &Trouble) -> NbkNotReadable {
     }
 }
 
-/// A server that does not answer mends no chain that is over.
+/// No answer of a server mends a chain that is over: only a card that the owner accepts does.
 pub(in crate::app) fn chain_now(before: Option<NbkContactChain>, found: NbkContactChain) -> NbkContactChain {
-    let over = before.filter(|before| matches!(before, NbkContactChain::Broken | NbkContactChain::Ended));
-    over.filter(|_| found == NbkContactChain::NotChecked).unwrap_or(found)
+    let over = |chain: &NbkContactChain| over_of(*chain).is_some();
+    before.filter(|before| over(before) && !over(&found)).unwrap_or(found)
+}
+
+fn over_of(chain: NbkContactChain) -> Option<Over> {
+    match chain {
+        NbkContactChain::Broken => Some(Over::Broken),
+        NbkContactChain::Ended => Some(Over::Ended),
+        NbkContactChain::NotChecked
+        | NbkContactChain::Checked
+        | NbkContactChain::Waiting
+        | NbkContactChain::NotRecorded
+        | NbkContactChain::ServerContradictsItself => None,
+    }
 }
 
 impl Held {
@@ -153,7 +169,10 @@ impl Held {
                 compared: contact.is_compared(),
                 stopped: contact.is_stopped(),
                 refused: self.refused.get(&contact.number).copied().filter(|_| contact.is_stopped()),
-                chain: self.chains.get(&contact.number).copied().unwrap_or_default(),
+                chain: match contact.chain_is_over() {
+                    Some(over) => chain_over(over),
+                    None => self.chains.get(&contact.number).copied().unwrap_or_default(),
+                },
                 card,
             })
         };
@@ -194,7 +213,7 @@ impl Open {
         };
         if !next.is_same(now) {
             match files.write_contacts(key, slot, &next) {
-                Ok(()) => (*now, *why) = (next, None),
+                Ok(()) => (*now, *why) = (next, why.filter(|why| *why == NbkNotReadable::FileSetAside)),
                 Err(StoreError::Changed) => {
                     vault.people.read(&files)?;
                     self.say(News::People(vault.people.shown()));
@@ -210,11 +229,14 @@ impl Open {
     /// What a refresh found about the contacts. `true`: they are not those of the refresh any more,
     /// now in `had`, and it has to be made again with them.
     pub(super) fn takes_over(&self, state: &NotebookState, had: &mut Contacts) -> Result<bool, Trouble> {
+        let mut over = Vec::new();
         {
             let mut vault = self.vault()?;
             let people = &mut vault.people;
             let before = (people.refused.clone(), people.chains.clone());
-            for found in &state.contacts {
+            // Of other contacts it says nothing: the owner can have accepted another card since.
+            let found = if state.is_of(people.now.all()) { &state.contacts[..] } else { &[] };
+            for found in found {
                 let chain = chain_now(people.chains.get(&found.contact).copied(), contact_chain(found.chain));
                 people.chains.insert(found.contact, chain);
                 // Later it is only known that one was refused before.
@@ -229,8 +251,18 @@ impl Open {
             if people.slot.is_none() {
                 return Ok(false);
             }
+            over.extend(people.chains.iter().filter_map(|(number, chain)| Some((*number, over_of(*chain)?))));
         }
-        let _ = self.change_people(|people| people.change(|all| state.take_over(all)))?;
+        let _ = self.change_people(|people| people.change(|all| {
+            state.take_over(all)?;
+            // Also what the disk did not take before.
+            for contact in all.iter_mut().filter(|contact| contact.chain_is_over().is_none()) {
+                if let Some((_, over)) = over.iter().find(|(number, _)| *number == contact.number) {
+                    contact.set_over(*over);
+                }
+            }
+            Ok(())
+        }))?;
         let now = self.people()?;
         let others = !now.is_same(had);
         *had = now;
@@ -254,6 +286,13 @@ impl Open {
             self.say(News::CardLooked(turn, Box::new(looked)));
         }
         Ok(())
+    }
+
+    /// Whether a card has something of an own notebook other than `number`. For a job that has that one
+    /// taken out of the vault, and does not hold the vault.
+    pub(super) fn is_of_another(&self, number: u32, card: &Card) -> bool {
+        // Over: nothing is taken over any more, and nothing is saved.
+        self.vault().map_or(true, |vault| vault.held.iter().any(|(of, held)| *of != number && held.has_part_of(card)))
     }
 
     fn next_card_given(&self) -> Option<CardGiven> {
@@ -281,12 +320,13 @@ impl Open {
         };
         let given = match given {
             Given::Text(text) => engine::Given::Text(text.as_str().trim()),
-            Given::File(file) => engine::Given::File(file),
+            Given::Card(card) => engine::Given::Card(card),
         };
         let whose = whose.map_or(For::NewContact(people.next_number()), For::Contact);
         let looked = self.outside(number, |held| {
             let super::Held { keys, own, book: HeldBook::Good(book), scan: Some(scan), .. } = held else { return Err(Trouble::NoAnswer) };
-            let reader = Reader { net: &net, keys, own, scan, addresses: book.addresses(), contacts: people.all() };
+            let others = |card: &Card| self.is_of_another(number, card);
+            let reader = Reader { net: &net, keys, own, scan, addresses: book.addresses(), contacts: people.all(), others: &others };
             let mut looked = engine::look_at_card(&reader, &mut walks, given, whose);
             for _ in 1..ROUNDS {
                 self.go_on()?;
@@ -303,14 +343,6 @@ impl Open {
             Ok(looked) => looked,
             Err(why) => return Ok(CardLook::NotAccepted(not_accepted(why))),
         };
-        let new: Vec<&Card> = match &looked {
-            Looked::Takes(takes) => takes.cards().iter().map(|placed| &placed.card).collect(),
-            Looked::Asks(asks) => vec![asks.card()],
-            Looked::YourOwn | Looked::AlreadyHeld { .. } | Looked::OfContact(_) => Vec::new(),
-        };
-        if new.iter().any(|card| vault.held.values().any(|held| held.has_part_of(card))) {
-            return Ok(CardLook::NotAccepted(NbkNotAccepted::OwnAddress));
-        }
         Ok(match looked {
             Looked::YourOwn => CardLook::YourOwn,
             Looked::AlreadyHeld { contact, in_use } => CardLook::AlreadyHeld { contact, in_use },
@@ -400,6 +432,11 @@ impl Open {
 
 impl super::Held {
     fn has_part_of(&self, card: &Card) -> bool {
-        self.own.shares_a_key(card) || self.scan.as_ref().is_some_and(|scan| scan.is_own(&card.mailbox_script()))
+        match (&self.book, &self.scan) {
+            (HeldBook::Good(book), Some(scan)) => {
+                engine::has_part_of(&self.keys, &self.own, scan, book.addresses(), card).unwrap_or(true)
+            }
+            (_, scan) => self.own.shares_a_key(card) || scan.as_ref().is_some_and(|scan| scan.is_own(&card.mailbox_script())),
+        }
     }
 }

@@ -622,6 +622,7 @@ impl State {
                     row.facts.set_book(*now);
                 }
                 self.look_again(Job::One { number, whole });
+                self.own_card_again(number);
             }
             News::Acted(act) => {
                 nbk.doing.remove(&act);

@@ -410,7 +410,8 @@ pub struct NbkOwnCardView {
     /// All that it waits for.
     pub waits: Vec<NbkStillWaits>,
     pub refused: Option<NbkNoCard>,
-    /// Why there is nothing to share: it waits, or it was refused.
+    /// Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+    /// saved, and the question is there still.
     pub notice: NbkNotice,
     /// "Make a contact card…", "Record it again…". Empty: not offered.
     pub record_button: String,
@@ -627,7 +628,8 @@ pub struct NbkContactRow {
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkContactsView {
     pub rows: Vec<NbkContactRow>,
-    /// Instead of the rows when there is none.
+    /// Instead of the rows when there is none. With rows it stands above them: the contacts of before
+    /// were lost, and these are new. Until the next unlock.
     pub empty: NbkNotice,
     pub add_button: String,
 }

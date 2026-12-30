@@ -487,6 +487,18 @@ impl Case {
     fn unlocks(&mut self) {
         self.app.tap(NbkAction::Unlock);
         assert_eq!(self.app.asked(), 1, "one prompt");
+        self.is_open_again();
+    }
+
+    /// Not the first time in this test.
+    fn unlocks_again(&mut self) {
+        let before = self.app.asked();
+        self.app.tap(NbkAction::Unlock);
+        assert_eq!(self.app.asked(), before + 1, "one prompt");
+        self.is_open_again();
+    }
+
+    fn is_open_again(&mut self) {
         self.app.answer(key(PHRASE));
         self.until("open again", |c| !matches!(c.list().status, NbkStatus::NotReadable { .. }));
     }
@@ -598,7 +610,7 @@ fn made_with(
     let Ok((found, settled)) = cards_after_restore(&net, &scan, &own, None) else { panic!() };
     let mut book = restoring.finish(&keys, &scan, &found, &settled).unwrap();
     let mut session = Session::new(&keys);
-    let unlocked = Unlocked { keys: &keys, own: &own, book: &mut book };
+    let unlocked = Unlocked { keys: &keys, own: &own, book: &mut book, others: &|_| false };
     let state = session.refresh(&net, &scan, unlocked, &[], None).unwrap();
     let is_own = |script: &[u8]| scan.place_of(script).map(|place| (keys.notebook(), place));
     let writer = Writer {

@@ -11,8 +11,7 @@ use app_core::notebook_send::Prepared;
 use app_core::notebook_store::{Agreed, ToSend};
 use app_core::notes_core::note_format::build::FeeRate;
 use app_core::notes_core::note_format::card::CardHash;
-use app_core::notes_core::note_format::card_record::{Present, Recorded, WrittenCard};
-use app_core::notes_core::note_format::contact::PlacedCard;
+use app_core::notes_core::note_format::card_record::{Recorded, WrittenCard};
 use app_core::notes_core::note_format::parse::Txid;
 
 use super::super::nbk_card_facts::{contacts_see, no_card, own_chain, still_waits};
@@ -91,14 +90,6 @@ impl OwnCardPage {
     }
 }
 
-/// The present card and where it is, as it goes into a file.
-fn present(book: &Book) -> Option<(CardHash, PlacedCard)> {
-    let Present::Card(present) = book.cards().present() else { return None };
-    let (card, origin) = (present.card().card().clone(), *present.origin());
-    let hash = card.hash(&origin);
-    Some((hash, PlacedCard { card, origin, carrier: *book.carrier(&hash)? }))
-}
-
 fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState, book: &Book) -> OwnCardPage {
     let mut page = match given {
         Err(why) => OwnCardPage::refused(number, no_card(&why)),
@@ -111,7 +102,7 @@ fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState,
         Ok(HandOver::Ready(card)) => {
             let (form, link) = match card.form {
                 Form::Pointer(link) => (NbkCardForm::Whole, link),
-                Form::File { link, .. } => (NbkCardForm::Hash, link),
+                Form::File { link } => (NbkCardForm::Hash, link),
             };
             let qr: Vec<_> = Some(crate::qr::qr_matrix(&link)).filter(|qr| *qr != Default::default()).into_iter().collect();
             let offers_whole = form == NbkCardForm::Hash;
@@ -132,8 +123,7 @@ fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState,
                 publish_text: if offers_whole { text::PUT_ON_BITCOIN_TEXT.into() } else { String::new() },
                 ..Default::default()
             };
-            let (hash, file) = present(book).map_or((None, Vec::new()), |(hash, card)| (Some(hash), card.to_file()));
-            OwnCardPage { view, hash, file }
+            OwnCardPage { view, hash: Some(card.hash), file: card.file }
         }
     };
     let view = &mut page.view;

@@ -5795,7 +5795,8 @@ public func FfiConverterTypeNbkContactView_lift(_ buf: RustBuffer) throws -> Nbk
 public struct NbkContactsView: Equatable, Hashable {
     public var rows: [NbkContactRow]
     /**
-     * Instead of the rows when there is none.
+     * Instead of the rows when there is none. With rows it stands above them: the contacts of before
+     * were lost, and these are new. Until the next unlock.
      */
     public var empty: NbkNotice
     public var addButton: String
@@ -5804,7 +5805,8 @@ public struct NbkContactsView: Equatable, Hashable {
     // declare one manually.
     public init(rows: [NbkContactRow], 
         /**
-         * Instead of the rows when there is none.
+         * Instead of the rows when there is none. With rows it stands above them: the contacts of before
+         * were lost, and these are new. Until the next unlock.
          */empty: NbkNotice, addButton: String) {
         self.rows = rows
         self.empty = empty
@@ -7189,7 +7191,8 @@ public struct NbkOwnCardView: Equatable, Hashable {
     public var waits: [NbkStillWaits]
     public var refused: NbkNoCard?
     /**
-     * Why there is nothing to share: it waits, or it was refused.
+     * Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+     * saved, and the question is there still.
      */
     public var notice: NbkNotice
     /**
@@ -7258,7 +7261,8 @@ public struct NbkOwnCardView: Equatable, Hashable {
          * All that it waits for.
          */waits: [NbkStillWaits], refused: NbkNoCard?, 
         /**
-         * Why there is nothing to share: it waits, or it was refused.
+         * Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+         * saved, and the question is there still.
          */notice: NbkNotice, 
         /**
          * "Make a contact card…", "Record it again…". Empty: not offered.

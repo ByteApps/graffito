@@ -5108,7 +5108,8 @@ data class NbkContactsView (
     var `rows`: List<NbkContactRow>
     , 
     /**
-     * Instead of the rows when there is none.
+     * Instead of the rows when there is none. With rows it stands above them: the contacts of before
+     * were lost, and these are new. Until the next unlock.
      */
     var `empty`: NbkNotice
     , 
@@ -6225,7 +6226,8 @@ data class NbkOwnCardView (
     var `refused`: NbkNoCard?
     , 
     /**
-     * Why there is nothing to share: it waits, or it was refused.
+     * Why there is nothing to share: it waits, or it was refused. With `Ready`: the last answer was not
+     * saved, and the question is there still.
      */
     var `notice`: NbkNotice
     , 

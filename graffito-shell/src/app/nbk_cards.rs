@@ -4,7 +4,7 @@
 //! An answer or a tap counts only for what its page showed: the card by its hash, the question
 //! with its cards, the look by its number. "Compared" comes only from the owner's tap, and what is
 //! shown of a contact is what was saved. What a page holds goes when it is left
-//! ([`State::settle_cards`]) and at a lock.
+//! ([`State::settle_cards`]) and at a lock, except for a card out of a file ([`Picked`]).
 //!
 //! Who sent a note has names here, and no marks and no page of its own yet.
 
@@ -62,6 +62,16 @@ struct Adding {
     bad_name: bool,
 }
 
+/// What came of the file picker, when the app was away meanwhile, as on Android each time. That lock
+/// comes after the pick and empties the page. So this one thing outlives it: the notebooks look at it
+/// as soon as they are open again, and it goes when the owner leaves the page or erases. A key that
+/// was picked by mistake is never here: only a whole card is.
+struct Picked {
+    whose: Option<u32>,
+    /// `None`: the owner chose no file.
+    found: Option<Result<Box<PlacedCard>, NbkNotAccepted>>,
+}
+
 /// The page of one contact.
 struct Page {
     number: u32,
@@ -92,6 +102,7 @@ pub(super) struct Cards {
     making: Option<Signed>,
     reviewed: Option<Signed>,
     adding: Option<Adding>,
+    picked: Option<Picked>,
     page: Option<Page>,
     comparing: Option<u32>,
 }
@@ -108,7 +119,7 @@ impl Cards {
     }
 
     pub fn lock(&mut self) {
-        *self = Cards::default();
+        *self = Cards { picked: self.picked.take(), ..Cards::default() };
     }
 
     #[cfg(test)]
@@ -116,12 +127,22 @@ impl Cards {
         self.people.clone()
     }
 
+    #[cfg(test)]
+    pub fn has_picked(&self) -> bool {
+        self.picked.is_some()
+    }
+
     /// Nothing of a card, a contact or a typed text is in it.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        let Cards { people, not_saved: _, own, not_now: _, asks_proof_off: _, recording, making, reviewed, adding, page, comparing } = self;
+        let Cards { people, not_saved: _, own, not_now: _, asks_proof_off: _, recording, making, reviewed, adding, picked, page, comparing } = self;
         people.all.is_empty() && people.mine.is_empty() && own.is_none() && recording.is_none() && making.is_none()
-            && reviewed.is_none() && adding.is_none() && page.is_none() && comparing.is_none()
+            && reviewed.is_none() && adding.is_none() && picked.is_none() && page.is_none() && comparing.is_none()
+    }
+
+    /// Another contact than `besides` with this name.
+    fn namesake(&self, name: &str, besides: Option<u32>) -> Option<&Known> {
+        self.people.all.iter().find(|known| Some(known.number) != besides && same_name(&known.name, name))
     }
 
     /// To that of the review on the page, which has this id.
@@ -232,6 +253,7 @@ impl State {
         }
         let reviewed = cards.reviewed.take_if(|_| screen != Route::NbkStepReview);
         let adding = cards.adding.take_if(|_| screen != Route::NbkAddContact);
+        cards.picked.take_if(|_| screen != Route::NbkAddContact);
         if let Some(Signed { turn, number, .. }) = reviewed {
             self.drop_bytes(number, turn);
         }
@@ -243,15 +265,34 @@ impl State {
             *self.view.nbk_step_review = NbkStepReviewView::default();
         }
         self.keys.nbk.stale |= left || adding.is_some();
+        // Back from the page to record, after a card that was not sent: it is asked for anew.
+        let is_empty = matches!(screen, Route::NbkOwnCard | Route::NbkCardSettings) && self.keys.nbk.cards.own.is_none();
+        if is_empty && self.keys.nbk.closed().is_none() {
+            self.open_own_card(screen);
+            self.keys.nbk.stale = true;
+        }
     }
 
     /// The notebooks are open again. No server is asked by that: the pages of the own card need one.
     pub(super) fn cards_again(&mut self) {
         match self.view.ui.screen {
             Route::NbkOwnCard | Route::NbkCardSettings | Route::NbkRecordCard | Route::NbkStepReview => self.view.ui.screen = Route::NbkNotebook,
-            Route::NbkAddContact if self.keys.nbk.cards.adding.is_none() => self.open_adding(None),
+            Route::NbkAddContact => self.adding_again(),
             Route::NbkContact | Route::NbkCompare if self.keys.nbk.cards.page.is_none() => self.view.ui.screen = Route::NbkContacts,
             _ => {}
+        }
+    }
+
+    fn adding_again(&mut self) {
+        let picked = self.keys.nbk.cards.picked.take();
+        if self.keys.nbk.cards.adding.is_none() {
+            self.open_adding(picked.as_ref().and_then(|picked| picked.whose));
+        }
+        let found = picked.and_then(|picked| picked.found);
+        match (&self.keys.nbk.cards.adding, found) {
+            (Some(_), Some(found)) => self.look_at_found(found),
+            (Some(_), None) => {}
+            (None, _) => self.open_adding(None), // that contact is not there any more
         }
     }
 
@@ -304,9 +345,21 @@ impl State {
         let nbk = &mut self.keys.nbk;
         let Some(number) = nbk.shown.filter(|number| nbk.rows.contains_key(number)) else { return };
         nbk.cards.own = Some((number, None));
-        (nbk.cards.not_now, nbk.cards.asks_proof_off) = (false, false);
+        (nbk.cards.not_now, nbk.cards.asks_proof_off, nbk.cards.not_saved) = (false, false, None);
         self.view.ui.screen = page;
         self.start_card_job(Job::OwnCard(number));
+    }
+
+    /// The book has changed: what the page of the own card said is not so any more, and is asked anew.
+    pub(super) fn own_card_again(&mut self, number: u32) {
+        let own = self.keys.nbk.cards.own.as_mut().filter(|(of, _)| *of == number);
+        let Some((_, page)) = own else { return };
+        *page = None;
+        if self.base_url().is_none() {
+            self.card_job_without_answer(Job::OwnCard(number));
+        } else {
+            self.look_again(Job::OwnCard(number)); // one that runs can have seen the book of before
+        }
     }
 
     pub(super) fn own_card_said(&mut self, number: u32, page: Box<OwnCardPage>) {
@@ -580,15 +633,31 @@ impl State {
         if self.view.ui.screen != Route::NbkAddContact {
             return;
         }
-        match self.host.pick_file(&[("Contact card", &["graffito-card"])], false) {
+        let before = self.keys.material.absences();
+        // What is no card is dropped here, and its bytes are wiped: any file can be picked.
+        let found = match self.host.pick_file(&[("Contact card", &["graffito-card"])], false) {
             Ok(Some(file)) if file.data.len() <= LONGEST_CARD => {
-                self.look_at_given(GivenCard::File(file.data.to_vec()), Secret::default());
+                let card = PlacedCard::from_file(&file.data, self.network);
+                Some(card.map(Box::new).map_err(|why| not_accepted(NotAccepted::Refused(why))))
             }
-            Ok(None) => {}
-            Ok(Some(_)) | Err(_) => {
+            Ok(None) => None,
+            Ok(Some(_)) | Err(_) => Some(Err(NbkNotAccepted::Unreadable)),
+        };
+        if self.keys.material.absences() != before {
+            let whose = self.keys.nbk.cards.adding.as_ref().and_then(|adding| adding.whose);
+            self.keys.nbk.cards.picked = Some(Picked { whose, found });
+        } else if let Some(found) = found {
+            self.look_at_found(found);
+        }
+    }
+
+    fn look_at_found(&mut self, found: Result<Box<PlacedCard>, NbkNotAccepted>) {
+        match found {
+            Ok(card) => self.look_at_given(GivenCard::Card(card), Secret::default()),
+            Err(why) => {
                 if let Some(adding) = &mut self.keys.nbk.cards.adding {
                     (adding.turn, adding.looking) = (0, false);
-                    adding.looked = Some(CardLook::NotAccepted(NbkNotAccepted::Unreadable));
+                    adding.looked = Some(CardLook::NotAccepted(why));
                 }
             }
         }
@@ -802,6 +871,8 @@ impl Notebooks {
         rows.sort_by_key(|row| (row.person.name.to_lowercase(), row.person.contact));
         let empty = match people.why {
             Some(why) if rows.is_empty() => text::contacts_not_read(why),
+            // Those that are there now are new ones, and the others are still lost.
+            Some(NbkNotReadable::FileSetAside) => text::contacts_not_read(NbkNotReadable::FileSetAside),
             _ if rows.is_empty() => text::no_contacts(),
             _ => NbkNotice::default(),
         };
@@ -820,6 +891,9 @@ impl Notebooks {
         if let Some(hash) = page.hash.filter(|_| !view.made_here && !view.accepted && !self.cards.not_now) {
             let card = NbkCard { key: hex::encode(hash), number: view.card_number, name: view.card_name.clone() };
             view.question = text::card_question(NbkCardAsk::FoundCard, &name, vec![card]);
+        }
+        if let Some(why) = self.cards.not_saved.filter(|_| view.state == NbkOwnCardState::Ready) {
+            view.notice = text::answer_not_saved(why);
         }
         view.name = name;
         view.settle();
@@ -952,10 +1026,8 @@ impl Cards {
         let mut same = None;
         if let (Some(CardLook::Asks { card, name, proof, why, same_keys, words }), NbkLooked::Asks) = (&adding.looked, &looked) {
             // By the name on the card and by the typed one: neither proves anything.
-            let is_same = |known: &&Known| {
-                Some(known.number) != adding.whose && (same_name(&known.name, name) || same_name(&known.name, adding.name.as_str()))
-            };
-            same = self.people.all.iter().find(is_same).and_then(|known| self.person(known.number));
+            let same_as = |name: &str| self.namesake(name, adding.whose);
+            same = same_as(name).or_else(|| same_as(adding.name.as_str())).and_then(|known| self.person(known.number));
             let is_new = adding.whose.is_none();
             let typed = whose.as_ref().map_or(adding.name.as_str(), |person| person.name.as_str());
             let known = same.is_some();
@@ -1020,7 +1092,9 @@ impl Cards {
             notice: match self.not_saved {
                 Some(why) => text::contacts_not_read(why),
                 None if page.bad_name => text::name_refused(),
-                None => NbkNotice::default(),
+                // As before a new contact, it is said and not refused.
+                None => page.name.as_ref().and_then(|typed| self.namesake(typed.as_str(), Some(page.number)))
+                    .map_or_else(NbkNotice::default, |other| text::name_of_another(&other.name)),
             },
             question: text::contact_question(page.ask, name),
             other,
