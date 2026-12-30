@@ -1405,10 +1405,15 @@ impl Book {
         Ok(())
     }
 
-    /// Whether [`Self::give_up`] would do it. `false`: the server has had it since the book was
-    /// opened, or it is not in the journal.
-    pub fn may_give_up(&self, id: Txid) -> bool {
-        self.given_up(id).is_ok()
+    /// What [`Self::give_up`] would give up: this one and all other versions of it. What is built on
+    /// them is not said, as no server has that without them. `None`: it would refuse, because the
+    /// server has had one of them since the book was opened, or because it is not in the journal.
+    ///
+    /// That the server has never said to have one is no proof that it lacks it. So a caller offers
+    /// this only for those that the server has shown not to have.
+    pub fn versions_to_give_up(&self, id: Txid) -> Option<BTreeSet<Txid>> {
+        let up = self.given_up(id).ok()?.lost.into_iter().skip(self.state.lost.len());
+        Some(up.filter(|lost| lost.why == WhyLost::GivenUp).map(|lost| lost.entry.txid()).collect())
     }
 
     fn given_up(&self, id: Txid) -> Result<State, StoreError> {

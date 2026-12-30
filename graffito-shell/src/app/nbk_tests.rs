@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use app_core::bitcoin::{self, hashes::Hash};
-use app_core::chain::{AnyTransport, ChainClient, NotWatched};
+use app_core::chain::NotWatched;
 use app_core::identity::parse_key_material;
 use app_core::notes_core::Network;
 
@@ -49,6 +49,32 @@ struct Server {
     broken: Arc<AtomicBool>,
     asked: Arc<Mutex<Vec<String>>>,
     chain: Arc<Mutex<Vec<Tx>>>,
+    faults: Arc<Mutex<Faults>>,
+}
+
+/// What the server does not say, or not yet.
+#[derive(Default)]
+struct Faults {
+    /// Where a transaction is, and who spent a coin: it cannot say.
+    blind: bool,
+    /// Not in the history of any address, as with a node whose own search was stopped.
+    hidden: Option<bitcoin::Transaction>,
+    /// Not found when it is asked for this path once.
+    late: Option<String>,
+}
+
+impl Faults {
+    fn answer(&mut self, chain: &[Tx], path: &str) -> Option<String> {
+        if self.late.take_if(|late| late == path).is_some() {
+            return None;
+        }
+        if let Some(rest) = path.strip_prefix("/tx/").filter(|rest| self.blind && !rest.ends_with("/hex")) {
+            let of_one = !rest.contains('/');
+            return of_one.then(|| serde_json::json!({"txid": rest, "status": {"confirmed": true}}).to_string());
+        }
+        let listed = |(tx, _): &&Tx| !path.starts_with("/address/") || Some(tx) != self.hidden.as_ref();
+        answer(&chain.iter().filter(listed).cloned().collect::<Vec<_>>(), path)
+    }
 }
 
 /// With its block. `None`: it waits.
@@ -163,14 +189,15 @@ impl Server {
             broken: Default::default(),
             asked: Default::default(),
             chain: Arc::new(Mutex::new(vec![(payment(0), Some(100))])),
+            faults: Default::default(),
         };
         let (open, holds, broken) = (server.open.clone(), server.holds.clone(), server.broken.clone());
-        let (log, chain) = (server.asked.clone(), server.chain.clone());
+        let (log, chain, faults) = (server.asked.clone(), server.chain.clone(), server.faults.clone());
         std::thread::spawn(move || {
             for conn in l.incoming() {
                 let Ok(mut c) = conn else { break };
                 let (open, holds, broken) = (open.clone(), holds.clone(), broken.clone());
-                let (log, chain) = (log.clone(), chain.clone());
+                let (log, chain, faults) = (log.clone(), chain.clone(), faults.clone());
                 std::thread::spawn(move || {
                     let mut buf = [0u8; 2048];
                     let n = c.read(&mut buf).unwrap_or(0);
@@ -182,7 +209,7 @@ impl Server {
                     while held() && Instant::now() < until {
                         std::thread::sleep(Duration::from_millis(5));
                     }
-                    let found = answer(&chain.lock().unwrap().clone(), path);
+                    let found = faults.lock().unwrap().answer(&chain.lock().unwrap().clone(), path);
                     let (code, body) = match (broken.load(Ordering::SeqCst), found) {
                         (true, _) => ("500 no", "no".into()),
                         (false, None) => ("404 no", "no".into()),
@@ -211,6 +238,14 @@ impl Server {
 
     fn lacks(&self, tx: &bitcoin::Transaction) {
         self.chain.lock().unwrap().retain(|(there, _)| there != tx);
+    }
+
+    fn is_blind(&self, yes: bool) {
+        self.faults.lock().unwrap().blind = yes;
+    }
+
+    fn hides(&self, tx: Option<&bitcoin::Transaction>) {
+        self.faults.lock().unwrap().hidden = tx.cloned();
     }
 
     fn asked(&self) -> usize {
@@ -879,6 +914,22 @@ fn loading_node() -> (Case, mock_rpc::MockRpcServer) {
     (c, node)
 }
 
+#[test]
+fn a_node_says_whether_it_searches_by_now() {
+    use mock_rpc::MockResponse;
+    let node = mock_rpc::MockRpcServer::start();
+    node.set("getblockchaininfo", MockResponse::Ok(serde_json::json!({"blocks": 110})));
+    node.set("getindexinfo", MockResponse::Ok(serde_json::json!({})));
+    let net = open_client(&node.base_url(), Network::Regtest, None).unwrap();
+    assert!(node_searches(&net), "no answer about the wallet");
+    for (scanning, searches) in [(serde_json::json!({"duration": 5, "progress": 0.5}), true), (false.into(), false)] {
+        node.set("getwalletinfo", MockResponse::Ok(serde_json::json!({"scanning": scanning})));
+        assert_eq!(node_searches(&net), searches);
+    }
+    let esplora = Server::start();
+    assert!(!node_searches(&open_client(&esplora.url, Network::Regtest, None).unwrap()));
+}
+
 /// It can search for hours. The job comes back by itself, and between two questions the lane is
 /// free for the other scans and nothing but the open notebooks has the keys.
 #[test]
@@ -937,7 +988,7 @@ fn what_a_node_says_before_a_scan() {
     let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()));
     let net = open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap();
     fn node<'a>(net: &'a ChainClient<AnyTransport>, watch: &'a dyn Fn(&[&Notebook]) -> Result<(), NotWatched>) -> super::super::nbk_work::Server<'a> {
-        super::super::nbk_work::Server { net, watch, own_node: true, chosen: true }
+        super::super::nbk_work::Server { net, watch, searches: &|| false, own_node: true, chosen: true }
     }
     let of = notebook(3);
     for why in [NotWatched::StillSearching, NotWatched::StillLoading] {
@@ -977,7 +1028,7 @@ fn a_search_that_waited_asks_first_for_what_it_waited_for() {
         asked.lock().unwrap().push(numbers.clone());
         if numbers.contains(&1) { Err(NotWatched::StillSearching) } else { Ok(()) }
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, own_node: true, chosen: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, own_node: true, chosen: true };
     for seen in [vec![vec![], vec![0], vec![1, 2]], vec![vec![1, 2]]] {
         let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::List, list: None, waits: false };
         open.run(&server, &mut end);
@@ -1023,6 +1074,31 @@ fn searches_add_only_so_many_notebooks_until_the_owner_asks_for_more() {
     assert!(c.list().notice.way_out == NbkWayOut::Nothing && c.list().new_notebook == NbkNew::Ready);
 }
 
+/// Another server that makes up as many: the count is of the notebooks, not of one server.
+#[test]
+fn another_server_does_not_start_the_count_again() {
+    let mut c = opened();
+    let next = Server::start();
+    for server in [&c.server, &next] {
+        (0..2 * NEW_ONES + 1).for_each(|number| server.has(payment(number), Some(100)));
+    }
+    c.looks(NbkAction::RefreshList);
+    let stopped = (NEW_ONES as usize, NbkStatus::SearchStopped { own_node: false });
+    assert_eq!((c.list().rows.len(), c.list().status), stopped);
+    for url in [&next.url.clone(), &c.server.url.clone()] {
+        c.app.st.node_urls.insert("regtest".into(), url.clone());
+        c.until("open again", |c| c.list().status == NbkStatus::NotAsked);
+        let before = c.server.asked() + next.asked();
+        for _ in 0..2 {
+            c.looks(NbkAction::RefreshList);
+            assert_eq!((c.list().rows.len(), c.list().status), stopped);
+        }
+        assert!(c.server.asked() + next.asked() > before);
+    }
+    c.looks(NbkAction::LookFurther);
+    assert_eq!(c.list().rows.len(), 2 * NEW_ONES as usize, "the owner's wish");
+}
+
 /// The owner's node still searches when the owner asks for more. The job comes back by itself, and
 /// that is no new wish: the count goes on.
 #[test]
@@ -1036,7 +1112,7 @@ fn a_wait_does_not_start_the_count_again() {
         true => Err(NotWatched::StillSearching),
         false => Ok(()),
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, own_node: true, chosen: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, own_node: true, chosen: true };
     let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::Further, list: None, waits: false };
     open.run(&server, &mut end);
     assert!(end.waits);

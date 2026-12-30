@@ -595,11 +595,13 @@ fn decided(a: &NbkAction) -> (bool, bool) {
     match a {
         NbkAction::Unlock => (WIRED, true),
         // The secrets of the notebook make its account, open its book or sign for it.
-        NbkAction::Create(_) | NbkAction::UseOldAddress | NbkAction::GiveUp(_) | NbkAction::ToldOfLost(_)
+        NbkAction::Create(_) | NbkAction::GiveUp(_) | NbkAction::ToldOfLost(_)
         | NbkAction::ToldOfCards(_) | NbkAction::LetGoMissing(..) | NbkAction::NameCard(_) => (WIRED, true),
         // Their page shows that Graffito is locked, with the button for `Unlock`.
         NbkAction::RefreshList | NbkAction::LookFurther | NbkAction::Open(_) | NbkAction::Refresh | NbkAction::SearchAgain(_)
         | NbkAction::AddBitcoin => (WIRED, false),
+        // It has both addresses already, or none.
+        NbkAction::UseOldAddress => (WIRED, false),
         // Only the list of notebooks.
         NbkAction::RenameStart(_) | NbkAction::Archive(..) => (WIRED, false),
         // These make a note and sign it, or open the book of what was sent.

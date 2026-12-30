@@ -6,11 +6,13 @@
 //! at its next step, writes no more and says no more.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
 
-use app_core::chain::{AnyTransport, ChainClient, NotWatched, Spender, Transport, TxPlace};
+use app_core::chain::{AnyTransport, ChainClient, NotWatched, Spender, Transport, TxLookupStatus, TxPlace};
 use app_core::identity::{index_fp8, parse_key_material, KeyMaterial};
 use app_core::notebook_account::{next_notebook_to_restore, AddressBook, Notebook};
 use app_core::notebook_keys::{CardsToMake, NotebookKeys};
@@ -20,14 +22,14 @@ use app_core::notebook_state::{
     cards_after_restore, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, Unlocked,
 };
 use app_core::notebook_store::{
-    Answer, Book, Entry, Files, Index, IndexRow, Missing, Opened, Read, Restoring, Slot, StoreError, WhyRestore,
+    Answer, Book, Files, Index, IndexRow, Missing, Opened, Read, Restoring, Slot, StoreError, WhyRestore,
 };
 use app_core::notes_core::note_format::own_cards::OwnCards;
-use app_core::notes_core::note_format::parse::{split_outpoint, Outpoint, Txid};
+use app_core::notes_core::note_format::parse::{split_outpoint, Outpoint, ParsedTx, Txid};
 use app_core::notes_core::Network;
 use app_core::Error;
 
-use super::nbk_facts::{id_text, is_in_a_block, sats_of, Facts};
+use super::nbk_facts::{id_text, is_in_a_block, sats_of, Facts, NotThere};
 use super::pending::{post, Poster};
 use super::seed_cell::WeakCell;
 use super::State;
@@ -176,6 +178,9 @@ pub(in crate::app) struct Server<'a> {
     pub net: &'a ChainClient<AnyTransport>,
     /// Has the owner's node watch these notebooks (`ChainClient::register_notebooks`).
     pub watch: &'a dyn Fn(&[&Notebook]) -> Result<(), NotWatched>,
+    /// Whether the owner's node searches its chain now, or does not say. Asked after a search of a
+    /// whole notebook.
+    pub searches: &'a dyn Fn() -> bool,
     pub own_node: bool,
     /// The owner chose this server: it is not the one that the app comes with.
     pub chosen: bool,
@@ -233,8 +238,7 @@ struct Held {
     scan: Option<NotebookScan>,
     /// `None`: a newer version of the app wrote the file. It is not written.
     slot: Option<Slot<NotebookScan>>,
-    /// What the last search of the whole notebook did not find, on a server that the owner chose.
-    missing: Option<Missing>,
+    not_there: NotThere,
 }
 
 #[derive(Default)]
@@ -285,6 +289,40 @@ pub(in crate::app) struct Open {
     said: Mutex<Said>,
 }
 
+/// Whoever has the vault. A lock can come meanwhile, and does not wait for this: then the secrets go
+/// when this one lets the vault go.
+struct Holds<'a> {
+    open: &'a Open,
+    /// `None` only while it is dropped, and in [`Open::wait_for_a_job`].
+    vault: Option<MutexGuard<'a, Vault>>,
+}
+
+impl Deref for Holds<'_> {
+    type Target = Vault;
+
+    fn deref(&self) -> &Vault {
+        self.vault.as_ref().expect("held until the drop")
+    }
+}
+
+impl DerefMut for Holds<'_> {
+    fn deref_mut(&mut self) -> &mut Vault {
+        self.vault.as_mut().expect("held until the drop")
+    }
+}
+
+impl Drop for Holds<'_> {
+    fn drop(&mut self) {
+        // In this order: a lock that comes before the look is seen by it, and one that comes later
+        // finds the vault free.
+        drop(self.vault.take());
+        fence(Ordering::SeqCst);
+        if self.open.is_over() {
+            self.open.wipe();
+        }
+    }
+}
+
 /// Names that the owner typed, for the job that comes next. No key of a job has one.
 #[derive(Default)]
 struct Said {
@@ -328,14 +366,24 @@ impl Open {
         }
     }
 
-    /// Ends it, and never waits. The secrets go now. Those of the one notebook that a worker has
-    /// taken out go when the server has answered the question that it waits for ([`Self::take`]).
+    /// Ends it, and never waits. The secrets go now, or, if somebody has the vault, when they let it
+    /// go ([`Holds`]). Those of the one notebook that a worker has taken out go when the server has
+    /// answered the question that it waits for ([`Self::take`]).
     pub fn close(&self) {
-        self.alive.over.store(true, Ordering::SeqCst);
-        if let Ok(mut vault) = self.vault.try_lock() {
-            *vault = Vault::default();
-        }
+        self.wipe();
         self.back.notify_all();
+    }
+
+    /// It is over for good, and the vault is empty as soon as nobody has it.
+    fn wipe(&self) {
+        self.alive.over.store(true, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+        let mut vault = match self.vault.try_lock() {
+            Ok(vault) => vault,
+            Err(TryLockError::Poisoned(vault)) => vault.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        *vault = Vault::default();
     }
 
     fn is_over(&self) -> bool {
@@ -346,8 +394,18 @@ impl Open {
         if self.is_over() { Err(Trouble::Over) } else { Ok(()) }
     }
 
-    fn vault(&self) -> Result<MutexGuard<'_, Vault>, Trouble> {
-        let vault = self.vault.lock().unwrap_or_else(PoisonError::into_inner);
+    fn vault(&self) -> Result<Holds<'_>, Trouble> {
+        let vault = Some(self.vault.lock().unwrap_or_else(PoisonError::into_inner));
+        let vault = Holds { open: self, vault };
+        self.go_on().map(|()| vault)
+    }
+
+    /// Lets the vault go until a job brings its notebook back, or for a moment: the app can leave the
+    /// screen without a word to `back`.
+    fn wait_for_a_job<'a>(&'a self, mut vault: Holds<'a>) -> Result<Holds<'a>, Trouble> {
+        let held = vault.vault.take().ok_or(Trouble::Over)?;
+        let waited = self.back.wait_timeout(held, Duration::from_millis(100));
+        vault.vault = Some(waited.unwrap_or_else(PoisonError::into_inner).0);
         self.go_on().map(|()| vault)
     }
 
@@ -426,7 +484,7 @@ impl Open {
         let keys = NotebookKeys::from_key(material, self.about.network, number).map_err(|_| Trouble::Over)?;
         let own = CardsToMake::of(material, keys.notebook()).and_then(CardsToMake::make).map_err(|_| Trouble::Over)?;
         let FromDisk { book, scan, slot } = FromDisk::read(files, &keys, &own)?;
-        Ok(Held { session: Session::new(&keys), keys, own, book, scan, slot, missing: None })
+        Ok(Held { session: Session::new(&keys), keys, own, book, scan, slot, not_there: NotThere::default() })
     }
 
     // --- jobs with a server ---
@@ -545,7 +603,16 @@ impl Open {
         };
         self.watched(server, &[&notebook, &next])?;
         let (scan, _) = search_notebook(&self.net(server), &notebook).map_err(|why| self.failed(why))?;
+        self.was_whole(server, &notebook)?;
         Ok(scan)
+    }
+
+    /// After a search of the whole notebook, before anything rests on what it did not find: that a
+    /// payment is gone, that something can be let go, that a number was never used. A node that
+    /// searches its chain by now says "nothing there" too. The scan asks that only once, at its start;
+    /// a search of the node that began and ended meanwhile is seen by nobody.
+    fn was_whole(&self, server: &Server<'_>, notebook: &Notebook) -> Result<(), Trouble> {
+        if (server.searches)() { Err(Trouble::NodeBusy(vec![notebook.clone()])) } else { self.go_on() }
     }
 
     /// Puts a notebook that exists into the list, and restores it from this search if it has no
@@ -664,7 +731,11 @@ impl Open {
                     scans.map(|(scan, whole)| Seen::New { scan, whole, before: Box::new(before), after: Box::new(after) })
                 }
             };
-            match self.take(server, number, seen.map_err(|why| self.failed(why))?)? {
+            let seen = seen.map_err(|why| self.failed(why))?;
+            if !matches!(seen, Seen::New { whole: None, .. }) {
+                self.was_whole(server, &start.notebook)?;
+            }
+            match self.take(server, number, seen)? {
                 Taken::Done(()) => return Ok(()),
                 Taken::Again { whole: all } => whole |= all,
             }
@@ -752,7 +823,7 @@ impl Open {
         seen: Seen,
     ) -> Result<Taken<Box<Facts>>, Trouble> {
         let net = self.net(server);
-        let Held { keys, own, session, book, scan: last, slot, missing } = held;
+        let Held { keys, own, session, book, scan: last, slot, not_there } = held;
 
         // A file that could not be written. What was seen is shown with it.
         let mut refused = None;
@@ -782,8 +853,9 @@ impl Open {
         let before = last.replace(scan);
         let Some(scan) = &*last else { return Err(Trouble::Over) };
         let answers = answers(&net, book, scan, before.as_ref()).map_err(|why| self.failed(why))?;
+        not_there.sent = answers.iter().filter(|(_, answer)| *answer == Answer::NotKnown).map(|(id, _)| *id).collect();
         or_shown(book.answer(keys, &answers), &mut refused)?;
-        let typed = self.says().cards.remove(&number);
+        let typed = self.says().cards.get(&number).cloned();
         let mut refresh = |book: &mut Book| {
             let unlocked = Unlocked { keys, own, book };
             let state = session.refresh(&net, scan, unlocked, &[], typed.as_deref()).map_err(|_| self.no_answer())?;
@@ -807,9 +879,12 @@ impl Open {
             return Ok(Taken::Again { whole: true });
         }
         match searched {
-            Some(all) => *missing = what_is_missing(keys, &all, book).ok().flatten().filter(|_| server.chosen),
+            Some(all) => {
+                let missing = what_is_missing(keys, &all, book).ok().flatten().filter(|_| server.chosen);
+                not_there.settled = missing.filter(|missing| none_is_there(&net, missing, book, before.as_ref()));
+            }
             None if state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete) || lacks_a_card(&state) => {}
-            None => *missing = None,
+            None => not_there.settled = None,
         }
 
         let notes = state.notes.iter().filter(|note| !note.marks.hidden).count();
@@ -825,7 +900,14 @@ impl Open {
             saved => saved?,
         }
         let row = row.ok_or(StoreError::Changed)?;
-        let facts = Facts::from_state(&row, scan, keys.notebook(), &state, session, book, missing.as_ref(), refused.as_ref());
+        if refused.is_none() && tried_the_names(&state.cards) {
+            // Not another one that was typed meanwhile.
+            let mut said = self.says();
+            if said.cards.get(&number) == typed.as_ref() {
+                said.cards.remove(&number);
+            }
+        }
+        let facts = Facts::from_state(&row, scan, keys.notebook(), &state, session, book, not_there, refused.as_ref());
         Ok(Taken::Done(Box::new(facts)))
     }
 
@@ -847,6 +929,14 @@ fn or_shown(written: Result<(), StoreError>, refused: &mut Option<StoreError>) -
 
 fn lacks_a_card(state: &NotebookState) -> bool {
     state.cards == CardList::NotKnown(CardsNotKnown::LacksOne)
+}
+
+/// Whether the refresh got as far as the names of the cards, and what came of it is in the book.
+fn tried_the_names(cards: &CardList) -> bool {
+    match cards {
+        CardList::Known | CardList::MadeAgain | CardList::NotKnown(CardsNotKnown::CannotName) => true,
+        CardList::NotKnown(CardsNotKnown::NoAnswer(_) | CardsNotKnown::LacksOne | CardsNotKnown::Store(_)) => false,
+    }
 }
 
 /// What the files of one notebook say.
@@ -897,7 +987,7 @@ impl Held {
     fn read_again(&mut self, files: &Files) -> Result<(), Trouble> {
         let FromDisk { book, scan, slot } = FromDisk::read(files, &self.keys, &self.own)?;
         (self.book, self.scan, self.slot, self.session) = (book, scan, slot, Session::new(&self.keys));
-        self.missing = None;
+        self.not_there = NotThere::default();
         Ok(())
     }
 
@@ -916,7 +1006,8 @@ impl Held {
 }
 
 /// What the server says of the transactions that the book asks about. `before`: the scan before
-/// `scan`.
+/// `scan`. [`Answer::NotKnown`] is only for an own one that the server shows not to have: "Give up"
+/// rests on that.
 fn answers<T: Transport>(
     net: &ChainClient<T>,
     book: &Book,
@@ -932,21 +1023,63 @@ fn answers<T: Transport>(
     let mut answers = Vec::new();
     for (id, place) in ids.into_iter().zip(places) {
         let own = book.journal().iter().find(|entry| entry.txid() == id);
-        answers.push((id, match place {
-            TxPlace::InBlock(at) => match chain.confirmations(at.height.into()) {
+        let answer = match (place, own) {
+            (TxPlace::InBlock(at), _) => match chain.confirmations(at.height.into()) {
                 Some(confirmations) => Answer::InBlock { confirmations },
                 None => Answer::NoAnswer,
             },
-            TxPlace::Waiting => Answer::Waiting,
-            // It had it before, or it never came there: again it is not sure that it was sent.
-            TxPlace::NotKnown if own.is_some() => Answer::NotKnown,
-            TxPlace::NotKnown => Answer::NoAnswer,
-        }));
-        if let Some(entry) = own.filter(|_| place == TxPlace::NotKnown) {
-            answers.extend(chain.what_ended(entry).map(|why| (id, why)));
-        }
+            (TxPlace::Waiting, _) => Answer::Waiting,
+            (TxPlace::NotKnown, Some(entry)) => {
+                answers.extend(chain.what_became_of(&id, &coins_of(entry.transaction())));
+                continue;
+            }
+            (TxPlace::NotKnown, None) => Answer::NoAnswer,
+        };
+        answers.push((id, answer));
     }
     Ok(answers)
+}
+
+fn coins_of(tx: &ParsedTx) -> Vec<Outpoint> {
+    tx.inputs().iter().map(|input| input.spends).collect()
+}
+
+/// Whether the server shows that it has none of what a search of the whole notebook did not find.
+/// The search alone does not say so: a node whose own search was stopped finds nothing either, and
+/// the owner would let go what is in the chain.
+fn none_is_there<T: Transport>(
+    net: &ChainClient<T>,
+    missing: &Missing,
+    book: &Book,
+    before: Option<&NotebookScan>,
+) -> bool {
+    let carriers = missing.cards().iter().filter_map(|card| book.carrier(&card.card));
+    let ids: BTreeSet<Txid> = missing.steps().iter().chain(carriers).copied().collect();
+    let ids: Vec<Txid> = ids.into_iter().collect();
+    let Ok(places) = net.tx_places(&ids) else { return false };
+    let gone = |id: &Txid| {
+        let coins = before.and_then(|scan| scan.transaction(id)).map(coins_of).unwrap_or_default();
+        lacks(net, id, &spenders(net, &coins))
+    };
+    !ids.is_empty() && places.iter().all(|place| *place == TxPlace::NotKnown) && ids.iter().all(gone)
+}
+
+/// No answer is [`Spender::NotKnown`].
+fn spenders<T: Transport>(net: &ChainClient<T>, coins: &[Outpoint]) -> Vec<Spender> {
+    net.who_spent(coins).unwrap_or_else(|_| vec![Spender::NotKnown; coins.len()])
+}
+
+/// Whether the server shows that it does not have `id`, for which it gave no place: that alone can
+/// mean that it cannot say, as with a node that has no index of all transactions. `spenders`: who
+/// spent its coins. One of them that nobody spends, or that another one spends, shows it; and so
+/// does an answer that is made only of a transaction that is not there.
+fn lacks<T: Transport>(net: &ChainClient<T>, id: &Txid, spenders: &[Spender]) -> bool {
+    let is_it = |spender: &Spender| matches!(spender, Spender::Transaction { txid, .. } if txid == id);
+    if spenders.iter().any(is_it) {
+        return false;
+    }
+    spenders.iter().any(|spender| *spender != Spender::NotKnown)
+        || net.tx_lookup_status(&id_text(id)) == TxLookupStatus::NotFound
 }
 
 /// Where to look for what took the place of an own transaction that the server does not have. The
@@ -970,42 +1103,58 @@ impl<T: Transport> Chain<'_, T> {
         self.tip.checked_sub(height).and_then(|n| u32::try_from(n + 1).ok())
     }
 
+    /// The own transaction `id`, which spends `coins`, and for which the server gave no place.
+    fn what_became_of(&self, id: &Txid, coins: &[Outpoint]) -> Vec<(Txid, Answer)> {
+        let spenders = spenders(self.net, coins);
+        let there = if self.scan.transactions.contains_key(id) {
+            // The histories list it, so the server has it. In which block is not taken from them: a
+            // quick look does not ask for every history again, and one that was final would be settled.
+            Answer::Waiting
+        } else if lacks(self.net, id, &spenders) {
+            Answer::NotKnown
+        } else {
+            Answer::NoAnswer
+        };
+        let ended = self.what_ended(id, coins, &spenders);
+        [Some(there), ended].into_iter().flatten().map(|answer| (*id, answer)).collect()
+    }
+
     /// Another transaction took one of its coins, or a coin of the payment that it uses. That one is
     /// only in the scan before: when it is not seen any more this is asked once, and later the way
     /// out is to give the own one up.
-    fn what_ended(&self, entry: &Entry) -> Option<Answer> {
-        let coins: Vec<Outpoint> = entry.transaction().inputs().iter().map(|input| input.spends).collect();
-        let took = coins.iter().find_map(|coin| self.scanned(coin)).or_else(|| self.asked(&coins));
+    fn what_ended(&self, id: &Txid, coins: &[Outpoint], spenders: &[Spender]) -> Option<Answer> {
+        let took = coins.iter().find_map(|coin| self.scanned(coin, id)).or_else(|| self.took(coins, spenders, id));
         if let Some(Took { spender, coin_from, confirmations }) = took {
             return Some(Answer::Never { spender, coin_from, confirmations });
         }
         let gone = coins.iter().map(|coin| split_outpoint(coin).0).filter(|id| self.scan.transaction(id).is_none());
-        gone.filter_map(|id| self.before?.transactions.get(&id)).find_map(|maker| {
-            let its: Vec<Outpoint> = maker.tx.inputs().iter().map(|input| input.spends).collect();
-            let Took { spender, coin_from, confirmations } = self.asked(&its)?;
+        gone.filter_map(|id| Some((id, self.before?.transactions.get(&id)?))).find_map(|(id, maker)| {
+            let its = coins_of(&maker.tx);
+            let Took { spender, coin_from, confirmations } = self.took(&its, &self::spenders(self.net, &its), &id)?;
             Some(Answer::CoinNeverMade { made_by: maker.raw.clone(), spender, coin_from, confirmations })
         })
     }
 
-    /// Core without an index says who spent a coin only here.
-    fn scanned(&self, coin: &Outpoint) -> Option<Took> {
+    /// Core without an index says who spent a coin only here. `but`: not this one, whose coin it is
+    /// asked about.
+    fn scanned(&self, coin: &Outpoint, but: &Txid) -> Option<Took> {
         let coin_from = self.scan.transactions.get(&split_outpoint(coin).0)?.raw.clone();
-        self.scan.transactions.values().find_map(|t| {
+        self.scan.transactions.iter().filter(|(id, _)| *id != but).find_map(|(_, t)| {
             let confirmations = self.confirmations(t.height?)?;
             let takes = t.tx.inputs().iter().any(|input| input.spends == *coin);
             takes.then(|| Took { spender: t.raw.clone(), coin_from: coin_from.clone(), confirmations })
         })
     }
 
-    /// No answer is nothing found.
-    fn asked(&self, coins: &[Outpoint]) -> Option<Took> {
-        let spenders = self.net.who_spent(coins).ok()?;
+    /// No answer is nothing found. `but`: as above.
+    fn took(&self, coins: &[Outpoint], spenders: &[Spender], but: &Txid) -> Option<Took> {
         coins.iter().zip(spenders).find_map(|(coin, spender)| {
             let Spender::Transaction { txid, raw } = spender else { return None };
-            let Some(TxPlace::InBlock(at)) = self.net.tx_places(&[txid]).ok()?.pop() else { return None };
+            let place = if txid == but { None } else { self.net.tx_places(&[*txid]).ok()?.pop() };
+            let Some(TxPlace::InBlock(at)) = place else { return None };
             let coin_from = self.net.fetch_tx_hex(&id_text(&split_outpoint(coin).0)).ok()?;
             Some(Took {
-                spender: raw,
+                spender: raw.clone(),
                 coin_from: hex::decode(coin_from).ok()?,
                 confirmations: self.confirmations(at.height.into())?,
             })

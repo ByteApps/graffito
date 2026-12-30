@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use app_core::chain::{AnyTransport, ChainClient};
 use app_core::notebook_account::Notebook;
 use app_core::notes_core::note_format::parse::Txid;
 
@@ -48,6 +49,9 @@ pub(in crate::app) struct Notebooks {
     failed: Option<NbkStatus>,
     /// Asked for and not ended.
     busy: BTreeSet<Job>,
+    /// Asked for while the same job ran, with something that this one may not have seen any more: they
+    /// start once more when it ends. The owner has no way to stop a job but a lock, which ends these too.
+    again: BTreeSet<Job>,
     /// They come again when the owner's node has searched further. Nothing of them runs or keeps
     /// keys meanwhile. With the number of the wait: a job that was started again by hand is not
     /// started by an earlier wait too.
@@ -107,6 +111,7 @@ impl Notebooks {
         self.server = None;
         self.wanted.clear();
         self.busy.clear();
+        self.again.clear();
         self.waiting.clear();
         self.doing.clear();
         (self.more, self.no_new) = (false, None);
@@ -360,7 +365,7 @@ impl State {
                 let asked = |page: &NbkView| page.waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded);
                 if let Some(number) = self.keys.nbk.shows(asked).filter(|_| !name.trim().is_empty()) {
                     self.keys.nbk.says(|open| open.says_card(number, name));
-                    self.look_at_notebooks(Job::One { number, whole: false });
+                    self.look_again(Job::One { number, whole: false });
                 }
             }
             // Writing and sending.
@@ -484,6 +489,16 @@ impl State {
         }
     }
 
+    /// As [`Self::look_at_notebooks`]. If the same job runs, it can be past what this one is for: then
+    /// once more when it ends.
+    fn look_again(&mut self, what: Job) {
+        if self.keys.nbk.busy.contains(&what) {
+            self.keys.nbk.again.insert(what);
+        } else {
+            self.look_at_notebooks(what);
+        }
+    }
+
     /// Starts `what` on the one lane that all scans share, so there is one search at a time. The
     /// same job is not started twice, and one that comes before the files are read waits.
     fn look_at_notebooks(&mut self, what: Job) {
@@ -523,7 +538,8 @@ impl State {
             match open_client(&url, network, login.creds_for(&url)) {
                 Ok(net) => {
                     let watch = |notebooks: &[&Notebook]| net.register_notebooks(notebooks, 0);
-                    open.run(&Server { net: &net, watch: &watch, own_node, chosen }, &mut end);
+                    let searches = || node_searches(&net);
+                    open.run(&Server { net: &net, watch: &watch, searches: &searches, own_node, chosen }, &mut end);
                 }
                 Err(why) => open.no_server(why, own_node, &mut end),
             }
@@ -583,7 +599,7 @@ impl State {
                 if let Some(row) = nbk.rows.get_mut(&number) {
                     row.facts.set_book(*now);
                 }
-                self.look_at_notebooks(Job::One { number, whole });
+                self.look_again(Job::One { number, whole });
             }
             News::Acted(act) => {
                 nbk.doing.remove(&act);
@@ -602,9 +618,13 @@ impl State {
                 if nbk.busy.is_empty() && nbk.waiting.is_empty() {
                     nbk.rows.values_mut().for_each(|row| row.looking = None);
                 }
+                if nbk.again.remove(&job) {
+                    self.look_at_notebooks(job);
+                }
             }
             News::Waits(job) => {
                 nbk.busy.remove(&job);
+                nbk.again.remove(&job); // it comes again
                 // The owner's wish for more is in the list by now. It must not start the count
                 // again with every question.
                 let job = if job == Job::Further { Job::List } else { job };
@@ -662,6 +682,14 @@ impl State {
         let adding = nbk.adding.as_ref().and_then(|adding| Some(adding.page(&nbk.rows.get(&adding.number)?.facts, closed)));
         (self.view.nbk_list, self.view.nbk) = (list, page.unwrap_or_default());
         self.view.nbk_add_bitcoin = adding.unwrap_or_default();
+    }
+}
+
+/// Whether the owner's node searches its chain now, or does not say. Other servers have no search.
+fn node_searches(net: &ChainClient<AnyTransport>) -> bool {
+    match &net.transport {
+        AnyTransport::Core(node) => !node.preflight().is_ok_and(|node| node.wallet_scanning == Some(false)),
+        _ => false,
     }
 }
 

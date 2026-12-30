@@ -3,6 +3,8 @@
 //!
 //! No rest arm below: a new variant in the engine stops this from compiling.
 
+use std::collections::BTreeSet;
+
 use app_core::bitcoin;
 use app_core::derive::btc_network;
 use app_core::notebook_account::{Notebook, CHANGE};
@@ -33,6 +35,28 @@ pub(in crate::app) struct FromBook {
     lost: Vec<NbkLost>,
     gone_cards: Vec<NbkCard>,
     missing: NbkMissing,
+}
+
+/// What the server showed that it does not have, when it was asked last. Nothing else is given up or
+/// let go: "not known" can mean that it cannot say.
+#[derive(Default)]
+pub(in crate::app) struct NotThere {
+    /// Own transactions of the journal.
+    pub sent: BTreeSet<Txid>,
+    /// What was final once: only after a search of the whole notebook, on a server that the owner
+    /// chose.
+    pub settled: Option<store::Missing>,
+}
+
+impl NotThere {
+    /// Of one that nobody says to have. With it go its other versions, so each of them counts.
+    pub fn give_up(&self, book: &store::Book, id: Txid) -> NbkGiveUp {
+        match book.versions_to_give_up(id) {
+            None => NbkGiveUp::AfterRestart,
+            Some(versions) if versions.is_subset(&self.sent) => NbkGiveUp::Offered,
+            Some(_) => NbkGiveUp::NotOffered,
+        }
+    }
 }
 
 /// An id as nodes write it.
@@ -251,13 +275,12 @@ pub(in crate::app) fn set_row_status(row: &mut NbkRow, status: NbkStatus) {
 }
 
 impl FromBook {
-    /// `scan` is only for telling the own addresses. `missing`: what the last search of the whole
-    /// notebook did not find.
+    /// `scan` is only for telling the own addresses.
     pub fn new(
         book: &store::Book,
         scan: Option<&NotebookScan>,
         notebook: &Notebook,
-        missing: Option<&store::Missing>,
+        not_there: &NotThere,
     ) -> Self {
         let not_sure: Vec<Txid> = book.not_sure().map(store::Entry::txid).collect();
         let is_own = |script: &[u8]| scan.is_some_and(|scan| scan.is_own(script));
@@ -271,11 +294,7 @@ impl FromBook {
         let waiting = |entry: &store::Entry| {
             let (id, what) = (entry.txid(), sent(entry.meant()));
             let sent = !not_sure.contains(&id);
-            let give_up = match sent {
-                true => NbkGiveUp::NotOffered,
-                false if book.may_give_up(id) => NbkGiveUp::Offered,
-                false => NbkGiveUp::AfterRestart,
-            };
+            let give_up = if sent { NbkGiveUp::NotOffered } else { not_there.give_up(book, id) };
             let text = text::waiting_text(sent, give_up).into();
             // "Speed up" is not offered before it does something.
             let offer = if sent { NbkOffer::Nothing } else { NbkOffer::SendAgain };
@@ -285,7 +304,7 @@ impl FromBook {
         let card = |hash, known: Option<(u8, &str)>| {
             NbkCard { key: hex::encode(hash), number: known.map(|k| k.0), name: known.map_or(String::new(), |k| k.1.into()) }
         };
-        let missing = missing.map_or_else(NbkMissing::default, |missing| NbkMissing {
+        let missing = not_there.settled.as_ref().map_or_else(NbkMissing::default, |missing| NbkMissing {
             steps: missing.steps().iter().map(id_text).collect(),
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
             text: text::MISSING.into(),
@@ -353,7 +372,7 @@ impl Facts {
         facts
     }
 
-    /// After a refresh. `missing`: see [`FromBook::new`]. `refused`: a file that could not be written.
+    /// After a refresh. `refused`: a file that could not be written.
     pub fn from_state(
         index: &store::IndexRow,
         scan: &NotebookScan,
@@ -361,14 +380,14 @@ impl Facts {
         state: &engine::NotebookState,
         session: &engine::Session,
         book: &store::Book,
-        missing: Option<&store::Missing>,
+        not_there: &NotThere,
         refused: Option<&store::StoreError>,
     ) -> Self {
         let shown = state.notes.iter().filter(|row| !row.marks.hidden);
         let notes: Vec<_> = shown.map(|row| note(row, scan, session.text(&row.txid))).collect();
         let mut waits_for: Vec<_> = [goes_on(&state.goes_on), cards(&state.cards)].into_iter().flatten().collect();
         waits_for.extend(refused.map(|why| (store_refused(why), NbkStops::Everything)));
-        let from_book = FromBook::new(book, Some(scan), notebook, missing);
+        let from_book = FromBook::new(book, Some(scan), notebook, not_there);
         let pressing = waits_for.iter().any(|(_, stops)| *stops != NbkStops::Nothing);
         let status = match refused {
             // The server's proof was refused, not the disk.
