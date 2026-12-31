@@ -1052,7 +1052,8 @@ pub struct NbkNoteView {
     pub note: NbkNote,
     /// Whether the words of the contact in `note.from` were compared. Not a proof about the note.
     pub compared: NbkCompared,
-    /// "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you".
+    /// "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
+    /// "Picked by you".
     pub sender_title: String,
     pub sender_text: String,
     /// "Compare words". Empty: not offered.

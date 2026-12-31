@@ -5980,7 +5980,8 @@ data class NbkNoteView (
     var `compared`: NbkCompared
     , 
     /**
-     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you".
+     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
+     * "Picked by you".
      */
     var `senderTitle`: kotlin.String
     , 

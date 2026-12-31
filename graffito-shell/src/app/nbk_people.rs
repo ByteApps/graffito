@@ -117,6 +117,13 @@ pub(in crate::app) enum CardLook {
     NotSaved(NbkNotReadable),
 }
 
+impl CardLook {
+    /// The server did not answer, or could not: another one may.
+    pub fn is_of_server(&self) -> bool {
+        matches!(self, CardLook::NodeCannotSay(_) | CardLook::NotAccepted(NbkNotAccepted::Unfinished { .. }))
+    }
+}
+
 fn hash_of(contact: &Contact) -> Option<CardHash> {
     contact.cards.last().map(|held| held.card.card.hash(&held.card.origin))
 }
@@ -440,8 +447,12 @@ impl Open {
         }
         let people = self.people()?;
         let behind = match given {
-            Given::BehindNote(note) => match self.card_of_note(server, number, note)? {
+            Given::BehindNote(note) => match self.card_of_note(&net, number, note)? {
                 Ok(card) => Some(card),
+                Err(why @ NbkNotAccepted::Unfinished { .. }) => {
+                    let no_index = note::why_not_found(&net, server);
+                    return Ok(no_index.map_or(CardLook::NotAccepted(why), CardLook::NodeCannotSay));
+                }
                 Err(why) => return Ok(CardLook::NotAccepted(why)),
             },
             Given::Text(_) | Given::Card(_) => None,
@@ -479,11 +490,9 @@ impl Open {
             Err(why) => {
                 drop(vault); // the node is asked
                 // These two are also what such a node gives: it says of the transaction of somebody else
-                // only that it does not know it, and trying again does not help. A call that failed says
-                // nothing of the index.
-                let no_answer = matches!(why, engine::NotAccepted::Unfinished(Unfinished::NoAnswer | Unfinished::ChainNotChecked))
-                    && net.transport.cannot_say.get();
-                let no_index = no_answer.then(|| (server.no_index)()).flatten();
+                // only that it does not know it, and trying again does not help.
+                let no_answer = matches!(why, engine::NotAccepted::Unfinished(Unfinished::NoAnswer | Unfinished::ChainNotChecked));
+                let no_index = if no_answer { note::why_not_found(&net, server) } else { None };
                 return Ok(no_index.map_or_else(|| CardLook::NotAccepted(not_accepted(why)), CardLook::NodeCannotSay));
             }
         };

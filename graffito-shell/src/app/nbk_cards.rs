@@ -117,7 +117,9 @@ impl Cards {
         (self.own, self.making, self.reviewed) = (None, None, None);
         self.people = People::default(); // they can be those of another network next
         if let Some(adding) = &mut self.adding {
-            let asked = adding.looking || matches!(adding.looked, Some(CardLook::Asks { .. }));
+            // And what a server did not say is not said of the next one.
+            let of_server = CardLook::is_of_server;
+            let asked = adding.looking || adding.looked.as_ref().is_some_and(|look| matches!(look, CardLook::Asks { .. }) || of_server(look));
             (adding.looking, adding.looked) = (false, asked.then_some(CardLook::LookAgain).or(adding.looked.take()));
         }
     }

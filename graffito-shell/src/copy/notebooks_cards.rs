@@ -799,6 +799,14 @@ pub fn card_behind(behind: NbkCardBehind, not_sure: Option<NbkNotSure>) -> (&'st
     }
 }
 
+/// Instead of [`card_behind`] for `NotChecked`: as [`node_cannot_find_card`].
+pub fn node_cannot_find_behind(still_building: bool) -> &'static str {
+    match still_building {
+        false => "Not checked. Your node cannot find the transactions of others: it has no transaction index. Turn it on (txindex=1), or use another server for this.",
+        true => "Not checked. Your node cannot find the transactions of others yet: it is still building its transaction index. Try again when it is done, or use another server for this.",
+    }
+}
+
 // --- a note with a password ---
 
 pub const NEEDS_PASSWORD: &str = "This note needs a password.";

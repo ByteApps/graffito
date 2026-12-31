@@ -756,7 +756,7 @@ fn a_node_without_an_index_says_why_it_cannot_find_a_card() {
     let no_answer = NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::NoAnswer } };
     assert_eq!((&c.a().looked, c.a().notice.text.as_str()), (&no_answer, "The server did not answer."), "another server");
     let looks = |c: &mut Case, no_index| {
-        let given = CardGiven { turn: c.app.st.keys.nbk.cards.look_for_tests().unwrap(), given: GivenCard::Text(link.as_str().into()), whose: None };
+        let given = CardGiven { number: 0, turn: c.app.st.keys.nbk.cards.look_for_tests().unwrap(), given: GivenCard::Text(link.as_str().into()), whose: None };
         c.open().says_card_given(given);
         c.node_does(Job::Card(0), no_index, true);
         c.a().notice.text.clone()
@@ -779,6 +779,24 @@ fn a_node_without_an_index_says_why_it_cannot_find_a_card() {
     c.server.faults.lock().unwrap().blind = false;
     looks(&mut c, Some(NoIndex::Missing));
     assert_eq!(c.a().looked, NbkLooked::Asks);
+}
+
+/// What the server before could not say about a card is not said of the next one.
+#[test]
+fn a_look_that_a_server_could_not_finish_is_not_said_of_the_next_one() {
+    use super::super::super::nbk_work::CardLook;
+    let (mut c, link) = with_ana();
+    c.gives(&link);
+    let turn = c.app.st.keys.nbk.cards.look_for_tests().unwrap();
+    c.app.st.card_looked(turn, CardLook::NodeCannotSay(NoIndex::Missing));
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    assert!(c.a().notice.text.contains("use another server for this"));
+    let next = Server::start();
+    c.app.st.node_urls.insert("regtest".into(), next.url.clone());
+    c.until("open again", |c| c.list().status == NbkStatus::NotAsked);
+    assert_eq!(c.a().looked, NbkLooked::LookAgain);
+    assert!(!c.a().notice.text.contains("another server"), "{}", c.a().notice.text);
 }
 
 /// An own card that went out from its page, beside a contact: when it is gone, its coin still shows

@@ -22,6 +22,8 @@ pub(super) struct Page {
     about: bool,
     picking: bool,
     behind: NbkCardBehind,
+    /// Why the owner's node cannot find it, beside `NotChecked`.
+    no_index: Option<NoIndex>,
     /// `Working`, or what the last try came to. `NotNeeded`: there was none.
     password: NbkNotePassword,
     /// Of what was asked last. An answer to an earlier question is dropped.
@@ -34,7 +36,8 @@ impl Page {
     fn new(number: u32, id: String) -> Self {
         Page {
             number, id,
-            about: false, picking: false, behind: NbkCardBehind::NotAsked, password: NbkNotePassword::NotNeeded, turn: 0, read: false,
+            about: false, picking: false, behind: NbkCardBehind::NotAsked, no_index: None, password: NbkNotePassword::NotNeeded, turn: 0,
+            read: false,
         }
     }
 
@@ -80,7 +83,10 @@ impl Notebooks {
             view.about = NbkAboutSender {
                 open: true,
                 behind,
-                behind_text: name_server(behind_text, self.own_node()),
+                behind_text: match page.no_index.filter(|_| behind == NbkCardBehind::NotChecked) {
+                    Some(why) => text::node_cannot_find_behind(why == NoIndex::Unfinished).into(),
+                    None => name_server(behind_text, self.own_node()),
+                },
                 behind_button: behind_button.into(),
                 write_button: proven_sender(&note).map_or_else(String::new, |person| text::write_to(&person.name)),
                 ..Default::default()
@@ -233,15 +239,15 @@ impl State {
         let number = page.number;
         let turn = self.keys.nbk.write.next_turn();
         if let Some(page) = &mut self.keys.nbk.note {
-            (page.turn, page.behind) = (turn, NbkCardBehind::NotAsked);
+            (page.turn, page.behind, page.no_index) = (turn, NbkCardBehind::NotAsked, None);
         }
         self.keys.nbk.says(|open| open.says_behind(number, turn, id));
         self.start_card_job(Job::Behind(number));
     }
 
-    pub(super) fn behind_said(&mut self, turn: u64, found: NbkCardBehind) {
+    pub(super) fn behind_said(&mut self, turn: u64, found: NbkCardBehind, no_index: Option<NoIndex>) {
         if let Some(page) = self.keys.nbk.note.as_mut().filter(|page| page.turn == turn) {
-            page.behind = found;
+            (page.behind, page.no_index) = (found, no_index);
         }
     }
 

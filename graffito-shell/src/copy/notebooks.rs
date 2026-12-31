@@ -8,6 +8,8 @@ pub const NOT_KNOWN_YET: &str = "Not known yet";
 pub const PRIVATE_NOTE: &str = "Private note";
 pub const NO_NOTES_YET: &str = "No notes yet";
 pub const NO_NOTEBOOKS_YET: &str = "No notebooks yet";
+/// Instead of that beside [`notebooks_end_not_seen`].
+pub const NO_NOTEBOOKS_FOUND: &str = "No notebooks found";
 pub const COPY_ADDRESS: &str = "Copy address";
 pub const COPY_NEW_ADDRESS: &str = "Copy new address";
 pub const USE_OLD_ADDRESS: &str = "Use the old address anyway";
@@ -342,9 +344,13 @@ pub fn place_line(place: NbkPlace) -> String {
     }
 }
 
-/// Instead of the notes when there is none. Nothing while that is not known.
-pub fn empty(status: NbkStatus, known_sats: Option<u64>) -> NbkNotice {
+/// Instead of the notes when there is none. Nothing while that is not known. `lacks`: some may not have
+/// been found, and [`NbkView::waits_for`] says why.
+pub fn empty(status: NbkStatus, known_sats: Option<u64>, lacks: bool) -> NbkNotice {
     match (status, known_sats) {
+        (NbkStatus::UpToDate | NbkStatus::NotAsked, _) if lacks => {
+            notice("No notes found", "This notebook may have notes that were not found.", NbkWayOut::Nothing)
+        }
         (NbkStatus::UpToDate, Some(0)) => notice(NO_NOTES_YET, EMPTY_NO_BITCOIN, NbkWayOut::AddBitcoin),
         (NbkStatus::UpToDate, Some(_)) => notice(NO_NOTES_YET, EMPTY_WITH_BITCOIN, NbkWayOut::Nothing),
         _ => NbkNotice::default(),
@@ -418,7 +424,7 @@ pub fn waiting_cannot_say(still_building: bool) -> String {
 /// Instead of [`MISSING`]: the answer to the node's own search of its chain was lost, as when that takes
 /// longer than Graffito waits, and the node keeps no word of how it ended. To search again with it does
 /// not help.
-pub const MISSING_UNSEEN_END: &str = "They were in a block before, and may still be there. Your node searched its whole chain for this notebook, but Graffito did not get the result. Searching again with this node does not help. Use another server for this.";
+pub const MISSING_UNSEEN_END: &str = "They were in a block before, and may still be there. Your node started a search of its whole chain for this notebook, but Graffito did not get the result. Searching again with this node does not help. Use another server for this.";
 
 /// Instead of [`MISSING`].
 pub fn missing_cannot_say(still_building: bool) -> String {
@@ -441,11 +447,21 @@ pub fn lost_text(why: NbkWhyLost) -> String {
     format!("{what} It may still arrive, so be careful before you send it again.")
 }
 
-/// The notebook was made or restored from a search of the owner's node that nobody saw end. It stops
-/// nothing. To search again with that node does not help, so there is no button.
-pub fn search_end_not_seen() -> NbkWaitsFor {
-    let text = "Your node searched its chain for this notebook, but Graffito did not get the result. If another device with your recovery phrase has used this notebook, some of it may be missing here. Use another server once to check.";
-    NbkWaitsFor { why: NbkWhy::ScanIncomplete, stops: NbkStops::Nothing, notice: notice("Maybe not everything was found", text, NbkWayOut::Nothing) }
+/// The notebook was made or restored from a search of the owner's node that nobody saw end, and no
+/// other one has settled that. It stops nothing. `here`: the server that is set now is that node, and it
+/// was so again. Then to search again with it does not help, and there is no button. Otherwise nothing is
+/// said of the server: that search can be of another one.
+pub fn search_end_not_seen(here: bool) -> NbkWaitsFor {
+    let (text, way_out) = match here {
+        true => ("Your node started a search of its chain for this notebook, but Graffito did not get the result. If another device with your recovery phrase has used this notebook, some of it may be missing here. Use another server once to check.", NbkWayOut::Nothing),
+        false => ("It is not known whether an earlier search found all of this notebook. If another device with your recovery phrase has used it, some of it may be missing here. Search again to check. If you see this again after that, use another server.", NbkWayOut::SearchAgain),
+    };
+    NbkWaitsFor { why: NbkWhy::ScanIncomplete, stops: NbkStops::Nothing, notice: notice("Maybe not everything was found", text, way_out) }
+}
+
+/// The same for the search for notebooks that found none.
+pub fn notebooks_end_not_seen() -> NbkNotice {
+    notice("Maybe not everything was found", "Your node started a search of its chain for your notebooks, but Graffito did not get the result. If you have used your recovery phrase before, notebooks may be missing here. Use another server once to check.", NbkWayOut::Nothing)
 }
 
 pub fn waits_for(why: NbkWhy, stops: NbkStops) -> NbkWaitsFor {

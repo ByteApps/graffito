@@ -124,7 +124,7 @@ fn block(height: u64) -> NbkPlace {
 fn set_status(b: &mut NbkView, status: NbkStatus) {
     b.status = status;
     b.notice = text::status_notice(status);
-    b.empty = if b.notes.is_empty() { text::empty(status, b.sats) } else { NbkNotice::default() };
+    b.empty = if b.notes.is_empty() { text::empty(status, b.sats, b.waits_for.iter().any(|w| w.why == NbkWhy::ScanIncomplete)) } else { NbkNotice::default() };
 }
 
 fn set_sats(b: &mut NbkView, sats: Option<u64>) {
@@ -387,7 +387,7 @@ fn notebook_state(name: &str) -> NbkView {
             all.extend(because(Everything, &[
                 NbkWhy::SentNotFound, NbkWhy::TwoSpends, NbkWhy::SignatureWrong, NbkWhy::OrderNotKnown, NbkWhy::ScanIncomplete,
             ]));
-            all.push(text::search_end_not_seen());
+            all.extend([true, false].map(text::search_end_not_seen));
             needs_owner(&mut b, all);
         }
         "waits-cards" => {

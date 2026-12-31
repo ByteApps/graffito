@@ -74,7 +74,8 @@ pub(in crate::app) struct NotThere {
     /// could say that it does not have them.
     pub cannot_say: BTreeSet<Txid>,
     pub unsure: Option<store::Missing>,
-    /// `unsure` is so because nobody saw the owner's node end its own search of the chain.
+    /// Nobody saw the owner's node end its own search of the chain, when the whole notebook was searched
+    /// here last. If something is `unsure`, that is why.
     pub unseen_end: bool,
     /// Why it cannot. `None`: it is not known, and nothing is said of those two.
     pub no_index: Option<NoIndex>,
@@ -354,7 +355,8 @@ fn incoming(scan: &NotebookScan) -> Vec<NbkIncoming> {
 pub(in crate::app) fn set_status(page: &mut NbkView, status: NbkStatus) {
     page.status = status;
     page.notice = text::status_notice(status);
-    page.empty = if page.notes.is_empty() { text::empty(status, page.sats) } else { NbkNotice::default() };
+    let lacks = page.waits_for.iter().any(|waits| waits.why == NbkWhy::ScanIncomplete);
+    page.empty = if page.notes.is_empty() { text::empty(status, page.sats, lacks) } else { NbkNotice::default() };
 }
 
 pub(in crate::app) fn set_row_status(row: &mut NbkRow, status: NbkStatus) {
@@ -503,7 +505,8 @@ impl Facts {
     }
 
     /// From the disk alone, before a server was asked: private notes are not tried yet.
-    pub fn from_disk(index: &store::IndexRow, scan: Option<&NotebookScan>, status: NbkStatus) -> Self {
+    /// `unseen_end`: [`store::Book::unseen_end`], maybe of another server than the one that is set now.
+    pub fn from_disk(index: &store::IndexRow, scan: Option<&NotebookScan>, status: NbkStatus, unseen_end: bool) -> Self {
         let rows = |scan: &NotebookScan| {
             let not_yet = |row: &engine::NoteRow| {
                 let mut n = note(row, scan, None);
@@ -517,6 +520,8 @@ impl Facts {
         };
         let mut facts = Facts::new(index, scan.map(|scan| (scan, rows(scan))), status);
         facts.page.can_add_bitcoin = status == NbkStatus::NotAsked; // its book is good
+        facts.page.waits_for.extend(unseen_end.then(|| text::search_end_not_seen(false)));
+        set_status(&mut facts.page, status);
         facts
     }
 
@@ -550,7 +555,8 @@ impl Facts {
         let page = &mut facts.page;
         page.unfinished = state.unfinished;
         page.waits_for = waits_for.into_iter().map(|(why, stops)| text::waits_for(why, stops)).collect();
-        page.waits_for.extend(book.unseen_end().then(text::search_end_not_seen));
+        page.waits_for.extend(book.unseen_end().then(|| text::search_end_not_seen(not_there.unseen_end)));
+        set_status(page, status); // what is missing is known now
         page.can_add_bitcoin = true;
         facts.set_book(from_book);
         facts.tried = Some(tried(&state.notes));

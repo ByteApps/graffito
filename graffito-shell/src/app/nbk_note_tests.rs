@@ -263,7 +263,7 @@ fn the_page_of_a_note_names_the_owners_node() {
         named(&c.n().note.from_detail);
         c.app.tap(NbkAction::AboutSender(id.clone(), true));
         let turn = c.app.st.keys.nbk.write.next_turn() - 1;
-        c.app.st.behind_said(turn, NbkCardBehind::Hint);
+        c.app.st.behind_said(turn, NbkCardBehind::Hint, None);
         c.app.st.keys.nbk.stale = true;
         c.step();
         named(&c.n().about.behind_text);
@@ -878,7 +878,7 @@ fn a_card_behind_a_note_goes_to_the_job_of_its_notebook() {
     c.reads_in(1, &second);
     c.app.tap(NbkAction::AboutSender(second.clone(), true));
     let turn = c.app.st.keys.nbk.write.next_turn() - 1;
-    c.app.st.behind_said(turn, NbkCardBehind::SameNotebook);
+    c.app.st.behind_said(turn, NbkCardBehind::SameNotebook, None);
     c.app.st.keys.nbk.stale = true;
     c.step();
     c.app.tap(NbkAction::LookAtSenderCard(second));
@@ -914,7 +914,7 @@ fn a_sender_that_is_not_checked_is_not_called_a_stranger() {
         c.reads_in(0, &id);
         c.app.tap(NbkAction::AboutSender(id.clone(), true));
         let turn = c.app.st.keys.nbk.write.next_turn() - 1;
-        c.app.st.behind_said(turn, NbkCardBehind::SameNotebook);
+        c.app.st.behind_said(turn, NbkCardBehind::SameNotebook, None);
         c.app.st.keys.nbk.stale = true;
         c.step();
         let said = &c.n().about.behind_text;
@@ -922,6 +922,90 @@ fn a_sender_that_is_not_checked_is_not_called_a_stranger() {
         assert!(said.contains("signed the note") && !c.n().about.behind_button.is_empty());
     }
     free.store(true, Ordering::SeqCst);
+}
+
+/// Such a node cannot find the card of a contact: a public note is not checked, and not one of a stranger.
+/// A private one names its sender itself, so nothing changes there. Nor is it said that the card is gone.
+#[test]
+fn a_node_without_an_index_does_not_make_a_contact_a_stranger() {
+    let (mut c, private) = ana_wrote(None);
+    let public = public_note(&c.server, THEIRS, "Hello from the lake", Some(106));
+    c.does(NbkAction::Refresh);
+    let from = [&private, &public].map(|id| c.row(id).from.clone());
+    assert!(from.iter().all(|from| matches!(from, NbkFrom::Contact { .. })), "{from:?}");
+    let ana = c.server.chain.lock().unwrap().iter().find(|(_, height)| *height == Some(101)).unwrap().0.clone();
+    c.server.lacks(&ana);
+    c.server.has_no_index(true);
+    for whole in [false, true] {
+        c.locks_and_unlocks();
+        c.node_looks(whole, Some(NoIndex::Missing), true);
+        assert_eq!(c.row(&private).from, from[0]);
+        let note = c.row(&public);
+        assert_eq!((&note.not_sure, note.proven), (&Some(NbkNotSure::NotChecked), false), "{note:?}");
+        assert!(note.from_detail.ends_with("Not checked yet."), "{}", note.from_detail);
+        assert_eq!(c.app.st.view.nbk_contacts.rows[0].chain, NbkContactChain::NotChecked);
+    }
+    c.server.has_no_index(false);
+    c.server.has(ana, Some(101));
+    c.does(NbkAction::Refresh);
+    assert_eq!([&private, &public].map(|id| c.row(id).from.clone()), from);
+    assert_eq!(c.app.st.view.nbk_contacts.rows[0].chain, NbkContactChain::Checked);
+}
+
+/// The transactions of a stranger are not in the wallet that such a node watches. The sheet says what
+/// helps, and only for this reason.
+#[test]
+fn a_node_without_an_index_says_why_it_cannot_find_the_card_behind_a_note() {
+    let mut c = found();
+    sats_for(&c.server, THEIRS, 0);
+    let theirs = their_card(&c.server, THEIRS, "Ana", RecordAs::Whole, 101);
+    let id = public_note(&c.server, THEIRS, "Hello from the lake", Some(103));
+    c.does(NbkAction::Refresh);
+    c.server.lacks(&theirs);
+    c.server.has_no_index(true);
+    c.reads(&id);
+    c.notes(NbkAction::AboutSender(id.clone(), true));
+    let turn = c.app.st.keys.nbk.write.next_turn() - 1; // it counts on with each call
+    let looks = |c: &mut Case, no_index| {
+        c.open().says_behind(0, turn, id_of(&id).unwrap());
+        c.node_does(Job::Behind(0), no_index, true);
+        assert_eq!(c.n().about.behind, NbkCardBehind::NotChecked);
+        c.n().about.behind_text.clone()
+    };
+    let other = "Not checked. Something is missing, or it is too far back.";
+    assert_eq!(c.n().about.behind_text, other, "another server");
+    for (why, says) in [(NoIndex::Missing, "it has no transaction index. Turn it on (txindex=1)"), (NoIndex::Unfinished, "it is still building its transaction index.")] {
+        let text = looks(&mut c, Some(why));
+        assert!(text.contains("Your node cannot find") && text.contains(says), "{text}");
+    }
+    c.server.faults.lock().unwrap().overloaded = true;
+    assert_eq!(looks(&mut c, Some(NoIndex::Missing)), other, "a question that failed");
+    c.server.faults.lock().unwrap().overloaded = false;
+    assert_eq!(looks(&mut c, None), other);
+}
+
+/// The same when the card is looked at to add it.
+#[test]
+fn a_node_without_an_index_says_why_it_cannot_look_at_the_card_behind_a_note() {
+    let mut c = found();
+    sats_for(&c.server, THEIRS, 0);
+    let theirs = their_card(&c.server, THEIRS, "Ana", RecordAs::Whole, 101);
+    let id = public_note(&c.server, THEIRS, "Hello from the lake", Some(103));
+    c.does(NbkAction::Refresh);
+    c.reads(&id);
+    c.notes(NbkAction::AboutSender(id.clone(), true));
+    c.notes(NbkAction::LookAtSenderCard(id.clone()));
+    assert_eq!(c.a().looked, NbkLooked::Asks);
+    c.server.lacks(&theirs);
+    c.server.has_no_index(true);
+    let looks = |c: &mut Case, no_index| {
+        let turn = c.app.st.keys.nbk.cards.look_for_tests().unwrap();
+        c.open().says_card_given(CardGiven { number: 0, turn, given: GivenCard::BehindNote(id_of(&id).unwrap()), whose: None });
+        c.node_does(Job::Card(0), no_index, true);
+        c.a().notice.text.clone()
+    };
+    assert!(looks(&mut c, Some(NoIndex::Missing)).starts_with("Your node cannot find the transaction of this card"));
+    assert!(!looks(&mut c, None).contains("Your node"));
 }
 
 /// Nobody can be asked. The look ends with that, and does not start again by itself.

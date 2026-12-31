@@ -83,6 +83,8 @@ pub(in crate::app) struct Notebooks {
     list: NbkStatus,
     /// That one stopped with as many new notebooks as searches add by themselves.
     more: bool,
+    /// It found no further one, and nobody saw the owner's node end that search.
+    maybe_more: bool,
     /// Why the last new notebook was not made, until the next search for notebooks.
     no_new: Option<NbkWhyNoNew>,
     /// Asked for on the disk and not ended.
@@ -157,7 +159,7 @@ impl Notebooks {
         if let Some(note) = &mut self.note {
             note.close();
         }
-        (self.more, self.no_new) = (false, None);
+        (self.more, self.maybe_more, self.no_new) = (false, false, None);
         if let Some(adding) = &mut self.adding {
             (adding.shown, adding.old, adding.again) = (None, false, false);
         }
@@ -603,7 +605,8 @@ impl State {
         let own_node = core_node_key(&url).is_some();
         let chosen = self.node_urls.contains_key(network.as_str());
         if matches!(what, Job::List | Job::Further) {
-            (self.keys.nbk.more, self.keys.nbk.no_new) = (false, None);
+            let nbk = &mut self.keys.nbk;
+            (nbk.more, nbk.maybe_more, nbk.no_new) = (false, false, None);
         }
         self.keys.nbk.busy.insert(what);
         self.keys.nbk.waiting.remove(&what);
@@ -685,13 +688,14 @@ impl State {
             News::PeopleNotSaved(why) => self.people_not_saved(why),
             News::CardLooked(turn, looked) => self.card_looked(turn, *looked),
             News::Tried { number, turn, note, tried } => self.password_tried(number, turn, &note, tried),
-            News::Behind(turn, found) => self.behind_said(turn, found),
+            News::Behind(turn, found, no_index) => self.behind_said(turn, found, no_index),
             News::NotMarked => self.view.ui.status = crate::copy::notebooks_cards::MARK_NOT_SAVED.into(),
             News::Did(Did::Marks(number, note, marks)) => self.marked(number, &note, &marks),
             News::CardAdded(turn, contact) => self.card_added(turn, contact),
             News::OwnCard(number, page) => self.own_card_said(number, page),
             News::CardReviewed(turn, made) => self.card_reviewed(turn, made),
             News::More => nbk.more = true,
+            News::MaybeMore => nbk.maybe_more = true,
             News::Made(done) => nbk.no_new = done.err(),
             News::Did(Did::Address(number, shown)) => {
                 if let Some(adding) = nbk.adding.as_mut().filter(|adding| adding.number == number) {
@@ -786,6 +790,9 @@ impl State {
         }
         if list.rows.is_empty() && status == NbkStatus::UpToDate {
             list.empty_text = text::NO_NOTEBOOKS_YET.into();
+            if nbk.maybe_more && list.archived.is_empty() {
+                (list.empty_text, list.notice) = (text::NO_NOTEBOOKS_FOUND.into(), text::notebooks_end_not_seen());
+            }
         }
         let page = nbk.shown.and_then(|number| nbk.rows.get(&number)).map(|row| {
             let mut page = row.facts.page.clone();

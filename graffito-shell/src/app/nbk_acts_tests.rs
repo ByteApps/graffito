@@ -1196,7 +1196,7 @@ fn a_failed_question_about_the_search_is_no_unseen_end() {
 /// notebook is made, says so, and is searched whole with each unlock, until a search was seen to end.
 #[test]
 fn a_notebook_whose_search_nobody_saw_end_is_searched_again() {
-    let says_so = |c: &Case| c.page().waits_for.contains(&text::search_end_not_seen());
+    let says_so = |c: &Case| c.says_not_all(true);
     let looks = |c: &mut Case, seen| c.node_does(Job::One { number: 1, whole: false }, None, seen);
     for seen in [true, false] {
         let mut c = found();
@@ -1230,6 +1230,126 @@ fn a_notebook_whose_search_nobody_saw_end_is_searched_again() {
     assert_eq!(refusal, Some(app_core::notebook_send::Refusal::SearchFirst), "it is not closed after that search");
     c.does(NbkAction::SearchAgain(0));
     assert!(!says_so(&c));
+}
+
+impl Case {
+    /// That some of the open notebook may be missing. `here`: because of the node that is set now.
+    fn says_not_all(&self, here: bool) -> bool {
+        assert!(!self.page().waits_for.contains(&text::search_end_not_seen(!here)));
+        self.page().waits_for.contains(&text::search_end_not_seen(here))
+    }
+
+    /// Notebook 0, found with a search that nobody saw end.
+    fn found_without_an_end() -> Case {
+        let mut c = opened();
+        c.node_does(Job::List, None, false);
+        c.app.tap(NbkAction::Open(0));
+        assert!(c.says_not_all(true));
+        c
+    }
+
+    fn uses(&mut self, server: &Server) {
+        self.app.st.node_urls.insert("regtest".into(), server.url.clone());
+        self.until("open again", |c| c.list().status == NbkStatus::NotAsked);
+    }
+}
+
+/// Only a whole search up to all blocks that were seen says that nothing else is missing. Which server
+/// makes it does not matter: a notebook is also restored from any.
+#[test]
+fn a_server_that_is_behind_does_not_settle_a_search_that_nobody_saw_end() {
+    for chosen in [false, true] {
+        let mut c = Case::found_without_an_end();
+        c.server.has(payment_to(0, 3), Some(107));
+        c.node_looks(true, None, false);
+        let looks = |c: &mut Case| c.server_does(Job::One { number: 0, whole: true }, None, &|| Ok(true), chosen);
+        c.server.ends_at(Some(105));
+        for _ in 0..2 {
+            looks(&mut c);
+            assert!(c.says_not_all(false), "of this server it is only known that it did not settle it");
+            c.locks_and_unlocks();
+            assert!(c.says_not_all(false));
+        }
+        c.server.ends_at(None);
+        looks(&mut c);
+        assert!(!c.says_not_all(false), "chosen: {chosen}");
+        c.locks_and_unlocks();
+        assert!(!c.says_not_all(false));
+    }
+}
+
+/// A card that the book has is not found: then this search did not find all.
+#[test]
+fn a_search_that_lacks_a_card_does_not_settle_one_that_nobody_saw_end() {
+    let mut c = Case::found_without_an_end();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.node_looks(true, None, false);
+    c.server.lacks(&card);
+    c.does(NbkAction::SearchAgain(0));
+    assert!(c.says_not_all(false) && c.page().missing.can_let_go);
+    c.server.has(card, Some(101));
+    c.does(NbkAction::SearchAgain(0));
+    assert!(!c.says_not_all(false));
+}
+
+/// After a change of the server nothing that was said of the one before is said of the next one.
+#[test]
+fn another_server_is_not_blamed_for_the_search_of_the_node_before() {
+    let mut c = Case::found_without_an_end();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.node_looks(true, None, false);
+    c.server.lacks(&card);
+    c.node_looks(true, None, false);
+    assert_eq!(c.page().missing.text, text::MISSING_UNSEEN_END);
+    let next = Server::start();
+    next.has(card, Some(101));
+    let old = c.server.url.clone();
+    c.uses(&next);
+    let texts = |c: &Case| format!("{:?} {:?} {:?} {:?}", c.page().waits_for, c.page().missing, c.page().waiting, c.page().empty);
+    assert!(c.says_not_all(false) && !texts(&c).contains("Your node") && !texts(&c).contains("for this."), "{}", texts(&c));
+    next.broken.store(true, Ordering::SeqCst);
+    c.does(NbkAction::Refresh);
+    assert!(c.says_not_all(false), "it did not answer");
+    next.broken.store(false, Ordering::SeqCst);
+    c.does(NbkAction::Refresh);
+    assert!(!c.says_not_all(false) && c.page().missing == NbkMissing::default());
+    assert_ne!(old, next.url);
+}
+
+/// Without notes the page does not say that there are none, also after a lock, as long as it is not known.
+#[test]
+fn an_empty_notebook_says_that_not_everything_may_be_there() {
+    let mut c = Case::found_without_an_end();
+    let title = |c: &Case| c.page().empty.title.clone();
+    assert_eq!((title(&c).as_str(), c.page().notes.len()), ("No notes found", 0));
+    c.locks_and_unlocks();
+    assert_eq!((title(&c).as_str(), c.page().status), ("No notes found", NbkStatus::NotAsked));
+    assert_eq!(c.page().waits_for[0].notice.way_out, NbkWayOut::SearchAgain);
+    c.does(NbkAction::Refresh);
+    assert_eq!((title(&c).as_str(), c.says_not_all(false)), (text::NO_NOTES_YET, false));
+    c.locks_and_unlocks();
+    assert_eq!(c.page().empty, NbkNotice::default());
+}
+
+/// The same for the list, when that search found no notebook at all.
+#[test]
+fn an_empty_list_says_that_not_every_notebook_may_be_there() {
+    for seen in [true, false] {
+        let mut c = opened();
+        c.server.lacks(&payment(0));
+        c.node_does(Job::List, None, seen);
+        let shown = |c: &Case| (c.list().status, c.list().empty_text.clone(), c.list().notice.clone());
+        let (text, notice) = if seen { (text::NO_NOTEBOOKS_YET, NbkNotice::default()) } else { (text::NO_NOTEBOOKS_FOUND, text::notebooks_end_not_seen()) };
+        assert_eq!(shown(&c), (NbkStatus::UpToDate, text.into(), notice));
+        c.does(NbkAction::RefreshList);
+        assert_eq!(shown(&c), (NbkStatus::UpToDate, text::NO_NOTEBOOKS_YET.into(), NbkNotice::default()), "another server");
+        c.node_does(Job::List, None, seen);
+        c.server.has(payment(0), Some(100));
+        c.node_does(Job::List, None, false);
+        assert_eq!((c.list().rows.len(), &c.list().notice), (1, &NbkNotice::default()));
+    }
 }
 
 /// The search that is held for closing a notebook is the same one, so on such a node it never is enough.
@@ -1268,6 +1388,114 @@ fn only_a_server_of_the_owner_puts_the_highest_block_lower() {
             assert_eq!(c.waits(), [(id(&signed), false, give_up)], "chosen: {chosen}");
             c.locks_and_unlocks();
         }
+    }
+}
+
+const MADE_UP: u64 = 1_000_000_000;
+
+impl Case {
+    /// The server that the app comes with looks at all of notebook 0.
+    fn others_look(&mut self) {
+        self.server_does(Job::One { number: 0, whole: true }, None, &|| Ok(true), false);
+    }
+
+    /// Notebook 0 with something that the server lacks: a note that was not sent, or a card that was final.
+    fn found_with_one_gone(card: bool) -> (Case, String) {
+        let mut c = found();
+        if !card {
+            let signed = c.has_signed();
+            return (c, id(&signed));
+        }
+        let tx = own_card(&c.server, RecordAs::Whole);
+        c.server.has(tx.clone(), Some(101));
+        c.does(NbkAction::Refresh);
+        c.server.lacks(&tx);
+        (c, id(&tx))
+    }
+
+    /// Whether that one can be given up or let go. It is searched whole for the second.
+    fn offers(&self, gone: &str) -> bool {
+        let missing = &self.page().missing;
+        assert!(self.waits().iter().all(|(id, sent, _)| id == gone && !sent));
+        self.waits().iter().any(|(_, _, give_up)| *give_up == NbkGiveUp::Offered) || (missing.can_let_go && missing.steps == [gone])
+    }
+}
+
+/// The server that the app comes with names a payment in a block that no chain has, or makes the block of
+/// a real one so high. That shuts the way out only as long as it is asked: not on a server of the owner,
+/// with a quick look or a whole search, nor after a lock.
+#[test]
+fn a_made_up_block_ends_with_a_server_of_the_owner() {
+    for (card, made_up, whole) in [(false, true, false), (false, false, false), (false, false, true), (true, true, true)] {
+        let case = format!("card: {card}, made up: {made_up}, whole: {whole}");
+        let (mut c, gone) = Case::found_with_one_gone(card);
+        let looks = || if whole { NbkAction::SearchAgain(0) } else { NbkAction::Refresh };
+        c.does(looks());
+        assert!(c.offers(&gone), "{case}");
+        let paid = if made_up { payment_to(0, 3) } else { payment(0) };
+        c.server.has(paid.clone(), Some(MADE_UP));
+        for _ in 0..2 {
+            c.server.says_it_ends_at(Some(MADE_UP));
+            c.others_look();
+            c.server.says_it_ends_at(None);
+            c.others_look();
+            assert!(!c.offers(&gone), "{case}");
+            c.locks_and_unlocks();
+        }
+
+        if made_up { c.server.lacks(&paid) } else { c.server.has(paid, Some(100)) }
+        for _ in 0..2 {
+            c.does(looks());
+            assert!(c.offers(&gone), "{case}");
+            c.locks_and_unlocks();
+        }
+        let book = std::fs::read_to_string(c.path("nbk-book")).unwrap();
+        assert!(!book.contains(&MADE_UP.to_string()), "{case}");
+        if !card {
+            // The other server can give up too, once it says nothing like that any more.
+            c.others_look();
+            assert!(c.offers(&gone), "{case}");
+        }
+    }
+}
+
+/// Whatever other servers say later, a server of the owner that is behind shows nothing as gone: not
+/// below a block that such a server named, and not a little below one that only another server named.
+#[test]
+fn a_made_up_block_does_not_hide_a_true_one() {
+    // The payment that each made-up block is of (3: the true one), and its height. The last two are so that
+    // the true one lies between them, and the upper one goes first.
+    let (same, other, around) = (vec![(3, MADE_UP)], vec![(5, MADE_UP)], vec![(4, 106), (5, 106 + 2016)]);
+    let cases = [
+        (false, true, false, same.clone()), (true, true, true, other.clone()), (true, false, false, same.clone()), (false, false, true, other),
+        (false, false, true, same), (false, false, true, around.clone()), (true, false, false, around),
+    ];
+    for (card, chosen, locks, made_up) in cases {
+        let case = format!("card: {card}, chosen: {chosen}, locks: {locks}, made up: {made_up:?}");
+        let (mut c, gone) = Case::found_with_one_gone(card);
+        c.server.has(payment_to(0, 3), Some(107));
+        c.server_does(Job::One { number: 0, whole: true }, None, &|| Ok(true), chosen);
+        // It has the true one no more, and names one that is made up.
+        c.server.lacks(&payment_to(0, 3));
+        for (index, height) in &made_up {
+            c.server.has(payment_to(0, *index), Some(*height));
+        }
+        c.server.says_it_ends_at(made_up.last().map(|(_, height)| *height));
+        for _ in 0..2 {
+            c.others_look();
+            if locks { c.locks_and_unlocks() }
+        }
+        c.server.says_it_ends_at(None);
+        made_up.iter().for_each(|(index, _)| c.server.lacks(&payment_to(0, *index)));
+        for end in [105, 105, 106] {
+            c.server.ends_at(Some(end));
+            c.does(NbkAction::SearchAgain(0));
+            assert!(!c.offers(&gone), "{case}");
+            if locks { c.locks_and_unlocks() }
+        }
+        c.server.ends_at(Some(107));
+        c.does(NbkAction::SearchAgain(0));
+        assert!(c.offers(&gone), "{case}");
     }
 }
 

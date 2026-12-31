@@ -61,6 +61,12 @@ fn behind(what: &Behind) -> NbkCardBehind {
     }
 }
 
+/// Why the owner's node could not find a transaction that is not of an own notebook, if that is what
+/// kept it from an answer. A call that failed says nothing of the index.
+pub(super) fn why_not_found(net: &ChainClient<Asked<'_>>, server: &Server<'_>) -> Option<NoIndex> {
+    net.transport.cannot_say.get().then(|| (server.no_index)()).flatten()
+}
+
 impl Open {
     pub fn says_password(&self, typed: Typed) {
         self.says().typed = Some(typed);
@@ -114,13 +120,15 @@ impl Open {
 
     pub(super) fn look_behind(&self, server: &Server<'_>, number: u32) -> Result<(), Trouble> {
         while let Some((turn, note)) = self.next_behind(number) {
-            let found = match self.card_behind(server, number, &note) {
+            let net = self.net(server);
+            let found = match self.card_behind(&net, number, &note) {
                 Err(Trouble::Over) => return Err(Trouble::Over),
                 Err(_) => NbkCardBehind::NotChecked,
                 Ok(found) => behind(&found),
             };
             println!("cb: nbk behind {found:?}");
-            self.say(News::Behind(turn, found));
+            let no_index = if found == NbkCardBehind::NotChecked { why_not_found(&net, server) } else { None };
+            self.say(News::Behind(turn, found, no_index));
         }
         Ok(())
     }
@@ -128,24 +136,24 @@ impl Open {
     /// There is no server to ask.
     pub(super) fn no_look_behind(&self, number: u32) {
         if let Some((turn, _)) = self.next_behind(number) {
-            self.say(News::Behind(turn, NbkCardBehind::NotChecked));
+            self.say(News::Behind(turn, NbkCardBehind::NotChecked, None));
         }
     }
 
-    fn card_behind(&self, server: &Server<'_>, number: u32, note: &Txid) -> Result<Behind, Trouble> {
+    fn card_behind<T: Transport>(&self, net: &ChainClient<T>, number: u32, note: &Txid) -> Result<Behind, Trouble> {
         let tx = {
             let mut vault = self.vault()?;
             let scan = self.held(&mut vault, number)?.scan.as_ref();
             scan.and_then(|scan| scan.transactions.get(note)).ok_or(Trouble::NoAnswer)?.tx.clone()
         };
-        let found = engine::card_behind(&self.net(server), &tx, self.about.network);
+        let found = engine::card_behind(net, &tx, self.about.network);
         self.go_on().map(|()| found)
     }
 
     /// The card itself, looked for once more, for the page of a card that came in. It is judged there
     /// like every other one.
-    pub(super) fn card_of_note(&self, server: &Server<'_>, number: u32, note: &Txid) -> Result<Result<PlacedCard, NbkNotAccepted>, Trouble> {
-        Ok(match self.card_behind(server, number, note)? {
+    pub(super) fn card_of_note<T: Transport>(&self, net: &ChainClient<T>, number: u32, note: &Txid) -> Result<Result<PlacedCard, NbkNotAccepted>, Trouble> {
+        Ok(match self.card_behind(net, number, note)? {
             Behind::Proven(card) | Behind::Hint(card) => Ok(card),
             Behind::NotCheckable(WhyNot::OnlyTheHash | WhyNot::NoCard) => Err(NbkNotAccepted::NotRecorded),
             Behind::NotCheckable(WhyNot::NotChecked) => Err(NbkNotAccepted::Unfinished { why: NbkUnfinished::ChainNotChecked }),
