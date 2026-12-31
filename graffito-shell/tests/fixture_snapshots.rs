@@ -19,9 +19,15 @@ fn render(name: &str) -> String {
     // `Debug` withholds these. Here they are invented, and a change of a text has to show.
     for n in &v.nbk.notes {
         out += &format!("note: {:?} / {:?} / {:?}\n", n.from_line, n.from_detail, n.text);
+        if !n.row_detail.is_empty() {
+            out += &format!("row: {:?}\n", n.row_detail);
+        }
     }
-    for p in v.nbk.waiting.iter().flat_map(|w| &w.paid).chain(v.nbk.lost.iter().flat_map(|l| &l.paid)) {
+    for p in v.nbk.waiting.iter().flat_map(|w| &w.paid).chain(v.nbk.lost.iter().flat_map(|l| &l.paid)).chain(v.nbk.missing.step_lines.iter().flat_map(|s| &s.paid)) {
         out += &format!("paid: {:?} / {:?}\n", p.line, p.address);
+    }
+    for s in &v.nbk.missing.step_lines {
+        out += &format!("missing: {:?}\n", s.line);
     }
     let (w, r, f) = (&v.nbk_write, &v.nbk_review, &v.nbk_faster);
     for r in &w.recipients {

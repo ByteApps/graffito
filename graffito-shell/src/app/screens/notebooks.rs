@@ -206,7 +206,7 @@ pub fn on_settings_open(&mut self) {
 /// the round trip re-runs the estimate via `Compose.compose-defaults-return`),
 /// Notebooks/Home for the normal one, exactly as before.
 pub fn open_settings_screen(&mut self, subset_compose: bool) {
-        self.view.ui.return_screen = if self.view.ui.screen == Route::Notebooks { Route::Notebooks } else { Route::Home };
+        self.view.ui.return_screen = if matches!(self.view.ui.screen, Route::Notebooks | Route::NbkList) { Route::Notebooks } else { Route::Home };
         self.view.settings.settings_compose_only = subset_compose;
         if subset_compose {
             println!("cb: settings-open subset=compose");

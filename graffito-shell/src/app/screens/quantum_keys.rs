@@ -303,7 +303,7 @@ fn quantum_key_may_be_saved(&self) -> bool {
 /// old one, and the delete of the quantum key was tried again.
 pub fn settle_left_quantum_key(&mut self) {
     let ui = &mut self.view.ui;
-    if self.ident.is_none() || !matches!(ui.screen, Route::Notebooks | Route::Home) {
+    if self.ident.is_none() || !matches!(ui.screen, Route::Notebooks | Route::NbkList | Route::Home) {
         return;
     }
     if crate::copy::is_erase_incomplete(&ui.status) {

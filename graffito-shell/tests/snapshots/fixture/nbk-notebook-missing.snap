@@ -1131,6 +1131,7 @@ Views {
                 place_line: "Pending",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "a345019260997500db0a180a479ea36f08c88934740e0c9eaf8093ed2805e7d8",
@@ -1163,6 +1164,7 @@ Views {
                     1798380300,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "db0a180a479ea36f08c88934740e0c9eaf8093ed2805e7d8763879639cb6d40a",
@@ -1193,6 +1195,7 @@ Views {
                     1798370400,
                 ),
                 unread: true,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "08c88934740e0c9eaf8093ed2805e7d8763879639cb6d40aacbcf8a8c3564c64",
@@ -1214,6 +1217,7 @@ Views {
                     1798315320,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "af8093ed2805e7d8763879639cb6d40aacbcf8a8c3564c6485696ab3979f5308",
@@ -1244,6 +1248,7 @@ Views {
                     1798303500,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "763879639cb6d40aacbcf8a8c3564c6485696ab3979f530803df9ec472ee2938",
@@ -1265,6 +1270,7 @@ Views {
                     1798135920,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
         ],
         empty: NbkNotice {
@@ -1294,6 +1300,7 @@ Views {
         missing: NbkMissing {
             steps: [
                 "0a00b5f9632fdc47d81f923c97a890f1c81b5491c9ee1641260723fb54db750f",
+                "260723fb54db750fd77b74fce10b2c8c187ef8090dd9393cb6056407fdb571b2",
             ],
             cards: [
                 NbkCard {
@@ -1309,8 +1316,36 @@ Views {
                     name: "",
                 },
             ],
-            text: "A search of the whole notebook did not find these. Let them go only if another server does not have them either. Your contacts may need your new contact card after that.",
+            text: "They were in a block before. Let them go only if another server does not have them either. Your contacts may need your new contact card after that.",
+            title: "Not found in a full search",
+            step_lines: [
+                NbkMissingStep {
+                    id: "0a00b5f9632fdc47d81f923c97a890f1c81b5491c9ee1641260723fb54db750f",
+                    line_len: 19,
+                    paid: [
+                        NbkPaid {
+                            person: Some(
+                                NbkPerson {
+                                    contact: 1,
+                                    name_len: 3,
+                                },
+                            ),
+                            address_len: 44,
+                            sats: 1000,
+                            line_len: 17,
+                        },
+                    ],
+                },
+                NbkMissingStep {
+                    id: "260723fb54db750fd77b74fce10b2c8c187ef8090dd9393cb6056407fdb571b2",
+                    line_len: 0,
+                    paid: [],
+                },
+            ],
+            ask_title: "Let these go?",
+            ask_text: "Ask another server first: it may have them. If you let them go, this notebook goes on without them, and your contacts may need your new contact card.",
         },
+        gone_cards_title: "",
     },
     nbk_add_bitcoin: NbkAddBitcoinView {
         number: 0,
@@ -1713,6 +1748,7 @@ Views {
             place_line: "",
             block_time: None,
             unread: false,
+            row_detail_len: 0,
         },
         compared: NoContact,
         compare_button: "",
@@ -1888,3 +1924,6 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
+paid: "1,000 sats to Ana" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
+missing: "Private note to Ana"
+missing: ""

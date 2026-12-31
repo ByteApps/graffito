@@ -11,6 +11,7 @@ use app_core::notes_core::note_format::parse::Txid;
 use super::super::nbk_facts::id_text;
 use super::super::nbk_work::{GivenCard, Tried, Typed};
 use super::*;
+use crate::copy::notebooks::name_server;
 use crate::copy::notebooks_cards as text;
 use crate::secret::Secret;
 
@@ -58,6 +59,7 @@ impl Notebooks {
         let facts = &self.rows.get(&page.number)?.facts;
         let mut note = facts.page.notes.iter().find(|note| note.id == page.id)?.clone();
         self.cards.name_sender(&mut note, facts.marks.get(&page.id));
+        note.name_server(self.own_node());
         let compared = self.cards.compared_sender(&note);
         Some((note, compared))
     }
@@ -78,7 +80,7 @@ impl Notebooks {
             view.about = NbkAboutSender {
                 open: true,
                 behind,
-                behind_text: behind_text.into(),
+                behind_text: name_server(behind_text, self.own_node()),
                 behind_button: behind_button.into(),
                 write_button: proven_sender(&note).map_or_else(String::new, |person| text::write_to(&person.name)),
                 ..Default::default()
@@ -298,9 +300,14 @@ impl State {
                 page => *page = None,
             }
         }
-        if on_page && nbk.note.is_none() {
-            ui.screen = Route::NbkNotebook;
+        let is_there = |page: &Page| {
+            nbk.rows.get(&page.number).is_some_and(|row| row.facts.page.notes.iter().any(|note| note.id == page.id))
+        };
+        if on_page && !nbk.note.as_ref().is_some_and(is_there) {
+            // It is not in the notebook any more.
+            (ui.screen, nbk.note) = (Route::NbkNotebook, None);
         }
+        let on_page = ui.screen == Route::NbkNotePage;
         nbk.stale |= self.view.nbk_note_page.note.id.is_empty() == nbk.note.as_ref().is_some_and(|_| on_page);
     }
 
@@ -308,10 +315,6 @@ impl State {
         let nbk = &self.keys.nbk;
         let on_page = self.view.ui.screen == Route::NbkNotePage;
         let view = nbk.note.as_ref().filter(|_| on_page).and_then(|page| nbk.note_page(page));
-        if on_page && view.is_none() {
-            // It is not in the notebook any more.
-            (self.view.ui.screen, self.keys.nbk.note) = (Route::NbkNotebook, None);
-        }
         *self.view.nbk_note_page = view.unwrap_or_default();
         self.save_as_read();
     }

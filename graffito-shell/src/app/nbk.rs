@@ -39,11 +39,18 @@ mod note;
 /// How long a job waits before it asks a node again that searches or loads.
 const ASK_AGAIN: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
 
+/// How many refreshes follow by themselves until the owner refreshes or opens the page. One gets to 256
+/// notes even if no card opens any of them, and to thousands that open: so this is for 10,000 at least.
+/// A server can make up new notes for ever.
+const GOES_ON: u32 = 40;
+
 /// A notebook that the list shows.
 struct Row {
     facts: Facts,
     /// While a job looks at it.
     looking: Option<NbkStatus>,
+    /// Received notes are left, and the next refresh gets to more of them.
+    goes_on: bool,
 }
 
 /// The notebooks of the wallet that is open. The keys are in [`Open`], which goes at the lock.
@@ -69,7 +76,7 @@ pub(in crate::app) struct Notebooks {
     /// started by an earlier wait too.
     waiting: BTreeMap<Job, u64>,
     waits: u64,
-    /// The server that `open` works with.
+    /// The server that is set, also while locked. All pages name it by this.
     server: Option<String>,
     rows: BTreeMap<u32, Row>,
     /// What the last search for notebooks said.
@@ -82,6 +89,13 @@ pub(in crate::app) struct Notebooks {
     doing: BTreeSet<Act>,
     /// The notebook of the open page.
     shown: Option<u32>,
+    /// Its page is on the screen, as the views were filled last. Only then the opened private texts
+    /// are in them; [`Facts::page`] keeps those until the lock, so that nothing is asked for again
+    /// when the owner comes back.
+    page_open: bool,
+    /// How many refreshes followed by themselves: see [`GOES_ON`]. Only the owner starts it again, so it
+    /// stays at a lock and when the page is left.
+    went_on: u32,
     /// What "Add bitcoin" shows.
     adding: Option<Adding>,
     /// Writing: what is typed, and the review on the page.
@@ -120,6 +134,11 @@ impl Drop for Unlocked {
 }
 
 impl Notebooks {
+    /// The server that the notebooks ask is the owner's own node.
+    fn own_node(&self) -> bool {
+        self.server.as_ref().is_some_and(|url| core_node_key(url).is_some())
+    }
+
     pub fn new(on: bool) -> Self {
         Notebooks { on, ..Default::default() }
     }
@@ -128,7 +147,6 @@ impl Notebooks {
         self.open = None;
         self.ready = false;
         self.failed = None;
-        self.server = None;
         self.wanted.clear();
         self.busy.clear();
         self.again.clear();
@@ -163,7 +181,7 @@ impl Notebooks {
 /// The lock of the pages that [`State::paint_notebooks`] does not fill: no name of a person, no
 /// check word, nothing that was typed and no review is left, and the clients empty their fields.
 /// Only who sent a public note stays, as in the locked notebook.
-fn lock_pages(v: &mut Views) {
+fn lock_pages(v: &mut Views, own_node: bool) {
     v.nbk_write.lock();
     v.nbk_own_card.lock();
     v.nbk_record_card.lock();
@@ -176,7 +194,7 @@ fn lock_pages(v: &mut Views) {
     *v.nbk_review = NbkReviewView::default();
     *v.nbk_step_review = NbkStepReviewView::default();
     *v.nbk_faster = NbkFasterView::default(); // says to whom the note went
-    write::lock_sent(&mut v.nbk_sent);
+    write::lock_sent(&mut v.nbk_sent, own_node);
     // It can list cards by name. Without it no answer counts.
     v.nbk_card_settings.question = NbkCardQuestion::default();
     v.nbk_card_settings.can_make_card = false;
@@ -184,7 +202,7 @@ fn lock_pages(v: &mut Views) {
 
 /// Another wallet or network: nothing on these pages is about it.
 fn forget_pages(v: &mut Views) {
-    lock_pages(v);
+    lock_pages(v, false); // what it says of the server goes too
     v.nbk_add_bitcoin = Default::default();
     v.nbk_write = Default::default();
     v.nbk_sent = Default::default();
@@ -208,32 +226,64 @@ impl State {
             self.keys.nbk.forget();
             self.keys.nbk.about = about.clone();
         }
+        // Wherever a wallet opens, a tab leads or back goes to the list of notebooks, it is this one.
+        // A wallet without a recovery phrase has no new notebooks: it stays with the old list.
+        if about.is_some() && self.view.ui.screen == Route::Notebooks {
+            self.view.ui.screen = Route::NbkList;
+        }
+        let own_node = self.keys.nbk.own_node(); // of the server till now
         let unlocked = self.has_material() && !self.keys.material.is_away();
         if about.is_some() && !unlocked {
             self.end_renaming();
             self.keys.nbk.write.lock();
             self.keys.nbk.cards.lock();
-            lock_pages(&mut self.view); // also what came back after the lock
+            lock_pages(&mut self.view, own_node); // also what came back after the lock
         }
         let server = self.base_url();
         let nbk = &mut self.keys.nbk;
         if nbk.open.is_some() && (!unlocked || nbk.server != server) {
             nbk.close();
         }
-        if let Some(about) = about.filter(|_| unlocked && nbk.open.is_none() && nbk.failed.is_none()) {
+        if nbk.server != server {
             nbk.server = server;
+            nbk.stale |= about.is_some();
+        }
+        if let Some(about) = about.filter(|_| unlocked && nbk.open.is_none() && nbk.failed.is_none()) {
             self.open_notebooks(about);
         }
-        self.settle_writing();
+        self.settle_writing(own_node);
         self.settle_cards();
         self.settle_note();
+        // After what can lead back to the page.
+        let page_open = self.view.ui.screen == Route::NbkNotebook;
+        if std::mem::replace(&mut self.keys.nbk.page_open, page_open) != page_open && self.keys.nbk.shown.is_some() {
+            self.keys.nbk.stale = true;
+        }
+        self.go_on_with_notes();
         if std::mem::take(&mut self.keys.nbk.stale) {
             self.paint_notebooks();
         }
     }
 
+    /// The open page has received notes that the last refresh did not get to: the next refresh. One at a
+    /// time, at most [`GOES_ON`], and none after an error or after one that got no further.
+    fn go_on_with_notes(&mut self) {
+        let nbk = &mut self.keys.nbk;
+        let Some(number) = nbk.shown.filter(|_| self.view.ui.screen == Route::NbkNotebook) else { return };
+        if nbk.open.is_none() || !nbk.ready || !nbk.busy.is_empty() || !nbk.waiting.is_empty() || nbk.went_on >= GOES_ON {
+            return;
+        }
+        let Some(row) = nbk.rows.get_mut(&number) else { return };
+        let good = matches!(row.facts.page.status, NbkStatus::UpToDate | NbkStatus::NeedsOwner);
+        if good && std::mem::take(&mut row.goes_on) {
+            nbk.went_on += 1;
+            self.look_at_notebooks(Job::One { number, whole: false });
+        }
+    }
+
     /// The app leaves the screen: the notebooks and their pages, at once, also if it is back before the next publish.
     pub(in crate::app) fn lock_notebooks(&mut self) {
+        let own_node = self.keys.nbk.own_node();
         if self.keys.nbk.open.is_some() {
             self.keys.nbk.close();
         }
@@ -241,7 +291,7 @@ impl State {
             self.end_renaming();
             self.keys.nbk.write.lock();
             self.keys.nbk.cards.lock();
-            lock_pages(&mut self.view);
+            lock_pages(&mut self.view, own_node);
         }
     }
 
@@ -294,6 +344,7 @@ impl State {
         }
         match a {
             NbkAction::RefreshList => {
+                self.scan_again_after_failure();
                 self.try_to_open_again();
                 if !self.keys.nbk.busy.contains(&Job::Further) {
                     self.look_at_notebooks(Job::List);
@@ -308,18 +359,20 @@ impl State {
             NbkAction::Unlock => self.try_to_open_again(),
             NbkAction::Open(number) => {
                 if self.keys.nbk.rows.contains_key(&number) {
-                    self.keys.nbk.shown = Some(number);
+                    (self.keys.nbk.shown, self.keys.nbk.went_on) = (Some(number), 0);
                     self.keys.nbk.stale = true;
                     self.view.ui.screen = Route::NbkNotebook;
                 }
             }
             NbkAction::Refresh => {
                 if let Some(number) = self.keys.nbk.shown {
+                    self.keys.nbk.went_on = 0;
                     self.look_at_notebooks(Job::One { number, whole: false });
                 }
             }
             NbkAction::SearchAgain(number) => {
                 if self.keys.nbk.rows.contains_key(&number) {
+                    self.keys.nbk.went_on = 0;
                     self.look_at_notebooks(Job::One { number, whole: true });
                 }
             }
@@ -495,6 +548,20 @@ impl State {
             && self.keys.nbk.adding.as_ref().is_some_and(|adding| adding.number == number && !adding.old)
     }
 
+    /// The list shows what a scan of the old notebooks or of the spending wallet says too. If one failed,
+    /// a refresh of the list is the only one there.
+    fn scan_again_after_failure(&mut self) {
+        let status = &self.view.ui.status;
+        if self.view.ui.screen != Route::NbkList || !crate::copy::is_sync_failure(status) {
+            return;
+        }
+        if crate::copy::is_notes_sync_failure(status) {
+            self.on_refresh_notebooks();
+        } else {
+            self.spending_refresh_async();
+        }
+    }
+
     fn try_to_open_again(&mut self) {
         if self.keys.nbk.failed.is_some() {
             self.keys.nbk.close();
@@ -577,7 +644,7 @@ impl State {
             News::Opened(Ok((facts, list))) => {
                 (nbk.ready, nbk.list) = (true, list);
                 // What was kept while locked is from the same files, and older.
-                nbk.rows = facts.into_iter().map(|facts| (facts.row.number, Row { facts, looking: None })).collect();
+                nbk.rows = facts.into_iter().map(|facts| (facts.row.number, Row { facts, looking: None, goes_on: false })).collect();
                 for job in std::mem::take(&mut nbk.wanted) {
                     self.look_at_notebooks(job);
                 }
@@ -595,7 +662,8 @@ impl State {
             }
             News::Seen(facts) => {
                 let number = facts.row.number;
-                nbk.rows.insert(number, Row { facts: *facts, looking: None });
+                let goes_on = facts.gets_further(nbk.rows.get(&number).map(|row| &row.facts));
+                nbk.rows.insert(number, Row { facts: *facts, looking: None, goes_on });
                 self.follow_sent(number);
                 if self.asks_for_address(number) {
                     self.ask_for_address();
@@ -691,8 +759,8 @@ impl State {
     }
 
     fn paint_notebooks(&mut self) {
-        let own_node = self.base_url().is_some_and(|url| core_node_key(&url).is_some());
         let nbk = &self.keys.nbk;
+        let own_node = nbk.own_node();
         let closed = nbk.closed();
         let status = match closed {
             Some(why) => why,
@@ -702,7 +770,7 @@ impl State {
         let stopped_there = nbk.more && matches!(status, NbkStatus::SearchStopped { .. });
         let notice = if stopped_there { text::more_notebooks() } else { text::list_notice(status) };
         let new_notebook = nbk.new_one(closed);
-        let new_text = text::new_text(new_notebook).into();
+        let new_text = text::name_server(text::new_text(new_notebook), own_node);
         let mut list = NbkListView { offered: true, status, notice, new_notebook, new_text, ..Default::default() };
         for row in nbk.rows.values() {
             let mut shown = row.facts.row.clone();
@@ -719,6 +787,10 @@ impl State {
             page.notes.iter_mut().for_each(|note| nbk.cards.name_sender(note, row.facts.marks.get(&note.id)));
             if let Some(status) = closed.or(row.looking) {
                 set_status(&mut page, status);
+            }
+            page.name_server(own_node);
+            if !nbk.page_open {
+                page.close_private_texts();
             }
             page
         });

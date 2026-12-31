@@ -1581,10 +1581,80 @@ fn a_note_has_the_name_of_a_contact_and_no_proof_by_it() {
         NbkFrom::SaysItIsFrom { person: person.clone() },
         NbkFrom::NotOpen { notebook_of: Some(person) },
     ] {
-        let mut note = NbkNote::sent_by(named, None, NbkByYou::Nothing);
+        let mut note = NbkNote::sent_by(named, Some(NbkNotSure::ChainEnded), NbkByYou::Nothing);
         c.app.st.keys.nbk.cards.name_sender(&mut note, None);
+        assert_eq!(note, NbkNote::sent_by(note.from.clone(), note.not_sure, NbkByYou::Nothing), "all that is said of a sender goes together");
         assert!(matches!(note.from, NbkFrom::Unknown | NbkFrom::NotOpen { notebook_of: None }) && !note.proven);
         assert!(!note.from_line.contains("friend") && !note.from_detail.contains("friend"));
+    }
+}
+
+/// "Your node" where it is the owner's own that was asked, and never in a name.
+#[test]
+fn the_pages_of_cards_and_contacts_name_the_owners_node() {
+    use crate::app::nbk_work::{CardLook, OwnCardPage};
+    let link = with_ana().1; // one wallet at a time
+    let mut people = knows_ana().app.st.keys.nbk.cards.people_for_tests();
+    (people.all[0].name, people.all[0].chain) = ("the server".into(), NbkContactChain::Ended);
+    for own in [true, false] {
+        let (mut c, _node) = if own { let (c, node) = loading_node(); (c, Some(node)) } else { (found(), None) };
+        let (is, is_not) = if own { ("our node", "he server") } else { ("he server", "our node") };
+        let named = |text: &str| assert!(text.contains(is) && !text.contains(is_not), "own: {own}: {text}");
+        let free = c.takes_the_lane();
+        c.app.st.keys.nbk.rows.insert(0, Row { facts: Facts::default(), looking: None, goes_on: false });
+        let id = c.app.st.keys.nbk.open.as_ref().unwrap().0.id;
+        let says = |c: &mut Case, news| {
+            c.app.st.notebooks_said(id, news);
+            c.app.effects();
+        };
+        let turn = |c: &mut Case| c.app.st.keys.nbk.write.next_turn() - 1;
+        says(&mut c, News::People(people.clone()));
+
+        c.app.tap(NbkAction::Open(0));
+        c.app.tap(NbkAction::OwnCard);
+        let mut page = OwnCardPage::refused(0, NbkNoCard::CardsNotKnown { why: NbkWhy::ServerProofWrong });
+        page.view.chain = Some(NbkOwnChain {
+            stands: NbkStands::Broken, by: "1".into(), waits: false, text: crate::copy::notebooks_cards::own_chain(NbkStands::Broken, false),
+        });
+        says(&mut c, News::OwnCard(0, Box::new(page)));
+        named(&c.o().notice.title);
+        named(&c.o().chain.as_ref().unwrap().text);
+
+        c.app.tap(NbkAction::RecordCard(NbkWhichCard::Next, NbkCardForm::Hash));
+        c.app.tap(NbkAction::ReviewCard);
+        let of = turn(&mut c);
+        says(&mut c, News::CardReviewed(of, Err(NbkNoCard::Refused { why: NbkRefused::AmountsTooHigh })));
+        assert!(c.rec().refused_notice.text.ends_with("or use another server."));
+        named(c.rec().refused_notice.text.strip_suffix("or use another server.").unwrap());
+        c.app.tap(NbkAction::ReviewCard);
+        let of = turn(&mut c);
+        let see = NbkContactsSee::Asked { why: NbkWhyAsked::ChainEnded };
+        let page = NbkStepReviewView {
+            review: NbkReviewView { id: "1".into(), ..Default::default() },
+            contacts_see_text: crate::copy::notebooks_cards::contacts_see(see),
+            ..Default::default()
+        };
+        says(&mut c, News::CardReviewed(of, Ok(Box::new(page))));
+        named(&c.step_page().contacts_see_text);
+
+        c.app.tap(NbkAction::OpenContact(0));
+        named(&c.p().chain_text);
+        assert!(c.p().compared_text.contains("the server"), "{}", c.p().compared_text);
+
+        c.app.tap(NbkAction::AddContactCard(Some(0)));
+        c.app.tap(NbkAction::CardText(link.as_str().into()));
+        named(&c.a().text);
+        let of = turn(&mut c);
+        let why = NbkWhyAsked::ChainBroken;
+        let words = NbkCheckWords::default();
+        let asks = CardLook::Asks { card: [1; 32], name: "Ana".into(), proof: true, why, same_keys: false, words };
+        says(&mut c, News::CardLooked(of, Box::new(asks)));
+        let start = if own { "Your node shows" } else { "The server shows" };
+        assert_eq!(c.a().why_text, format!("{start} that another app used the notebook of the server. Compare the words before you use it."));
+        let not = CardLook::NotAccepted(NbkNotAccepted::Unfinished { why: NbkUnfinished::NotFound });
+        says(&mut c, News::CardLooked(of, Box::new(not)));
+        named(&c.a().notice.text);
+        free.store(true, Ordering::SeqCst);
     }
 }
 

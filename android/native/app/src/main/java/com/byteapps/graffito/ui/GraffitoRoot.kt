@@ -110,6 +110,8 @@ import com.byteapps.graffito.ui.screens.FundRenameDialog
 import com.byteapps.graffito.ui.screens.QuizScreen
 import com.byteapps.graffito.ui.screens.TermsScreen
 import com.byteapps.graffito.ui.screens.WelcomeCallbacks
+import com.byteapps.graffito.ui.screens.nbk.NBK_ROUTES
+import com.byteapps.graffito.ui.screens.nbk.NbkScreens
 import com.byteapps.graffito.ui.screens.whyCoinsCannotPay
 import uniffi.graffito_ffi.ViewSection
 import kotlinx.coroutines.delay
@@ -129,6 +131,9 @@ import uniffi.graffito_shell.InfoView
 import uniffi.graffito_shell.HomeView
 import uniffi.graffito_shell.NoteView
 import uniffi.graffito_shell.ActivityView
+import uniffi.graffito_shell.NbkAddBitcoinView
+import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.NotebooksView
 import uniffi.graffito_shell.PublicKeysView
 import uniffi.graffito_shell.PrivateKeysView
@@ -189,6 +194,10 @@ data class ScreenViews(
     val fundingWalletScreen: FundingWalletScreenView,
     val privateKeys: PrivateKeysView,
     val quantumKeys: QuantumKeysView,
+    /** The new notebooks: the list, the open one, "Add bitcoin". The shell keeps them empty while they are off. */
+    val nbkList: NbkListView,
+    val nbk: NbkView,
+    val nbkAddBitcoin: NbkAddBitcoinView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
     /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
@@ -261,6 +270,7 @@ data class ScreenViews(
                 app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
                 app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(), app.settings(),
                 app.compose(), app.change(), app.payFrom(), app.confirm(), app.coins(), app.sweep(), app.exportPsbt(), app.fundingWalletScreen(), app.privateKeys(), app.quantumKeys(),
+                app.nbkList(), app.nbk(), app.nbkAddBitcoin(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -274,11 +284,19 @@ data class ScreenViews(
  */
 val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.QUANTUM_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE, Route.EXPORT_PSBT, Route.IMPORT_SIGNED_PSBT)
 
-/** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in compose, and a confirm screen that shows a note. */
-fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false): Boolean =
+/**
+ * [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in
+ * compose, a confirm screen that shows a note, and a new notebook that shows the text of a private note.
+ */
+fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false, nbkPrivate: Boolean = false): Boolean =
     route in SECURE_ROUTES || (route == Route.NOTE && notePrivate) ||
         // Writing a private note: the draft is the secret. Confirm shows the note text it is about to publish.
-        (route == Route.COMPOSE && composePrivate) || (route == Route.CONFIRM && confirmShowsNote)
+        (route == Route.COMPOSE && composePrivate) || (route == Route.CONFIRM && confirmShowsNote) ||
+        (route == Route.NBK_NOTEBOOK && nbkPrivate)
+
+/** [isSecureRoute] for what [views] show on [route]. Both the shell's flag and the hold on the window ask here. */
+fun isSecureRoute(route: Route, views: ScreenViews): Boolean =
+    isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty(), views.nbk.showsPrivateText)
 
 /**
  * The last rolls for the dice screen: the tail of the rolls tapped on this screen while the list
@@ -383,11 +401,11 @@ fun GraffitoContent(
     val modals = views.modals
     val route = ui.screen
 
-    // Roots the shell refuses back on (notebook list, onboarding, the
+    // Roots the shell refuses back on (both notebook lists, onboarding, the
     // first-run terms gate): leave back to the system (exit the app) unless
     // an overlay is open, which back closes.
     val shellHandlesBack = modals.isNotEmpty() || !(
-        route == Route.NOTEBOOKS || route == Route.ONBOARDING ||
+        route == Route.NOTEBOOKS || route == Route.NBK_LIST || route == Route.ONBOARDING ||
             (route == Route.TERMS && ui.termsAcceptMode)
         )
     // A field of Settings commits when it loses the focus, so a way out takes the focus first, as a row there does
@@ -398,7 +416,7 @@ fun GraffitoContent(
 
     // Screens that show key material are capture-proof (the Slint app's list) while "Block screenshots" is on.
     // A private note's detail is capture-proof too (plan decision 10): the Slint list plus the note text.
-    val secure = isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty()) || Modal.PQ_IMPORTED_PRIVATE in modals ||
+    val secure = isSecureRoute(route, views) || Modal.PQ_IMPORTED_PRIVATE in modals ||
         (Modal.SCANNING in modals && views.modalsView.scanSecure)
     // What the shell is told is already gated by the setting (the window gates it again in SecureWindow).
     val blocked = blocksCapture(blockScreenshots, secure)
@@ -487,7 +505,7 @@ fun GraffitoContent(
     Scaffold(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         contentWindowInsets = WindowInsets(0),
-        bottomBar = { if (tab != null) GraffitoNavigationBar(tab, leave) },
+        bottomBar = { if (tab != null) GraffitoNavigationBar(tab, newNotebooks = views.nbkList.offered, leave) },
         snackbarHost = {
             Column {
                 GoogleBackupSnackbar(ui, setScreenLock)
@@ -505,7 +523,7 @@ fun GraffitoContent(
         ) { r ->
             val back = { leave(Action.Ui(UiAction.NavBack)) }
             // The outgoing screen stays composed through the exit transition, so it keeps the flag.
-            if (isSecureRoute(r, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty())) HoldSecure(sw)
+            if (isSecureRoute(r, views)) HoldSecure(sw)
             when (r) {
                 Route.INFO -> InfoScreen(views.info, onBack = back)
                 Route.TERMS -> {
@@ -696,6 +714,12 @@ fun GraffitoContent(
                     onBack = back,
                 )
                 Route.QUANTUM_KEYS -> QuantumKeysScreen(ui, views.quantumKeys, lockCheckUp, dispatch, input, onBack = back)
+                // The shell goes to these only with its own switch for the new notebooks on.
+                in NBK_ROUTES -> NbkScreens(
+                    r, views.ui.status, views.nbkList, views.nbk, views.nbkAddBitcoin, dispatch, sw, onShare = share,
+                    // From the same snapshot as the views, so a page never takes the views after it left for its own.
+                    leaving = r != route,
+                )
                 else -> PlaceholderScreen(
                     r, onBack = if (tab == null) back else null,
                 )

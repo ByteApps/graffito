@@ -14,6 +14,7 @@ use app_core::identity::parse_key_material;
 use app_core::notes_core::Network;
 
 use super::super::funding_activation_tests::LOCK;
+use super::super::nbk_facts::tried;
 use super::super::nbk_work::{AfterBook, Trouble, NEW_ONES};
 use super::super::pending::{take_all, Poster};
 use super::super::review_plaintext_tests::funded;
@@ -21,7 +22,7 @@ use super::super::seed_cell::{SeedCell, SeedOrigin};
 use super::super::unlock_tests::{key, App};
 use super::*;
 use crate::driver::Ctx;
-use crate::{ModalsAction, SettingsAction, TestHost, UiAction};
+use crate::{ModalsAction, NotebooksAction, SettingsAction, ShellTab, TestHost, UiAction};
 
 #[path = "../../../app-core/tests/common/mock_rpc.rs"]
 mod mock_rpc;
@@ -833,16 +834,17 @@ fn text_of_page(page: &NbkView) -> String {
     let NbkView {
         number: _, name, status: _, notice, sats: _, bitcoin_line, can_add_bitcoin: _, notes, empty, shows_private_text: _,
         unfinished: _, waits_for, waiting, lost, gone_cards, gone_cards_text, missing,
+        gone_cards_title,
     } = page;
     let of = |note: &NbkNote| {
         let NbkNote {
             id, from: _, not_sure: _, by_you: _, proven: _, from_line, from_detail, kind: _, kind_line, closed: _, text,
-            place: _, place_line, block_time: _, unread: _,
+            place: _, place_line, block_time: _, unread: _, row_detail,
         } = note;
-        [id, from_line, from_detail, kind_line, text, place_line].map(String::as_str).join(" ")
+        [id, from_line, from_detail, kind_line, text, place_line, row_detail].map(String::as_str).join(" ")
     };
     let notes: String = notes.iter().map(of).collect();
-    format!("{name} {bitcoin_line} {notes} {gone_cards_text} {notice:?} {empty:?} {waits_for:?} {waiting:?} {lost:?} {gone_cards:?} {missing:?}")
+    format!("{name} {bitcoin_line} {notes} {gone_cards_title} {gone_cards_text} {notice:?} {empty:?} {waits_for:?} {waiting:?} {lost:?} {gone_cards:?} {missing:?}")
 }
 
 fn text_of_row(row: &NbkRow) -> String {
@@ -866,10 +868,292 @@ fn the_text_of_a_private_note_goes_with_the_lock() {
         all.map(|said| said.contains(SECRET))
     };
     assert_eq!(kept(&c), [true, false, true], "where to look");
+    let tried = |c: &Case| c.app.st.keys.nbk.rows[&0].facts.tried.is_some();
+    assert!(tried(&c));
     c.leaves();
-    assert_eq!(kept(&c), [false; 3]);
+    assert_eq!((kept(&c), tried(&c)), ([false; 3], false));
     let [note] = &c.page().notes[..] else { panic!("{:?}", c.page()) };
     assert_eq!(note.closed, Some(NbkClosed::Locked));
+}
+
+/// Away from the notebook its private texts are not in the views, and back on it they are at once:
+/// no server is asked, and no prompt comes.
+#[test]
+fn a_notebook_that_is_left_shows_no_private_text() {
+    let mut c = found();
+    c.server.has(own_note(&c.server), Some(101));
+    c.looks(NbkAction::Refresh);
+    let there = c.page().clone();
+    assert!(there.shows_private_text && text_of_page(&there).contains(SECRET));
+    let asked = |c: &Case| (c.server.asked.lock().unwrap().len(), c.app.asked());
+    let gone = |c: &Case, screen| {
+        assert_eq!(c.app.st.view.ui.screen, screen);
+        assert!(!text_of_page(c.page()).contains(SECRET) && !c.page().shows_private_text, "{screen:?}");
+        let [note] = &c.page().notes[..] else { panic!("{:?}", c.page()) };
+        assert_eq!((note.closed, note.text.as_str()), (Some(NbkClosed::NotYet), "Not opened yet."));
+        assert_eq!((&note.id, &c.page().name), (&there.notes[0].id, &there.name), "the rest stays");
+    };
+    for leave in [UiAction::NavBack, UiAction::SelectTab(ShellTab::Notes)] {
+        let before = asked(&c);
+        c.app.tap(leave);
+        gone(&c, Route::NbkList);
+        c.step();
+        gone(&c, Route::NbkList);
+        c.app.tap(NbkAction::Open(0));
+        assert!(*c.page() == there, "{:?}", c.page());
+        assert_eq!(asked(&c), before, "nothing is asked for");
+    }
+    c.app.tap(UiAction::SelectTab(ShellTab::Settings));
+    gone(&c, Route::Settings);
+    c.app.tap(NbkAction::Open(0));
+    // A page over it, and back.
+    c.looks(NbkAction::AddBitcoin);
+    gone(&c, Route::NbkAddBitcoin);
+    c.app.tap(UiAction::NavBack);
+    assert!(c.app.st.view.ui.screen == Route::NbkNotebook && text_of_page(c.page()).contains(SECRET) && c.page().shows_private_text);
+}
+
+/// The Notes tab, the start after the unlock, and every way back to the list of notebooks.
+#[test]
+fn the_list_of_notebooks_is_the_new_one_only_with_the_flag() {
+    for (on, list) in [(true, Route::NbkList), (false, Route::Notebooks)] {
+        let mut c = case(on);
+        c.erases();
+        assert_eq!(c.app.st.view.ui.screen, Route::Onboarding);
+        // The start of the app: it asks for the saved key by itself, and the answer opens the wallet.
+        c.app.st.begin_boot_saved_key_check();
+        c.app.st.apply_unlock_result(Ok(Some(PHRASE.to_string().into())));
+        c.app.effects();
+        assert_eq!(c.app.st.view.ui.screen, list, "after the unlock");
+        for tab in [ShellTab::Wallet, ShellTab::Settings] {
+            c.app.tap(UiAction::SelectTab(tab));
+            assert!(c.app.st.view.ui.screen != list);
+            c.app.tap(UiAction::SelectTab(ShellTab::Notes));
+            assert_eq!(c.app.st.view.ui.screen, list, "on: {on}");
+            c.app.tap(UiAction::SelectTab(tab));
+            c.app.tap(UiAction::NavBack);
+            assert_eq!(c.app.st.view.ui.screen, list, "back from {tab:?}, on: {on}");
+        }
+        for open in [NotebooksAction::SettingsOpen.into(), crate::Action::from(UiAction::OpenActivity)] {
+            c.app.tap(open);
+            assert!(c.app.st.view.ui.screen != list);
+            // Not Home, which leads to the list only as long as no old notebook is open.
+            assert_eq!(c.app.st.view.ui.return_screen, Route::Notebooks, "on: {on}");
+            c.app.tap(UiAction::NavBack);
+            assert_eq!(c.app.st.view.ui.screen, list, "back from a page over the list, on: {on}");
+        }
+        // Also while it is locked.
+        c.leaves();
+        c.app.tap(UiAction::SelectTab(ShellTab::Settings));
+        c.app.tap(UiAction::SelectTab(ShellTab::Notes));
+        assert_eq!(c.app.st.view.ui.screen, list, "locked, on: {on}");
+    }
+    // No phrase, no new notebooks: the new list would be empty for good.
+    let mut c = case(true);
+    c.app.st.notebooks_fp8 = None;
+    c.app.tap(UiAction::SelectTab(ShellTab::Notes));
+    assert_eq!(c.app.st.view.ui.screen, Route::Notebooks);
+}
+
+/// What a scan of the old notebooks says is over the new list as it was over the old one, and a refresh of
+/// the list, the only one there, makes the scan again.
+#[test]
+fn the_new_list_says_what_the_other_scans_say() {
+    use super::super::money_text_tests::end_wallet_scan_over;
+    use crate::copy::{spending_scan_failed, SPENDING_SERVER_ERROR, SYNCING, SYNC_FAILED};
+    let down = || Err("transport: operation timed out");
+    let mut c = found();
+    c.app.tap(UiAction::NavBack);
+    assert_eq!(c.app.st.view.ui.screen, Route::NbkList);
+    end_wallet_scan_over(&mut c.app.st, SYNCING, down(), down(), down());
+    c.app.effects();
+    assert_eq!(c.app.status(), SYNC_FAILED);
+    c.app.tap(NbkAction::RefreshList);
+    assert!(c.app.st.scan_gate.wallet_stores_busy() && c.app.status() == SYNCING, "{}", c.app.status());
+    c.until("both are done", |c| !c.app.st.scan_gate.wallet_stores_busy() && c.app.st.keys.nbk.busy.is_empty());
+    end_wallet_scan_over(&mut c.app.st, SYNCING, Ok(()), Ok(()), Ok(()));
+    c.app.effects();
+    assert_eq!(c.app.status(), "", "a good one ends it");
+
+    // The spending wallet's own.
+    c.app.st.store.as_mut().unwrap().spending.enabled = true;
+    c.app.st.view.ui.status = spending_scan_failed(SPENDING_SERVER_ERROR);
+    c.app.tap(NbkAction::RefreshList);
+    assert!(c.app.st.scan_gate.spending_busy() && !c.app.st.scan_gate.wallet_stores_busy());
+    c.until("both are done", |c| !c.app.st.scan_gate.spending_busy() && c.app.st.keys.nbk.busy.is_empty());
+    // Another message, or none, starts nothing.
+    for status in ["", "Another message"] {
+        c.app.st.view.ui.status = status.into();
+        c.looks(NbkAction::RefreshList);
+        assert_eq!((c.app.status(), c.app.st.scan_gate.wallet_stores_busy(), c.app.st.scan_gate.spending_busy()), (status, false, false));
+    }
+}
+
+impl Case {
+    fn looks_now(&self) -> bool {
+        self.app.st.keys.nbk.busy.contains(&Job::One { number: 0, whole: false })
+    }
+}
+
+/// A private note counts as tried however it ended, also when it is hidden.
+#[test]
+fn what_a_refresh_got_to() {
+    use app_core::notebook_state::{Closed, NoteRow, Place, Sender, What};
+    let row = |n: u8, what, hidden| {
+        let marks = app_core::notebook_store::Marks { hidden, ..Default::default() };
+        NoteRow { txid: [n; 32], place: Place::Waiting, what, sender: Sender::Myself, not_sure: None, marks }
+    };
+    let private = |closed| What::Private { password: false, closed };
+    let mut rows = vec![
+        row(1, private(Some(Closed::NotYet)), false), row(2, private(Some(Closed::NotYet)), true), row(3, private(None), true),
+        row(4, What::Card, false), row(5, What::Public { text: SECRET.into(), trailer: None }, false),
+    ];
+    let others = [Closed::Locked, Closed::PasswordNeeded, Closed::NoPairKeyYet, Closed::Damaged, Closed::NotForUs];
+    rows.extend(others.into_iter().zip(6..).map(|(why, n)| row(n, private(Some(why)), false)));
+    assert_eq!(tried(&rows), [3, 6, 7, 8, 9, 10].map(|n| [n; 32]).into());
+}
+
+/// When a refresh is followed by another one, and when not.
+#[test]
+fn a_refresh_is_followed_only_while_it_gets_further() {
+    let mut c = found();
+    // Nothing that is started here ends by itself.
+    let free = c.takes_the_lane();
+    let id = c.app.st.keys.nbk.open.as_ref().unwrap().0.id;
+    let one = Job::One { number: 0, whole: false };
+    let facts = |c: &Case, tried: &[u8], status| {
+        let mut facts = c.app.st.keys.nbk.rows[&0].facts.clone();
+        facts.tried = Some(tried.iter().map(|n| [*n; 32]).collect());
+        (facts.page.unfinished, facts.page.status) = (true, status);
+        Box::new(facts)
+    };
+    let ends = |c: &mut Case, news: News| {
+        c.app.st.notebooks_said(id, news);
+        c.app.effects();
+        c.app.st.notebooks_said(id, News::Ended(one, None));
+        c.app.effects();
+        c.looks_now()
+    };
+    let good = NbkStatus::UpToDate;
+    let news = facts(&c, &[1], good);
+    c.app.st.notebooks_said(id, News::Seen(news));
+    c.app.st.keys.nbk.busy.insert(Job::List);
+    c.app.effects();
+    assert!(!c.looks_now(), "not beside another search");
+    c.app.st.notebooks_said(id, News::Ended(Job::List, None));
+    c.app.st.keys.nbk.waiting.insert(Job::List, 1);
+    c.app.effects();
+    assert!(!c.looks_now(), "nor while one waits for the node");
+    c.app.st.keys.nbk.waiting.clear();
+    c.app.effects();
+    assert!(c.looks_now());
+
+    let news = facts(&c, &[1, 2], NbkStatus::NeedsOwner);
+    assert!(ends(&mut c, News::Seen(news)), "it got to one more");
+    let news = facts(&c, &[2], good);
+    assert!(!ends(&mut c, News::Seen(news)), "it got no further");
+    c.app.effects();
+    assert!(!c.looks_now());
+
+    // The owner starts it again.
+    c.app.tap(NbkAction::Refresh);
+    let news = facts(&c, &[2, 3], good);
+    assert!(ends(&mut c, News::Seen(news)));
+    assert!(!ends(&mut c, News::Failed(0, NbkStatus::ServerUnreachable { own_node: false })), "an error");
+    assert!(c.page().unfinished);
+    c.app.tap(NbkAction::Refresh);
+    let news = facts(&c, &[3, 4], NbkStatus::NotReadable { why: NbkNotReadable::DiskRefused });
+    assert!(!ends(&mut c, News::Seen(news)), "the disk refused");
+
+    // The page is left while it runs: only when it is open again.
+    c.app.tap(NbkAction::Refresh);
+    c.app.tap(UiAction::NavBack);
+    let news = facts(&c, &[4, 5], good);
+    assert!(!ends(&mut c, News::Seen(news)), "the page was left");
+    c.app.tap(NbkAction::Open(0));
+    assert!(c.looks_now());
+    // A lock ends it, and the unlock asks no server.
+    c.leaves();
+    assert!(!c.looks_now());
+    c.comes_back();
+    c.unlocks();
+    assert_eq!((c.looks_now(), c.page().unfinished), (false, false), "nothing was asked, so nothing is left over");
+    free.store(true, Ordering::SeqCst);
+}
+
+/// A server that shows new notes for ever: every refresh gets further. Only the owner starts the count again.
+#[test]
+fn only_so_many_refreshes_follow_by_themselves() {
+    let mut c = found();
+    let free = c.takes_the_lane();
+    let mut n = 0u32;
+    // The refresh that runs, or none, ends with one more note.
+    let gets_one_more = |c: &mut Case, n: &mut u32| {
+        *n += 1;
+        let id = c.app.st.keys.nbk.open.as_ref().unwrap().0.id;
+        let mut facts = c.app.st.keys.nbk.rows[&0].facts.clone();
+        let mut txid = [0; 32];
+        txid[..4].copy_from_slice(&n.to_le_bytes());
+        facts.tried = Some([txid].into());
+        (facts.page.unfinished, facts.page.status) = (true, NbkStatus::UpToDate);
+        c.app.st.notebooks_said(id, News::Seen(Box::new(facts)));
+        for whole in [true, false] {
+            c.app.st.notebooks_said(id, News::Ended(Job::One { number: 0, whole }, None));
+        }
+        c.app.effects();
+        c.looks_now()
+    };
+    let follow = |c: &mut Case, n: &mut u32| (0..=2 * GOES_ON).take_while(|_| gets_one_more(c, n)).count() as u32;
+    assert_eq!(follow(&mut c, &mut n), GOES_ON);
+    for _ in 0..3 {
+        assert_eq!(follow(&mut c, &mut n), 0);
+    }
+    // Neither what the client sends by itself, nor another page, nor a lock.
+    c.app.tap(NbkAction::RefreshList);
+    c.app.tap(NbkAction::AddBitcoin);
+    c.app.tap(UiAction::NavBack);
+    assert_eq!((c.app.st.view.ui.screen, follow(&mut c, &mut n)), (Route::NbkNotebook, 0));
+    c.leaves();
+    c.comes_back();
+    c.unlocks();
+    assert_eq!(follow(&mut c, &mut n), 0);
+    for of_the_owner in [NbkAction::Refresh, NbkAction::SearchAgain(0)] {
+        c.app.tap(of_the_owner);
+        assert_eq!(follow(&mut c, &mut n), GOES_ON);
+        assert_eq!(follow(&mut c, &mut n), 0);
+    }
+    c.app.tap(UiAction::NavBack);
+    c.app.tap(NbkAction::Open(0));
+    assert!(c.looks_now(), "what was left is gone on with");
+    assert_eq!(follow(&mut c, &mut n), GOES_ON - 1);
+    free.store(true, Ordering::SeqCst);
+}
+
+/// The views of a page say it by the server that is set.
+#[test]
+fn a_page_names_the_owners_node() {
+    let (mut c, _node) = loading_node();
+    let facts = Facts::default();
+    c.app.st.keys.nbk.rows.insert(0, Row { facts, looking: None, goes_on: false });
+    let page = &mut c.app.st.keys.nbk.rows.get_mut(&0).unwrap().facts.page;
+    page.waits_for = vec![text::waits_for(NbkWhy::ServerProofWrong, NbkStops::Everything)];
+    page.set_notes(vec![NbkNote::sent_by(NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), NbkByYou::Nothing)]);
+    c.app.st.keys.nbk.list = NbkStatus::ServerUnreachable { own_node: true };
+    c.app.tap(NbkAction::Open(0));
+    assert_eq!(c.page().waits_for[0].notice.title, "Your node’s answers do not fit together");
+    assert_eq!(c.page().notes[0].row_detail, "Your node shows this notebook as closed.");
+    assert_eq!(c.list().new_text, "Your node does not answer, so it is not known which notebooks are used.");
+    // The same server for every page, and also when another one is set while it is locked.
+    let same = |c: &Case, own| {
+        let set = c.app.st.base_url().is_some_and(|url| core_node_key(&url).is_some());
+        assert_eq!((set, c.app.st.keys.nbk.own_node()), (own, own));
+    };
+    same(&c, true);
+    c.leaves();
+    same(&c, true);
+    c.app.st.node_urls.insert("regtest".into(), c.server.url.clone());
+    c.step();
+    same(&c, false);
 }
 
 /// The pages of writing, cards, contacts, a note and closing, from a fixture: all that the shell

@@ -5676,6 +5676,23 @@ data class NbkMissing (
      * Empty: nothing is missing.
      */
     var `text`: kotlin.String
+    , 
+    /**
+     * Over `text`.
+     */
+    var `title`: kotlin.String
+    , 
+    /**
+     * One for each of `steps`, in their order.
+     */
+    var `stepLines`: List<NbkMissingStep>
+    , 
+    /**
+     * The question before `NbkAction::LetGoMissing`.
+     */
+    var `askTitle`: kotlin.String
+    , 
+    var `askText`: kotlin.String
     
 ){
     
@@ -5695,19 +5712,87 @@ public object FfiConverterTypeNbkMissing: FfiConverterRustBuffer<NbkMissing> {
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceTypeNbkCard.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkMissingStep.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: NbkMissing) = (
             FfiConverterSequenceString.allocationSize(value.`steps`) +
             FfiConverterSequenceTypeNbkCard.allocationSize(value.`cards`) +
-            FfiConverterString.allocationSize(value.`text`)
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterSequenceTypeNbkMissingStep.allocationSize(value.`stepLines`) +
+            FfiConverterString.allocationSize(value.`askTitle`) +
+            FfiConverterString.allocationSize(value.`askText`)
     )
 
     override fun write(value: NbkMissing, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`steps`, buf)
             FfiConverterSequenceTypeNbkCard.write(value.`cards`, buf)
             FfiConverterString.write(value.`text`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterSequenceTypeNbkMissingStep.write(value.`stepLines`, buf)
+            FfiConverterString.write(value.`askTitle`, buf)
+            FfiConverterString.write(value.`askText`, buf)
+    }
+}
+
+
+
+/**
+ * One of [`NbkMissing::steps`]. `Debug` withholds to whom it went.
+ */
+data class NbkMissingStep (
+    /**
+     * The id of its transaction.
+     */
+    var `id`: kotlin.String
+    , 
+    /**
+     * "Private note to Ana", or only "Private note" if somebody it paid is no contact: see `paid`.
+     * Empty: Graffito does not know any more what it was. Show the id then.
+     */
+    var `line`: kotlin.String
+    , 
+    /**
+     * As [`NbkWaiting::paid`].
+     */
+    var `paid`: List<NbkPaid>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkMissingStep: FfiConverterRustBuffer<NbkMissingStep> {
+    override fun read(buf: ByteBuffer): NbkMissingStep {
+        return NbkMissingStep(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkPaid.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkMissingStep) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`line`) +
+            FfiConverterSequenceTypeNbkPaid.allocationSize(value.`paid`)
+    )
+
+    override fun write(value: NbkMissingStep, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`line`, buf)
+            FfiConverterSequenceTypeNbkPaid.write(value.`paid`, buf)
     }
 }
 
@@ -5779,6 +5864,12 @@ data class NbkNote (
     var `blockTime`: kotlin.ULong?
     , 
     var `unread`: kotlin.Boolean
+    , 
+    /**
+     * What a row of the notes shows under `from_line`: the part of `from_detail` that the line does
+     * not say already. Mostly empty. The note's own page and "About the sender" say all of it.
+     */
+    var `rowDetail`: kotlin.String
     
 ){
     
@@ -5810,6 +5901,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterString.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -5828,7 +5920,8 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterTypeNbkPlace.allocationSize(value.`place`) +
             FfiConverterString.allocationSize(value.`placeLine`) +
             FfiConverterOptionalULong.allocationSize(value.`blockTime`) +
-            FfiConverterBoolean.allocationSize(value.`unread`)
+            FfiConverterBoolean.allocationSize(value.`unread`) +
+            FfiConverterString.allocationSize(value.`rowDetail`)
     )
 
     override fun write(value: NbkNote, buf: ByteBuffer) {
@@ -5847,6 +5940,7 @@ public object FfiConverterTypeNbkNote: FfiConverterRustBuffer<NbkNote> {
             FfiConverterString.write(value.`placeLine`, buf)
             FfiConverterOptionalULong.write(value.`blockTime`, buf)
             FfiConverterBoolean.write(value.`unread`, buf)
+            FfiConverterString.write(value.`rowDetail`, buf)
     }
 }
 
@@ -7791,7 +7885,7 @@ data class NbkView (
     var `showsPrivateText`: kotlin.Boolean
     , 
     /**
-     * Some received notes were not tried yet: refresh again.
+     * Some received notes were not tried yet. The shell goes on by itself while the page is open.
      */
     var `unfinished`: kotlin.Boolean
     , 
@@ -7815,6 +7909,11 @@ data class NbkView (
     var `goneCardsText`: kotlin.String
     , 
     var `missing`: NbkMissing
+    , 
+    /**
+     * Over `gone_cards_text`. Empty: none.
+     */
+    var `goneCardsTitle`: kotlin.String
     
 ){
     
@@ -7848,6 +7947,7 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterSequenceTypeNbkCard.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeNbkMissing.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -7868,7 +7968,8 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterSequenceTypeNbkLost.allocationSize(value.`lost`) +
             FfiConverterSequenceTypeNbkCard.allocationSize(value.`goneCards`) +
             FfiConverterString.allocationSize(value.`goneCardsText`) +
-            FfiConverterTypeNbkMissing.allocationSize(value.`missing`)
+            FfiConverterTypeNbkMissing.allocationSize(value.`missing`) +
+            FfiConverterString.allocationSize(value.`goneCardsTitle`)
     )
 
     override fun write(value: NbkView, buf: ByteBuffer) {
@@ -7889,6 +7990,7 @@ public object FfiConverterTypeNbkView: FfiConverterRustBuffer<NbkView> {
             FfiConverterSequenceTypeNbkCard.write(value.`goneCards`, buf)
             FfiConverterString.write(value.`goneCardsText`, buf)
             FfiConverterTypeNbkMissing.write(value.`missing`, buf)
+            FfiConverterString.write(value.`goneCardsTitle`, buf)
     }
 }
 
@@ -7928,6 +8030,12 @@ data class NbkWaiting (
      * `SendAgain` exactly while `sent` is false. Both open the review, which shows whom it pays.
      */
     var `offer`: NbkOffer
+    , 
+    /**
+     * The title of the question before `NbkAction::GiveUp`: "Give up this note?". `text` is under
+     * it. Empty unless `give_up` is `Offered`.
+     */
+    var `giveUpTitle`: kotlin.String
     
 ){
     
@@ -7952,6 +8060,7 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterString.read(buf),
             FfiConverterTypeNbkGiveUp.read(buf),
             FfiConverterTypeNbkOffer.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -7963,7 +8072,8 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterBoolean.allocationSize(value.`sent`) +
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterTypeNbkGiveUp.allocationSize(value.`giveUp`) +
-            FfiConverterTypeNbkOffer.allocationSize(value.`offer`)
+            FfiConverterTypeNbkOffer.allocationSize(value.`offer`) +
+            FfiConverterString.allocationSize(value.`giveUpTitle`)
     )
 
     override fun write(value: NbkWaiting, buf: ByteBuffer) {
@@ -7975,6 +8085,7 @@ public object FfiConverterTypeNbkWaiting: FfiConverterRustBuffer<NbkWaiting> {
             FfiConverterString.write(value.`text`, buf)
             FfiConverterTypeNbkGiveUp.write(value.`giveUp`, buf)
             FfiConverterTypeNbkOffer.write(value.`offer`, buf)
+            FfiConverterString.write(value.`giveUpTitle`, buf)
     }
 }
 
@@ -26770,7 +26881,7 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
 enum class ShellTab {
     
     /**
-     * The notebook list (`Route::Notebooks`).
+     * The notebook list (`Route::Notebooks`; with the new notebooks `Route::NbkList`).
      */
     NOTES,
     /**
@@ -32381,6 +32492,34 @@ public object FfiConverterSequenceTypeNbkLost: FfiConverterRustBuffer<List<NbkLo
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeNbkLost.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkMissingStep: FfiConverterRustBuffer<List<NbkMissingStep>> {
+    override fun read(buf: ByteBuffer): List<NbkMissingStep> {
+        val len = buf.getInt()
+        return List<NbkMissingStep>(len) {
+            FfiConverterTypeNbkMissingStep.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkMissingStep>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkMissingStep.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkMissingStep>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkMissingStep.write(it, buf)
         }
     }
 }

@@ -227,15 +227,60 @@ fn a_note_that_could_not_be_saved_as_read_stays_unread() {
     assert!(!c.row(&id).unread);
 }
 
-/// The note is not on the chain any more: its page closes.
+/// The note is not on the chain any more: its page closes, and the notebook shows all that it has at once.
 #[test]
 fn the_page_of_a_note_that_is_gone_closes() {
-    let (mut c, id) = ana_published();
+    let (mut c, private) = ana_wrote(None);
+    let id = public_note(&c.server, THEIRS, "Hello from the lake", Some(106));
+    c.does(NbkAction::Refresh);
     c.reads(&id);
     let tx = c.server.chain.lock().unwrap().iter().find(|(tx, _)| tx.compute_txid().to_string() == id).unwrap().0.clone();
     c.server.lacks(&tx);
-    c.notes(NbkAction::SearchAgain(0));
-    assert_eq!((c.screen(), c.n().note.id.as_str()), (Route::NbkNotebook, ""));
+    c.app.tap(NbkAction::SearchAgain(0));
+    c.until("it closes", |c| c.screen() == Route::NbkNotebook);
+    assert_eq!((c.n().note.id.as_str(), c.row(&private).text.as_str()), ("", TEXT));
+}
+
+/// "Your node" where it is the owner's own that was asked, and never in a name.
+#[test]
+fn the_page_of_a_note_names_the_owners_node() {
+    let mut people = knows_ana().app.st.keys.nbk.cards.people_for_tests(); // one wallet at a time
+    people.all[0].name = "the server".into();
+    for own in [true, false] {
+        let (mut c, _node) = if own { let (c, node) = loading_node(); (c, Some(node)) } else { (found(), None) };
+        let (is, is_not) = if own { ("our node", "he server") } else { ("he server", "our node") };
+        let named = |text: &str| assert!(text.contains(is) && !text.contains(is_not), "own: {own}: {text}");
+        let free = c.takes_the_lane();
+        let id = "11".repeat(32);
+        let shows = |c: &mut Case, from: NbkFrom, not_sure| {
+            let note = NbkNote { id: id.clone(), kind: NbkKind::Public, text: "a text".into(), ..NbkNote::sent_by(from, Some(not_sure), NbkByYou::Nothing) };
+            let mut facts = Facts::default();
+            facts.page.set_notes(vec![note]);
+            c.app.st.keys.nbk.rows.insert(0, Row { facts, looking: None, goes_on: false });
+            c.app.st.keys.nbk.stale = true;
+            c.step();
+        };
+        c.app.st.people_said(people.clone());
+        shows(&mut c, NbkFrom::Unknown, NbkNotSure::ServerContradictsItself);
+        c.app.tap(NbkAction::Open(0));
+        c.app.tap(NbkAction::OpenNote(id.clone()));
+        named(&c.n().sender_text);
+        named(&c.n().note.from_detail);
+        c.app.tap(NbkAction::AboutSender(id.clone(), true));
+        let turn = c.app.st.keys.nbk.write.next_turn() - 1;
+        c.app.st.behind_said(turn, NbkCardBehind::Hint);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        named(&c.n().about.behind_text);
+        // The name of a contact is no server.
+        let person = NbkPerson { contact: 0, name: String::new() };
+        shows(&mut c, NbkFrom::NotebookOf { person }, NbkNotSure::ChainEnded);
+        let text = c.n().sender_text.clone();
+        let start = format!("Sent from the server’s notebook. The sender cannot be checked. {} shows this notebook as closed. ", if own { "Your node" } else { "The server" });
+        let rest = text.strip_prefix(&start).unwrap_or_else(|| panic!("{text}"));
+        assert!(rest.starts_with("We can’t confirm this is from the server. Ask the server another way"), "{rest}");
+        free.store(true, Ordering::SeqCst);
+    }
 }
 
 // --- a note with a password ---
@@ -278,6 +323,42 @@ fn a_password_opens_one_note_until_the_lock_and_is_kept_nowhere() {
     for bytes in c.files().values() {
         let is_in = |what: &str| bytes.windows(what.len()).any(|at| at == what.as_bytes());
         assert!(!is_in(PASSWORD) && !is_in(TEXT));
+    }
+}
+
+/// The notebook shows what was opened only while its own page is on the screen, and nothing is asked
+/// for again when the owner comes back, or when a refresh follows by itself. A lock ends it each time.
+#[test]
+fn a_note_opened_with_a_password_stays_open_over_pages_and_refreshes_and_over_no_lock() {
+    let (mut c, id) = ana_wrote(Some(PASSWORD));
+    c.reads(&id);
+    for _ in 0..2 {
+        assert_eq!(c.n().password_state, NbkNotePassword::Asked);
+        c.tries(&id, PASSWORD);
+        assert_eq!((c.n().password_state, c.n().note.text.as_str()), (NbkNotePassword::Opened, TEXT));
+        assert!(c.row(&id).closed == Some(NbkClosed::NotYet) && !c.page().shows_private_text, "its own page alone has the text");
+        c.goes_back();
+        assert_eq!((c.screen(), c.row(&id).text.as_str()), (Route::NbkNotebook, TEXT));
+        c.goes_back();
+        assert_eq!((c.screen(), c.row(&id).text.as_str()), (Route::NbkList, "Not opened yet."));
+        c.reads(&id);
+        assert_eq!((c.n().password_state, c.n().note.text.as_str()), (NbkNotePassword::Opened, TEXT));
+        c.goes_back();
+        // The next refresh starts by itself.
+        let asked = c.server.asked();
+        c.app.st.keys.nbk.rows.get_mut(&0).unwrap().goes_on = true;
+        c.step();
+        assert!(c.looks_now());
+        c.until("all is done", Case::still);
+        assert!(c.server.asked() > asked && c.row(&id).text == TEXT);
+        c.reads(&id);
+        assert_eq!((c.n().password_state, c.n().note.text.as_str()), (NbkNotePassword::Opened, TEXT));
+        c.leaves();
+        c.has_forgotten("lock");
+        c.comes_back();
+        c.unlocks_again();
+        c.until("all is done", Case::still);
+        assert_eq!(c.screen(), Route::NbkNotePage);
     }
 }
 
@@ -379,6 +460,7 @@ fn a_late_answer_does_not_touch_the_page_of_another_note() {
     drop(stop);
     c.until("open", |c| c.n().password_state != NbkNotePassword::Working && c.still());
     assert_eq!((c.n().note.id.clone(), c.n().password_state), (other, NbkNotePassword::Opened));
+    c.goes_back();
     assert_eq!((c.row(&id).closed, c.row(&id).text.as_str()), (None, TEXT), "it was the right one: open in the list");
 }
 

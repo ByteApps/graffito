@@ -371,6 +371,43 @@ object Ids {
     const val PQ_REMOVE_CONFIRM = "quantum-keys.pq-import-remove"
     const val PQ_REMOVE_CANCEL = "quantum-keys.remove-cancel"
 
+    // The new notebooks: their list, one notebook, "Add bitcoin".
+    const val NBK_REFRESH_LIST = "nbk.refresh-list"
+    const val NBK_REFRESH = "nbk.refresh"
+    const val NBK_UNLOCK = "nbk.unlock"
+    const val NBK_OPEN = "nbk.open"
+    const val NBK_CREATE = "nbk.create"
+    const val NBK_RENAME = "nbk.rename-start"
+    const val NBK_ARCHIVE = "nbk.archive"
+    const val NBK_LOOK_FURTHER = "nbk.look-further"
+    const val NBK_NEW_REASON = "nbk.new-reason"
+    const val NBK_STATUS = "nbk.status"
+    const val NBK_BITCOIN = "nbk.bitcoin"
+    const val NBK_ADD_BITCOIN = "nbk.add-bitcoin"
+    const val NBK_SEARCH_AGAIN = "nbk.search-again"
+    const val NBK_WRITE_NOTE = "nbk.write-note"
+    const val NBK_OWN_CARD = "nbk.own-card"
+    const val NBK_OPEN_NOTE = "nbk.open-note"
+    const val NBK_ABOUT_SENDER = "nbk.about-sender"
+    const val NBK_GIVE_UP = "nbk.give-up"
+    const val NBK_SEND_AGAIN = "nbk.send-again"
+    const val NBK_FASTER = "nbk.faster"
+    const val NBK_TOLD_OF_LOST = "nbk.told-of-lost"
+    const val NBK_TOLD_OF_CARDS = "nbk.told-of-cards"
+    const val NBK_LET_GO_MISSING = "nbk.let-go-missing"
+    const val NBK_NAME_CARD = "nbk.name-card"
+    const val NBK_RECORD_CARD = "nbk.record-card"
+    const val NBK_ADDRESS = "nbk.address"
+    const val NBK_ADDRESS_NOTICE = "nbk.address-notice"
+    const val NBK_ADDRESS_QR = "nbk.address-qr"
+    const val NBK_USE_OLD_ADDRESS = "nbk.use-old-address"
+    fun nbkRow(number: UInt): String = "nbk.row.$number"
+    fun nbkNote(key: String): String = "nbk.note.$key"
+    fun nbkNoteFrom(key: String): String = "nbk.note.$key.from"
+    fun nbkWaiting(key: String): String = "nbk.waiting.$key"
+    fun nbkLost(key: String): String = "nbk.lost.$key"
+    fun nbkWaitsFor(n: Int): String = "nbk.waits-for.$n"
+
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
@@ -415,5 +452,10 @@ object Ids {
         PQ_IMPORT_FIELD, PQ_IMPORT_PASTE, PQ_IMPORT_FILE, PQ_IMPORT_SUBMIT, PQ_ERROR, MODAL_PQ_REPLACE, PQ_REPLACE_CONFIRM, PQ_REPLACE_CANCEL,
         PQ_OPEN_BACKUP, MODAL_PQ_BACKUP, PQ_BACKUP_COPY, PQ_OPEN_EXPORT, MODAL_PQ_EXPORT, PQ_EXPORT_REVEAL, MODAL_PQ_EXPORTED,
         PQ_EXPORTED_QR, PQ_EXPORTED_COPY, PQ_EXPORTED_DONE, PQ_REMOVE_KEY, PQ_REMOVE_DIALOG, PQ_REMOVE_CONFIRM, PQ_REMOVE_CANCEL,
+        NBK_REFRESH_LIST, NBK_REFRESH, NBK_UNLOCK, NBK_OPEN, NBK_CREATE, NBK_RENAME,
+        NBK_ARCHIVE, NBK_LOOK_FURTHER, NBK_NEW_REASON, NBK_STATUS, NBK_BITCOIN, NBK_ADD_BITCOIN,
+        NBK_SEARCH_AGAIN, NBK_WRITE_NOTE, NBK_OWN_CARD, NBK_OPEN_NOTE, NBK_ABOUT_SENDER, NBK_GIVE_UP,
+        NBK_SEND_AGAIN, NBK_FASTER, NBK_TOLD_OF_LOST, NBK_TOLD_OF_CARDS, NBK_LET_GO_MISSING, NBK_NAME_CARD,
+        NBK_RECORD_CARD, NBK_ADDRESS, NBK_ADDRESS_NOTICE, NBK_ADDRESS_QR, NBK_USE_OLD_ADDRESS,
     )
 }
