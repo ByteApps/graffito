@@ -85,7 +85,7 @@ class NbkLogicTest {
         val none = NbkNotice("", "", "", NbkWayOut.NOTHING)
         return NbkView(
             number, name, status, none, null, "", false, notes, none, notes.any { it.closed == null }, false, emptyList(), emptyList(), emptyList(),
-            emptyList(), "", NbkMissing(emptyList(), emptyList(), "", "", emptyList(), "", ""), "",
+            emptyList(), "", NbkMissing(emptyList(), emptyList(), "", "", emptyList(), "", "", false), "",
         )
     }
 

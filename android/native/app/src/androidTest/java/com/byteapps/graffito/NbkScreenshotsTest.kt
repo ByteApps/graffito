@@ -15,7 +15,8 @@ import uniffi.graffito_shell.Route
  * Screenshots of every state of the pages of the new notebooks (`nbk-<fixture>-<variant>.png`, `-end` scrolled to the
  * end) and of their sheet, dialogs and menu: light and dark at the device's size, and at 200% font in 360 x 640 dp.
  * At the largest font no text may be cut off, but the previews, the note texts and the long names that are capped on
- * purpose. A `-end` shot is kept only if it shows something else than the shot of the start.
+ * purpose. A `-end` shot is kept only if it shows something else than the shot of the start. The card of what may still
+ * be there is longer than that screen, and not the last thing on its page: `-card-end` shows its end.
  */
 class NbkScreenshotsTest {
     @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
@@ -37,7 +38,7 @@ class NbkScreenshotsTest {
     ).map { "nbk-list-$it" } + listOf(
         "empty", "searching", "search-stopped", "server-searching", "unreachable", "node-too-old", "node-deleted-blocks", "locked", "opening",
         "newer-app", "file-missing", "file-set-aside", "senders", "closed-notes", "waiting", "lost", "waits-search", "waits-cards", "waits-file",
-        "cards-gone", "missing", "long",
+        "cards-gone", "missing", "missing-unsure", "long",
     ).map { "nbk-notebook-$it" } + listOf("used", "used-anyway", "shown-again", "incoming", "none", "locked", "long").map { "nbk-add-bitcoin-$it" }
 
     /** What is over a page after a tap: the fixture, what to tap, and the name of the shot. */
@@ -104,6 +105,14 @@ class NbkScreenshotsTest {
             check(name, cut)
             end("$name-$variant", start)
             check(name, cut)
+        }
+        if (small) state("nbk-notebook-missing-unsure card") {
+            val name = "nbk-notebook-missing-unsure"
+            val shown = s.fixture(name)
+            s.launch(shown, configured = configured)
+            s.scrollToTheEndOf(androidx.compose.ui.test.hasText(shown.notebook.missing.cards.last().name.ifEmpty { "Contact card" }))
+            shoot("$name-$variant-card-end")
+            check("$name card", cutOnPurpose(shown))
         }
         for (name in listOf("nbk-list", "nbk-list-empty")) state("$name-status") {
             val shown = s.fixture(name).copy(status = LONG_STATUS)

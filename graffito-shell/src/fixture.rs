@@ -273,7 +273,7 @@ pub const VARIANTS: &[&str] = &[
     "nbk-notebook-newer-app", "nbk-notebook-file-missing", "nbk-notebook-file-set-aside",
     "nbk-notebook-senders", "nbk-notebook-closed-notes", "nbk-notebook-waiting", "nbk-notebook-lost",
     "nbk-notebook-waits-search", "nbk-notebook-waits-cards", "nbk-notebook-waits-file",
-    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
+    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-missing-unsure", "nbk-notebook-long", "nbk-add-bitcoin-used",
     "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
     "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
     // Writing, reviewing, sending: `fixture_notebooks_write::STATES`.
@@ -384,7 +384,7 @@ const NAMES: &[&str] = &[
     "nbk-notebook-file-missing", "nbk-notebook-file-set-aside", "nbk-notebook-senders",
     "nbk-notebook-closed-notes", "nbk-notebook-waiting", "nbk-notebook-lost",
     "nbk-notebook-waits-search", "nbk-notebook-waits-cards", "nbk-notebook-waits-file",
-    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long", "nbk-add-bitcoin-used",
+    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-missing-unsure", "nbk-notebook-long", "nbk-add-bitcoin-used",
     "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again", "nbk-add-bitcoin-incoming",
     "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
     "nbk-write", "nbk-review", "nbk-sent", "nbk-faster", "nbk-notebook-faster", "nbk-write-empty",

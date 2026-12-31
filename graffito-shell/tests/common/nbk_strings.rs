@@ -46,7 +46,7 @@ impl Strings {
             s.rest([what_line, text]);
             s.paid(paid);
         }
-        let NbkMissing { steps, cards, text, title, step_lines, ask_title, ask_text } = missing;
+        let NbkMissing { steps, cards, text, title, step_lines, ask_title, ask_text, can_let_go: _ } = missing;
         s.rest([title, ask_title, ask_text]);
         for NbkMissingStep { id, line, paid } in step_lines {
             s.ids.push(id.clone());

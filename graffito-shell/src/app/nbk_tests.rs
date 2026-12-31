@@ -14,7 +14,7 @@ use app_core::identity::parse_key_material;
 use app_core::notes_core::Network;
 
 use super::super::funding_activation_tests::LOCK;
-use super::super::nbk_facts::tried;
+use super::super::nbk_facts::{tried, NotThere};
 use super::super::nbk_work::{AfterBook, Trouble, NEW_ONES};
 use super::super::pending::{take_all, Poster};
 use super::super::review_plaintext_tests::funded;
@@ -88,8 +88,15 @@ struct Faults {
     hidden: Option<bitcoin::Transaction>,
     /// Not found when it is asked for this path once.
     late: Option<String>,
+    /// As a Core node without an index: of what it lacks it says neither where it is nor that it is
+    /// not there, and of a coin that is spent not who has it.
+    no_index: bool,
+    /// What fails for `no_index` fails for another reason, which can pass.
+    overloaded: bool,
     /// Its chain ends here, and it has nothing of what came later.
     ends: Option<u64>,
+    /// It says that its chain ends here, and names the blocks above that all the same.
+    says_it_ends: Option<u64>,
 }
 
 impl Faults {
@@ -101,14 +108,26 @@ impl Faults {
             let of_one = !rest.contains('/');
             return of_one.then(|| serde_json::json!({"txid": rest, "status": {"confirmed": true}}).to_string());
         }
-        if let Some(ends) = self.ends.filter(|_| path == TIP) {
+        if let Some(ends) = self.ends.or(self.says_it_ends).filter(|_| path == TIP) {
             return Some(ends.to_string());
         }
         let listed = |(tx, height): &&Tx| {
             let is_there = self.ends.is_none_or(|ends| height.is_none_or(|height| height <= ends));
             is_there && (!path.starts_with("/address/") || Some(tx) != self.hidden.as_ref())
         };
-        answer(&chain.iter().filter(listed).cloned().collect::<Vec<_>>(), path)
+        let found = answer(&chain.iter().filter(listed).cloned().collect::<Vec<_>>(), path);
+        match path.strip_prefix("/tx/").filter(|rest| self.no_index && !rest.ends_with("/hex")) {
+            Some(rest) if rest.ends_with("/outspends") => found.map(|text| {
+                let mut coins: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+                coins.iter_mut().for_each(|coin| drop(coin.as_object_mut().unwrap().remove("txid")));
+                serde_json::Value::Array(coins).to_string()
+            }),
+            // Without a place, and no form of a transaction.
+            Some(id) if !id.contains('/') && found.is_none() => {
+                Some(serde_json::json!({"txid": id, "status": {"confirmed": true, "block_time": "not known"}}).to_string())
+            }
+            _ => found,
+        }
     }
 }
 
@@ -291,6 +310,9 @@ impl Server {
                     let (code, body) = match (broken.load(Ordering::SeqCst), found) {
                         (true, _) => ("500 no", "no".into()),
                         (false, None) => ("404 no", "no".into()),
+                        // As the transport of such a node: no bytes, and not that it is not there.
+                        (false, Some(body)) if body.is_empty() && faults.lock().unwrap().overloaded => ("500 no", "no".into()),
+                        (false, Some(body)) if body.is_empty() && faults.lock().unwrap().no_index => ("500 no", "bitcoind: cannot establish absence of it".into()),
                         (false, Some(body)) => ("200 OK", body),
                     };
                     let _ = write!(c, "HTTP/1.1 {code}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
@@ -334,12 +356,20 @@ impl Server {
         self.faults.lock().unwrap().blind = yes;
     }
 
+    fn has_no_index(&self, yes: bool) {
+        self.faults.lock().unwrap().no_index = yes;
+    }
+
     fn hides(&self, tx: Option<&bitcoin::Transaction>) {
         self.faults.lock().unwrap().hidden = tx.cloned();
     }
 
     fn ends_at(&self, height: Option<u64>) {
         self.faults.lock().unwrap().ends = height;
+    }
+
+    fn says_it_ends_at(&self, height: Option<u64>) {
+        self.faults.lock().unwrap().says_it_ends = height;
     }
 
     fn asked(&self) -> usize {
@@ -1333,6 +1363,37 @@ fn a_node_says_whether_it_searches_by_now() {
     assert!(!node_searches(&open_client(&esplora.url, Network::Regtest, None).unwrap()));
 }
 
+/// One version that is not shown to be gone for another reason, as one that was found, and an index
+/// would help nothing.
+#[test]
+fn an_index_is_named_only_where_it_is_all_that_lacks() {
+    let of = |ids: &[u8]| ids.iter().map(|id| [*id; 32]).collect::<BTreeSet<_>>();
+    let mut not_there = NotThere { sent: of(&[1]), cannot_say: of(&[2]), no_index: Some(NoIndex::Missing), ..NotThere::default() };
+    for (versions, named) in [(&[1][..], false), (&[2], true), (&[1, 2], true), (&[3], false), (&[2, 3], false), (&[1, 3], false)] {
+        assert_eq!(not_there.no_give_up(&of(versions)).is_some(), named, "{versions:?}");
+    }
+    not_there.no_index = None;
+    assert_eq!(not_there.no_give_up(&of(&[2])), None);
+}
+
+#[test]
+fn a_node_says_why_it_cannot_say_that_something_is_gone() {
+    use mock_rpc::MockResponse;
+    let node = mock_rpc::MockRpcServer::start();
+    let net = open_client(&node.base_url(), Network::Regtest, None).unwrap();
+    assert_eq!(no_index(&net), None, "no answer");
+    for (info, why) in [
+        (serde_json::json!({}), Some(NoIndex::Missing)),
+        (serde_json::json!({"txindex": {"synced": false, "best_block_height": 5}}), Some(NoIndex::Unfinished)),
+        (serde_json::json!({"txindex": {"synced": true, "best_block_height": 110}}), None),
+    ] {
+        node.set("getindexinfo", MockResponse::Ok(info.clone()));
+        assert_eq!(no_index(&net), why, "{info}");
+    }
+    let esplora = Server::start();
+    assert_eq!(no_index(&open_client(&esplora.url, Network::Regtest, None).unwrap()), None);
+}
+
 /// A node that knows of blocks which it does not have, or does not say so, shows nothing as absent.
 #[test]
 fn a_node_says_how_long_its_chain_is_only_if_it_has_all_blocks() {
@@ -1416,7 +1477,7 @@ fn what_a_node_says_before_a_scan() {
     let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()));
     let net = open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap();
     fn node<'a>(net: &'a ChainClient<AnyTransport>, watch: &'a dyn Fn(&[&Notebook]) -> Result<(), NotWatched>) -> super::super::nbk_work::Server<'a> {
-        super::super::nbk_work::Server { net, watch, searches: &|| false, height: &|| None, own_node: true, chosen: true }
+        super::super::nbk_work::Server { net, watch, searches: &|| false, searched_whole: &|_| Ok(true), no_index: &|| None, height: &|| None, own_node: true, chosen: true }
     }
     let of = notebook(3);
     for why in [NotWatched::StillSearching, NotWatched::StillLoading] {
@@ -1456,7 +1517,7 @@ fn a_search_that_waited_asks_first_for_what_it_waited_for() {
         asked.lock().unwrap().push(numbers.clone());
         if numbers.contains(&1) { Err(NotWatched::StillSearching) } else { Ok(()) }
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, own_node: true, chosen: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, searched_whole: &|_| Ok(true), no_index: &|| None, height: &|| None, own_node: true, chosen: true };
     for seen in [vec![vec![], vec![0], vec![1, 2]], vec![vec![1, 2]]] {
         let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::List, list: None, waits: false };
         open.run(&server, &mut end);
@@ -1540,7 +1601,7 @@ fn a_wait_does_not_start_the_count_again() {
         true => Err(NotWatched::StillSearching),
         false => Ok(()),
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, own_node: true, chosen: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, searched_whole: &|_| Ok(true), no_index: &|| None, height: &|| None, own_node: true, chosen: true };
     let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::Further, list: None, waits: false };
     open.run(&server, &mut end);
     assert!(end.waits);

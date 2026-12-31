@@ -16,6 +16,7 @@ import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkCardForm
 import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkGiveUp
+import uniffi.graffito_shell.NbkMissing
 import uniffi.graffito_shell.NbkNote
 import uniffi.graffito_shell.NbkOffer
 import uniffi.graffito_shell.NbkWayOut
@@ -159,6 +160,32 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
         goesForGood("the question for the card's name", none, v) { dialogs() > 0 }
     }
 
+    /** A lock takes the payment off the page, and the question about it: a tap would only ask for the unlock. */
+    @Test fun theQuestionToGiveUpGoesWithItsPayment() {
+        val v = launch("nbk-notebook-waiting")
+        val asked = v.notebook.waiting.first { it.giveUp == NbkGiveUp.OFFERED }
+        val others = v.copy(notebook = v.notebook.copy(waiting = v.notebook.waiting.filter { it.id != asked.id }))
+        for (ended in listOf(s.fixture("nbk-notebook-locked"), others)) {
+            s.tap(tagIn(Ids.NBK_GIVE_UP, Ids.nbkWaiting(asked.id)))
+            goesForGood("the question to give up", ended, v) { dialogs() > 0 }
+        }
+    }
+
+    /** Also when it is about other steps or cards by now: the answer would be about what is not shown any more. */
+    @Test fun theQuestionToLetGoGoesWhenNothingCanBe() {
+        val v = launch("nbk-notebook-missing")
+        val missing = v.notebook.missing
+        fun with(other: NbkMissing) = v.copy(notebook = v.notebook.copy(missing = other))
+        val unsure = with(missing.copy(canLetGo = false))
+        assertTrue("one of each is left", missing.steps.size > 1 && missing.cards.size > 1)
+        val fewerSteps = with(missing.copy(steps = missing.steps.drop(1), stepLines = missing.stepLines.drop(1)))
+        val fewerCards = with(missing.copy(cards = missing.cards.drop(1)))
+        for (ended in listOf(s.fixture("nbk-notebook-locked"), unsure, fewerSteps, fewerCards)) {
+            s.tap(tag(Ids.NBK_LET_GO_MISSING))
+            goesForGood("the question to let go", ended, v) { dialogs() > 0 }
+        }
+    }
+
     @Test fun goneAndMissingThings() {
         val gone = launch("nbk-notebook-cards-gone").notebook
         rule.onNodeWithText(gone.goneCardsTitle).assertExists()
@@ -179,6 +206,21 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
         inTheDialog(v.missing.askTitle)
         inTheDialog(v.missing.askText)
         s.tap(inDialog(Ids.NBK_LET_GO_MISSING), NbkAction.LetGoMissing(v.missing.steps, v.missing.cards.map { it.key }))
+    }
+
+    /** While nobody can say that they are gone, the text says what helps and nothing is offered. */
+    @Test fun missingThingsThatMayStillBeThereAreNotLetGo() {
+        val v = launch("nbk-notebook-missing-unsure").notebook
+        assertFalse(v.missing.canLetGo)
+        s.reach(hasText(v.missing.text))
+        rule.onNodeWithText(v.missing.title).assertExists()
+        rule.onNodeWithText(v.missing.text).assertExists()
+        rule.onNode(tag(Ids.NBK_LET_GO_MISSING), useUnmergedTree = true).assertDoesNotExist()
+        // The same page has the button once it can.
+        val base = s.fixture("nbk-notebook-missing-unsure")
+        launch(base.copy(notebook = base.notebook.copy(missing = base.notebook.missing.copy(canLetGo = true))))
+        s.reach(tag(Ids.NBK_LET_GO_MISSING))
+        rule.onNode(tag(Ids.NBK_LET_GO_MISSING)).assertExists()
     }
 
     @Test fun sendersClosedNotesAndLongNames() {

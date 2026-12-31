@@ -136,6 +136,10 @@ emulator.
 
       cargo test --locked -p app-core --test notebook_node -- --ignored --nocapture
 
+  Its second test, `a_step_that_is_gone_is_told_from_one_that_the_node_cannot_find`, also runs on a
+  node that was started with `-txindex=0`, and expects other answers there. No script does that:
+  start such a node by hand after a change of what counts as not there.
+
   The `node` step of `scripts/native-verify.sh` runs it, in about 4 minutes. CI does not: its
   Core 29 relays one data output per transaction.
 

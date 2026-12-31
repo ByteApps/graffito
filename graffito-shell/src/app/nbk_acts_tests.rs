@@ -71,7 +71,7 @@ fn address(index: u32) -> String {
     notebook(0).address(0, index).unwrap().address
 }
 
-fn id(tx: &bitcoin::Transaction) -> String {
+pub(super) fn id(tx: &bitcoin::Transaction) -> String {
     tx.compute_txid().to_string()
 }
 
@@ -458,7 +458,10 @@ fn a_node_that_searches_by_now_shows_no_payment_as_gone() {
     for searches in [true, false] {
         let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
         let open = c.open();
-        let server = Server_ { net: &net, watch: &|_| Ok(()), searches: &|| searches, height: &|| None, own_node: true, chosen: true };
+        let server = Server_ {
+            net: &net, watch: &|_| Ok(()), searches: &|| searches, height: &|| None,
+            searched_whole: &|_| Ok(true), no_index: &|| None, own_node: true, chosen: true,
+        };
         let job = Job::One { number: 0, whole: true };
         let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job, list: None, waits: false };
         open.run(&server, &mut end);
@@ -812,7 +815,7 @@ fn what_a_whole_search_lacks_is_let_go_only_as_it_was_shown() {
     assert_eq!(c.page().missing, NbkMissing::default());
     c.server.lacks(&card);
     c.does(NbkAction::SearchAgain(0));
-    let NbkMissing { steps, cards, text, title, step_lines, ask_title, ask_text } = c.page().missing.clone();
+    let NbkMissing { steps, cards, text, title, step_lines, ask_title, ask_text, can_let_go: true } = c.page().missing.clone() else { panic!() };
     assert_eq!((title.as_str(), ask_title.as_str()), ("Not found in a full search", "Let these go?"));
     assert!(ask_text.starts_with("Ask another server first") && ask_text.contains("new contact card"));
     assert_eq!(step_lines, [NbkMissingStep { id: id(&card), line: "Your contact card".into(), paid: vec![] }]);
@@ -986,7 +989,7 @@ fn only_a_server_of_the_owner_says_that_something_is_missing() {
         let watch = |_: &[&Notebook]| Ok(());
         let open = c.open();
         let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::One { number: 0, whole: true }, list: None, waits: false };
-        open.run(&Server_ { net: &net, watch: &watch, searches: &|| false, height: &|| Some(110), own_node: false, chosen }, &mut end);
+        open.run(&Server_ { net: &net, watch: &watch, searches: &|| false, height: &|| Some(110), searched_whole: &|_| Ok(true), no_index: &|| None, own_node: false, chosen }, &mut end);
         drop((end, open));
         c.step();
         assert_eq!(!c.page().missing.steps.is_empty(), chosen);
@@ -994,6 +997,420 @@ fn only_a_server_of_the_owner_says_that_something_is_missing() {
 }
 
 use super::super::super::nbk_work::Server as Server_;
+
+impl Case {
+    /// One look with the owner's node, which said of its own search that it went well or did not.
+    pub(super) fn node_looks(&mut self, whole: bool, no_index: Option<NoIndex>, searched_whole: bool) {
+        self.node_does(Job::One { number: 0, whole }, no_index, searched_whole);
+    }
+
+    pub(super) fn node_does(&mut self, job: Job, no_index: Option<NoIndex>, searched_whole: bool) {
+        self.server_does(job, no_index, &|| Ok(searched_whole), true);
+    }
+
+    fn server_does(&mut self, job: Job, no_index: Option<NoIndex>, searched_whole: &dyn Fn() -> Result<bool, app_core::Error>, chosen: bool) {
+        let net = open_client(&self.server.url, Network::Regtest, None).unwrap();
+        let open = self.open();
+        let height = || net.tip_height().ok();
+        let server = Server_ {
+            net: &net, watch: &|_| Ok(()), searches: &|| false, height: &height,
+            searched_whole: &|_| searched_whole(), no_index: &|| no_index, own_node: chosen, chosen,
+        };
+        let mut end = End { poster: self.app.st.poster.clone(), id: open.id, job, list: None, waits: false };
+        open.run(&server, &mut end);
+        drop((end, open));
+        self.step();
+    }
+
+    pub(super) fn locks_and_unlocks(&mut self) {
+        self.leaves();
+        self.comes_back();
+        self.app.tap(NbkAction::Unlock);
+        self.app.answer(key(PHRASE));
+        self.until("open again", |c| !matches!(c.list().status, NbkStatus::NotReadable { .. }));
+    }
+}
+
+const NO_INDEX: &str = "Turn on its transaction index (txindex=1), or use another server for this.";
+const UNFINISHED: &str = "it is still building its transaction index.";
+
+/// A final card is not found any more, and another note has its coin: the node has no word for either.
+#[test]
+fn a_node_without_an_index_says_why_nothing_can_be_let_go() {
+    let mut c = found();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.does(NbkAction::Refresh);
+    c.server.lacks(&card);
+    let note = own_note(&c.server);
+    c.server.has(note, Some(102));
+    c.server.has_no_index(true);
+    for (why, says) in [(NoIndex::Missing, NO_INDEX), (NoIndex::Unfinished, UNFINISHED)] {
+        c.node_looks(true, Some(why), true);
+        let NbkMissing { steps, cards, text, can_let_go, title, step_lines, ask_title, ask_text } = c.page().missing.clone();
+        assert_eq!((&steps, cards.len(), can_let_go), (&vec![id(&card)], 1, false));
+        assert_eq!((title.as_str(), ask_title + &ask_text), (text::MISSING_UNSURE_TITLE, String::new()), "nothing is asked");
+        assert_eq!(step_lines[0].line, "Your contact card");
+        assert!(text.contains(says) && text.contains("cannot say") && text.contains("whether they are gone"), "{text}");
+        c.app.tap(NbkAction::LetGoMissing(steps, vec![cards[0].key.clone()]));
+        assert!(c.still(), "it is not offered, so nothing starts");
+        c.node_looks(false, Some(why), true);
+        assert_eq!(c.page().missing.text, text, "a quick look says the same");
+    }
+    // It has one by now, or does not say: nothing is said to be missing in the node.
+    c.node_looks(false, None, true);
+    assert_eq!(c.page().missing, NbkMissing::default());
+    c.node_looks(true, None, true);
+    assert_eq!(c.page().missing, NbkMissing::default());
+    // A node that is behind, or has the card, has another reason.
+    c.server.ends_at(Some(100));
+    c.node_looks(true, Some(NoIndex::Missing), true);
+    assert_eq!(c.page().missing, NbkMissing::default());
+    c.server.ends_at(None);
+    c.server.has(card.clone(), Some(101));
+    c.server.hides(Some(&card));
+    c.node_looks(true, Some(NoIndex::Missing), true);
+    assert_eq!(c.page().missing, NbkMissing::default());
+    c.server.lacks(&card);
+    c.node_looks(true, Some(NoIndex::Missing), true);
+    assert!(!c.page().missing.text.is_empty() && !c.page().missing.can_let_go);
+
+    // Another server, which has an index.
+    c.server.has_no_index(false);
+    c.does(NbkAction::SearchAgain(0));
+    let missing = c.page().missing.clone();
+    assert!(missing.can_let_go && missing.text == text::MISSING);
+    c.does(NbkAction::LetGoMissing(missing.steps, vec![missing.cards[0].key.clone()]));
+    assert_eq!(c.page().missing, NbkMissing::default());
+}
+
+/// The payment that it uses is gone too, so no coin shows anything.
+#[test]
+fn a_node_without_an_index_says_why_nothing_can_be_given_up() {
+    let mut c = found();
+    let signed = c.has_signed();
+    let text = |c: &Case| c.page().waiting[0].text.clone();
+    c.server.lacks(&payment(0));
+    c.server.has_no_index(true);
+    for (why, says) in [(NoIndex::Missing, NO_INDEX), (NoIndex::Unfinished, UNFINISHED)] {
+        c.node_looks(false, Some(why), true);
+        assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::NotOffered)]);
+        assert!(text(&c).starts_with("It is not known whether this was sent. Your node cannot say") && text(&c).contains(says) && text(&c).contains("whether this is gone"), "{}", text(&c));
+    }
+    c.node_looks(false, None, true);
+    assert_eq!(text(&c), "It is not known whether this was sent.");
+    // Behind: more than an index is missing.
+    c.server.ends_at(Some(99));
+    c.node_looks(false, Some(NoIndex::Missing), true);
+    assert_eq!(text(&c), "It is not known whether this was sent.");
+    c.server.ends_at(None);
+    // The coin is there and nobody spent it: that shows it without an index.
+    c.server.has(payment(0), Some(100));
+    c.node_looks(false, Some(NoIndex::Missing), true);
+    assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)]);
+    c.server.lacks(&payment(0));
+    c.node_looks(false, Some(NoIndex::Missing), true);
+    assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::NotOffered)]);
+    // Another server, which has an index.
+    c.server.has_no_index(false);
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)]);
+}
+
+/// Quick looks, whole searches and locks all miss the step: its coin still shows that it is not there,
+/// also in a node without an index.
+#[test]
+fn the_coins_of_a_missed_step_are_kept_for_the_server_that_can_show_it() {
+    let mut c = found();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.does(NbkAction::Refresh);
+    c.server.lacks(&card);
+    c.server.has_no_index(true);
+    for _ in 0..2 {
+        c.does(NbkAction::Refresh);
+        c.locks_and_unlocks();
+        c.node_looks(true, Some(NoIndex::Missing), true);
+        let missing = c.page().missing.clone();
+        assert!(missing.steps == [id(&card)] && missing.can_let_go, "{missing:?}");
+    }
+}
+
+/// The answer to the node's own search was lost, so somebody can have stopped it: what is not found is
+/// only not found.
+#[test]
+fn a_search_that_nobody_saw_end_shows_nothing_as_gone() {
+    let mut c = found();
+    c.adds_bitcoin();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    let paid: Vec<_> = (3..=21).step_by(2).map(|index| payment_to(0, index)).collect();
+    paid.iter().for_each(|tx| c.server.has(tx.clone(), None));
+    c.does(NbkAction::SearchAgain(0));
+    paid.iter().chain([&card]).for_each(|tx| c.server.lacks(tx));
+    for seen in [false, true] {
+        c.node_looks(true, None, seen);
+        assert_eq!(c.page().status, NbkStatus::NeedsOwner, "the card is missed");
+        let NbkMissing { steps, cards, text, can_let_go, .. } = c.page().missing.clone();
+        assert_eq!((&steps, cards.len(), can_let_go), (&vec![id(&card)], 1, seen));
+        assert_eq!(text, if seen { text::MISSING } else { text::MISSING_UNSEEN_END });
+        if !seen {
+            c.until("the address", Case::still);
+            c.app.tap(NbkAction::LetGoMissing(steps, vec![cards[0].key.clone()]));
+            assert!(c.still(), "it is not offered, so nothing starts");
+            c.node_looks(false, None, seen);
+            assert_eq!(c.page().missing.text, text, "a quick look says the same");
+            // It has the card all the same: nothing is said to be missing.
+            c.server.has(card.clone(), Some(101));
+            c.server.hides(Some(&card));
+            c.node_looks(true, None, seen);
+            assert_eq!(c.page().missing, NbkMissing::default());
+            c.server.lacks(&card);
+            // An index would not help either, so it is not what is said.
+            c.server.has_no_index(true);
+            c.node_looks(true, Some(NoIndex::Missing), seen);
+            assert_eq!(c.page().missing.text, text);
+            c.server.has_no_index(false);
+        }
+        c.until("the address", Case::still);
+        assert_eq!(c.adding().state == NbkAddress::ShownAgain, seen);
+    }
+}
+
+/// That the node could not be asked for it now is not that nobody saw the end: then trying again helps.
+#[test]
+fn a_failed_question_about_the_search_is_no_unseen_end() {
+    let mut c = found();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.does(NbkAction::Refresh);
+    c.server.lacks(&card);
+    let job = Job::One { number: 0, whole: true };
+    c.server_does(job, None, &|| Err(app_core::Error::Transport("no".into())), true);
+    assert_eq!((c.page().status, &c.page().missing), (NbkStatus::ServerUnreachable { own_node: true }, &NbkMissing::default()));
+    c.node_looks(true, None, false);
+    assert_eq!(c.page().missing.text, text::MISSING_UNSEEN_END);
+}
+
+/// Another device can have used the number, and the node's search ended before it came to that. The
+/// notebook is made, says so, and is searched whole with each unlock, until a search was seen to end.
+#[test]
+fn a_notebook_whose_search_nobody_saw_end_is_searched_again() {
+    let says_so = |c: &Case| c.page().waits_for.contains(&text::search_end_not_seen());
+    let looks = |c: &mut Case, seen| c.node_does(Job::One { number: 1, whole: false }, None, seen);
+    for seen in [true, false] {
+        let mut c = found();
+        c.open().says_name("Garden".into());
+        c.node_does(Job::Create, None, seen);
+        assert_eq!(c.names()[1], (1, "Garden"));
+        c.app.tap(NbkAction::Open(1));
+        assert_eq!((says_so(&c), c.page().status), (!seen, NbkStatus::UpToDate));
+        // Theirs, past the next addresses, where a quick look does not ask.
+        c.server.has(payment_to(1, 9), Some(105));
+        looks(&mut c, seen);
+        assert_eq!(c.page().sats, Some(0));
+        c.locks_and_unlocks();
+        looks(&mut c, seen);
+        assert_eq!((c.page().sats, says_so(&c)), (Some(if seen { 0 } else { 24_300 }), !seen));
+        // Another server says it for good.
+        c.does(NbkAction::SearchAgain(1));
+        assert_eq!((c.page().sats, says_so(&c)), (Some(24_300), false));
+        c.server.has(payment_to(1, 17), Some(106));
+        c.locks_and_unlocks();
+        looks(&mut c, false);
+        assert_eq!((c.page().sats, says_so(&c)), (Some(24_300), false), "a quick look again");
+    }
+    // One that such a search found: more of it can be missing.
+    let mut c = opened();
+    c.node_does(Job::List, None, false);
+    c.app.tap(NbkAction::Open(0));
+    assert!(says_so(&c) && c.page().sats == Some(24_300));
+    let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
+    let refusal = c.open().why_not_closed(&net, 0);
+    assert_eq!(refusal, Some(app_core::notebook_send::Refusal::SearchFirst), "it is not closed after that search");
+    c.does(NbkAction::SearchAgain(0));
+    assert!(!says_so(&c));
+}
+
+/// The search that is held for closing a notebook is the same one, so on such a node it never is enough.
+#[test]
+fn closing_after_a_search_that_nobody_saw_end_needs_another_server() {
+    use app_core::notebook_send::Refusal;
+    let mut c = found();
+    let refusal = |c: &Case| c.open().why_not_closed(&open_client(&c.server.url, Network::Regtest, None).unwrap(), 0);
+    for _ in 0..2 {
+        c.node_looks(true, None, false);
+        assert_eq!(refusal(&c), Some(Refusal::SearchFirst));
+    }
+    let said = crate::copy::notebooks_write::refused(&NbkRefused::SearchFirst, "").text;
+    assert!(said.contains("see this again, use another server"), "{said}");
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(refusal(&c), None);
+}
+
+/// The server that the app comes with names a lower block for a payment. That opens no way out on a
+/// server of the owner that is behind.
+#[test]
+fn only_a_server_of_the_owner_puts_the_highest_block_lower() {
+    for chosen in [false, true] {
+        let mut c = found();
+        let signed = c.has_signed();
+        c.server.has(payment_to(0, 3), Some(107));
+        c.does(NbkAction::SearchAgain(0));
+        c.server.has(payment_to(0, 3), Some(103));
+        c.server_does(Job::One { number: 0, whole: true }, None, &|| Ok(true), chosen);
+        c.server.lacks(&payment_to(0, 3));
+        for _ in 0..2 {
+            c.server.ends_at(Some(105));
+            c.does(NbkAction::Refresh);
+            // The last look, by a server of the owner, may put it lower.
+            let give_up = if chosen { NbkGiveUp::Offered } else { NbkGiveUp::NotOffered };
+            assert_eq!(c.waits(), [(id(&signed), false, give_up)], "chosen: {chosen}");
+            c.locks_and_unlocks();
+        }
+    }
+}
+
+/// The server that the app comes with names the block of the highest payment above the end of its own
+/// chain. That block is not saved, and the one that was saved stays.
+#[test]
+fn a_block_above_the_end_of_a_chain_does_not_drop_the_saved_one() {
+    let mut c = found();
+    let signed = c.has_signed();
+    let paid = payment_to(0, 3);
+    c.server.has(paid.clone(), Some(107));
+    c.does(NbkAction::SearchAgain(0));
+    c.server.has(paid.clone(), Some(108));
+    c.server.says_it_ends_at(Some(107));
+    c.server_does(Job::One { number: 0, whole: true }, None, &|| Ok(true), false);
+    c.server.says_it_ends_at(None);
+    c.server.lacks(&paid);
+    c.locks_and_unlocks();
+    // The first look writes a scan without the payment: from then on only the book has its block.
+    for _ in 0..3 {
+        c.server.ends_at(Some(105));
+        c.does(NbkAction::Refresh);
+        assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::NotOffered)]);
+        c.locks_and_unlocks();
+    }
+    c.server.ends_at(Some(107));
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)], "the block above the end was not saved");
+}
+
+/// The page of a server that is behind is the same after a lock: the book has the highest block.
+#[test]
+fn a_server_that_is_behind_shows_nothing_as_absent_after_a_lock() {
+    let mut c = found();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    c.does(NbkAction::Refresh);
+    c.server.ends_at(Some(100));
+    for _ in 0..3 {
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.page().missing, NbkMissing::default());
+        c.locks_and_unlocks();
+    }
+    c.server.lacks(&card);
+    c.server.ends_at(Some(101));
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.page().missing.steps, [id(&card)]);
+
+    // A note that was in a young block, which only its own place says, or a payment beside it.
+    for only_the_place in [false, true] {
+        drop(c);
+        c = found();
+        let signed = c.has_signed();
+        if only_the_place {
+            c.server.has(signed.clone(), Some(107));
+            c.server.hides(Some(&signed));
+        } else {
+            c.server.has(payment_to(0, 3), Some(107));
+        }
+        c.does(NbkAction::SearchAgain(0));
+        c.server.ends_at(Some(105));
+        for look in 0..3 {
+            c.does(NbkAction::SearchAgain(0));
+            let had_it = only_the_place && look == 0; // since the unlock
+            assert_eq!(c.waits(), [(id(&signed), had_it, NbkGiveUp::NotOffered)]);
+            c.locks_and_unlocks();
+        }
+        c.server.lacks(&signed);
+        c.server.ends_at(Some(107));
+        c.does(NbkAction::Refresh);
+        assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)]);
+    }
+}
+
+/// The app ends right after the book was written: the block is in that write, with the payment.
+#[test]
+fn the_highest_block_is_in_the_write_of_what_was_seen_in_it() {
+    let mut c = found();
+    let signed = c.has_signed();
+    c.server.has(payment_to(0, 3), Some(107));
+    let stop = AfterBook::stops();
+    c.app.tap(NbkAction::Refresh);
+    c.until("the book is written", |_| stop.is_there());
+    c.leaves();
+    drop(stop);
+    c.quiet();
+    c.comes_back();
+    c.unlocks();
+    for (ends, give_up) in [(105, NbkGiveUp::NotOffered), (107, NbkGiveUp::Offered)] {
+        c.server.ends_at(Some(ends));
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.waits(), [(id(&signed), false, give_up)]);
+    }
+}
+
+/// The same for a notebook that was just found: a server without its card shows nothing.
+#[test]
+fn a_found_notebook_has_its_highest_block_from_the_first_write() {
+    let mut c = opened();
+    let card = own_card(&c.server, RecordAs::Whole);
+    c.server.has(card.clone(), Some(101));
+    let stop = AfterBook::stops();
+    c.app.tap(NbkAction::RefreshList);
+    c.until("the book is written", |_| stop.is_there());
+    c.leaves();
+    drop(stop);
+    c.quiet();
+    c.comes_back();
+    c.unlocks();
+    c.app.tap(NbkAction::Open(0));
+    c.server.lacks(&card);
+    for (ends, missing) in [(100, vec![]), (101, vec![id(&card)])] {
+        c.server.ends_at(Some(ends));
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.page().missing.steps, missing);
+    }
+}
+
+/// After a reorganisation the payment is in a lower block, or in none: then the way out is open again
+/// as soon as the new chain is as long as the old one was, also after a lock.
+#[test]
+fn a_reorganisation_does_not_shut_the_way_out() {
+    for lower in [Some(103), None] {
+        let mut c = found();
+        let signed = c.has_signed();
+        let (offered, unsure) = ([(id(&signed), false, NbkGiveUp::Offered)], [(id(&signed), false, NbkGiveUp::NotOffered)]);
+        c.server.has(payment_to(0, 3), Some(107));
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.waits(), offered);
+        match lower {
+            Some(height) => c.server.has(payment_to(0, 3), Some(height)),
+            None => c.server.lacks(&payment_to(0, 3)),
+        }
+        c.locks_and_unlocks();
+        c.server.ends_at(Some(105));
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.waits(), if lower.is_some() { offered.clone() } else { unsure });
+        c.locks_and_unlocks();
+        c.server.ends_at(Some(if lower.is_some() { 105 } else { 107 }));
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.waits(), offered, "{lower:?}");
+    }
+}
 
 /// The chain has only the hash of the card, so its name is not known.
 #[test]

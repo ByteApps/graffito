@@ -1099,6 +1099,7 @@ Views {
             step_lines: [],
             ask_title: "",
             ask_text: "",
+            can_let_go: false,
         },
         gone_cards_title: "",
     },

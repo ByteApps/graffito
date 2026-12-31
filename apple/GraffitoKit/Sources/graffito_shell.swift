@@ -6532,10 +6532,15 @@ public struct NbkMissing: Equatable, Hashable {
      */
     public var stepLines: [NbkMissingStep]
     /**
-     * The question before `NbkAction::LetGoMissing`.
+     * The question before `NbkAction::LetGoMissing`. Empty unless `can_let_go`.
      */
     public var askTitle: String
     public var askText: String
+    /**
+     * Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
+     * that these are gone, and the text says what helps.
+     */
+    public var canLetGo: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6553,8 +6558,12 @@ public struct NbkMissing: Equatable, Hashable {
          * One for each of `steps`, in their order.
          */stepLines: [NbkMissingStep], 
         /**
-         * The question before `NbkAction::LetGoMissing`.
-         */askTitle: String, askText: String) {
+         * The question before `NbkAction::LetGoMissing`. Empty unless `can_let_go`.
+         */askTitle: String, askText: String, 
+        /**
+         * Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
+         * that these are gone, and the text says what helps.
+         */canLetGo: Bool) {
         self.steps = steps
         self.cards = cards
         self.text = text
@@ -6562,6 +6571,7 @@ public struct NbkMissing: Equatable, Hashable {
         self.stepLines = stepLines
         self.askTitle = askTitle
         self.askText = askText
+        self.canLetGo = canLetGo
     }
 
     
@@ -6586,7 +6596,8 @@ public struct FfiConverterTypeNbkMissing: FfiConverterRustBuffer {
                 title: FfiConverterString.read(from: &buf), 
                 stepLines: FfiConverterSequenceTypeNbkMissingStep.read(from: &buf), 
                 askTitle: FfiConverterString.read(from: &buf), 
-                askText: FfiConverterString.read(from: &buf)
+                askText: FfiConverterString.read(from: &buf), 
+                canLetGo: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6598,6 +6609,7 @@ public struct FfiConverterTypeNbkMissing: FfiConverterRustBuffer {
         FfiConverterSequenceTypeNbkMissingStep.write(value.stepLines, into: &buf)
         FfiConverterString.write(value.askTitle, into: &buf)
         FfiConverterString.write(value.askText, into: &buf)
+        FfiConverterBool.write(value.canLetGo, into: &buf)
     }
 }
 

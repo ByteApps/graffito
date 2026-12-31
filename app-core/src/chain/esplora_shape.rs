@@ -19,6 +19,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use super::places::txid_hex;
+use crate::notes_core::note_format::parse::Txid;
+
 /// `10^8` scale, rounded — bitcoind (and any RPC that mirrors its verbose-tx
 /// shape) reports amounts in BTC (f64); every esplora shape in this crate is
 /// sats (u64). Electrum-protocol calls (`listunspent`, `get_balance`) are
@@ -404,6 +407,12 @@ pub(super) fn tx_json_cache_maybe_insert(key: (String, String), confirmed: bool,
     if cache.len() < TX_JSON_CACHE_MAX_ENTRIES {
         cache.insert(key, value.clone());
     }
+}
+
+/// The server says that this one is in no block (any more): a reorganisation can have taken it out,
+/// and what was kept would say for ever that it is confirmed.
+pub(super) fn tx_json_cache_forget(node: &str, txid: &Txid) {
+    TX_JSON_CACHE.lock().expect("tx-json cache mutex poisoned").remove(&(node.into(), txid_hex(txid)));
 }
 
 /// Current entry count of [`TX_JSON_CACHE`] — test visibility only, proves

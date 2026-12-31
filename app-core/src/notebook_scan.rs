@@ -163,6 +163,12 @@ impl NotebookScan {
         self.whole
     }
 
+    /// The same, where the server is not known to have searched all of it: then what is not here
+    /// was only not found.
+    pub fn not_whole(self) -> Self {
+        NotebookScan { whole: false, ..self }
+    }
+
     pub fn has_history(&self) -> bool {
         !self.transactions.is_empty()
     }
@@ -326,6 +332,7 @@ impl FullScan {
         let FullScan(scan) = self;
         (!scan.has_history()).then(|| NeverUsed {
             first: false,
+            unseen_end: false,
             network: scan.network,
             number: scan.number,
             account: scan.account.clone(),
@@ -371,6 +378,8 @@ pub struct NeverUsed {
     account: String,
     /// No chain was asked: only for a phrase without any notebook.
     first: bool,
+    /// See [`Self::end_not_seen`].
+    unseen_end: bool,
 }
 
 impl NeverUsed {
@@ -389,6 +398,18 @@ impl NeverUsed {
         Self::of(notebook, false).unwrap()
     }
 
+    /// The same, where nobody saw the owner's node end that search
+    /// ([`searched_whole`](crate::chain::ChainClient::searched_whole)): another device may use this
+    /// number, and the new book says that it is not known
+    /// ([`Book::unseen_end`](crate::notebook_store::Book::unseen_end)).
+    pub fn end_not_seen(self) -> Self {
+        NeverUsed { unseen_end: true, ..self }
+    }
+
+    pub(crate) fn has_unseen_end(&self) -> bool {
+        self.unseen_end
+    }
+
     pub(crate) fn is_first(&self) -> bool {
         self.first
     }
@@ -396,6 +417,7 @@ impl NeverUsed {
     fn of(notebook: &Notebook, first: bool) -> Result<Self, Error> {
         Ok(NeverUsed {
             first,
+            unseen_end: false,
             network: notebook.network(),
             number: notebook.number(),
             account: notebook.account_tag()?,

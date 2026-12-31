@@ -5,6 +5,7 @@
 //! the lock, at an erase, with another wallet or network. A worker that is still busy then stops
 //! at its next step, writes no more and says no more.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
-use app_core::chain::{AnyTransport, ChainClient, NotWatched, Spender, Transport, TxLookupStatus, TxPlace};
+use app_core::chain::{node_cannot_say, AnyTransport, ChainClient, NoIndex, NotWatched, Spender, Transport, TxLookupStatus, TxPlace};
 use app_core::identity::{index_fp8, parse_key_material, KeyMaterial};
 use app_core::notebook_account::{next_notebook_to_restore, AddressBook, Notebook};
 use app_core::notebook_keys::{CardsToMake, NotebookKeys};
@@ -22,7 +23,8 @@ use app_core::notebook_state::{
     cards_after_restore, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, Unlocked,
 };
 use app_core::notebook_store::{
-    Answer, Book, Contacts, Files, Index, IndexRow, Missing, Opened, Read, Restoring, Slot, StoreError, WhyRestore,
+    Answer, Book, Contacts, Files, Index, IndexRow, Missing, Opened, Read, Restoring, SeenBlock, Slot, StoreError,
+    WhyRestore,
 };
 use app_core::notes_core::note_format::card::Card;
 use app_core::notes_core::note_format::own_cards::OwnCards;
@@ -236,6 +238,12 @@ pub(in crate::app) struct Server<'a> {
     /// How long its chain is. `None`: it does not say, or it has not all blocks yet. Asked only
     /// before something counts as not there.
     pub height: &'a dyn Fn() -> Option<u64>,
+    /// Whether what a search of the whole notebook did not find can count as not there
+    /// (`ChainClient::searched_whole`).
+    pub searched_whole: &'a dyn Fn(&Notebook) -> Result<bool, Error>,
+    /// Why the owner's node cannot say that a transaction is not there. `None`: it can, or it is
+    /// not such a node, or it does not answer. Asked only where that stops something.
+    pub no_index: &'a dyn Fn() -> Option<NoIndex>,
     pub own_node: bool,
     /// The owner chose this server: it is not the one that the app comes with.
     pub chosen: bool,
@@ -245,9 +253,15 @@ pub(in crate::app) struct Server<'a> {
 struct Asked<'a> {
     of: &'a AnyTransport,
     open: &'a Open,
+    /// The server answered, and had no word for a transaction or for its block. No call that failed.
+    cannot_say: Cell<bool>,
 }
 
 impl Asked<'_> {
+    fn failed(&self, why: &Error) {
+        self.cannot_say.set(self.cannot_say.get() || node_cannot_say(why));
+    }
+
     fn server(&self) -> Result<&AnyTransport, Error> {
         if self.open.is_over() { Err(Error::Store("the job is over".into())) } else { Ok(self.of) }
     }
@@ -255,19 +269,21 @@ impl Asked<'_> {
 
 impl Transport for Asked<'_> {
     fn get_text(&self, path: &str) -> Result<String, Error> {
-        self.server()?.get_text(path)
+        self.server()?.get_text(path).inspect_err(|why| self.failed(why))
     }
     fn post_text(&self, path: &str, body: String) -> Result<String, Error> {
         self.server()?.post_text(path, body)
     }
     fn get_texts(&self, paths: &[String]) -> Result<Vec<String>, Error> {
-        self.server()?.get_texts(paths)
+        self.server()?.get_texts(paths).inspect_err(|why| self.failed(why))
     }
     fn spenders(&self, coins: &[Outpoint]) -> Result<Vec<Spender>, Error> {
         self.server()?.spenders(coins)
     }
     fn tx_places(&self, txids: &[Txid]) -> Result<Vec<TxPlace>, Error> {
-        self.server()?.tx_places(txids)
+        let places = self.server()?.tx_places(txids).inspect_err(|why| self.failed(why))?;
+        self.cannot_say.set(self.cannot_say.get() || places.contains(&TxPlace::NotKnown));
+        Ok(places)
     }
     fn source_name(&self) -> Option<String> {
         self.of.source_name()
@@ -301,20 +317,56 @@ struct Held {
     heard: BTreeMap<String, String>,
     not_there: NotThere,
     blocks: Blocks,
+    /// The whole notebook was searched since the unlock.
+    searched: bool,
 }
 
-/// The block of each transaction of the notebook that a server named since the unlock, and those of
-/// the scan from the file: a server whose chain ends below them is behind, and says of what came
-/// later that it is not there. A height that a server only claims for its chain is not here, or one
-/// that is much too high would shut the way out. One with a transaction can still be wrong: it goes
-/// when a server names another block for that one, or with the next unlock after a whole search on a
-/// good server.
+/// The block of each transaction of the notebook that a server named since the unlock, those of the
+/// scan from the file, and the highest one that the book has: a server whose chain ends below them is
+/// behind, and says of what came later that it is not there. A height that a server only claims for
+/// its chain is not here, or one that is much too high would shut the way out. One with a transaction
+/// can still be wrong: it goes when a server names another block for that one, or with the next
+/// unlock if the book does not have it ([`Self::to_save`]).
+///
+/// After a reorganisation a transaction can be in a lower block or in none. The first is named by the
+/// next server. In the second case the way out is shut only until the new chain is as long as the old
+/// one was: it is a height and not a certain block that a server has to have.
 #[derive(Default)]
 struct Blocks(BTreeMap<Txid, u64>);
 
 impl Blocks {
-    fn saw(&mut self, scan: &NotebookScan) {
-        self.0.extend(scan.transactions.iter().filter_map(|(id, t)| Some((*id, t.height?))));
+    /// What a server of the owner (`chosen`) says last counts. Any other one only puts a block higher:
+    /// a wrong lower one would let a server that is behind say that something is gone.
+    fn saw(&mut self, of: Txid, height: u64, chosen: bool) {
+        let there = self.0.entry(of).or_insert(height);
+        *there = if chosen { height } else { height.max(*there) };
+    }
+
+    /// `last` is the scan before `now`: nobody knows any more which server it is of.
+    fn saw_all(&mut self, saved: Option<SeenBlock>, last: Option<&NotebookScan>, now: &NotebookScan, chosen: bool) {
+        if let Some(SeenBlock { height, of }) = saved {
+            self.0.entry(of).or_insert(height);
+        }
+        for (scan, chosen) in last.map(|last| (last, false)).into_iter().chain([(now, chosen)]) {
+            scan.transactions.iter().filter_map(|(id, t)| Some((*id, t.height?))).for_each(|(id, height)| self.saw(id, height, chosen));
+        }
+    }
+
+    /// The one for the book, which keeps it over a lock: the highest, but not one above the end of
+    /// the chain of the server that names it. No good server says such a thing, and it would never go.
+    /// Never below the saved one, unless that one's own transaction is lower now, which only a server
+    /// of the owner can say ([`Self::saw`]).
+    fn to_save(&self, saved: Option<SeenBlock>, tip: impl FnOnce() -> Result<u64, Error>) -> Result<Option<SeenBlock>, Error> {
+        // A height above the end of a chain can be in its place here.
+        let stays = saved.filter(|saved| self.0.get(&saved.of).is_none_or(|height| *height >= saved.height));
+        let highest = |to: u64| {
+            let blocks = self.0.iter().map(|(of, height)| SeenBlock { height: *height, of: *of });
+            blocks.filter(|b| b.height <= to).chain(stays).max_by_key(|b| (b.height, Some(*b) == saved, b.of))
+        };
+        if highest(u64::MAX) == saved {
+            return Ok(saved);
+        }
+        Ok(highest(tip()?))
     }
 
     /// Whether the server has all of them, so that it can say that something is not there.
@@ -437,9 +489,10 @@ struct Start {
 /// What a scan gave.
 enum Seen {
     /// `whole`: the same scan, if it was of everything.
-    New { scan: NotebookScan, whole: Option<Box<FullScan>>, before: Box<AddressBook>, after: Box<AddressBook> },
+    /// `certain`: what it did not find can count as not there ([`Server::searched_whole`]).
+    New { scan: NotebookScan, whole: Option<Box<FullScan>>, certain: bool, before: Box<AddressBook>, after: Box<AddressBook> },
     /// For a notebook without a book.
-    Search(Box<FullScan>),
+    Search { full: Box<FullScan>, certain: bool },
 }
 
 enum Taken<T> {
@@ -591,7 +644,7 @@ impl Open {
         let FromDisk { book, scan, slot } = FromDisk::read(files, &keys, &own)?;
         Ok(Held {
             session: Session::new(&keys), keys, own, book, scan, slot, state: None, ready: None, heard: BTreeMap::new(),
-            not_there: NotThere::default(), blocks: Blocks::default(),
+            not_there: NotThere::default(), blocks: Blocks::default(), searched: false,
         })
     }
 
@@ -661,7 +714,7 @@ impl Open {
         let (mut used, mut more) = (Vec::new(), false);
         while let Some(number) = next_notebook_to_restore(&used) {
             if !rows.contains(&number) {
-                let scan = self.look_for(server, number)?;
+                let (scan, certain) = self.look_for(server, number)?;
                 more = scan.has_history() && self.vault()?.index.found >= NEW_ONES;
                 if more {
                     break;
@@ -669,7 +722,7 @@ impl Open {
                 used.push(is_in_a_block(&scan));
                 if scan.has_history() {
                     println!("cb: nbk found");
-                    self.put_in(server, number, scan, None)?;
+                    self.put_in(server, number, scan, certain, None)?;
                 }
                 continue;
             }
@@ -714,7 +767,12 @@ impl Open {
     }
 
     /// Searches notebook `number`, which is not in the list.
-    fn look_for(&self, server: &Server<'_>, number: u32) -> Result<FullScan, Trouble> {
+    ///
+    /// Unlike in [`Self::look_at`] this also takes a search of the owner's node that nobody saw end
+    /// ([`Server::searched_whole`]): on a long chain each one ends so, and no notebook could be made or
+    /// restored there. The result says whether it was seen, and the book keeps that
+    /// ([`Book::unseen_end`]).
+    fn look_for(&self, server: &Server<'_>, number: u32) -> Result<(FullScan, bool), Trouble> {
         // The next one with it, so that a node searches its chain once for both.
         let [notebook, next] = {
             let material = self.material()?;
@@ -724,21 +782,21 @@ impl Open {
         self.watched(server, &[&notebook, &next])?;
         let (scan, _) = search_notebook(&self.net(server), &notebook).map_err(|why| self.failed(why))?;
         self.was_whole(server, &notebook)?;
-        Ok(scan)
+        Ok((scan, (server.searched_whole)(&notebook).map_err(|why| self.failed(why))?))
     }
 
     /// After a search of the whole notebook, before anything rests on what it did not find: that a
     /// payment is gone, that something can be let go, that a number was never used. A node that
-    /// searches its chain by now says "nothing there" too. The scan asks that only once, at its start;
-    /// a search of the node that began and ended meanwhile is seen by nobody.
+    /// searches its chain by now says "nothing there" too. The scan asks that only once, at its start.
+    /// Whether the node searched to the end is another question: [`Server::searched_whole`].
     fn was_whole(&self, server: &Server<'_>, notebook: &Notebook) -> Result<(), Trouble> {
         if (server.searches)() { Err(Trouble::NodeBusy(vec![notebook.clone()])) } else { self.go_on() }
     }
 
     /// Puts a notebook that exists into the list, and restores it from this search if it has no
-    /// book here. `name`: the owner gave it. Without one a search found it, and it counts for
+    /// book here. `certain`: as in [`Seen`]. `name`: the owner gave it. Without one a search found it, and it counts for
     /// [`NEW_ONES`].
-    fn put_in(&self, server: &Server<'_>, number: u32, scan: FullScan, name: Option<&str>) -> Result<(), Trouble> {
+    fn put_in(&self, server: &Server<'_>, number: u32, scan: FullScan, certain: bool, name: Option<&str>) -> Result<(), Trouble> {
         let mut row = IndexRow {
             number,
             name: name.map_or_else(|| app_core::notebooks::default_name(number), str::to_owned),
@@ -768,7 +826,7 @@ impl Open {
             // The list was lost and the book was not.
             return self.look_and_say(server, number, true);
         }
-        self.take_and_say(server, number, Seen::Search(Box::new(scan)))
+        self.take_and_say(server, number, Seen::Search { full: Box::new(scan), certain })
     }
 
     /// An error only if [`Self::look_and_say`] would give it.
@@ -806,7 +864,7 @@ impl Open {
     }
 
     fn net<'a>(&'a self, server: &Server<'a>) -> ChainClient<Asked<'a>> {
-        ChainClient::new(Asked { of: &server.net.transport, open: self }, self.about.network)
+        ChainClient::new(Asked { of: &server.net.transport, open: self, cannot_say: Cell::new(false) }, self.about.network)
     }
 
     fn failed(&self, why: Error) -> Trouble {
@@ -839,7 +897,7 @@ impl Open {
             self.watched(server, &[&start.notebook])?;
             let net = self.net(server);
             let seen = match start.addresses {
-                None => search_notebook(&net, &start.notebook).map(|(scan, _)| Seen::Search(Box::new(scan))),
+                None => search_notebook(&net, &start.notebook).map(|(scan, _)| Seen::Search { full: Box::new(scan), certain: true }),
                 Some(before) => {
                     let (mut after, last) = (before.clone(), start.scan.as_ref());
                     let scans = match start.cards {
@@ -849,12 +907,17 @@ impl Open {
                         _ => search_again(&net, &start.notebook, &mut after, last)
                             .map(|all| (NotebookScan::clone(&all), Some(Box::new(all)))),
                     };
-                    scans.map(|(scan, whole)| Seen::New { scan, whole, before: Box::new(before), after: Box::new(after) })
+                    scans.map(|(scan, whole)| {
+                        Seen::New { scan, whole, certain: true, before: Box::new(before), after: Box::new(after) }
+                    })
                 }
             };
-            let seen = seen.map_err(|why| self.failed(why))?;
+            let mut seen = seen.map_err(|why| self.failed(why))?;
             if !matches!(seen, Seen::New { whole: None, .. }) {
                 self.was_whole(server, &start.notebook)?;
+            }
+            if let Seen::New { whole: Some(_), certain, .. } | Seen::Search { certain, .. } = &mut seen {
+                *certain = (server.searched_whole)(&start.notebook).map_err(|why| self.failed(why))?;
             }
             match self.take(server, number, seen)? {
                 Taken::Done(()) => return Ok(()),
@@ -887,9 +950,11 @@ impl Open {
         let held = self.held(&mut vault, number)?;
         let (addresses, cards) = match &held.book {
             HeldBook::Good(book) => {
+                // Once with each unlock and each server, until it was seen: a node can have searched again.
+                let unseen_end = book.unseen_end() && !held.searched;
                 let last = book.cards().cards().map(|card| card.card().card().number()).max();
                 let cards = last.map_or(0, |n| u16::from(n) + 1);
-                (Some(book.addresses().clone()), (!book.cards_to_find()).then_some(cards))
+                (Some(book.addresses().clone()), (!book.cards_to_find() && !unseen_end).then_some(cards))
             }
             HeldBook::Restore(_) => (None, None),
             HeldBook::No(Trouble::Newer) => return Err(Trouble::Newer),
@@ -944,27 +1009,38 @@ impl Open {
         seen: Seen,
     ) -> Result<Taken<Box<Facts>>, Trouble> {
         let net = self.net(server);
-        let Held { keys, own, session, book, scan: last, slot, not_there, blocks, state: known, .. } = held;
+        let Held { keys, own, session, book, scan: last, slot, not_there, blocks, state: known, searched: once, .. } = held;
 
         // A file that could not be written. What was seen is shown with it.
         let mut refused = None;
+        let (asked_all, saw_end);
+        let tip = || net.tip_height();
         let (scan, searched) = match (seen, &mut *book) {
-            (Seen::New { scan, whole, before, mut after }, HeldBook::Good(book)) => {
+            (Seen::New { scan, whole, certain, before, mut after }, HeldBook::Good(book)) => {
+                (asked_all, saw_end) = (whole.is_some(), certain);
+                let scan = if certain { scan } else { scan.not_whole() };
+                blocks.saw_all(book.highest_block(), last.as_ref(), &scan, server.chosen);
+                book.saw_block(blocks.to_save(book.highest_block(), tip).map_err(|why| self.failed(why))?);
                 book.mark_gone(&scan, &mut after)?;
                 or_shown(book.scanned(keys, &before, *after), &mut refused)?;
                 after_the_book();
                 (scan, whole)
             }
-            (Seen::Search(full), HeldBook::Restore(restoring)) => {
+            (Seen::Search { full, certain }, HeldBook::Restore(restoring)) => {
+                (asked_all, saw_end) = (true, certain);
+                restoring.end_not_seen(!certain);
                 let (found, settled) = cards_after_restore(&net, &full, own, None).map_err(|_| self.no_answer())?;
+                blocks.saw_all(None, last.as_ref(), &full, server.chosen);
+                restoring.saw_block(blocks.to_save(None, tip).map_err(|why| self.failed(why))?);
                 *book = HeldBook::Good(Box::new(restoring.finish(keys, &full, &found, &settled)?));
-                (full.into_scan(), None)
+                after_the_book();
+                let scan = full.into_scan();
+                (if certain { scan } else { scan.not_whole() }, None)
             }
             _ => return Ok(Taken::Again { whole: true }),
         };
         let HeldBook::Good(book) = book else { return Err(Trouble::Over) };
 
-        let whole = scan.is_whole();
         // Never without its book: after a restart the older book would give a paid address again.
         // The other way round a refresh asks what only the book has as used.
         if let Some(slot) = slot.as_mut().filter(|_| refused.is_none()) {
@@ -974,10 +1050,11 @@ impl Open {
         let before = last.replace(scan);
         *known = None; // it is of the scan before
         let Some(scan) = &*last else { return Err(Trouble::Over) };
-        before.iter().chain([scan]).for_each(|scan| blocks.saw(scan));
         not_there.keep_what(before.as_ref(), scan, keys.notebook());
-        let answers = answers(&net, server, book, scan, before.as_ref(), blocks).map_err(|why| self.failed(why))?;
+        let Heard { answers, cannot_say } = answers(&net, server, book, scan, before.as_ref(), blocks).map_err(|why| self.failed(why))?;
+        book.saw_block(blocks.to_save(book.highest_block(), tip).map_err(|why| self.failed(why))?);
         not_there.sent = answers.iter().filter(|(_, answer)| *answer == Answer::NotKnown).map(|(id, _)| *id).collect();
+        not_there.cannot_say = cannot_say;
         or_shown(book.answer(keys, &answers), &mut refused)?;
         let typed = self.says().cards.get(&number).cloned();
         let mut contacts = self.people()?;
@@ -1006,17 +1083,32 @@ impl Open {
             state = refresh(book, &contacts)?;
         }
         self.go_on()?;
-        if lacks_a_card(&state) && !whole {
+        if lacks_a_card(&state) && !asked_all {
             return Ok(Taken::Again { whole: true });
+        }
+        *once |= asked_all;
+        if asked_all && saw_end && refused.is_none() {
+            or_shown(book.saw_search_end(keys), &mut refused)?;
         }
         match searched {
             Some(all) => {
+                (not_there.settled, not_there.unsure) = (None, None);
                 let missing = what_is_missing(keys, &all, book).ok().flatten().filter(|_| server.chosen);
-                not_there.settled = missing.filter(|missing| blocks.are_all_on(server) && none_is_there(&net, missing, book, before.as_ref()));
+                if let Some(missing) = missing.filter(|_| blocks.are_all_on(server)) {
+                    match none_is_there(&net, &missing, book, before.as_ref()) {
+                        Proof::Not => {}
+                        Proof::Lacks if saw_end => not_there.settled = Some(missing),
+                        // Without that end also an index would not help, so this reason is the one that is said.
+                        Proof::Lacks | Proof::CannotSay => (not_there.unsure, not_there.unseen_end) = (Some(missing), !saw_end),
+                    }
+                }
             }
             None if state.goes_on == GoesOn::NoAnswer(NoAnswer::ScanIncomplete) || lacks_a_card(&state) => {}
-            None => not_there.settled = None,
+            None => (not_there.settled, not_there.unsure) = (None, None),
         }
+        // Of this server, also for what an earlier one could not say.
+        let stops = !not_there.cannot_say.is_empty() || not_there.unsure.is_some();
+        not_there.no_index = stops.then(|| (server.no_index)()).flatten();
 
         let notes = state.notes.iter().filter(|note| !note.marks.hidden).count();
         let mut row = None;
@@ -1119,7 +1211,7 @@ impl Held {
     fn read_again(&mut self, files: &Files) -> Result<(), Trouble> {
         let FromDisk { book, scan, slot } = FromDisk::read(files, &self.keys, &self.own)?;
         (self.book, self.scan, self.slot, self.session) = (book, scan, slot, Session::new(&self.keys));
-        (self.not_there, self.state, self.ready) = (NotThere::default(), None, None);
+        (self.not_there, self.state, self.ready, self.searched) = (NotThere::default(), None, None, false);
         Ok(())
     }
 
@@ -1137,6 +1229,14 @@ impl Held {
     }
 }
 
+/// What came of [`answers`].
+struct Heard {
+    answers: Vec<(Txid, Answer)>,
+    /// Own ones with [`Answer::NoAnswer`] for no other reason than that the server cannot say
+    /// whether it has them.
+    cannot_say: BTreeSet<Txid>,
+}
+
 /// What the server says of the transactions that the book asks about. `before`: the scan before
 /// `scan`. [`Answer::NotKnown`] is only for an own one that the server shows not to have: "Give up"
 /// rests on that.
@@ -1147,16 +1247,18 @@ fn answers<T: Transport>(
     scan: &NotebookScan,
     before: Option<&NotebookScan>,
     blocks: &mut Blocks,
-) -> Result<Vec<(Txid, Answer)>, Error> {
+) -> Result<Heard, Error> {
+    let mut cannot_say = BTreeSet::new();
     let ids: Vec<Txid> = book.to_ask().into_iter().collect();
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Heard { answers: Vec::new(), cannot_say });
     }
     let places = net.tx_places(&ids)?;
-    blocks.0.extend(ids.iter().zip(&places).filter_map(|(id, place)| match place {
-        TxPlace::InBlock(at) => Some((*id, at.height.into())),
-        _ => None,
-    }));
+    for (id, place) in ids.iter().zip(&places) {
+        if let TxPlace::InBlock(at) = place {
+            blocks.saw(*id, at.height.into(), server.chosen);
+        }
+    }
     // Before it is asked who spent the coins: it can get the blocks meanwhile.
     let can_lack = places.contains(&TxPlace::NotKnown) && blocks.are_all_on(server);
     let chain = Chain { net, tip: net.tip_height()?, scan, before, can_lack };
@@ -1170,18 +1272,29 @@ fn answers<T: Transport>(
             },
             (TxPlace::Waiting, _) => Answer::Waiting,
             (TxPlace::NotKnown, Some(entry)) => {
-                answers.extend(chain.what_became_of(&id, &coins_of(entry.transaction())));
+                answers.extend(chain.what_became_of(&id, &coins_of(entry.transaction()), &mut cannot_say));
                 continue;
             }
             (TxPlace::NotKnown, None) => Answer::NoAnswer,
         };
         answers.push((id, answer));
     }
-    Ok(answers)
+    Ok(Heard { answers, cannot_say })
 }
 
 fn coins_of(tx: &ParsedTx) -> Vec<Outpoint> {
     tx.inputs().iter().map(|input| input.spends).collect()
+}
+
+/// What the server shows of something that a scan did not find.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Proof {
+    /// It does not have it.
+    Lacks,
+    /// It has it, or that was not asked.
+    Not,
+    /// It gave no place for it, and does not say that it lacks it.
+    CannotSay,
 }
 
 /// Whether the server shows that it has none of what a search of the whole notebook did not find.
@@ -1193,17 +1306,29 @@ fn none_is_there<T: Transport>(
     missing: &Missing,
     book: &Book,
     before: Option<&NotebookScan>,
-) -> bool {
+) -> Proof {
     let carriers: Option<Vec<&Txid>> = missing.cards().iter().map(|card| book.carrier(&card.card)).collect();
-    let Some(carriers) = carriers else { return false };
+    let Some(carriers) = carriers else { return Proof::Not };
     let ids: BTreeSet<Txid> = missing.steps().iter().chain(carriers).copied().collect();
     let ids: Vec<Txid> = ids.into_iter().collect();
-    let Ok(places) = net.tx_places(&ids) else { return false };
+    let Ok(places) = net.tx_places(&ids) else { return Proof::Not };
     let gone = |id: &Txid| {
-        let coins = before.and_then(|scan| scan.transaction(id)).map(coins_of).unwrap_or_default();
+        // The scan before can be of a look that did not find it either.
+        let coins = match book.final_spends(id) {
+            [] => before.and_then(|scan| scan.transaction(id)).map(coins_of).unwrap_or_default(),
+            coins => coins.to_vec(),
+        };
         lacks(net, id, &spenders(net, &coins))
     };
-    !ids.is_empty() && places.iter().all(|place| *place == TxPlace::NotKnown) && ids.iter().all(gone)
+    if ids.is_empty() || places.iter().any(|place| *place != TxPlace::NotKnown) {
+        return Proof::Not;
+    }
+    let shown: Vec<Proof> = ids.iter().map(gone).collect();
+    match () {
+        () if shown.contains(&Proof::Not) => Proof::Not,
+        () if shown.contains(&Proof::CannotSay) => Proof::CannotSay,
+        () => Proof::Lacks,
+    }
 }
 
 /// No answer is [`Spender::NotKnown`].
@@ -1216,13 +1341,19 @@ fn spenders<T: Transport>(net: &ChainClient<T>, coins: &[Outpoint]) -> Vec<Spend
 /// spent its coins. One of them that nobody spends, or that another one spends, shows it; and so
 /// does an answer that is made only of a transaction that is not there. All of that is also what a
 /// server says that is behind: first [`Blocks::are_all_on`].
-fn lacks<T: Transport>(net: &ChainClient<T>, id: &Txid, spenders: &[Spender]) -> bool {
+fn lacks<T: Transport>(net: &ChainClient<T>, id: &Txid, spenders: &[Spender]) -> Proof {
     let is_it = |spender: &Spender| matches!(spender, Spender::Transaction { txid, .. } if txid == id);
     if spenders.iter().any(is_it) {
-        return false;
+        return Proof::Not;
     }
-    spenders.iter().any(|spender| *spender != Spender::NotKnown)
-        || net.tx_lookup_status(&id_text(id)) == TxLookupStatus::NotFound
+    if spenders.iter().any(|spender| *spender != Spender::NotKnown) {
+        return Proof::Lacks;
+    }
+    match net.tx_lookup_status(&id_text(id)) {
+        TxLookupStatus::NotFound => Proof::Lacks,
+        TxLookupStatus::Unknown => Proof::CannotSay,
+        TxLookupStatus::Found(_) => Proof::Not,
+    }
 }
 
 /// Where to look for what took the place of an own transaction that the server does not have. The
@@ -1249,16 +1380,21 @@ impl<T: Transport> Chain<'_, T> {
     }
 
     /// The own transaction `id`, which spends `coins`, and for which the server gave no place.
-    fn what_became_of(&self, id: &Txid, coins: &[Outpoint]) -> Vec<(Txid, Answer)> {
+    fn what_became_of(&self, id: &Txid, coins: &[Outpoint], cannot_say: &mut BTreeSet<Txid>) -> Vec<(Txid, Answer)> {
         let spenders = spenders(self.net, coins);
         let there = if self.scan.transactions.contains_key(id) {
             // The histories list it, so the server has it. In which block is not taken from them: a
             // quick look does not ask for every history again, and one that was final would be settled.
             Answer::Waiting
-        } else if self.can_lack && lacks(self.net, id, &spenders) {
-            Answer::NotKnown
         } else {
-            Answer::NoAnswer
+            match if self.can_lack { lacks(self.net, id, &spenders) } else { Proof::Not } {
+                Proof::Lacks => Answer::NotKnown,
+                Proof::Not => Answer::NoAnswer,
+                Proof::CannotSay => {
+                    cannot_say.insert(*id);
+                    Answer::NoAnswer
+                }
+            }
         };
         let ended = self.what_ended(id, coins, &spenders);
         [Some(there), ended].into_iter().flatten().map(|answer| (*id, answer)).collect()
@@ -1355,12 +1491,30 @@ impl Open {
         self.signs(net, number, |writer, book| app_core::notebook_pay::pay(writer, book, to, app_core::notes_core::note_format::build::FeeRate::per_vb(3).unwrap()))
     }
 
+    /// What closing the notebook now is refused with. Nothing is signed for good.
+    pub fn why_not_closed(&self, net: &ChainClient<AnyTransport>, number: u32) -> Option<app_core::notebook_send::Refusal> {
+        let (rest, fee) = ([&[0, 20][..], &[9; 20]].concat(), app_core::notes_core::note_format::build::FeeRate::per_vb(3).unwrap());
+        self.writes(net, number, |writer, book| app_core::notebook_pay::end(writer, book, &[], &rest, fee).err())
+    }
+
     fn signs(
         &self,
         net: &ChainClient<AnyTransport>,
         number: u32,
         make: impl FnOnce(&app_core::notebook_send::Writer<'_, AnyTransport>, &mut Book) -> Result<app_core::notebook_send::Prepared, app_core::notebook_send::Refusal>,
     ) -> Vec<u8> {
+        self.writes(net, number, |writer, book| {
+            let Ok(prepared) = make(writer, book) else { panic!() };
+            prepared.send(book, writer.keys).unwrap().into_bytes()
+        })
+    }
+
+    fn writes<R>(
+        &self,
+        net: &ChainClient<AnyTransport>,
+        number: u32,
+        make: impl FnOnce(&app_core::notebook_send::Writer<'_, AnyTransport>, &mut Book) -> R,
+    ) -> R {
         use app_core::notebook_send::Writer;
         let Ok(material) = self.material() else { panic!() };
         let Ok(mut vault) = self.vault() else { panic!() };
@@ -1369,8 +1523,7 @@ impl Open {
         let state = session.refresh(net, scan, Unlocked { keys, own, book, others: &|_| false }, &[], None).unwrap();
         let is_own = |script: &[u8]| scan.place_of(script).map(|place| (keys.notebook(), place));
         let writer = Writer { net, material: &material, keys, session, state: &state, scan, own: &is_own, contact: &|_| None };
-        let Ok(prepared) = make(&writer, book) else { panic!() };
-        prepared.send(book, keys).unwrap().into_bytes()
+        make(&writer, book)
     }
 }
 
