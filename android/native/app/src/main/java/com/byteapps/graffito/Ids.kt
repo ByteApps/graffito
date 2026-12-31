@@ -401,12 +401,48 @@ object Ids {
     const val NBK_ADDRESS_NOTICE = "nbk.address-notice"
     const val NBK_ADDRESS_QR = "nbk.address-qr"
     const val NBK_USE_OLD_ADDRESS = "nbk.use-old-address"
+    // Writing a note, its review, what became of it, a higher fee.
+    const val NBK_SET_READERS = "nbk.set-readers"
+    const val NBK_READERS = "nbk.readers"
+    const val NBK_READERS_DETAIL = "nbk.readers-detail"
+    const val NBK_ASK_FOR_CARD = "nbk.ask-for-card"
+    const val NBK_NOTE_TEXT = "nbk.note-text"
+    const val NBK_PASSWORD_ON = "nbk.password-on"
+    const val NBK_PASSWORD_TEXT = "nbk.password-text"
+    const val NBK_NOTE_PASSWORD = "nbk.note-password"
+    const val NBK_NOTE_PASSWORD_AGAIN = "nbk.note-password-again"
+    const val NBK_PASSWORD_COST = "nbk.password-cost"
+    const val NBK_BRING_CARD = "nbk.bring-card"
+    const val NBK_FEE_SPEED = "nbk.fee-speed"
+    const val NBK_FEE_RATE = "nbk.fee-rate"
+    const val NBK_ADD_CONTACT = "nbk.add-contact"
+    const val NBK_ADD_ADDRESS = "nbk.add-address"
+    const val NBK_REMOVE_RECIPIENT = "nbk.remove-recipient"
+    const val NBK_RECIPIENT_SATS = "nbk.recipient-sats"
+    const val NBK_COST = "nbk.cost"
+    const val NBK_REVIEW_NOTE = "nbk.review-note"
+    const val NBK_REFUSED = "nbk.refused"
+    const val NBK_QUESTION = "nbk.question"
+    const val NBK_WHAT = "nbk.what"
+    const val NBK_REVIEW_TEXT = "nbk.review-text"
+    const val NBK_FIRST_NOTE = "nbk.first-note"
+    const val NBK_STAYS = "nbk.stays"
+    const val NBK_DETAILS = "nbk.details"
+    const val NBK_SEND = "nbk.send"
+    const val NBK_SENDING = "nbk.sending"
     fun nbkRow(number: UInt): String = "nbk.row.$number"
     fun nbkNote(key: String): String = "nbk.note.$key"
     fun nbkNoteFrom(key: String): String = "nbk.note.$key.from"
     fun nbkWaiting(key: String): String = "nbk.waiting.$key"
     fun nbkLost(key: String): String = "nbk.lost.$key"
     fun nbkWaitsFor(n: Int): String = "nbk.waits-for.$n"
+    fun nbkTo(key: String): String = "nbk.to.$key"
+    fun nbkContact(contact: UInt): String = "nbk.contact.$contact"
+    fun nbkWarning(n: Int): String = "nbk.warning.$n"
+    fun nbkCostLine(n: Int): String = "nbk.cost-line.$n"
+    fun nbkOutput(n: Int): String = "nbk.output.$n"
+    fun nbkInput(n: Int): String = "nbk.input.$n"
+    fun nbkAnswer(n: Int): String = "nbk.answer.$n"
 
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
@@ -457,5 +493,10 @@ object Ids {
         NBK_SEARCH_AGAIN, NBK_WRITE_NOTE, NBK_OWN_CARD, NBK_OPEN_NOTE, NBK_ABOUT_SENDER, NBK_GIVE_UP,
         NBK_SEND_AGAIN, NBK_FASTER, NBK_TOLD_OF_LOST, NBK_TOLD_OF_CARDS, NBK_LET_GO_MISSING, NBK_NAME_CARD,
         NBK_RECORD_CARD, NBK_ADDRESS, NBK_ADDRESS_NOTICE, NBK_ADDRESS_QR, NBK_USE_OLD_ADDRESS,
+        NBK_SET_READERS, NBK_READERS, NBK_READERS_DETAIL, NBK_ASK_FOR_CARD, NBK_NOTE_TEXT, NBK_PASSWORD_ON,
+        NBK_PASSWORD_TEXT, NBK_NOTE_PASSWORD, NBK_NOTE_PASSWORD_AGAIN, NBK_PASSWORD_COST, NBK_BRING_CARD, NBK_FEE_SPEED,
+        NBK_FEE_RATE, NBK_ADD_CONTACT, NBK_ADD_ADDRESS, NBK_REMOVE_RECIPIENT, NBK_RECIPIENT_SATS, NBK_COST,
+        NBK_REVIEW_NOTE, NBK_REFUSED, NBK_QUESTION, NBK_WHAT, NBK_REVIEW_TEXT, NBK_FIRST_NOTE,
+        NBK_STAYS, NBK_DETAILS, NBK_SEND, NBK_SENDING,
     )
 }

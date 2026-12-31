@@ -28,4 +28,13 @@ class NbkRoutesTest {
             assertFalse("$r", isSecureRoute(r, notePrivate = false, nbkPrivate = true))
         }
     }
+
+    /** Each page of writing by its own view. */
+    @Test fun aDraftAndAReviewAreSecureForTheirOwnPrivateText() {
+        for (r in Route.entries - SECURE_ROUTES) {
+            assertEquals("$r", r == Route.NBK_WRITE, isSecureRoute(r, notePrivate = false, nbkWritePrivate = true))
+            assertEquals("$r", r == Route.NBK_REVIEW, isSecureRoute(r, notePrivate = false, nbkReviewPrivate = true))
+        }
+        for (r in listOf(Route.NBK_WRITE, Route.NBK_REVIEW, Route.NBK_SENT, Route.NBK_FASTER)) assertEquals("$r is a page over the tabs", null, Tab.of(r))
+    }
 }

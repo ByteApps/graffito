@@ -89,7 +89,8 @@ import uniffi.graffito_shell.Route
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit) {
-    fun send(a: NbkAction) = dispatch(Action.Nbk(a))
+    // Not a function: see [NbkWriteScreen].
+    val send = { a: NbkAction -> dispatch(Action.Nbk(a)) }
     // Sent whenever the list is shown.
     LaunchedEffect(Unit) { send(NbkAction.RefreshList) }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -155,7 +156,7 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
                     )
                 }
                 items(rows, key = { "nbk-${it.number}" }) { row ->
-                    NbkListRow(row, rowStatusLine(row, view), archived = false, ::send)
+                    NbkListRow(row, rowStatusLine(row, view), archived = false, send)
                     HorizontalDivider()
                 }
                 if (view.archived.isNotEmpty()) item("archived") {
@@ -171,7 +172,7 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
                     )
                 }
                 if (showArchived) items(view.archived, key = { "arch-${it.number}" }) { row ->
-                    NbkListRow(row, rowStatusLine(row, view), archived = true, ::send)
+                    NbkListRow(row, rowStatusLine(row, view), archived = true, send)
                     HorizontalDivider()
                 }
                 if (!ready && large && view.newText.isNotEmpty()) item("new-reason") {

@@ -4,7 +4,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,12 +27,21 @@ import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkAddBitcoinView
+import uniffi.graffito_shell.NbkContactsView
+import uniffi.graffito_shell.NbkFasterView
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkReviewView
+import uniffi.graffito_shell.NbkSentView
 import uniffi.graffito_shell.NbkView
+import uniffi.graffito_shell.NbkWriteView
 import uniffi.graffito_shell.Route
 
 /** What a fixture of the new notebooks shows. */
-data class NbkShown(val route: Route, val list: NbkListView, val notebook: NbkView, val add: NbkAddBitcoinView, val status: String = "")
+data class NbkShown(
+    val route: Route, val list: NbkListView, val notebook: NbkView, val add: NbkAddBitcoinView, val status: String,
+    val write: NbkWriteView, val contacts: NbkContactsView, val review: NbkReviewView, val sent: NbkSentView, val faster: NbkFasterView,
+    val leaving: Boolean = false,
+)
 
 /** The fixtures of the new notebooks on their pages, with what the page sends kept. For the Nbk* tests. */
 class NbkScreen(private val rule: ComposeTestRule) {
@@ -41,7 +53,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
 
     fun fixture(name: String): NbkShown {
         val app = GraffitoApp.newFixture(name)
-        return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status).also { app.close() }
+        return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status, app.nbkWrite(), app.nbkContacts(), app.nbkReview(), app.nbkSent(), app.nbkFaster()).also { app.close() }
     }
 
     /** [blocking]: bind the capture holder to the window with "Block screenshots" on, which makes a private page black. */
@@ -60,16 +72,57 @@ class NbkScreen(private val rule: ComposeTestRule) {
                 if (blocking) { holder.bind(a.window); holder.setBlocking(true) }
                 a.setContent {
                     GraffitoTheme {
-                        state.value?.let { v ->
-                            androidx.compose.runtime.key(v.route) {
-                                NbkScreens(v.route, v.status, v.list, v.notebook, v.add, { sent.add(it) }, holder, onShare = { shared.add(it) })
-                            }
+                        val had = activity.value
+                        if (had != null) state.value?.let { v ->
+                            val saved = remember { SaveableStateRegistry(had) { true }.also { registry = it } }
+                            androidx.compose.runtime.key(v.route) { CompositionLocalProvider(LocalSaveableStateRegistry provides saved) {
+                                NbkScreens(
+                                    v.route, v.status, v.list, v.notebook, v.add, v.write, v.contacts, v.review, v.sent, v.faster, { sent.add(it) }, holder,
+                                    onShare = { shared.add(it) }, leaving = v.leaving,
+                                )
+                            } }
                         }
                     }
                 }
             },
         )
         rule.waitForIdle()
+    }
+
+    /** What the activity before this one saved; `null` between the two. */
+    private val activity = mutableStateOf<Map<String, List<Any?>>?>(emptyMap())
+    private var registry: SaveableStateRegistry? = null
+
+    /** The page anew, as after a rotation: only what was saved is taken over. Says what was saved. */
+    fun rotate(): String {
+        var saved = emptyMap<String, List<Any?>>()
+        // A sheet and a dialog are saved by the activity itself.
+        val overlays = android.os.Bundle()
+        scenario!!.onActivity {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, overlays)
+            // Saving takes the activity out of front, and nothing would be composed any more.
+            (it.lifecycle as androidx.lifecycle.LifecycleRegistry).currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+        }
+        rule.runOnUiThread { saved = registry!!.performSave(); activity.value = null }
+        rule.waitForIdle()
+        rule.runOnUiThread { activity.value = saved }
+        rule.waitForIdle()
+        return written(saved) + "\n" + inParcel(overlays)
+    }
+
+    /** The bytes that Android keeps, as the UTF-16 that strings are in there. */
+    private fun inParcel(b: android.os.Bundle): String {
+        val parcel = android.os.Parcel.obtain()
+        try { parcel.writeBundle(b); return String(parcel.marshall(), Charsets.UTF_16LE) } finally { parcel.recycle() }
+    }
+
+    /** Each value of what was saved, also of a state or a list inside it: a `toString` of the whole can be a mere object id. */
+    private fun written(v: Any?): String = when (v) {
+        is Map<*, *> -> v.entries.joinToString("\n") { written(it.value) }
+        is Iterable<*> -> v.joinToString("\n") { written(it) }
+        is Array<*> -> v.joinToString("\n") { written(it) }
+        is androidx.compose.runtime.State<*> -> written(v.value)
+        else -> v.toString()
     }
 
     /** The same page with another view. */

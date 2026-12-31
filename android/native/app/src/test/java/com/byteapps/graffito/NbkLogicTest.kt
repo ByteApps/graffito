@@ -4,15 +4,30 @@ import androidx.compose.runtime.saveable.SaverScope
 import com.byteapps.graffito.ui.screens.nbk.OfThisProcess
 import com.byteapps.graffito.ui.screens.nbk.formatBlockTime
 import com.byteapps.graffito.ui.screens.nbk.mayStillShow
+import com.byteapps.graffito.ui.screens.nbk.notebookIsOpen
+import com.byteapps.graffito.ui.screens.nbk.optionsLine
+import com.byteapps.graffito.ui.screens.nbk.rateLine
+import com.byteapps.graffito.ui.screens.nbk.rateToType
 import com.byteapps.graffito.ui.screens.nbk.rowStatusLine
+import com.byteapps.graffito.ui.screens.nbk.satsLine
+import com.byteapps.graffito.ui.screens.nbk.sentLabel
+import com.byteapps.graffito.ui.screens.nbk.shortReason
+import com.byteapps.graffito.ui.screens.nbk.speedLabel
+import com.byteapps.graffito.ui.screens.nbk.strengthLabel
+import com.byteapps.graffito.ui.screens.nbk.typedRate
+import com.byteapps.graffito.ui.screens.nbk.wayOutFromPage
+import com.byteapps.graffito.ui.screens.nbk.whyStaysLabel
 import java.time.ZoneOffset
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkByYou
 import uniffi.graffito_shell.NbkClosed
+import uniffi.graffito_shell.NbkFeeSpeed
 import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkKind
 import uniffi.graffito_shell.NbkListView
@@ -22,11 +37,16 @@ import uniffi.graffito_shell.NbkNewest
 import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkNote
 import uniffi.graffito_shell.NbkNotice
+import uniffi.graffito_shell.NbkPasswordCost
 import uniffi.graffito_shell.NbkPlace
+import uniffi.graffito_shell.NbkReaders
 import uniffi.graffito_shell.NbkRow
+import uniffi.graffito_shell.NbkSent
 import uniffi.graffito_shell.NbkStatus
 import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.NbkWayOut
+import uniffi.graffito_shell.NbkWhyStays
+import uniffi.graffito_shell.UiAction
 
 class NbkLogicTest {
     private val dec2026 = 1_798_400_000_000L
@@ -114,5 +134,79 @@ class NbkLogicTest {
         assertFalse("other notes", mayStillShow(last, live(notes = closed.take(1))))
         assertFalse("another notebook", mayStillShow(last, live(number = 1u)))
         assertFalse("another name", mayStillShow(last, live(name = "Family")))
+    }
+
+    private val root = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.first { java.io.File(it, "graffito-shell/src").isDirectory }
+    private val shellWords = java.io.File(root, "graffito-shell/src/copy/notebooks_write.rs").readText()
+
+    /** The arms `NbkX::Name => "Label"` of the shell, in Kotlin's names. */
+    private fun arms(source: String, type: String) = Regex("$type::(\\w+)(?: \\{ \\.\\. \\})? => \"([^\"]*)\"").findAll(source)
+        .associate { it.groupValues[1].replace(Regex("(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"), "_").uppercase() to it.groupValues[2] }
+
+    /** The labels that no view has are the shell's own. */
+    @Test fun theLabelsAreTheShells() {
+        assertEquals(arms(shellWords, "NbkFeeSpeed"), NbkFeeSpeed.entries.associate { it.name to speedLabel(it) })
+        assertEquals(arms(shellWords, "NbkPasswordCost"), NbkPasswordCost.entries.associate { it.name to strengthLabel(it) })
+        assertEquals(arms(shellWords, "NbkWhyStays"), NbkWhyStays.entries.associate { it.name to whyStaysLabel(it) })
+        val sent = java.io.File(root, "graffito-shell/src/copy/notebooks.rs").readText().substringAfter("pub fn sent_line").substringBefore("\n}")
+        val shell = arms(sent, "NbkSent")
+        for ((name, what) in listOf(
+            "PUBLIC" to NbkSent.Public, "TO_CONTACTS" to NbkSent.ToContacts(false), "MYSELF" to NbkSent.Myself(true), "PAYMENT" to NbkSent.Payment, "END" to NbkSent.End,
+        )) assertEquals(shell[name], sentLabel(what))
+        assertTrue("NbkSent::Card | NbkSent::CardHash => \"${sentLabel(NbkSent.Card)}\"" in sent)
+    }
+
+    @Test fun aTypedFeeIsNeverLessThanTyped() {
+        for ((typed, want) in listOf("1" to 1_000uL, "2.5" to 2_500uL, "2,5" to 2_500uL, " 3 " to 3_000uL, "1.0001" to 1_001uL, ".5" to 500uL, "4." to 4_000uL))
+            assertEquals(typed, want, typedRate(typed))
+        for (no in listOf("", ".", "-1", "1e3", "2 5", "fast", "1.2.3", "٣")) assertEquals("\"$no\"", 0uL, typedRate(no))
+        assertEquals(Long.MAX_VALUE.toULong(), typedRate("999999999999999999"))
+        assertEquals(0uL, typedRate("9".repeat(400)))
+        for (rate in listOf(1_000uL, 2_500uL, 1_001uL)) assertEquals(rate, typedRate(rateToType(rate)))
+        assertEquals("", rateToType(null))
+    }
+
+    @Test fun typedSats() {
+        assertEquals(0uL, com.byteapps.graffito.ui.screens.nbk.typedSats(""))
+        assertEquals(5_000uL, com.byteapps.graffito.ui.screens.nbk.typedSats("5000"))
+        assertEquals("too long is refused, not cut", ULong.MAX_VALUE, com.byteapps.graffito.ui.screens.nbk.typedSats("9".repeat(30)))
+    }
+
+    @Test fun amountsAreWrittenAsTheShellDoes() {
+        assertEquals(listOf("0 sats", "1 sat", "632 sats", "231,500 sats", "1,000,000 sats"), listOf(0uL, 1uL, 632uL, 231_500uL, 1_000_000uL).map(::satsLine))
+        assertEquals(listOf("2 sat/vB", "2.5 sat/vB", "2.1 sat/vB", "1,200 sat/vB"), listOf(2_000uL, 2_500uL, 2_001uL, 1_200_000uL).map(::rateLine))
+        assertEquals("Private · Normal fee", optionsLine(NbkReaders.MYSELF, NbkFeeSpeed.NORMAL))
+        assertEquals("Public · Custom fee", optionsLine(NbkReaders.EVERYONE, NbkFeeSpeed.CUSTOM))
+    }
+
+    @Test fun aReviewThatGoesKeepsItsTextOnlyWhileTheNotebookIsOpen() {
+        fun live(number: UInt = 0u, name: String = "Diary", status: NbkStatus = NbkStatus.UpToDate) = notebookIsOpen(notebook(number, name, status, emptyList()), 0u, "Diary")
+        assertTrue(live())
+        assertTrue(live(status = NbkStatus.ServerUnreachable(false)))
+        assertFalse("locked and opened again", live(status = NbkStatus.NotAsked))
+        for (why in NbkNotReadable.values()) assertFalse("$why", live(status = NbkStatus.NotReadable(why)))
+        assertFalse(live(number = 1u))
+        assertFalse(live(name = ""))
+    }
+
+    @Test fun whatIsOnTheNotebooksPageIsABackFromAPageOverIt() {
+        for (way in listOf(NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD)) assertEquals(Action.Ui(UiAction.NavBack), wayOutFromPage(way, 0u))
+        assertEquals(Action.Nbk(NbkAction.Unlock), wayOutFromPage(NbkWayOut.UNLOCK, 0u))
+        assertEquals(null, wayOutFromPage(NbkWayOut.NOTHING, 0u))
+        assertEquals("Title", shortReason(notice(NbkWayOut.NOTHING)))
+        assertEquals("Text", shortReason(NbkNotice("", "Text", "", NbkWayOut.NOTHING)))
+    }
+
+    /**
+     * A reference to a function inside a page is equal to the one before whatever it holds, so Compose keeps the old one: a
+     * page that was leaving still sent. The pages hand on a lambda.
+     */
+    @Test fun noPageHandsOnAReferenceToItsOwnFunction() {
+        val pages = java.io.File(root, "android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk").listFiles()!!
+        assertTrue(pages.size > 5)
+        for (page in pages) {
+            val text = page.readText()
+            for (own in Regex("(?m)^ +fun (\\w+)\\(").findAll(text)) assertFalse("${page.name}: ::${own.groupValues[1]}", Regex("(?<!\\w)::${own.groupValues[1]}\\b") in text)
+        }
     }
 }

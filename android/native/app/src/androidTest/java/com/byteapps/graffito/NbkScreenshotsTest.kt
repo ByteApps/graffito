@@ -9,6 +9,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import uniffi.graffito_shell.NbkBringCard
 import uniffi.graffito_shell.Route
 
 /**
@@ -38,7 +39,31 @@ class NbkScreenshotsTest {
         "empty", "searching", "search-stopped", "server-searching", "unreachable", "node-too-old", "node-deleted-blocks", "locked", "opening",
         "newer-app", "file-missing", "file-set-aside", "senders", "closed-notes", "waiting", "lost", "waits-search", "waits-cards", "waits-file",
         "cards-gone", "missing", "long",
-    ).map { "nbk-notebook-$it" } + listOf("used", "used-anyway", "shown-again", "incoming", "none", "locked", "long").map { "nbk-add-bitcoin-$it" }
+    ).map { "nbk-notebook-$it" } + listOf("used", "used-anyway", "shown-again", "incoming", "none", "locked", "long").map { "nbk-add-bitcoin-$it" } +
+        listOf("nbk-write", "nbk-review", "nbk-sent", "nbk-faster", "nbk-notebook-faster") + listOf(
+        "empty", "several", "public", "one-without-card", "address", "myself", "password", "password-weak", "bring-card", "high-fee", "used-before",
+        "too-long", "no-bitcoin", "waits", "locked", "no-longer-private", "long",
+    ).map { "nbk-write-$it" } + listOf(
+        "first", "public", "public-nobody", "first-public", "myself", "password", "brings-card", "high-fee", "waits-own", "waits-others", "new-chain",
+        "pay-again", "locked-until", "send-again", "higher-fee", "stays", "problem", "text-not-shown", "long",
+    ).map { "nbk-review-$it" } + listOf("sending", "not-sure", "server-refused").map { "nbk-sent-$it" } +
+        listOf("too-low", "in-a-block", "not-the-newest").map { "nbk-faster-$it" }
+
+    /** States of the pages of writing that no fixture has: named fields of one, changed. */
+    private val changed: List<Pair<String, () -> NbkShown>> = listOf(
+        "nbk-write-password-differs" to { nbkPasswordDiffers(s.fixture("nbk-write-password")) },
+        "nbk-write-password-empty" to { nbkPasswordEmpty(s.fixture("nbk-write-password")) },
+        "nbk-write-bring-card-on" to { s.fixture("nbk-write-bring-card").let { it.copy(write = it.write.copy(bringCard = NbkBringCard.Chosen(2_620uL))) } },
+        "nbk-write-preparing" to { nbkPreparing(s.fixture("nbk-write-password")) },
+        "nbk-write-myself-public" to {
+            val public = s.fixture("nbk-write-public").write
+            s.fixture("nbk-write-myself").let { it.copy(write = it.write.copy(readers = public.readers, readersLine = public.readersLine, reviewButton = public.reviewButton, showsPrivateText = false)) }
+        },
+        "nbk-write-pay-again" to { s.fixture("nbk-write").let { it.copy(write = it.write.copy(canReview = false, question = s.fixture("nbk-review-pay-again").review.question)) } },
+        "nbk-review-pay-again-answered" to { s.fixture("nbk-review-pay-again").let { it.copy(review = it.review.copy(canSend = true, question = nbkNoQuestion())) } },
+        "nbk-review-making" to { nbkMaking(s.fixture("nbk-review-send-again")) },
+        "nbk-review-locked" to { s.fixture("nbk-notebook-locked").let { it.copy(route = Route.NBK_REVIEW) } },
+    )
 
     /** What is over a page after a tap: the fixture, what to tap, and the name of the shot. */
     private val over = listOf(
@@ -47,6 +72,14 @@ class NbkScreenshotsTest {
         Triple("nbk-notebook-missing", Ids.NBK_LET_GO_MISSING, "let-go"),
         Triple("nbk-notebook-waits-cards", Ids.NBK_NAME_CARD, "name-card"),
         Triple("nbk-list", Ids.NBK_CREATE, "create"),
+    )
+
+    /** The sheets of the page of writing: the fixture, the row that opens it, and the name of the shot. */
+    private val sheets = listOf(
+        Triple("nbk-write-one-without-card", "To", "to"),
+        Triple("nbk-write-empty", "To", "to-nobody"),
+        Triple("nbk-write-password", "Options", "options"),
+        Triple("nbk-write-high-fee", "Options", "options-custom"),
     )
 
     private fun shoot(name: String): Bitmap? {
@@ -64,6 +97,10 @@ class NbkScreenshotsTest {
     /** The texts that are cut short on purpose: a long name in the bar or a row, the preview of a row, the text of a note. */
     private fun cutOnPurpose(v: NbkShown): List<String> = when (v.route) {
         Route.NBK_LIST -> (v.list.rows + v.list.archived).flatMap { listOf(it.name, it.snippet) }
+        // A long name in the bar.
+        Route.NBK_SENT -> listOf(v.sent.name)
+        // An open field shows a part of what is in it.
+        Route.NBK_WRITE -> listOf(v.write.text.reveal(), v.write.password.reveal())
         Route.NBK_NOTEBOOK -> v.notebook.notes.map { it.text } + v.notebook.name
         else -> emptyList()
     }.filter { it.isNotEmpty() }
@@ -104,6 +141,33 @@ class NbkScreenshotsTest {
             check(name, cut)
             end("$name-$variant", start)
             check(name, cut)
+        }
+        for ((name, make) in changed) state(name) {
+            val shown = make()
+            s.launch(shown, configured = configured)
+            val start = shoot("$name-$variant")
+            check(name, cutOnPurpose(shown))
+            end("$name-$variant", start)
+        }
+        for ((name, open, shot) in sheets) state(shot) {
+            val shown = s.fixture(name).copy(contacts = s.fixture("nbk-contacts").contacts)
+            s.launch(shown, configured = configured)
+            s.press(androidx.compose.ui.test.hasText(open))
+            val start = shoot("nbk-over-$shot-$variant")
+            check(shot, cutOnPurpose(shown))
+            end("nbk-over-$shot-$variant", start)
+        }
+        state("nbk-write-password-shown") {
+            s.launch(s.fixture("nbk-write-password"), configured = configured)
+            s.press(androidx.compose.ui.test.hasContentDescription("Show password"))
+            shoot("nbk-write-password-shown-$variant")
+        }
+        for (name in listOf("nbk-review", "nbk-review-locked-until")) state("$name-details") {
+            s.launch(s.fixture(name), configured = configured)
+            s.press(androidx.compose.ui.test.hasTestTag(Ids.NBK_DETAILS))
+            s.scrollToTheEnd()
+            shoot("$name-details-$variant")
+            check("$name-details", emptyList())
         }
         for (name in listOf("nbk-list", "nbk-list-empty")) state("$name-status") {
             val shown = s.fixture(name).copy(status = LONG_STATUS)
