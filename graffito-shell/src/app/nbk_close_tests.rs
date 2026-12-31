@@ -540,6 +540,262 @@ fn many_coins_are_joined_first() {
     assert!(sent.output.iter().all(|output| output.script_pubkey != stranger(7).1));
 }
 
+/// The only coin is the change of somebody else's note, which can start nothing. It moves inside the
+/// notebook first, on a review that says so, and the end is a transaction of its own after that.
+#[test]
+fn a_coin_that_can_end_nothing_moves_inside_the_notebook_first() {
+    const THEIRS: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    let c = opened();
+    let theirs = Notebook::from_key(&parse_key_material(THEIRS, Network::Regtest).unwrap(), Network::Regtest, 0).unwrap();
+    let funds = pays(1, theirs.address(0, 1).unwrap().spk.into(), HAS);
+    *c.server.chain.lock().unwrap() = vec![(funds, Some(99))];
+    let mut change = made_with(THEIRS, 0, &c.server, |writer, _, book| {
+        let note = app_core::notebook_send::NewNote::Public { text: "not yours", to: &[] };
+        let Ok(made) = app_core::notebook_send::write(writer, book, &note, two_sats()) else { panic!() };
+        made.send(book, writer.keys).unwrap().into_bytes()
+    });
+    change.output[0].script_pubkey = spk(0, 1);
+    let (coin, has) = (bitcoin::OutPoint { txid: change.compute_txid(), vout: 0 }, change.output[0].value.to_sat());
+    c.server.has(change, Some(100));
+    let mut c = finds(c);
+    assert_eq!(c.page().sats, Some(has));
+
+    c.closes_to(&stranger(7).0);
+    let page = c.cl().clone();
+    assert_eq!((page.refused, page.can_review), (Some(NbkRefused::PayToNotebookFirst), true));
+    assert_eq!((page.fee, page.arrives), (None, None), "nothing is said of an end that is not next");
+    assert_eq!((page.refused_notice.button.as_str(), page.refused_notice.way_out), ("", NbkWayOut::Nothing));
+    assert!(page.refused_notice.text.contains("network fee") && page.refused_short.contains("network fee"));
+    nothing_was_done(&c);
+
+    c.makes(NbkAction::ReviewClose);
+    let review = c.step_review().clone();
+    assert_eq!((review.review.what, review.arrives, review.send_button.as_str()), (NbkWhat::Payment { keeps_chain: false }, None, "Move bitcoin"));
+    assert_eq!(review.review.after, NbkAfter::AskAgain);
+    let step = c.sends_it();
+    let out = paid_out(&step);
+    assert_eq!((step.input.len(), step.input[0].previous_output), (1, coin));
+    assert_eq!((review.review.costs.fee, review.review.costs.stays), (Some(has - out), Some(out)));
+    assert!(step.output.iter().all(|output| output.script_pubkey != stranger(7).1), "it is not the end yet");
+
+    c.goes_home();
+    c.server.has(step.clone(), Some(102));
+    c.does(NbkAction::Refresh);
+    c.closes_to(&stranger(7).0);
+    assert_eq!((c.cl().refused.clone(), c.cl().can_review), (None, true));
+    c.makes(NbkAction::ReviewClose);
+    assert_eq!(c.step_review().review.what, NbkWhat::End);
+    let end = c.sends_it();
+    assert_eq!((pays_whom(&end), end.input[0].previous_output.txid), (vec![&stranger(7).1], step.compute_txid()));
+}
+
+/// The owner's node was not seen to search to the end: what it did not find would stay without a word.
+/// So nothing is offered or signed before a whole search, and the button of the notice makes one.
+#[test]
+fn a_search_that_nobody_saw_end_comes_before_closing() {
+    let mut c = two();
+    c.node_looks(true, None, false);
+    c.does(NbkAction::CloseNotebook);
+    let free = c.takes_the_lane();
+    c.app.tap(NbkAction::CloseToAddress(stranger(7).0.as_str().into()));
+    c.node_does(Job::Step(0), None, false);
+    free.store(true, Ordering::SeqCst);
+    c.until("all is done", Case::still);
+    let page = c.cl().clone();
+    assert_eq!((page.refused, page.can_review, page.fee, page.arrives), (Some(NbkRefused::SearchFirst), false, None, None));
+    assert_eq!(page.refused_notice.way_out, NbkWayOut::SearchAgain);
+    c.does(NbkAction::ReviewClose);
+    assert_eq!(c.on(), Route::NbkClose);
+    nothing_was_done(&c);
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!((c.on(), c.cl().refused.clone(), c.cl().can_review), (Route::NbkClose, None, true));
+
+    // The review looks for itself, and that search is not seen to end either.
+    let free = c.takes_the_lane();
+    c.app.tap(NbkAction::ReviewClose);
+    c.node_does(Job::Step(0), None, false);
+    free.store(true, Ordering::SeqCst);
+    c.until("all is done", Case::still);
+    assert_eq!((c.on(), c.cl().refused.clone(), c.cl().can_review), (Route::NbkClose, Some(NbkRefused::SearchFirst), false));
+    nothing_was_done(&c);
+    c.does(NbkAction::SearchAgain(0));
+    c.makes(NbkAction::ReviewClose);
+    assert_eq!(pays_whom(&c.sends_it()), [&stranger(7).1]);
+}
+
+/// The fee of the server rises after the estimate. The page said "about"; the review has the fee of the
+/// signed bytes, before anything is sent, and these are what goes out.
+#[test]
+fn the_review_shows_the_fee_that_is_signed_and_not_the_one_of_before() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    let before = c.cl().clone();
+    assert!(before.fee.is_some() && before.arrives.is_some());
+    c.server.names_a_fee_of(9);
+    c.makes(NbkAction::ReviewClose);
+    let review = c.step_review().clone();
+    assert_eq!(c.server.asked_for(POSTED), 0);
+    assert!(review.review.costs.fee > before.fee && review.arrives < before.arrives, "{before:?}");
+    assert!(review.arrives_line.contains(&crate::copy::notebooks::sats(review.arrives.unwrap())));
+    let out = paid_out(&c.sends_it());
+    assert_eq!((review.review.costs.fee, review.arrives), (Some(HAS - out), Some(out)));
+    // It holds the lock of these tests.
+    drop(c);
+
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    c.opens_received();
+    let before = c.re().clone();
+    assert!(before.fee.is_some());
+    c.server.names_a_fee_of(9);
+    c.makes(NbkAction::MoveReceived);
+    let review = c.step_review().clone();
+    assert!(review.review.costs.fee > before.fee, "{before:?}");
+    let sent = c.sends_it();
+    let spent: u64 = c.server.chain.lock().unwrap().iter()
+        .filter(|(tx, _)| sent.input.iter().any(|input| input.previous_output.txid == tx.compute_txid()))
+        .map(|(tx, _)| tx.output[0].value.to_sat()).sum();
+    assert_eq!(review.review.costs.fee, Some(spent - paid_out(&sent)));
+}
+
+/// A look at the notebook while the review is open, from the client or of a job that ran: the page and
+/// the bytes stay the same ones, also when bitcoin arrived that they do not have.
+#[test]
+fn a_look_while_the_review_is_open_changes_neither_the_page_nor_the_bytes() {
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    for received in [true, false] {
+        let action = if received {
+            c.opens_received();
+            NbkAction::MoveReceived
+        } else {
+            c.closes_to(&stranger(7).0);
+            NbkAction::ReviewClose
+        };
+        c.makes(action);
+        let shown = c.step_review().clone();
+        c.does(NbkAction::Refresh);
+        assert_eq!((c.on(), c.step_review() == &shown), (Route::NbkStepReview, true));
+        let later = pays(4 + u8::from(received), spk(0, 3 + 2 * u32::from(received)), 7_000);
+        c.server.has(later.clone(), Some(103));
+        c.does(NbkAction::Refresh);
+        assert_eq!((c.on(), c.step_review() == &shown), (Route::NbkStepReview, true));
+        let posted = c.server.asked_for(POSTED);
+        let sent = c.sends_it();
+        assert_eq!((id_of(&sent), c.server.asked_for(POSTED)), (shown.review.id, posted + 1));
+        assert!(sent.input.iter().all(|input| input.previous_output.txid != later.compute_txid()), "without what came later");
+        c.goes_home();
+        c.server.has(sent, Some(104));
+        c.does(NbkAction::Refresh);
+    }
+}
+
+/// Another device spends the coin while the review is open. The bytes of the page are late: nothing goes
+/// out, and never others in their place. The page says to look again, and the next review is a new one.
+#[test]
+fn a_look_that_makes_the_review_late_sends_nothing() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    let shown = c.step_review().clone();
+    let elsewhere = own_note(&c.server);
+    c.server.has(elsewhere, Some(102));
+    c.does(NbkAction::Refresh);
+    assert!(c.step_review() == &shown, "it says what its button would send");
+    c.app.tap(NbkAction::SendStep(shown.review.id.clone()));
+    c.until("it is refused", |c| c.on() == Route::NbkClose && c.still());
+    assert_eq!((c.cl().refused.clone(), c.cl().refused_notice.way_out), (Some(NbkRefused::LookAgain), NbkWayOut::TryAgain));
+    nothing_was_done(&c);
+    c.does(NbkAction::SendStep(shown.review.id.clone()));
+    nothing_was_done(&c);
+    c.does(NbkAction::Refresh);
+    assert_eq!((c.cl().refused.clone(), c.cl().can_review), (None, true));
+    c.makes(NbkAction::ReviewClose);
+    assert_ne!(c.step_review().review.id, shown.review.id);
+    assert_eq!(pays_whom(&c.sends_it()), [&stranger(7).1]);
+}
+
+/// The worker says that something lost was not told, and by then nothing is lost any more: there is nothing
+/// to ask about, so the button looks again and does not point at a question that is not there.
+#[test]
+fn a_loss_that_is_over_by_now_asks_for_another_look() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    let free = c.takes_the_lane();
+    c.app.tap(NbkAction::ReviewClose);
+    let turn = c.app.st.keys.nbk.write.next_turn() - 1;
+    c.app.st.step_reviewed(turn, Err(NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold }));
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    assert_eq!((c.cl().refused.clone(), c.cl().refused_notice.way_out), (Some(NbkRefused::LookAgain), NbkWayOut::TryAgain));
+    free.store(true, Ordering::SeqCst);
+    c.until("all is done", Case::still);
+    assert_eq!(c.on(), Route::NbkClose, "what was made meanwhile is dropped");
+    c.does(NbkAction::Refresh);
+    assert_eq!((c.cl().refused.clone(), c.cl().can_review), (None, true));
+    nothing_was_done(&c);
+}
+
+/// Something is lost while the review is open, and the book refuses to send beside it. The page is back with
+/// a button that works, and the next review is made anew.
+#[test]
+fn a_loss_found_while_the_review_is_open_comes_back_with_a_way_on() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    c.app.st.step_not_sent(NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold });
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    let page = c.cl().clone();
+    assert_eq!((c.on(), page.refused, page.can_review), (Route::NbkClose, Some(NbkRefused::LookAgain), true));
+    assert_eq!(page.refused_notice.way_out, NbkWayOut::TryAgain);
+    nothing_was_done(&c);
+    c.does(NbkAction::Refresh);
+    c.makes(NbkAction::ReviewClose);
+    assert_eq!(pays_whom(&c.sends_it()), [&stranger(7).1]);
+}
+
+/// The buttons of what the two pages say after a refusal, each driven from its page: the page is made
+/// anew. `no_page_of_cards_or_closing_speaks_of_writing_a_note` has every reason, and that it offers
+/// nothing else.
+#[test]
+fn every_button_of_a_refusal_does_something() {
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    let waits = |why| NbkRefused::NotebookWaits { why };
+    for closes in [true, false] {
+        if closes { c.closes_to(&stranger(7).0) } else { c.opens_received() }
+        let page = |c: &Case| if closes {
+            (c.cl().refused.clone(), c.cl().refused_notice.clone(), c.cl().can_review)
+        } else {
+            (c.re().refused.clone(), c.re().refused_notice.clone(), c.re().can_move)
+        };
+        let at = c.on();
+        for (why, action) in [
+            (NbkRefused::LookAgain, NbkAction::Refresh), (NbkRefused::ServerMissing, NbkAction::Refresh),
+            (NbkRefused::WaitForABlock, NbkAction::Refresh), (NbkRefused::NoBitcoin, NbkAction::Refresh),
+            (NbkRefused::AmountsTooHigh, NbkAction::Refresh), (waits(NbkWhy::ServerProofWrong), NbkAction::Refresh),
+            (NbkRefused::SearchFirst, NbkAction::SearchAgain(0)), (waits(NbkWhy::ScanIncomplete), NbkAction::SearchAgain(0)),
+        ] {
+            c.app.st.keys.nbk.cards.refuses_step_for_tests(why.clone());
+            c.app.st.keys.nbk.stale = true;
+            c.step();
+            let (refused, notice, _) = page(&c);
+            let offers = if matches!(action, NbkAction::Refresh) { NbkWayOut::TryAgain } else { NbkWayOut::SearchAgain };
+            assert_eq!((refused, notice.way_out, notice.button.is_empty()), (Some(why.clone()), offers, false));
+            c.does(action);
+            assert_eq!((c.on(), page(&c).0, page(&c).2), (at, None, true), "{why:?}");
+        }
+        c.goes_home();
+    }
+    // What is wrong with what Graffito made is answered by going back, and that starts anew.
+    c.closes_to(&stranger(7).0);
+    c.app.st.keys.nbk.cards.refuses_step_for_tests(NbkRefused::NotWhatWasMeant { problems: Vec::new() });
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    assert!(!c.cl().can_review && c.cl().refused_notice.button.is_empty() && c.cl().refused_short.contains("Go back"));
+    c.app.tap(UiAction::NavBack);
+    c.closes_to(&stranger(7).0);
+    assert_eq!((c.cl().refused.clone(), c.cl().can_review), (None, true));
+}
+
 /// And the end comes after the block of the last join. Every look asks for each of a thousand coins,
 /// so this takes minutes: run it by hand.
 #[test]
@@ -627,6 +883,7 @@ fn received_sats_that_cannot_be_moved_say_why() {
     };
     let page = state(vec![]);
     assert_eq!((page.state, page.notes), (NbkReceived::Nothing, Some(0)));
+    assert_eq!((page.move_button.as_str(), page.leave_button.as_str()), ("", "OK"));
     let page = state(vec![(pays(1, mailbox(0), 100), Some(101)), (pays(2, mailbox(0), 90), Some(101))]);
     assert_eq!((page.state, page.notes, page.sats), (NbkReceived::TooSmall, Some(2), Some(190)));
     let page = state(vec![(pays(1, mailbox(0), 6_000), None)]);

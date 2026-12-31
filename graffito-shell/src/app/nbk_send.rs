@@ -252,8 +252,8 @@ impl Open {
         self.say(News::Priced(version, priced));
     }
 
-    pub fn says_before(&self, id: Txid, before: Result<Before, NbkRefused>) {
-        self.say(News::Before(id, before));
+    pub fn says_before(&self, turn: u64, before: Option<Result<Before, NbkRefused>>) {
+        self.say(News::Before(turn, before));
     }
 
     pub fn not_sent(&self, id: &str, why: NbkRefused) {

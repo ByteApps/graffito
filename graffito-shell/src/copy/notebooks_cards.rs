@@ -4,7 +4,7 @@
 //! phrase, and is the only use of that word here.
 
 use super::notebooks::{from_detail, from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET};
-use super::notebooks_write::{refused as send_refused, waits_short};
+use super::notebooks_write::{check_again, refused as send_refused, waits_short};
 use crate::view::*;
 
 pub const NOT_A_PHRASE: &str = "These eight words are not a recovery phrase.";
@@ -173,6 +173,13 @@ fn refused_on(page: Page, why: &NbkRefused) -> NbkNotice {
             TryAgain,
         ),
     };
+    // These open something on other pages. On the two that move bitcoin they would do nothing.
+    let elsewhere = |said: NbkNotice| match said.way_out {
+        NbkWayOut::LookAtLost | NbkWayOut::NameCard | NbkWayOut::RecordCard if page != Card => {
+            NbkNotice { button: String::new(), way_out: Nothing, ..said }
+        }
+        _ => said,
+    };
     match why {
         NbkRefused::Locked => locked(),
         NbkRefused::EmptyMailboxFirst
@@ -183,9 +190,9 @@ fn refused_on(page: Page, why: &NbkRefused) -> NbkNotice {
         | NbkRefused::TooFarBack
         | NbkRefused::NotSigned
         | NbkRefused::ProgramError => send_refused(why, ""),
-        NbkRefused::NotebookWaits { why } => waits_for(*why, NbkStops::Everything).notice,
-        NbkRefused::OwnCardsWait { why } => waits_for(*why, NbkStops::PrivateNotes).notice,
-        NbkRefused::RecordCardFirst => why_record(NbkWhyRecord::ChainIsNotOpen),
+        NbkRefused::NotebookWaits { why } => elsewhere(check_again(*why, waits_for(*why, NbkStops::Everything).notice)),
+        NbkRefused::OwnCardsWait { why } => elsewhere(check_again(*why, waits_for(*why, NbkStops::PrivateNotes).notice)),
+        NbkRefused::RecordCardFirst => elsewhere(why_record(NbkWhyRecord::ChainIsNotOpen)),
         NbkRefused::LookAgain => {
             let text = match page {
                 Card => "Look again before you make the card.",
@@ -906,7 +913,7 @@ pub fn close_refused_short(why: &NbkRefused) -> String {
         NbkRefused::ServerMissing => "The server did not answer everything. Try again.",
         NbkRefused::TooFarBack => "Your bitcoin could not be checked, so nothing was sent.",
         NbkRefused::NoRandomNumbers => "This device gave no random numbers. Try again.",
-        NbkRefused::NotWhatWasMeant { .. } => "Nothing was sent. Try again.",
+        NbkRefused::NotWhatWasMeant { .. } => "Nothing was sent. Go back and try again.",
         NbkRefused::NotSigned | NbkRefused::ProgramError => "Close Graffito and open it again.",
         // The title of the notice says the rest. Most of these cannot come up here: see [`refused_on`].
         NbkRefused::TooLarge

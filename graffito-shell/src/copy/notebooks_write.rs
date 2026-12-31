@@ -382,7 +382,7 @@ pub fn refused(why: &NbkRefused, name: &str) -> NbkNotice {
 
 /// The button of a notebook that waits for an answer of the server looks once more, and tries nothing that
 /// failed.
-fn check_again(why: NbkWhy, notice: NbkNotice) -> NbkNotice {
+pub(super) fn check_again(why: NbkWhy, notice: NbkNotice) -> NbkNotice {
     let waits = matches!(why, NbkWhy::SentNotFound | NbkWhy::SignatureWrong | NbkWhy::OrderNotKnown | NbkWhy::EarlierNotSure | NbkWhy::ServerProofWrong);
     if waits { NbkNotice { button: CHECK_AGAIN.into(), ..notice } } else { notice }
 }

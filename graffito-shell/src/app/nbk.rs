@@ -664,7 +664,7 @@ impl State {
             News::Rates(rates) => self.can_price(rates),
             News::CanPrice => self.can_price(None),
             News::Priced(version, priced) => self.priced(version, priced),
-            News::Before(id, before) => self.before(id, before),
+            News::Before(turn, before) => self.before(turn, before),
             News::Reviewed(turn, made) => self.reviewed(turn, made),
             News::NotSent(id, why) => self.not_sent(&id, why),
             News::Sent(id, state) => self.sent(&id, state),

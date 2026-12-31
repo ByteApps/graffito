@@ -190,8 +190,8 @@ pub(in crate::app) enum News {
     CanPrice,
     /// What the draft with this version costs. `None`: not known.
     Priced(u64, Option<Result<Priced, NbkRefused>>),
-    /// What the waiting one of the page "Speed up" cost.
-    Before(Txid, Result<Before, NbkRefused>),
+    /// What the waiting one of the page "Speed up" cost, by the number of that question. `None`: not known.
+    Before(u64, Option<Result<Before, NbkRefused>>),
     /// What came of a [`Wanted`], by its number.
     Reviewed(u64, Result<Box<NbkReviewView>, NbkRefused>),
     /// This was not saved, so it was not sent.

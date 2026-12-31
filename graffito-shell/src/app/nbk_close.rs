@@ -86,6 +86,11 @@ impl super::Cards {
             *script = Some(to);
         }
     }
+
+    /// The last review of the page was refused.
+    pub fn refuses_step_for_tests(&mut self, why: NbkRefused) {
+        self.step.as_mut().expect("the page is open").refused = Some(why);
+    }
 }
 
 /// Whether the review is still offered: the engine makes the step that comes first, or what failed
@@ -259,6 +264,8 @@ impl State {
                 // The look has found something lost that the page did not know: it is asked now.
                 let asks = why == NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold };
                 let lost = if asks { nbk.may_still_arrive(signed.number) } else { Vec::new() };
+                // Nothing is there to ask about: it is over by now, and another look says so.
+                let why = if asks && lost.is_empty() { NbkRefused::LookAgain } else { why };
                 if let Some(step) = &mut nbk.cards.step {
                     (step.refused, step.asked) = (Some(why).filter(|_| lost.is_empty()), lost);
                 }
@@ -270,7 +277,9 @@ impl State {
     /// Nothing of the reviewed step went out: its page is there again, and says why. `false`: there is none.
     pub(super) fn step_is_back(&mut self, why: &NbkRefused) -> bool {
         let Some(step) = &mut self.keys.nbk.cards.step else { return false };
-        step.refused = Some(why.clone());
+        // A look found something lost while the review was open. The next review asks about it.
+        let asks = *why == NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold };
+        step.refused = Some(if asks { NbkRefused::LookAgain } else { why.clone() });
         self.view.ui.screen = step.page();
         true
     }
