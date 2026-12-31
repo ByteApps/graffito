@@ -94,7 +94,6 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
-    var naming by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     // The list keeps its first row in place, so a message that comes over it would be out of sight.
     // No state, so a write draws nothing again. Right only because [status] comes in as a parameter.
@@ -107,6 +106,8 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
     val busy = view.status is NbkStatus.Searching
     val (refreshing, startRefresh) = rememberRefreshing(busy)
     val ready = view.newNotebook is NbkNew.Ready
+    // The shell counts it only while it is ready, so the question goes when that ends.
+    var naming by rememberAsked(ready)
     val large = LocalDensity.current.fontScale >= 1.5f
     val compactFab = list.canScrollBackward || large
     val rows = view.rows.filter { it.name.contains(query, ignoreCase = true) || it.snippet.contains(query, ignoreCase = true) }
@@ -180,7 +181,6 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
             }
         }
     }
-    // The shell counts it only while it is ready, so the question goes when that ends.
     if (naming && ready) NbkNameDialog(
         "New notebook", "", "Create", Ids.NBK_CREATE, allowEmpty = true,
         onConfirm = { naming = false; send(NbkAction.Create(it)) }, onDismiss = { naming = false },
@@ -203,7 +203,7 @@ private fun NewNotebookBar(view: NbkListView, showsReason: Boolean) {
     }
 }
 
-/** "24,300 sats · 12 notes": at a large font it breaks between the two, not inside a number. */
+/** "24,300 sats · 12 notes": at a large font it breaks between the two, and the highest amount also before "sats", not inside a number. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BitcoinAndNotes(line: String) {
