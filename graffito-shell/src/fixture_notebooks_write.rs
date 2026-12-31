@@ -2,6 +2,7 @@
 //! of `view/nbk_write.rs`. Everything is invented, as in [`crate::fixture_notebooks`].
 
 use crate::copy::notebooks_write as text;
+use crate::fixture_notebooks_cards::contacts_but;
 use crate::fixture_notebooks::{id, list, notebook, paid, person, wait_for_not_sure, waiting, A1, A3, A5, ALL_SATS, LONG_NAME, LONG_PERSON};
 use crate::route::Route;
 use crate::view::*;
@@ -12,6 +13,7 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-notebook-faster",
     "nbk-write-empty", "nbk-write-several", "nbk-write-public", "nbk-write-one-without-card", "nbk-write-address",
     "nbk-write-myself", "nbk-write-password", "nbk-write-password-weak", "nbk-write-bring-card",
+    "nbk-write-bring-card-on",
     "nbk-write-high-fee", "nbk-write-used-before", "nbk-write-too-long", "nbk-write-no-bitcoin",
     "nbk-write-waits", "nbk-write-locked", "nbk-write-no-longer-private", "nbk-write-long",
     "nbk-review-first", "nbk-review-public", "nbk-review-public-nobody", "nbk-review-first-public",
@@ -30,8 +32,20 @@ const PASSWORD: &str = "nine lamps by the harbour";
 /// What the notebook has in the drafts.
 const HAS: u64 = 24_300;
 const DUST: u64 = 294;
+/// The first private note to somebody, and what the whole own card adds to it, of which only the hash is
+/// on the chain: as the engine makes them at [`RATE`] (`what_the_card_costs_is_in_the_costs_when_it_goes_along`
+/// in `app/nbk_write_tests.rs`).
+const FIRST: u64 = 3_574;
+const CARD: u64 = 3_186;
 /// 2 sat/vB, as in the drafts.
 const RATE: u64 = 2_000;
+
+/// What the server says, with [`RATE`] for "Normal".
+const SPEED_RATES: [NbkSpeedRate; 3] = [
+    NbkSpeedRate { speed: NbkFeeSpeed::Economy, per_kvb: 1_000 },
+    NbkSpeedRate { speed: NbkFeeSpeed::Normal, per_kvb: RATE },
+    NbkSpeedRate { speed: NbkFeeSpeed::Fast, per_kvb: 2 * RATE },
+];
 
 fn said(names: &[&str]) -> Vec<String> {
     names.iter().map(|n| n.to_string()).collect()
@@ -39,14 +53,17 @@ fn said(names: &[&str]) -> Vec<String> {
 
 // --- writing ---
 
+/// Without a card it is no contact any more: each contact has one.
 fn to(contact: u32, name: &str, card: NbkHasCard) -> NbkRecipient {
     NbkRecipient {
         key: format!("r{contact}"),
-        person: Some(person(contact, name)),
+        person: (card != NbkHasCard::No).then(|| person(contact, name)),
         line: name.into(),
         card,
         sats: DUST,
         used_before: false,
+        // As the shell has it: the chain of that contact is over, and there is no new card (`all_contacts`).
+        card_text: if card == NbkHasCard::HasToBeCompared { text::ASK_FOR_NEW_CARD } else { text::recipient_card(card) }.into(),
     }
 }
 
@@ -56,30 +73,33 @@ fn settle(w: &mut NbkWriteView, fee: Option<u64>, has: Option<u64>) {
     let with = |card: NbkHasCard| -> Vec<String> {
         w.recipients.iter().filter(|r| r.card == card).map(|r| r.line.clone()).collect()
     };
-    let (without, to_compare) = (with(NbkHasCard::No), with(NbkHasCard::HasToBeCompared));
-    let unlocked = [without.clone(), to_compare.clone()].concat();
+    let (without, to_ask) = (with(NbkHasCard::No), with(NbkHasCard::HasToBeCompared));
+    let unlocked = [without.clone(), to_ask.clone()].concat();
     w.readers_line = text::readers_line(w.readers, &names, &unlocked);
-    w.readers_detail = text::readers_detail(w.readers, &without, &to_compare);
-    w.ask_card_button = if without.is_empty() || w.readers != NbkReaders::Everyone { String::new() } else { text::ASK_FOR_CARD.into() };
+    w.readers_detail = text::readers_detail(w.readers, &without, &[], &to_ask);
+    w.private_off = text::private_off(&without, &[], &to_ask);
     w.password_text = text::password_text(w.password_state).into();
     w.bring_card_text = text::bring_card_text(w.bring_card);
     let per_kvb = Some(if fee.is_some_and(|f| f > 100_000) { text::HIGH_FEE_PER_KVB } else { RATE });
     let theirs = w.recipients.iter().map(|r| r.sats).sum::<u64>();
     w.costs = text::costs(fee, per_kvb, &names, Some(theirs), fee.map(|f| f + theirs), has);
+    text::card_in_the_fee(&mut w.costs, w.bring_card);
     w.cost_line = text::cost_line(&w.costs);
     w.cost_detail = text::cost_detail(&w.costs, &names);
     w.warnings.clear();
     if fee.is_some() && per_kvb >= Some(text::HIGH_FEE_PER_KVB) {
-        w.warnings.push(text::warning(NbkWarn::HighFee, ""));
+        w.warnings.push(text::high_fee_to_change());
     }
     for (n, r) in (0..).zip(&w.recipients) {
         if r.used_before {
             w.warnings.push(text::warning(NbkWarn::AddressUsedBefore { recipient: n }, &r.line));
         }
     }
+    w.speed_rates = SPEED_RATES.to_vec();
     w.review_button = text::review_button(w.readers).into();
     w.can_review = w.refused.is_none();
     w.refused_notice = w.refused.as_ref().map(|why| text::refused(why, "")).unwrap_or_default();
+    w.refused_short = w.refused.as_ref().map(|why| text::refused_short(why, "")).unwrap_or_default();
 }
 
 fn write(readers: NbkReaders, recipients: Vec<NbkRecipient>, body: &str, fee: Option<u64>) -> NbkWriteView {
@@ -110,19 +130,19 @@ fn write_state(name: &str) -> NbkWriteView {
         }
         // Draft 04b.
         "several" => {
-            let all = vec![to(1, "Ana", Yes), to(2, "Ben", Yes), to(3, "Margarethe Oppenheimer-Castellanos", Yes)];
+            let all = vec![to(1, "Ana", Yes), to(2, "Ben", Yes), to(6, "Margarethe Oppenheimer-Castellanos", Yes)];
             w = write(NbkReaders::Contacts, all, "", None);
             refuse(&mut w, NbkRefused::TextEmpty, None, Some(HAS));
         }
         // Draft 05.
         "public" => w = write(NbkReaders::Everyone, vec![to(2, "Ben", No)], TO_BEN, Some(528)),
         "one-without-card" => {
-            let all = vec![to(1, "Ana", Yes), to(2, "Ben", No), to(4, "Mia", NbkHasCard::HasToBeCompared)];
+            let all = vec![to(1, "Ana", Yes), to(2, "Ben", No), to(3, "Mia", NbkHasCard::HasToBeCompared)];
             w = write(NbkReaders::Everyone, all, TO_BEN, Some(652));
         }
         "address" => {
             let short = "bcrt1qynp…tzepj";
-            let one = NbkRecipient { key: "a0".into(), person: None, line: short.into(), sats: 5_000, ..to(0, "", No) };
+            let one = NbkRecipient { key: "a0".into(), line: short.into(), sats: 5_000, ..to(0, "", No) };
             w = write(NbkReaders::Everyone, vec![one], TO_BEN, Some(528));
         }
         "myself" => w = write(NbkReaders::Myself, Vec::new(), TO_MYSELF, Some(484)),
@@ -134,8 +154,13 @@ fn write_state(name: &str) -> NbkWriteView {
             settle(&mut w, Some(666), Some(HAS));
         }
         "bring-card" => {
-            w.bring_card = NbkBringCard::Offered { extra: Some(2_620) };
-            settle(&mut w, Some(632), Some(HAS));
+            w.bring_card = NbkBringCard::Offered { extra: Some(CARD) };
+            settle(&mut w, Some(FIRST), Some(HAS));
+        }
+        // Draft 31b.
+        "bring-card-on" => {
+            w.bring_card = NbkBringCard::Chosen { extra: Some(CARD) };
+            settle(&mut w, Some(FIRST + CARD), Some(HAS));
         }
         "high-fee" => {
             w.fee_speed = NbkFeeSpeed::Custom;
@@ -154,18 +179,21 @@ fn write_state(name: &str) -> NbkWriteView {
         "locked" => {
             w.lock();
             refuse(&mut w, NbkRefused::Locked, None, None);
+            w.speed_rates.clear();
         }
         // Draft 20.
         "no-longer-private" => {
             w.recipients.push(to(2, "Ben", No));
             refuse(&mut w, NbkRefused::NoContactCard { recipient: 1 }, None, Some(HAS));
             w.refused_notice = text::refused(&NbkRefused::NoContactCard { recipient: 1 }, "Ben");
+            w.refused_short = text::refused_short(&NbkRefused::NoContactCard { recipient: 1 }, "Ben");
             w.question = text::question(NbkAsk::NoLongerPrivate, &said(&["Ben"]));
         }
         "long" => {
             let all = (1..=8).map(|n| NbkRecipient { sats: ALL_SATS / 100, ..to(n, LONG_PERSON, Yes) }).collect();
             w = write(NbkReaders::Contacts, all, &"Donaudampfschifffahrt".repeat(40), Some(999_999_999));
             w.name = LONG_NAME.into();
+            w.fee_speed = NbkFeeSpeed::Custom;
             settle(&mut w, Some(999_999_999), Some(ALL_SATS));
         }
         _ => unreachable!("{name} is in STATES"),
@@ -199,7 +227,8 @@ pub(crate) fn review(what: NbkWhat, to: &[(&str, &str)], body: &str, data_output
         name: "Diary".into(),
         id: id(200),
         what_line: text::what_line(&what, &names),
-        what_detail: text::what_detail(&what).into(),
+        what_text: text::what_text(&what, &names),
+        what_detail: text::what_detail(&what),
         text_from: from,
         text_label: text::text_label(&what, from).into(),
         text: body.into(),
@@ -240,6 +269,7 @@ fn warn(r: &mut NbkReviewView, why: &[NbkWarn]) {
 fn set_of(r: &mut NbkReviewView, of: NbkReviewOf) {
     r.of_text = text::of_text(&of);
     r.of = of;
+    r.text_missing = text::text_missing(&r.what, &r.of, r.text_from);
 }
 
 fn review_state(name: &str) -> NbkReviewView {
@@ -247,8 +277,8 @@ fn review_state(name: &str) -> NbkReviewView {
     match name {
         // Draft 06b.
         "first" => {
-            r = review(private(false, false), &[("Ana", A3)], TO_ANA, 18, 3_574);
-            r.first = NbkFirstNote::Yes { later: Some(926) };
+            r = review(private(false, false), &[("Ana", A3)], TO_ANA, 18, FIRST);
+            r.first = NbkFirstNote::Yes { later: None };
             r.first_note = text::first_note(r.first, "Ana");
         }
         "public" => r = review_ben(),
@@ -261,9 +291,12 @@ fn review_state(name: &str) -> NbkReviewView {
         "myself" => r = review(NbkWhat::Myself { password: false }, &[], TO_MYSELF, 2, 484),
         "password" => r = review(private(true, true), &[("Ana", A3)], TO_ANA, 2, 666),
         "brings-card" => {
-            r = review(private(false, false), &[("Ana", A3)], TO_ANA, 34, 6_194);
+            r = review(private(false, false), &[("Ana", A3)], TO_ANA, 36, FIRST + CARD);
+            r.first = NbkFirstNote::Yes { later: None };
+            r.first_note = text::first_note(r.first, "Ana");
             r.brings_card = NbkGoesAlong::OwnCard;
             r.brings_card_text = text::brings_card(r.brings_card).into();
+            text::card_in_the_fee(&mut r.costs, NbkBringCard::Chosen { extra: Some(CARD) });
         }
         "high-fee" => {
             r.costs = text::costs(Some(158_000), Some(text::HIGH_FEE_PER_KVB), &said(&["Ana"]), Some(DUST), Some(158_294), Some(1_000_000));
@@ -281,7 +314,7 @@ fn review_state(name: &str) -> NbkReviewView {
         }
         "locked-until" => {
             r.lock_time = NbkLockTime::Height { height: 231_500 };
-            warn(&mut r, &[NbkWarn::LockedUntilHeight { height: 231_500 }, NbkWarn::LockedUntilTime { time: 1_798_380_300 }]);
+            warn(&mut r, &[NbkWarn::LockedUntilHeight { height: 231_500 }]);
         }
         "send-again" => set_of(&mut r, NbkReviewOf::SendAgain { id: id(41) }),
         "higher-fee" => {
@@ -303,13 +336,25 @@ fn review_state(name: &str) -> NbkReviewView {
         }
         "problem" => {
             let why = NbkRefused::NotWhatWasMeant { problems: vec![NbkProblem::PublicNotPrivate, NbkProblem::UnknownAddress { output: 2 }] };
-            r.refused_notice = text::refused(&why, "");
-            r.refused = Some(why);
+            // Nothing of what was made is on the page (`refuse_review` in `app/nbk_write.rs`).
+            r = NbkReviewView {
+                number: r.number,
+                name: r.name,
+                refused_notice: text::refused(&why, ""),
+                refused_short: text::refused_short(&why, ""),
+                refused: Some(why),
+                back_button: text::back_button(Route::NbkWrite).into(),
+                ..Default::default()
+            };
+            r.set_what(NbkWhat::Nothing);
         }
+        // With a password, which is kept nowhere. A new note never has this and goes out.
         "text-not-shown" => {
+            r = review(private(true, true), &[("Ana", A3)], TO_ANA, 2, 1_332);
             r.text_from = NbkTextFrom::NotShown;
             r.text_label = String::new();
             r.text = Default::default();
+            set_of(&mut r, NbkReviewOf::HigherFee { id: id(40), old_fee: 666 });
         }
         "long" => {
             let all = [LONG_PERSON; 8].map(|n| (n, A3));
@@ -338,30 +383,48 @@ fn sent(state: NbkSending) -> NbkSentView {
         text: body.into(),
         again_button: again.into(),
         faster_button: if state == NbkSending::Taken { text::SPEED_UP.into() } else { String::new() },
+        what_line: text::private_note_to(&said(&["Ana"])),
     }
 }
 
+/// Draft 29. An own rate of 2 sat/vB is not enough, and for the rest that is refused no fee helps.
 fn faster(why: Option<NbkRefused>) -> NbkFasterView {
+    faster_than(632, false, why)
+}
+
+fn faster_than(old: u64, password: bool, why: Option<NbkRefused>) -> NbkFasterView {
     let names = said(&["Ana"]);
-    let fee = if why.is_some() { None } else { Some(1_264) };
-    let what = NbkSent::ToContacts { password: false };
-    NbkFasterView {
+    let what = NbkSent::ToContacts { password };
+    let too_low = matches!(why, Some(NbkRefused::FeeTooLow { .. }));
+    let about = NbkFasterView {
         number: 0,
         name: "Diary".into(),
         id: id(40),
         what: Some(what),
-        what_line: crate::copy::notebooks::sent_line(what).into(),
-        old_fee: Some(632),
+        what_line: text::private_note_to(&names),
+        refused_notice: why.as_ref().map(|w| text::refused(w, "")).unwrap_or_default(),
+        refused_short: why.as_ref().map(|w| text::refused_short(w, "")).unwrap_or_default(),
+        ..Default::default()
+    };
+    if why.is_some() && !too_low {
+        return NbkFasterView { refused: why, back_button: text::BACK_TO_NOTEBOOK.into(), ..about };
+    }
+    let (fee, rate, speed) = if too_low { (old, RATE, NbkFeeSpeed::Custom) } else { (2 * old, 2 * RATE, NbkFeeSpeed::Fast) };
+    NbkFasterView {
+        old_fee: Some(old),
         old_fee_per_kvb: Some(RATE),
         least_per_kvb: Some(3_000),
-        fee_speed: NbkFeeSpeed::Fast,
-        costs: text::costs(fee, fee.map(|_| 4_000), &names, Some(DUST), fee.map(|f| f + DUST), Some(HAS)),
+        fee_speed: speed,
+        speeds: vec![NbkFeeSpeed::Fast, NbkFeeSpeed::Custom],
+        speed_rates: SPEED_RATES[2..].to_vec(),
+        fee_hint: text::fee_hint(3_000, RATE),
+        costs_title: text::new_cost(Some(fee), Some(old)),
+        costs: text::costs(Some(fee), Some(rate), &names, Some(DUST), Some(fee + DUST), Some(HAS)),
         same_text: text::ONLY_THE_FEE.into(),
-        warnings: Vec::new(),
         review_button: text::REVIEW_FEE.into(),
         can_review: why.is_none(),
-        refused_notice: why.as_ref().map(|w| text::refused(w, "")).unwrap_or_default(),
         refused: why,
+        ..about
     }
 }
 
@@ -373,7 +436,10 @@ pub(crate) fn draft(v: &mut Views) {
     v.nbk_list = list();
     v.nbk = notebook();
     match v.ui.screen {
-        Route::NbkWrite => v.nbk_write = to_ana(),
+        Route::NbkWrite => {
+            v.nbk_write = to_ana();
+            v.nbk_contacts = contacts_but(&v.nbk_write);
+        }
         Route::NbkReview => {
             v.nbk_write = to_ana();
             *v.nbk_review = review_ana();
@@ -394,6 +460,9 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
     if let Some(rest) = name.strip_prefix("nbk-write-") {
         v.ui.screen = Route::NbkWrite;
         v.nbk_write = write_state(rest);
+        if v.nbk_write.fields == NbkFields::Typing {
+            v.nbk_contacts = contacts_but(&v.nbk_write);
+        }
     } else if let Some(rest) = name.strip_prefix("nbk-review-") {
         v.ui.screen = Route::NbkReview;
         *v.nbk_review = review_state(rest);
@@ -403,9 +472,10 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
                 v.ui.return_screen = Route::NbkNotebook;
                 wait_for_not_sure(&mut v.nbk, 41, NbkSent::ToContacts { password: false }, person(1, "Ana"), A3, DUST);
             }
-            NbkReviewOf::HigherFee { .. } => {
+            NbkReviewOf::HigherFee { old_fee, .. } => {
+                let password = matches!(v.nbk_review.what, NbkWhat::ToContacts { password: true, .. });
                 v.ui.return_screen = Route::NbkFaster;
-                *v.nbk_faster = faster(None);
+                *v.nbk_faster = faster_than(old_fee, password, None);
             }
         }
     } else if let Some(rest) = name.strip_prefix("nbk-sent-") {

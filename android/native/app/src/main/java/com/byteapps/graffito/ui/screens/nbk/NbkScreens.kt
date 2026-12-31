@@ -5,17 +5,22 @@ import androidx.compose.ui.platform.LocalContext
 import com.byteapps.graffito.ui.SecureWindow
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAddBitcoinView
+import uniffi.graffito_shell.NbkContactsView
+import uniffi.graffito_shell.NbkFasterView
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkReviewView
+import uniffi.graffito_shell.NbkSentView
 import uniffi.graffito_shell.NbkView
+import uniffi.graffito_shell.NbkWriteView
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.UiAction
 
 /** The routes of the new notebooks that [NbkScreens] draws. */
-val NBK_ROUTES = setOf(Route.NBK_LIST, Route.NBK_NOTEBOOK, Route.NBK_ADD_BITCOIN)
+val NBK_ROUTES = setOf(Route.NBK_LIST, Route.NBK_NOTEBOOK, Route.NBK_ADD_BITCOIN, Route.NBK_WRITE, Route.NBK_REVIEW, Route.NBK_SENT, Route.NBK_FASTER)
 
 /**
  * The pages of the new notebooks, one for each of [NBK_ROUTES]. They draw the shell's views and send actions; the texts
- * are the views'. [secureWindow] is held while the open notebook shows the text of a private note.
+ * are the views'. [secureWindow] is held while a page shows the text of a private note.
  */
 @Composable
 fun NbkScreens(
@@ -25,6 +30,12 @@ fun NbkScreens(
     list: NbkListView,
     notebook: NbkView,
     addBitcoin: NbkAddBitcoinView,
+    write: NbkWriteView,
+    /** Whom a note can be written to. */
+    contacts: NbkContactsView,
+    review: NbkReviewView,
+    sent: NbkSentView,
+    faster: NbkFasterView,
     dispatch: (Action) -> Unit,
     secureWindow: SecureWindow,
     /** What "Share address" does: the platform share sheet. A test takes it instead. */
@@ -38,6 +49,10 @@ fun NbkScreens(
         Route.NBK_LIST -> NbkListScreen(status, list, dispatch)
         Route.NBK_NOTEBOOK -> NbkNotebookScreen(notebook, dispatch, secureWindow, back, leaving)
         Route.NBK_ADD_BITCOIN -> NbkAddBitcoinScreen(addBitcoin, dispatch, onShare = onShare ?: { shareText(context, it) }, onBack = back)
+        Route.NBK_WRITE -> NbkWriteScreen(write, contacts, notebook, dispatch, secureWindow, back, leaving)
+        Route.NBK_REVIEW -> NbkReviewScreen(review, notebook, dispatch, secureWindow, back, leaving)
+        Route.NBK_SENT -> NbkSentScreen(sent, notebook, dispatch, secureWindow, back, leaving)
+        Route.NBK_FASTER -> NbkFasterScreen(faster, notebook, dispatch, secureWindow, back, leaving)
         else -> Unit
     }
 }

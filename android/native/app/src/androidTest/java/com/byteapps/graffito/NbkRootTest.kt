@@ -18,11 +18,13 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -74,7 +76,7 @@ class NbkRootTest {
     private fun awaitOnly(route: Route) {
         rule.waitUntil(WAIT_MS) { model.views.value!!.ui.screen == route && count(Ids.screen(route)) == 1 }
         rule.waitForIdle()
-        for (other in listOf(Route.NBK_LIST, Route.NBK_NOTEBOOK, Route.NBK_ADD_BITCOIN) - route) assertEquals("$other", 0, count(Ids.screen(other)))
+        for (other in com.byteapps.graffito.ui.screens.nbk.NBK_ROUTES - route) assertEquals("$other", 0, count(Ids.screen(other)))
     }
 
     private fun secure(): Boolean {
@@ -103,7 +105,10 @@ class NbkRootTest {
         assertTrue("the second tab is Bitcoin with the new notebooks", tabSays(Ids.TAB_WALLET, "Bitcoin"))
         rule.waitForIdle()
         TestEnv.screenshot("nbk-root-list-tabs.png")
-        for ((fixture, route) in listOf("nbk-notebook" to Route.NBK_NOTEBOOK, "nbk-add-bitcoin" to Route.NBK_ADD_BITCOIN)) {
+        for ((fixture, route) in listOf(
+            "nbk-notebook" to Route.NBK_NOTEBOOK, "nbk-add-bitcoin" to Route.NBK_ADD_BITCOIN, "nbk-write" to Route.NBK_WRITE,
+            "nbk-review" to Route.NBK_REVIEW, "nbk-sent" to Route.NBK_SENT, "nbk-faster" to Route.NBK_FASTER,
+        )) {
             model.loadFixture(fixture)
             awaitOnly(route)
             assertEquals(fixture, 0, count(Ids.TAB_NOTES))
@@ -450,6 +455,104 @@ class NbkRootTest {
             SystemClock.sleep(100)
         }
         assertNull("the view with the texts is still held", view.get())
+    }
+
+    /** The pages of writing at the root, with a shell that goes on to the review and sends as the real one does. */
+    private fun openWriting(name: String) {
+        state.value = views(name)
+        content = launchComposeAwaiting(
+            rule, name, ready = { count(Ids.screen(state.value!!.ui.screen)) == 1 },
+            content = { a ->
+                a.enableEdgeToEdge()
+                a.setContent { GraffitoTheme { GraffitoContent(state.value!!, { sent.add(it); answer(it) }, blockScreenshots = true) } }
+            },
+        )
+        rule.waitUntil(WAIT_MS) { contentSecure() }
+    }
+
+    private fun answer(a: Action) {
+        val now = state.value!!
+        val empty = views("nbk-list")
+        state.value = when ((a as? Action.Nbk)?.v1) {
+            is NbkAction.ReviewNote -> now.copy(ui = now.ui.copy(screen = Route.NBK_REVIEW), nbkReview = views("nbk-review").nbkReview)
+            is NbkAction.Send -> now.copy(ui = now.ui.copy(screen = Route.NBK_SENT), nbkReview = empty.nbkReview, nbkWrite = empty.nbkWrite, nbkSent = views("nbk-sent").nbkSent)
+            else -> now
+        }
+    }
+
+    private fun contentFrames(text: String): Int {
+        var frames = 0
+        repeat(60) { frame(); if (shows(text)) { frames++; assertTrue("frame $it shows the text and is not secure", contentSecure()) } }
+        return frames
+    }
+
+    /** Frame by frame from the draft over the review to "Sent": no frame has the text in a window that can be captured. */
+    @Test fun writingAndReviewingAreSecureUntilTheTextIsGone() {
+        openWriting("nbk-write")
+        val review = views("nbk-review").nbkReview
+        val text = review.text.reveal()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag(Ids.NBK_REVIEW_NOTE).performClick() // bare-click-ok: the clock of the test stands still
+        assertTrue("the review shows the text", contentFrames(text) > 1)
+        assertEquals(1, count(Ids.screen(Route.NBK_REVIEW)))
+        rule.onNodeWithTag(Ids.NBK_SEND).performClick() // bare-click-ok: the clock of the test stands still
+        repeat(4) { frame() }
+        // The page that goes is asked to send again, as an accessibility service would.
+        assertEquals(1, count(Ids.NBK_SEND))
+        rule.onNodeWithTag(Ids.NBK_SEND).performSemanticsAction(SemanticsActions.OnClick)
+        assertTrue("the review goes out with its text", contentFrames(text) > 1)
+        assertFalse(shows(text))
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(WAIT_MS) { !contentSecure() }
+        assertEquals(1, count(Ids.screen(Route.NBK_SENT)))
+        assertEquals(listOf(Action.Nbk(NbkAction.ReviewNote), Action.Nbk(NbkAction.Send(review.id))), sent.toList())
+    }
+
+    /** A lock on the page, and in the middle of the way out of the review: one frame later nothing of it is drawn. */
+    @Test fun aLockTakesTheReviewAtOnce() {
+        for (onTheWay in listOf(false, true)) {
+            openWriting("nbk-review")
+            val text = state.value!!.nbkReview.text.reveal()
+            assertTrue(shows(text))
+            rule.mainClock.autoAdvance = false
+            if (onTheWay) {
+                rule.onNodeWithTag(Ids.NBK_SEND).performClick() // bare-click-ok: the clock of the test stands still
+                repeat(4) { frame() }
+                assertTrue("in the middle of the way out", shows(text))
+            }
+            rule.runOnUiThread { state.value = state.value!!.copy(nbk = views("nbk-notebook-locked").nbk, nbkReview = views("nbk-list").nbkReview) }
+            repeat(2) { frame() }
+            assertFalse("on the way: $onTheWay", shows(text))
+            assertEquals(1, count(Ids.screen(Route.NBK_REVIEW)))
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+            content!!.close()
+        }
+    }
+
+    /** Each sheet and question over a page with private text has a window of its own, which is secure too. */
+    @Test fun whatLiesOverAPrivatePageIsSecure() {
+        for ((name, open, shown) in listOf(
+            Triple("nbk-write", "To", "Add address"), Triple("nbk-write", "Options", "Network fee"),
+            Triple("nbk-write-no-longer-private", null, null), Triple("nbk-review-high-fee", null, null),
+        )) {
+            openWriting(name)
+            if (open != null) rule.onNodeWithText(open).settledClick(rule)
+            val what = shown?.takeIf { open != null } ?: state.value!!.let { if (it.ui.screen == Route.NBK_REVIEW) it.nbkReview.question.text else it.nbkWrite.question.text }
+            val inDialog = hasText(what) and hasAnyAncestor(isDialog())
+            rule.waitUntil(WAIT_MS) { rule.onAllNodes(inDialog).fetchSemanticsNodes().size == 1 }
+            val root = rule.onNode(inDialog).fetchSemanticsNode().root as android.view.View
+            assertFalse("$name $open is in the window of the page", root.rootView == activityRoot())
+            val flags = (root.rootView.layoutParams as WindowManager.LayoutParams).flags
+            assertTrue("$name $open", flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            content!!.close()
+        }
+    }
+
+    private fun activityRoot(): android.view.View {
+        var v: android.view.View? = null
+        content!!.onActivity { v = it.window.decorView }
+        return v!!
     }
 
     private companion object {

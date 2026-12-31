@@ -303,6 +303,11 @@ class AppViewModel(private val application: Application, private val options: St
             nbkList = pick(ViewSection.NBK_LIST, cur?.nbkList) { app.nbkList() },
             nbk = pick(ViewSection.NBK, cur?.nbk) { app.nbk() },
             nbkAddBitcoin = pick(ViewSection.NBK_ADD_BITCOIN, cur?.nbkAddBitcoin) { app.nbkAddBitcoin() },
+            nbkWrite = pick(ViewSection.NBK_WRITE, cur?.nbkWrite) { app.nbkWrite() },
+            nbkReview = pick(ViewSection.NBK_REVIEW, cur?.nbkReview) { app.nbkReview() },
+            nbkSent = pick(ViewSection.NBK_SENT, cur?.nbkSent) { app.nbkSent() },
+            nbkFaster = pick(ViewSection.NBK_FASTER, cur?.nbkFaster) { app.nbkFaster() },
+            nbkContacts = pick(ViewSection.NBK_CONTACTS, cur?.nbkContacts) { app.nbkContacts() },
             applied = appliedBySection,
         )
         lastRead = fresh

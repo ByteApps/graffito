@@ -190,16 +190,19 @@ pub struct NbkCostLine {
     /// "about $0.41", from the price that a server gave: never from the bytes. Empty: it is not
     /// known.
     pub fiat: String,
+    /// "3,186 sats of it are for your contact card.", in small under the line. Empty: nothing more.
+    pub detail: String,
 }
 
 impl fmt::Debug for NbkCostLine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let NbkCostLine { kind, label, amount, fiat } = self;
+        let NbkCostLine { kind, label, amount, fiat, detail } = self;
         f.debug_struct("NbkCostLine")
             .field("kind", kind)
             .field("label_len", &label.len())
             .field("amount", amount)
             .field("fiat", fiat)
+            .field("detail", detail)
             .finish()
     }
 }
@@ -352,11 +355,14 @@ pub struct NbkRecipient {
     pub sats: u64,
     /// This address was paid before.
     pub used_before: bool,
+    /// "No contact card · the note would be public", or for a contact whose card is not used any more
+    /// "Ask for their new card · no private note yet". Empty: there is one.
+    pub card_text: String,
 }
 
 impl fmt::Debug for NbkRecipient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let NbkRecipient { key, person, line, card, sats, used_before } = self;
+        let NbkRecipient { key, person, line, card, sats, used_before, card_text } = self;
         f.debug_struct("NbkRecipient")
             .field("key", key)
             .field("person", person)
@@ -364,8 +370,30 @@ impl fmt::Debug for NbkRecipient {
             .field("card", card)
             .field("sats", sats)
             .field("used_before", used_before)
+            .field("card_text", card_text)
             .finish()
     }
+}
+
+/// Why the address that was given last was not taken. It is about that one alone: the note without it can be
+/// reviewed. The client shows it until what is typed there changes or the field is closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NbkAddressRefused {
+    /// How many were refused since the page was opened. Another number is another refusal, also with the
+    /// same text.
+    pub count: u32,
+    /// Without what was typed. Empty: the last one was taken, or none was given.
+    pub text: String,
+}
+
+/// What a speed costs now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NbkSpeedRate {
+    pub speed: NbkFeeSpeed,
+    /// Sats for 1,000 vB.
+    pub per_kvb: u64,
 }
 
 /// How hard it is to try passwords. More of it takes longer to open, on every device.
@@ -436,7 +464,7 @@ pub struct NbkWriteView {
     pub readers_line: String,
     /// Why it cannot be private. Empty: it can, or nothing was chosen.
     pub readers_detail: String,
-    /// "Ask for their card". Empty: not offered.
+    /// "Ask for their card". Empty: not offered, as long as `NbkAction::AskForCard` does nothing.
     pub ask_card_button: String,
     /// `Clear` comes with an empty `text`, `password` and `password_again`: see [`Self::lock`].
     pub fields: NbkFields,
@@ -469,6 +497,15 @@ pub struct NbkWriteView {
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,
     pub question: NbkQuestion,
+    /// Beside the button: what to do about `refused`, in one line. Empty exactly without `refused`.
+    pub refused_short: String,
+    /// "You do not have Ben’s contact card.": beside "Private" while that cannot be chosen. Empty: it
+    /// can be.
+    pub private_off: String,
+    /// Beside the field of an address.
+    pub address_refused: NbkAddressRefused,
+    /// What each speed is now, without `Custom`. Empty: no server has said it.
+    pub speed_rates: Vec<NbkSpeedRate>,
 }
 
 impl NbkWriteView {
@@ -487,6 +524,7 @@ impl NbkWriteView {
             fields: NbkFields::Clear,
             refused: Some(NbkRefused::Locked),
             refused_notice: crate::copy::notebooks_write::refused(&NbkRefused::Locked, ""),
+            refused_short: crate::copy::notebooks_write::refused_short(&NbkRefused::Locked, ""),
             ..Default::default()
         };
         self.set_readers(NbkReaders::NotChosen);
@@ -500,7 +538,7 @@ impl fmt::Debug for NbkWriteView {
             ask_card_button, fields, text, password_state, password, password_again, password_cost,
             password_text, bring_card,
             bring_card_text, fee_speed, costs, cost_line, cost_detail, warnings, review_button, can_review,
-            refused, refused_notice, question,
+            refused, refused_notice, question, refused_short, private_off, address_refused, speed_rates,
         } = self;
         f.debug_struct("NbkWriteView")
             .field("number", number)
@@ -530,6 +568,10 @@ impl fmt::Debug for NbkWriteView {
             .field("refused", refused)
             .field("refused_notice", &NoticeShape(refused_notice))
             .field("question", question)
+            .field("refused_short_len", &refused_short.len())
+            .field("private_off_len", &private_off.len())
+            .field("address_refused", address_refused)
+            .field("speed_rates", speed_rates)
             .finish()
     }
 }
@@ -733,15 +775,18 @@ pub struct NbkWarning {
     /// The warning itself is the title.
     pub title: String,
     pub text: String,
+    /// "Change fee", on the page of writing: it opens the choice of the fee. Empty: none.
+    pub button: String,
 }
 
 impl fmt::Debug for NbkWarning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let NbkWarning { why, title, text } = self;
+        let NbkWarning { why, title, text, button } = self;
         f.debug_struct("NbkWarning")
             .field("why", why)
             .field("title", title)
             .field("text_len", &text.len())
+            .field("button", button)
             .finish()
     }
 }
@@ -810,7 +855,8 @@ pub enum NbkReviewOf {
     HigherFee { id: String, old_fee: u64 },
 }
 
-/// Whether it is the first private note to somebody, which carries the key for later ones.
+/// Whether it carries the key for later private notes to somebody: the first one does, one with the own
+/// contact card, and one that renews the key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NbkFirstNote {
@@ -869,7 +915,7 @@ pub struct NbkReviewView {
     pub warnings: Vec<NbkWarning>,
     /// Not from the bytes: it is what the builder was asked.
     pub first: NbkFirstNote,
-    /// Why the first private note to somebody costs more, and what that means later. Empty for
+    /// Why it costs more than a later one, and what that means for those. Empty for
     /// `NbkFirstNote::No`.
     pub first_note: NbkNotice,
     /// Not from the bytes: it is what the builder was asked.
@@ -889,6 +935,17 @@ pub struct NbkReviewView {
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,
     pub question: NbkQuestion,
+    /// Beside the button while it is off: what to do. Empty: nothing is wrong, or a question waits.
+    pub refused_short: String,
+    /// "Back to the note": the main button in place of `send_button`, on and exactly while `refused`
+    /// is set. It does what back does.
+    pub back_button: String,
+    /// Why the text is not there, and what it is all the same. Set exactly for a note with
+    /// `NbkTextFrom::NotShown`; for a new one nothing can be sent then.
+    pub text_missing: String,
+    /// Between `what_line` and `what_detail`, as large as the rest of the page: who can read it if it has a
+    /// password, and who else could because a key is used again. Empty: `what_line` says all of it.
+    pub what_text: String,
 }
 
 impl NbkReviewView {
@@ -900,9 +957,20 @@ impl NbkReviewView {
     }
 
     /// THE definition of [`Self::can_send`]: there is something to send, nothing is wrong with it,
-    /// and no question waits for its answer.
+    /// no question waits for its answer, and no new note goes out whose text nobody could read here.
     pub fn may_send(&self) -> bool {
-        !self.id.is_empty() && !self.send_button.is_empty() && self.refused.is_none() && self.question.ask == NbkAsk::Nothing
+        !self.id.is_empty()
+            && !self.send_button.is_empty()
+            && self.refused.is_none()
+            && self.question.ask == NbkAsk::Nothing
+            && !self.is_unread()
+    }
+
+    /// A new note whose text was not read back from its bytes. One that goes again, or with a higher
+    /// fee, was read when it was new, and its password is kept nowhere.
+    pub fn is_unread(&self) -> bool {
+        let is_note = matches!(self.what, NbkWhat::Public { .. } | NbkWhat::ToContacts { .. } | NbkWhat::Myself { .. });
+        self.of == NbkReviewOf::NewNote && is_note && self.text_from == NbkTextFrom::NotShown
     }
 }
 
@@ -912,7 +980,7 @@ impl fmt::Debug for NbkReviewView {
             number, name, shows_private_text, of, of_text, id, what, what_line, what_detail, text_from,
             text_label, text, permanent, costs, inputs, outputs, vsize, lock_time, details_line, warnings,
             first, first_note, brings_card, brings_card_text, stays, after, after_text, send_button, can_send, refused,
-            refused_notice, question,
+            refused_notice, question, refused_short, back_button, text_missing, what_text,
         } = self;
         f.debug_struct("NbkReviewView")
             .field("number", number)
@@ -947,6 +1015,10 @@ impl fmt::Debug for NbkReviewView {
             .field("refused", refused)
             .field("refused_notice", &NoticeShape(refused_notice))
             .field("question", question)
+            .field("refused_short_len", &refused_short.len())
+            .field("back_button", back_button)
+            .field("text_missing", text_missing)
+            .field("what_text_len", &what_text.len())
             .finish()
     }
 }
@@ -969,7 +1041,7 @@ pub enum NbkSending {
 }
 
 /// Page after sending (`Route::NbkSent`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkSentView {
     pub number: u32,
@@ -986,6 +1058,28 @@ pub struct NbkSentView {
     pub again_button: String,
     /// "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
     pub faster_button: String,
+    /// What was reviewed: "Private note to Ana". Who could read it was said on the review. Empty: it is no
+    /// note, or Graffito is locked.
+    pub what_line: String,
+}
+
+impl fmt::Debug for NbkSentView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NbkSentView { number, name, id, what, paid, state, title, text, again_button, faster_button, what_line } = self;
+        f.debug_struct("NbkSentView")
+            .field("number", number)
+            .field("name", name)
+            .field("id", id)
+            .field("what", what)
+            .field("paid", paid)
+            .field("state", state)
+            .field("title", title)
+            .field("text", text)
+            .field("again_button", again_button)
+            .field("faster_button", faster_button)
+            .field("what_line_len", &what_line.len())
+            .finish()
+    }
 }
 
 /// Page "Speed up" (`Route::NbkFaster`): only the fee of a note that waits is raised.
@@ -1013,20 +1107,36 @@ pub struct NbkFasterView {
     pub can_review: bool,
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,
+    /// As [`NbkWriteView::refused_short`].
+    pub refused_short: String,
+    /// What can be chosen: each speed that is enough, and `Custom`. Without an estimate of the server
+    /// only that. Empty: what it cost is not known yet, or there is nothing to choose (`back_button`).
+    pub speeds: Vec<NbkFeeSpeed>,
+    /// "At least 3 sat/vB. It is 2 sat/vB now.": under the field of `Custom`, always.
+    pub fee_hint: String,
+    /// "New cost: 632 sats more": over `costs`.
+    pub costs_title: String,
+    /// "Back to notebook": the main button in place of `review_button`, on, when the fee of this one
+    /// cannot be raised at all. Then there are no speeds and no costs. It does what back does.
+    pub back_button: String,
+    /// What each of `speeds` is, without `Custom`. That of `fee_speed` is what was chosen, and no later
+    /// answer of a server changes it.
+    pub speed_rates: Vec<NbkSpeedRate>,
 }
 
 impl fmt::Debug for NbkFasterView {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let NbkFasterView {
             number, name, id, what, what_line, old_fee, old_fee_per_kvb, least_per_kvb, fee_speed, costs,
-            same_text, warnings, review_button, can_review, refused, refused_notice,
+            same_text, warnings, review_button, can_review, refused, refused_notice, refused_short, speeds, fee_hint,
+            costs_title, back_button, speed_rates,
         } = self;
         f.debug_struct("NbkFasterView")
             .field("number", number)
             .field("name", name)
             .field("id", id)
             .field("what", what)
-            .field("what_line", what_line)
+            .field("what_line_len", &what_line.len())
             .field("old_fee", old_fee)
             .field("old_fee_per_kvb", old_fee_per_kvb)
             .field("least_per_kvb", least_per_kvb)
@@ -1038,6 +1148,12 @@ impl fmt::Debug for NbkFasterView {
             .field("can_review", can_review)
             .field("refused", refused)
             .field("refused_notice", &NoticeShape(refused_notice))
+            .field("refused_short_len", &refused_short.len())
+            .field("speeds", speeds)
+            .field("fee_hint", fee_hint)
+            .field("costs_title", costs_title)
+            .field("back_button", back_button)
+            .field("speed_rates", speed_rates)
             .finish()
     }
 }

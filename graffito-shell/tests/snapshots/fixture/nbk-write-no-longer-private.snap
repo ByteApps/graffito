@@ -1333,19 +1333,16 @@ Views {
                 card: Yes,
                 sats: 294,
                 used_before: false,
+                card_text: "",
             },
             NbkRecipient {
                 key: "r2",
-                person: Some(
-                    NbkPerson {
-                        contact: 2,
-                        name_len: 3,
-                    },
-                ),
+                person: None,
                 line_len: 3,
                 card: No,
                 sats: 294,
                 used_before: false,
+                card_text: "No contact card · the note would be public",
             },
         ],
         readers: Contacts,
@@ -1378,24 +1375,28 @@ Views {
                     label_len: 11,
                     amount: "Not known yet",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 19,
                     amount: "588 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
                     amount: "Not known yet",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
                     amount: "Not known yet",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1425,15 +1426,31 @@ Views {
                     label: "Keep it private",
                 },
                 NbkAnswerButton {
-                    answer: AskForCard,
-                    label: "Ask for their card",
-                },
-                NbkAnswerButton {
                     answer: MakePublic,
                     label: "Make it public",
                 },
             ],
         },
+        refused_short_len: 39,
+        private_off_len: 37,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [
+            NbkSpeedRate {
+                speed: Economy,
+                per_kvb: 1000,
+            },
+            NbkSpeedRate {
+                speed: Normal,
+                per_kvb: 2000,
+            },
+            NbkSpeedRate {
+                speed: Fast,
+                per_kvb: 4000,
+            },
+        ],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1494,6 +1511,10 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1506,13 +1527,14 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
         name: "",
         id: "",
         what: None,
-        what_line: "",
+        what_line_len: 0,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -1536,6 +1558,12 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1653,14 +1681,59 @@ Views {
         },
     },
     nbk_contacts: NbkContactsView {
-        rows: [],
+        rows: [
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 1,
+                    name_len: 3,
+                },
+                compared: Compared,
+                chain: Checked,
+                stopped: false,
+                line: "",
+                to_line: "",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 3,
+                    name_len: 3,
+                },
+                compared: Compared,
+                chain: Broken,
+                stopped: false,
+                line: "Ask for the new card",
+                to_line: "Ask for their new card · no private note yet",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 4,
+                    name_len: 4,
+                },
+                compared: NotCompared,
+                chain: Ended,
+                stopped: false,
+                line: "Words not compared · The server shows their notebook as closed",
+                to_line: "Ask for their new card · no private note yet",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 5,
+                    name_len: 4,
+                },
+                compared: Compared,
+                chain: Checked,
+                stopped: true,
+                line: "Their next card was not accepted",
+                to_line: "Their next card was not accepted",
+            },
+        ],
         empty: NbkNotice {
             title: "",
             text: "",
             button: "",
             way_out: Nothing,
         },
-        add_button: "",
+        add_button: "Add contact",
     },
     nbk_add_contact: NbkAddContactView {
         whose: None,
@@ -1894,6 +1967,10 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -1957,3 +2034,5 @@ cost: "Stays in your notebook"
 says: "Not private yet. There is no contact card of Ben that can be used."
 says: "You do not have the contact card of Ben, so a private note is not possible yet."
 says: "There is no contact card of Ben to lock it for. If you make it public, anyone can read it, forever."
+says: "You need the contact card of Ben first."
+says: "You do not have Ben’s contact card."

@@ -1361,6 +1361,13 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1421,6 +1428,10 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1449,13 +1460,14 @@ Views {
         text: "The server has it. It is safe when it is in a block.",
         again_button: "",
         faster_button: "Speed up",
+        what_line_len: 19,
     },
     nbk_faster: NbkFasterView {
         number: 0,
         name: "",
         id: "",
         what: None,
-        what_line: "",
+        what_line_len: 0,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -1479,6 +1491,12 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1837,6 +1855,10 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -1891,3 +1913,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
+says: "Private note to Ana"

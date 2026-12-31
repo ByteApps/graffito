@@ -43,13 +43,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,11 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.byteapps.graffito.Ids
-import com.byteapps.graffito.ui.HoldSecure
 import com.byteapps.graffito.ui.LocalOverlaySecurity
 import com.byteapps.graffito.ui.MainButton
 import com.byteapps.graffito.ui.MainFab
@@ -104,51 +96,11 @@ import uniffi.graffito_shell.Route
  * it last showed ([rememberDrawn]), and nothing on it does anything. If it was kept out of screenshots, it stays so until it
  * is gone, also when the text goes first: the window would be open again before the frame without the text is on the screen.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NbkNotebookScreen(view: NbkView, dispatch: (Action) -> Unit, secureWindow: SecureWindow, onBack: () -> Unit, leaving: Boolean = false) {
-    val drawn = rememberDrawn(view, leaving)
-    // By what is drawn, not by what the shell has now.
-    val private = drawn.showsPrivateText
-    // No state, so a write draws nothing again. Right only because all that matters here comes in as a parameter.
-    val held = remember { booleanArrayOf(false) }
-    val hold = private || (leaving && held[0])
-    SideEffect { held[0] = hold }
-    if (hold) HoldSecure(secureWindow)
-    val security = LocalOverlaySecurity.current
-    CompositionLocalProvider(LocalOverlaySecurity provides security.copy(overSecureScreen = security.overSecureScreen || hold)) {
-        // One call for both, so that a page that comes back is the same page.
+fun NbkNotebookScreen(view: NbkView, dispatch: (Action) -> Unit, secureWindow: SecureWindow, onBack: () -> Unit, leaving: Boolean = false) =
+    NbkPage(view, leaving, secureWindow, mayStillShow = { mayStillShow(it, view) }, isPrivate = { it.showsPrivateText }) { drawn ->
         NotebookPage(drawn, if (leaving) NOTHING_SENT else dispatch, if (leaving) ({}) else onBack)
     }
-}
-
-private val NOTHING_SENT: (Action) -> Unit = {}
-
-/**
- * What the page draws: [live], and while it is [leaving] the view it drew last, as long as [mayStillShow] allows it and
- * the app is in front. That view is only in this composition. Once it is dropped it does not come back.
- */
-@Composable
-private fun rememberDrawn(live: NbkView, leaving: Boolean): NbkView {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var last by remember { mutableStateOf<NbkView?>(null, referentialEqualityPolicy()) }
-    var inFront by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-    // Not left to the views: the shell hears of it only when the activity stops, and from then on nothing is composed.
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> inFront = true
-                Lifecycle.Event.ON_PAUSE -> { inFront = false; last = null }
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); last = null }
-    }
-    val kept = if (leaving && inFront) last?.takeIf { mayStillShow(it, live) } else null
-    SideEffect { last = if (leaving) kept else live.takeIf { inFront } }
-    return kept ?: live
-}
 
 /**
  * Whether a page that is leaving may still draw [last], now that the shell has [live]. The shell's state decides: a lock,
@@ -169,7 +121,8 @@ internal fun mayStillShow(last: NbkView, live: NbkView): Boolean {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -> Unit) {
-    fun send(a: NbkAction) = dispatch(Action.Nbk(a))
+    // Not a function: see [NbkWriteScreen].
+    val send = { a: NbkAction -> dispatch(Action.Nbk(a)) }
     var menu by remember { mutableStateOf(false) }
     var titleCut by remember(view.name) { mutableStateOf(false) }
     // What a question is about is fixed when it is asked, so the answer is about what was seen.
@@ -272,13 +225,13 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                     NbkNoticeCard(notice, Ids.nbkWaitsFor(i), wayOutTag(notice.wayOut, view.number)) { wayOut(notice.wayOut) }
                 }
                 itemsIndexed(view.waiting, key = { _, w -> "waiting-${w.id}" }) { _, waiting ->
-                    WaitingCard(waiting, ::send) { givingUp = waiting }
+                    WaitingCard(waiting, send) { givingUp = waiting }
                 }
                 if (centred) item("block") {
                     NbkNoticeBlock(block, Ids.NBK_STATUS, wayOutTag(block.wayOut, view.number), working) { wayOut(block.wayOut) }
                 }
                 itemsIndexed(view.notes, key = { i, n -> "note-$i-${n.id}" }) { _, note ->
-                    NoteRow(note, ::send)
+                    NoteRow(note, send)
                     HorizontalDivider()
                 }
             }
@@ -329,7 +282,7 @@ private fun BitcoinCard(view: NbkView, offersAdd: Boolean, onAdd: () -> Unit) {
 }
 
 @Composable
-private fun PaidLines(paid: List<NbkPaid>) {
+internal fun PaidLines(paid: List<NbkPaid>) {
     for (p in paid) {
         // An address that ends the shell's line stands under its words, in groups of four.
         if (p.person == null && p.address.isNotEmpty() && p.line.endsWith(p.address)) {

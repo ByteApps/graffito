@@ -1361,6 +1361,13 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1382,7 +1389,7 @@ Views {
         permanent: "This is permanent. Nobody can take it back.",
         costs: NbkCosts {
             fee: Some(
-                6194,
+                6760,
             ),
             fee_per_kvb: Some(
                 2000,
@@ -1391,35 +1398,39 @@ Views {
                 294,
             ),
             total: Some(
-                6488,
+                7054,
             ),
             stays: Some(
-                17812,
+                17246,
             ),
             lines: [
                 NbkCostLine {
                     kind: NetworkFee,
                     label_len: 11,
-                    amount: "6,194 sats",
+                    amount: "6,760 sats",
                     fiat: "",
+                    detail: "3,186 sats of it are for your contact card.",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 11,
                     amount: "294 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
-                    amount: "6,488 sats",
+                    amount: "7,054 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
-                    amount: "17,812 sats",
+                    amount: "17,246 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1775,6 +1786,26 @@ Views {
                 line_len: 18,
             },
             NbkOutput {
+                role: Data {
+                    bytes: Some(
+                        80,
+                    ),
+                },
+                sats: 0,
+                address_len: 0,
+                line_len: 18,
+            },
+            NbkOutput {
+                role: Data {
+                    bytes: Some(
+                        80,
+                    ),
+                },
+                sats: 0,
+                address_len: 0,
+                line_len: 18,
+            },
+            NbkOutput {
                 role: Recipient {
                     name_len: Some(
                         3,
@@ -1786,19 +1817,21 @@ Views {
             },
             NbkOutput {
                 role: Change,
-                sats: 17812,
+                sats: 17246,
                 address_len: 44,
                 line_len: 33,
             },
         ],
-        vsize: 3097,
+        vsize: 3380,
         lock_time: Nothing,
-        details_line: "1 in, 36 out",
+        details_line: "1 in, 38 out",
         warnings: [],
-        first: No,
+        first: Yes {
+            later: None,
+        },
         first_note: NbkNotice {
             title: "",
-            text_len: 0,
+            text_len: 259,
             button: "",
             way_out: Nothing,
         },
@@ -1826,6 +1859,10 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1838,13 +1875,14 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
         name: "",
         id: "",
         what: None,
-        what_line: "",
+        what_line_len: 0,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -1868,6 +1906,12 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -2226,6 +2270,10 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -2314,10 +2362,13 @@ output: "The note, 80 bytes" / ""
 output: "The note, 80 bytes" / ""
 output: "The note, 80 bytes" / ""
 output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
+output: "The note, 80 bytes" / ""
 output: "294 sats to Ana" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
-output: "17,812 sats back to this notebook" / "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh"
+output: "17,246 sats back to this notebook" / "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh"
 cost: "Network fee"
 cost: "Sent to Ana"
 cost: "Total"
 cost: "Stays in your notebook"
 says: "Private note to Ana. Only you and Ana can read it."
+says: "This note also carries what Ana needs to read your notes, so it costs more. Later ones cost less. Later notes to Ana reuse one key from this note. If someone else gets that key or opens this note, they can read all later notes to Ana until the key is renewed."

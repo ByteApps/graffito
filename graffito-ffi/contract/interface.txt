@@ -290,6 +290,9 @@ record NbkAddContactView
   without_text: String
   leave_button: String
   notice: NbkNotice
+record NbkAddressRefused
+  count: u32
+  text: String
 record NbkAnswerButton
   answer: NbkAnswer
   label: String
@@ -391,6 +394,7 @@ record NbkContactRow
   chain: NbkContactChain
   stopped: bool
   line: String
+  to_line: String
 record NbkContactView
   person: Option<NbkPerson>
   fields: NbkFields
@@ -422,6 +426,7 @@ record NbkCostLine
   label: String
   amount: String
   fiat: String
+  detail: String
 record NbkCosts
   fee: Option<u64>
   fee_per_kvb: Option<u64>
@@ -446,6 +451,12 @@ record NbkFasterView
   can_review: bool
   refused: Option<NbkRefused>
   refused_notice: NbkNotice
+  refused_short: String
+  speeds: Vec<NbkFeeSpeed>
+  fee_hint: String
+  costs_title: String
+  back_button: String
+  speed_rates: Vec<NbkSpeedRate>
 record NbkIncoming
   id: String
   sats: u64
@@ -612,6 +623,7 @@ record NbkRecipient
   card: NbkHasCard
   sats: u64
   used_before: bool
+  card_text: String
 record NbkRecordCardView
   number: u32
   name: String
@@ -670,6 +682,10 @@ record NbkReviewView
   refused: Option<NbkRefused>
   refused_notice: NbkNotice
   question: NbkQuestion
+  refused_short: String
+  back_button: String
+  text_missing: String
+  what_text: String
 record NbkRow
   number: u32
   name: String
@@ -692,6 +708,10 @@ record NbkSentView
   text: String
   again_button: String
   faster_button: String
+  what_line: String
+record NbkSpeedRate
+  speed: NbkFeeSpeed
+  per_kvb: u64
 record NbkStayingCoin
   sats: u64
   why: NbkWhyStays
@@ -748,6 +768,7 @@ record NbkWarning
   why: NbkWarn
   title: String
   text: String
+  button: String
 record NbkWriteView
   number: u32
   name: String
@@ -776,6 +797,10 @@ record NbkWriteView
   refused: Option<NbkRefused>
   refused_notice: NbkNotice
   question: NbkQuestion
+  refused_short: String
+  private_off: String
+  address_refused: NbkAddressRefused
+  speed_rates: Vec<NbkSpeedRate>
 record NoteItem
   id: String
   title: String

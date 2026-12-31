@@ -190,6 +190,7 @@ nbk.card-notice
 nbk.card-qr
 nbk.card-settings
 nbk.card-text
+nbk.change-fee
 nbk.close-address
 nbk.close-notebook
 nbk.close-to-address
@@ -210,6 +211,7 @@ nbk.fee-rate
 nbk.fee-speed
 nbk.first-note
 nbk.give-up
+nbk.go-back
 nbk.input.<n>
 nbk.let-go-missing
 nbk.look-at-sender-card

@@ -1,6 +1,9 @@
 package com.byteapps.graffito.ui.screens.nbk
 
 import com.byteapps.graffito.Ids
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -8,11 +11,19 @@ import java.util.Locale
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkCardForm
+import uniffi.graffito_shell.NbkFeeSpeed
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkNotice
+import uniffi.graffito_shell.NbkPasswordCost
+import uniffi.graffito_shell.NbkReaders
 import uniffi.graffito_shell.NbkRow
+import uniffi.graffito_shell.NbkSent
 import uniffi.graffito_shell.NbkStatus
+import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.NbkWayOut
 import uniffi.graffito_shell.NbkWhichCard
+import uniffi.graffito_shell.NbkWhyStays
+import uniffi.graffito_shell.UiAction
 
 /**
  * What a notice's button sends at once. Null: it has no button, or it asks something first ([NbkWayOut.LOOK_AT_LOST],
@@ -64,3 +75,100 @@ fun formatBlockTime(unix: ULong, nowMs: Long, zone: ZoneId, is24Hour: Boolean, l
     val clock = if (is24Hour) "HH:mm" else "h:mm a"
     return DateTimeFormatter.ofPattern("$day, $clock", locale).format(time)
 }
+
+// --- writing, reviewing, sending ---
+
+/**
+ * What the button of a notice does on a page over the notebook. What was lost and a card without a name are looked at on
+ * the notebook's own page, so there the way is back.
+ */
+fun wayOutFromPage(way: NbkWayOut, number: UInt): Action? = when (way) {
+    NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD -> Action.Ui(UiAction.NavBack)
+    else -> wayOutAction(way, number)
+}
+
+/**
+ * A typed fee, in sat/vB with a point or a comma, as sats for 1,000 vB; rounded up, so that it is never less than what was
+ * typed. 0 for what is no number: the shell refuses that, and the fee typed before does not stay chosen.
+ */
+fun typedRate(text: String): ULong {
+    val typed = text.trim().replace(',', '.')
+    if (!Regex("[0-9]{1,18}([.][0-9]{0,18})?|[.][0-9]{1,18}").matches(typed)) return 0uL
+    val perKvb = BigDecimal(typed).movePointRight(3).setScale(0, RoundingMode.UP).toBigInteger()
+    return perKvb.min(BigInteger.valueOf(Long.MAX_VALUE)).toLong().toULong()
+}
+
+/** Typed sats. 0 for nothing; what is too long for a number is as many as there can be, which the shell refuses. */
+fun typedSats(text: String): ULong = when {
+    text.isEmpty() || !text.all { it in '0'..'9' } -> 0uL
+    else -> text.toULongOrNull() ?: ULong.MAX_VALUE
+}
+
+/** What the field of an own fee has at first: the rate that is chosen, as it is typed. */
+fun rateToType(perKvb: ULong?): String =
+    if (perKvb == null) "" else BigDecimal(BigInteger(perKvb.toString())).movePointLeft(3).stripTrailingZeros().toPlainString()
+
+/** "2.5 sat/vB", as the shell's `rate`: rounded up to a tenth, so that a least rate is enough. */
+fun rateLine(perKvb: ULong): String {
+    val tenths = perKvb / 100uL + if (perKvb % 100uL == 0uL) 0uL else 1uL
+    val whole = grouped(tenths / 10uL)
+    return if (tenths % 10uL == 0uL) "$whole sat/vB" else "$whole.${tenths % 10uL} sat/vB"
+}
+
+/** "632 sats", as the shell's `sats`. */
+fun satsLine(sats: ULong): String = if (sats == 1uL) "1 sat" else "${grouped(sats)} sats"
+
+/** "231,500" */
+fun grouped(n: ULong) = n.toString().reversed().chunked(3).joinToString(",").reversed()
+
+// The labels of the choices that the views have as a value only. They are the shell's (`copy/notebooks_write.rs`), and
+// `NbkLogicTest` holds them to it.
+
+fun speedLabel(speed: NbkFeeSpeed): String = when (speed) {
+    NbkFeeSpeed.ECONOMY -> "Economy"
+    NbkFeeSpeed.NORMAL -> "Normal"
+    NbkFeeSpeed.FAST -> "Fast"
+    NbkFeeSpeed.CUSTOM -> "Custom"
+}
+
+fun strengthLabel(cost: NbkPasswordCost): String = when (cost) {
+    NbkPasswordCost.STANDARD -> "Standard"
+    NbkPasswordCost.STRONG -> "Strong"
+    NbkPasswordCost.MAXIMUM -> "Maximum"
+}
+
+fun whyStaysLabel(why: NbkWhyStays): String = when (why) {
+    NbkWhyStays.TOO_SMALL -> "Costs more than it brings"
+    NbkWhyStays.NOT_IN_A_BLOCK -> "Waits for a block"
+    NbkWhyStays.TOO_MANY -> "Too many pieces for one transaction"
+    NbkWhyStays.BEING_SPENT -> "Used by something that waits"
+    NbkWhyStays.LATER_CARD -> "Came in through a later contact card"
+    NbkWhyStays.ONLY_AT_THE_END -> "Leaves when you close the notebook"
+}
+
+/** What was sent, in the words of the notebook's page. */
+fun sentLabel(what: NbkSent): String = when (what) {
+    is NbkSent.Public -> "Public note"
+    is NbkSent.ToContacts -> "Private note"
+    is NbkSent.Myself -> "Private note to yourself"
+    is NbkSent.Card, is NbkSent.CardHash -> "Your contact card"
+    is NbkSent.Payment -> "Payment"
+    is NbkSent.End -> "Closing this notebook"
+}
+
+/** "Private · Normal fee", under "Options". */
+fun optionsLine(readers: NbkReaders, speed: NbkFeeSpeed): String {
+    val who = when (readers) {
+        NbkReaders.NOT_CHOSEN -> ""
+        NbkReaders.EVERYONE -> "Public · "
+        NbkReaders.CONTACTS, NbkReaders.MYSELF -> "Private · "
+    }
+    return "$who${speedLabel(speed)} fee"
+}
+
+/**
+ * Whether a page about the notebook [number], named [name], that is leaving may still draw what it drew last. After a send
+ * its view is empty, as after a lock; the notebook tells the two apart ([mayStillShow]).
+ */
+internal fun notebookIsOpen(notebook: NbkView, number: UInt, name: String): Boolean =
+    notebook.status !is NbkStatus.NotReadable && notebook.status !is NbkStatus.NotAsked && notebook.number == number && notebook.name == name
