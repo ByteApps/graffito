@@ -76,6 +76,7 @@ import uniffi.graffito_shell.NbkNew
 import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkRow
 import uniffi.graffito_shell.NbkStatus
+import uniffi.graffito_shell.NbkWhyNoNew
 import uniffi.graffito_shell.Route
 
 /**
@@ -94,7 +95,6 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
-    var naming by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     // The list keeps its first row in place, so a message that comes over it would be out of sight.
     // No state, so a write draws nothing again. Right only because [status] comes in as a parameter.
@@ -107,6 +107,9 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
     val busy = view.status is NbkStatus.Searching
     val (refreshing, startRefresh) = rememberRefreshing(busy)
     val ready = view.newNotebook is NbkNew.Ready
+    // The shell makes one only while it is ready. A search makes it wait, as after each rotation; all else ends the question.
+    val soon = view.newNotebook == NbkNew.Refused(NbkWhyNoNew.STILL_SEARCHING)
+    var naming by rememberAsked(ready || soon)
     val large = LocalDensity.current.fontScale >= 1.5f
     val compactFab = list.canScrollBackward || large
     val rows = view.rows.filter { it.name.contains(query, ignoreCase = true) || it.snippet.contains(query, ignoreCase = true) }
@@ -180,9 +183,8 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
             }
         }
     }
-    // The shell counts it only while it is ready, so the question goes when that ends.
-    if (naming && ready) NbkNameDialog(
-        "New notebook", "", "Create", Ids.NBK_CREATE, allowEmpty = true,
+    if (naming && (ready || soon)) NbkNameDialog(
+        "New notebook", if (soon) view.newText else "", "Create", Ids.NBK_CREATE, allowEmpty = true, waits = soon,
         onConfirm = { naming = false; send(NbkAction.Create(it)) }, onDismiss = { naming = false },
     )
 }
@@ -203,7 +205,7 @@ private fun NewNotebookBar(view: NbkListView, showsReason: Boolean) {
     }
 }
 
-/** "24,300 sats · 12 notes": at a large font it breaks between the two, not inside a number. */
+/** "24,300 sats · 12 notes": at a large font it breaks between the two, and the highest amount also before "sats", not inside a number. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BitcoinAndNotes(line: String) {

@@ -51,7 +51,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -176,8 +175,9 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
     // What a question is about is fixed when it is asked, so the answer is about what was seen.
     var givingUp by remember { mutableStateOf<NbkWaiting?>(null) }
     var lettingGo by remember { mutableStateOf<LetGoQuestion?>(null) }
-    var naming by rememberSaveable { mutableStateOf(false) }
-    var lookingAtLost by rememberSaveable { mutableStateOf(false) }
+    val nameCard = view.waitsFor.map { it.notice }.firstOrNull { it.wayOut == NbkWayOut.NAME_CARD }
+    var naming by rememberAsked(nameCard != null)
+    var lookingAtLost by rememberAsked(view.lost.isNotEmpty())
     val busy = view.status is NbkStatus.Searching
     // Its files are being opened: a bar as while it is searched, but not something a pull would end.
     val working = busy || view.status == NbkStatus.NotReadable(NbkNotReadable.OPENING)
@@ -294,13 +294,10 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
             onConfirm = { lettingGo = null; send(NbkAction.LetGoMissing(asked.steps, asked.cards)) }, onDismiss = { lettingGo = null },
         )
     }
-    if (naming) {
-        val notice = view.waitsFor.map { it.notice }.firstOrNull { it.wayOut == NbkWayOut.NAME_CARD }
-        if (notice != null) NbkNameDialog(
-            notice.title, notice.text, "Save", Ids.NBK_NAME_CARD, allowEmpty = false,
-            onConfirm = { naming = false; send(NbkAction.NameCard(it)) }, onDismiss = { naming = false },
-        )
-    }
+    if (naming && nameCard != null) NbkNameDialog(
+        nameCard.title, nameCard.text, "Save", Ids.NBK_NAME_CARD, allowEmpty = false,
+        onConfirm = { naming = false; send(NbkAction.NameCard(it)) }, onDismiss = { naming = false },
+    )
     if (lookingAtLost && view.lost.isNotEmpty()) LostSheet(view, onClose = { lookingAtLost = false }) { seen ->
         lookingAtLost = false
         send(NbkAction.ToldOfLost(seen))

@@ -59,6 +59,19 @@ abstract class NbkLargeFontTest {
         rule.waitForIdle()
     }
 
+    protected fun dialogs() = rule.onAllNodes(isDialog()).fetchSemanticsNodes().size
+
+    /** What the user opened goes with [ended], and does not come back by itself with [again]. */
+    protected fun goesForGood(what: String, ended: NbkShown, again: NbkShown, shown: () -> Boolean) {
+        assertTrue("$what is open", shown())
+        s.show(ended)
+        rule.waitUntil(WAIT_MS) { !shown() }
+        s.clear()
+        s.show(again)
+        assertTrue("$what came back by itself", !shown())
+        assertTrue("sent ${s.actions()}", s.actions().isEmpty())
+    }
+
     /** At the end of the page, [last] is wholly in view and no floating button is over it. */
     protected fun assertLastIsFree(last: SemanticsMatcher, fab: String? = null) {
         s.reach(last)

@@ -142,6 +142,23 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
         s.tap(tag(Ids.NBK_TOLD_OF_LOST) and inSheet(), NbkAction.ToldOfLost(v.lost.map { it.id }))
     }
 
+    @Test fun theSheetOfLostThingsGoesWithThem() {
+        val v = launch("nbk-notebook-lost")
+        s.tap(tagIn(Ids.NBK_TOLD_OF_LOST, Ids.nbkWaitsFor(0)))
+        val none = v.copy(notebook = v.notebook.copy(lost = emptyList(), waitsFor = v.notebook.waitsFor.filter { it.notice.wayOut != NbkWayOut.LOOK_AT_LOST }))
+        val other = v.copy(notebook = v.notebook.copy(lost = listOf(v.notebook.lost.first().copy(id = "ff".repeat(32), whatLine = "Another one"))))
+        goesForGood("the sheet", none, other) { rule.onAllNodes(tag(Ids.NBK_TOLD_OF_LOST) and inSheet()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun theQuestionForTheCardsNameGoesWithItsNotice() {
+        val v = launch("nbk-notebook-waits-cards")
+        val i = v.notebook.waitsFor.indexOfFirst { it.notice.wayOut == NbkWayOut.NAME_CARD }
+        s.tap(tagIn(Ids.NBK_NAME_CARD, Ids.nbkWaitsFor(i)))
+        type("Mia")
+        val none = v.copy(notebook = v.notebook.copy(waitsFor = v.notebook.waitsFor.filterIndexed { at, _ -> at != i }))
+        goesForGood("the question for the card's name", none, v) { dialogs() > 0 }
+    }
+
     @Test fun goneAndMissingThings() {
         val gone = launch("nbk-notebook-cards-gone").notebook
         rule.onNodeWithText(gone.goneCardsTitle).assertExists()
