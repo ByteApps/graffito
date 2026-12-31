@@ -1131,6 +1131,7 @@ Views {
                 place_line: "Pending",
                 block_time: None,
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "a345019260997500db0a180a479ea36f08c88934740e0c9eaf8093ed2805e7d8",
@@ -1163,6 +1164,7 @@ Views {
                     1798380300,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "db0a180a479ea36f08c88934740e0c9eaf8093ed2805e7d8763879639cb6d40a",
@@ -1193,6 +1195,7 @@ Views {
                     1798370400,
                 ),
                 unread: true,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "08c88934740e0c9eaf8093ed2805e7d8763879639cb6d40aacbcf8a8c3564c64",
@@ -1214,6 +1217,7 @@ Views {
                     1798315320,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "af8093ed2805e7d8763879639cb6d40aacbcf8a8c3564c6485696ab3979f5308",
@@ -1244,6 +1248,7 @@ Views {
                     1798303500,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
             NbkNote {
                 id: "763879639cb6d40aacbcf8a8c3564c6485696ab3979f530803df9ec472ee2938",
@@ -1265,6 +1270,7 @@ Views {
                     1798135920,
                 ),
                 unread: false,
+                row_detail_len: 0,
             },
         ],
         empty: NbkNotice {
@@ -1284,7 +1290,12 @@ Views {
             steps: [],
             cards: [],
             text: "",
+            title: "",
+            step_lines: [],
+            ask_title: "",
+            ask_text: "",
         },
+        gone_cards_title: "",
     },
     nbk_add_bitcoin: NbkAddBitcoinView {
         number: 0,
@@ -1787,6 +1798,7 @@ Views {
             place_line: "",
             block_time: None,
             unread: false,
+            row_detail_len: 0,
         },
         compared: NoContact,
         compare_button: "",

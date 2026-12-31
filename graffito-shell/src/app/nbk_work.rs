@@ -64,7 +64,8 @@ const TRIES: usize = 3;
 /// makes up payments could add them for ever, and each one stays, with its cards to make at every
 /// unlock.
 pub(super) const NEW_ONES: u32 = if cfg!(test) { 4 } else { 20 };
-/// How often a refresh goes on with the received notes that it did not get to.
+/// How often a refresh goes on with the received notes that it did not get to. Then the lane is free for
+/// other scans, and the shell starts the next one ([`State::go_on_with_notes`]).
 const ROUNDS: usize = 8;
 
 /// One write of a job, or the erase: whoever has this saw whether the job still counts.
@@ -974,6 +975,7 @@ impl Open {
         *known = None; // it is of the scan before
         let Some(scan) = &*last else { return Err(Trouble::Over) };
         before.iter().chain([scan]).for_each(|scan| blocks.saw(scan));
+        not_there.keep_what(before.as_ref(), scan, keys.notebook());
         let answers = answers(&net, server, book, scan, before.as_ref(), blocks).map_err(|why| self.failed(why))?;
         not_there.sent = answers.iter().filter(|(_, answer)| *answer == Answer::NotKnown).map(|(id, _)| *id).collect();
         or_shown(book.answer(keys, &answers), &mut refused)?;

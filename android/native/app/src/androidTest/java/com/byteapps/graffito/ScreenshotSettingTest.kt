@@ -49,13 +49,13 @@ class ScreenshotSettingTest {
         return lp.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
     }
 
-    /** Screens that hold secrets: recovery words, key import, quiz, dice, a private note, an imported quantum private key. */
-    private val secretFixtures = listOf("import-key", "quiz", "backup-words", "dice", "note", "modal-pq-imported-private")
+    /** Screens that hold secrets: recovery words, key import, quiz, dice, a private note, a new notebook with one, an imported quantum private key. */
+    private val secretFixtures = listOf("import-key", "quiz", "backup-words", "dice", "note", "nbk-notebook", "modal-pq-imported-private")
 
     /** The screen each secret fixture lands on (the pq modal sits over the quantum keys screen). */
     private val fixtureRoute = mapOf(
         "import-key" to Route.IMPORT_KEY, "quiz" to Route.QUIZ, "backup-words" to Route.BACKUP_WORDS,
-        "dice" to Route.DICE, "note" to Route.NOTE, "modal-pq-imported-private" to Route.QUANTUM_KEYS,
+        "dice" to Route.DICE, "note" to Route.NOTE, "nbk-notebook" to Route.NBK_NOTEBOOK, "modal-pq-imported-private" to Route.QUANTUM_KEYS,
     )
 
     /** The non-secret fixture loaded between secret ones, so no fixture inherits the previous one's flag. */
