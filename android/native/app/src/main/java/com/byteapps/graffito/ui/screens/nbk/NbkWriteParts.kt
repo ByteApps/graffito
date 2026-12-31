@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
+import com.byteapps.graffito.ui.ExcludeFromAutofill
 import com.byteapps.graffito.ui.LocalOverlaySecurity
 import com.byteapps.graffito.ui.MainButton
 import com.byteapps.graffito.ui.screens.PinnedBar
@@ -77,6 +78,7 @@ import uniffi.graffito_shell.NbkCosts
 import uniffi.graffito_shell.NbkFeeSpeed
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkQuestion
+import uniffi.graffito_shell.NbkSpeedRate
 import uniffi.graffito_shell.NbkWarning
 
 // What the pages of writing, of the review and of a higher fee have in common.
@@ -178,22 +180,27 @@ internal fun NbkChoice(title: String, line: String, chosen: Boolean, tag: String
 }
 
 private val RATE_SAVER = OfThisProcess("")
+private val TOUCHED_SAVER = OfThisProcess(false)
 
 /**
- * How fast, of [speeds], and with "Custom" the fee as typed. [perKvb]: of the choice; it is shown at the choice. Under the field stands
- * the [hint], which says the least that is taken, or without one the [refusal] of what was typed.
+ * How fast, of [speeds], each with what it is now ([rates]), and with "Custom" the fee as typed. [perKvb]: of the choice. Under the field
+ * stands the [hint], which says the least that is taken, or without one the [refusal] of what was typed. Until something is typed the field
+ * follows the shell. [of]: the note it is about, so that what was typed for another one does not stay.
  */
 @Composable
-internal fun NbkFeeChoice(speeds: List<NbkFeeSpeed>, speed: NbkFeeSpeed, perKvb: ULong?, hint: String, refusal: String, send: (NbkAction) -> Unit) {
+internal fun NbkFeeChoice(speeds: List<NbkFeeSpeed>, speed: NbkFeeSpeed, rates: List<NbkSpeedRate>, perKvb: ULong?, hint: String, refusal: String, send: (NbkAction) -> Unit, of: String = "") {
     Column(Modifier.fillMaxWidth().selectableGroup()) {
         for (one in speeds) {
-            NbkChoice(speedLabel(one), if (one == speed && perKvb != null) rateLine(perKvb) else "", one == speed, Ids.NBK_FEE_SPEED) { send(NbkAction.FeeSpeed(one)) }
+            val rate = if (one == speed && perKvb != null) perKvb else rates.firstOrNull { it.speed == one }?.perKvb
+            NbkChoice(speedLabel(one), rate?.let(::rateLine) ?: "", one == speed, Ids.NBK_FEE_SPEED) { send(NbkAction.FeeSpeed(one)) }
         }
     }
     if (speed == NbkFeeSpeed.CUSTOM) {
-        var typed by rememberSaveable(stateSaver = RATE_SAVER) { mutableStateOf(rateToType(perKvb)) }
+        var touched by rememberSaveable(of, stateSaver = TOUCHED_SAVER) { mutableStateOf(false) }
+        var typed by rememberSaveable(of, stateSaver = RATE_SAVER) { mutableStateOf("") }
+        val shown = if (touched) typed else rateToType(perKvb)
         OutlinedTextField(
-            typed, { if (it != typed) { typed = it; send(NbkAction.FeeRate(typedRate(it))) } },
+            shown, { if (it != shown) { touched = true; typed = it; send(NbkAction.FeeRate(typedRate(it))) } },
             Modifier.fillMaxWidth().testTag(Ids.NBK_FEE_RATE), label = { Text("Fee in sat/vB") }, singleLine = true,
             isError = refusal.isNotEmpty(),
             supportingText = hint.ifEmpty { refusal }.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
@@ -243,15 +250,18 @@ internal fun NbkReasonCard(notice: NbkNotice, onButton: () -> Unit) {
     if (notice.title.isNotEmpty()) NbkNoticeCard(notice, Ids.NBK_STATUS, wayOutTag(notice.wayOut, 0u), onButton = onButton)
 }
 
-/** Everything over a page that is more than a question: its [content] scrolls, and the capture rules of the page hold for it. */
+/** Everything over a page that is more than a question: its [content] scrolls, and the capture rules of the page hold for it. [secret]: a key could
+ * be typed or pasted into it, so it is hidden from capture over every page, and from autofill. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NbkSheet(title: String, onClose: () -> Unit, tag: String = "", content: @Composable ColumnScope.() -> Unit) {
+internal fun NbkSheet(title: String, onClose: () -> Unit, tag: String = "", secret: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = ModalBottomSheetProperties(securePolicy = LocalOverlaySecurity.current.policy()),
+        properties = ModalBottomSheetProperties(securePolicy = LocalOverlaySecurity.current.policy(always = secret)),
     ) {
+        // The window of the sheet, not that of the page.
+        if (secret) ExcludeFromAutofill()
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = screenMargin()).padding(bottom = 16.dp)
                 .then(if (tag.isEmpty()) Modifier else Modifier.testTag(tag)),

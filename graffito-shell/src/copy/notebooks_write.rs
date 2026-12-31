@@ -16,6 +16,10 @@ pub const EXACTLY_THIS: &str = "Anyone will see exactly this";
 pub const ASK_FOR_CARD: &str = "Ask for their card";
 pub const SEND_AGAIN: &str = "Send again";
 pub const SPEED_UP: &str = "Speed up";
+pub const CHECK_AGAIN: &str = "Check again";
+/// Under the field of an address, about the one that was given last. Never with what was typed.
+pub const ADDRESS_NOT_USABLE: &str = "This address cannot be paid. Check it.";
+pub const ADDRESS_IS_THERE: &str = "This address is in the list already.";
 pub const CHANGE_FEE: &str = "Change fee";
 pub const BACK_TO_NOTEBOOK: &str = "Back to notebook";
 /// Beside a button that is off: [`text_missing`] says it at the place of the text.
@@ -56,31 +60,30 @@ pub fn readers_line(readers: NbkReaders, to: &[String], unlocked: &[String]) -> 
 }
 
 /// `without`: the recipients without a contact card. `to_compare`: those whose new card was not
-/// compared yet.
-pub fn readers_detail(readers: NbkReaders, without: &[String], to_compare: &[String]) -> String {
+/// compared yet. `to_ask`: those whose card is not used any more, and of whom there is no new one.
+pub fn readers_detail(readers: NbkReaders, without: &[String], to_compare: &[String], to_ask: &[String]) -> String {
     if readers != NbkReaders::Everyone {
         return String::new();
     }
     let whose = |all: &[String]| names(&all.iter().map(|n| format!("{n}’s")).collect::<Vec<_>>());
     let card = |all: &[String]| if all.len() == 1 { "contact card" } else { "contact cards" };
-    match (without, to_compare) {
-        ([], []) => String::new(),
-        (no, []) => format!("You do not have {} {}, so a private note is not possible yet.", whose(no), card(no)),
-        ([], new) => format!("You have not compared {} new {}, so a private note is not possible yet.", whose(new), card(new)),
-        (no, new) => format!(
-            "You do not have {} {} and have not compared {} new {}, so a private note is not possible yet.",
-            whose(no), card(no), whose(new), card(new)
-        ),
-    }
+    let why = |all: &[String], what: &str| (!all.is_empty()).then(|| format!("{what} {}", card(all)));
+    let all: Vec<String> = [
+        why(without, &format!("do not have {}", whose(without))),
+        why(to_compare, &format!("have not compared {} new", whose(to_compare))),
+        why(to_ask, &format!("need {} new", whose(to_ask))),
+    ].into_iter().flatten().collect();
+    if all.is_empty() { String::new() } else { format!("You {}, so a private note is not possible yet.", names(&all)) }
 }
 
 /// Beside "Private" while it cannot be chosen, in one line. Empty: it can be.
-pub fn private_off(without: &[String], to_compare: &[String]) -> String {
+pub fn private_off(without: &[String], to_compare: &[String], to_ask: &[String]) -> String {
     let whose = |all: &[String]| names(&all.iter().map(|n| format!("{n}’s")).collect::<Vec<_>>());
     let card = |all: &[String]| if all.len() == 1 { "contact card" } else { "contact cards" };
     let no = if without.is_empty() { String::new() } else { format!("You do not have {} {}.", whose(without), card(without)) };
     let new = if to_compare.is_empty() { String::new() } else { format!("You have not compared {} new {}.", whose(to_compare), card(to_compare)) };
-    [no, new].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ")
+    let ask = if to_ask.is_empty() { String::new() } else { new_card_of(to_ask) };
+    [no, new, ask].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// Under somebody who gets the note or could get it. Only without a card is a note public by itself:
@@ -93,14 +96,32 @@ pub fn recipient_card(card: NbkHasCard) -> &'static str {
     }
 }
 
-/// There is a card of `name`, and it is not used before the owner has compared it.
-pub fn compare_first(name: &str) -> NbkNotice {
+/// In place of [`recipient_card`] when the card of a contact is not used any more and there is no new one
+/// that could be compared.
+pub const ASK_FOR_NEW_CARD: &str = "Ask for their new card · no private note yet";
+
+/// The same with the names, where it is not said beside somebody.
+fn new_card_of(all: &[String]) -> String {
+    let whose = names(&all.iter().map(|n| format!("{n}’s")).collect::<Vec<_>>());
+    format!("Ask for {whose} new {} · no private note yet", if all.len() == 1 { "card" } else { "cards" })
+}
+
+/// There is a card of `name`, and it is not used before the owner has compared it. `to_ask`: there is no
+/// new one yet.
+pub fn compare_first(name: &str, to_ask: bool) -> NbkNotice {
+    if to_ask {
+        let text = format!("The contact card of {name} cannot be used now, so a private note is not possible yet.");
+        return notice("Ask for the new contact card first", &text, NbkWayOut::Nothing);
+    }
     let text = format!("You have not compared {name}’s new contact card, so a private note is not possible yet.");
     notice("Compare the contact card first", &text, NbkWayOut::Nothing)
 }
 
 /// [`compare_first`] in short.
-pub fn compare_first_short(name: &str) -> String {
+pub fn compare_first_short(name: &str, to_ask: bool) -> String {
+    if to_ask {
+        return new_card_of(&[name.to_string()]);
+    }
     format!("Compare {name}’s new contact card first.")
 }
 
@@ -240,8 +261,8 @@ pub fn refused(why: &NbkRefused, name: &str) -> NbkNotice {
         NbkRefused::TextTooLong => notice("Too long", "This note does not fit in one transaction. Make it shorter.", Nothing),
         NbkRefused::PasswordsDiffer => notice("", "Type the same password in both fields.", Nothing),
         NbkRefused::PasswordEmpty => notice("", "Type a password, or turn it off.", Nothing),
-        NbkRefused::NotebookWaits { why } => waits_for(*why, NbkStops::Everything).notice,
-        NbkRefused::OwnCardsWait { why } => waits_for(*why, NbkStops::PrivateNotes).notice,
+        NbkRefused::NotebookWaits { why } => check_again(*why, waits_for(*why, NbkStops::Everything).notice),
+        NbkRefused::OwnCardsWait { why } => check_again(*why, waits_for(*why, NbkStops::PrivateNotes).notice),
         NbkRefused::LookAgain => notice("This notebook has changed", "Look again before you send.", TryAgain),
         NbkRefused::RecordCardFirst => notice(
             "Your contact card has to be recorded again",
@@ -348,6 +369,13 @@ pub fn refused(why: &NbkRefused, name: &str) -> NbkNotice {
     }
 }
 
+/// The button of a notebook that waits for an answer of the server looks once more, and tries nothing that
+/// failed.
+fn check_again(why: NbkWhy, notice: NbkNotice) -> NbkNotice {
+    let waits = matches!(why, NbkWhy::SentNotFound | NbkWhy::SignatureWrong | NbkWhy::OrderNotKnown | NbkWhy::EarlierNotSure | NbkWhy::ServerProofWrong);
+    if waits { NbkNotice { button: CHECK_AGAIN.into(), ..notice } } else { notice }
+}
+
 /// Beside the button, in one line: what to do about it, and not only what is wrong. `name` as in
 /// [`refused`].
 pub fn refused_short(why: &NbkRefused, name: &str) -> String {
@@ -378,13 +406,13 @@ pub fn refused_short(why: &NbkRefused, name: &str) -> String {
         NbkRefused::AmountsTooHigh => "Choose fewer sats.".into(),
         NbkRefused::TooLarge => "The note is too large. Make it shorter.".into(),
         NbkRefused::ServerMissing => "The server did not answer everything. Try again.".into(),
-        NbkRefused::TooFarBack => "Your bitcoin could not be checked, so nothing was sent.".into(),
+        NbkRefused::TooFarBack => "Your bitcoin could not be checked, so there is no review.".into(),
         NbkRefused::NoRandomNumbers => "This device gave no random numbers. Try again.".into(),
         NbkRefused::NotEnoughMemory => "Close other apps, or choose a lower strength.".into(),
         NbkRefused::InABlock => "It is in a block already. Go back.".into(),
         NbkRefused::NotTheNewest | NbkRefused::NotFromHere | NbkRefused::NotReplaceable => "It cannot be sped up. Go back.".into(),
         NbkRefused::FeeTooLow { least } => format!("Choose at least {}.", rate(*least)),
-        NbkRefused::NotWhatWasMeant { .. } => "Nothing was sent. Go back and try again.".into(),
+        NbkRefused::NotWhatWasMeant { .. } => "Graffito made an error with this note. Change it and try again.".into(),
         NbkRefused::NotSigned | NbkRefused::ProgramError => "Close Graffito and open it again.".into(),
     }
 }
@@ -484,7 +512,8 @@ pub fn question(ask: NbkAsk, without: &[String]) -> NbkQuestion {
         NbkAsk::NoLongerPrivate => {
             let who = if without.is_empty() { "one of the recipients".into() } else { names(without) };
             let text = format!("There is no contact card of {who} to lock it for. If you make it public, anyone can read it, forever.");
-            ("This note is no longer private", text, &[KeepPrivate, AskForCard, MakePublic])
+            // `AskForCard` comes back when `NbkAction::AskForCard` does something.
+            ("This note is no longer private", text, &[KeepPrivate, MakePublic])
         }
         NbkAsk::FirstPublicNote => (
             "Your first public note",
@@ -516,24 +545,30 @@ fn earlier_key(password: bool) -> &'static str {
 /// So many names stand in the heading. All of them are in the line of the costs ([`costs`]).
 const NAMED: usize = 3;
 
+/// "Private note to Ana", also on the page after sending and on that of a higher fee. Who else could read
+/// it is said on the review ([`what_text`]), so these never say who alone can.
+pub fn private_note_to(to: &[String]) -> String {
+    if to.len() > NAMED { format!("Private note to {} people", to.len()) } else { format!("Private note to {}", names(to)) }
+}
+
+pub const PRIVATE_NOTE_TO_YOURSELF: &str = "Private note to yourself";
+
+/// "Only you and Ana can read it"
+fn only_they(to: &[String]) -> String {
+    format!("Only {} can read it", if to.len() > NAMED { "you and they".into() } else { you_and(to) })
+}
+
 /// `to`: the names out of the outputs, or the address in short where there is no name.
 pub fn what_line(what: &NbkWhat, to: &[String]) -> String {
-    let locked = |password: bool| if password { " They need the password too." } else { "" };
     match what {
         NbkWhat::Nothing => String::new(),
         NbkWhat::Public { .. } if to.is_empty() => "Public note. Anyone can read it, forever.".into(),
         NbkWhat::Public { .. } if to.len() > NAMED => format!("Public note to {} people. Anyone can read it, forever.", to.len()),
         NbkWhat::Public { .. } => format!("Public note to {}. Anyone can read it, forever.", names(to)),
-        NbkWhat::ToContacts { recipients: _, password, with_earlier_key: _ } if to.len() > NAMED => {
-            format!("Private note to {} people. Only you and they can read it.{}", to.len(), locked(*password))
-        }
-        NbkWhat::ToContacts { recipients: _, password, with_earlier_key: _ } => {
-            format!("Private note to {}. Only {} can read it.{}", names(to), you_and(to), locked(*password))
-        }
-        NbkWhat::Myself { password: false } => "Private note to yourself. Only you can read it.".into(),
-        NbkWhat::Myself { password: true } => {
-            "Private note to yourself. Only you can read it, and only with the password.".into()
-        }
+        NbkWhat::ToContacts { recipients: _, password: true, with_earlier_key: _ } => format!("{}, with a password.", private_note_to(to)),
+        NbkWhat::ToContacts { recipients: _, password: false, with_earlier_key: _ } => format!("{}. {}.", private_note_to(to), only_they(to)),
+        NbkWhat::Myself { password: true } => format!("{PRIVATE_NOTE_TO_YOURSELF}, with a password."),
+        NbkWhat::Myself { password: false } => format!("{PRIVATE_NOTE_TO_YOURSELF}. Only you can read it."),
         NbkWhat::Card { .. } => "Your contact card. Anyone can read it, forever.".into(),
         NbkWhat::CardHash { .. } => "The fingerprint of your contact card. Anyone can see it, forever.".into(),
         NbkWhat::Payment { .. } if to.is_empty() => "A payment inside your own notebooks.".into(),
@@ -543,13 +578,31 @@ pub fn what_line(what: &NbkWhat, to: &[String]) -> String {
     }
 }
 
-/// Who else could read it, and what strangers learn all the same.
-pub fn what_detail(what: &NbkWhat) -> String {
+/// Under the heading, as large as the rest of the page: who can read a note with a password, and who else
+/// could read this one. Empty: the heading says all of it.
+pub fn what_text(what: &NbkWhat, to: &[String]) -> String {
     match what {
         NbkWhat::ToContacts { recipients: _, password, with_earlier_key } => {
-            let seen = "Anyone can still see that this notebook sent something to an address, and when.";
-            if *with_earlier_key { format!("{} {seen}", earlier_key(*password)) } else { seen.into() }
+            let locked = password.then(|| format!("{}, and they need the password.", only_they(to)));
+            let again = with_earlier_key.then(|| earlier_key(*password).to_string());
+            locked.into_iter().chain(again).collect::<Vec<_>>().join(" ")
         }
+        NbkWhat::Myself { password: true } => "Only you can read it, and only with the password.".into(),
+        NbkWhat::Nothing
+        | NbkWhat::Public { .. }
+        | NbkWhat::Myself { password: false }
+        | NbkWhat::Card { .. }
+        | NbkWhat::CardHash { .. }
+        | NbkWhat::Payment { .. }
+        | NbkWhat::End
+        | NbkWhat::CannotSend { .. } => String::new(),
+    }
+}
+
+/// What strangers learn all the same.
+pub fn what_detail(what: &NbkWhat) -> String {
+    match what {
+        NbkWhat::ToContacts { .. } => "Anyone can still see that this notebook sent something to an address, and when.".into(),
         NbkWhat::Myself { .. } => "Anyone can still see that this notebook wrote something, and when.".into(),
         NbkWhat::Public { behind: NbkBehind::CardHash { .. } | NbkBehind::CardPointer { .. } } => {
             "It also names your contact card, for anyone to see.".into()
@@ -671,16 +724,18 @@ pub fn not_before(height: u32) -> String {
     format!(", not before block {}", commas(u64::from(height) + 1))
 }
 
-/// `name`: of the contact.
+/// Of every note that brings a new key for later ones: the first one to `name`, one with the own contact
+/// card, and one after which the old key is not used any more. The key opens no note from before it, so
+/// the text speaks of the later ones.
 pub fn first_note(first: NbkFirstNote, name: &str) -> NbkNotice {
     let NbkFirstNote::Yes { later } = first else {
         return NbkNotice::default();
     };
     let later = later.map_or_else(|| "Later ones cost less.".into(), |n| format!("Later ones cost about {}.", sats(n)));
     let text = format!(
-        "The first private note to {name} costs more, because it also carries what {name} needs to read your notes. {later}\n\n\
-         Later notes to this contact are cheaper because they reuse one key from your first note. If someone else gets \
-         that key or opens that first note, they can read all notes to this contact until the key is renewed."
+        "This note also carries what {name} needs to read your notes, so it costs more. {later} Later notes to {name} \
+         reuse one key from this note. If someone else gets that key or opens this note, they can read all later notes to \
+         {name} until the key is renewed."
     );
     NbkNotice { text, ..Default::default() }
 }

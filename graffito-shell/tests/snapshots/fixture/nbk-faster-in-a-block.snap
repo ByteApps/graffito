@@ -1363,6 +1363,11 @@ Views {
         },
         refused_short_len: 0,
         private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1426,6 +1431,7 @@ Views {
         refused_short_len: 0,
         back_button: "",
         text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1449,7 +1455,7 @@ Views {
                 password: false,
             },
         ),
-        what_line: "Private note",
+        what_line_len: 19,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -1480,6 +1486,7 @@ Views {
         fee_hint: "",
         costs_title: "",
         back_button: "Back to notebook",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1841,6 +1848,7 @@ Views {
             refused_short_len: 0,
             back_button: "",
             text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",

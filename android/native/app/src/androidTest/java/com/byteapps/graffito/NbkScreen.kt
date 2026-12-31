@@ -20,6 +20,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.LocalOverlaySecurity
+import com.byteapps.graffito.ui.OverlaySecurity
 import com.byteapps.graffito.ui.SecureWindow
 import com.byteapps.graffito.ui.screens.nbk.NbkScreens
 import java.util.concurrent.CopyOnWriteArrayList
@@ -57,8 +59,9 @@ class NbkScreen(private val rule: ComposeTestRule) {
         return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status, app.nbkWrite(), app.nbkContacts(), app.nbkReview(), app.nbkSent(), app.nbkFaster()).also { app.close() }
     }
 
-    /** [blocking]: bind the capture holder to the window with "Block screenshots" on, which makes a private page black. */
-    fun launch(shown: NbkShown, blocking: Boolean = false, configured: (android.content.res.Configuration) -> Boolean = { true }) {
+    /** [blocking]: bind the capture holder to the window with "Block screenshots" on, which makes a private page black.
+     * [overlays]: the rule for a window over it. */
+    fun launch(shown: NbkShown, blocking: Boolean = false, overlays: OverlaySecurity = OverlaySecurity(), configured: (android.content.res.Configuration) -> Boolean = { true }) {
         close()
         sent.clear()
         state.value = shown
@@ -76,7 +79,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
                         val had = activity.value
                         if (had != null) state.value?.let { v ->
                             val saved = remember { SaveableStateRegistry(had) { true }.also { registry = it } }
-                            androidx.compose.runtime.key(v.route) { CompositionLocalProvider(LocalSaveableStateRegistry provides saved) {
+                            androidx.compose.runtime.key(v.route) { CompositionLocalProvider(LocalSaveableStateRegistry provides saved, LocalOverlaySecurity provides overlays) {
                                 NbkScreens(
                                     v.route, v.status, v.list, v.notebook, v.add, v.write, v.contacts, v.review, v.sent, v.faster, { sent.add(it) }, holder,
                                     onShare = { shared.add(it) }, leaving = v.leaving,

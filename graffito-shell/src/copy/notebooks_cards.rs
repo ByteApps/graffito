@@ -647,10 +647,10 @@ pub fn contact_line(compared: NbkCompared, chain: NbkContactChain, stopped: bool
     }
 }
 
-/// In the list of who can get a note. `waits`: no private note is sealed for the card in use
-/// (`NbkHasCard::HasToBeCompared`).
+/// In the list of who can get a note. `waits`: no private note is sealed for the card in use, and there is
+/// no new one.
 pub fn to_line(waits: bool, line: &str) -> String {
-    if waits { super::notebooks_write::recipient_card(NbkHasCard::HasToBeCompared).into() } else { line.into() }
+    if waits { super::notebooks_write::ASK_FOR_NEW_CARD.into() } else { line.into() }
 }
 
 pub fn proposed_name(proposed: &str) -> String {

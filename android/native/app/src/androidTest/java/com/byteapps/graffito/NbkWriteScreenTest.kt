@@ -19,12 +19,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import com.byteapps.graffito.ui.OverlaySecurity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkAddressRefused
 import uniffi.graffito_shell.NbkAnswer
 import uniffi.graffito_shell.NbkAsk
 import uniffi.graffito_shell.NbkBringCard
@@ -224,7 +226,7 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
         rule.onNodeWithText(v.write.readersDetail, useUnmergedTree = true).assertExists()
         assertEquals(0, s.count(Ids.NBK_PASSWORD_ON))
         rule.onNodeWithText("Review public note").assertIsDisplayed()
-        s.tap(tag(Ids.NBK_ASK_FOR_CARD), NbkAction.AskForCard(v.write.recipients.first().key))
+        assertEquals("nothing would happen yet", 0, s.count(Ids.NBK_ASK_FOR_CARD))
     }
 
     @Test fun recipientsAreChangedInTheSheet() {
@@ -233,7 +235,7 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
         waitDialogs(1)
         // Of each what the shell says about a private note to them, and who is no contact is not among the contacts.
         for (one in v.write.recipients.filter { it.cardText.isNotEmpty() }) rule.onNode(hasText(one.cardText) and hasAnyAncestor(tag(Ids.nbkTo(one.key))), useUnmergedTree = true).assertExists()
-        assertEquals(listOf("", "No contact card · the note would be public", "New card not compared · no private note yet"), v.write.recipients.map { it.cardText })
+        assertEquals(listOf("", "No contact card · the note would be public", "Ask for their new card · no private note yet"), v.write.recipients.map { it.cardText })
         for (row in v.contacts.rows.filter { it.toLine.isNotEmpty() && s.count(Ids.nbkContact(it.person.contact)) == 1 }) {
             rule.onNode(hasText(row.toLine) and hasAnyAncestor(tag(Ids.nbkContact(row.person.contact))), useUnmergedTree = true).assertExists()
         }
@@ -253,15 +255,68 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
         s.tap(tag(Ids.NBK_ADD_ADDRESS), NbkAction.AddAddress(secret("bcrt1qexample")))
         // It stays until it was taken, so that it can be put right.
         rule.onNode(field and hasText("bcrt1qexample", substring = true)).assertExists()
-        val refused = v.write.copy(canReview = false, refused = NbkRefused.Recipients, refusedNotice = NbkNotice("It cannot go to these recipients", "One of them cannot be paid.", "", NbkWayOut.NOTHING))
-        s.show(v.copy(write = refused))
-        rule.onNode(hasText("One of them cannot be paid.") and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertExists()
         s.tap(tag(Ids.NBK_ADD_ADDRESS), NbkAction.AddAddress(secret("bcrt1qexample")))
         s.show(v.copy(write = v.write.copy(recipients = v.write.recipients + v.write.recipients[1].copy(key = "a9", person = null, line = "bcrt1qex…mple"))))
         assertEquals(0, rule.onAllNodes(field and hasText("bcrt1qexample", substring = true)).fetchSemanticsNodes().size)
         assertLastIsFree(hasText("Done"))
         s.tap(hasText("Done"))
         waitDialogs(0)
+    }
+
+    /**
+     * What was refused is said at the field, whatever else the page waits for, and what is typed there is the user's: only the address that
+     * was taken goes. The refusal goes with the next letter and with the sheet, and comes with the next refusal, also with the same words.
+     */
+    @Test fun aRefusedAddressStaysToBePutRight() {
+        val v = launch("nbk-write-waits")
+        s.press(hasText("To"))
+        waitDialogs(1)
+        val field = hasText("Bitcoin address") and hasSetTextAction()
+        val said = "This address cannot be paid. Check it."
+        fun says(want: Int, whether: String) = assertEquals(whether, want, rule.onAllNodes(hasText(said), useUnmergedTree = true).fetchSemanticsNodes().size)
+        fun refusal(count: UInt, text: String = said) = NbkAddressRefused(count, text)
+        rule.onNode(field).performTextInput("bcrt1qexamp")
+        s.tap(tag(Ids.NBK_ADD_ADDRESS), NbkAction.AddAddress(secret("bcrt1qexamp")))
+        s.show(v.copy(write = v.write.copy(addressRefused = refusal(1u))))
+        says(1, "refused")
+        // Somebody else comes and goes meanwhile.
+        val ana = v.write.recipients.first()
+        val other = ana.copy(key = "c9", person = ana.person!!.copy(contact = 9u, name = "Noor"), line = "Noor")
+        val more = v.write.copy(recipients = v.write.recipients + other, addressRefused = refusal(1u))
+        s.show(v.copy(write = more))
+        rule.onNode(field and hasText("bcrt1qexamp")).assertExists()
+        s.show(v.copy(write = more.copy(recipients = more.recipients.drop(1))))
+        rule.onNode(field and hasText("bcrt1qexamp")).assertExists()
+        says(1, "it is about what still stands there")
+        rule.onNode(field).performTextInput("l")
+        says(0, "another text")
+        s.press(tag(Ids.NBK_ADD_ADDRESS))
+        s.show(v.copy(write = more.copy(addressRefused = refusal(2u))))
+        says(1, "refused again")
+        s.tap(hasText("Done"))
+        waitDialogs(0)
+        s.press(hasText("To"))
+        waitDialogs(1)
+        says(0, "the sheet was closed")
+        rule.onNode(field).performTextInput("bcrt1qexample")
+        s.press(tag(Ids.NBK_ADD_ADDRESS))
+        s.show(v.copy(write = more.copy(recipients = more.recipients + ana.copy(key = "a9", person = null, line = "bcrt1qex…mple"), addressRefused = refusal(2u, ""))))
+        assertEquals("it was taken", 0, rule.onAllNodes(field and hasText("bcrt1qexample")).fetchSemanticsNodes().size)
+    }
+
+    /** A key can be pasted into the sheet "To", so its window is hidden from capture over a page that is not, and from autofill. */
+    @Test fun theSheetOfRecipientsIsSecret() {
+        for ((row, secret) in listOf("To" to true, "Options" to false)) {
+            // A page with a private text is secret with all that lies over it, so this is a public one.
+            val v = s.fixture("nbk-write-public")
+            s.launch(v, overlays = OverlaySecurity(overSecureScreen = false, blockScreenshots = true)) { it.screenWidthDp == 360 }
+            s.press(hasText(row))
+            waitDialogs(1)
+            val root = (rule.onNode(hasText("Done") and hasAnyAncestor(isDialog())).fetchSemanticsNode().root as android.view.View).rootView
+            val flags = (root.layoutParams as android.view.WindowManager.LayoutParams).flags
+            assertEquals(row, secret, flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertEquals(row, secret, root.importantForAutofill == android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
+        }
     }
 
     @Test fun theSheetsGoForGood() {
@@ -280,13 +335,23 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
         s.press(hasText("Options"))
         waitDialogs(1)
         s.tap(tag(Ids.NBK_SET_READERS) and hasText("Public"), NbkAction.SetReaders(NbkReaders.EVERYONE))
+        // What each of them is, chosen or not.
+        for ((speed, rate) in listOf("Economy" to "1 sat/vB", "Normal" to "2 sat/vB", "Fast" to "4 sat/vB")) {
+            assertEquals(speed, 1, rule.onAllNodes(tag(Ids.NBK_FEE_SPEED) and hasText(speed) and hasText(rate)).fetchSemanticsNodes().size)
+        }
         s.tap(tag(Ids.NBK_FEE_SPEED) and hasText("Fast"), NbkAction.FeeSpeed(NbkFeeSpeed.FAST))
         s.tap(tag(Ids.NBK_FEE_SPEED) and hasText("Custom"), NbkAction.FeeSpeed(NbkFeeSpeed.CUSTOM))
         val other = NbkPasswordCost.entries.first { it != v.write.passwordCost }
         val label = other.name.lowercase().replaceFirstChar { it.uppercase() }
         s.tap(tag(Ids.NBK_PASSWORD_COST) and hasText(label), NbkAction.PasswordCost(other))
-        s.show(v.copy(write = v.write.copy(feeSpeed = NbkFeeSpeed.CUSTOM)))
+        fun custom(perKvb: ULong) = s.show(v.copy(write = v.write.copy(feeSpeed = NbkFeeSpeed.CUSTOM, costs = v.write.costs.copy(feePerKvb = perKvb))))
+        // It says what the shell has until something is typed, and that stays.
+        custom(2_000uL)
+        custom(7_500uL)
+        assertEquals("7.5", inField(Ids.NBK_FEE_RATE))
         sends(NbkAction.FeeRate(3_500uL)) { rule.onNodeWithTag(Ids.NBK_FEE_RATE).performTextReplacement("3,5") }
+        custom(9_000uL)
+        assertEquals("3,5", inField(Ids.NBK_FEE_RATE))
         // What is no number does not leave the fee of before chosen.
         sends(NbkAction.FeeRate(0uL)) { rule.onNodeWithTag(Ids.NBK_FEE_RATE).performTextReplacement("fast") }
         val low = v.write.copy(
@@ -378,12 +443,13 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
         assertEquals("a warning about something else", 0, s.count(Ids.NBK_CHANGE_FEE))
     }
 
-    @Test fun noLongerPrivateHasThreeAnswers() {
+    @Test fun noLongerPrivateHasTwoAnswers() {
         val v = s.fixture("nbk-write-no-longer-private")
         val ask = NbkAsk.NO_LONGER_PRIVATE
-        for ((n, answer) in listOf(NbkAnswer.KEEP_PRIVATE, NbkAnswer.ASK_FOR_CARD, NbkAnswer.MAKE_PUBLIC).withIndex()) {
+        for ((n, answer) in listOf(NbkAnswer.KEEP_PRIVATE, NbkAnswer.MAKE_PUBLIC).withIndex()) {
             launch(v)
             waitDialogs(1)
+            assertEquals(2, v.write.question.answers.size)
             assertEquals(answer, v.write.question.answers[n].answer)
             s.tap(tag(Ids.nbkAnswer(n)), NbkAction.Answer("", ask, answer))
         }

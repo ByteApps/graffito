@@ -63,13 +63,13 @@ private fun FasterPage(view: NbkFasterView, notebook: NbkView, dispatch: (Action
                 }
                 return@Column
             }
-            NbkReasonCard(view.refusedNotice) { wayOutFromPage(view.refusedNotice.wayOut, view.number)?.let(dispatch) }
+            val why = view.refused
+            val refusal = if (view.feeSpeed == NbkFeeSpeed.CUSTOM && (why is NbkRefused.FeeTooLow || why is NbkRefused.AmountsTooHigh)) view.refusedNotice.text else ""
+            // What is wrong with a typed fee stands at its field and at the button.
+            if (refusal.isEmpty()) NbkReasonCard(view.refusedNotice) { wayOutFromPage(view.refusedNotice.wayOut, view.number)?.let(dispatch) }
             NbkWarnings(view.warnings)
-            // No fee helps: only why, and which note it is.
-            if (view.backButton.isNotEmpty()) {
-                if (view.whatLine.isNotEmpty()) NbkOutlined { Text(view.whatLine, style = MaterialTheme.typography.titleSmall) }
-                return@Column
-            }
+            // No fee helps: only why.
+            if (view.backButton.isNotEmpty()) return@Column
             NbkOutlined {
                 if (view.whatLine.isNotEmpty()) Text(view.whatLine, style = MaterialTheme.typography.titleSmall)
                 NbkBody("Network fee now: " + (view.oldFee?.let(::satsLine) ?: "Not known yet") + (view.oldFeePerKvb?.let { " (${rateLine(it)})" } ?: ""))
@@ -78,9 +78,7 @@ private fun FasterPage(view: NbkFasterView, notebook: NbkView, dispatch: (Action
             // Empty while it is not known what the note cost.
             if (view.speeds.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = screenMargin()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("New fee", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                val why = view.refused
-                val refusal = if (view.feeSpeed == NbkFeeSpeed.CUSTOM && (why is NbkRefused.FeeTooLow || why is NbkRefused.AmountsTooHigh)) view.refusedNotice.text else ""
-                NbkFeeChoice(view.speeds, view.feeSpeed, view.costs.feePerKvb, view.feeHint, refusal, send)
+                NbkFeeChoice(view.speeds, view.feeSpeed, view.speedRates, view.costs.feePerKvb, view.feeHint, refusal, send, of = view.id)
             }
             NbkCostCard(view.costs, view.costsTitle)
             NbkBody("The new total replaces the old one. You do not pay both.", Modifier.padding(horizontal = screenMargin()))

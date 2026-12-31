@@ -414,8 +414,11 @@ fn the_line_and_the_button_say_the_same() {
             };
             assert_eq!(w.review_button, button, "{name}");
             assert!(w.readers_line.starts_with(line), "{name}: {}", w.readers_line);
-            let to_compare = w.recipients.iter().any(|r| r.card == NbkHasCard::HasToBeCompared);
-            assert_eq!(w.readers_detail.contains("not compared"), to_compare, "{name}: {}", w.readers_detail);
+            // In the fixtures nobody has a new card that could be compared: it has to be asked for.
+            let to_ask = w.recipients.iter().any(|r| r.card == NbkHasCard::HasToBeCompared);
+            assert_eq!(w.readers_detail.contains("new contact card"), to_ask, "{name}: {}", w.readers_detail);
+            let said = [&w.readers_detail, &w.private_off, &w.refused_short, &w.refused_notice.text];
+            assert!(said.into_iter().chain(w.recipients.iter().map(|r| &r.card_text)).all(|t| !t.contains("ompare")), "{name}");
             assert_eq!(w.can_review, w.refused.is_none(), "{name}");
             assert_eq!(w.can_review, w.refused_notice == NbkNotice::default(), "{name}");
             // A private note only if everybody has a card that can be used.
@@ -433,9 +436,57 @@ fn the_line_and_the_button_say_the_same() {
             assert_eq!(r.first == NbkFirstNote::No, r.first_note == NbkNotice::default(), "{name}");
             assert_eq!(r.brings_card == NbkGoesAlong::Nothing, r.brings_card_text.is_empty(), "{name}");
             let again = matches!(r.what, NbkWhat::ToContacts { with_earlier_key: true, .. });
-            assert_eq!(again, r.what_detail.starts_with("It uses the key of an earlier note again"), "{name}");
+            assert_eq!(again, r.what_text.contains("It uses the key of an earlier note again"), "{name}");
+            assert!(!r.what_detail.contains("key"), "{name}: it is not said in small");
+            let password = matches!(r.what, NbkWhat::ToContacts { password: true, .. } | NbkWhat::Myself { password: true });
+            assert_eq!(password, r.what_line.ends_with(", with a password."), "{name}: {}", r.what_line);
+            assert_eq!(password, r.what_text.starts_with("Only you") && r.what_text.contains("the password."), "{name}: {}", r.what_text);
+            let card = r.costs.lines.iter().any(|l| l.detail.ends_with("of it are for your contact card."));
+            assert_eq!(card, r.brings_card == NbkGoesAlong::OwnCard, "{name}");
             assert!(!r.what_line.contains("key"), "{name}: the heading says who can read it, and no more");
             assert_eq!(r.text.is_empty(), r.text_from == NbkTextFrom::NotShown, "{name}");
+        }
+    }
+}
+
+/// The pages after the review do not say who alone can read a note: that a key is used again is said on the
+/// review, and would be missing there.
+#[test]
+fn only_the_review_says_who_can_read_a_note() {
+    let (mut sent, mut faster) = (0, 0);
+    for (name, v) in all() {
+        for (line, count) in [(&v.nbk_sent.what_line, &mut sent), (&v.nbk_faster.what_line, &mut faster)] {
+            assert!(!line.contains("Only"), "{name}: {line}");
+            *count += line.starts_with("Private note to ") as u32;
+        }
+    }
+    assert!(sent > 0 && faster > 0, "{sent} {faster}");
+}
+
+/// `NbkAction::AskForCard` does nothing yet, so no page offers it.
+#[test]
+fn asking_for_a_card_is_not_offered_yet() {
+    for (name, v) in all() {
+        assert_eq!(v.nbk_write.ask_card_button, "", "{name}");
+        for q in [&v.nbk_write.question, &v.nbk_review.question] {
+            assert!(q.answers.iter().all(|a| a.answer != NbkAnswer::AskForCard), "{name}");
+        }
+    }
+}
+
+/// Every speed that is offered says what it is, with what the page counts for the chosen one.
+#[test]
+fn every_offered_speed_has_its_rate() {
+    for (name, v) in all() {
+        let (w, f) = (&v.nbk_write, &v.nbk_faster);
+        if v.ui.screen == Route::NbkFaster {
+            let with_rate: Vec<_> = f.speed_rates.iter().map(|of| of.speed).collect();
+            let offered: Vec<_> = f.speeds.iter().copied().filter(|speed| *speed != NbkFeeSpeed::Custom).collect();
+            assert_eq!(with_rate, offered, "{name}");
+        }
+        for (rates, speed, costs) in [(&w.speed_rates, w.fee_speed, &w.costs), (&f.speed_rates, f.fee_speed, &f.costs)] {
+            let of_it = rates.iter().find(|of| of.speed == speed).map(|of| of.per_kvb);
+            assert!(of_it.is_none() || costs.fee_per_kvb.is_none() || costs.fee_per_kvb == of_it, "{name}: {of_it:?} {:?}", costs.fee_per_kvb);
         }
     }
 }

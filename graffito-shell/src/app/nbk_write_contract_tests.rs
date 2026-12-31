@@ -136,7 +136,8 @@ fn the_line_beside_the_button_says_what_to_do() {
     assert_eq!(short(R::FeeTooLow { least: 3_000 }), "Choose at least 3 sat/vB.");
     assert_eq!(short(R::NotebookWaits { why: NbkWhy::EarlierNotSure }), "Wait until it is known whether your last note was sent.");
     assert_eq!(text::refused_short(&R::NoContactCard { recipient: 0 }, "Ben"), "You need the contact card of Ben first.");
-    assert_eq!(text::compare_first_short("Ben"), "Compare Ben’s new contact card first.");
+    assert_eq!(text::compare_first_short("Ben", false), "Compare Ben’s new contact card first.");
+    assert_eq!(text::compare_first_short("Ben", true), "Ask for Ben’s new card · no private note yet");
     let problems = vec![];
     let page = [
         R::Locked, R::NobodyChosen, R::TextEmpty, R::TextNotAllowed, R::PasswordEmpty, R::PasswordsDiffer, R::PayToNotebookFirst,
@@ -176,6 +177,19 @@ fn a_text_that_is_not_shown_says_why() {
     }
 }
 
+/// Said of each note that brings a new key, so not of a "first" one; and the key opens nothing from before it.
+#[test]
+fn a_note_that_brings_a_key_says_what_it_means_for_the_later_ones() {
+    let said = |later| text::first_note(NbkFirstNote::Yes { later }, "Ana").text;
+    assert_eq!(
+        said(None),
+        "This note also carries what Ana needs to read your notes, so it costs more. Later ones cost less. Later notes to Ana reuse one \
+         key from this note. If someone else gets that key or opens this note, they can read all later notes to Ana until the key is renewed."
+    );
+    assert!(said(Some(926)).contains(" Later ones cost about 926 sats. ") && !said(None).contains(['\n']));
+    assert_eq!(text::first_note(NbkFirstNote::No, "Ana"), NbkNotice::default());
+}
+
 /// Each kind of transaction: who can read it, whether the page is hidden, and the button.
 #[test]
 fn what_the_bytes_say_decides_the_words_and_the_button() {
@@ -183,17 +197,25 @@ fn what_the_bytes_say_decides_the_words_and_the_button() {
     let line = |is: &W, to: &[&str]| text::what_line(&what(is), &to.iter().map(|t| t.to_string()).collect::<Vec<_>>());
     let contacts = |password| W::ToContacts { recipients: 2, password, with_earlier_key: false };
     assert_eq!(line(&contacts(false), &["Ana", "Ben"]), "Private note to Ana and Ben. Only you, Ana and Ben can read it.");
-    assert!(line(&contacts(true), &["Ana", "Ben"]).ends_with("They need the password too."));
+    assert_eq!(line(&contacts(true), &["Ana", "Ben"]), "Private note to Ana and Ben, with a password.");
     // A key that is used again is said, and what the password still does.
-    let detail = |password, with_earlier_key| text::what_detail(&what(&W::ToContacts { recipients: 1, password, with_earlier_key }));
+    let of_ana = |password, with_earlier_key| what(&W::ToContacts { recipients: 1, password, with_earlier_key });
+    let said = |password, with_earlier_key| text::what_text(&of_ana(password, with_earlier_key), &["Ana".into()]);
     let again = "It uses the key of an earlier note again: whoever gets that key or opens that note ";
-    assert_eq!(detail(false, true), format!("{again}can read this one too. {}", detail(false, false)));
-    assert_eq!(detail(true, true), format!("{again}needs only the password to read this one. {}", detail(true, false)));
-    assert!(detail(false, false).starts_with("Anyone can still see"));
+    let locked = "Only you and Ana can read it, and they need the password.";
+    assert_eq!((said(false, false), said(true, false)), (String::new(), locked.into()));
+    assert_eq!(said(false, true), format!("{again}can read this one too."));
+    assert_eq!(said(true, true), format!("{locked} {again}needs only the password to read this one."));
+    for (password, with_earlier_key) in [(false, false), (false, true), (true, false), (true, true)] {
+        let small = text::what_detail(&of_ana(password, with_earlier_key));
+        assert_eq!(small, "Anyone can still see that this notebook sent something to an address, and when.");
+    }
     // The heading is the same with it.
     let one = |password, with_earlier_key| line(&W::ToContacts { recipients: 1, password, with_earlier_key }, &["Ana"]);
     assert_eq!((one(false, true), one(true, true)), (one(false, false), one(true, false)));
-    assert_eq!(one(true, true), "Private note to Ana. Only you and Ana can read it. They need the password too.");
+    assert_eq!(one(true, true), "Private note to Ana, with a password.");
+    assert_eq!(line(&W::Myself { password: true }, &[]), "Private note to yourself, with a password.");
+    assert_eq!(text::what_text(&what(&W::Myself { password: true }), &[]), "Only you can read it, and only with the password.");
     // Of many the heading says how many, and each name is in the line of what they get.
     let many: Vec<String> = (1..=16).map(|n| format!("Ana{n:02}")).collect();
     let all: Vec<&str> = many.iter().map(String::as_str).collect();

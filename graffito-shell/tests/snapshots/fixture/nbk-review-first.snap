@@ -1363,6 +1363,11 @@ Views {
         },
         refused_short_len: 0,
         private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1642,13 +1647,11 @@ Views {
         details_line: "1 in, 20 out",
         warnings: [],
         first: Yes {
-            later: Some(
-                926,
-            ),
+            later: None,
         },
         first_note: NbkNotice {
             title: "",
-            text_len: 344,
+            text_len: 259,
             button: "",
             way_out: Nothing,
         },
@@ -1679,6 +1682,7 @@ Views {
         refused_short_len: 0,
         back_button: "",
         text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1698,7 +1702,7 @@ Views {
         name: "",
         id: "",
         what: None,
-        what_line: "",
+        what_line_len: 0,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -1727,6 +1731,7 @@ Views {
         fee_hint: "",
         costs_title: "",
         back_button: "",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -2088,6 +2093,7 @@ Views {
             refused_short_len: 0,
             back_button: "",
             text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -2167,4 +2173,4 @@ cost: "Sent to Ana"
 cost: "Total"
 cost: "Stays in your notebook"
 says: "Private note to Ana. Only you and Ana can read it."
-says: "The first private note to Ana costs more, because it also carries what Ana needs to read your notes. Later ones cost about 926 sats.\n\nLater notes to this contact are cheaper because they reuse one key from your first note. If someone else gets that key or opens that first note, they can read all notes to this contact until the key is renewed."
+says: "This note also carries what Ana needs to read your notes, so it costs more. Later ones cost less. Later notes to Ana reuse one key from this note. If someone else gets that key or opens this note, they can read all later notes to Ana until the key is renewed."

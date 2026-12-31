@@ -260,6 +260,7 @@ impl Open {
                 has: sats_of(scan),
                 highest: scan.transactions.values().filter_map(|tx| tx.height).max(),
                 brings_card: false,
+                card_fee: None,
                 paid_before: Vec::new(),
                 pays_again: !wanted.agreed.is_empty(),
                 first_public: false,
