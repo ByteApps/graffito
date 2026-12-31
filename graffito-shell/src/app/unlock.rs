@@ -230,6 +230,15 @@ fn pays_without_notebook(a: &Action) -> bool {
     )
 }
 
+/// The password of a note is of no use after the prompt, since the note has to be found again first: it
+/// is wiped here, and the owner types it once more (`password_after_lock`).
+fn without_password(a: Action) -> Action {
+    match a {
+        Action::Nbk(NbkAction::OpenWithPassword(id, _)) => Action::Nbk(NbkAction::OpenWithPassword(id, Default::default())),
+        a => a,
+    }
+}
+
 impl State {
     /// The mark an answer of the key store is measured against.
     pub(in crate::app) fn unlock_mark(&self) -> UnlockAsked {
@@ -273,7 +282,7 @@ impl State {
 
     fn wait_for_key(&mut self, a: Action, quantum: bool, line: &str) {
         self.keys.pending_unlock = Some(PendingUnlock {
-            action: Some(a),
+            action: Some(without_password(a)),
             route: self.view.ui.screen,
             modals: dialogs(&self.view),
             network: self.network,
@@ -692,5 +701,12 @@ impl State {
         if let Some(a) = self.keys.pending_unlock.take_if(|p| p.quantum).and_then(|p| p.action) {
             self.discard_waiting(a, crate::copy::UNLOCK_CANCELLED);
         }
+    }
+}
+
+#[cfg(test)]
+impl PendingUnlock {
+    pub(in crate::app) fn waiting(&self) -> Option<&Action> {
+        self.action.as_ref()
     }
 }

@@ -87,6 +87,8 @@ impl Default for People {
 
 /// A card that the owner gave, for the [`Job::Card`] that comes next.
 pub(in crate::app) struct CardGiven {
+    /// The notebook that looks. A note is one of it.
+    pub number: u32,
     pub turn: u64,
     pub given: Given,
     pub whose: Option<u32>,
@@ -233,6 +235,12 @@ impl Held {
         contact.is_some_and(|contact| hash_of(contact).as_ref() == Some(card) && !stops_sealing(self.chain(contact)))
     }
 
+    /// [`Self::unsaved`], each with the card that it is about.
+    fn earlier(&self) -> Earlier {
+        let card = |number| self.now.get(number).and_then(hash_of);
+        self.unsaved().into_iter().filter_map(|(number, chain)| Some((number, (card(number)?, chain)))).collect()
+    }
+
     /// What [`stops_sealing`] and is not in the file. Without the file: all of it.
     fn unsaved(&self) -> BTreeMap<u32, NbkContactChain> {
         let is_saved = |contact: &Contact, chain| match over_of(chain) {
@@ -307,16 +315,21 @@ impl Open {
     /// now in `had`, and it has to be made again with them.
     pub(super) fn takes_over(&self, state: &NotebookState, had: &mut Contacts) -> Result<bool, Trouble> {
         let mut earlier: Earlier;
+        // How the chain stands of a card that comes in the place of one that is gone. Said once it is
+        // saved: until then the gone one is in use.
+        let mut instead = BTreeMap::new();
         {
             let mut vault = self.vault()?;
             let people = &mut vault.people;
             let before = (people.refused.clone(), people.chains.clone());
-            let card = |people: &Held, number| people.now.get(number).and_then(hash_of);
-            earlier = people.unsaved().into_iter().filter_map(|(number, chain)| Some((number, (card(people, number)?, chain)))).collect();
+            earlier = people.earlier();
             // Of other contacts it says nothing: the owner can have accepted another card since.
             let found = if state.is_of(people.now.all()) { &state.contacts[..] } else { &[] };
             for found in found {
-                let chain = chain_now(people.chains.get(&found.contact).copied(), found.chain);
+                let mut chain = chain_now(people.chains.get(&found.contact).copied(), found.chain);
+                if found.in_use_is_gone && !stops_sealing(chain) {
+                    instead.insert(found.contact, std::mem::replace(&mut chain, NbkContactChain::NotRecorded));
+                }
                 people.chains.insert(found.contact, chain);
                 // Later it is only known that one was refused before.
                 match found.not_taken.map(not_taken) {
@@ -333,7 +346,7 @@ impl Open {
             }
             earlier.retain(|number, (_, chain)| {
                 *chain = people.chains.get(number).copied().unwrap_or_default();
-                stops_sealing(*chain)
+                stops_sealing(*chain) && !instead.contains_key(number)
             });
         }
         // What the disk did not take before comes first, and alone: the look did not know it, and a chain
@@ -343,7 +356,7 @@ impl Open {
             Ok(())
         }))?;
         // Nothing of the look is put to other contacts than its own.
-        let _ = self.change_people(|people| people.change(|all| state.take_over(all)))?;
+        let _ = self.change_people_and(|people| people.change(|all| state.take_over(all)), |held, ()| held.chains.extend(instead))?;
         {
             let vault = self.vault()?;
             *lock(&self.unsaved) = vault.people.unsaved();
@@ -354,10 +367,27 @@ impl Open {
         Ok(others)
     }
 
+    /// What stops a contact and the disk did not take before: a card is looked at with it, or the stop
+    /// of the old one lands on the new. `false`: the contacts are other ones by now.
+    fn saves_earlier(&self) -> Result<bool, Trouble> {
+        let earlier = self.vault()?.people.earlier();
+        if earlier.is_empty() {
+            return Ok(true);
+        }
+        let saved = self.change_people_and(
+            |people| people.change(|all| {
+                put_earlier(all, &earlier);
+                Ok(())
+            }),
+            |held, ()| *lock(&self.unsaved) = held.unsaved(),
+        )?;
+        Ok(saved.is_ok())
+    }
+
     // --- a card that came in ---
 
     pub(super) fn look_at_cards(&self, server: &Server<'_>, number: u32) -> Result<(), Trouble> {
-        while let Some(CardGiven { turn, given, whose }) = self.next_card_given() {
+        while let Some(CardGiven { turn, given, whose, .. }) = self.next_card_given(number) {
             let looked = match self.look_at(server, number, false).and_then(|()| self.judge(server, number, turn, &given, whose)) {
                 Ok(looked) => looked,
                 Err(Trouble::Over) => return Err(Trouble::Over),
@@ -383,8 +413,8 @@ impl Open {
         })
     }
 
-    fn next_card_given(&self) -> Option<CardGiven> {
-        self.says().card.take()
+    fn next_card_given(&self, number: u32) -> Option<CardGiven> {
+        self.says().card.take_if(|given| given.number == number)
     }
 
     fn card_not_looked_at(&self, turn: u64) {
@@ -393,14 +423,20 @@ impl Open {
     }
 
     /// There is no server to ask.
-    pub(super) fn no_look_at_card(&self) {
-        if let Some(given) = self.next_card_given() {
+    pub(super) fn no_look_at_card(&self, number: u32) {
+        if let Some(given) = self.next_card_given(number) {
             self.card_not_looked_at(given.turn);
         }
     }
 
     fn judge(&self, server: &Server<'_>, number: u32, turn: u64, given: &Given, whose: Option<u32>) -> Result<CardLook, Trouble> {
-        let (net, people) = (self.net(server), self.people()?);
+        let net = self.net(server);
+        before_a_judgement(self.id);
+        self.people()?; // the disk refused before: once more
+        if !self.saves_earlier()? {
+            return Ok(CardLook::LookAgain);
+        }
+        let people = self.people()?;
         let behind = match given {
             Given::BehindNote(note) => match self.card_of_note(server, number, note)? {
                 Ok(card) => Some(card),
@@ -447,7 +483,14 @@ impl Open {
             Looked::Takes(takes) => {
                 drop(vault);
                 let contact = takes.contact();
-                match self.change_people(|people| people.change(|all| takes.put(all)))? {
+                let put = self.change_people_and(|people| people.change(|all| takes.put(all)), |held, ()| {
+                    // That the card of before was not there says nothing of this one.
+                    if held.chains.get(&contact).is_some_and(|chain| stops_sealing(*chain)) {
+                        held.chains.remove(&contact);
+                    }
+                    *lock(&self.unsaved) = held.unsaved();
+                })?;
+                match put {
                     Ok(()) => CardLook::Takes(contact),
                     Err(Late) => CardLook::LookAgain,
                 }
@@ -478,10 +521,10 @@ impl Open {
     pub fn has_card_job(&self, job: Job) -> bool {
         let said = self.says();
         match job {
-            Job::Card(_) => said.card.is_some(),
+            Job::Card(number) => said.card.as_ref().is_some_and(|given| given.number == number),
             Job::ReviewCard(_) => said.new_card.is_some(),
             Job::Password(number) => said.typed.as_ref().is_some_and(|typed| typed.number == number),
-            Job::Behind(_) => said.behind.is_some(),
+            Job::Behind(number) => said.behind.is_some_and(|(of, ..)| of == number),
             _ => false,
         }
     }
@@ -535,5 +578,50 @@ impl super::Held {
             }
             (_, scan) => self.own.shares_a_key(card) || scan.as_ref().is_some_and(|scan| scan.is_own(&card.mailbox_script())),
         }
+    }
+}
+
+/// A test stops the worker here: [`BeforeJudgement`].
+#[cfg(not(test))]
+fn before_a_judgement(_: u64) {}
+
+/// Holds the looks at a card in these notebooks, after the notebook was refreshed and before the card
+/// is judged, until this is dropped. Nothing is held meanwhile.
+#[cfg(test)]
+pub(in crate::app) struct BeforeJudgement(u64, Arc<AtomicBool>);
+
+#[cfg(test)]
+static BEFORE_JUDGEMENT: Mutex<Vec<(u64, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+impl BeforeJudgement {
+    pub fn stops(open: &Open) -> Self {
+        let there = Arc::new(AtomicBool::new(false));
+        BEFORE_JUDGEMENT.lock().unwrap_or_else(PoisonError::into_inner).push((open.id, there.clone()));
+        BeforeJudgement(open.id, there)
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+impl Drop for BeforeJudgement {
+    fn drop(&mut self) {
+        BEFORE_JUDGEMENT.lock().unwrap_or_else(PoisonError::into_inner).retain(|(id, _)| *id != self.0);
+    }
+}
+
+#[cfg(test)]
+fn before_a_judgement(id: u64) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let stop = || {
+        let all = BEFORE_JUDGEMENT.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter().find(|(of, _)| *of == id).map(|(_, there)| there.clone())
+    };
+    while let Some(there) = stop().filter(|_| std::time::Instant::now() < end) {
+        there.store(true, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

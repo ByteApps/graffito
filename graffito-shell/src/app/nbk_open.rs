@@ -67,8 +67,8 @@ impl Open {
     }
 
     /// For the [`Job::Behind`] that comes next.
-    pub fn says_behind(&self, turn: u64, note: Txid) {
-        self.says().behind = Some((turn, note));
+    pub fn says_behind(&self, number: u32, turn: u64, note: Txid) {
+        self.says().behind = Some((number, turn, note));
     }
 
     /// The page was left: what no job has taken yet is gone.
@@ -82,8 +82,8 @@ impl Open {
         self.says().typed.take_if(|typed| typed.number == number)
     }
 
-    fn next_behind(&self) -> Option<(u64, Txid)> {
-        self.says().behind.take()
+    fn next_behind(&self, number: u32) -> Option<(u64, Txid)> {
+        self.says().behind.take_if(|(of, ..)| *of == number).map(|(_, turn, note)| (turn, note))
     }
 
     /// No server is asked. The next refresh says who the note is from.
@@ -113,7 +113,7 @@ impl Open {
     // --- the card behind it ---
 
     pub(super) fn look_behind(&self, server: &Server<'_>, number: u32) -> Result<(), Trouble> {
-        while let Some((turn, note)) = self.next_behind() {
+        while let Some((turn, note)) = self.next_behind(number) {
             let found = match self.card_behind(server, number, &note) {
                 Err(Trouble::Over) => return Err(Trouble::Over),
                 Err(_) => NbkCardBehind::NotChecked,
@@ -126,8 +126,8 @@ impl Open {
     }
 
     /// There is no server to ask.
-    pub(super) fn no_look_behind(&self) {
-        if let Some((turn, _)) = self.next_behind() {
+    pub(super) fn no_look_behind(&self, number: u32) {
+        if let Some((turn, _)) = self.next_behind(number) {
             self.say(News::Behind(turn, NbkCardBehind::NotChecked));
         }
     }

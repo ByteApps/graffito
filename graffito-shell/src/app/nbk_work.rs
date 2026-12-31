@@ -440,8 +440,8 @@ struct Said {
     new_card: Option<NewCardWanted>,
     /// The password of a note, only until a job takes it.
     typed: Option<Typed>,
-    /// The note whose card is looked for, with the number of that look.
-    behind: Option<(u64, Txid)>,
+    /// The note whose card is looked for: its notebook, and the number of that look.
+    behind: Option<(u32, u64, Txid)>,
 }
 
 /// What a scan starts from. Nothing of it is secret.
@@ -670,10 +670,10 @@ impl Open {
             (Job::Review(_), _) => self.no_review(&why),
             (Job::OwnCard(number), _) => self.no_own_card(number),
             (Job::ReviewCard(_), _) => self.no_review_of_card(&why),
-            (Job::Card(_), _) => self.no_look_at_card(),
+            (Job::Card(number), _) => self.no_look_at_card(number),
             (Job::One { number, .. } | Job::Write(number), Some(status)) => self.say(News::Failed(number, status)),
             (Job::One { .. } | Job::Write(_), None) => {}
-            (Job::Behind(_), _) => self.no_look_behind(),
+            (Job::Behind(number), _) => self.no_look_behind(number),
             (Job::Password(_), _) => {} // it asks no server
         }
     }
@@ -1461,6 +1461,6 @@ fn after_the_book() {
 #[cfg(test)]
 pub(in crate::app) use send::{cleaned, is_meant, AfterSave};
 #[cfg(test)]
-pub(in crate::app) use people::{chain_now, put_earlier};
+pub(in crate::app) use people::{chain_now, put_earlier, BeforeJudgement};
 #[cfg(test)]
 pub(in crate::app) use note::WhileOpening;

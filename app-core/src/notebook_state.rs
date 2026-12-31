@@ -68,7 +68,7 @@ use zeroize::Zeroizing;
 use crate::chain::places::{txid_hex, Spender, TxPlace};
 use crate::chain::{ChainClient, Transport};
 use crate::notebook_account::{Notebook, CHANGE, GAP, RECEIVE};
-use crate::notebook_cards::{Checks, NotTaken, OtherNotebooks, Seen, Trust};
+use crate::notebook_cards::{Checks, NotTaken, OtherNotebooks, Over, Seen, Trust};
 use crate::notebook_keys::NotebookKeys;
 use crate::notebook_scan::{NotebookScan, ScannedTx, Whose};
 use crate::notebook_store::{Book, Entry, GoneCard, Marks, Settled, StoreError, FINAL};
@@ -356,6 +356,9 @@ pub enum ContactChain {
 pub struct ContactState {
     pub contact: u32,
     pub chain: ContactChain,
+    /// The transaction of the card in use does not have it. `taken` can have the card that is there
+    /// instead: then `chain` is of that one, and until it is saved the gone one is in use.
+    pub in_use_is_gone: bool,
     /// Cards taken over without asking (7.6, 7.8) that [`Contact::cards`] does not have yet, in
     /// order. Only [`NotebookState::take_over`] adds them.
     pub taken: Vec<PlacedCard>,
@@ -2079,7 +2082,13 @@ fn known_cards(contacts: &[Contact], all: &[Line<'_>], states: &[ContactState]) 
 fn contact_states(checks: &Checks<'_>, lines: &[Line<'_>]) -> Vec<ContactState> {
     let mut states: Vec<_> = checks.contacts.iter().map(|contact| contact_state(contact, lines)).collect();
     let refused = checks.cut_all(states.iter_mut().map(|state| &mut state.taken).collect(), None);
-    states.iter_mut().zip(refused).for_each(|(state, why)| state.not_taken = why);
+    for (state, why) in states.iter_mut().zip(refused) {
+        state.not_taken = why;
+        // What came instead was refused, so the gone one stays in use. That a chain is over stays said.
+        if state.in_use_is_gone && state.taken.is_empty() && Over::of(state.chain).is_none() {
+            state.chain = ContactChain::NotRecorded;
+        }
+    }
     states
 }
 
@@ -2097,11 +2106,11 @@ fn contact_state(contact: &Contact, lines: &[Line<'_>]) -> ContactState {
     let has_it = |line: &&Line<'_>| in_use.is_some_and(|card| line.held == card || line.brings.contains(card));
     let Some(line) = lines.clone().find(has_it) else {
         let (chain, taken) = (ContactChain::NotChecked, Vec::new());
-        return ContactState { contact: contact_number, chain, taken, not_taken };
+        return ContactState { contact: contact_number, chain, in_use_is_gone: false, taken, not_taken };
     };
     // The transaction of that card is gone. What came instead of it is behind an earlier card.
-    let is_gone = line.end == WalkEnd::NotProven && line.saved.is_none();
-    let instead = is_gone.then(|| lines.find(|line| !new_of(line).is_empty())).flatten();
+    let in_use_is_gone = line.end == WalkEnd::NotProven && line.saved.is_none();
+    let instead = in_use_is_gone.then(|| lines.find(|line| !new_of(line).is_empty())).flatten();
     let line = instead.unwrap_or(line);
     let chain = match line.end {
         // The walk went as far as the chain does.
@@ -2114,7 +2123,7 @@ fn contact_state(contact: &Contact, lines: &[Line<'_>]) -> ContactState {
         WalkEnd::ChainBroken => ContactChain::Broken,
         WalkEnd::ChainEnded => ContactChain::Ended,
     };
-    ContactState { contact: contact_number, chain, taken: new_of(line), not_taken }
+    ContactState { contact: contact_number, chain, in_use_is_gone, taken: new_of(line), not_taken }
 }
 
 /// The list while the wallet is locked: from the saved scan, without a question to a server,

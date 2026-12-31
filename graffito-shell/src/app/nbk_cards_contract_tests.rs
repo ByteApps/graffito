@@ -305,7 +305,7 @@ fn compared(of: &engine::Contact) -> NbkCompared {
 
 /// What a refresh and a look along the chain say of a contact.
 fn contact(of: &engine::Contact, state: &engine::ContactState, followed: Option<&cards::Followed>) -> NbkContactView {
-    let engine::ContactState { contact, chain, taken: _, not_taken: refused } = state;
+    let engine::ContactState { contact, chain, in_use_is_gone: _, taken: _, not_taken: refused } = state;
     let (chain, refused) = match followed {
         Some(cards::Followed { chain, takes: _, not_taken }) => (*chain, *not_taken),
         None => (*chain, *refused),
@@ -398,7 +398,7 @@ fn the_facts_that_need_a_server_have_a_place_too() {
     assert_eq!(of(cards::Looked::AlreadyHeld { contact: 3, in_use: false }), NbkLooked::AlreadyHeld { person: person(3), in_use: false });
     assert_eq!(late(cards::Late), NbkLooked::LookAgain);
     let new = engine::Contact { number: 4, cards: Vec::new(), trust: Default::default() };
-    let state = |chain, not_taken| engine::ContactState { contact: 4, chain, taken: Vec::new(), not_taken };
+    let state = |chain, not_taken| engine::ContactState { contact: 4, chain, in_use_is_gone: false, taken: Vec::new(), not_taken };
     let checked = engine::ContactChain::Checked;
     let view = contact(&new, &state(checked, None), None);
     assert!(view.compared == NbkCompared::NotCompared && !view.stopped && view.chain == NbkContactChain::Checked);
@@ -627,9 +627,17 @@ fn a_card_behind_a_note_proves_no_sender() {
     let _: fn(&Behind) -> NbkCardBehind = behind;
     let not = [WhyNot::OnlyTheHash, WhyNot::NoCard, WhyNot::NotChecked].map(|w| behind(&Behind::NotCheckable(w)));
     for (what, there) in [(NbkCardBehind::SameNotebook, true), (NbkCardBehind::Hint, true), (not[0], false), (not[1], false), (not[2], false)] {
-        let (said, button) = text::card_behind(what);
-        assert!(said.starts_with("Not "), "{said}");
-        assert_eq!(!button.is_empty(), there, "{what:?}");
+        for not_sure in [
+            None, Some(NbkNotSure::Waiting), Some(NbkNotSure::NotChecked), Some(NbkNotSure::ServerContradictsItself),
+            Some(NbkNotSure::ChainBroken), Some(NbkNotSure::ChainEnded), Some(NbkNotSure::SeveralContacts), Some(NbkNotSure::NotOnChain),
+        ] {
+            let (said, button) = text::card_behind(what, not_sure);
+            assert!(said.starts_with("Not "), "{said}");
+            assert_eq!(!button.is_empty(), there, "{what:?}");
+            // That it is nobody the owner knows is said only when that was looked at.
+            let is_known = matches!(not_sure, None | Some(NbkNotSure::NotOnChain | NbkNotSure::ChainBroken | NbkNotSure::ChainEnded));
+            assert_eq!(said.contains("Not a contact of yours"), what == NbkCardBehind::SameNotebook && is_known, "{not_sure:?}: {said}");
+        }
     }
 }
 
@@ -656,6 +664,23 @@ fn a_mark_of_the_owner_proves_nothing() {
                 assert!(text::compare_button(&note, compared).is_empty());
             }
         }
+    }
+    // What the engine found against a name that the owner picked stands under it too, as in the list.
+    let picked = |not_sure| {
+        let mut note = NbkNote::sent_by(NbkFrom::Unknown, not_sure, NbkByYou::Picked { person: person(1) });
+        note.name_server(true);
+        text::sender(&note, NbkCompared::NoContact)
+    };
+    let first = "The app could not confirm it. You marked this note as from Person 1.";
+    assert_eq!(picked(None), ("Picked by you".to_string(), first.to_string()));
+    for (why, says) in [
+        (NbkNotSure::Waiting, "Not proven before it is in a block."),
+        (NbkNotSure::NotChecked, "Not checked yet."),
+        (NbkNotSure::ServerContradictsItself, "Not proven. Your node’s answers do not fit together."),
+        (NbkNotSure::SeveralContacts, "It fits more than one of your contacts."),
+        (NbkNotSure::NotOnChain, "It does not come from the notebook of any contact card you have."),
+    ] {
+        assert_eq!(picked(Some(why)).1, format!("{first} {says}"));
     }
     // A sender who is only not proven YET: the page says that as the list does, names the same person
     // first, and the mark can be taken back.

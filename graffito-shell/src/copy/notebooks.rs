@@ -246,6 +246,9 @@ pub fn from_line(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou
     }
 }
 
+/// The start of [`from_detail`] for a name that the owner picked.
+pub const PICKED: &str = "You picked this name. The sender cannot be checked.";
+
 /// The warning or the reason under [`from_line`]. Never empty where that names somebody who is not
 /// proven.
 pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou) -> String {
@@ -253,7 +256,7 @@ pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByY
     let mut out = match from {
         NbkFrom::Contact { person, proof: NbkProof::ChainNamesAnotherCard } => names_another_card(person),
         NbkFrom::Contact { proof: NbkProof::SenderProof | NbkProof::Chain, .. } | NbkFrom::Myself => String::new(),
-        _ if picked => "You picked this name. The sender cannot be checked.".into(),
+        _ if picked => PICKED.into(),
         NbkFrom::NotebookOf { person } | NbkFrom::NotOpen { notebook_of: Some(person) } => {
             format!("Sent from {}’s notebook. The sender cannot be checked.", person.name)
         }

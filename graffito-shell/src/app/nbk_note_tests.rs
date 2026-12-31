@@ -7,7 +7,7 @@ use app_core::notes_core::note_format::card::CardHash;
 use app_core::notes_core::pq::PwCost;
 
 use super::super::super::super::nbk_facts::Facts;
-use super::super::super::super::nbk_work::{Tried, WhileOpening};
+use super::super::super::super::nbk_work::{BeforeJudgement, Tried, WhileOpening};
 use super::*;
 
 const TEXT: &str = "the lake is frozen over now";
@@ -15,8 +15,12 @@ const PASSWORD: &str = "blue kettle under snow";
 
 /// `phrase` writes to the first address of notebook 0, for all to read.
 fn public_note(server: &Server, phrase: &str, text: &str, height: Option<u64>) -> String {
+    public_note_to(server, phrase, 0, text, height)
+}
+
+fn public_note_to(server: &Server, phrase: &str, number: u32, text: &str, height: Option<u64>) -> String {
     let note = made_with(phrase, 0, server, |writer, _, book| {
-        let to = [Paid { script: notebook(0).address(0, 1).unwrap().spk, sats: 1_000 }];
+        let to = [Paid { script: notebook(number).address(0, 1).unwrap().spk, sats: 1_000 }];
         let Ok(prepared) = write(writer, book, &NewNote::Public { text, to: &to }, two_sats()) else { panic!() };
         prepared.send(book, writer.keys).unwrap().into_bytes()
     });
@@ -496,6 +500,9 @@ fn a_password_that_comes_with_the_unlock_is_not_lost_without_a_word() {
     c.comes_back();
     c.app.tap(NbkAction::OpenWithPassword(id.clone(), PASSWORD.into()));
     assert_eq!((c.app.asked(), c.app.status().contains("again")), (1, false));
+    let waits = c.app.st.keys.pending_unlock.as_ref().and_then(|p| p.waiting());
+    let Some(crate::Action::Nbk(NbkAction::OpenWithPassword(of, typed))) = waits else { panic!("the tap waits") };
+    assert!(*of == id && typed.is_empty(), "nothing typed waits for the prompt");
     c.is_open_again();
     c.until("all is done", Case::still);
     assert_eq!((c.n().password_state, c.app.status()), (NbkNotePassword::Asked, "Graffito was locked. Type the password of the note again."));
@@ -811,6 +818,110 @@ fn a_card_behind_a_note_that_is_not_there_says_which_way() {
         c.notes(NbkAction::LookAtSenderCard(id));
         assert_eq!(c.screen(), Route::NbkNotePage);
     }
+}
+
+/// Notebooks 0 and 1 have a note of the same stranger each.
+fn two_with_a_strangers_note() -> (Case, String, String) {
+    let mut c = found();
+    sats_for(&c.server, PHRASE, 1);
+    sats_for(&c.server, THEIRS, 0);
+    their_card(&c.server, THEIRS, "Ana", RecordAs::Whole, 101);
+    let first = public_note(&c.server, THEIRS, "Hello from the lake", Some(103));
+    let second = public_note_to(&c.server, THEIRS, 1, "Hello from the hill", Some(104));
+    c.does(NbkAction::RefreshList);
+    (c, first, second)
+}
+
+impl Case {
+    fn reads_in(&mut self, number: u32, id: &str) {
+        while self.screen() != Route::NbkList && self.screen() != Route::NbkNotebook {
+            self.goes_back();
+        }
+        self.app.tap(NbkAction::Open(number));
+        self.app.tap(NbkAction::OpenNote(id.into()));
+        assert_eq!((self.n().number, self.n().note.id.as_str(), &self.n().note.from), (number, id, &NbkFrom::Unknown));
+    }
+
+    fn no_question_is_left(&mut self) {
+        self.quiet();
+        self.until("all is done", Case::still);
+        assert!([0, 1].iter().all(|n| !self.open().has_card_job(Job::Behind(*n)) && !self.open().has_card_job(Job::Card(*n))));
+        assert!(!self.app.st.keys.nbk.busy.iter().any(|job| matches!(job, Job::Behind(_) | Job::Card(_))), "none starts again");
+    }
+}
+
+/// The look for the first notebook still waits when the owner asks about a note of the second.
+#[test]
+fn a_look_for_a_card_goes_to_the_job_of_its_notebook() {
+    let (mut c, first, second) = two_with_a_strangers_note();
+    let free = c.takes_the_lane();
+    c.reads_in(0, &first);
+    c.app.tap(NbkAction::AboutSender(first, true));
+    c.reads_in(1, &second);
+    c.app.tap(NbkAction::AboutSender(second.clone(), true));
+    assert!(c.open().has_card_job(Job::Behind(1)) && !c.open().has_card_job(Job::Behind(0)));
+    free.store(true, Ordering::SeqCst);
+    c.until("an answer", |c| c.n().about.behind != NbkCardBehind::NotAsked);
+    assert_eq!((c.n().number, c.n().about.behind), (1, NbkCardBehind::SameNotebook));
+    c.no_question_is_left();
+}
+
+/// The same for the card itself, which has to be judged with the notebook of its note.
+#[test]
+fn a_card_behind_a_note_goes_to_the_job_of_its_notebook() {
+    let (mut c, first, second) = two_with_a_strangers_note();
+    c.reads_in(0, &first);
+    c.notes(NbkAction::AboutSender(first.clone(), true));
+    let free = c.takes_the_lane();
+    c.app.tap(NbkAction::LookAtSenderCard(first));
+    assert_eq!(c.a().looked, NbkLooked::Looking);
+    c.reads_in(1, &second);
+    c.app.tap(NbkAction::AboutSender(second.clone(), true));
+    let turn = c.app.st.keys.nbk.write.next_turn() - 1;
+    c.app.st.behind_said(turn, NbkCardBehind::SameNotebook);
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    c.app.tap(NbkAction::LookAtSenderCard(second));
+    assert!(c.open().has_card_job(Job::Card(1)) && !c.open().has_card_job(Job::Card(0)));
+    let stop = BeforeJudgement::stops(&c.open());
+    free.store(true, Ordering::SeqCst);
+    // The job of the first one ends. It says nothing of this look.
+    c.until("the first has ended", |c| stop.is_there() && !c.app.st.keys.nbk.busy.contains(&Job::Card(0)));
+    assert_eq!(c.a().looked, NbkLooked::Looking);
+    drop(stop);
+    c.until("a look", |c| c.a().looked != NbkLooked::Looking && c.still());
+    assert_eq!((c.a().looked.clone(), c.a().card_name.as_str()), (NbkLooked::Asks, "Ana"));
+    c.no_question_is_left();
+}
+
+/// A note that was just opened with a password: before the refresh nobody knows whether its sender is a
+/// contact.
+#[test]
+fn a_sender_that_is_not_checked_is_not_called_a_stranger() {
+    let mut c = found();
+    let free = c.takes_the_lane();
+    let id = "11".repeat(32);
+    for (not_sure, is_known) in [(NbkNotSure::NotChecked, false), (NbkNotSure::NotOnChain, true)] {
+        let note = NbkNote {
+            id: id.clone(), kind: NbkKind::Private { password: true }, text: TEXT.into(),
+            ..NbkNote::sent_by(NbkFrom::Unknown, Some(not_sure), NbkByYou::Nothing)
+        };
+        let mut facts = Facts::default();
+        facts.page.set_notes(vec![note]);
+        c.app.st.keys.nbk.rows.insert(0, Row { facts, looking: None, goes_on: false });
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        c.reads_in(0, &id);
+        c.app.tap(NbkAction::AboutSender(id.clone(), true));
+        let turn = c.app.st.keys.nbk.write.next_turn() - 1;
+        c.app.st.behind_said(turn, NbkCardBehind::SameNotebook);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        let said = &c.n().about.behind_text;
+        assert_eq!(said.contains("Not a contact of yours"), is_known, "{said}");
+        assert!(said.contains("signed the note") && !c.n().about.behind_button.is_empty());
+    }
+    free.store(true, Ordering::SeqCst);
 }
 
 /// Nobody can be asked. The look ends with that, and does not start again by itself.

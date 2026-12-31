@@ -53,6 +53,8 @@ impl Recording {
 /// The page for a card that came in.
 struct Adding {
     turn: u64,
+    /// The notebook that looks: [`Job::Card`].
+    reader: u32,
     whose: Option<u32>,
     text: Secret,
     looked: Option<CardLook>,
@@ -366,8 +368,8 @@ impl State {
                     self.card_reviewed(turn, Err(no_server));
                 }
             }
-            Job::Card(_) => {
-                if let Some(turn) = cards.adding.as_ref().filter(|adding| adding.looking).map(|adding| adding.turn) {
+            Job::Card(number) => {
+                if let Some(turn) = cards.adding.as_ref().filter(|adding| adding.looking && adding.reader == number).map(|adding| adding.turn) {
                     let why = NbkNotAccepted::Unfinished { why: NbkUnfinished::NoAnswer };
                     self.card_looked(turn, CardLook::NotAccepted(why));
                 }
@@ -635,6 +637,7 @@ impl State {
         }
         cards.adding = Some(Adding {
             turn: 0,
+            reader: 0,
             whose,
             text: Secret::default(),
             looked: None,
@@ -714,11 +717,11 @@ impl State {
         let nbk = &mut self.keys.nbk;
         let turn = nbk.write.next_turn();
         let Some(adding) = &mut nbk.cards.adding else { return };
-        (adding.turn, adding.looking, adding.looked, adding.bad_name) = (turn, true, None, false);
+        (adding.turn, adding.reader, adding.looking, adding.looked, adding.bad_name) = (turn, reader, true, None, false);
         (adding.text, adding.name) = (text, Secret::default());
         adding.behind_note = matches!(given, GivenCard::BehindNote(_));
         let whose = adding.whose;
-        nbk.says(|open| open.says_card_given(CardGiven { turn, given, whose }));
+        nbk.says(|open| open.says_card_given(CardGiven { number: reader, turn, given, whose }));
         self.start_card_job(Job::Card(reader));
     }
 

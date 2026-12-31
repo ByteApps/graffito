@@ -3,7 +3,7 @@
 //! or a warning stands at the BEGINNING of its text. "Another wallet" is another app with the same
 //! phrase, and is the only use of that word here.
 
-use super::notebooks::{from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET};
+use super::notebooks::{from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET, PICKED};
 use super::notebooks_write::refused as send_refused;
 use crate::view::*;
 
@@ -743,7 +743,10 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     }
     match (&note.by_you, person) {
         (NbkByYou::Picked { person }, _) => {
-            own("Verified by you", format!("The app could not confirm it. You marked this note as from {}.", person.name))
+            // The rest is why, with the name of the server as on this page.
+            let why = detail.trim_start_matches(PICKED);
+            let text = format!("The app could not confirm it. You marked this note as from {}.{why}", person.name);
+            own("Picked by you", text)
         }
         (NbkByYou::Verified, Some(_)) => own("Verified by you", "The app itself could not confirm it. You marked this note.".into()),
         (NbkByYou::Nothing | NbkByYou::Verified, None) => {
@@ -765,12 +768,20 @@ pub fn address_note(proven: bool) -> &'static str {
     }
 }
 
-/// Text and button.
-pub fn card_behind(behind: NbkCardBehind) -> (&'static str, &'static str) {
+/// Text and button. `not_sure`: of the unknown sender. Before the contacts were looked at, or with no
+/// clear answer, it can be one of them.
+pub fn card_behind(behind: NbkCardBehind, not_sure: Option<NbkNotSure>) -> (&'static str, &'static str) {
     const LOOK: &str = "Look at this card";
     match behind {
         NbkCardBehind::NotAsked => ("", ""),
-        NbkCardBehind::SameNotebook => ("Not a contact of yours. The notebook with this card signed the note. Compare the check words to learn whose it is.", LOOK),
+        NbkCardBehind::SameNotebook => match not_sure {
+            None | Some(NbkNotSure::NotOnChain | NbkNotSure::ChainBroken | NbkNotSure::ChainEnded) => {
+                ("Not a contact of yours. The notebook with this card signed the note. Compare the check words to learn whose it is.", LOOK)
+            }
+            Some(NbkNotSure::NotChecked | NbkNotSure::Waiting | NbkNotSure::ServerContradictsItself | NbkNotSure::SeveralContacts) => {
+                ("Not known whose card this is. The notebook with this card signed the note. Compare the check words to learn whose it is.", LOOK)
+            }
+        },
         NbkCardBehind::Hint => ("Not proven. The server led to a card, but nothing shows that the note belongs to it.", LOOK),
         NbkCardBehind::OnlyTheHash => ("Not known. There is a card, and only its owner can show it.", ""),
         NbkCardBehind::NoCard => ("Not known. The notebook that sent it has no card.", ""),

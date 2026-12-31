@@ -1157,6 +1157,165 @@ fn what_was_not_saved_goes_only_to_the_card_that_it_is_about() {
     }));
 }
 
+/// The disk refuses while something is found that stops a contact, and is there again when the owner has a
+/// next card looked at: the stop is saved first, so it is known to that look and stays with the old card.
+#[cfg(unix)]
+#[test]
+fn a_stop_that_was_not_saved_does_not_go_to_the_next_card() {
+    use super::super::super::nbk_work::BeforeJudgement;
+    for not_there in [false, true] {
+        let (mut c, link) = with_ana();
+        c.gives(&link);
+        c.adds(NbkAddAs::WordsMatch);
+        let hers = c.server.chain.lock().unwrap().iter().find(|(_, height)| *height == Some(101)).unwrap().0.clone();
+        let away = ends_hers(&c.server);
+        if not_there { c.server.lacks(&hers) } else { c.server.has(away.clone(), Some(105)) }
+        c.leaves();
+        c.comes_back();
+        c.unlocks_again();
+        let folder = c.app.st.data_dir.join("nbk-local");
+        allow(&folder, false);
+        c.does(NbkAction::Open(0));
+        c.does(NbkAction::Refresh);
+        c.until("it is known", |c| c.app.st.keys.nbk.write.people[0].to_compare);
+        // This server knows of no end, and has a next card.
+        c.server.lacks(&away);
+        c.server.has(hers.clone(), Some(101));
+        let next = their_card(&c.server, THEIRS, "Ana", RecordAs::Whole, 105);
+        if not_there { c.server.lacks(&hers) }
+        // While the disk still refuses, the look ends without a card.
+        c.app.tap(NbkAction::AddContactCard(Some(0)));
+        c.pastes(&link_to(&next));
+        assert_eq!(c.a().looked, NbkLooked::LookAgain);
+        assert_eq!(c.app.st.keys.nbk.cards.people_for_tests().all[0].cards.len(), 1);
+        c.leaves();
+        c.comes_back();
+        c.unlocks_again();
+        c.app.tap(NbkAction::AddContactCard(Some(0)));
+        let stop = BeforeJudgement::stops(&c.open());
+        c.app.tap(NbkAction::CardText(link_to(&next).as_str().into()));
+        c.until("the refresh before the look is over", |_| stop.is_there());
+        allow(&folder, true);
+        c.server.has(hers, Some(101));
+        drop(stop);
+        c.until("a look", |c| c.a().looked != NbkLooked::Looking && c.still());
+        let ana = c.app.st.keys.nbk.cards.people_for_tests().all[0].clone();
+        if not_there {
+            assert!(matches!(c.a().looked, NbkLooked::Takes { .. }), "{:?}", c.a().looked);
+            assert!(ana.cards.len() == 2 && !ana.asks_for_card(), "{:?}", ana.chain);
+        } else {
+            assert_eq!((c.a().looked.clone(), c.a().why), (NbkLooked::Asks, Some(NbkWhyAsked::ChainEnded)));
+            assert_eq!((ana.cards.len(), ana.chain), (1, NbkContactChain::Ended));
+            c.adds(NbkAddAs::WordsMatch);
+        }
+        assert_eq!(c.app.st.keys.nbk.write.people[0].to_compare, false);
+        // Nothing of the old stop comes back.
+        c.leaves();
+        c.comes_back();
+        c.unlocks_again();
+        assert!(!c.app.st.keys.nbk.write.people[0].to_compare, "{not_there}");
+    }
+}
+
+/// She ends her notebook.
+fn ends_hers(server: &Server) -> bitcoin::Transaction {
+    made_with(THEIRS, 0, server, |writer, _, book| {
+        let rest = [&[0, 20][..], &[9; 20]].concat();
+        let Ok(made) = app_core::notebook_pay::end(writer, book, &[], &rest, two_sats()) else { panic!() };
+        made.send(book, writer.keys).unwrap().into_bytes()
+    })
+}
+
+/// A card waits for the owner's yes when the chain of the one in use is found to be over, and the disk
+/// refuses that. The yes takes it away with the old card, in the same step: nobody sees the new card with
+/// it, and it does not come back after a lock.
+#[cfg(unix)]
+#[test]
+fn an_accepted_card_never_has_the_stop_of_the_one_before() {
+    let (mut c, link) = with_ana();
+    c.gives(&link);
+    c.adds(NbkAddAs::WordsMatch);
+    sats_for(&c.server, COPIER, 0);
+    let other = their_card(&c.server, COPIER, "Ana", RecordAs::Whole, 106);
+    c.app.tap(NbkAction::AddContactCard(Some(0)));
+    c.pastes(&link_to(&other));
+    assert_eq!(c.a().looked, NbkLooked::Asks);
+    let folder = c.app.st.data_dir.join("nbk-local");
+    allow(&folder, false);
+    let away = ends_hers(&c.server);
+    c.server.has(away, Some(105));
+    c.app.st.look_at_notebooks(Job::One { number: 0, whole: false });
+    c.until("it is known", |c| c.app.st.keys.nbk.write.people[0].to_compare && c.still());
+    allow(&folder, true);
+    // No refresh follows: it would mend what is left over.
+    let free = c.takes_the_lane();
+    let new = placed(&other);
+    let new = new.card.hash(&new.origin);
+    c.app.tap(NbkAction::AddCard(c.a().card.clone(), NbkAddAs::WordsMatch));
+    let end = Instant::now() + LONG;
+    while c.screen() != Route::NbkContact {
+        assert!(Instant::now() < end, "timed out");
+        // After each word of a worker, and not only after all of them.
+        c.app.st.drain_pending(&mut |_| {}, &mut |st| {
+            let ana = st.keys.nbk.cards.people_for_tests().all[0].clone();
+            assert!(ana.hash != new || !ana.asks_for_card(), "the new card has the stop of the old one");
+        });
+        c.app.effects();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((c.p().can_get_private, c.people()), (Some(NbkHasCard::Yes), vec![("Ana", true, false)]));
+    c.leaves();
+    free.store(true, Ordering::SeqCst);
+    c.quiet();
+    c.comes_back();
+    c.unlocks();
+    c.app.tap(NbkAction::Contacts);
+    c.app.tap(NbkAction::OpenContact(0));
+    assert_eq!((c.p().chain, c.p().can_get_private), (NbkContactChain::NotChecked, Some(NbkHasCard::Yes)));
+}
+
+/// The block of the card in use goes, and the chain has the card in another transaction. While the disk
+/// refuses that one, the gone one is in use, and nothing is sealed for it.
+#[cfg(unix)]
+#[test]
+fn a_gone_card_is_not_used_until_the_one_instead_is_saved() {
+    let (mut c, link) = with_ana();
+    c.gives(&link);
+    c.adds(NbkAddAs::WordsMatch);
+    let next = their_card(&c.server, THEIRS, "Ana", RecordAs::Whole, 105);
+    c.does(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
+    let ana = |c: &Case| c.app.st.keys.nbk.cards.people_for_tests().all[0].clone();
+    assert_eq!((ana(&c).cards.len(), ana(&c).asks_for_card()), (2, false));
+    c.server.lacks(&next);
+    let between = made_with(THEIRS, 0, &c.server, |writer, _, book| {
+        let note = app_core::notebook_send::NewNote::Myself { text: "for me", password: None };
+        let Ok(made) = app_core::notebook_send::write(writer, book, &note, two_sats()) else { panic!() };
+        made.send(book, writer.keys).unwrap().into_bytes()
+    });
+    c.server.has(between, Some(105));
+    let again = their_card(&c.server, THEIRS, "Ana", RecordAs::Whole, 106);
+    assert_ne!(again.compute_txid(), next.compute_txid());
+    let forgets = |c: &mut Case| {
+        c.leaves();
+        c.comes_back();
+        c.unlocks_again();
+        c.does(NbkAction::Open(0));
+        c.does(NbkAction::Refresh);
+    };
+    let folder = c.app.st.data_dir.join("nbk-local");
+    allow(&folder, false);
+    for round in ["found", "after a lock"] {
+        forgets(&mut c);
+        assert_eq!((ana(&c).cards.len(), ana(&c).asks_for_card()), (2, true), "{round}");
+        assert!(c.app.st.keys.nbk.write.people[0].to_compare, "{round}");
+    }
+    allow(&folder, true);
+    c.does(NbkAction::Refresh);
+    assert_eq!((ana(&c).cards.len(), ana(&c).asks_for_card(), ana(&c).compared), (3, false, true));
+    assert_eq!(ana(&c).hash, { let card = placed(&again); card.card.hash(&card.origin) });
+}
+
 /// The disk did not take that the chain is over, and the next server shows a next card and no end: the
 /// contact does not get it without asking.
 #[cfg(unix)]

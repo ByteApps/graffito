@@ -76,7 +76,7 @@ impl Notebooks {
         }
         if page.about && has_a_sender(&note) {
             let behind = if note.from == NbkFrom::Unknown { page.behind } else { NbkCardBehind::NotAsked };
-            let (behind_text, behind_button) = text::card_behind(behind);
+            let (behind_text, behind_button) = text::card_behind(behind, note.not_sure);
             view.about = NbkAboutSender {
                 open: true,
                 behind,
@@ -107,8 +107,8 @@ impl State {
         if let NbkAction::OpenNote(id) = &a {
             return self.open_note(id);
         }
-        if let NbkAction::OpenWithPassword(id, typed) = &a {
-            self.password_after_lock(id, typed);
+        if let NbkAction::OpenWithPassword(id, _) = &a {
+            self.password_after_lock(id);
         }
         if self.keys.nbk.closed().is_some() || self.view.ui.screen != Route::NbkNotePage {
             return;
@@ -160,12 +160,12 @@ impl State {
 
     // --- its password ---
 
-    /// It was typed before a lock, and comes with the unlock that it asked for, before the note is there
-    /// again. It is not kept: the owner is told to type it once more.
-    fn password_after_lock(&mut self, id: &str, typed: &Secret) {
+    /// It was typed before a lock, and the unlock that it asked for comes without it, before the note is
+    /// there again: the owner is told to type it once more.
+    fn password_after_lock(&mut self, id: &str) {
         let note = &self.view.nbk_note_page.note;
         let waits = self.view.ui.screen == Route::NbkNotePage && note.id == id && matches!(note.closed, Some(NbkClosed::Locked | NbkClosed::NotYet));
-        if waits && !typed.is_empty() && self.keys.nbk.failed.is_none() {
+        if waits && self.keys.nbk.failed.is_none() {
             self.view.ui.status = text::TYPE_AGAIN.into();
         }
     }
@@ -235,7 +235,7 @@ impl State {
         if let Some(page) = &mut self.keys.nbk.note {
             (page.turn, page.behind) = (turn, NbkCardBehind::NotAsked);
         }
-        self.keys.nbk.says(|open| open.says_behind(turn, id));
+        self.keys.nbk.says(|open| open.says_behind(number, turn, id));
         self.start_card_job(Job::Behind(number));
     }
 

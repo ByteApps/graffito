@@ -1241,7 +1241,10 @@ impl NotebookState {
             return Err(Late);
         }
         for (contact, found) in contacts.iter_mut().zip(&self.contacts) {
-            contact.take(found.taken.clone(), found.not_taken.is_some(), Over::of(found.chain), card_is_there(found.chain));
+            // Of an earlier card's chain only a card that is taken over says that it is there.
+            let stays_gone = found.in_use_is_gone && found.taken.is_empty();
+            let is_there = if stays_gone { Some(false) } else { card_is_there(found.chain) };
+            contact.take(found.taken.clone(), found.not_taken.is_some(), Over::of(found.chain), is_there);
         }
         Ok(())
     }
