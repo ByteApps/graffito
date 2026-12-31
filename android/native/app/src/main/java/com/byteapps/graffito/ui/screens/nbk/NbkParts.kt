@@ -26,8 +26,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -173,7 +177,33 @@ internal fun NbkQuestionDialog(
     )
 }
 
-/** A dialog that takes a name. [allowEmpty]: the shell has a name of its own for an empty one. */
+/**
+ * Whether the user opened a dialog that can only be there while [possible]. It is closed for good when that ends, so it
+ * does not come back by itself later, for something else. A rotation keeps it, a new process does not.
+ */
+@Composable
+internal fun rememberAsked(possible: Boolean): MutableState<Boolean> {
+    val asked = rememberSaveable(stateSaver = ASKED_SAVER) { mutableStateOf(false) }
+    SideEffect { if (!possible) asked.value = false }
+    return asked
+}
+
+/**
+ * Saves a value for this process alone; in another one it is [otherwise]. After a restart the app starts on another page,
+ * and what was saved would wait until the page of the dialog is opened again.
+ */
+internal class OfThisProcess<T : Any>(private val otherwise: T, private val process: String = PROCESS) : Saver<T, Any> {
+    override fun SaverScope.save(value: T): Any = arrayListOf(process, value)
+
+    @Suppress("UNCHECKED_CAST")
+    override fun restore(value: Any): T = (value as List<Any>).let { (from, kept) -> if (from == process) kept as T else otherwise }
+}
+
+private val PROCESS = java.util.UUID.randomUUID().toString()
+private val ASKED_SAVER = OfThisProcess(false)
+private val NAME_SAVER = OfThisProcess("")
+
+/** A dialog that takes a name. [allowEmpty]: the shell has a name of its own for an empty one. [waits]: it cannot be used just now. */
 @Composable
 internal fun NbkNameDialog(
     title: String,
@@ -183,9 +213,10 @@ internal fun NbkNameDialog(
     allowEmpty: Boolean,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
+    waits: Boolean = false,
 ) {
-    var name by rememberSaveable { mutableStateOf("") }
-    val usable = allowEmpty || name.isNotBlank()
+    var name by rememberSaveable(stateSaver = NAME_SAVER) { mutableStateOf("") }
+    val usable = !waits && (allowEmpty || name.isNotBlank())
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = secureDialogProperties(),

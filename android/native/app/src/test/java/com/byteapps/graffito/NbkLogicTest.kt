@@ -1,5 +1,7 @@
 package com.byteapps.graffito
 
+import androidx.compose.runtime.saveable.SaverScope
+import com.byteapps.graffito.ui.screens.nbk.OfThisProcess
 import com.byteapps.graffito.ui.screens.nbk.formatBlockTime
 import com.byteapps.graffito.ui.screens.nbk.mayStillShow
 import com.byteapps.graffito.ui.screens.nbk.rowStatusLine
@@ -32,6 +34,18 @@ class NbkLogicTest {
     @Test fun theTimeOfABlockInThePhonesZone() {
         assertEquals("Dec 27, 14:05", formatBlockTime(1_798_380_300uL, dec2026, ZoneOffset.UTC, true, Locale.US))
         assertEquals("Dec 27, 3:05 PM", formatBlockTime(1_798_380_300uL, dec2026, ZoneOffset.ofHours(1), false, Locale.US))
+    }
+
+    /** An open dialog and its typed name outlive a rotation, not a restart of the app. */
+    @Test fun anotherProcessTakesNothingOver() {
+        fun <T : Any> through(value: T, otherwise: T, reader: String): T {
+            val saved = with(OfThisProcess(otherwise, "one")) { with(SaverScope { true }) { save(value) } }
+            return OfThisProcess(otherwise, reader).restore(saved)
+        }
+        assertEquals(true, through(true, false, "one"))
+        assertEquals("Garden", through("Garden", "", "one"))
+        assertEquals(false, through(true, false, "two"))
+        assertEquals("", through("Garden", "", "two"))
     }
 
     @Test fun anotherYearIsNamed() {

@@ -190,6 +190,16 @@ class NbkRootTest {
         rule.waitUntil(WAIT_MS) { secure() }
     }
 
+    /** A rotation keeps what the user opened over the page. */
+    @Test fun aNewActivityKeepsTheSheet() {
+        launch("nbk-notebook-lost", Route.NBK_NOTEBOOK)
+        rule.onNodeWithTag(Ids.NBK_TOLD_OF_LOST).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { count(Ids.NBK_TOLD_OF_LOST) == 2 }
+        scenario!!.recreate()
+        awaitOnly(Route.NBK_NOTEBOOK)
+        rule.waitUntil(WAIT_MS) { count(Ids.NBK_TOLD_OF_LOST) == 2 }
+    }
+
     /** A new activity draws the page of the shell again, secure from its start; a lock takes the text off the page and out of the model. */
     @Test fun aNewActivityIsSecureAndALockTakesTheTextAway() {
         launch("nbk-notebook", Route.NBK_NOTEBOOK)

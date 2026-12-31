@@ -95,11 +95,16 @@ class NbkScreen(private val rule: ComposeTestRule) {
     }
 
     /** How many lines the one Text that is [text] is laid out in. */
-    fun lines(text: String): Int {
+    fun lines(text: String): Int = laidOut(text).lineCount
+
+    /** What stands on the first line of the one Text that is [text]. */
+    fun firstLine(text: String): String = text.substring(0, laidOut(text).getLineEnd(0)).trim()
+
+    private fun laidOut(text: String): androidx.compose.ui.text.TextLayoutResult {
         reach(androidx.compose.ui.test.hasText(text))
         val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
         rule.onNode(androidx.compose.ui.test.hasText(text), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-        return results.single().lineCount
+        return results.single()
     }
 
     fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size

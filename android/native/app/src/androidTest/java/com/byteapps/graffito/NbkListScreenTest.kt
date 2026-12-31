@@ -11,6 +11,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -20,9 +23,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkNew
 import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkStatus
+import uniffi.graffito_shell.NbkWhyNoNew
 import uniffi.graffito_shell.NbkWayOut
 
 /** "Notebooks" at the largest font: its states, and every button. */
@@ -75,13 +80,14 @@ class NbkListScreenTest : NbkLargeFontTest() {
         assertTrue("$what ends at ${after.positionInWindow.y + after.size.height}, the list at $view", after.positionInWindow.y + after.size.height <= view.bottom + 1.5f)
     }
 
-    /** The highest amount breaks only between its parts, also beside the widest badge, which is part of the row's button. */
+    /** The highest amount does not break inside its number, only before "sats", also beside the widest badge, which is part of the row's button. */
     @Test fun theBadgeLeavesTheLinesTheirWidth() {
         val base = s.fixture("nbk-list-long")
         val row = base.list.rows.first { (it.unread ?: 0u) > 999u }
         launch(base.copy(list = base.list.copy(rows = listOf(row))))
         val (amount, notes) = row.line.split(" · ")
-        assertEquals(1, s.lines("$amount ·"))
+        assertEquals(amount.substringBefore(' '), s.firstLine("$amount ·"))
+        assertEquals(2, s.lines("$amount ·"))
         assertEquals(1, s.lines(notes))
         rule.onNode(tag(Ids.NBK_OPEN) and hasContentDescription("${row.unread} unread") and hasText(row.name)).assertExists()
         val badge = rule.onNode(hasContentDescription("${row.unread} unread"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -99,6 +105,30 @@ class NbkListScreenTest : NbkLargeFontTest() {
         s.tap(tag(Ids.NBK_CREATE))
         type("Garden")
         s.tap(inDialog(Ids.NBK_CREATE), NbkAction.Create("Garden"))
+    }
+
+    /** A search, as after a rotation, keeps the question and what was typed; it can be answered when that is done. */
+    @Test fun aSearchKeepsTheQuestionForAName() {
+        val open = launch("nbk-list")
+        val searching = NbkNew.Refused(NbkWhyNoNew.STILL_SEARCHING)
+        s.tap(tag(Ids.NBK_CREATE))
+        type("Garden")
+        s.show(open.copy(list = open.list.copy(newNotebook = searching, newText = "When the search is done.")))
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(inDialog(Ids.NBK_CREATE) and isNotEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasText("When the search is done.") and hasAnyAncestor(isDialog())).assertExists()
+        s.show(open)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(inDialog(Ids.NBK_CREATE) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        s.tap(inDialog(Ids.NBK_CREATE), NbkAction.Create("Garden"))
+    }
+
+    /** A lock ends the question for the new notebook's name; after the unlock it is asked anew, and empty. */
+    @Test fun aLockEndsTheQuestionForAName() {
+        val open = launch("nbk-list")
+        s.tap(tag(Ids.NBK_CREATE))
+        type("Garden")
+        goesForGood("the question for a name", s.fixture("nbk-list-locked"), open) { dialogs() > 0 }
+        s.tap(tag(Ids.NBK_CREATE))
+        s.tap(inDialog(Ids.NBK_CREATE), NbkAction.Create(""))
     }
 
     @Test fun theSearchButton() {
