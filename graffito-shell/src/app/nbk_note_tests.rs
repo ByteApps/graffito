@@ -519,6 +519,37 @@ fn a_mark_never_moves_to_another_person() {
     assert_eq!((named(0, Some((true, [9; 32]))), named(0, None)), (NbkByYou::Nothing, NbkByYou::Nothing));
 }
 
+/// The contact is removed, and somebody else is taken under the same name: the mark is about neither.
+/// With the card that was marked it is there again.
+#[test]
+fn a_mark_is_about_the_card_and_not_about_the_name() {
+    let (mut c, id, _) = ana_says();
+    c.reads(&id);
+    c.notes(NbkAction::MarkVerified(id.clone(), 0));
+    assert_eq!(c.row(&id).by_you, NbkByYou::Verified);
+    c.app.tap(NbkAction::Contacts);
+    c.app.tap(NbkAction::OpenContact(0));
+    c.app.tap(NbkAction::RemoveContact(0));
+    c.app.tap(NbkAction::AnswerContact(0, NbkContactAsk::Remove, NbkContactAnswer::Remove));
+    c.until("nobody", |c| c.people().is_empty() && c.still());
+    assert_eq!(c.row(&id).by_you, NbkByYou::Nothing);
+
+    sats_for(&c.server, COPIER, 0);
+    let copy = their_card(&c.server, COPIER, "Ana", RecordAs::Whole, 106);
+    c.gives(&link_to(&copy));
+    c.adds(NbkAddAs::WordsMatch);
+    c.shows();
+    c.does(NbkAction::Refresh);
+    assert_eq!((c.people(), c.row(&id).from, c.row(&id).by_you), (vec![("Ana", true, false)], NbkFrom::Unknown, NbkByYou::Nothing));
+
+    let first = c.server.chain.lock().unwrap().iter().find(|(_, height)| *height == Some(101)).unwrap().0.clone();
+    c.gives(&link_to(&first));
+    c.adds(NbkAddAs::WithoutComparing);
+    c.shows();
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.row(&id).by_you, NbkByYou::Verified);
+}
+
 /// From the page of a note to the words and to a letter, for the one it proves to be from.
 #[test]
 fn the_words_and_a_letter_start_from_a_proven_sender() {
@@ -692,13 +723,34 @@ fn the_payment_before_a_card_is_reviewed_and_sent_like_a_step() {
     assert_eq!(own, [294], "only to an own address");
     assert!(page.review.outputs.iter().all(|output| !matches!(output.role, NbkOutputRole::Recipient { .. } | NbkOutputRole::Unknown)));
     assert!(c.server.sent().is_empty());
+    c.server.takes(Takes::NoAnswer { has_it: false });
     c.sends_step();
     let tx = c.server.sent()[0].clone();
-    assert_eq!((c.server.sent().len(), tx.compute_txid().to_string()), (1, page.review.id));
-    // It waits for a block, and then the card can be made.
+    assert!(c.server.sent().iter().all(|sent| sent.compute_txid().to_string() == page.review.id), "only the reviewed bytes");
+
+    // It did not arrive. Nothing is paid again before the owner said yes, and then the same address is.
+    let id = tx.compute_txid().to_string();
+    c.shows();
+    c.does(NbkAction::GiveUp(id.clone()));
+    c.does(NbkAction::ToldOfLost(vec![id]));
+    c.server.takes(Takes::Yes);
+    let given = c.server.sent().len();
+    c.records(NbkCardForm::Hash, "Mia");
+    c.app.tap(NbkAction::ReviewCard);
+    assert_eq!((c.screen(), c.rec().pay_again.ask), (Route::NbkRecordCard, NbkAsk::PayAgain), "{:?}", c.rec().refused);
+    c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
+    c.until("an answer", |c| c.still() && (c.screen() == Route::NbkStepReview || c.rec().refused.is_some()));
+    assert_eq!(c.rec().refused, None);
+    let page = c.step_page().clone();
+    assert!(matches!(page.review.what, NbkWhat::Payment { .. }) && page.review.warnings.iter().any(|w| w.why == NbkWarn::BothCouldGoThrough));
+    c.sends_step();
+    let again = c.server.sent().last().unwrap().clone();
+    let paid = |tx: &bitcoin::Transaction| tx.output.iter().find(|output| output.value.to_sat() == 294).unwrap().script_pubkey.clone();
+    assert_eq!((c.server.sent().len(), paid(&again)), (given + 1, paid(&tx)));
+    // It waits for a block, and is not made twice. Then the card can be made.
     asks(&mut c);
     assert!(matches!(c.rec().refused, Some(NbkNoCard::PaymentWaits { .. })), "{:?}", c.rec().refused);
-    c.server.has(tx, Some(109));
+    c.server.has(again, Some(109));
     asks(&mut c);
     assert!(matches!(c.step_page().review.what, NbkWhat::CardHash { .. }), "{:?}", c.rec().refused);
 }

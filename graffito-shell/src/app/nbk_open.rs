@@ -6,12 +6,14 @@
 //! in the facts to show, both of which go at the lock.
 //!
 //! The try is a job of the lane although it asks no server: only there may a notebook be out of the
-//! vault ([`Open::outside`]), so a lock wipes the others at once, and one Argon2 runs at a time.
+//! vault ([`Open::outside`]), so a lock wipes the others at once, and one Argon2 runs at a time. The one
+//! that is out goes when that Argon2 is done, and nothing is said of it then.
 
 use app_core::notebook_cards::{self as engine, Behind, WhyNot};
 use app_core::notebook_state::PasswordError;
 use app_core::notebook_store::Marks;
 use app_core::notes_core::note_format::contact::PlacedCard;
+use zeroize::Zeroizing;
 
 use super::super::nbk_facts::closed;
 use super::acts::good_book;
@@ -28,7 +30,7 @@ pub(in crate::app) struct Typed {
 
 /// What came of it. No `Debug`.
 pub(in crate::app) enum Tried {
-    Open(String),
+    Open(Zeroizing<String>),
     /// Something else than the password is missing.
     Closed(NbkClosed),
     No(NbkNotePassword),
@@ -36,7 +38,7 @@ pub(in crate::app) enum Tried {
 
 fn tried(what: Result<(), PasswordError>, text: impl FnOnce() -> Option<String>) -> Tried {
     match what {
-        Ok(()) => text().map_or(Tried::No(NbkNotePassword::LookAgain), Tried::Open),
+        Ok(()) => text().map_or(Tried::No(NbkNotePassword::LookAgain), |text| Tried::Open(Zeroizing::new(text))),
         Err(PasswordError::Wrong) => Tried::No(NbkNotePassword::Wrong),
         Err(PasswordError::OutOfMemory) => Tried::No(NbkNotePassword::NotEnoughMemory),
         Err(PasswordError::NoSuchNote) => Tried::No(NbkNotePassword::LookAgain),

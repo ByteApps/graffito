@@ -2078,7 +2078,7 @@ fn known_cards(contacts: &[Contact], all: &[Line<'_>], states: &[ContactState]) 
 /// One for each contact, in their order. No card is in it that does not pass the checks.
 fn contact_states(checks: &Checks<'_>, lines: &[Line<'_>]) -> Vec<ContactState> {
     let mut states: Vec<_> = checks.contacts.iter().map(|contact| contact_state(contact, lines)).collect();
-    let refused = checks.cut_all(states.iter_mut().map(|state| &mut state.taken).collect());
+    let refused = checks.cut_all(states.iter_mut().map(|state| &mut state.taken).collect(), None);
     states.iter_mut().zip(refused).for_each(|(state, why)| state.not_taken = why);
     states
 }

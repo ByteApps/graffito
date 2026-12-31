@@ -188,7 +188,7 @@ impl State {
         let mut state = NbkNotePassword::NotNeeded;
         let is_open = matches!(tried, Tried::Open(_));
         let what = match tried {
-            Tried::Open(text) => Some(Ok(text)),
+            Tried::Open(mut text) => Some(Ok(std::mem::take(&mut *text))),
             Tried::Closed(why) => Some(Err(why)),
             Tried::No(why) => { state = why; None }
         };

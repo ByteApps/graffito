@@ -16,7 +16,7 @@ use app_core::notebook_account::Notebook;
 use app_core::notes_core::note_format::parse::Txid;
 
 use super::nbk_facts::{set_row_status, set_status, Facts};
-use super::nbk_work::{hold_disk, next_number, About, Act, ActEnd, Did, End, Given, Job, News, Open, Server, Shown, What};
+use super::nbk_work::{hold_disk, next_number, About, Act, ActEnd, Did, End, Given, Job, News, Open, Server, Shown, Unsaved, What};
 use super::pending::{open_client, post, scan_lane_submit, NetOpGuard};
 use super::screens::core_node_key;
 use super::State;
@@ -92,6 +92,8 @@ pub(in crate::app) struct Notebooks {
     note: Option<note::Page>,
     /// The rename dialog is about this one, and not about an old notebook.
     renaming: Option<u32>,
+    /// Over a lock, for as long as `about` is the same.
+    unsaved: Unsaved,
     /// The views do not say all of the above yet.
     stale: bool,
 }
@@ -269,7 +271,8 @@ impl State {
 
     fn open_notebooks(&mut self, about: About) {
         let cell = self.keys.material.downgrade();
-        let open = Arc::new(Open::new(about, self.poster.clone(), cell, self.data_dir.clone(), self.host.clone()));
+        let unsaved = self.keys.nbk.unsaved.clone();
+        let open = Arc::new(Open::new(about, self.poster.clone(), cell, self.data_dir.clone(), self.host.clone(), unsaved));
         let worker = Arc::downgrade(&open);
         self.keys.nbk.open = Some(Unlocked(open));
         self.keys.nbk.stale = true;

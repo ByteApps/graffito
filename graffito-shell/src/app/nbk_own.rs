@@ -166,6 +166,16 @@ fn pay_first<T: Transport>(from: &Writer<'_, T>, book: &mut Book, index: u32, ra
     Ok(made)
 }
 
+/// The address counts as paid by one that was lost, and by nothing else. So that payment is made once
+/// more: the owner said yes to paying beside all that was lost ([`not_agreed`]).
+fn was_only_paid_by_a_lost_one(from: &Writer<'_, impl Transport>, book: &Book, index: u32) -> bool {
+    let Ok(to) = from.keys.notebook().address(RECEIVE, index) else { return false };
+    let pays = |tx: &ParsedTx| tx.outputs().iter().any(|output| output.script_pubkey == to.spk);
+    let waits = book.journal().iter().any(|entry| pays(entry.transaction()));
+    let is_there = from.scan.transactions.values().any(|seen| pays(&seen.tx));
+    !waits && !is_there && book.lost().iter().any(|lost| pays(lost.entry.transaction()))
+}
+
 impl Open {
     /// For the [`Job::ReviewCard`] that comes next.
     pub fn says_new_card(&self, wanted: NewCardWanted) {
@@ -263,6 +273,9 @@ impl Open {
             let made = with_writer_and_cards(&net, &material, held, &around, &[], |from, own, book| {
                 match engine::record_card(from, own, book, &new, rate) {
                     Err(NoCard::PayMailboxFirst(index)) => pay_first(from, book, index, rate).map(Made::Note),
+                    Err(NoCard::PaymentWaits(index)) if was_only_paid_by_a_lost_one(from, book, index) => {
+                        pay_first(from, book, index, rate).map(Made::Note)
+                    }
                     made => made.map(Made::Card),
                 }
             })?;
@@ -293,7 +306,7 @@ impl Open {
             };
             let view = NbkStepReviewView::of(review, see, None);
             let proof = good_book(held)?.1.proof().is_on();
-            held.ready = Some(Ready { turn: wanted.turn, made, proof, agreed: wanted.agreed });
+            held.ready = Some(Ready { turn: wanted.turn, made, proof, agreed: wanted.agreed, cards: Vec::new() });
             Ok(Ok(view))
         })
     }

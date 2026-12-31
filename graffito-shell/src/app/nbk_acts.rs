@@ -302,14 +302,21 @@ impl Open {
     /// `work` with the notebook, as soon as no job has it out: that is for as long as a server takes
     /// to answer. It says itself what it did: later, a job could have said something newer. If somebody else has written its file, once more with what that says now.
     pub(super) fn with_held<R>(&self, number: u32, mut work: impl FnMut(&mut Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
+        self.with_held_beside(number, |held, _| work(held))
+    }
+
+    /// The same, with the contacts as they are at that moment.
+    pub(super) fn with_held_beside<R>(&self, number: u32, mut work: impl FnMut(&mut Held, &super::people::Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
         let mut vault = self.vault()?;
         while vault.out.contains(&number) {
             vault = self.wait_for_a_job(vault)?;
         }
         let mut read_again = false;
         loop {
-            let held = self.held(&mut vault, number)?;
-            match work(held) {
+            self.held(&mut vault, number)?;
+            let Vault { held, people, .. } = &mut *vault;
+            let held = held.get_mut(&number).ok_or(Trouble::Over)?;
+            match work(held, people) {
                 Err(Trouble::Store(StoreError::Changed)) if !read_again => {
                     held.book = HeldBook::No(StoreError::Changed.into());
                     read_again = true;

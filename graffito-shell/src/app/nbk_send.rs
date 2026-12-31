@@ -13,7 +13,7 @@ use app_core::notebook_scan::Whose;
 use app_core::notebook_send::{self as engine, Before, NewNote, Refusal, To, Writer};
 use app_core::notes_core::bundle::FeeRates;
 use app_core::notes_core::note_format::build::FeeRate;
-use app_core::notes_core::note_format::card::Card;
+use app_core::notes_core::note_format::card::{Card, CardHash};
 use app_core::notes_core::note_format::card_record::Present;
 use app_core::notes_core::note_format::coins::Place;
 use app_core::notes_core::note_format::parse::ParsedTx;
@@ -47,6 +47,8 @@ pub(in crate::app) struct Whom {
     pub script: Vec<u8>,
     /// The card that a private note is sealed for, if there is one that may be used.
     pub card: Option<Card>,
+    /// Whose card that is, and which.
+    pub of: Option<(u32, CardHash)>,
     pub sats: u64,
 }
 
@@ -84,6 +86,9 @@ pub(super) struct Ready {
     /// The lost ones beside which the owner wants to pay: these are forgotten in the write that saves
     /// this one, and only there.
     pub(super) agreed: Vec<Txid>,
+    /// The cards of contacts that a new note was made with. Without any: a step, and one that takes the
+    /// place of another. That one can be out already, and says the same to the same cards.
+    pub(super) cards: Vec<(u32, CardHash)>,
 }
 
 /// What a note would cost.
@@ -480,7 +485,11 @@ impl Open {
             };
             let page = page(&made, beside);
             let proof = matches!(&held.book, HeldBook::Good(book) if book.proof().is_on());
-            held.ready = Some(Ready { turn: wanted.turn, made: Made::Note(made), proof, agreed: wanted.agreed });
+            let cards = match &wanted.make {
+                Make::Note(draft) => draft.to.iter().filter_map(|to| to.of).collect(),
+                Make::Again(_) | Make::Faster(_) => Vec::new(),
+            };
+            held.ready = Some(Ready { turn: wanted.turn, made: Made::Note(made), proof, agreed: wanted.agreed, cards });
             if !meant {
                 drop_ready(held, None);
                 return Ok(Err(NbkRefused::NotWhatWasMeant { problems: vec![NbkProblem::Text] }));
@@ -524,13 +533,15 @@ impl Open {
     /// them to the server once, and says what it answered. `id`: as the page shows it. `high_fee`: the
     /// transaction whose high fee the owner said yes to, or none.
     pub fn send(&self, server: &Server<'_>, number: u32, turn: u64, id: &str, high_fee: Option<Txid>) {
-        let saved = self.with_held(number, |held| {
+        let saved = self.with_held_beside(number, |held, people| {
             // Another one stays: it is what the owner looks at now.
             let Some(ready) = held.ready.take_if(|ready| ready.turn == turn && ready.made.facts().txid() == id) else {
                 return Ok(Err(NbkRefused::LookAgain));
             };
             let (keys, book) = good_book(held)?;
-            if book.proof().is_on() != ready.proof {
+            // The shell looked too. What a job found since, it has not heard yet.
+            let same_cards = ready.cards.iter().all(|(contact, card)| people.is_sealed_for(*contact, card));
+            if book.proof().is_on() != ready.proof || !same_cards {
                 let _ = ready.made.discard(book, keys);
                 return Ok(Err(NbkRefused::LookAgain));
             }

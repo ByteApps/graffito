@@ -783,7 +783,7 @@ impl State {
 
     /// They are what was saved. A review that was sealed for another card is gone with it.
     pub(super) fn people_said(&mut self, people: People) {
-        let person = |known: &Known| Person { number: known.number, name: known.name.clone(), card: Some(known.card.clone()), to_compare: known.asks_for_card() };
+        let person = |known: &Known| Person { number: known.number, name: known.name.clone(), card: Some(known.card.clone()), hash: known.hash, to_compare: known.asks_for_card() };
         let for_notes = people.all.iter().map(person).collect();
         (self.keys.nbk.cards.people, self.keys.nbk.cards.not_saved) = (people, None);
         self.set_people(for_notes);

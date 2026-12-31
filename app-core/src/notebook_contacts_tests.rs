@@ -38,7 +38,7 @@ fn two(own: &OwnCards) -> Contacts {
     let trust = |text: &str| serde_json::from_str::<Trust>(text).unwrap();
     let compared = trust(&format!(r#"{{"compared":"{}","stopped":false}}"#, hex::encode(hash(&first))));
     let cards = vec![HeldCard { card: first, by_hand: true }, HeldCard { card: second, by_hand: false }];
-    let bo = Contact { number: 4, cards: vec![HeldCard { card: bos, by_hand: true }], trust: trust(r#"{"compared":null,"stopped":true,"over":"ended"}"#) };
+    let bo = Contact { number: 4, cards: vec![HeldCard { card: bos, by_hand: true }], trust: trust(r#"{"compared":null,"stopped":true,"over":"ended","not_recorded":true}"#) };
     Contacts {
         all: vec![Contact { number: 2, cards, trust: compared }, bo],
         names: [(2, "Ana".into()), (4, "Bo".into())].into(),
@@ -78,6 +78,7 @@ fn everything_comes_back() {
     assert!(read.is_same(&contacts));
     let [ana, bo] = read.all() else { panic!() };
     assert!(ana.is_compared() && !ana.is_stopped() && !bo.is_compared() && bo.is_stopped());
+    assert!(!ana.is_not_recorded() && bo.is_not_recorded());
     assert_eq!((ana.chain_is_over(), bo.chain_is_over()), (None, Some(crate::notebook_cards::Over::Ended)));
     assert_eq!(ana.cards.iter().map(|held| held.by_hand).collect::<Vec<_>>(), [true, false]);
     assert_eq!((read.name(2), read.name(4), read.next_number()), (Some("Ana"), Some("Bo"), 9));
@@ -99,6 +100,7 @@ fn a_changed_file_gives_no_contact() {
         good.replacen("graffito-contacts 1 ", "graffito-book 1 ", 1),
         good.replace(r#""stopped":true"#, r#""stopped":false"#),
         good.replace(r#""over":"ended""#, r#""over":null"#),
+        good.replace(r#""not_recorded":true"#, r#""not_recorded":false"#),
         body,
     ];
     for changed in changes {

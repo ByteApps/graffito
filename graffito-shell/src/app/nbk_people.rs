@@ -7,12 +7,14 @@
 //!
 //! A card is judged with one notebook, the one of the page or the first that there is. A card
 //! that has a key or the address of ANOTHER own notebook is refused in the same way as one of this
-//! one, also when a refresh finds it as the next one of a contact. That a chain is over is saved with
-//! the contact. In memory only, and gone at the lock: how else the chains stand, how far they were
-//! walked, and the card that the owner is asked about.
+//! one, also when a refresh finds it as the next one of a contact. That a chain is over, or that the
+//! transaction of a card does not have it, is saved with the contact. What the disk refused of that
+//! stays over a lock ([`Unsaved`]), and is gone when the app ends: then the next refresh has to find it
+//! again. Gone at the lock: how else the chains stand, how far they were walked, and the card that the
+//! owner is asked about.
 
-use app_core::notebook_cards::{self as engine, Asks, CardWalks, For, Late, Looked, Over, Reader, Unfinished};
-use app_core::notebook_state::Contact;
+use app_core::notebook_cards::{self as engine, card_is_there, Asks, CardWalks, For, Late, Looked, Over, Reader, Unfinished};
+use app_core::notebook_state::{Contact, ContactChain};
 use app_core::notebook_store::{Contacts, ContactsKey};
 use app_core::notes_core::note_format::card::{short_code_words, Card, CardHash};
 use app_core::notes_core::note_format::contact::PlacedCard;
@@ -21,6 +23,10 @@ use super::super::nbk_card_facts::{chain_over, contact_chain, not_accepted, not_
 use super::*;
 use crate::secret::Secret;
 use crate::view::{NbkCheckWords, NbkContactChain, NbkNotAccepted, NbkNotTaken, NbkUnfinished, NbkWhyAsked};
+
+/// Why nothing is sealed for a contact, as long as the disk does not take it: by the number of the
+/// contact. No name, card or key. The shell keeps it over a lock.
+pub(in crate::app) type Unsaved = Arc<Mutex<BTreeMap<u32, NbkContactChain>>>;
 
 /// Of the vault, so it is dropped with it.
 #[derive(Default)]
@@ -31,8 +37,8 @@ pub(super) struct Held {
     /// Without a slot: why the file is not there. `FileSetAside`: it could not be read, and the
     /// contacts start anew; said until the next unlock.
     why: Option<NbkNotReadable>,
-    /// By contact: why the last refresh did not take the next card, and how the chain stands. That one
-    /// is over is here too, for as long as the disk does not take it.
+    /// By contact: why the last refresh did not take the next card, and how the chain stands. What
+    /// [`stops_sealing`] is here too, for as long as the disk does not take it.
     refused: BTreeMap<u32, NbkNotTaken>,
     chains: BTreeMap<u32, NbkContactChain>,
     walks: BTreeMap<u32, CardWalks>,
@@ -60,7 +66,7 @@ pub(in crate::app) struct Known {
 impl Known {
     /// Nothing is sealed for the card in use: the owner first takes a new one by hand and compares.
     pub fn asks_for_card(&self) -> bool {
-        matches!(self.chain, NbkContactChain::Broken | NbkContactChain::Ended | NbkContactChain::NotRecorded)
+        stops_sealing(self.chain)
     }
 }
 
@@ -121,10 +127,19 @@ fn not_readable(why: &Trouble) -> NbkNotReadable {
     }
 }
 
-/// No answer of a server mends a chain that is over: only a card that the owner accepts does.
-pub(in crate::app) fn chain_now(before: Option<NbkContactChain>, found: NbkContactChain) -> NbkContactChain {
-    let over = |chain: &NbkContactChain| over_of(*chain).is_some();
-    before.filter(|before| over(before) && !over(&found)).unwrap_or(found)
+/// No answer of a server mends a chain that is over: only a card that the owner accepts does. One that
+/// has the card where it has to be mends [`ContactChain::NotRecorded`], and no answer does not.
+pub(in crate::app) fn chain_now(before: Option<NbkContactChain>, found: ContactChain) -> NbkContactChain {
+    let now = contact_chain(found);
+    let stays = |before: &NbkContactChain| match before {
+        NbkContactChain::NotRecorded => card_is_there(found).is_none(),
+        before => over_of(*before).is_some() && over_of(now).is_none(),
+    };
+    before.filter(stays).unwrap_or(now)
+}
+
+fn stops_sealing(chain: NbkContactChain) -> bool {
+    chain == NbkContactChain::NotRecorded || over_of(chain).is_some()
 }
 
 fn over_of(chain: NbkContactChain) -> Option<Over> {
@@ -139,10 +154,15 @@ fn over_of(chain: NbkContactChain) -> Option<Over> {
     }
 }
 
+fn lock(unsaved: &Unsaved) -> MutexGuard<'_, BTreeMap<u32, NbkContactChain>> {
+    unsaved.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Held {
-    pub fn open(files: &Files, material: &KeyMaterial, network: Network) -> Result<Self, Trouble> {
+    /// `unsaved`: from before the lock.
+    pub fn open(files: &Files, material: &KeyMaterial, network: Network, unsaved: &Unsaved) -> Result<Self, Trouble> {
         let key = ContactsKey::from_key(material, network).map_err(|_| Trouble::Over)?;
-        let mut held = Held { key: Some(key), ..Held::default() };
+        let mut held = Held { key: Some(key), chains: lock(unsaved).clone(), ..Held::default() };
         held.read(files)?;
         Ok(held)
     }
@@ -163,25 +183,50 @@ impl Held {
     }
 
     pub fn shown(&self) -> People {
-        let known = |contact: &Contact| {
-            let (card, hash) = (contact.cards.last()?.card.card.clone(), hash_of(contact)?);
-            Some(Known {
-                number: contact.number,
-                name: self.now.name(contact.number)?.into(),
-                hash,
-                cards: contact.cards.iter().map(|held| held.card.card.hash(&held.card.origin)).collect(),
-                words: NbkCheckWords::of(short_code_words(&hash)),
-                compared: contact.is_compared(),
-                stopped: contact.is_stopped(),
-                refused: self.refused.get(&contact.number).copied().filter(|_| contact.is_stopped()),
-                chain: match contact.chain_is_over() {
-                    Some(over) => chain_over(over),
-                    None => self.chains.get(&contact.number).copied().unwrap_or_default(),
-                },
-                card,
-            })
+        let all = self.now.all().iter().filter_map(|contact| self.known(contact)).collect();
+        People { all, why: self.why, mine: self.now.mine().clone() }
+    }
+
+    fn known(&self, contact: &Contact) -> Option<Known> {
+        let (card, hash) = (contact.cards.last()?.card.card.clone(), hash_of(contact)?);
+        Some(Known {
+            number: contact.number,
+            name: self.now.name(contact.number)?.into(),
+            hash,
+            cards: contact.cards.iter().map(|held| held.card.card.hash(&held.card.origin)).collect(),
+            words: NbkCheckWords::of(short_code_words(&hash)),
+            compared: contact.is_compared(),
+            stopped: contact.is_stopped(),
+            refused: self.refused.get(&contact.number).copied().filter(|_| contact.is_stopped()),
+            chain: self.chain(contact),
+            card,
+        })
+    }
+
+    fn chain(&self, contact: &Contact) -> NbkContactChain {
+        let found = self.chains.get(&contact.number).copied();
+        match contact.chain_is_over() {
+            Some(over) => chain_over(over),
+            None if contact.is_not_recorded() && found.is_none_or(|found| over_of(found).is_none()) => NbkContactChain::NotRecorded,
+            None => found.unwrap_or_default(),
+        }
+    }
+
+    /// Whether what was sealed for this card of a contact may still go out: it is the one in use, and
+    /// nothing stops the sealing.
+    pub fn is_sealed_for(&self, number: u32, card: &CardHash) -> bool {
+        let contact = self.now.get(number);
+        contact.is_some_and(|contact| hash_of(contact).as_ref() == Some(card) && !stops_sealing(self.chain(contact)))
+    }
+
+    /// What [`stops_sealing`] and is not in the file. Without the file: all of it.
+    fn unsaved(&self) -> BTreeMap<u32, NbkContactChain> {
+        let is_saved = |contact: &Contact, chain| match over_of(chain) {
+            Some(_) => contact.chain_is_over().is_some(),
+            None => contact.is_not_recorded(),
         };
-        People { all: self.now.all().iter().filter_map(known).collect(), why: self.why, mine: self.now.mine().clone() }
+        let all = self.chains.iter().filter(|(_, chain)| stops_sealing(**chain));
+        all.filter(|(number, chain)| self.now.get(**number).is_none_or(|contact| !is_saved(contact, **chain))).map(|(n, c)| (*n, *c)).collect()
     }
 }
 
@@ -234,15 +279,16 @@ impl Open {
     /// What a refresh found about the contacts. `true`: they are not those of the refresh any more,
     /// now in `had`, and it has to be made again with them.
     pub(super) fn takes_over(&self, state: &NotebookState, had: &mut Contacts) -> Result<bool, Trouble> {
-        let mut over = Vec::new();
+        let mut earlier;
         {
             let mut vault = self.vault()?;
             let people = &mut vault.people;
             let before = (people.refused.clone(), people.chains.clone());
+            earlier = people.unsaved();
             // Of other contacts it says nothing: the owner can have accepted another card since.
             let found = if state.is_of(people.now.all()) { &state.contacts[..] } else { &[] };
             for found in found {
-                let chain = chain_now(people.chains.get(&found.contact).copied(), contact_chain(found.chain));
+                let chain = chain_now(people.chains.get(&found.contact).copied(), found.chain);
                 people.chains.insert(found.contact, chain);
                 // Later it is only known that one was refused before.
                 match found.not_taken.map(not_taken) {
@@ -253,21 +299,33 @@ impl Open {
             if before != (people.refused.clone(), people.chains.clone()) {
                 self.say(News::People(people.shown()));
             }
+            *lock(&self.unsaved) = people.unsaved();
             if people.slot.is_none() {
                 return Ok(false);
             }
-            over.extend(people.chains.iter().filter_map(|(number, chain)| Some((*number, over_of(*chain)?))));
+            earlier.retain(|number, chain| {
+                *chain = people.chains.get(number).copied().unwrap_or_default();
+                stops_sealing(*chain)
+            });
         }
+        // What the disk did not take before comes first, and alone: the look did not know it, and a chain
+        // that is over gives no card. The next one knows it.
         let _ = self.change_people(|people| people.change(|all| {
-            state.take_over(all)?;
-            // Also what the disk did not take before.
-            for contact in all.iter_mut().filter(|contact| contact.chain_is_over().is_none()) {
-                if let Some((_, over)) = over.iter().find(|(number, _)| *number == contact.number) {
-                    contact.set_over(*over);
+            for contact in all.iter_mut() {
+                let Some(chain) = earlier.get(&contact.number) else { continue };
+                match over_of(*chain) {
+                    Some(over) => contact.set_over(over),
+                    None => contact.set_not_recorded(),
                 }
             }
             Ok(())
         }))?;
+        // Nothing of the look is put to other contacts than its own.
+        let _ = self.change_people(|people| people.change(|all| state.take_over(all)))?;
+        {
+            let vault = self.vault()?;
+            *lock(&self.unsaved) = vault.people.unsaved();
+        }
         let now = self.people()?;
         let others = !now.is_same(had);
         *had = now;
@@ -294,10 +352,13 @@ impl Open {
     }
 
     /// Whether a card has something of an own notebook other than `number`. For a job that has that one
-    /// taken out of the vault, and does not hold the vault.
+    /// taken out of the vault, and does not hold the vault. Yes also while another job has one out:
+    /// nothing is known of its keys then.
     pub(super) fn is_of_another(&self, number: u32, card: &Card) -> bool {
         // Over: nothing is taken over any more, and nothing is saved.
-        self.vault().map_or(true, |vault| vault.held.iter().any(|(of, held)| *of != number && held.has_part_of(card)))
+        self.vault().map_or(true, |vault| {
+            vault.out.iter().any(|of| *of != number) || vault.held.iter().any(|(of, held)| *of != number && held.has_part_of(card))
+        })
     }
 
     fn next_card_given(&self) -> Option<CardGiven> {
@@ -423,6 +484,7 @@ impl Open {
                     // Both were about the card of before.
                     vault.people.refused.remove(&contact);
                     vault.people.chains.remove(&contact);
+                    *lock(&self.unsaved) = vault.people.unsaved();
                     self.say(News::People(vault.people.shown()));
                 }
                 self.say(News::CardAdded(turn, contact));

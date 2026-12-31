@@ -51,7 +51,7 @@ pub(in crate::app) use send::{Draft, Make, Priced, Rates, Wanted, Whom};
 /// The contacts: their file, and a card that came in.
 #[path = "nbk_people.rs"]
 mod people;
-pub(in crate::app) use people::{CardGiven, CardLook, Given as GivenCard, Known, People};
+pub(in crate::app) use people::{CardGiven, CardLook, Given as GivenCard, Known, People, Unsaved};
 
 /// The own card: handed over, and recorded.
 #[path = "nbk_own.rs"]
@@ -383,6 +383,7 @@ pub(in crate::app) struct Open {
     /// What the last search for notebooks waits for. The next one asks for these first, and does
     /// not look at all the others each time.
     waited: Mutex<Vec<Notebook>>,
+    unsaved: Unsaved,
     /// For the workers, one at a time.
     vault: Mutex<Vault>,
     /// A notebook is back in the vault.
@@ -452,6 +453,23 @@ struct Start {
 }
 
 /// What a scan gave.
+/// Looks at most [`ROUNDS`] times. `goes_on` gets what each look found, the last one too, and says
+/// whether there is more to look at.
+pub(in crate::app) fn in_rounds<S, C>(
+    on: &mut C,
+    mut look: impl FnMut(&C) -> Result<S, Trouble>,
+    mut goes_on: impl FnMut(&S, &mut C) -> Result<bool, Trouble>,
+) -> Result<S, Trouble> {
+    let mut round = 1;
+    loop {
+        let found = look(on)?;
+        if !goes_on(&found, on)? || round == ROUNDS {
+            return Ok(found);
+        }
+        round += 1;
+    }
+}
+
 enum Seen {
     /// `whole`: the same scan, if it was of everything.
     New { scan: NotebookScan, whole: Option<Box<FullScan>>, before: Box<AddressBook>, after: Box<AddressBook> },
@@ -466,7 +484,7 @@ enum Taken<T> {
 }
 
 impl Open {
-    pub fn new(about: About, poster: Poster, cell: WeakCell, dir: PathBuf, host: Arc<dyn crate::Host>) -> Self {
+    pub fn new(about: About, poster: Poster, cell: WeakCell, dir: PathBuf, host: Arc<dyn crate::Host>, unsaved: Unsaved) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let alive = Arc::new(Alive {
@@ -475,7 +493,7 @@ impl Open {
             waits: Default::default(),
         });
         Open {
-            id, about, poster, alive, dir, host,
+            id, about, poster, alive, dir, host, unsaved,
             waited: Mutex::default(), vault: Mutex::default(), back: Condvar::new(), said: Mutex::default(),
         }
     }
@@ -581,7 +599,7 @@ impl Open {
             }
             Read::Newer => return Err(Trouble::Newer),
         };
-        vault.people = people::Held::open(&files, &self.material()?, self.about.network)?;
+        vault.people = people::Held::open(&files, &self.material()?, self.about.network, &self.unsaved)?;
         self.say(News::People(vault.people.shown()));
         let mut facts = Vec::new();
         if !index.notebooks.is_empty() {
@@ -1011,19 +1029,15 @@ impl Open {
                 _ => Ok(state),
             }
         };
-        let mut state = refresh(book, &contacts)?;
-        for _ in 1..ROUNDS {
+        let state = in_rounds(&mut contacts, |contacts| refresh(book, contacts), |state, contacts| {
             self.go_on()?;
             // Saved before the facts are said: who sent a note goes by the cards that are held.
-            let others = match self.takes_over(&state, &mut contacts) {
+            let others = match self.takes_over(state, contacts) {
                 Err(Trouble::Store(why)) => { refused = Some(why); false }
                 others => others?,
             };
-            if !state.unfinished && !others {
-                break;
-            }
-            state = refresh(book, &contacts)?;
-        }
+            Ok(state.unfinished || others)
+        })?;
         self.go_on()?;
         if lacks_a_card(&state) && !whole {
             return Ok(Taken::Again { whole: true });
@@ -1351,6 +1365,12 @@ impl Open {
             _ => Err(Trouble::NoAnswer),
         };
         self.with_held(number, count).unwrap_or(usize::MAX)
+    }
+
+    /// Whether this card counts as one of another own notebook than 0: now, and while a job has `out` out.
+    pub fn is_of_another_than_0(&self, card: &Card, out: u32) -> (bool, bool) {
+        let meanwhile = self.outside(out, |_| Ok(self.is_of_another(0, card)));
+        (self.is_of_another(0, card), meanwhile.unwrap_or_else(|_| panic!("there is no such notebook")))
     }
 
     /// What the setting of the sender proof will do.
