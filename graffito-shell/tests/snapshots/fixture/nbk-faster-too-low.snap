@@ -1361,6 +1361,13 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1421,6 +1428,10 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1433,6 +1444,7 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
@@ -1443,7 +1455,7 @@ Views {
                 password: false,
             },
         ),
-        what_line: "Private note",
+        what_line_len: 19,
         old_fee: Some(
             632,
         ),
@@ -1453,39 +1465,51 @@ Views {
         least_per_kvb: Some(
             3000,
         ),
-        fee_speed: Fast,
+        fee_speed: Custom,
         costs: NbkCosts {
-            fee: None,
-            fee_per_kvb: None,
+            fee: Some(
+                632,
+            ),
+            fee_per_kvb: Some(
+                2000,
+            ),
             to_recipients: Some(
                 294,
             ),
-            total: None,
-            stays: None,
+            total: Some(
+                926,
+            ),
+            stays: Some(
+                23374,
+            ),
             lines: [
                 NbkCostLine {
                     kind: NetworkFee,
                     label_len: 11,
-                    amount: "Not known yet",
+                    amount: "632 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 11,
                     amount: "294 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
-                    amount: "Not known yet",
+                    amount: "926 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
-                    amount: "Not known yet",
+                    amount: "23,374 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1504,6 +1528,20 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 25,
+        speeds: [
+            Fast,
+            Custom,
+        ],
+        fee_hint: "At least 3 sat/vB. It is 2 sat/vB now.",
+        costs_title: "New cost",
+        back_button: "",
+        speed_rates: [
+            NbkSpeedRate {
+                speed: Fast,
+                per_kvb: 4000,
+            },
+        ],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1862,6 +1900,10 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",

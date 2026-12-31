@@ -1361,6 +1361,13 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1377,7 +1384,7 @@ Views {
             password: false,
             with_earlier_key: true,
         },
-        what_line_len: 156,
+        what_line_len: 50,
         what_detail: "Anyone can still see that this notebook sent something to an address, and when.",
         text_from: OpenedAgain,
         text_label: "Your note",
@@ -1405,24 +1412,28 @@ Views {
                     label_len: 11,
                     amount: "1,264 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 11,
                     amount: "294 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
                     amount: "1,558 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
                     amount: "22,742 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1509,6 +1520,10 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
+        what_text_len: 105,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1521,6 +1536,7 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
@@ -1531,7 +1547,7 @@ Views {
                 password: false,
             },
         ),
-        what_line: "Private note",
+        what_line_len: 19,
         old_fee: Some(
             632,
         ),
@@ -1564,24 +1580,28 @@ Views {
                     label_len: 11,
                     amount: "1,264 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 11,
                     amount: "294 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
                     amount: "1,558 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
                     amount: "22,742 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1596,6 +1616,20 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [
+            Fast,
+            Custom,
+        ],
+        fee_hint: "At least 3 sat/vB. It is 2 sat/vB now.",
+        costs_title: "New cost: 632 sats more",
+        back_button: "",
+        speed_rates: [
+            NbkSpeedRate {
+                speed: Fast,
+                per_kvb: 4000,
+            },
+        ],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1954,6 +1988,10 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -2020,4 +2058,4 @@ cost: "Network fee"
 cost: "Sent to Ana"
 cost: "Total"
 cost: "Stays in your notebook"
-says: "Private note to Ana. Only you and Ana can read it. It uses the key of an earlier note again: whoever gets that key or opens that note can read this one too."
+says: "Private note to Ana. Only you and Ana can read it."

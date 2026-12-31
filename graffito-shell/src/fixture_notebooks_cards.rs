@@ -259,7 +259,9 @@ fn card_settings_state(name: &str) -> NbkCardSettingsView {
 // --- contacts ---
 
 fn contact_row(contact: u32, name: &str, compared: NbkCompared, chain: NbkContactChain, stopped: bool) -> NbkContactRow {
-    NbkContactRow { person: person(contact, name), compared, chain, stopped, line: text::contact_line(compared, chain, stopped) }
+    let line = text::contact_line(compared, chain, stopped);
+    let waits = matches!(chain, NbkContactChain::Broken | NbkContactChain::Ended | NbkContactChain::NotRecorded);
+    NbkContactRow { person: person(contact, name), compared, chain, stopped, to_line: text::to_line(waits, &line), line }
 }
 
 fn contacts(rows: Vec<NbkContactRow>) -> NbkContactsView {
@@ -279,6 +281,13 @@ fn all_contacts() -> NbkContactsView {
         contact_row(4, "Noor", NotCompared, NbkContactChain::Ended, false),
         contact_row(5, "Olga", Compared, NbkContactChain::Checked, true),
     ])
+}
+
+/// The contacts beside a draft: without those who are in it and have no card, for they are none.
+pub(crate) fn contacts_but(draft: &NbkWriteView) -> NbkContactsView {
+    let mut all = all_contacts();
+    all.rows.retain(|row| !draft.recipients.iter().any(|r| r.person.is_none() && r.line == row.person.name));
+    all
 }
 
 /// Draft 11 for a new contact, and what is different for one who is there already.

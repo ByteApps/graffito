@@ -45,6 +45,7 @@ fn render(name: &str) -> String {
     for text in [
         &w.readers_line, &w.readers_detail, &w.cost_detail, &w.refused_notice.text, &w.question.text, &r.what_line,
         &r.first_note.text, &r.refused_notice.text, &r.question.text, &f.refused_notice.text,
+        &w.refused_short, &w.private_off, &r.refused_short, &v.nbk_sent.what_line,
     ] {
         if !text.is_empty() {
             out += &format!("says: {text:?}\n");

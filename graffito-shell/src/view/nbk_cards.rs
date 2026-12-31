@@ -620,6 +620,9 @@ pub struct NbkContactRow {
     pub stopped: bool,
     /// "Words not compared" first, wherever that is so, then the most pressing of the other two.
     pub line: String,
+    /// In place of `line` where somebody is chosen as a recipient: first whether a private note is
+    /// possible, "New card not compared · no private note yet".
+    pub to_line: String,
 }
 
 /// Page "Contacts" (`Route::NbkContacts`).

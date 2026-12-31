@@ -71,10 +71,11 @@ impl Strings {
         }
         s.write(&v.nbk_write);
         s.review(&v.nbk_review);
-        let NbkSentView { number: _, name, id, what: _, state: _, title, text, again_button, paid, faster_button } = &v.nbk_sent;
+        let NbkSentView { number: _, name, id, what: _, state: _, title, text, again_button, paid, faster_button, what_line } = &v.nbk_sent;
         s.id_or_none(id);
         s.paid(paid);
         s.rest([name, title, text, again_button, faster_button]);
+        s.names([what_line]);
         s.faster(&v.nbk_faster);
         s.own_card(v);
         s.contact_pages(v);
@@ -146,9 +147,9 @@ impl Strings {
 
     fn contact_pages(&mut self, v: &Views) {
         let NbkContactsView { rows, empty, add_button } = &v.nbk_contacts;
-        for NbkContactRow { person, compared: _, chain: _, stopped: _, line } in rows {
+        for NbkContactRow { person, compared: _, chain: _, stopped: _, line, to_line } in rows {
             self.person(person);
-            self.rest([line]);
+            self.rest([line, to_line]);
         }
         self.notice(empty);
         self.rest([add_button]);
@@ -254,14 +255,15 @@ impl Strings {
             number: _, name, shows_private_text: _, recipients, readers: _, readers_line, readers_detail, ask_card_button,
             fields: _, text, password_state: _, password, password_again, password_cost: _, password_text, bring_card: _, bring_card_text, fee_speed: _,
             costs, cost_line, cost_detail, warnings, review_button, can_review: _, refused: _, refused_notice, question,
+            refused_short, private_off, address_refused: NbkAddressRefused { count: _, text: address_text }, speed_rates: _,
         } = w;
-        for NbkRecipient { key, person, line, card: _, sats: _, used_before: _ } in recipients {
-            self.rest([key]);
+        for NbkRecipient { key, person, line, card: _, sats: _, used_before: _, card_text } in recipients {
+            self.rest([key, card_text]);
             person.iter().for_each(|p| self.person(p));
             self.names([line]);
         }
-        self.names([readers_line, readers_detail, cost_detail]);
-        self.rest([name, ask_card_button, password_text, bring_card_text, cost_line, review_button]);
+        self.names([readers_line, readers_detail, cost_detail, refused_short, private_off]);
+        self.rest([name, ask_card_button, password_text, bring_card_text, cost_line, review_button, address_text]);
         self.rest([&text.as_str().to_string(), &password.as_str().to_string(), &password_again.as_str().to_string()]);
         self.costs(costs);
         self.warnings(warnings);
@@ -274,6 +276,7 @@ impl Strings {
             number: _, name, shows_private_text: _, of, of_text, id, what, what_line, what_detail, text_from: _, text_label,
             text, permanent, costs, inputs, outputs, vsize: _, lock_time: _, details_line, warnings, first: _, first_note,
             brings_card: _, brings_card_text, stays, after: _, after_text, send_button, can_send: _, refused: _, refused_notice, question,
+            refused_short, back_button, text_missing, what_text,
         } = r;
         self.id_or_none(id);
         match of {
@@ -308,9 +311,10 @@ impl Strings {
             }
         }
         let NbkStays { sats: _, coins: _, text: stays_text } = stays;
-        self.names([what_line]);
+        self.names([what_line, what_text]);
         self.rest([name, of_text, what_detail, text_label, permanent, details_line, brings_card_text, stays_text, after_text]);
-        self.rest([send_button, &text.as_str().to_string()]);
+        self.rest([send_button, back_button, text_missing, &text.as_str().to_string()]);
+        self.names([refused_short]);
         self.costs(costs);
         self.warnings(warnings);
         self.naming(first_note);
@@ -322,9 +326,11 @@ impl Strings {
         let NbkFasterView {
             number: _, name, id, what: _, what_line, old_fee: _, old_fee_per_kvb: _, least_per_kvb: _, fee_speed: _, costs,
             same_text, warnings, review_button, can_review: _, refused: _, refused_notice,
+            refused_short, speeds: _, fee_hint, costs_title, back_button, speed_rates: _,
         } = f;
         self.id_or_none(id);
-        self.rest([name, what_line, same_text, review_button]);
+        self.names([what_line]);
+        self.rest([name, same_text, review_button, refused_short, fee_hint, costs_title, back_button]);
         self.costs(costs);
         self.warnings(warnings);
         self.naming(refused_notice);
@@ -339,15 +345,15 @@ impl Strings {
 
     fn costs(&mut self, c: &NbkCosts) {
         let NbkCosts { fee: _, fee_per_kvb: _, to_recipients: _, total: _, stays: _, lines } = c;
-        for NbkCostLine { kind: _, label, amount, fiat } in lines {
+        for NbkCostLine { kind: _, label, amount, fiat, detail } in lines {
             self.names([label]);
-            self.rest([amount, fiat]);
+            self.rest([amount, fiat, detail]);
         }
     }
 
     fn warnings(&mut self, all: &[NbkWarning]) {
-        for NbkWarning { why: _, title, text } in all {
-            self.rest([title]);
+        for NbkWarning { why: _, title, text, button } in all {
+            self.rest([title, button]);
             self.names([text]);
         }
     }

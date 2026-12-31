@@ -797,7 +797,10 @@ impl State {
 
     /// They are what was saved. A review that was sealed for another card is gone with it.
     pub(super) fn people_said(&mut self, people: People) {
-        let person = |known: &Known| Person { number: known.number, name: known.name.clone(), card: Some(known.card.clone()), hash: known.hash, to_compare: known.asks_for_card() };
+        let person = |known: &Known| Person {
+            number: known.number, name: known.name.clone(), card: Some(known.card.clone()), hash: known.hash,
+            to_compare: known.asks_for_card(), to_ask: known.asks_for_card(),
+        };
         let for_notes = people.all.iter().map(person).collect();
         (self.keys.nbk.cards.people, self.keys.nbk.cards.not_saved) = (people, None);
         self.set_people(for_notes);
@@ -932,12 +935,16 @@ impl Notebooks {
         if people.why == Some(NbkNotReadable::Opening) {
             return NbkContactsView::default(); // not known yet, so not "no contacts"
         }
-        let row = |known: &Known| NbkContactRow {
-            person: NbkPerson { contact: known.number, name: known.name.clone() },
-            compared: compared(known),
-            chain: known.chain,
-            stopped: known.stopped,
-            line: text::contact_line(compared(known), known.chain, known.stopped),
+        let row = |known: &Known| {
+            let line = name_server(&text::contact_line(compared(known), known.chain, known.stopped), self.own_node());
+            NbkContactRow {
+                person: NbkPerson { contact: known.number, name: known.name.clone() },
+                compared: compared(known),
+                chain: known.chain,
+                stopped: known.stopped,
+                to_line: text::to_line(known.asks_for_card(), &line),
+                line,
+            }
         };
         let mut rows: Vec<_> = people.all.iter().map(row).collect();
         rows.sort_by_key(|row| (row.person.name.to_lowercase(), row.person.contact));

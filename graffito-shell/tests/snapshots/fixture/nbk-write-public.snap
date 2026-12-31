@@ -1323,22 +1323,18 @@ Views {
         recipients: [
             NbkRecipient {
                 key: "r2",
-                person: Some(
-                    NbkPerson {
-                        contact: 2,
-                        name_len: 3,
-                    },
-                ),
+                person: None,
                 line_len: 3,
                 card: No,
                 sats: 294,
                 used_before: false,
+                card_text: "No contact card · the note would be public",
             },
         ],
         readers: Everyone,
         readers_line_len: 38,
         readers_detail_len: 76,
-        ask_card_button: "Ask for their card",
+        ask_card_button: "",
         fields: Typing,
         text: <redacted, 28 bytes>,
         password_state: Off,
@@ -1371,24 +1367,28 @@ Views {
                     label_len: 11,
                     amount: "528 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 11,
                     amount: "294 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
                     amount: "822 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
                     amount: "23,478 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1410,6 +1410,26 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 37,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [
+            NbkSpeedRate {
+                speed: Economy,
+                per_kvb: 1000,
+            },
+            NbkSpeedRate {
+                speed: Normal,
+                per_kvb: 2000,
+            },
+            NbkSpeedRate {
+                speed: Fast,
+                per_kvb: 4000,
+            },
+        ],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1470,6 +1490,10 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1482,13 +1506,14 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
         name: "",
         id: "",
         what: None,
-        what_line: "",
+        what_line_len: 0,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -1512,6 +1537,12 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1629,14 +1660,59 @@ Views {
         },
     },
     nbk_contacts: NbkContactsView {
-        rows: [],
+        rows: [
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 1,
+                    name_len: 3,
+                },
+                compared: Compared,
+                chain: Checked,
+                stopped: false,
+                line: "",
+                to_line: "",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 3,
+                    name_len: 3,
+                },
+                compared: Compared,
+                chain: Broken,
+                stopped: false,
+                line: "Ask for the new card",
+                to_line: "Ask for their new card · no private note yet",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 4,
+                    name_len: 4,
+                },
+                compared: NotCompared,
+                chain: Ended,
+                stopped: false,
+                line: "Words not compared · The server shows their notebook as closed",
+                to_line: "Ask for their new card · no private note yet",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 5,
+                    name_len: 4,
+                },
+                compared: Compared,
+                chain: Checked,
+                stopped: true,
+                line: "Their next card was not accepted",
+                to_line: "Their next card was not accepted",
+            },
+        ],
         empty: NbkNotice {
             title: "",
             text: "",
             button: "",
             way_out: Nothing,
         },
-        add_button: "",
+        add_button: "Add contact",
     },
     nbk_add_contact: NbkAddContactView {
         whose: None,
@@ -1870,6 +1946,10 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -1932,3 +2012,4 @@ cost: "Stays in your notebook"
 says: "Public. Anyone can read this, forever."
 says: "You do not have Ben’s contact card, so a private note is not possible yet."
 says: "Network fee and 294 sats sent to Ben"
+says: "You do not have Ben’s contact card."

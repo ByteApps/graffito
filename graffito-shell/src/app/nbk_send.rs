@@ -433,6 +433,8 @@ impl Open {
             Make::Again(id) | Make::Faster(id) => (Some(*id), self.scripts_of(number, id)?),
         };
         let (material, around) = (self.material()?, self.around(number, &scripts, replaces.as_ref())?);
+        // What the note costs without the own card is asked after the note: with the same answers.
+        let net = ChainClient::new(Heard { of: Some(&net.transport), said: RefCell::default() }, self.about.network);
         self.outside(number, |held| {
             drop_ready(held, None);
             // One that takes the place of another pays nobody anew.
@@ -452,6 +454,16 @@ impl Open {
                 Ok(made) => made,
                 Err(Refusal::Store(StoreError::Shut)) => return Err(Trouble::Over),
                 Err(why) => return Ok(Err(refused(&why))),
+            };
+            let card_fee = match (&wanted.make, made.facts().fee()) {
+                (Make::Note(draft), Some(fee)) if draft.introduce => {
+                    let without = Draft { introduce: false, ..draft.clone() };
+                    let cost = with_writer(&net, &material, held, &around, &[], |from, book| {
+                        as_note(&without, |note| engine::cost(from, book, note, rate))
+                    });
+                    cost.ok().and_then(Result::ok).and_then(|cost| fee.checked_sub(cost.fee))
+                }
+                _ => None, // of the same bytes again it is not known
             };
             let (session, keys) = (&held.session, &held.keys);
             let scan = held.scan.as_ref().ok_or(Trouble::NoAnswer)?;
@@ -479,6 +491,7 @@ impl Open {
                 has: sats_without(scan, &around.versions),
                 highest: scan.transactions.values().filter_map(|tx| tx.height).max(),
                 brings_card,
+                card_fee,
                 paid_before: around.paid.clone(),
                 pays_again: !wanted.agreed.is_empty(),
                 first_public: !wanted.knows_public && !around.public,

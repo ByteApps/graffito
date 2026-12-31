@@ -113,6 +113,9 @@ fn each_refusal_of_the_engine_has_a_text() {
     for why in &all {
         let notice = text::refused(&refused(why), "Ana");
         assert!(!notice.text.is_empty(), "{why:?}");
+        let short = text::refused_short(&refused(why), "Ana");
+        assert!(!short.is_empty() && short.ends_with('.') && short.len() <= 70 && short != notice.title, "{why:?}: {short}");
+        assert!(!short.to_lowercase().contains("money"), "{why:?}");
         assert_eq!(notice.button.is_empty(), notice.way_out == NbkWayOut::Nothing, "{why:?}");
         assert!(!format!("{notice:?}").to_lowercase().contains("money"), "{why:?}");
     }
@@ -123,6 +126,70 @@ fn each_refusal_of_the_engine_has_a_text() {
     assert_eq!(refused(&R::OwnCard(engine::CardsNotKnown::LacksOne)), NbkRefused::OwnCardsWait { why: NbkWhy::CardMissing });
 }
 
+/// Beside the button stands what to do, for every reason and for everything that a notebook waits for.
+#[test]
+fn the_line_beside_the_button_says_what_to_do() {
+    use NbkRefused as R;
+    let short = |why: R| text::refused_short(&why, "");
+    assert_eq!(short(R::TextTooLong), "The note is too long. Make it shorter.");
+    assert_eq!(short(R::NoBitcoin), "Add bitcoin to this notebook first.");
+    assert_eq!(short(R::FeeTooLow { least: 3_000 }), "Choose at least 3 sat/vB.");
+    assert_eq!(short(R::NotebookWaits { why: NbkWhy::EarlierNotSure }), "Wait until it is known whether your last note was sent.");
+    assert_eq!(text::refused_short(&R::NoContactCard { recipient: 0 }, "Ben"), "You need the contact card of Ben first.");
+    assert_eq!(text::compare_first_short("Ben", false), "Compare Ben’s new contact card first.");
+    assert_eq!(text::compare_first_short("Ben", true), "Ask for Ben’s new card · no private note yet");
+    let problems = vec![];
+    let page = [
+        R::Locked, R::NobodyChosen, R::TextEmpty, R::TextNotAllowed, R::PasswordEmpty, R::PasswordsDiffer, R::PayToNotebookFirst,
+        R::WaitForABlock, R::NoContactCard { recipient: 0 }, R::Recipients, R::OtherNetwork, R::BitcoinNotReady, R::NotEnoughBitcoin,
+        R::AmountsTooHigh, R::TooLarge, R::ServerMissing, R::NoRandomNumbers, R::NotEnoughMemory, R::NotFromHere, R::NotReplaceable,
+        R::NotWhatWasMeant { problems }, R::ProgramError,
+    ];
+    let whys = [
+        NbkWhy::SentNotFound, NbkWhy::TwoSpends, NbkWhy::SignatureWrong, NbkWhy::OrderNotKnown, NbkWhy::ScanIncomplete, NbkWhy::ChainEnded,
+        NbkWhy::ChainBroken, NbkWhy::ChainPassedOn, NbkWhy::CardsMadeAgain, NbkWhy::CardNameNeeded, NbkWhy::CardMissing, NbkWhy::CardChainNotOpen,
+        NbkWhy::CardWithoutProof, NbkWhy::DiskRefused, NbkWhy::FilesBusy, NbkWhy::BackupNotOff, NbkWhy::FileChanged, NbkWhy::EarlierNotSure,
+        NbkWhy::LostNotTold, NbkWhy::ServerProofWrong, NbkWhy::AddressesWrong, NbkWhy::ProgramError,
+    ];
+    for why in page.into_iter().chain(whys.map(|why| R::NotebookWaits { why })).chain(whys.map(|why| R::OwnCardsWait { why })) {
+        let (said, whole) = (text::refused_short(&why, ""), text::refused(&why, ""));
+        assert!(said.ends_with('.') && said.len() <= 70, "{why:?}: {said}");
+        assert_ne!(said, whole.title, "{why:?}: only what is wrong");
+    }
+}
+
+/// Why the text is not there, for each note, and never for one whose text is there or for a step.
+#[test]
+fn a_text_that_is_not_shown_says_why() {
+    let id = String::new();
+    let (again, higher) = (NbkReviewOf::SendAgain { id: id.clone() }, NbkReviewOf::HigherFee { id, old_fee: 1 });
+    for is in [NbkWhat::Myself { password: true }, NbkWhat::Myself { password: false }, NbkWhat::ToContacts { recipients: 1, password: true, with_earlier_key: true }] {
+        let said = |of: &NbkReviewOf| text::text_missing(&is, of, NbkTextFrom::NotShown);
+        assert!(said(&NbkReviewOf::NewNote).contains("cannot be sent"), "{is:?}");
+        for of in [&again, &higher] {
+            assert!(said(of).contains("the same text as before") && !said(of).contains("cannot be sent"), "{is:?}");
+            assert_eq!(said(of).contains("password"), is != NbkWhat::Myself { password: false }, "{is:?}");
+            assert!(text::text_missing(&is, of, NbkTextFrom::OpenedAgain).is_empty());
+        }
+    }
+    for step in [NbkWhat::CardHash { known: true }, NbkWhat::End, NbkWhat::Payment { keeps_chain: true }] {
+        assert!(text::text_missing(&step, &NbkReviewOf::NewNote, NbkTextFrom::NotShown).is_empty(), "{step:?}");
+    }
+}
+
+/// Said of each note that brings a new key, so not of a "first" one; and the key opens nothing from before it.
+#[test]
+fn a_note_that_brings_a_key_says_what_it_means_for_the_later_ones() {
+    let said = |later| text::first_note(NbkFirstNote::Yes { later }, "Ana").text;
+    assert_eq!(
+        said(None),
+        "This note also carries what Ana needs to read your notes, so it costs more. Later ones cost less. Later notes to Ana reuse one \
+         key from this note. If someone else gets that key or opens this note, they can read all later notes to Ana until the key is renewed."
+    );
+    assert!(said(Some(926)).contains(" Later ones cost about 926 sats. ") && !said(None).contains(['\n']));
+    assert_eq!(text::first_note(NbkFirstNote::No, "Ana"), NbkNotice::default());
+}
+
 /// Each kind of transaction: who can read it, whether the page is hidden, and the button.
 #[test]
 fn what_the_bytes_say_decides_the_words_and_the_button() {
@@ -130,11 +197,34 @@ fn what_the_bytes_say_decides_the_words_and_the_button() {
     let line = |is: &W, to: &[&str]| text::what_line(&what(is), &to.iter().map(|t| t.to_string()).collect::<Vec<_>>());
     let contacts = |password| W::ToContacts { recipients: 2, password, with_earlier_key: false };
     assert_eq!(line(&contacts(false), &["Ana", "Ben"]), "Private note to Ana and Ben. Only you, Ana and Ben can read it.");
-    assert!(line(&contacts(true), &["Ana", "Ben"]).ends_with("They need the password too."));
+    assert_eq!(line(&contacts(true), &["Ana", "Ben"]), "Private note to Ana and Ben, with a password.");
     // A key that is used again is said, and what the password still does.
-    let again = |password| line(&W::ToContacts { recipients: 1, password, with_earlier_key: true }, &["Ana"]);
-    assert!(again(false).starts_with("Private note to Ana. ") && again(false).ends_with("can read this one too."));
-    assert!(again(true).contains("They need the password too. It uses the key") && again(true).ends_with("needs only the password to read this one."));
+    let of_ana = |password, with_earlier_key| what(&W::ToContacts { recipients: 1, password, with_earlier_key });
+    let said = |password, with_earlier_key| text::what_text(&of_ana(password, with_earlier_key), &["Ana".into()]);
+    let again = "It uses the key of an earlier note again: whoever gets that key or opens that note ";
+    let locked = "Only you and Ana can read it, and they need the password.";
+    assert_eq!((said(false, false), said(true, false)), (String::new(), locked.into()));
+    assert_eq!(said(false, true), format!("{again}can read this one too."));
+    assert_eq!(said(true, true), format!("{locked} {again}needs only the password to read this one."));
+    for (password, with_earlier_key) in [(false, false), (false, true), (true, false), (true, true)] {
+        let small = text::what_detail(&of_ana(password, with_earlier_key));
+        assert_eq!(small, "Anyone can still see that this notebook sent something to an address, and when.");
+    }
+    // The heading is the same with it.
+    let one = |password, with_earlier_key| line(&W::ToContacts { recipients: 1, password, with_earlier_key }, &["Ana"]);
+    assert_eq!((one(false, true), one(true, true)), (one(false, false), one(true, false)));
+    assert_eq!(one(true, true), "Private note to Ana, with a password.");
+    assert_eq!(line(&W::Myself { password: true }, &[]), "Private note to yourself, with a password.");
+    assert_eq!(text::what_text(&what(&W::Myself { password: true }), &[]), "Only you can read it, and only with the password.");
+    // Of many the heading says how many, and each name is in the line of what they get.
+    let many: Vec<String> = (1..=16).map(|n| format!("Ana{n:02}")).collect();
+    let all: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert_eq!(line(&W::ToContacts { recipients: 16, password: false, with_earlier_key: false }, &all), "Private note to 16 people. Only you and they can read it.");
+    assert!(line(&W::ToContacts { recipients: 3, password: false, with_earlier_key: false }, &all[..3]).contains("Ana03"));
+    let costs = text::costs(Some(1), Some(1), &many, Some(1), Some(2), Some(3));
+    let sent_to = &costs.lines.iter().find(|line| line.kind == NbkCostKind::SentTo).unwrap().label;
+    assert!(many.iter().all(|name| sent_to.contains(name)));
+    assert_eq!(text::what_line(&NbkWhat::Public { behind: NbkBehind::Nothing }, &many), "Public note to 16 people. Anyone can read it, forever.");
     for private in [contacts(false), contacts(true), W::Myself { password: false }, W::Myself { password: true }] {
         assert_eq!(text::send_button(&what(&private)), "Send private note");
         assert!(what(&private).hides_page());

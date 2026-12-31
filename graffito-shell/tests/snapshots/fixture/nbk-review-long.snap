@@ -1361,6 +1361,13 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1374,7 +1381,7 @@ Views {
             password: true,
             with_earlier_key: false,
         },
-        what_line_len: 567,
+        what_line_len: 42,
         what_detail: "Anyone can still see that this notebook sent something to an address, and when.",
         text_from: OpenedAgain,
         text_label: "Your note",
@@ -1402,24 +1409,28 @@ Views {
                     label_len: 11,
                     amount: "9,876 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 257,
                     amount: "2,352 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
                     amount: "12,228 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
                     amount: "12,072 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -2156,6 +2167,10 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
+        what_text_len: 58,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -2168,13 +2183,14 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
         name: "",
         id: "",
         what: None,
-        what_line: "",
+        what_line_len: 0,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -2198,6 +2214,12 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -2556,6 +2578,10 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -2683,4 +2709,4 @@ cost: "Network fee"
 cost: "Sent to Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh"
 cost: "Total"
 cost: "Stays in your notebook"
-says: "Private note to Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh. Only you, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh, Alexandrina Featherstonehaugh and Alexandrina Featherstonehaugh can read it. They need the password too."
+says: "Private note to 8 people, with a password."

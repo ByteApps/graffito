@@ -827,6 +827,9 @@ fn a_card_from_its_page_keeps_what_shows_later_that_it_is_gone() {
             assert!(missing.steps == [id(&card)] && missing.cards.len() == 1 && missing.can_let_go, "{form:?} {missing:?}");
             let people = &c.app.st.view.nbk_contacts.rows;
             assert_eq!((people.len(), people[0].chain), (1, NbkContactChain::NotChecked));
+            // So a note is sealed for it as before, and no new card is asked for.
+            let ana = &c.app.st.keys.nbk.write.people[0];
+            assert!(!ana.to_compare && !ana.to_ask && people[0].to_line != crate::copy::notebooks_write::ASK_FOR_NEW_CARD);
         }
         c.server.has_no_index(false);
         c.server.has(ana, Some(101));
@@ -1042,6 +1045,35 @@ fn nothing_is_sealed_for_a_contact_whose_chain_is_over() {
     c.pastes(&link_to(&new));
     c.adds(NbkAddAs::WordsMatch);
     assert_eq!((c.p().can_get_private, c.people()), (Some(NbkHasCard::Yes), vec![("Ana", true, false)]));
+}
+
+/// "Not checked yet", as on a node without a transaction index, stops nothing. Only a card that is not
+/// used any more is asked for, and then each page says so.
+#[test]
+fn only_a_card_that_is_not_used_any_more_is_asked_for() {
+    use crate::copy::notebooks_write::ASK_FOR_NEW_CARD;
+    use NbkContactChain as C;
+    let mut c = knows_ana();
+    c.does(NbkAction::Open(0));
+    c.does(NbkAction::Refresh); // nothing new is said of her after this
+    c.does(NbkAction::WriteNote);
+    c.app.tap(NbkAction::AddContact(0));
+    for (chain, asks) in [
+        (C::NotRecorded, true), (C::NotChecked, false), (C::Broken, true), (C::Checked, false), (C::Ended, true),
+        (C::Waiting, false), (C::ServerContradictsItself, false),
+    ] {
+        let mut people = c.app.st.keys.nbk.cards.people_for_tests();
+        people.all[0].chain = chain;
+        c.app.st.people_said(people);
+        c.app.tap(NbkAction::NoteText(format!("Only for you, {chain:?}").as_str().into()));
+        c.until("the page", |c| c.still() && c.app.st.view.nbk_write.can_review != asks);
+        let v = &c.app.st.view;
+        let (w, row) = (&v.nbk_write, &v.nbk_contacts.rows[0]);
+        let said = if asks { ASK_FOR_NEW_CARD } else { "" };
+        assert_eq!((row.chain, w.recipients[0].card_text.as_str(), row.to_line == ASK_FOR_NEW_CARD), (chain, said, asks));
+        assert_eq!(w.recipients[0].card, if asks { NbkHasCard::HasToBeCompared } else { NbkHasCard::Yes }, "{chain:?}");
+        assert_eq!((w.private_off.is_empty(), w.refused_short.is_empty(), w.refused.is_none()), (!asks, !asks, !asks), "{chain:?}");
+    }
 }
 
 /// What was found is still so after a lock, a restart and with another answer of a server. Nothing is

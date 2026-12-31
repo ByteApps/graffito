@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.MainButton
@@ -90,6 +93,7 @@ internal fun NbkWarningLine(text: String, icon: ImageVector = Icons.Filled.Warni
 internal fun NbkCardBox(
     title: String,
     modifier: Modifier = Modifier,
+    titleStyle: TextStyle = MaterialTheme.typography.titleSmall,
     icon: (@Composable () -> Unit)? = { Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(24.dp)) },
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -100,12 +104,15 @@ internal fun NbkCardBox(
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (icon != null || title.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 icon?.invoke()
-                if (title.isNotEmpty()) Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                if (title.isNotEmpty()) Text(title, Modifier.weight(1f), style = titleStyle)
             }
             content()
         }
     }
 }
+
+/** For a line that is full of names: a long one breaks at a syllable, and no line is left short for it. */
+internal fun TextStyle.forNames() = copy(hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph)
 
 @Composable
 internal fun NbkBody(text: String, modifier: Modifier = Modifier) {
