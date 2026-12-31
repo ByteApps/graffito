@@ -42,7 +42,7 @@ let stateVariantFixtures: Set<String> = [
     "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
     "nbk-notebook-faster", "nbk-write-empty", "nbk-write-several", "nbk-write-public",
     "nbk-write-one-without-card", "nbk-write-address", "nbk-write-myself", "nbk-write-password",
-    "nbk-write-password-weak", "nbk-write-bring-card", "nbk-write-high-fee", "nbk-write-used-before",
+    "nbk-write-password-weak", "nbk-write-bring-card", "nbk-write-bring-card-on", "nbk-write-high-fee", "nbk-write-used-before",
     "nbk-write-too-long", "nbk-write-no-bitcoin", "nbk-write-waits", "nbk-write-locked",
     "nbk-write-no-longer-private", "nbk-write-long", "nbk-review-first", "nbk-review-public",
     "nbk-review-public-nobody", "nbk-review-first-public", "nbk-review-myself", "nbk-review-password",

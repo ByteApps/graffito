@@ -317,10 +317,10 @@ pub(super) fn page(made: &send::Prepared, beside: Beside) -> NbkReviewView {
         number: beside.number,
         name: beside.name,
         of_text: text::of_text(&beside.of),
-        of: beside.of,
         id: facts.txid().into(),
         what_line: text::what_line(&is, &to),
-        what_detail: text::what_detail(&is).into(),
+        what_detail: text::what_detail(&is),
+        text_missing: text::text_missing(&is, &beside.of, text_from),
         text_from,
         text_label: text::text_label(&is, text_from).into(),
         text: body,
@@ -340,6 +340,7 @@ pub(super) fn page(made: &send::Prepared, beside: Beside) -> NbkReviewView {
         after,
         after_text: text::after_text(after),
         send_button: text::send_button(&is).into(),
+        of: beside.of,
         ..Default::default()
     };
     page.question = if beside.first_public && matches!(is, NbkWhat::Public { .. }) {
@@ -348,6 +349,9 @@ pub(super) fn page(made: &send::Prepared, beside: Beside) -> NbkReviewView {
         high_fee(&page)
     };
     page.set_what(is);
+    if page.is_unread() {
+        page.refused_short = text::TEXT_NOT_READ_BACK.into();
+    }
     page.can_send = page.may_send();
     page
 }

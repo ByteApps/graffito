@@ -31,7 +31,7 @@ Principles, each with the rule it implies:
 | Money moves only after a review | Every publish and send ends on Review, which states in one sentence what will happen, with the destination and cost visible. Nothing is broadcast before its button is pressed. |
 | Visibility is never implied | Private or Public is written as a word wherever a note is written, reviewed, listed or read. Review says who can read it ("Only you can read it." / "Anyone can read it, forever."). |
 | Layout explains, not paragraphs | One sentence behind an info button at the term. No blocks of grey explanatory text. |
-| Explain money where it matters | An empty notebook says a note costs a small network fee and shows how to fund it. Cost is one line that expands. |
+| Explain money where it matters | An empty notebook says a note costs a small network fee and shows how to fund it. The cost lines are always open. |
 | Every error is actionable | An error says what happened and what to do, next to its cause, with the action if one exists. |
 | The shell owns shared words | Security copy, statuses, errors, and the capture setting's label and caption for each platform come from the shell (`graffito-shell/src/copy.rs`, `graffito-core/`). A front end draws views and sends actions. |
 

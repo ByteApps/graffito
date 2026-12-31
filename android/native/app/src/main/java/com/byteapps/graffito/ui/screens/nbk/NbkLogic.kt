@@ -87,9 +87,6 @@ fun wayOutFromPage(way: NbkWayOut, number: UInt): Action? = when (way) {
     else -> wayOutAction(way, number)
 }
 
-/** The reason beside a button: the title of a notice, whose text stands on the page, or all of one without a title. */
-fun shortReason(notice: NbkNotice): String = notice.title.ifEmpty { notice.text }
-
 /**
  * A typed fee, in sat/vB with a point or a comma, as sats for 1,000 vB; rounded up, so that it is never less than what was
  * typed. 0 for what is no number: the shell refuses that, and the fee typed before does not stay chosen.

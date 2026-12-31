@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,17 +91,25 @@ internal fun NbkOutlined(modifier: Modifier = Modifier, content: @Composable Col
 
 /** A line with an icon before it, centred on the first line whatever the font. */
 @Composable
-internal fun NbkIconLine(icon: ImageVector, text: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
+internal fun NbkIconLine(icon: ImageVector, text: String, style: TextStyle, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(icon, contentDescription = null, Modifier.size(with(LocalDensity.current) { style.lineHeight.toDp() }), tint = MaterialTheme.colorScheme.onSurface)
         Text(text, Modifier.weight(1f), style = style, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
-/** Every warning, whole, with its title. They stand at the beginning of a page, so that they are seen before its button is. */
+/**
+ * Every warning, whole, with its title. They stand at the beginning of a page, so that they are seen before its button is.
+ * [onChangeFee]: what the button of a warning about the fee opens, on the page where the shell gives it one.
+ */
 @Composable
-internal fun NbkWarnings(warnings: List<NbkWarning>) {
-    warnings.forEachIndexed { n, warning -> NbkCardBox(warning.title, Modifier.testTag(Ids.nbkWarning(n))) { NbkBody(warning.text) } }
+internal fun NbkWarnings(warnings: List<NbkWarning>, onChangeFee: () -> Unit = {}) {
+    warnings.forEachIndexed { n, warning ->
+        NbkCardBox(warning.title, Modifier.testTag(Ids.nbkWarning(n))) {
+            NbkBody(warning.text)
+            if (warning.button.isNotEmpty()) NbkCardButton(warning.button, Ids.NBK_CHANGE_FEE, onChangeFee)
+        }
+    }
 }
 
 /** What a transaction costs, line by line. Each amount is the shell's text. */
@@ -115,12 +124,12 @@ internal fun NbkCostCard(costs: NbkCosts, title: String = "") {
             if (total) HorizontalDivider()
             val weight = if (total) FontWeight.Bold else null
             // The amount goes under its label where the two do not fit beside each other.
-            FlowRow(
-                Modifier.fillMaxWidth().testTag(Ids.nbkCostLine(n)).semantics(mergeDescendants = true) {},
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(line.label, Modifier.padding(end = 16.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
-                Text(if (line.fiat.isEmpty()) line.amount else "${line.amount} (${line.fiat})", style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
+            Column(Modifier.fillMaxWidth().testTag(Ids.nbkCostLine(n)).semantics(mergeDescendants = true) {}) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(line.label, Modifier.padding(end = 16.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
+                    Text(if (line.fiat.isEmpty()) line.amount else "${line.amount} (${line.fiat})", style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
+                }
+                if (line.detail.isNotEmpty()) Text(line.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -171,13 +180,13 @@ internal fun NbkChoice(title: String, line: String, chosen: Boolean, tag: String
 private val RATE_SAVER = OfThisProcess("")
 
 /**
- * How fast, and with "Custom" the fee as typed. [perKvb]: of the choice; it is shown at the choice. [hint] stands under the
- * field, or [refusal] when the shell does not take what was typed.
+ * How fast, of [speeds], and with "Custom" the fee as typed. [perKvb]: of the choice; it is shown at the choice. Under the field stands
+ * the [hint], which says the least that is taken, or without one the [refusal] of what was typed.
  */
 @Composable
-internal fun NbkFeeChoice(speed: NbkFeeSpeed, perKvb: ULong?, hint: String, refusal: String, send: (NbkAction) -> Unit) {
+internal fun NbkFeeChoice(speeds: List<NbkFeeSpeed>, speed: NbkFeeSpeed, perKvb: ULong?, hint: String, refusal: String, send: (NbkAction) -> Unit) {
     Column(Modifier.fillMaxWidth().selectableGroup()) {
-        for (one in NbkFeeSpeed.entries) {
+        for (one in speeds) {
             NbkChoice(speedLabel(one), if (one == speed && perKvb != null) rateLine(perKvb) else "", one == speed, Ids.NBK_FEE_SPEED) { send(NbkAction.FeeSpeed(one)) }
         }
     }
@@ -187,7 +196,7 @@ internal fun NbkFeeChoice(speed: NbkFeeSpeed, perKvb: ULong?, hint: String, refu
             typed, { if (it != typed) { typed = it; send(NbkAction.FeeRate(typedRate(it))) } },
             Modifier.fillMaxWidth().testTag(Ids.NBK_FEE_RATE), label = { Text("Fee in sat/vB") }, singleLine = true,
             isError = refusal.isNotEmpty(),
-            supportingText = refusal.ifEmpty { hint }.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
+            supportingText = hint.ifEmpty { refusal }.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
         )
     }
@@ -211,6 +220,14 @@ internal fun NbkCommitBar(label: String, tag: String, icon: ImageVector?, enable
                 Text(label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, textAlign = TextAlign.Center)
             }
         }
+    }
+}
+
+/** The bar of a page that has nothing to review or to send: the way back is its main button. */
+@Composable
+internal fun NbkBackBar(label: String, onBack: () -> Unit) = PinnedBar {
+    MainButton(onBack, Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).heightIn(min = 48.dp).testTag(Ids.NBK_GO_BACK)) {
+        Text(label, textAlign = TextAlign.Center)
     }
 }
 

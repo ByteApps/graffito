@@ -1361,6 +1361,8 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1421,6 +1423,9 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1433,6 +1438,7 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
@@ -1463,6 +1469,11 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1590,6 +1601,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "",
+                to_line: "",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1600,6 +1612,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1610,6 +1623,7 @@ Views {
                 chain: Broken,
                 stopped: false,
                 line: "Ask for the new card",
+                to_line: "New card not compared · no private note yet",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1619,7 +1633,8 @@ Views {
                 compared: NotCompared,
                 chain: Ended,
                 stopped: false,
-                line: "Words not compared · Shown as closed",
+                line: "Words not compared · The server shows their notebook as closed",
+                to_line: "New card not compared · no private note yet",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1629,7 +1644,8 @@ Views {
                 compared: Compared,
                 chain: Checked,
                 stopped: true,
-                line: "New cards are not taken over",
+                line: "Their next card was not accepted",
+                to_line: "Their next card was not accepted",
             },
         ],
         empty: NbkNotice {
@@ -1872,6 +1888,9 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
         },
         contacts_see: None,
         contacts_see_text: "",

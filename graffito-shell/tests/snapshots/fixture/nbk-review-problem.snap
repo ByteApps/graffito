@@ -1361,6 +1361,8 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1368,112 +1370,27 @@ Views {
         shows_private_text: true,
         of: NewNote,
         of_text: "",
-        id: "5583e3d7d2c8e911484df4c26bd56f3779e771ce2e12313ef0db375fe7a4a659",
-        what: ToContacts {
-            recipients: 1,
-            password: false,
-            with_earlier_key: true,
-        },
-        what_line_len: 156,
-        what_detail: "Anyone can still see that this notebook sent something to an address, and when.",
-        text_from: OpenedAgain,
-        text_label: "Your note",
-        text: <redacted, 43 bytes>,
-        permanent: "This is permanent. Nobody can take it back.",
+        id: "",
+        what: Nothing,
+        what_line_len: 0,
+        what_detail: "",
+        text_from: NotShown,
+        text_label: "",
+        text: <redacted, 0 bytes>,
+        permanent: "",
         costs: NbkCosts {
-            fee: Some(
-                632,
-            ),
-            fee_per_kvb: Some(
-                2000,
-            ),
-            to_recipients: Some(
-                294,
-            ),
-            total: Some(
-                926,
-            ),
-            stays: Some(
-                23374,
-            ),
-            lines: [
-                NbkCostLine {
-                    kind: NetworkFee,
-                    label_len: 11,
-                    amount: "632 sats",
-                    fiat: "",
-                },
-                NbkCostLine {
-                    kind: SentTo,
-                    label_len: 11,
-                    amount: "294 sats",
-                    fiat: "",
-                },
-                NbkCostLine {
-                    kind: Total,
-                    label_len: 5,
-                    amount: "926 sats",
-                    fiat: "",
-                },
-                NbkCostLine {
-                    kind: StaysInNotebook,
-                    label_len: 22,
-                    amount: "23,374 sats",
-                    fiat: "",
-                },
-            ],
+            fee: None,
+            fee_per_kvb: None,
+            to_recipients: None,
+            total: None,
+            stays: None,
+            lines: [],
         },
-        inputs: [
-            NbkInput {
-                id: "484df4c26bd56f3779e771ce2e12313ef0db375fe7a4a65909c665ed6d28a79d",
-                output: 0,
-                ours: true,
-                sats: Some(
-                    24300,
-                ),
-            },
-        ],
-        outputs: [
-            NbkOutput {
-                role: Data {
-                    bytes: Some(
-                        80,
-                    ),
-                },
-                sats: 0,
-                address_len: 0,
-                line_len: 18,
-            },
-            NbkOutput {
-                role: Data {
-                    bytes: Some(
-                        80,
-                    ),
-                },
-                sats: 0,
-                address_len: 0,
-                line_len: 18,
-            },
-            NbkOutput {
-                role: Recipient {
-                    name_len: Some(
-                        3,
-                    ),
-                },
-                sats: 294,
-                address_len: 44,
-                line_len: 15,
-            },
-            NbkOutput {
-                role: Change,
-                sats: 23374,
-                address_len: 44,
-                line_len: 33,
-            },
-        ],
-        vsize: 316,
+        inputs: [],
+        outputs: [],
+        vsize: 0,
         lock_time: Nothing,
-        details_line: "1 in, 4 out",
+        details_line: "",
         warnings: [],
         first: No,
         first_note: NbkNotice {
@@ -1491,7 +1408,7 @@ Views {
         },
         after: ChainGoesOn,
         after_text: "",
-        send_button: "Send private note",
+        send_button: "",
         can_send: false,
         refused: Some(
             NotWhatWasMeant {
@@ -1505,7 +1422,7 @@ Views {
         ),
         refused_notice: NbkNotice {
             title: "Nothing was sent",
-            text_len: 82,
+            text_len: 114,
             button: "",
             way_out: Nothing,
         },
@@ -1515,6 +1432,9 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 40,
+        back_button: "Back to the note",
+        text_missing: "",
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1527,6 +1447,7 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
@@ -1557,6 +1478,11 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1915,6 +1841,9 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -1969,13 +1898,5 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-output: "The note, 80 bytes" / ""
-output: "The note, 80 bytes" / ""
-output: "294 sats to Ana" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
-output: "23,374 sats back to this notebook" / "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh"
-cost: "Network fee"
-cost: "Sent to Ana"
-cost: "Total"
-cost: "Stays in your notebook"
-says: "Private note to Ana. Only you and Ana can read it. It uses the key of an earlier note again: whoever gets that key or opens that note can read this one too."
-says: "What Graffito made is not what you wrote. This is an error in Graffito, not yours."
+says: "Graffito made something other than what you wrote. That is an error in Graffito, not yours. Go back and try again."
+says: "Nothing was sent. Go back and try again."

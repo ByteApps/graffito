@@ -3,6 +3,7 @@ package com.byteapps.graffito.ui.screens.nbk
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -11,15 +12,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.MainButton
+import com.byteapps.graffito.ui.PublicIcon
 import com.byteapps.graffito.ui.ScheduleIcon
 import com.byteapps.graffito.ui.ScreenScaffold
 import com.byteapps.graffito.ui.SecureWindow
@@ -39,6 +43,7 @@ import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkSending
+import uniffi.graffito_shell.NbkSent
 import uniffi.graffito_shell.NbkSentView
 import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.Route
@@ -64,7 +69,8 @@ private fun SentPage(view: NbkSentView, dispatch: (Action) -> Unit, onBack: () -
                     if (again) {
                         MainButton({ send(NbkAction.SendAgain(view.id)) }, wide.testTag(Ids.NBK_SEND_AGAIN)) { Text(view.againButton, textAlign = TextAlign.Center) }
                         TextButton(onBack, wide) { Text("Back to notebook", textAlign = TextAlign.Center) }
-                    } else MainButton(onBack, wide) { Text("Back to notebook", textAlign = TextAlign.Center) }
+                    } else if (view.state == NbkSending.SENDING) FilledTonalButton(onBack, wide) { Text("Back to notebook", textAlign = TextAlign.Center) }
+                    else MainButton(onBack, wide) { Text("Back to notebook", textAlign = TextAlign.Center) }
                 }
             }
         },
@@ -76,19 +82,31 @@ private fun SentPage(view: NbkSentView, dispatch: (Action) -> Unit, onBack: () -
             // One node, so a change is read as a whole.
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = screenMargin()).testTag(Ids.NBK_SENDING).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite; heading() },
-                verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                when (view.state) {
-                    NbkSending.NOTHING -> Unit
-                    NbkSending.SENDING -> CircularProgressIndicator(Modifier.size(40.dp))
-                    NbkSending.TAKEN -> Icon(ScheduleIcon, contentDescription = null, Modifier.size(40.dp))
-                    NbkSending.NOT_SURE, NbkSending.SERVER_REFUSED -> Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(40.dp))
+                val style = MaterialTheme.typography.headlineSmall
+                val high = Modifier.size(with(LocalDensity.current) { style.lineHeight.toDp() })
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (view.state) {
+                        NbkSending.NOTHING -> Unit
+                        NbkSending.SENDING -> CircularProgressIndicator(high.padding(4.dp), strokeWidth = 3.dp)
+                        NbkSending.TAKEN -> Icon(ScheduleIcon, contentDescription = null, high)
+                        NbkSending.NOT_SURE, NbkSending.SERVER_REFUSED -> Icon(Icons.Filled.Warning, contentDescription = null, high)
+                    }
+                    Text(view.title, Modifier.weight(1f), style = style)
                 }
-                Text(view.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                Text(view.text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(view.text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            // A step inside the notebook has no such line, and neither has a page that a lock went over.
             if (view.what != null || view.paid.isNotEmpty()) NbkOutlined {
-                view.what?.let { Text(sentLabel(it), style = MaterialTheme.typography.titleSmall) }
+                val line = view.whatLine.ifEmpty { view.what?.let { sentLabel(it) } ?: "" }
+                val icon = when (view.what) {
+                    is NbkSent.ToContacts, is NbkSent.Myself -> Icons.Filled.Lock
+                    is NbkSent.Public -> PublicIcon
+                    else -> null
+                }
+                if (icon != null) NbkIconLine(icon, line, MaterialTheme.typography.titleSmall.forNames())
+                else if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.titleSmall)
                 PaidLines(view.paid)
             }
             if (view.fasterButton.isNotEmpty()) NbkCardBox("Taking too long?", icon = null) {

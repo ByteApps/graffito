@@ -1361,6 +1361,8 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1421,6 +1423,9 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1433,6 +1438,7 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
@@ -1463,6 +1469,11 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1590,6 +1601,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1600,6 +1612,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1610,6 +1623,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1620,6 +1634,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1630,6 +1645,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1640,6 +1656,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1650,6 +1667,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1660,6 +1678,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1670,6 +1689,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1680,6 +1700,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1690,6 +1711,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1700,6 +1722,7 @@ Views {
                 chain: Checked,
                 stopped: false,
                 line: "Words not compared",
+                to_line: "Words not compared",
             },
         ],
         empty: NbkNotice {
@@ -1942,6 +1965,9 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
         },
         contacts_see: None,
         contacts_see_text: "",

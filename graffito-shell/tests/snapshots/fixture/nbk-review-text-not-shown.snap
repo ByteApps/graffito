@@ -464,7 +464,7 @@ Views {
         dice_count: 0,
         dice_hash: <redacted, 0 bytes>,
         show_dice_clear_confirm: false,
-        return_screen: Home,
+        return_screen: NbkFaster,
         notebooks: [
             NotebookItem {
                 index: 0,
@@ -1361,28 +1361,33 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
     },
     nbk_review: NbkReviewView {
         number: 0,
         name: "Diary",
         shows_private_text: true,
-        of: NewNote,
-        of_text: "",
+        of: HigherFee {
+            id: "aa3362e6b6cba6786d6b7812c6c0fd3948faf7f981c6a6b2cc000e28eb3ac1ad",
+            old_fee: 666,
+        },
+        of_text: "Only the fee changes. The text and who gets it stay the same. The fee was 666 sats.",
         id: "5583e3d7d2c8e911484df4c26bd56f3779e771ce2e12313ef0db375fe7a4a659",
         what: ToContacts {
             recipients: 1,
-            password: false,
+            password: true,
             with_earlier_key: true,
         },
-        what_line_len: 156,
-        what_detail: "Anyone can still see that this notebook sent something to an address, and when.",
+        what_line_len: 78,
+        what_detail: "It uses the key of an earlier note again: whoever gets that key or opens that note needs only the password to read this one. Anyone can still see that this notebook sent something to an address, and when.",
         text_from: NotShown,
         text_label: "",
         text: <redacted, 0 bytes>,
         permanent: "This is permanent. Nobody can take it back.",
         costs: NbkCosts {
             fee: Some(
-                632,
+                1332,
             ),
             fee_per_kvb: Some(
                 2000,
@@ -1391,35 +1396,39 @@ Views {
                 294,
             ),
             total: Some(
-                926,
+                1626,
             ),
             stays: Some(
-                23374,
+                22674,
             ),
             lines: [
                 NbkCostLine {
                     kind: NetworkFee,
                     label_len: 11,
-                    amount: "632 sats",
+                    amount: "1,332 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 11,
                     amount: "294 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
-                    amount: "926 sats",
+                    amount: "1,626 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
-                    amount: "23,374 sats",
+                    amount: "22,674 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1466,12 +1475,12 @@ Views {
             },
             NbkOutput {
                 role: Change,
-                sats: 23374,
+                sats: 22674,
                 address_len: 44,
                 line_len: 33,
             },
         ],
-        vsize: 316,
+        vsize: 666,
         lock_time: Nothing,
         details_line: "1 in, 4 out",
         warnings: [],
@@ -1506,6 +1515,9 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "The text is not shown here. It is locked with its password, which Graffito does not keep. It is the same text as before.",
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1518,29 +1530,79 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
-        name: "",
-        id: "",
-        what: None,
-        what_line: "",
-        old_fee: None,
-        old_fee_per_kvb: None,
-        least_per_kvb: None,
-        fee_speed: Normal,
+        name: "Diary",
+        id: "aa3362e6b6cba6786d6b7812c6c0fd3948faf7f981c6a6b2cc000e28eb3ac1ad",
+        what: Some(
+            ToContacts {
+                password: true,
+            },
+        ),
+        what_line: "Private note",
+        old_fee: Some(
+            666,
+        ),
+        old_fee_per_kvb: Some(
+            2000,
+        ),
+        least_per_kvb: Some(
+            3000,
+        ),
+        fee_speed: Fast,
         costs: NbkCosts {
-            fee: None,
-            fee_per_kvb: None,
-            to_recipients: None,
-            total: None,
-            stays: None,
-            lines: [],
+            fee: Some(
+                1332,
+            ),
+            fee_per_kvb: Some(
+                4000,
+            ),
+            to_recipients: Some(
+                294,
+            ),
+            total: Some(
+                1626,
+            ),
+            stays: Some(
+                22674,
+            ),
+            lines: [
+                NbkCostLine {
+                    kind: NetworkFee,
+                    label_len: 11,
+                    amount: "1,332 sats",
+                    fiat: "",
+                    detail: "",
+                },
+                NbkCostLine {
+                    kind: SentTo,
+                    label_len: 11,
+                    amount: "294 sats",
+                    fiat: "",
+                    detail: "",
+                },
+                NbkCostLine {
+                    kind: Total,
+                    label_len: 5,
+                    amount: "1,626 sats",
+                    fiat: "",
+                    detail: "",
+                },
+                NbkCostLine {
+                    kind: StaysInNotebook,
+                    label_len: 22,
+                    amount: "22,674 sats",
+                    fiat: "",
+                    detail: "",
+                },
+            ],
         },
-        same_text: "",
+        same_text: "Only the fee changes. The text and who gets it stay the same.",
         warnings: [],
-        review_button: "",
-        can_review: false,
+        review_button: "Review higher fee",
+        can_review: true,
         refused: None,
         refused_notice: NbkNotice {
             title: "",
@@ -1548,6 +1610,14 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [
+            Fast,
+            Custom,
+        ],
+        fee_hint: "At least 3 sat/vB. It is 2 sat/vB now.",
+        costs_title: "New cost: 666 sats more",
+        back_button: "",
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1906,6 +1976,9 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -1963,9 +2036,13 @@ note: "You" / "" / "Happy birthday, Ben!"
 output: "The note, 80 bytes" / ""
 output: "The note, 80 bytes" / ""
 output: "294 sats to Ana" / "bcrt1qynpgs6wap6h9uvy7j0xlesew2w82qn039tzepj"
-output: "23,374 sats back to this notebook" / "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh"
+output: "22,674 sats back to this notebook" / "bcrt1qd7spv5q28348xl4myc8zmh983w5jx32cs707jh"
 cost: "Network fee"
 cost: "Sent to Ana"
 cost: "Total"
 cost: "Stays in your notebook"
-says: "Private note to Ana. Only you and Ana can read it. It uses the key of an earlier note again: whoever gets that key or opens that note can read this one too."
+cost: "Network fee"
+cost: "Sent to Ana"
+cost: "Total"
+cost: "Stays in your notebook"
+says: "Private note to Ana. Only you and Ana can read it. They need the password too."

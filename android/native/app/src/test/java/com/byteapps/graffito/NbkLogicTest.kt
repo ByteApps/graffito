@@ -11,7 +11,6 @@ import com.byteapps.graffito.ui.screens.nbk.rateToType
 import com.byteapps.graffito.ui.screens.nbk.rowStatusLine
 import com.byteapps.graffito.ui.screens.nbk.satsLine
 import com.byteapps.graffito.ui.screens.nbk.sentLabel
-import com.byteapps.graffito.ui.screens.nbk.shortReason
 import com.byteapps.graffito.ui.screens.nbk.speedLabel
 import com.byteapps.graffito.ui.screens.nbk.strengthLabel
 import com.byteapps.graffito.ui.screens.nbk.typedRate
@@ -193,8 +192,6 @@ class NbkLogicTest {
         for (way in listOf(NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD)) assertEquals(Action.Ui(UiAction.NavBack), wayOutFromPage(way, 0u))
         assertEquals(Action.Nbk(NbkAction.Unlock), wayOutFromPage(NbkWayOut.UNLOCK, 0u))
         assertEquals(null, wayOutFromPage(NbkWayOut.NOTHING, 0u))
-        assertEquals("Title", shortReason(notice(NbkWayOut.NOTHING)))
-        assertEquals("Text", shortReason(NbkNotice("", "Text", "", NbkWayOut.NOTHING)))
     }
 
     /**

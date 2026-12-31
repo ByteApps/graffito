@@ -47,6 +47,7 @@ fun nbkPasswordDiffers(v: NbkShown) = v.copy(
     write = v.write.copy(
         passwordState = NbkPasswordState.DIFFERS, passwordAgain = RedactedSecret("nine lamps by the harbor"), passwordText = "The two passwords are not the same.",
         canReview = false, refused = NbkRefused.PasswordsDiffer, refusedNotice = NbkNotice("", "Type the same password in both fields.", "", NbkWayOut.NOTHING),
+        refusedShort = "Type the same password in both fields.",
     ),
 )
 
@@ -55,6 +56,7 @@ fun nbkPasswordEmpty(v: NbkShown) = v.copy(
         passwordState = NbkPasswordState.EMPTY, password = RedactedSecret(""), passwordAgain = RedactedSecret(""),
         passwordText = "Type a password. It is an extra lock on a private note: whoever reads it needs the password too.",
         canReview = false, refused = NbkRefused.PasswordEmpty, refusedNotice = NbkNotice("", "Type a password, or turn it off.", "", NbkWayOut.NOTHING),
+        refusedShort = "Type a password, or turn it off.",
     ),
 )
 
@@ -226,10 +228,15 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
     }
 
     @Test fun recipientsAreChangedInTheSheet() {
-        val v = s.fixture("nbk-write-one-without-card").copy(contacts = s.fixture("nbk-contacts").contacts)
-        launch(v)
+        val v = launch("nbk-write-one-without-card")
         s.press(hasText("To"))
         waitDialogs(1)
+        // Of each what the shell says about a private note to them, and who is no contact is not among the contacts.
+        for (one in v.write.recipients.filter { it.cardText.isNotEmpty() }) rule.onNode(hasText(one.cardText) and hasAnyAncestor(tag(Ids.nbkTo(one.key))), useUnmergedTree = true).assertExists()
+        assertEquals(listOf("", "No contact card · the note would be public", "New card not compared · no private note yet"), v.write.recipients.map { it.cardText })
+        for (row in v.contacts.rows.filter { it.toLine.isNotEmpty() && s.count(Ids.nbkContact(it.person.contact)) == 1 }) {
+            rule.onNode(hasText(row.toLine) and hasAnyAncestor(tag(Ids.nbkContact(row.person.contact))), useUnmergedTree = true).assertExists()
+        }
         val (first, second) = v.write.recipients
         s.tap(tagIn(Ids.NBK_REMOVE_RECIPIENT, Ids.nbkTo(second.key)), NbkAction.RemoveRecipient(second.key))
         val sats = tagIn(Ids.NBK_RECIPIENT_SATS, Ids.nbkTo(first.key))
@@ -298,12 +305,17 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
         s.press(hasText("Options"))
         waitDialogs(1)
         rule.onNode(tag(Ids.NBK_SET_READERS) and hasText("Private")).assertIsNotEnabled()
+        rule.onNodeWithText(s.fixture("nbk-write-one-without-card").write.privateOff, useUnmergedTree = true).assertExists()
     }
 
     @Test fun theContactCardGoesAlongWhenChosen() {
         val v = launch("nbk-write-bring-card")
         s.tap(tag(Ids.NBK_BRING_CARD), NbkAction.BringCard(true))
-        s.show(v.copy(write = v.write.copy(bringCard = NbkBringCard.Chosen(2_620uL))))
+        val on = launch("nbk-write-bring-card-on")
+        val added = (on.write.bringCard as NbkBringCard.Chosen).extra!!
+        assertEquals("the costs have it", v.write.costs.fee!! + added, on.write.costs.fee)
+        val detail = on.write.costs.lines.first().detail
+        rule.onNode(hasText(detail) and hasAnyAncestor(tag(Ids.nbkCostLine(0))), useUnmergedTree = true).assertExists()
         s.tap(tag(Ids.NBK_BRING_CARD), NbkAction.BringCard(false))
         launch("nbk-write")
         assertEquals("not offered", 0, s.count(Ids.NBK_BRING_CARD))
@@ -316,7 +328,7 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
         )) {
             val v = launch(name)
             rule.onNodeWithText(v.write.refusedNotice.text, useUnmergedTree = true).assertExists()
-            rule.onNode(tag(Ids.NBK_REFUSED)).assertIsDisplayed()
+            rule.onNode(tag(Ids.NBK_REFUSED) and hasText(v.write.refusedShort)).assertIsDisplayed()
             rule.onNodeWithTag(Ids.NBK_REVIEW_NOTE).assertIsNotEnabled()
             s.tap(tag(button), action)
         }
@@ -353,6 +365,17 @@ class NbkWriteScreenTest : NbkLargeFontTest() {
                 rule.onNodeWithText(warning.text, useUnmergedTree = true).assertExists()
             }
         }
+    }
+
+    /** The warning about the fee opens where the fee is chosen. */
+    @Test fun theFeeOfTheWarningCanBeChanged() {
+        val v = launch("nbk-write-high-fee")
+        rule.onNodeWithText(v.write.warnings.single().button).assertExists()
+        s.press(tag(Ids.NBK_CHANGE_FEE))
+        waitDialogs(1)
+        s.tap(tag(Ids.NBK_FEE_SPEED) and hasText("Normal"), NbkAction.FeeSpeed(NbkFeeSpeed.NORMAL))
+        launch("nbk-write-used-before")
+        assertEquals("a warning about something else", 0, s.count(Ids.NBK_CHANGE_FEE))
     }
 
     @Test fun noLongerPrivateHasThreeAnswers() {

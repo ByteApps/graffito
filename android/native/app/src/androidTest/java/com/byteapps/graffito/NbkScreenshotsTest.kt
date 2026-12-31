@@ -9,7 +9,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import uniffi.graffito_shell.NbkBringCard
 import uniffi.graffito_shell.Route
 
 /**
@@ -42,7 +41,7 @@ class NbkScreenshotsTest {
         "cards-gone", "missing", "missing-unsure", "long",
     ).map { "nbk-notebook-$it" } + listOf("used", "used-anyway", "shown-again", "incoming", "none", "locked", "long").map { "nbk-add-bitcoin-$it" } +
         listOf("nbk-write", "nbk-review", "nbk-sent", "nbk-faster", "nbk-notebook-faster") + listOf(
-        "empty", "several", "public", "one-without-card", "address", "myself", "password", "password-weak", "bring-card", "high-fee", "used-before",
+        "empty", "several", "public", "one-without-card", "address", "myself", "password", "password-weak", "bring-card", "bring-card-on", "high-fee", "used-before",
         "too-long", "no-bitcoin", "waits", "locked", "no-longer-private", "long",
     ).map { "nbk-write-$it" } + listOf(
         "first", "public", "public-nobody", "first-public", "myself", "password", "brings-card", "high-fee", "waits-own", "waits-others", "new-chain",
@@ -54,7 +53,6 @@ class NbkScreenshotsTest {
     private val changed: List<Pair<String, () -> NbkShown>> = listOf(
         "nbk-write-password-differs" to { nbkPasswordDiffers(s.fixture("nbk-write-password")) },
         "nbk-write-password-empty" to { nbkPasswordEmpty(s.fixture("nbk-write-password")) },
-        "nbk-write-bring-card-on" to { s.fixture("nbk-write-bring-card").let { it.copy(write = it.write.copy(bringCard = NbkBringCard.Chosen(2_620uL))) } },
         "nbk-write-preparing" to { nbkPreparing(s.fixture("nbk-write-password")) },
         "nbk-write-myself-public" to {
             val public = s.fixture("nbk-write-public").write
@@ -81,6 +79,7 @@ class NbkScreenshotsTest {
         Triple("nbk-write-empty", "To", "to-nobody"),
         Triple("nbk-write-password", "Options", "options"),
         Triple("nbk-write-high-fee", "Options", "options-custom"),
+        Triple("nbk-write-public", "Options", "options-no-card"),
     )
 
     private fun shoot(name: String): Bitmap? {
@@ -151,7 +150,7 @@ class NbkScreenshotsTest {
             end("$name-$variant", start)
         }
         for ((name, open, shot) in sheets) state(shot) {
-            val shown = s.fixture(name).copy(contacts = s.fixture("nbk-contacts").contacts)
+            val shown = s.fixture(name)
             s.launch(shown, configured = configured)
             s.press(androidx.compose.ui.test.hasText(open))
             val start = shoot("nbk-over-$shot-$variant")

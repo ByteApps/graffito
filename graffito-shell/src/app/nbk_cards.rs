@@ -873,12 +873,16 @@ impl Notebooks {
         if people.why == Some(NbkNotReadable::Opening) {
             return NbkContactsView::default(); // not known yet, so not "no contacts"
         }
-        let row = |known: &Known| NbkContactRow {
-            person: NbkPerson { contact: known.number, name: known.name.clone() },
-            compared: compared(known),
-            chain: known.chain,
-            stopped: known.stopped,
-            line: text::contact_line(compared(known), known.chain, known.stopped),
+        let row = |known: &Known| {
+            let line = name_server(&text::contact_line(compared(known), known.chain, known.stopped), self.own_node());
+            NbkContactRow {
+                person: NbkPerson { contact: known.number, name: known.name.clone() },
+                compared: compared(known),
+                chain: known.chain,
+                stopped: known.stopped,
+                to_line: text::to_line(known.asks_for_card(), &line),
+                line,
+            }
         };
         let mut rows: Vec<_> = people.all.iter().map(row).collect();
         rows.sort_by_key(|row| (row.person.name.to_lowercase(), row.person.contact));

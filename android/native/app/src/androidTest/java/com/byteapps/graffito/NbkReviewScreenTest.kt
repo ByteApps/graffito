@@ -18,6 +18,7 @@ import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkAnswer
 import uniffi.graffito_shell.NbkAsk
 import uniffi.graffito_shell.NbkFeeSpeed
+import uniffi.graffito_shell.NbkTextFrom
 import uniffi.graffito_shell.UiAction
 
 /** "Review", "Sent" and "Speed up" at the largest font: every fact is there, and a note is sent once. */
@@ -65,8 +66,8 @@ class NbkReviewScreenTest : NbkLargeFontTest() {
             val v = launch("nbk-review$name")
             val r = v.review
             rule.onNodeWithText(r.sendButton).assertIsDisplayed()
-            for (fact in listOf(r.ofText, r.whatLine, r.whatDetail, r.textLabel, r.text.reveal(), r.permanent, r.firstNote.text, r.bringsCardText, r.stays.text, r.afterText, r.detailsLine)) has(fact)
-            for (line in r.costs.lines) { has(line.label); has(line.amount) }
+            for (fact in listOf(r.ofText, r.whatLine, r.whatDetail, r.textLabel, r.text.reveal(), r.textMissing, r.permanent, r.firstNote.text, r.bringsCardText, r.stays.text, r.afterText, r.detailsLine)) has(fact)
+            for (line in r.costs.lines) { has(line.label); has(line.amount); has(line.detail) }
             for (warning in r.warnings) { has(warning.title); has(warning.text) }
             s.press(tag(Ids.NBK_DETAILS))
             for (out in r.outputs) has(out.line)
@@ -114,10 +115,23 @@ class NbkReviewScreenTest : NbkLargeFontTest() {
         val v = launch("nbk-review-problem")
         has(v.review.refusedNotice.title)
         has(v.review.refusedNotice.text)
-        rule.onNodeWithTag(Ids.NBK_SEND).assertIsNotEnabled()
-        // Without a button in the view there is none.
-        s.show(v.copy(review = v.review.copy(sendButton = "")))
+        assertEquals(0, s.count(Ids.NBK_SEND) + s.count(Ids.NBK_SENDING))
+        rule.onNodeWithText("Back to the note").assertIsDisplayed()
+        s.tapSending(tag(Ids.NBK_GO_BACK), Action.Ui(UiAction.NavBack))
+        // Also when it still has something to send: a refusal has only the way back.
+        val good = s.fixture("nbk-review").review
+        s.show(v.copy(review = good.copy(canSend = false, refused = v.review.refused, refusedNotice = v.review.refusedNotice, backButton = v.review.backButton)))
         assertEquals(0, s.count(Ids.NBK_SEND))
+    }
+
+    /** The shell does not let a new note go whose text it could not read back, and the page says why. */
+    @Test fun aNewNoteWithoutItsTextCannotBeSent() {
+        val v = s.fixture("nbk-review")
+        val why = "The text could not be read back. Go back and try again."
+        launch(v.copy(review = v.review.copy(textFrom = NbkTextFrom.NOT_SHOWN, text = RedactedSecret(""), textMissing = "It cannot be sent.", refusedShort = why, canSend = false)))
+        rule.onNode(tag(Ids.NBK_REFUSED) and hasText(why)).assertIsDisplayed()
+        has("It cannot be sent.")
+        rule.onNodeWithTag(Ids.NBK_SEND).assertIsNotEnabled()
     }
 
     @Test fun beforeItIsMadeThereIsNothingToSend() {
@@ -148,6 +162,7 @@ class NbkReviewScreenTest : NbkLargeFontTest() {
         val taken = launch("nbk-sent")
         has(taken.sent.title); has(taken.sent.text)
         for (paid in taken.sent.paid) has(paid.line)
+        has("Private note to Ana. Only you and Ana can read it.")
         sends(NbkAction.Faster(taken.sent.id)) {
             s.reach(tag(Ids.NBK_FASTER))
             rule.onNodeWithTag(Ids.NBK_FASTER).settledClick(rule)
@@ -169,18 +184,28 @@ class NbkReviewScreenTest : NbkLargeFontTest() {
         val v = launch("nbk-faster")
         has("Network fee now: 632 sats (2 sat/vB)")
         for (line in v.faster.costs.lines) has(line.amount)
-        s.tap(tag(Ids.NBK_FEE_SPEED) and hasText("Economy"), NbkAction.FeeSpeed(NbkFeeSpeed.ECONOMY))
+        has("New cost: 632 sats more")
+        // Only what is enough is there.
+        assertEquals(v.faster.speeds.size, s.count(Ids.NBK_FEE_SPEED))
+        for (no in listOf("Economy", "Normal")) assertEquals(no, 0, rule.onAllNodes(tag(Ids.NBK_FEE_SPEED) and hasText(no)).fetchSemanticsNodes().size)
         s.tap(tag(Ids.NBK_FEE_SPEED) and hasText("Custom"), NbkAction.FeeSpeed(NbkFeeSpeed.CUSTOM))
         s.show(v.copy(faster = v.faster.copy(feeSpeed = NbkFeeSpeed.CUSTOM)))
-        has("At least 3 sat/vB.")
+        has("At least 3 sat/vB. It is 2 sat/vB now.")
         sends(NbkAction.FeeRate(6_000uL)) { rule.onNodeWithTag(Ids.NBK_FEE_RATE).performTextReplacement("6") }
         sends(NbkAction.ReviewNote) { rule.onNodeWithTag(Ids.NBK_REVIEW_NOTE).performTouchInput { doubleClick() } }
         assertLastIsFree(hasText("The new total replaces the old one. You do not pay both."))
-        for (name in listOf("nbk-faster-too-low", "nbk-faster-in-a-block", "nbk-faster-not-the-newest")) {
+        val low = launch("nbk-faster-too-low")
+        has(low.faster.refusedNotice.title); has(low.faster.refusedNotice.text)
+        rule.onNode(tag(Ids.NBK_REFUSED) and hasText("Choose at least 3 sat/vB.")).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.NBK_REVIEW_NOTE).assertIsNotEnabled()
+        rule.onNode(tag(Ids.NBK_FEE_RATE) and hasText("2")).assertExists()
+        has("At least 3 sat/vB. It is 2 sat/vB now.")
+        for (name in listOf("nbk-faster-in-a-block", "nbk-faster-not-the-newest")) {
             val no = launch(name)
-            has(no.faster.refusedNotice.title); has(no.faster.refusedNotice.text)
-            rule.onNodeWithTag(Ids.NBK_REFUSED).assertIsDisplayed()
-            rule.onNodeWithTag(Ids.NBK_REVIEW_NOTE).assertIsNotEnabled()
+            has(no.faster.refusedNotice.title); has(no.faster.refusedNotice.text); has(no.faster.whatLine)
+            assertEquals("$name: nothing to choose", 0, s.count(Ids.NBK_FEE_SPEED) + s.count(Ids.NBK_COST) + s.count(Ids.NBK_REVIEW_NOTE))
+            rule.onNodeWithText("Back to notebook").assertIsDisplayed()
+            s.tapSending(tag(Ids.NBK_GO_BACK), Action.Ui(UiAction.NavBack))
         }
     }
 

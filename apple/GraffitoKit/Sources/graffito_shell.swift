@@ -5522,6 +5522,11 @@ public struct NbkContactRow: Equatable, Hashable {
      * "Words not compared" first, wherever that is so, then the most pressing of the other two.
      */
     public var line: String
+    /**
+     * In place of `line` where somebody is chosen as a recipient: first whether a private note is
+     * possible, "New card not compared · no private note yet".
+     */
+    public var toLine: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5531,12 +5536,17 @@ public struct NbkContactRow: Equatable, Hashable {
          */stopped: Bool, 
         /**
          * "Words not compared" first, wherever that is so, then the most pressing of the other two.
-         */line: String) {
+         */line: String, 
+        /**
+         * In place of `line` where somebody is chosen as a recipient: first whether a private note is
+         * possible, "New card not compared · no private note yet".
+         */toLine: String) {
         self.person = person
         self.compared = compared
         self.chain = chain
         self.stopped = stopped
         self.line = line
+        self.toLine = toLine
     }
 
     
@@ -5559,7 +5569,8 @@ public struct FfiConverterTypeNbkContactRow: FfiConverterRustBuffer {
                 compared: FfiConverterTypeNbkCompared.read(from: &buf), 
                 chain: FfiConverterTypeNbkContactChain.read(from: &buf), 
                 stopped: FfiConverterBool.read(from: &buf), 
-                line: FfiConverterString.read(from: &buf)
+                line: FfiConverterString.read(from: &buf), 
+                toLine: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -5569,6 +5580,7 @@ public struct FfiConverterTypeNbkContactRow: FfiConverterRustBuffer {
         FfiConverterTypeNbkContactChain.write(value.chain, into: &buf)
         FfiConverterBool.write(value.stopped, into: &buf)
         FfiConverterString.write(value.line, into: &buf)
+        FfiConverterString.write(value.toLine, into: &buf)
     }
 }
 
@@ -5870,6 +5882,10 @@ public struct NbkCostLine: Equatable, Hashable {
      * known.
      */
     public var fiat: String
+    /**
+     * "3,186 sats of it are for your contact card.", in small under the line. Empty: nothing more.
+     */
+    public var detail: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5880,11 +5896,15 @@ public struct NbkCostLine: Equatable, Hashable {
         /**
          * "about $0.41", from the price that a server gave: never from the bytes. Empty: it is not
          * known.
-         */fiat: String) {
+         */fiat: String, 
+        /**
+         * "3,186 sats of it are for your contact card.", in small under the line. Empty: nothing more.
+         */detail: String) {
         self.kind = kind
         self.label = label
         self.amount = amount
         self.fiat = fiat
+        self.detail = detail
     }
 
     
@@ -5906,7 +5926,8 @@ public struct FfiConverterTypeNbkCostLine: FfiConverterRustBuffer {
                 kind: FfiConverterTypeNbkCostKind.read(from: &buf), 
                 label: FfiConverterString.read(from: &buf), 
                 amount: FfiConverterString.read(from: &buf), 
-                fiat: FfiConverterString.read(from: &buf)
+                fiat: FfiConverterString.read(from: &buf), 
+                detail: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -5915,6 +5936,7 @@ public struct FfiConverterTypeNbkCostLine: FfiConverterRustBuffer {
         FfiConverterString.write(value.label, into: &buf)
         FfiConverterString.write(value.amount, into: &buf)
         FfiConverterString.write(value.fiat, into: &buf)
+        FfiConverterString.write(value.detail, into: &buf)
     }
 }
 
@@ -6074,6 +6096,28 @@ public struct NbkFasterView: Equatable, Hashable {
     public var canReview: Bool
     public var refused: NbkRefused?
     public var refusedNotice: NbkNotice
+    /**
+     * As [`NbkWriteView::refused_short`].
+     */
+    public var refusedShort: String
+    /**
+     * What can be chosen: each speed that is enough, and `Custom`. Without an estimate of the server
+     * only that. Empty: what it cost is not known yet, or there is nothing to choose (`back_button`).
+     */
+    public var speeds: [NbkFeeSpeed]
+    /**
+     * "At least 3 sat/vB. It is 2 sat/vB now.": under the field of `Custom`, always.
+     */
+    public var feeHint: String
+    /**
+     * "New cost: 632 sats more": over `costs`.
+     */
+    public var costsTitle: String
+    /**
+     * "Back to notebook": the main button in place of `review_button`, on, when the fee of this one
+     * cannot be raised at all. Then there are no speeds and no costs. It does what back does.
+     */
+    public var backButton: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6092,7 +6136,24 @@ public struct NbkFasterView: Equatable, Hashable {
          */sameText: String, warnings: [NbkWarning], reviewButton: String, 
         /**
          * As [`NbkWriteView::can_review`].
-         */canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice) {
+         */canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice, 
+        /**
+         * As [`NbkWriteView::refused_short`].
+         */refusedShort: String, 
+        /**
+         * What can be chosen: each speed that is enough, and `Custom`. Without an estimate of the server
+         * only that. Empty: what it cost is not known yet, or there is nothing to choose (`back_button`).
+         */speeds: [NbkFeeSpeed], 
+        /**
+         * "At least 3 sat/vB. It is 2 sat/vB now.": under the field of `Custom`, always.
+         */feeHint: String, 
+        /**
+         * "New cost: 632 sats more": over `costs`.
+         */costsTitle: String, 
+        /**
+         * "Back to notebook": the main button in place of `review_button`, on, when the fee of this one
+         * cannot be raised at all. Then there are no speeds and no costs. It does what back does.
+         */backButton: String) {
         self.number = number
         self.name = name
         self.id = id
@@ -6109,6 +6170,11 @@ public struct NbkFasterView: Equatable, Hashable {
         self.canReview = canReview
         self.refused = refused
         self.refusedNotice = refusedNotice
+        self.refusedShort = refusedShort
+        self.speeds = speeds
+        self.feeHint = feeHint
+        self.costsTitle = costsTitle
+        self.backButton = backButton
     }
 
     
@@ -6142,7 +6208,12 @@ public struct FfiConverterTypeNbkFasterView: FfiConverterRustBuffer {
                 reviewButton: FfiConverterString.read(from: &buf), 
                 canReview: FfiConverterBool.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
-                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf)
+                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                refusedShort: FfiConverterString.read(from: &buf), 
+                speeds: FfiConverterSequenceTypeNbkFeeSpeed.read(from: &buf), 
+                feeHint: FfiConverterString.read(from: &buf), 
+                costsTitle: FfiConverterString.read(from: &buf), 
+                backButton: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -6163,6 +6234,11 @@ public struct FfiConverterTypeNbkFasterView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.canReview, into: &buf)
         FfiConverterOptionTypeNbkRefused.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
+        FfiConverterString.write(value.refusedShort, into: &buf)
+        FfiConverterSequenceTypeNbkFeeSpeed.write(value.speeds, into: &buf)
+        FfiConverterString.write(value.feeHint, into: &buf)
+        FfiConverterString.write(value.costsTitle, into: &buf)
+        FfiConverterString.write(value.backButton, into: &buf)
     }
 }
 
@@ -8115,6 +8191,10 @@ public struct NbkRecipient: Equatable, Hashable {
      * This address was paid before.
      */
     public var usedBefore: Bool
+    /**
+     * "No contact card · the note would be public". Empty: there is one.
+     */
+    public var cardText: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8133,13 +8213,17 @@ public struct NbkRecipient: Equatable, Hashable {
          */sats: UInt64, 
         /**
          * This address was paid before.
-         */usedBefore: Bool) {
+         */usedBefore: Bool, 
+        /**
+         * "No contact card · the note would be public". Empty: there is one.
+         */cardText: String) {
         self.key = key
         self.person = person
         self.line = line
         self.card = card
         self.sats = sats
         self.usedBefore = usedBefore
+        self.cardText = cardText
     }
 
     
@@ -8163,7 +8247,8 @@ public struct FfiConverterTypeNbkRecipient: FfiConverterRustBuffer {
                 line: FfiConverterString.read(from: &buf), 
                 card: FfiConverterTypeNbkHasCard.read(from: &buf), 
                 sats: FfiConverterUInt64.read(from: &buf), 
-                usedBefore: FfiConverterBool.read(from: &buf)
+                usedBefore: FfiConverterBool.read(from: &buf), 
+                cardText: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8174,6 +8259,7 @@ public struct FfiConverterTypeNbkRecipient: FfiConverterRustBuffer {
         FfiConverterTypeNbkHasCard.write(value.card, into: &buf)
         FfiConverterUInt64.write(value.sats, into: &buf)
         FfiConverterBool.write(value.usedBefore, into: &buf)
+        FfiConverterString.write(value.cardText, into: &buf)
     }
 }
 
@@ -8476,7 +8562,7 @@ public struct NbkReviewView: Equatable, Hashable {
      */
     public var whatLine: String
     /**
-     * What strangers see of it.
+     * Who else could read it, and what strangers see of it.
      */
     public var whatDetail: String
     public var textFrom: NbkTextFrom
@@ -8546,6 +8632,20 @@ public struct NbkReviewView: Equatable, Hashable {
     public var refused: NbkRefused?
     public var refusedNotice: NbkNotice
     public var question: NbkQuestion
+    /**
+     * Beside the button while it is off: what to do. Empty: nothing is wrong, or a question waits.
+     */
+    public var refusedShort: String
+    /**
+     * "Back to the note": the main button in place of `send_button`, on and exactly while `refused`
+     * is set. It does what back does.
+     */
+    public var backButton: String
+    /**
+     * Why the text is not there, and what it is all the same. Set exactly for a note with
+     * `NbkTextFrom::NotShown`; for a new one nothing can be sent then.
+     */
+    public var textMissing: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8566,7 +8666,7 @@ public struct NbkReviewView: Equatable, Hashable {
          * "Private note to Ana. Only you and Ana can read it."
          */whatLine: String, 
         /**
-         * What strangers see of it.
+         * Who else could read it, and what strangers see of it.
          */whatDetail: String, textFrom: NbkTextFrom, 
         /**
          * "Your note" or "Anyone will see exactly this".
@@ -8611,7 +8711,18 @@ public struct NbkReviewView: Equatable, Hashable {
          */sendButton: String, 
         /**
          * [`Self::may_send`]. While it is false `NbkAction::Send` is refused, whatever its id.
-         */canSend: Bool, refused: NbkRefused?, refusedNotice: NbkNotice, question: NbkQuestion) {
+         */canSend: Bool, refused: NbkRefused?, refusedNotice: NbkNotice, question: NbkQuestion, 
+        /**
+         * Beside the button while it is off: what to do. Empty: nothing is wrong, or a question waits.
+         */refusedShort: String, 
+        /**
+         * "Back to the note": the main button in place of `send_button`, on and exactly while `refused`
+         * is set. It does what back does.
+         */backButton: String, 
+        /**
+         * Why the text is not there, and what it is all the same. Set exactly for a note with
+         * `NbkTextFrom::NotShown`; for a new one nothing can be sent then.
+         */textMissing: String) {
         self.number = number
         self.name = name
         self.showsPrivateText = showsPrivateText
@@ -8644,6 +8755,9 @@ public struct NbkReviewView: Equatable, Hashable {
         self.refused = refused
         self.refusedNotice = refusedNotice
         self.question = question
+        self.refusedShort = refusedShort
+        self.backButton = backButton
+        self.textMissing = textMissing
     }
 
     
@@ -8693,7 +8807,10 @@ public struct FfiConverterTypeNbkReviewView: FfiConverterRustBuffer {
                 canSend: FfiConverterBool.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
-                question: FfiConverterTypeNbkQuestion.read(from: &buf)
+                question: FfiConverterTypeNbkQuestion.read(from: &buf), 
+                refusedShort: FfiConverterString.read(from: &buf), 
+                backButton: FfiConverterString.read(from: &buf), 
+                textMissing: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8730,6 +8847,9 @@ public struct FfiConverterTypeNbkReviewView: FfiConverterRustBuffer {
         FfiConverterOptionTypeNbkRefused.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterTypeNbkQuestion.write(value.question, into: &buf)
+        FfiConverterString.write(value.refusedShort, into: &buf)
+        FfiConverterString.write(value.backButton, into: &buf)
+        FfiConverterString.write(value.textMissing, into: &buf)
     }
 }
 
@@ -8906,6 +9026,11 @@ public struct NbkSentView: Equatable, Hashable {
      * "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
      */
     public var fasterButton: String
+    /**
+     * What was reviewed: "Private note to Ana. Only you and Ana can read it." Empty: it is no note, or
+     * Graffito is locked.
+     */
+    public var whatLine: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8921,7 +9046,11 @@ public struct NbkSentView: Equatable, Hashable {
          */againButton: String, 
         /**
          * "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
-         */fasterButton: String) {
+         */fasterButton: String, 
+        /**
+         * What was reviewed: "Private note to Ana. Only you and Ana can read it." Empty: it is no note, or
+         * Graffito is locked.
+         */whatLine: String) {
         self.number = number
         self.name = name
         self.id = id
@@ -8932,6 +9061,7 @@ public struct NbkSentView: Equatable, Hashable {
         self.text = text
         self.againButton = againButton
         self.fasterButton = fasterButton
+        self.whatLine = whatLine
     }
 
     
@@ -8959,7 +9089,8 @@ public struct FfiConverterTypeNbkSentView: FfiConverterRustBuffer {
                 title: FfiConverterString.read(from: &buf), 
                 text: FfiConverterString.read(from: &buf), 
                 againButton: FfiConverterString.read(from: &buf), 
-                fasterButton: FfiConverterString.read(from: &buf)
+                fasterButton: FfiConverterString.read(from: &buf), 
+                whatLine: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8974,6 +9105,7 @@ public struct FfiConverterTypeNbkSentView: FfiConverterRustBuffer {
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterString.write(value.againButton, into: &buf)
         FfiConverterString.write(value.fasterButton, into: &buf)
+        FfiConverterString.write(value.whatLine, into: &buf)
     }
 }
 
@@ -9670,16 +9802,24 @@ public struct NbkWarning: Equatable, Hashable {
      */
     public var title: String
     public var text: String
+    /**
+     * "Change fee", on the page of writing: it opens the choice of the fee. Empty: none.
+     */
+    public var button: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(why: NbkWarn, 
         /**
          * The warning itself is the title.
-         */title: String, text: String) {
+         */title: String, text: String, 
+        /**
+         * "Change fee", on the page of writing: it opens the choice of the fee. Empty: none.
+         */button: String) {
         self.why = why
         self.title = title
         self.text = text
+        self.button = button
     }
 
     
@@ -9700,7 +9840,8 @@ public struct FfiConverterTypeNbkWarning: FfiConverterRustBuffer {
             try NbkWarning(
                 why: FfiConverterTypeNbkWarn.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
-                text: FfiConverterString.read(from: &buf)
+                text: FfiConverterString.read(from: &buf), 
+                button: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -9708,6 +9849,7 @@ public struct FfiConverterTypeNbkWarning: FfiConverterRustBuffer {
         FfiConverterTypeNbkWarn.write(value.why, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.text, into: &buf)
+        FfiConverterString.write(value.button, into: &buf)
     }
 }
 
@@ -9809,6 +9951,15 @@ public struct NbkWriteView: Equatable, Hashable {
     public var refused: NbkRefused?
     public var refusedNotice: NbkNotice
     public var question: NbkQuestion
+    /**
+     * Beside the button: what to do about `refused`, in one line. Empty exactly without `refused`.
+     */
+    public var refusedShort: String
+    /**
+     * "You do not have Ben’s contact card.": beside "Private" while that cannot be chosen. Empty: it
+     * can be.
+     */
+    public var privateOff: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9863,7 +10014,14 @@ public struct NbkWriteView: Equatable, Hashable {
         /**
          * False: the button is off, and `refused_notice` says why. True with a `refused`: the last
          * review failed for that reason, and the same note can be reviewed again.
-         */canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice, question: NbkQuestion) {
+         */canReview: Bool, refused: NbkRefused?, refusedNotice: NbkNotice, question: NbkQuestion, 
+        /**
+         * Beside the button: what to do about `refused`, in one line. Empty exactly without `refused`.
+         */refusedShort: String, 
+        /**
+         * "You do not have Ben’s contact card.": beside "Private" while that cannot be chosen. Empty: it
+         * can be.
+         */privateOff: String) {
         self.number = number
         self.name = name
         self.showsPrivateText = showsPrivateText
@@ -9891,6 +10049,8 @@ public struct NbkWriteView: Equatable, Hashable {
         self.refused = refused
         self.refusedNotice = refusedNotice
         self.question = question
+        self.refusedShort = refusedShort
+        self.privateOff = privateOff
     }
 
     
@@ -9935,7 +10095,9 @@ public struct FfiConverterTypeNbkWriteView: FfiConverterRustBuffer {
                 canReview: FfiConverterBool.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
-                question: FfiConverterTypeNbkQuestion.read(from: &buf)
+                question: FfiConverterTypeNbkQuestion.read(from: &buf), 
+                refusedShort: FfiConverterString.read(from: &buf), 
+                privateOff: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -9967,6 +10129,8 @@ public struct FfiConverterTypeNbkWriteView: FfiConverterRustBuffer {
         FfiConverterOptionTypeNbkRefused.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterTypeNbkQuestion.write(value.question, into: &buf)
+        FfiConverterString.write(value.refusedShort, into: &buf)
+        FfiConverterString.write(value.privateOff, into: &buf)
     }
 }
 
@@ -32665,6 +32829,31 @@ fileprivate struct FfiConverterSequenceTypeSpendingCoinItem: FfiConverterRustBuf
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeSpendingCoinItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkFeeSpeed: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkFeeSpeed]
+
+    public static func write(_ value: [NbkFeeSpeed], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkFeeSpeed.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkFeeSpeed] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkFeeSpeed]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkFeeSpeed.read(from: &buf))
         }
         return seq
     }

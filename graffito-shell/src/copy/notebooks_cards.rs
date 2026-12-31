@@ -527,7 +527,7 @@ pub fn not_taken(why: Option<NbkNotTaken>, name: &str, other: &str) -> NbkNotice
         Some(NbkNotTaken::StoppedBefore) | None => "one was not accepted before".into(),
     };
     let text = format!("The next card of {name} was not accepted: {because}. The card you have stays in use, and nothing new is taken over until you accept a card yourself.");
-    notice("New cards are not taken over", &text, NbkWayOut::Nothing)
+    notice("Their next card was not accepted", &text, NbkWayOut::Nothing)
 }
 
 pub fn not_accepted(why: NbkNotAccepted) -> NbkNotice {
@@ -636,15 +636,21 @@ pub fn contact_chain(chain: NbkContactChain) -> &'static str {
 pub fn contact_line(compared: NbkCompared, chain: NbkContactChain, stopped: bool) -> String {
     let of_chain = match chain {
         NbkContactChain::Broken | NbkContactChain::NotRecorded => "Ask for the new card",
-        NbkContactChain::Ended => "Shown as closed",
+        NbkContactChain::Ended => "The server shows their notebook as closed",
         NbkContactChain::NotChecked | NbkContactChain::Checked | NbkContactChain::Waiting | NbkContactChain::ServerContradictsItself => "",
     };
-    let rest = if stopped { "New cards are not taken over" } else { of_chain };
+    let rest = if stopped { "Their next card was not accepted" } else { of_chain };
     match compared {
         NbkCompared::NotCompared if rest.is_empty() => "Words not compared".into(),
         NbkCompared::NotCompared => format!("Words not compared · {rest}"),
         NbkCompared::Compared | NbkCompared::NoContact => rest.into(),
     }
+}
+
+/// In the list of who can get a note. `waits`: no private note is sealed for the card in use
+/// (`NbkHasCard::HasToBeCompared`).
+pub fn to_line(waits: bool, line: &str) -> String {
+    if waits { super::notebooks_write::recipient_card(NbkHasCard::HasToBeCompared).into() } else { line.into() }
 }
 
 pub fn proposed_name(proposed: &str) -> String {

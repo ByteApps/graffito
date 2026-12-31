@@ -66,6 +66,7 @@ import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkAsk
 import uniffi.graffito_shell.NbkBringCard
 import uniffi.graffito_shell.NbkContactsView
+import uniffi.graffito_shell.NbkFeeSpeed
 import uniffi.graffito_shell.NbkFields
 import uniffi.graffito_shell.NbkHasCard
 import uniffi.graffito_shell.NbkPasswordCost
@@ -125,7 +126,7 @@ private fun WritePage(view: NbkWriteView, contacts: NbkContactsView, dispatch: (
         bottomBar = {
             if (typing) NbkCommitBar(
                 view.reviewButton, Ids.NBK_REVIEW_NOTE, icon, enabled = view.canReview, busy = busy,
-                reason = shortReason(view.refusedNotice),
+                reason = view.refusedShort,
             ) { asked = true; guard.run { send(NbkAction.ReviewNote) } }
         },
     ) { pad ->
@@ -141,7 +142,7 @@ private fun WritePage(view: NbkWriteView, contacts: NbkContactsView, dispatch: (
                 return@Column
             }
             NbkReasonCard(view.refusedNotice) { wayOutFromPage(view.refusedNotice.wayOut, view.number)?.let(dispatch) }
-            NbkWarnings(view.warnings)
+            NbkWarnings(view.warnings) { options = true }
             ToRow(view.recipients) { choosing = true }
             Readers(view, send)
             NbkNoteField(fields.note, private, Ids.NBK_NOTE_TEXT, Modifier.padding(horizontal = screenMargin())) { send(NbkAction.NoteText(it)) }
@@ -174,9 +175,8 @@ private fun ToRow(recipients: List<NbkRecipient>, onOpen: () -> Unit) {
             Text("To", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 if (recipients.isEmpty()) "Nobody. A note to yourself." else recipients.joinToString(", ") { it.line },
-                Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge.forNames(),
             )
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
         }
         HorizontalDivider()
     }
@@ -188,13 +188,13 @@ private fun Readers(view: NbkWriteView, send: (NbkAction) -> Unit) {
     if (view.recipients.isEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = screenMargin()).selectableGroup()) {
         ReaderChoices(view, NbkReaders.MYSELF, "For you alone", true, send)
     }
-    if (view.readers == NbkReaders.EVERYONE) NbkCardBox(view.readersLine, Modifier.testTag(Ids.NBK_READERS), icon = { Icon(PublicIcon, contentDescription = null) }) {
+    if (view.readers == NbkReaders.EVERYONE) NbkCardBox(view.readersLine, Modifier.testTag(Ids.NBK_READERS), MaterialTheme.typography.titleSmall.forNames(), icon = { Icon(PublicIcon, contentDescription = null) }) {
         NbkBody(view.readersDetail, Modifier.testTag(Ids.NBK_READERS_DETAIL))
         val without = view.recipients.firstOrNull { it.card == NbkHasCard.NO }
         if (view.askCardButton.isNotEmpty() && without != null) NbkCardButton(view.askCardButton, Ids.NBK_ASK_FOR_CARD) { send(NbkAction.AskForCard(without.key)) }
     } else NbkIconLine(
         // No lock beside "Not private yet": somebody of them has no card to lock it for.
-        if (view.readers == NbkReaders.NOT_CHOSEN || view.recipients.any { it.card != NbkHasCard.YES }) Icons.Filled.Warning else Icons.Filled.Lock, view.readersLine, MaterialTheme.typography.titleSmall,
+        if (view.readers == NbkReaders.NOT_CHOSEN || view.recipients.any { it.card != NbkHasCard.YES }) Icons.Filled.Warning else Icons.Filled.Lock, view.readersLine, MaterialTheme.typography.titleSmall.forNames(),
         Modifier.padding(horizontal = screenMargin()).testTag(Ids.NBK_READERS),
     )
 }
@@ -260,7 +260,7 @@ private fun RecipientsSheet(view: NbkWriteView, contacts: NbkContactsView, send:
             verticalArrangement = Arrangement.Center,
         ) {
             Text(row.person.name, style = MaterialTheme.typography.bodyLarge)
-            if (row.line.isNotEmpty()) Text(row.line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (row.toLine.isNotEmpty()) Text(row.toLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     HorizontalDivider()
@@ -277,11 +277,7 @@ private fun ChosenRecipient(one: NbkRecipient, send: (NbkAction) -> Unit) = Colu
             Icon(Icons.Filled.Close, contentDescription = "Remove ${one.line}")
         }
     }
-    when (one.card) {
-        NbkHasCard.YES -> Unit
-        NbkHasCard.NO -> NbkBody("No contact card")
-        NbkHasCard.HAS_TO_BE_COMPARED -> NbkBody("New contact card, not compared yet")
-    }
+    NbkBody(one.cardText)
     OutlinedTextField(
         typed, { text -> if (text != typed && text.all { it in '0'..'9' }) { typed = text; send(NbkAction.RecipientSats(one.key, typedSats(text))) } },
         Modifier.fillMaxWidth().testTag(Ids.NBK_RECIPIENT_SATS), label = { Text("Sats they get") }, singleLine = true,
@@ -312,14 +308,13 @@ private fun OptionsSheet(view: NbkWriteView, send: (NbkAction) -> Unit, onClose:
     if (view.recipients.isNotEmpty()) {
         Text("Who can read it", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         Column(Modifier.selectableGroup()) {
-            val all = view.recipients.all { it.card == NbkHasCard.YES }
-            ReaderChoices(view, NbkReaders.CONTACTS, if (all) "Only you and who gets it" else "Not possible without a contact card of everyone who gets it", all, send)
+            ReaderChoices(view, NbkReaders.CONTACTS, view.privateOff.ifEmpty { "Only you and who gets it" }, view.privateOff.isEmpty(), send)
         }
     }
     Text("Network fee", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
     val why = view.refused
     val refusal = if (why is NbkRefused.FeeTooLow || why is NbkRefused.AmountsTooHigh) view.refusedNotice.text else ""
-    NbkFeeChoice(view.feeSpeed, view.costs.feePerKvb, "", refusal, send)
+    NbkFeeChoice(NbkFeeSpeed.entries, view.feeSpeed, view.costs.feePerKvb, "", refusal, send)
     if (view.passwordState != NbkPasswordState.OFF) {
         Text("Strength of the password lock", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         Column(Modifier.selectableGroup()) {

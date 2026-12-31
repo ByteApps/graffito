@@ -47,7 +47,8 @@ private fun FasterPage(view: NbkFasterView, notebook: NbkView, dispatch: (Action
     ScreenScaffold(
         Route.NBK_FASTER, "Speed up", onBack, compact = true,
         bottomBar = {
-            if (open) NbkCommitBar(view.reviewButton, Ids.NBK_REVIEW_NOTE, null, enabled = view.canReview, busy = busy, reason = shortReason(view.refusedNotice)) {
+            if (view.backButton.isNotEmpty()) NbkBackBar(view.backButton, onBack)
+            else if (open) NbkCommitBar(view.reviewButton, Ids.NBK_REVIEW_NOTE, null, enabled = view.canReview, busy = busy, reason = view.refusedShort) {
                 guard.run { send(NbkAction.ReviewNote) }
             }
         },
@@ -64,18 +65,24 @@ private fun FasterPage(view: NbkFasterView, notebook: NbkView, dispatch: (Action
             }
             NbkReasonCard(view.refusedNotice) { wayOutFromPage(view.refusedNotice.wayOut, view.number)?.let(dispatch) }
             NbkWarnings(view.warnings)
+            // No fee helps: only why, and which note it is.
+            if (view.backButton.isNotEmpty()) {
+                if (view.whatLine.isNotEmpty()) NbkOutlined { Text(view.whatLine, style = MaterialTheme.typography.titleSmall) }
+                return@Column
+            }
             NbkOutlined {
                 if (view.whatLine.isNotEmpty()) Text(view.whatLine, style = MaterialTheme.typography.titleSmall)
                 NbkBody("Network fee now: " + (view.oldFee?.let(::satsLine) ?: "Not known yet") + (view.oldFeePerKvb?.let { " (${rateLine(it)})" } ?: ""))
                 NbkBody(view.sameText)
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = screenMargin()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Empty while it is not known what the note cost.
+            if (view.speeds.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = screenMargin()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("New fee", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                 val why = view.refused
                 val refusal = if (view.feeSpeed == NbkFeeSpeed.CUSTOM && (why is NbkRefused.FeeTooLow || why is NbkRefused.AmountsTooHigh)) view.refusedNotice.text else ""
-                NbkFeeChoice(view.feeSpeed, view.costs.feePerKvb, view.leastPerKvb?.let { "At least ${rateLine(it)}." } ?: "", refusal, send)
+                NbkFeeChoice(view.speeds, view.feeSpeed, view.costs.feePerKvb, view.feeHint, refusal, send)
             }
-            NbkCostCard(view.costs, "New cost")
+            NbkCostCard(view.costs, view.costsTitle)
             NbkBody("The new total replaces the old one. You do not pay both.", Modifier.padding(horizontal = screenMargin()))
         }
     }

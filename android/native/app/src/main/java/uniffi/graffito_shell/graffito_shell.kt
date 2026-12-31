@@ -4888,6 +4888,12 @@ data class NbkContactRow (
      * "Words not compared" first, wherever that is so, then the most pressing of the other two.
      */
     var `line`: kotlin.String
+    , 
+    /**
+     * In place of `line` where somebody is chosen as a recipient: first whether a private note is
+     * possible, "New card not compared · no private note yet".
+     */
+    var `toLine`: kotlin.String
     
 ){
     
@@ -4909,6 +4915,7 @@ public object FfiConverterTypeNbkContactRow: FfiConverterRustBuffer<NbkContactRo
             FfiConverterTypeNbkContactChain.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -4917,7 +4924,8 @@ public object FfiConverterTypeNbkContactRow: FfiConverterRustBuffer<NbkContactRo
             FfiConverterTypeNbkCompared.allocationSize(value.`compared`) +
             FfiConverterTypeNbkContactChain.allocationSize(value.`chain`) +
             FfiConverterBoolean.allocationSize(value.`stopped`) +
-            FfiConverterString.allocationSize(value.`line`)
+            FfiConverterString.allocationSize(value.`line`) +
+            FfiConverterString.allocationSize(value.`toLine`)
     )
 
     override fun write(value: NbkContactRow, buf: ByteBuffer) {
@@ -4926,6 +4934,7 @@ public object FfiConverterTypeNbkContactRow: FfiConverterRustBuffer<NbkContactRo
             FfiConverterTypeNbkContactChain.write(value.`chain`, buf)
             FfiConverterBoolean.write(value.`stopped`, buf)
             FfiConverterString.write(value.`line`, buf)
+            FfiConverterString.write(value.`toLine`, buf)
     }
 }
 
@@ -5166,6 +5175,11 @@ data class NbkCostLine (
      * known.
      */
     var `fiat`: kotlin.String
+    , 
+    /**
+     * "3,186 sats of it are for your contact card.", in small under the line. Empty: nothing more.
+     */
+    var `detail`: kotlin.String
     
 ){
     
@@ -5186,6 +5200,7 @@ public object FfiConverterTypeNbkCostLine: FfiConverterRustBuffer<NbkCostLine> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -5193,7 +5208,8 @@ public object FfiConverterTypeNbkCostLine: FfiConverterRustBuffer<NbkCostLine> {
             FfiConverterTypeNbkCostKind.allocationSize(value.`kind`) +
             FfiConverterString.allocationSize(value.`label`) +
             FfiConverterString.allocationSize(value.`amount`) +
-            FfiConverterString.allocationSize(value.`fiat`)
+            FfiConverterString.allocationSize(value.`fiat`) +
+            FfiConverterString.allocationSize(value.`detail`)
     )
 
     override fun write(value: NbkCostLine, buf: ByteBuffer) {
@@ -5201,6 +5217,7 @@ public object FfiConverterTypeNbkCostLine: FfiConverterRustBuffer<NbkCostLine> {
             FfiConverterString.write(value.`label`, buf)
             FfiConverterString.write(value.`amount`, buf)
             FfiConverterString.write(value.`fiat`, buf)
+            FfiConverterString.write(value.`detail`, buf)
     }
 }
 
@@ -5333,6 +5350,33 @@ data class NbkFasterView (
     var `refused`: NbkRefused?
     , 
     var `refusedNotice`: NbkNotice
+    , 
+    /**
+     * As [`NbkWriteView::refused_short`].
+     */
+    var `refusedShort`: kotlin.String
+    , 
+    /**
+     * What can be chosen: each speed that is enough, and `Custom`. Without an estimate of the server
+     * only that. Empty: what it cost is not known yet, or there is nothing to choose (`back_button`).
+     */
+    var `speeds`: List<NbkFeeSpeed>
+    , 
+    /**
+     * "At least 3 sat/vB. It is 2 sat/vB now.": under the field of `Custom`, always.
+     */
+    var `feeHint`: kotlin.String
+    , 
+    /**
+     * "New cost: 632 sats more": over `costs`.
+     */
+    var `costsTitle`: kotlin.String
+    , 
+    /**
+     * "Back to notebook": the main button in place of `review_button`, on, when the fee of this one
+     * cannot be raised at all. Then there are no speeds and no costs. It does what back does.
+     */
+    var `backButton`: kotlin.String
     
 ){
     
@@ -5365,6 +5409,11 @@ public object FfiConverterTypeNbkFasterView: FfiConverterRustBuffer<NbkFasterVie
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeNbkRefused.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkFeeSpeed.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -5384,7 +5433,12 @@ public object FfiConverterTypeNbkFasterView: FfiConverterRustBuffer<NbkFasterVie
             FfiConverterString.allocationSize(value.`reviewButton`) +
             FfiConverterBoolean.allocationSize(value.`canReview`) +
             FfiConverterOptionalTypeNbkRefused.allocationSize(value.`refused`) +
-            FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`)
+            FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
+            FfiConverterString.allocationSize(value.`refusedShort`) +
+            FfiConverterSequenceTypeNbkFeeSpeed.allocationSize(value.`speeds`) +
+            FfiConverterString.allocationSize(value.`feeHint`) +
+            FfiConverterString.allocationSize(value.`costsTitle`) +
+            FfiConverterString.allocationSize(value.`backButton`)
     )
 
     override fun write(value: NbkFasterView, buf: ByteBuffer) {
@@ -5404,6 +5458,11 @@ public object FfiConverterTypeNbkFasterView: FfiConverterRustBuffer<NbkFasterVie
             FfiConverterBoolean.write(value.`canReview`, buf)
             FfiConverterOptionalTypeNbkRefused.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
+            FfiConverterString.write(value.`refusedShort`, buf)
+            FfiConverterSequenceTypeNbkFeeSpeed.write(value.`speeds`, buf)
+            FfiConverterString.write(value.`feeHint`, buf)
+            FfiConverterString.write(value.`costsTitle`, buf)
+            FfiConverterString.write(value.`backButton`, buf)
     }
 }
 
@@ -6925,6 +6984,11 @@ data class NbkRecipient (
      * This address was paid before.
      */
     var `usedBefore`: kotlin.Boolean
+    , 
+    /**
+     * "No contact card · the note would be public". Empty: there is one.
+     */
+    var `cardText`: kotlin.String
     
 ){
     
@@ -6947,6 +7011,7 @@ public object FfiConverterTypeNbkRecipient: FfiConverterRustBuffer<NbkRecipient>
             FfiConverterTypeNbkHasCard.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -6956,7 +7021,8 @@ public object FfiConverterTypeNbkRecipient: FfiConverterRustBuffer<NbkRecipient>
             FfiConverterString.allocationSize(value.`line`) +
             FfiConverterTypeNbkHasCard.allocationSize(value.`card`) +
             FfiConverterULong.allocationSize(value.`sats`) +
-            FfiConverterBoolean.allocationSize(value.`usedBefore`)
+            FfiConverterBoolean.allocationSize(value.`usedBefore`) +
+            FfiConverterString.allocationSize(value.`cardText`)
     )
 
     override fun write(value: NbkRecipient, buf: ByteBuffer) {
@@ -6966,6 +7032,7 @@ public object FfiConverterTypeNbkRecipient: FfiConverterRustBuffer<NbkRecipient>
             FfiConverterTypeNbkHasCard.write(value.`card`, buf)
             FfiConverterULong.write(value.`sats`, buf)
             FfiConverterBoolean.write(value.`usedBefore`, buf)
+            FfiConverterString.write(value.`cardText`, buf)
     }
 }
 
@@ -7218,7 +7285,7 @@ data class NbkReviewView (
     var `whatLine`: kotlin.String
     , 
     /**
-     * What strangers see of it.
+     * Who else could read it, and what strangers see of it.
      */
     var `whatDetail`: kotlin.String
     , 
@@ -7311,6 +7378,23 @@ data class NbkReviewView (
     var `refusedNotice`: NbkNotice
     , 
     var `question`: NbkQuestion
+    , 
+    /**
+     * Beside the button while it is off: what to do. Empty: nothing is wrong, or a question waits.
+     */
+    var `refusedShort`: kotlin.String
+    , 
+    /**
+     * "Back to the note": the main button in place of `send_button`, on and exactly while `refused`
+     * is set. It does what back does.
+     */
+    var `backButton`: kotlin.String
+    , 
+    /**
+     * Why the text is not there, and what it is all the same. Set exactly for a note with
+     * `NbkTextFrom::NotShown`; for a new one nothing can be sent then.
+     */
+    var `textMissing`: kotlin.String
     
 ){
     
@@ -7359,6 +7443,9 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterOptionalTypeNbkRefused.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkQuestion.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -7394,7 +7481,10 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterBoolean.allocationSize(value.`canSend`) +
             FfiConverterOptionalTypeNbkRefused.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
-            FfiConverterTypeNbkQuestion.allocationSize(value.`question`)
+            FfiConverterTypeNbkQuestion.allocationSize(value.`question`) +
+            FfiConverterString.allocationSize(value.`refusedShort`) +
+            FfiConverterString.allocationSize(value.`backButton`) +
+            FfiConverterString.allocationSize(value.`textMissing`)
     )
 
     override fun write(value: NbkReviewView, buf: ByteBuffer) {
@@ -7430,6 +7520,9 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterOptionalTypeNbkRefused.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterTypeNbkQuestion.write(value.`question`, buf)
+            FfiConverterString.write(value.`refusedShort`, buf)
+            FfiConverterString.write(value.`backButton`, buf)
+            FfiConverterString.write(value.`textMissing`, buf)
     }
 }
 
@@ -7572,6 +7665,12 @@ data class NbkSentView (
      * "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
      */
     var `fasterButton`: kotlin.String
+    , 
+    /**
+     * What was reviewed: "Private note to Ana. Only you and Ana can read it." Empty: it is no note, or
+     * Graffito is locked.
+     */
+    var `whatLine`: kotlin.String
     
 ){
     
@@ -7598,6 +7697,7 @@ public object FfiConverterTypeNbkSentView: FfiConverterRustBuffer<NbkSentView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -7611,7 +7711,8 @@ public object FfiConverterTypeNbkSentView: FfiConverterRustBuffer<NbkSentView> {
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterString.allocationSize(value.`againButton`) +
-            FfiConverterString.allocationSize(value.`fasterButton`)
+            FfiConverterString.allocationSize(value.`fasterButton`) +
+            FfiConverterString.allocationSize(value.`whatLine`)
     )
 
     override fun write(value: NbkSentView, buf: ByteBuffer) {
@@ -7625,6 +7726,7 @@ public object FfiConverterTypeNbkSentView: FfiConverterRustBuffer<NbkSentView> {
             FfiConverterString.write(value.`text`, buf)
             FfiConverterString.write(value.`againButton`, buf)
             FfiConverterString.write(value.`fasterButton`, buf)
+            FfiConverterString.write(value.`whatLine`, buf)
     }
 }
 
@@ -8152,6 +8254,11 @@ data class NbkWarning (
     var `title`: kotlin.String
     , 
     var `text`: kotlin.String
+    , 
+    /**
+     * "Change fee", on the page of writing: it opens the choice of the fee. Empty: none.
+     */
+    var `button`: kotlin.String
     
 ){
     
@@ -8171,19 +8278,22 @@ public object FfiConverterTypeNbkWarning: FfiConverterRustBuffer<NbkWarning> {
             FfiConverterTypeNbkWarn.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: NbkWarning) = (
             FfiConverterTypeNbkWarn.allocationSize(value.`why`) +
             FfiConverterString.allocationSize(value.`title`) +
-            FfiConverterString.allocationSize(value.`text`)
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterString.allocationSize(value.`button`)
     )
 
     override fun write(value: NbkWarning, buf: ByteBuffer) {
             FfiConverterTypeNbkWarn.write(value.`why`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`text`, buf)
+            FfiConverterString.write(value.`button`, buf)
     }
 }
 
@@ -8297,6 +8407,17 @@ data class NbkWriteView (
     var `refusedNotice`: NbkNotice
     , 
     var `question`: NbkQuestion
+    , 
+    /**
+     * Beside the button: what to do about `refused`, in one line. Empty exactly without `refused`.
+     */
+    var `refusedShort`: kotlin.String
+    , 
+    /**
+     * "You do not have Ben’s contact card.": beside "Private" while that cannot be chosen. Empty: it
+     * can be.
+     */
+    var `privateOff`: kotlin.String
     
 ){
     
@@ -8340,6 +8461,8 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterOptionalTypeNbkRefused.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkQuestion.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -8370,7 +8493,9 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterBoolean.allocationSize(value.`canReview`) +
             FfiConverterOptionalTypeNbkRefused.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
-            FfiConverterTypeNbkQuestion.allocationSize(value.`question`)
+            FfiConverterTypeNbkQuestion.allocationSize(value.`question`) +
+            FfiConverterString.allocationSize(value.`refusedShort`) +
+            FfiConverterString.allocationSize(value.`privateOff`)
     )
 
     override fun write(value: NbkWriteView, buf: ByteBuffer) {
@@ -8401,6 +8526,8 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterOptionalTypeNbkRefused.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterTypeNbkQuestion.write(value.`question`, buf)
+            FfiConverterString.write(value.`refusedShort`, buf)
+            FfiConverterString.write(value.`privateOff`, buf)
     }
 }
 
@@ -33145,6 +33272,34 @@ public object FfiConverterSequenceTypeSpendingCoinItem: FfiConverterRustBuffer<L
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSpendingCoinItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkFeeSpeed: FfiConverterRustBuffer<List<NbkFeeSpeed>> {
+    override fun read(buf: ByteBuffer): List<NbkFeeSpeed> {
+        val len = buf.getInt()
+        return List<NbkFeeSpeed>(len) {
+            FfiConverterTypeNbkFeeSpeed.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkFeeSpeed>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkFeeSpeed.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkFeeSpeed>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkFeeSpeed.write(it, buf)
         }
     }
 }

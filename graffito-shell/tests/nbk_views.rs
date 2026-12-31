@@ -8,7 +8,7 @@ use nbk_strings::Strings;
 
 fn all() -> Vec<(&'static str, Views)> {
     let out: Vec<_> = fixture_names().iter().filter(|n| n.starts_with("nbk-")).map(|n| (*n, fixture(n).unwrap())).collect();
-    assert_eq!(out.len(), 196);
+    assert_eq!(out.len(), 197);
     out
 }
 
@@ -189,6 +189,52 @@ fn the_two_facts_about_notes_are_never_out_of_step() {
     assert!(b.shows_private_text);
     b.set_notes(vec![public]);
     assert!(!b.shows_private_text);
+}
+
+/// Each page of writing says one thing: beside the button, at the head and in what can be chosen.
+#[test]
+fn the_pages_of_writing_agree_with_themselves() {
+    let (mut refused, mut without, mut unread) = (0, 0, 0);
+    for (name, v) in all() {
+        let (w, r, f) = (&v.nbk_write, &v.nbk_review, &v.nbk_faster);
+        assert_eq!(w.refused.is_none(), w.refused_short.is_empty(), "{name}");
+        assert_eq!(f.refused.is_none(), f.refused_short.is_empty(), "{name}");
+        assert_eq!(r.refused.is_some(), !r.back_button.is_empty(), "{name}");
+        if r.refused.is_some() {
+            assert!(!r.refused_short.is_empty() && r.id.is_empty() && r.send_button.is_empty() && r.costs.lines.is_empty(), "{name}");
+            refused += 1;
+        }
+        // Somebody without a card that can be used.
+        let off = w.recipients.iter().any(|to| to.card != NbkHasCard::Yes);
+        assert_eq!(off, !w.private_off.is_empty(), "{name}");
+        for to in &w.recipients {
+            assert_eq!(to.card == NbkHasCard::Yes, to.card_text.is_empty(), "{name}");
+            // Each contact has a card, and there it says the same.
+            assert!(to.card != NbkHasCard::No || to.person.is_none(), "{name}");
+            let row = v.nbk_contacts.rows.iter().find(|row| row.person.name == to.line);
+            assert!(to.card != NbkHasCard::No || row.is_none(), "{name}: {} has a card", to.line);
+            if let Some(row) = row {
+                assert_eq!(Some(row.person.contact), to.person.as_ref().map(|p| p.contact), "{name}");
+                assert!(to.card_text.is_empty() || row.to_line == to.card_text, "{name}: {} and {}", row.to_line, to.card_text);
+            }
+            without += u32::from(to.card == NbkHasCard::No);
+        }
+        // The fee says what of it is for the card, exactly when it goes along.
+        let detail = w.costs.lines.iter().any(|line| !line.detail.is_empty());
+        assert_eq!(detail, matches!(w.bring_card, NbkBringCard::Chosen { extra: Some(_) }), "{name}");
+        if !r.id.is_empty() {
+            let is_note = matches!(r.what, NbkWhat::Public { .. } | NbkWhat::ToContacts { .. } | NbkWhat::Myself { .. });
+            assert_eq!(is_note && r.text_from == NbkTextFrom::NotShown, !r.text_missing.is_empty(), "{name}");
+            assert!(!r.can_send || !r.is_unread(), "{name}");
+            unread += u32::from(!r.text_missing.is_empty());
+        }
+        if !f.name.is_empty() {
+            assert_eq!(f.back_button.is_empty(), f.speeds.contains(&f.fee_speed) && !f.costs.lines.is_empty(), "{name}");
+            assert_eq!(f.back_button.is_empty(), !f.review_button.is_empty(), "{name}");
+        }
+        assert_eq!(v.nbk_sent.what_line.is_empty(), v.nbk_sent.what.is_none(), "{name}");
+    }
+    assert!(refused > 0 && without > 0 && unread > 0, "{refused} {without} {unread}");
 }
 
 fn writing(v: &Views) -> String {
@@ -376,16 +422,19 @@ fn the_line_and_the_button_say_the_same() {
             assert!(w.readers != NbkReaders::Contacts || all_have_one || !w.can_review, "{name}");
         }
         if v.ui.screen == Route::NbkReview {
+            assert_eq!(r.can_send, r.refused.is_none() && r.question.ask == NbkAsk::Nothing, "{name}");
+            assert_eq!(r.can_send, r.may_send(), "{name}");
+        }
+        if v.ui.screen == Route::NbkReview && r.refused.is_none() {
             let public = matches!(r.what, NbkWhat::Public { .. });
             assert_eq!(r.send_button, if public { "Publish public note" } else { "Send private note" }, "{name}");
             assert!(r.what_line.starts_with(if public { "Public note" } else { "Private note" }), "{name}");
             assert!(!public || r.what_line.ends_with("Anyone can read it, forever."), "{name}");
-            assert_eq!(r.can_send, r.refused.is_none() && r.question.ask == NbkAsk::Nothing, "{name}");
-            assert_eq!(r.can_send, r.may_send(), "{name}");
             assert_eq!(r.first == NbkFirstNote::No, r.first_note == NbkNotice::default(), "{name}");
             assert_eq!(r.brings_card == NbkGoesAlong::Nothing, r.brings_card_text.is_empty(), "{name}");
             let again = matches!(r.what, NbkWhat::ToContacts { with_earlier_key: true, .. });
-            assert_eq!(again, r.what_line.contains("key of an earlier note"), "{name}");
+            assert_eq!(again, r.what_detail.starts_with("It uses the key of an earlier note again"), "{name}");
+            assert!(!r.what_line.contains("key"), "{name}: the heading says who can read it, and no more");
             assert_eq!(r.text.is_empty(), r.text_from == NbkTextFrom::NotShown, "{name}");
         }
     }
@@ -411,7 +460,8 @@ fn the_costs_add_up() {
             }
         }
         let r = &v.nbk_review;
-        if v.ui.screen == Route::NbkReview {
+        // A refused one has nothing on it.
+        if v.ui.screen == Route::NbkReview && r.refused.is_none() {
             let ins: u64 = r.inputs.iter().map(|i| i.sats.unwrap()).sum();
             let outs: u64 = r.outputs.iter().map(|o| o.sats).sum();
             assert_eq!(ins - outs, r.costs.fee.unwrap(), "{name}: the fee is what the outputs leave");

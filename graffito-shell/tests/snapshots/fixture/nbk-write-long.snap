@@ -1333,6 +1333,7 @@ Views {
                 card: Yes,
                 sats: 21000000000000,
                 used_before: false,
+                card_text: "",
             },
             NbkRecipient {
                 key: "r2",
@@ -1346,6 +1347,7 @@ Views {
                 card: Yes,
                 sats: 21000000000000,
                 used_before: false,
+                card_text: "",
             },
             NbkRecipient {
                 key: "r3",
@@ -1359,6 +1361,7 @@ Views {
                 card: Yes,
                 sats: 21000000000000,
                 used_before: false,
+                card_text: "",
             },
             NbkRecipient {
                 key: "r4",
@@ -1372,6 +1375,7 @@ Views {
                 card: Yes,
                 sats: 21000000000000,
                 used_before: false,
+                card_text: "",
             },
             NbkRecipient {
                 key: "r5",
@@ -1385,6 +1389,7 @@ Views {
                 card: Yes,
                 sats: 21000000000000,
                 used_before: false,
+                card_text: "",
             },
             NbkRecipient {
                 key: "r6",
@@ -1398,6 +1403,7 @@ Views {
                 card: Yes,
                 sats: 21000000000000,
                 used_before: false,
+                card_text: "",
             },
             NbkRecipient {
                 key: "r7",
@@ -1411,6 +1417,7 @@ Views {
                 card: Yes,
                 sats: 21000000000000,
                 used_before: false,
+                card_text: "",
             },
             NbkRecipient {
                 key: "r8",
@@ -1424,6 +1431,7 @@ Views {
                 card: Yes,
                 sats: 21000000000000,
                 used_before: false,
+                card_text: "",
             },
         ],
         readers: Contacts,
@@ -1462,24 +1470,28 @@ Views {
                     label_len: 11,
                     amount: "999,999,999 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 257,
                     amount: "168,000,000,000,000 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
                     amount: "168,000,999,999,999 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
                     amount: "1,931,999,000,000,001 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1490,6 +1502,7 @@ Views {
                 why: HighFee,
                 title: "High network fee",
                 text_len: 96,
+                button: "Change fee",
             },
         ],
         review_button: "Review private note",
@@ -1507,6 +1520,8 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1567,6 +1582,9 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1579,6 +1597,7 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
@@ -1609,6 +1628,11 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1726,14 +1750,70 @@ Views {
         },
     },
     nbk_contacts: NbkContactsView {
-        rows: [],
+        rows: [
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 1,
+                    name_len: 3,
+                },
+                compared: Compared,
+                chain: Checked,
+                stopped: false,
+                line: "",
+                to_line: "",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 2,
+                    name_len: 3,
+                },
+                compared: NotCompared,
+                chain: Checked,
+                stopped: false,
+                line: "Words not compared",
+                to_line: "Words not compared",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 3,
+                    name_len: 3,
+                },
+                compared: Compared,
+                chain: Broken,
+                stopped: false,
+                line: "Ask for the new card",
+                to_line: "New card not compared · no private note yet",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 4,
+                    name_len: 4,
+                },
+                compared: NotCompared,
+                chain: Ended,
+                stopped: false,
+                line: "Words not compared · The server shows their notebook as closed",
+                to_line: "New card not compared · no private note yet",
+            },
+            NbkContactRow {
+                person: NbkPerson {
+                    contact: 5,
+                    name_len: 4,
+                },
+                compared: Compared,
+                chain: Checked,
+                stopped: true,
+                line: "Their next card was not accepted",
+                to_line: "Their next card was not accepted",
+            },
+        ],
         empty: NbkNotice {
             title: "",
             text: "",
             button: "",
             way_out: Nothing,
         },
-        add_button: "",
+        add_button: "Add contact",
     },
     nbk_add_contact: NbkAddContactView {
         whose: None,
@@ -1967,6 +2047,9 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
         },
         contacts_see: None,
         contacts_see_text: "",

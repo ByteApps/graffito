@@ -1361,6 +1361,8 @@ Views {
             text_len: 0,
             answers: [],
         },
+        refused_short_len: 0,
+        private_off_len: 0,
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1374,8 +1376,8 @@ Views {
             password: false,
             with_earlier_key: true,
         },
-        what_line_len: 156,
-        what_detail: "Anyone can still see that this notebook sent something to an address, and when.",
+        what_line_len: 50,
+        what_detail: "It uses the key of an earlier note again: whoever gets that key or opens that note can read this one too. Anyone can still see that this notebook sent something to an address, and when.",
         text_from: OpenedAgain,
         text_label: "Your note",
         text: <redacted, 43 bytes>,
@@ -1402,24 +1404,28 @@ Views {
                     label_len: 11,
                     amount: "632 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: SentTo,
                     label_len: 11,
                     amount: "294 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: Total,
                     label_len: 5,
                     amount: "926 sats",
                     fiat: "",
+                    detail: "",
                 },
                 NbkCostLine {
                     kind: StaysInNotebook,
                     label_len: 22,
                     amount: "23,374 sats",
                     fiat: "",
+                    detail: "",
                 },
             ],
         },
@@ -1479,6 +1485,7 @@ Views {
                 why: BothCouldGoThrough,
                 title: "Both could go through",
                 text_len: 94,
+                button: "",
             },
         ],
         first: No,
@@ -1521,6 +1528,9 @@ Views {
                 },
             ],
         },
+        refused_short_len: 0,
+        back_button: "",
+        text_missing: "",
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1533,6 +1543,7 @@ Views {
         text: "",
         again_button: "",
         faster_button: "",
+        what_line_len: 0,
     },
     nbk_faster: NbkFasterView {
         number: 0,
@@ -1563,6 +1574,11 @@ Views {
             button: "",
             way_out: Nothing,
         },
+        refused_short_len: 0,
+        speeds: [],
+        fee_hint: "",
+        costs_title: "",
+        back_button: "",
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1921,6 +1937,9 @@ Views {
                 text_len: 0,
                 answers: [],
             },
+            refused_short_len: 0,
+            back_button: "",
+            text_missing: "",
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -1984,5 +2003,5 @@ cost: "Sent to Ana"
 cost: "Total"
 cost: "Stays in your notebook"
 warning: "An earlier payment was lost, but it may still arrive. If you pay again, both could go through."
-says: "Private note to Ana. Only you and Ana can read it. It uses the key of an earlier note again: whoever gets that key or opens that note can read this one too."
+says: "Private note to Ana. Only you and Ana can read it."
 says: "An earlier payment was lost, but it may still arrive. If you pay again, both could go through."

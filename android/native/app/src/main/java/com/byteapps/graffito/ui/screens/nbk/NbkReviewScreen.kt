@@ -71,9 +71,10 @@ private fun ReviewPage(view: NbkReviewView, notebook: NbkView, dispatch: (Action
     ScreenScaffold(
         Route.NBK_REVIEW, "Review", onBack, compact = true,
         bottomBar = {
-            if (view.id.isNotEmpty() && view.sendButton.isNotEmpty()) NbkCommitBar(
+            if (view.backButton.isNotEmpty()) NbkBackBar(view.backButton, onBack)
+            else if (view.id.isNotEmpty() && view.sendButton.isNotEmpty()) NbkCommitBar(
                 view.sendButton, Ids.NBK_SEND, if (public) PublicIcon else Icons.Filled.Lock, enabled = view.canSend, busy = sending,
-                reason = shortReason(view.refusedNotice),
+                reason = view.refusedShort,
             ) {
                 if (view.canSend && !sending) { sent = view.id; send(NbkAction.Send(view.id)) }
             }
@@ -128,10 +129,10 @@ private fun Making() = Row(
     Text("Preparing…", style = MaterialTheme.typography.bodyLarge)
 }
 
-/** What it is and who can read it, whole and first, and what strangers see all the same. */
+/** What it is and who can read it, whole and first; under it who else could, and what strangers see all the same. */
 @Composable
 private fun What(view: NbkReviewView, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    NbkIconLine(icon, view.whatLine, MaterialTheme.typography.titleLarge, Modifier.testTag(Ids.NBK_WHAT).semantics(mergeDescendants = true) { heading() })
+    NbkIconLine(icon, view.whatLine, MaterialTheme.typography.titleLarge.forNames(), Modifier.testTag(Ids.NBK_WHAT).semantics(mergeDescendants = true) { heading() })
     if (view.whatDetail.isNotEmpty()) Text(view.whatDetail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -139,7 +140,7 @@ private fun What(view: NbkReviewView, icon: androidx.compose.ui.graphics.vector.
 @Composable
 private fun NoteText(view: NbkReviewView, modifier: Modifier) = OutlinedCard(modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (view.textFrom == NbkTextFrom.NOT_SHOWN) NbkBody("The text cannot be shown here.")
+        if (view.textFrom == NbkTextFrom.NOT_SHOWN) NbkBody(view.textMissing)
         else {
             Text(view.textLabel, style = MaterialTheme.typography.labelMedium)
             Text(view.text.reveal(), Modifier.testTag(Ids.NBK_REVIEW_TEXT), style = MaterialTheme.typography.bodyLarge)
