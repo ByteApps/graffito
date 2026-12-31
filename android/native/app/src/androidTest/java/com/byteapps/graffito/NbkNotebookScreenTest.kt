@@ -16,6 +16,7 @@ import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkCardForm
 import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkGiveUp
+import uniffi.graffito_shell.NbkMissing
 import uniffi.graffito_shell.NbkNote
 import uniffi.graffito_shell.NbkOffer
 import uniffi.graffito_shell.NbkWayOut
@@ -170,10 +171,16 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
         }
     }
 
+    /** Also when it is about other steps or cards by now: the answer would be about what is not shown any more. */
     @Test fun theQuestionToLetGoGoesWhenNothingCanBe() {
         val v = launch("nbk-notebook-missing")
-        val unsure = v.copy(notebook = v.notebook.copy(missing = v.notebook.missing.copy(canLetGo = false)))
-        for (ended in listOf(s.fixture("nbk-notebook-locked"), unsure)) {
+        val missing = v.notebook.missing
+        fun with(other: NbkMissing) = v.copy(notebook = v.notebook.copy(missing = other))
+        val unsure = with(missing.copy(canLetGo = false))
+        assertTrue("one of each is left", missing.steps.size > 1 && missing.cards.size > 1)
+        val fewerSteps = with(missing.copy(steps = missing.steps.drop(1), stepLines = missing.stepLines.drop(1)))
+        val fewerCards = with(missing.copy(cards = missing.cards.drop(1)))
+        for (ended in listOf(s.fixture("nbk-notebook-locked"), unsure, fewerSteps, fewerCards)) {
             s.tap(tag(Ids.NBK_LET_GO_MISSING))
             goesForGood("the question to let go", ended, v) { dialogs() > 0 }
         }

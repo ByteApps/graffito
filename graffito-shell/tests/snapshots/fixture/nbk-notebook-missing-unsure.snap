@@ -1316,7 +1316,7 @@ Views {
                     name: "",
                 },
             ],
-            text: "They were in a block before. Your node cannot say whether this is gone. Turn on its transaction index (txindex=1), or use another server for this.",
+            text: "They were in a block before. Your node cannot say whether they are gone. Turn on its transaction index (txindex=1), or use another server for this.",
             title: "Not found, but maybe still there",
             step_lines: [
                 NbkMissingStep {

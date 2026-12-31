@@ -1367,7 +1367,7 @@ Views {
                 stops: Nothing,
                 notice: NbkNotice {
                     title: "Maybe not everything was found",
-                    text: "Your node searched its chain for this notebook, and Graffito did not see that search end. Another device with your recovery phrase may already use this notebook. Use another server once to find out.",
+                    text: "Your node searched its chain for this notebook, but Graffito did not get the result. If another device with your recovery phrase has used this notebook, some of it may be missing here. Use another server once to check.",
                     button: "",
                     way_out: Nothing,
                 },

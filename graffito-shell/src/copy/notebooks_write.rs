@@ -219,7 +219,7 @@ pub fn refused(why: &NbkRefused, name: &str) -> NbkNotice {
         NbkRefused::NoMoreCards => {
             notice("No more contact cards", "This notebook cannot make another one. Use a new notebook.", Nothing)
         }
-        NbkRefused::SearchFirst => notice("A search comes first", "Search the whole notebook, then try again. If this comes again after that, use another server.", SearchAgain),
+        NbkRefused::SearchFirst => notice("A search comes first", "Search the whole notebook, then try again. If you see this again, use another server.", SearchAgain),
         NbkRefused::JoinFirst => notice(
             "One step comes first",
             "The bitcoin of this notebook is in too many pieces. They have to be joined, which costs a network fee.",

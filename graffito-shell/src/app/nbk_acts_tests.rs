@@ -1051,7 +1051,7 @@ fn a_node_without_an_index_says_why_nothing_can_be_let_go() {
         assert_eq!((&steps, cards.len(), can_let_go), (&vec![id(&card)], 1, false));
         assert_eq!((title.as_str(), ask_title + &ask_text), (text::MISSING_UNSURE_TITLE, String::new()), "nothing is asked");
         assert_eq!(step_lines[0].line, "Your contact card");
-        assert!(text.contains(says) && text.contains("cannot say"), "{text}");
+        assert!(text.contains(says) && text.contains("cannot say") && text.contains("whether they are gone"), "{text}");
         c.app.tap(NbkAction::LetGoMissing(steps, vec![cards[0].key.clone()]));
         assert!(c.still(), "it is not offered, so nothing starts");
         c.node_looks(false, Some(why), true);
@@ -1095,7 +1095,7 @@ fn a_node_without_an_index_says_why_nothing_can_be_given_up() {
     for (why, says) in [(NoIndex::Missing, NO_INDEX), (NoIndex::Unfinished, UNFINISHED)] {
         c.node_looks(false, Some(why), true);
         assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::NotOffered)]);
-        assert!(text(&c).starts_with("It is not known whether this was sent. Your node cannot say") && text(&c).contains(says), "{}", text(&c));
+        assert!(text(&c).starts_with("It is not known whether this was sent. Your node cannot say") && text(&c).contains(says) && text(&c).contains("whether this is gone"), "{}", text(&c));
     }
     c.node_looks(false, None, true);
     assert_eq!(text(&c), "It is not known whether this was sent.");
@@ -1243,7 +1243,7 @@ fn closing_after_a_search_that_nobody_saw_end_needs_another_server() {
         assert_eq!(refusal(&c), Some(Refusal::SearchFirst));
     }
     let said = crate::copy::notebooks_write::refused(&NbkRefused::SearchFirst, "").text;
-    assert!(said.contains("again after that, use another server"), "{said}");
+    assert!(said.contains("see this again, use another server"), "{said}");
     c.does(NbkAction::SearchAgain(0));
     assert_eq!(refusal(&c), None);
 }
@@ -1269,6 +1269,33 @@ fn only_a_server_of_the_owner_puts_the_highest_block_lower() {
             c.locks_and_unlocks();
         }
     }
+}
+
+/// The server that the app comes with names the block of the highest payment above the end of its own
+/// chain. That block is not saved, and the one that was saved stays.
+#[test]
+fn a_block_above_the_end_of_a_chain_does_not_drop_the_saved_one() {
+    let mut c = found();
+    let signed = c.has_signed();
+    let paid = payment_to(0, 3);
+    c.server.has(paid.clone(), Some(107));
+    c.does(NbkAction::SearchAgain(0));
+    c.server.has(paid.clone(), Some(108));
+    c.server.says_it_ends_at(Some(107));
+    c.server_does(Job::One { number: 0, whole: true }, None, &|| Ok(true), false);
+    c.server.says_it_ends_at(None);
+    c.server.lacks(&paid);
+    c.locks_and_unlocks();
+    // The first look writes a scan without the payment: from then on only the book has its block.
+    for _ in 0..3 {
+        c.server.ends_at(Some(105));
+        c.does(NbkAction::Refresh);
+        assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::NotOffered)]);
+        c.locks_and_unlocks();
+    }
+    c.server.ends_at(Some(107));
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)], "the block above the end was not saved");
 }
 
 /// The page of a server that is behind is the same after a lock: the book has the highest block.

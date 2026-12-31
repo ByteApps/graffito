@@ -354,10 +354,14 @@ impl Blocks {
 
     /// The one for the book, which keeps it over a lock: the highest, but not one above the end of
     /// the chain of the server that names it. No good server says such a thing, and it would never go.
+    /// Never below the saved one, unless that one's own transaction is lower now, which only a server
+    /// of the owner can say ([`Self::saw`]).
     fn to_save(&self, saved: Option<SeenBlock>, tip: impl FnOnce() -> Result<u64, Error>) -> Result<Option<SeenBlock>, Error> {
+        // A height above the end of a chain can be in its place here.
+        let stays = saved.filter(|saved| self.0.get(&saved.of).is_none_or(|height| *height >= saved.height));
         let highest = |to: u64| {
             let blocks = self.0.iter().map(|(of, height)| SeenBlock { height: *height, of: *of });
-            blocks.filter(|b| b.height <= to || Some(*b) == saved).max_by_key(|b| (b.height, Some(*b) == saved, b.of))
+            blocks.filter(|b| b.height <= to).chain(stays).max_by_key(|b| (b.height, Some(*b) == saved, b.of))
         };
         if highest(u64::MAX) == saved {
             return Ok(saved);

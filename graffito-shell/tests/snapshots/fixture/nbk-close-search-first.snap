@@ -1787,7 +1787,7 @@ Views {
         ),
         refused_notice: NbkNotice {
             title: "A search comes first",
-            text_len: 94,
+            text_len: 85,
             button: "Search again",
             way_out: SearchAgain,
         },
@@ -1906,4 +1906,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-says: "Search the whole notebook, then try again. If this comes again after that, use another server."
+says: "Search the whole notebook, then try again. If you see this again, use another server."

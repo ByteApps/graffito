@@ -176,7 +176,7 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
     val stillWaits = { asked: NbkWaiting -> view.waiting.any { it.id == asked.id } }
     var givingUp by rememberAskedAbout(stillWaits)
     val missing = view.missing
-    val canLetGo = { _: LetGoQuestion -> missing.canLetGo && (missing.steps.isNotEmpty() || missing.cards.isNotEmpty()) }
+    val canLetGo = { asked: LetGoQuestion -> missing.canLetGo && asked.steps == missing.steps && asked.cards == missing.cards.map { it.key } }
     var lettingGo by rememberAskedAbout(canLetGo)
     val nameCard = view.waitsFor.map { it.notice }.firstOrNull { it.wayOut == NbkWayOut.NAME_CARD }
     var naming by rememberAsked(nameCard != null)

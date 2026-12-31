@@ -95,6 +95,8 @@ struct Faults {
     overloaded: bool,
     /// Its chain ends here, and it has nothing of what came later.
     ends: Option<u64>,
+    /// It says that its chain ends here, and names the blocks above that all the same.
+    says_it_ends: Option<u64>,
 }
 
 impl Faults {
@@ -106,7 +108,7 @@ impl Faults {
             let of_one = !rest.contains('/');
             return of_one.then(|| serde_json::json!({"txid": rest, "status": {"confirmed": true}}).to_string());
         }
-        if let Some(ends) = self.ends.filter(|_| path == TIP) {
+        if let Some(ends) = self.ends.or(self.says_it_ends).filter(|_| path == TIP) {
             return Some(ends.to_string());
         }
         let listed = |(tx, height): &&Tx| {
@@ -364,6 +366,10 @@ impl Server {
 
     fn ends_at(&self, height: Option<u64>) {
         self.faults.lock().unwrap().ends = height;
+    }
+
+    fn says_it_ends_at(&self, height: Option<u64>) {
+        self.faults.lock().unwrap().says_it_ends = height;
     }
 
     fn asked(&self) -> usize {
