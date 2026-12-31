@@ -52,7 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,6 +97,7 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
     var naming by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     // The list keeps its first row in place, so a message that comes over it would be out of sight.
+    // No state, so a write draws nothing again. Right only because [status] comes in as a parameter.
     val shown = remember { arrayOf("") }
     SideEffect {
         val atTop = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
@@ -132,7 +135,9 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
                         modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 8.dp),
                     )
                 }
-                if (status.isNotEmpty()) item("status") { StatusLine(status, Modifier.padding(horizontal = screenMargin(), vertical = 8.dp)) }
+                if (status.isNotEmpty()) item("status") {
+                    StatusLine(status, Modifier.padding(horizontal = screenMargin(), vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+                }
                 val notice = view.notice
                 if (!notice.isEmpty()) item("notice") {
                     val button = { wayOutAction(notice.wayOut, null)?.let(dispatch); Unit }
@@ -191,7 +196,7 @@ private fun NewNotebookBar(view: NbkListView, showsReason: Boolean) {
                 onClick = {}, enabled = false,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).heightIn(min = 48.dp).testTag(Ids.NBK_CREATE),
             ) {
-                if (view.newNotebook is NbkNew.Making) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(with(LocalDensity.current) { 18.sp.toDp() }), color = LocalContentColor.current, strokeWidth = 2.dp)
+                if (view.newNotebook is NbkNew.Making) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(with(LocalDensity.current) { 18.sp.toDp() }), color = LocalContentColor.current, strokeWidth = with(LocalDensity.current) { 2.sp.toDp() })
                 Text("New notebook", textAlign = TextAlign.Center)
             }
         }
@@ -203,7 +208,7 @@ private fun NewNotebookBar(view: NbkListView, showsReason: Boolean) {
 @Composable
 private fun BitcoinAndNotes(line: String) {
     val parts = line.split(" · ")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(with(LocalDensity.current) { 4.sp.toDp() })) {
         parts.forEachIndexed { i, part -> Text(if (i < parts.lastIndex) "$part ·" else part, style = MaterialTheme.typography.bodySmall) }
     }
 }
@@ -212,9 +217,20 @@ private fun BitcoinAndNotes(line: String) {
 @Composable
 private fun NbkListRow(row: NbkRow, statusLine: String, archived: Boolean, send: (NbkAction) -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val unread = row.unread ?: 0u
+    val badge: @Composable () -> Unit = {
+        if (unread > 0u) Badge(Modifier.semantics { contentDescription = "$unread unread" }) { Text(if (unread > 999u) "999+" else "$unread") }
+    }
+    // At a large font the badge stands beside the name, so that the lines under it reach to the menu.
+    val large = LocalDensity.current.fontScale >= 1.5f
     Box(Modifier.fillMaxWidth().padding(horizontal = rowInset()).testTag(Ids.nbkRow(row.number))) {
         ListItem(
-            headlineContent = { Text(row.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            headlineContent = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (large) badge()
+                }
+            },
             supportingContent = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (row.snippet.isNotEmpty()) Text(row.snippet, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -231,8 +247,7 @@ private fun NbkListRow(row: NbkRow, statusLine: String, archived: Boolean, send:
             },
             trailingContent = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val unread = row.unread ?: 0u
-                    if (unread > 0u) Badge(Modifier.semantics { contentDescription = "$unread unread" }) { Text(if (unread > 999u) "999+" else "$unread") }
+                    if (!large) badge()
                     if (!archived) Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "Notebook options")

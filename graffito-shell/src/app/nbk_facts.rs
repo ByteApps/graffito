@@ -552,5 +552,6 @@ impl Facts {
         (self.row.newest, self.row.unread) = (NbkNewest::NotKnown, None);
         self.row.snippet.clear();
         self.own_card = None; // its name; the book says it again
+        self.tried = None; // after the unlock nothing was tried yet
     }
 }

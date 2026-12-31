@@ -111,6 +111,7 @@ fun NbkNotebookScreen(view: NbkView, dispatch: (Action) -> Unit, secureWindow: S
     val drawn = rememberDrawn(view, leaving)
     // By what is drawn, not by what the shell has now.
     val private = drawn.showsPrivateText
+    // No state, so a write draws nothing again. Right only because all that matters here comes in as a parameter.
     val held = remember { booleanArrayOf(false) }
     val hold = private || (leaving && held[0])
     SideEffect { held[0] = hold }

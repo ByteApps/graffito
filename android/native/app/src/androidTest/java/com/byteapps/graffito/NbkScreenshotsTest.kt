@@ -113,6 +113,14 @@ class NbkScreenshotsTest {
             check("$name-status", cut)
             end("$name-status-$variant", start)
         }
+        state("nbk-list-status-notice") {
+            val shown = s.fixture("nbk-list-search-stopped").copy(status = LONG_STATUS)
+            assertEquals("The search stopped", shown.list.notice.title)
+            s.launch(shown, configured = configured)
+            val start = shoot("nbk-list-status-notice-$variant")
+            check("nbk-list-status-notice", cutOnPurpose(shown))
+            end("nbk-list-status-notice-$variant", start)
+        }
         for ((name, button, shot) in over) state(shot) {
             val shown = s.fixture(name)
             s.launch(shown, configured = configured)

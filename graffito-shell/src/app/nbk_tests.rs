@@ -868,8 +868,10 @@ fn the_text_of_a_private_note_goes_with_the_lock() {
         all.map(|said| said.contains(SECRET))
     };
     assert_eq!(kept(&c), [true, false, true], "where to look");
+    let tried = |c: &Case| c.app.st.keys.nbk.rows[&0].facts.tried.is_some();
+    assert!(tried(&c));
     c.leaves();
-    assert_eq!(kept(&c), [false; 3]);
+    assert_eq!((kept(&c), tried(&c)), ([false; 3], false));
     let [note] = &c.page().notes[..] else { panic!("{:?}", c.page()) };
     assert_eq!(note.closed, Some(NbkClosed::Locked));
 }
@@ -1076,6 +1078,54 @@ fn a_refresh_is_followed_only_while_it_gets_further() {
     c.comes_back();
     c.unlocks();
     assert_eq!((c.looks_now(), c.page().unfinished), (false, false), "nothing was asked, so nothing is left over");
+    free.store(true, Ordering::SeqCst);
+}
+
+/// A server that shows new notes for ever: every refresh gets further. Only the owner starts the count again.
+#[test]
+fn only_so_many_refreshes_follow_by_themselves() {
+    let mut c = found();
+    let free = c.takes_the_lane();
+    let mut n = 0u32;
+    // The refresh that runs, or none, ends with one more note.
+    let gets_one_more = |c: &mut Case, n: &mut u32| {
+        *n += 1;
+        let id = c.app.st.keys.nbk.open.as_ref().unwrap().0.id;
+        let mut facts = c.app.st.keys.nbk.rows[&0].facts.clone();
+        let mut txid = [0; 32];
+        txid[..4].copy_from_slice(&n.to_le_bytes());
+        facts.tried = Some([txid].into());
+        (facts.page.unfinished, facts.page.status) = (true, NbkStatus::UpToDate);
+        c.app.st.notebooks_said(id, News::Seen(Box::new(facts)));
+        for whole in [true, false] {
+            c.app.st.notebooks_said(id, News::Ended(Job::One { number: 0, whole }, None));
+        }
+        c.app.effects();
+        c.looks_now()
+    };
+    let follow = |c: &mut Case, n: &mut u32| (0..=2 * GOES_ON).take_while(|_| gets_one_more(c, n)).count() as u32;
+    assert_eq!(follow(&mut c, &mut n), GOES_ON);
+    for _ in 0..3 {
+        assert_eq!(follow(&mut c, &mut n), 0);
+    }
+    // Neither what the client sends by itself, nor another page, nor a lock.
+    c.app.tap(NbkAction::RefreshList);
+    c.app.tap(NbkAction::AddBitcoin);
+    c.app.tap(UiAction::NavBack);
+    assert_eq!((c.app.st.view.ui.screen, follow(&mut c, &mut n)), (Route::NbkNotebook, 0));
+    c.leaves();
+    c.comes_back();
+    c.unlocks();
+    assert_eq!(follow(&mut c, &mut n), 0);
+    for of_the_owner in [NbkAction::Refresh, NbkAction::SearchAgain(0)] {
+        c.app.tap(of_the_owner);
+        assert_eq!(follow(&mut c, &mut n), GOES_ON);
+        assert_eq!(follow(&mut c, &mut n), 0);
+    }
+    c.app.tap(UiAction::NavBack);
+    c.app.tap(NbkAction::Open(0));
+    assert!(c.looks_now(), "what was left is gone on with");
+    assert_eq!(follow(&mut c, &mut n), GOES_ON - 1);
     free.store(true, Ordering::SeqCst);
 }
 

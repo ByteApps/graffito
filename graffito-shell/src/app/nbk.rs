@@ -35,6 +35,11 @@ mod cards;
 /// How long a job waits before it asks a node again that searches or loads.
 const ASK_AGAIN: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(20) };
 
+/// How many refreshes follow by themselves until the owner refreshes or opens the page. One gets to 256
+/// notes even if no card opens any of them, and to thousands that open: so this is for 10,000 at least.
+/// A server can make up new notes for ever.
+const GOES_ON: u32 = 40;
+
 /// A notebook that the list shows.
 struct Row {
     facts: Facts,
@@ -84,6 +89,9 @@ pub(in crate::app) struct Notebooks {
     /// are in them; [`Facts::page`] keeps those until the lock, so that nothing is asked for again
     /// when the owner comes back.
     page_open: bool,
+    /// How many refreshes followed by themselves: see [`GOES_ON`]. Only the owner starts it again, so it
+    /// stays at a lock and when the page is left.
+    went_on: u32,
     /// What "Add bitcoin" shows.
     adding: Option<Adding>,
     /// Writing: what is typed, and the review on the page.
@@ -245,16 +253,17 @@ impl State {
     }
 
     /// The open page has received notes that the last refresh did not get to: the next refresh. One at a
-    /// time, and none after an error or after one that got no further.
+    /// time, at most [`GOES_ON`], and none after an error or after one that got no further.
     fn go_on_with_notes(&mut self) {
         let nbk = &mut self.keys.nbk;
         let Some(number) = nbk.shown.filter(|_| self.view.ui.screen == Route::NbkNotebook) else { return };
-        if nbk.open.is_none() || !nbk.ready || !nbk.busy.is_empty() || !nbk.waiting.is_empty() {
+        if nbk.open.is_none() || !nbk.ready || !nbk.busy.is_empty() || !nbk.waiting.is_empty() || nbk.went_on >= GOES_ON {
             return;
         }
         let Some(row) = nbk.rows.get_mut(&number) else { return };
         let good = matches!(row.facts.page.status, NbkStatus::UpToDate | NbkStatus::NeedsOwner);
         if good && std::mem::take(&mut row.goes_on) {
+            nbk.went_on += 1;
             self.look_at_notebooks(Job::One { number, whole: false });
         }
     }
@@ -336,18 +345,20 @@ impl State {
             NbkAction::Unlock => self.try_to_open_again(),
             NbkAction::Open(number) => {
                 if self.keys.nbk.rows.contains_key(&number) {
-                    self.keys.nbk.shown = Some(number);
+                    (self.keys.nbk.shown, self.keys.nbk.went_on) = (Some(number), 0);
                     self.keys.nbk.stale = true;
                     self.view.ui.screen = Route::NbkNotebook;
                 }
             }
             NbkAction::Refresh => {
                 if let Some(number) = self.keys.nbk.shown {
+                    self.keys.nbk.went_on = 0;
                     self.look_at_notebooks(Job::One { number, whole: false });
                 }
             }
             NbkAction::SearchAgain(number) => {
                 if self.keys.nbk.rows.contains_key(&number) {
+                    self.keys.nbk.went_on = 0;
                     self.look_at_notebooks(Job::One { number, whole: true });
                 }
             }

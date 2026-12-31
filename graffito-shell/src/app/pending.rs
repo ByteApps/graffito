@@ -2724,8 +2724,9 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     let no_way = says_unlock && st.view.ui.screen == Route::NbkList;
     if (!st.shows_wallet_scan_result() || no_way) && !st.managing_contacts() {
         // The user has moved on: this screen keeps its own status. The scan's
-        // progress goes, and with a good scan the failure of an older one.
-        let good = failed.is_none() && !not_applied && !needs_unlock;
+        // progress goes, and with a good scan the failure of an older one. On the
+        // new list also with one that only lacks an unlock: it was answered.
+        let good = failed.is_none() && !not_applied && (!needs_unlock || no_way);
         let over = shown == crate::copy::SYNCING || (good && crate::copy::is_notes_sync_failure(&shown));
         st.view.ui.status = if over { "".into() } else { shown };
     } else if says_unlock {

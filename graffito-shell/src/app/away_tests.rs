@@ -712,6 +712,15 @@ fn a_refresh_without_the_seed_applies_what_needs_no_key_and_says_so() {
         let cursor = scan_cursor(&locked);
         assert!(cursor.known_confirmed.contains(&private), "its coin alone would end the walk");
         assert_eq!(cursor.must_see.contains(&private), secret);
+        if on == Route::NbkList {
+            // The scan was answered: that ends the failure of an older one, and nothing else.
+            let spending = copy::spending_scan_failed(copy::SPENDING_SERVER_ERROR);
+            for (before, after) in [(copy::SYNC_FAILED, ""), (spending.as_str(), spending.as_str()), ("Another message", "Another message"), ("", "")] {
+                st.view.ui.status = before.into();
+                refresh(&mut st);
+                assert_eq!(st.view.ui.status, after);
+            }
+        }
         // The spending scan that follows does not hide it.
         st.show_spending_scan(SpendingScanStart::AfterNotebooks);
         assert_eq!(st.view.ui.status == copy::NOTES_NEED_UNLOCK, says);

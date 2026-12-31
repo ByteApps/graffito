@@ -1,5 +1,6 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -51,6 +52,7 @@ class NbkListScreenTest : NbkLargeFontTest() {
             rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed()
             launch(v.copy(status = LONG_STATUS))
             rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed().assertTextEquals(LONG_STATUS)
+            assertEquals("$name: it is read out", LiveRegionMode.Polite, rule.onNodeWithTag(Ids.STATUS).fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
             assertTrue("$name: it is not in the list", rule.onAllNodes(tag(Ids.STATUS) and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.IndexForKey))).fetchSemanticsNodes().size == 1)
             assertEquals(emptyList<String>(), TextOverflowCheck.findOverflows(rule).filter { LONG_STATUS.take(20) in it })
             assertReadToItsEnd("$name: the message", tag(Ids.STATUS))
@@ -71,6 +73,20 @@ class NbkListScreenTest : NbkLargeFontTest() {
         rule.waitForIdle()
         val after = rule.onNode(item).fetchSemanticsNode()
         assertTrue("$what ends at ${after.positionInWindow.y + after.size.height}, the list at $view", after.positionInWindow.y + after.size.height <= view.bottom + 1.5f)
+    }
+
+    /** The highest amount breaks only between its parts, also beside the widest badge, which is part of the row's button. */
+    @Test fun theBadgeLeavesTheLinesTheirWidth() {
+        val base = s.fixture("nbk-list-long")
+        val row = base.list.rows.first { (it.unread ?: 0u) > 999u }
+        launch(base.copy(list = base.list.copy(rows = listOf(row))))
+        val (amount, notes) = row.line.split(" · ")
+        assertEquals(1, s.lines("$amount ·"))
+        assertEquals(1, s.lines(notes))
+        rule.onNode(tag(Ids.NBK_OPEN) and hasContentDescription("${row.unread} unread") and hasText(row.name)).assertExists()
+        val badge = rule.onNode(hasContentDescription("${row.unread} unread"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val line = rule.onNodeWithText("$amount ·", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("the badge $badge is beside the lines $line", badge.bottom <= line.top)
     }
 
     @Test fun aNewNotebook() {
