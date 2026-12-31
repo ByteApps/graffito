@@ -107,6 +107,9 @@ impl State {
         if let NbkAction::OpenNote(id) = &a {
             return self.open_note(id);
         }
+        if let NbkAction::OpenWithPassword(id, typed) = &a {
+            self.password_after_lock(id, typed);
+        }
         if self.keys.nbk.closed().is_some() || self.view.ui.screen != Route::NbkNotePage {
             return;
         }
@@ -157,13 +160,24 @@ impl State {
 
     // --- its password ---
 
+    /// It was typed before a lock, and comes with the unlock that it asked for, before the note is there
+    /// again. It is not kept: the owner is told to type it once more.
+    fn password_after_lock(&mut self, id: &str, typed: &Secret) {
+        let note = &self.view.nbk_note_page.note;
+        let waits = self.view.ui.screen == Route::NbkNotePage && note.id == id && matches!(note.closed, Some(NbkClosed::Locked | NbkClosed::NotYet));
+        if waits && !typed.is_empty() && self.keys.nbk.failed.is_none() {
+            self.view.ui.status = text::TYPE_AGAIN.into();
+        }
+    }
+
     fn try_password(&mut self, password: Secret) {
+        self.clear_status_if(text::TYPE_AGAIN);
         let nbk = &mut self.keys.nbk;
         let turn = nbk.write.next_turn();
         let Some((page, note)) = nbk.note.as_mut().and_then(|page| { let id = id_of(&page.id)?; Some((page, id)) }) else { return };
         (page.turn, page.password) = (turn, NbkNotePassword::Working);
         let number = page.number;
-        nbk.says(|open| open.says_password(Typed { turn, note, password }));
+        nbk.says(|open| open.says_password(Typed { number, turn, note, password }));
         self.start_opening(number);
     }
 
@@ -189,14 +203,15 @@ impl State {
         let nbk = &mut self.keys.nbk;
         let mut state = NbkNotePassword::NotNeeded;
         let is_open = matches!(tried, Tried::Open(_));
-        let what = match tried {
-            Tried::Open(mut text) => Some(Ok(std::mem::take(&mut *text))),
-            Tried::Closed(why) => Some(Err(why)),
-            Tried::No(why) => { state = why; None }
+        let what = match &tried {
+            Tried::Open(text) => Some(Ok(text.as_str())),
+            Tried::Closed(why) => Some(Err(*why)),
+            Tried::No(why) => { state = *why; None }
         };
         if let (Some(row), Some(what)) = (nbk.rows.get_mut(&number), what) {
             row.facts.set_text(&id_text(note), what);
         }
+        drop(tried); // wiped: only the facts have the text now
         if let Some(page) = nbk.note.as_mut().filter(|page| page.turn == turn) {
             page.password = state;
         }
@@ -289,6 +304,9 @@ impl State {
     /// Before every publish: what the page holds lives as long as the page. From the card behind the
     /// note and from the check words back leads here, so then only what is shown goes.
     pub(super) fn settle_note(&mut self) {
+        if self.view.ui.screen != Route::NbkNotePage {
+            self.clear_status_if(text::TYPE_AGAIN);
+        }
         let ui = &mut self.view.ui;
         let on_page = ui.screen == Route::NbkNotePage;
         let comes_back = matches!(ui.screen, Route::NbkAddContact | Route::NbkCompare) && ui.return_screen == Route::NbkNotePage;

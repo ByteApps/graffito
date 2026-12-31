@@ -453,7 +453,6 @@ struct Start {
     cards: Option<u16>,
 }
 
-/// What a scan gave.
 /// Looks at most [`ROUNDS`] times. `goes_on` gets what each look found, the last one too, and says
 /// whether there is more to look at.
 pub(in crate::app) fn in_rounds<S, C>(
@@ -471,6 +470,7 @@ pub(in crate::app) fn in_rounds<S, C>(
     }
 }
 
+/// What a scan gave.
 enum Seen {
     /// `whole`: the same scan, if it was of everything.
     New { scan: NotebookScan, whole: Option<Box<FullScan>>, before: Box<AddressBook>, after: Box<AddressBook> },
@@ -673,7 +673,8 @@ impl Open {
             (Job::Card(_), _) => self.no_look_at_card(),
             (Job::One { number, .. } | Job::Write(number), Some(status)) => self.say(News::Failed(number, status)),
             (Job::One { .. } | Job::Write(_), None) => {}
-            (Job::Password(_) | Job::Behind(_), _) => {} // its end says it
+            (Job::Behind(_), _) => self.no_look_behind(),
+            (Job::Password(_), _) => {} // it asks no server
         }
     }
 
@@ -1460,6 +1461,6 @@ fn after_the_book() {
 #[cfg(test)]
 pub(in crate::app) use send::{cleaned, is_meant, AfterSave};
 #[cfg(test)]
-pub(in crate::app) use people::chain_now;
+pub(in crate::app) use people::{chain_now, put_earlier};
 #[cfg(test)]
 pub(in crate::app) use note::WhileOpening;

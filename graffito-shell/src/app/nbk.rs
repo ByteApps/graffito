@@ -106,7 +106,7 @@ pub(in crate::app) struct Notebooks {
     note: Option<note::Page>,
     /// The rename dialog is about this one, and not about an old notebook.
     renaming: Option<u32>,
-    /// Over a lock, for as long as `about` is the same.
+    /// Over a lock and a change of the server, for as long as `about` is the same.
     unsaved: Unsaved,
     /// The views do not say all of the above yet.
     stale: bool,

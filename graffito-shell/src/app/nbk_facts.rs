@@ -552,11 +552,11 @@ impl Facts {
 
     /// A private note was tried with a password: its text, or why it is closed all the same. Who sent
     /// it only a refresh says, and until then that is not checked.
-    pub fn set_text(&mut self, id: &str, what: Result<String, NbkClosed>) {
+    pub fn set_text(&mut self, id: &str, what: Result<&str, NbkClosed>) {
         let mut notes = std::mem::take(&mut self.page.notes);
         if let Some(note) = notes.iter_mut().find(|note| note.id == id && matches!(note.kind, NbkKind::Private { .. })) {
-            note.closed = what.as_ref().err().copied();
-            note.text = text::note_text(note.kind, note.closed, what.as_deref().unwrap_or_default());
+            note.closed = what.err();
+            note.text = text::note_text(note.kind, note.closed, what.unwrap_or_default());
             if let (Ok(_), NbkFrom::NotOpen { notebook_of }) = (&what, &note.from) {
                 let from = notebook_of.clone().map_or(NbkFrom::Unknown, |person| NbkFrom::NotebookOf { person });
                 set_sender(note, from, Some(NbkNotSure::NotChecked), NbkByYou::Nothing);

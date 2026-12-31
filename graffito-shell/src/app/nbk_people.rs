@@ -154,6 +154,20 @@ fn over_of(chain: NbkContactChain) -> Option<Over> {
     }
 }
 
+/// By contact: the card in use, and what stops the sealing for it and the disk did not take yet.
+type Earlier = BTreeMap<u32, (CardHash, NbkContactChain)>;
+
+/// Not to a contact with another card by now: the owner can have accepted one meanwhile.
+pub(in crate::app) fn put_earlier(all: &mut [Contact], earlier: &Earlier) {
+    for contact in all {
+        let Some((_, chain)) = earlier.get(&contact.number).filter(|(card, _)| hash_of(contact) == Some(*card)) else { continue };
+        match over_of(*chain) {
+            Some(over) => contact.set_over(over),
+            None => contact.set_not_recorded(),
+        }
+    }
+}
+
 fn lock(unsaved: &Unsaved) -> MutexGuard<'_, BTreeMap<u32, NbkContactChain>> {
     unsaved.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -250,6 +264,15 @@ impl Open {
     /// The one way to change them. `Late`: they are other ones by now, nothing was saved, and the
     /// owner looks again.
     pub(super) fn change_people<R>(&self, change: impl FnOnce(&mut Contacts) -> Result<R, Late>) -> Result<Result<R, Late>, Trouble> {
+        self.change_people_and(change, |_, _| {})
+    }
+
+    /// `and`: what goes with the change once it is saved, before anybody else has the vault.
+    fn change_people_and<R>(
+        &self,
+        change: impl FnOnce(&mut Contacts) -> Result<R, Late>,
+        and: impl FnOnce(&mut Held, &R),
+    ) -> Result<Result<R, Late>, Trouble> {
         self.people()?; // the disk refused before: once more
         let mut vault = self.vault()?;
         let files = vault.files.clone().ok_or(Trouble::Newer)?;
@@ -261,7 +284,8 @@ impl Open {
             Ok(done) => done,
             Err(late) => return Ok(Err(late)),
         };
-        if !next.is_same(now) {
+        let is_new = !next.is_same(now);
+        if is_new {
             match files.write_contacts(key, slot, &next) {
                 Ok(()) => (*now, *why) = (next, why.filter(|why| *why == NbkNotReadable::FileSetAside)),
                 Err(StoreError::Changed) => {
@@ -271,6 +295,9 @@ impl Open {
                 }
                 Err(why) => return Err(why.into()),
             }
+        }
+        and(&mut vault.people, &done);
+        if is_new {
             self.say(News::People(vault.people.shown()));
         }
         Ok(Ok(done))
@@ -279,12 +306,13 @@ impl Open {
     /// What a refresh found about the contacts. `true`: they are not those of the refresh any more,
     /// now in `had`, and it has to be made again with them.
     pub(super) fn takes_over(&self, state: &NotebookState, had: &mut Contacts) -> Result<bool, Trouble> {
-        let mut earlier;
+        let mut earlier: Earlier;
         {
             let mut vault = self.vault()?;
             let people = &mut vault.people;
             let before = (people.refused.clone(), people.chains.clone());
-            earlier = people.unsaved();
+            let card = |people: &Held, number| people.now.get(number).and_then(hash_of);
+            earlier = people.unsaved().into_iter().filter_map(|(number, chain)| Some((number, (card(people, number)?, chain)))).collect();
             // Of other contacts it says nothing: the owner can have accepted another card since.
             let found = if state.is_of(people.now.all()) { &state.contacts[..] } else { &[] };
             for found in found {
@@ -303,7 +331,7 @@ impl Open {
             if people.slot.is_none() {
                 return Ok(false);
             }
-            earlier.retain(|number, chain| {
+            earlier.retain(|number, (_, chain)| {
                 *chain = people.chains.get(number).copied().unwrap_or_default();
                 stops_sealing(*chain)
             });
@@ -311,13 +339,7 @@ impl Open {
         // What the disk did not take before comes first, and alone: the look did not know it, and a chain
         // that is over gives no card. The next one knows it.
         let _ = self.change_people(|people| people.change(|all| {
-            for contact in all.iter_mut() {
-                let Some(chain) = earlier.get(&contact.number) else { continue };
-                match over_of(*chain) {
-                    Some(over) => contact.set_over(over),
-                    None => contact.set_not_recorded(),
-                }
-            }
+            put_earlier(all, &earlier);
             Ok(())
         }))?;
         // Nothing of the look is put to other contacts than its own.
@@ -458,7 +480,7 @@ impl Open {
         match job {
             Job::Card(_) => said.card.is_some(),
             Job::ReviewCard(_) => said.new_card.is_some(),
-            Job::Password(_) => said.typed.is_some(),
+            Job::Password(number) => said.typed.as_ref().is_some_and(|typed| typed.number == number),
             Job::Behind(_) => said.behind.is_some(),
             _ => false,
         }
@@ -473,22 +495,19 @@ impl Open {
             Err(_) => return,
         };
         let done = match asks {
-            Some((_, asks)) => self.change_people(|people| people.accept(*asks, name, compared)),
+            Some((_, asks)) => self.change_people_and(|people| people.accept(*asks, name, compared), |held, contact| {
+                // Both were about the card of before. Said in any case: the contacts can be the same as they were.
+                held.refused.remove(contact);
+                held.chains.remove(contact);
+                *lock(&self.unsaved) = held.unsaved();
+                self.say(News::People(held.shown()));
+            }),
             None => Ok(Err(Late)),
         };
         println!("cb: nbk card added={}", matches!(done, Ok(Ok(_))));
         match done {
             Err(Trouble::Over) => {}
-            Ok(Ok(contact)) => {
-                if let Ok(mut vault) = self.vault() {
-                    // Both were about the card of before.
-                    vault.people.refused.remove(&contact);
-                    vault.people.chains.remove(&contact);
-                    *lock(&self.unsaved) = vault.people.unsaved();
-                    self.say(News::People(vault.people.shown()));
-                }
-                self.say(News::CardAdded(turn, contact));
-            }
+            Ok(Ok(contact)) => self.say(News::CardAdded(turn, contact)),
             Ok(Err(Late)) => self.say(News::CardLooked(turn, Box::new(CardLook::LookAgain))),
             Err(why) => self.say(News::CardLooked(turn, Box::new(CardLook::NotSaved(not_readable(&why))))),
         }

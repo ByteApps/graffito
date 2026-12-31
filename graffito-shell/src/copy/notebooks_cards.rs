@@ -595,11 +595,11 @@ pub fn looked(what: &NbkLooked, same_name: Option<&str>) -> (String, String) {
     }
 }
 
-/// Instead of the text of [`looked`], for a card that was behind a note. `same_name`: what is said
-/// because a contact has that name.
-pub fn card_behind_note(same_name: Option<&str>) -> String {
-    const BEHIND: &str = "Not a contact of yours. This card was behind a note, and anyone can write any name on a card. This card does not prove who sent the note.";
-    same_name.map_or(BEHIND.into(), |text| format!("{BEHIND} {text}"))
+/// The text of [`looked`] for a card that was behind a note, after the doubt.
+pub fn card_behind_note(what: &NbkLooked, text: &str) -> String {
+    const BEHIND: &str = "This card was behind a note, and anyone can write any name on a card. This card does not prove who sent the note.";
+    let nobody = if *what == NbkLooked::Asks { "Not a contact of yours. " } else { "" };
+    format!("{nobody}{BEHIND} {text}").trim_end().into()
 }
 
 // --- contacts ---
@@ -781,6 +781,7 @@ pub fn card_behind(behind: NbkCardBehind) -> (&'static str, &'static str) {
 // --- a note with a password ---
 
 pub const NEEDS_PASSWORD: &str = "This note needs a password.";
+pub const TYPE_AGAIN: &str = "Graffito was locked. Type the password of the note again.";
 
 pub fn note_password(state: NbkNotePassword, note: &NbkNote) -> &'static str {
     match state {

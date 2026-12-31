@@ -1126,8 +1126,8 @@ impl Cards {
         if looked == NbkLooked::Looking {
             view.text = name_server(&view.text, own_node); // the others can have a name in them
         }
-        if adding.behind_note && looked == NbkLooked::Asks {
-            view.text = text::card_behind_note(same.as_ref().map(|_| view.text.as_str()));
+        if adding.behind_note && !matches!(looked, NbkLooked::NotAsked | NbkLooked::Looking) {
+            view.text = text::card_behind_note(&looked, if looked == NbkLooked::Asks && same.is_none() { "" } else { &view.text });
             view.leave_button = text::BACK_TO_NOTE.into();
         }
         (view.whose, view.looked, view.same_name) = (whose, looked, same);

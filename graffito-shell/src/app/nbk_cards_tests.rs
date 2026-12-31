@@ -1136,6 +1136,27 @@ fn what_the_disk_refused_of_a_chain_is_known_after_a_lock() {
     }
 }
 
+/// What the disk did not take is about one card. A contact who has another one by then does not get it.
+#[test]
+fn what_was_not_saved_goes_only_to_the_card_that_it_is_about() {
+    use super::super::super::nbk_work::put_earlier;
+    use app_core::notebook_cards::Over;
+    let c = knows_ana();
+    let hash = c.app.st.keys.nbk.cards.people_for_tests().all[0].hash;
+    c.open().people_say(|people| people.change(|all| {
+        for (card, is_this) in [(hash, true), ([7; 32], false)] {
+            let put = |chain| {
+                let mut all = all.to_vec();
+                put_earlier(&mut all, &[(0, (card, chain))].into());
+                (all[0].chain_is_over(), all[0].is_not_recorded())
+            };
+            assert_eq!(put(NbkContactChain::Ended), (is_this.then_some(Over::Ended), false));
+            assert_eq!(put(NbkContactChain::NotRecorded), (None, is_this));
+        }
+        Ok(())
+    }));
+}
+
 /// The disk did not take that the chain is over, and the next server shows a next card and no end: the
 /// contact does not get it without asking.
 #[cfg(unix)]

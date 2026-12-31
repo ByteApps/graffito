@@ -23,6 +23,8 @@ use crate::view::{NbkCardBehind, NbkClosed, NbkNotAccepted, NbkNotePassword, Nbk
 
 /// For the [`Job::Password`] that comes next. No `Debug`.
 pub(in crate::app) struct Typed {
+    /// The notebook of the note.
+    pub number: u32,
     pub turn: u64,
     pub note: Txid,
     pub password: Secret,
@@ -76,8 +78,8 @@ impl Open {
     }
 
     // Each takes it out and lets go of `said` before the work.
-    fn next_typed(&self) -> Option<Typed> {
-        self.says().typed.take()
+    fn next_typed(&self, number: u32) -> Option<Typed> {
+        self.says().typed.take_if(|typed| typed.number == number)
     }
 
     fn next_behind(&self) -> Option<(u64, Txid)> {
@@ -86,7 +88,7 @@ impl Open {
 
     /// No server is asked. The next refresh says who the note is from.
     pub fn try_passwords(&self, number: u32) -> Result<(), Trouble> {
-        while let Some(Typed { turn, note, password }) = self.next_typed() {
+        while let Some(Typed { turn, note, password, .. }) = self.next_typed(number) {
             let done = self.outside(number, |held| {
                 let super::Held { keys, session, scan: Some(scan), .. } = held else { return Err(Trouble::NoAnswer) };
                 while_opening(self.id, false);
@@ -121,6 +123,13 @@ impl Open {
             self.say(News::Behind(turn, found));
         }
         Ok(())
+    }
+
+    /// There is no server to ask.
+    pub(super) fn no_look_behind(&self) {
+        if let Some((turn, _)) = self.next_behind() {
+            self.say(News::Behind(turn, NbkCardBehind::NotChecked));
+        }
     }
 
     fn card_behind(&self, server: &Server<'_>, number: u32, note: &Txid) -> Result<Behind, Trouble> {
