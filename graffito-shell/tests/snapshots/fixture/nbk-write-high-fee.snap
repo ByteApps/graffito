@@ -1424,6 +1424,24 @@ Views {
         },
         refused_short_len: 0,
         private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [
+            NbkSpeedRate {
+                speed: Economy,
+                per_kvb: 1000,
+            },
+            NbkSpeedRate {
+                speed: Normal,
+                per_kvb: 2000,
+            },
+            NbkSpeedRate {
+                speed: Fast,
+                per_kvb: 4000,
+            },
+        ],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1487,6 +1505,7 @@ Views {
         refused_short_len: 0,
         back_button: "",
         text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1506,7 +1525,7 @@ Views {
         name: "",
         id: "",
         what: None,
-        what_line: "",
+        what_line_len: 0,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -1535,6 +1554,7 @@ Views {
         fee_hint: "",
         costs_title: "",
         back_button: "",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1684,7 +1704,7 @@ Views {
                 chain: Broken,
                 stopped: false,
                 line: "Ask for the new card",
-                to_line: "New card not compared · no private note yet",
+                to_line: "Ask for their new card · no private note yet",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1695,7 +1715,7 @@ Views {
                 chain: Ended,
                 stopped: false,
                 line: "Words not compared · The server shows their notebook as closed",
-                to_line: "New card not compared · no private note yet",
+                to_line: "Ask for their new card · no private note yet",
             },
             NbkContactRow {
                 person: NbkPerson {
@@ -1959,6 +1979,7 @@ Views {
             refused_short_len: 0,
             back_button: "",
             text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",

@@ -1363,6 +1363,11 @@ Views {
         },
         refused_short_len: 0,
         private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1380,7 +1385,7 @@ Views {
             with_earlier_key: true,
         },
         what_line_len: 50,
-        what_detail: "It uses the key of an earlier note again: whoever gets that key or opens that note can read this one too. Anyone can still see that this notebook sent something to an address, and when.",
+        what_detail: "Anyone can still see that this notebook sent something to an address, and when.",
         text_from: OpenedAgain,
         text_label: "Your note",
         text: <redacted, 43 bytes>,
@@ -1518,6 +1523,7 @@ Views {
         refused_short_len: 0,
         back_button: "",
         text_missing: "",
+        what_text_len: 105,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1541,7 +1547,7 @@ Views {
                 password: false,
             },
         ),
-        what_line: "Private note",
+        what_line_len: 19,
         old_fee: Some(
             632,
         ),
@@ -1618,6 +1624,12 @@ Views {
         fee_hint: "At least 3 sat/vB. It is 2 sat/vB now.",
         costs_title: "New cost: 632 sats more",
         back_button: "",
+        speed_rates: [
+            NbkSpeedRate {
+                speed: Fast,
+                per_kvb: 4000,
+            },
+        ],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1986,6 +1998,7 @@ Views {
             refused_short_len: 0,
             back_button: "",
             text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",

@@ -63,6 +63,7 @@ import com.byteapps.graffito.ui.secretKeyboard
 import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkAddressRefused
 import uniffi.graffito_shell.NbkAsk
 import uniffi.graffito_shell.NbkBringCard
 import uniffi.graffito_shell.NbkContactsView
@@ -243,7 +244,7 @@ private val SATS_SAVER = OfThisProcess("")
 
 /** Who gets it: those who are chosen with what they get, the contacts, and an address. Each change is the shell's at once. */
 @Composable
-private fun RecipientsSheet(view: NbkWriteView, contacts: NbkContactsView, send: (NbkAction) -> Unit, onClose: () -> Unit) = NbkSheet("To", onClose) {
+private fun RecipientsSheet(view: NbkWriteView, contacts: NbkContactsView, send: (NbkAction) -> Unit, onClose: () -> Unit) = NbkSheet("To", onClose, secret = true) {
     if (view.recipients.isEmpty()) Text("Nobody. A note to yourself.", style = MaterialTheme.typography.bodyLarge)
     for (one in view.recipients) key(one.key) { ChosenRecipient(one, send) }
     val why = view.refused
@@ -264,7 +265,7 @@ private fun RecipientsSheet(view: NbkWriteView, contacts: NbkContactsView, send:
         }
     }
     HorizontalDivider()
-    AddressField(view.recipients.map { it.key }, send)
+    AddressField(view.recipients, view.addressRefused, send)
     TextButton(onClose, Modifier.align(Alignment.End).heightIn(min = 48.dp)) { Text("Done") }
 }
 
@@ -285,20 +286,35 @@ private fun ChosenRecipient(one: NbkRecipient, send: (NbkAction) -> Unit) = Colu
     )
 }
 
-/** An address. What is typed or pasted here can be a key by mistake, so it is kept as a secret, and goes once it was taken. */
+/**
+ * An address. What is typed or pasted here can be a key by mistake, so it is kept as a secret, and goes once it was
+ * taken. [refused] is of the one that was given last: it stands here until what is typed changes, and not after the sheet was closed.
+ */
 @Composable
-private fun AddressField(recipients: List<String>, send: (NbkAction) -> Unit) {
+private fun AddressField(recipients: List<NbkRecipient>, refused: NbkAddressRefused, send: (NbkAction) -> Unit) {
     var typed by remember { mutableStateOf(TextFieldValue()) }
-    var given by remember { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(recipients) { if (given != null && given != recipients) { typed = TextFieldValue(); given = null } }
-    WithSensitiveToolbar(true, { typed }, { typed = it }) {
+    // Who was there when what stands here was given: only another address than theirs shows that it was taken. Null once it was changed.
+    var before by remember { mutableStateOf<Set<String>?>(null) }
+    var seen by remember { mutableStateOf(refused.count) }
+    // Not a function: see [NbkWriteScreen].
+    val type = { value: TextFieldValue ->
+        if (value.text != typed.text) { seen = refused.count; before = null }
+        typed = value
+    }
+    LaunchedEffect(recipients) {
+        val there = before ?: return@LaunchedEffect
+        if (recipients.any { it.person == null && it.key !in there }) type(TextFieldValue())
+    }
+    val why = if (refused.count != seen) refused.text else ""
+    WithSensitiveToolbar(true, { typed }, type) {
         OutlinedTextField(
-            typed, { typed = it }, Modifier.fillMaxWidth(), label = { Text("Bitcoin address") }, maxLines = 4,
+            typed, type, Modifier.fillMaxWidth(), label = { Text("Bitcoin address") }, maxLines = 4,
+            isError = why.isNotEmpty(), supportingText = why.takeIf { it.isNotEmpty() }?.let { { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) } },
             keyboardOptions = secretKeyboard(),
         )
     }
     OutlinedButton(
-        { given = recipients; send(NbkAction.AddAddress(RedactedSecret(typed.text.trim()))) }, Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_ADD_ADDRESS), enabled = typed.text.isNotBlank(),
+        { before = recipients.map { it.key }.toSet(); send(NbkAction.AddAddress(RedactedSecret(typed.text.trim()))) }, Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_ADD_ADDRESS), enabled = typed.text.isNotBlank(),
     ) { Text("Add address") }
 }
 
@@ -314,7 +330,7 @@ private fun OptionsSheet(view: NbkWriteView, send: (NbkAction) -> Unit, onClose:
     Text("Network fee", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
     val why = view.refused
     val refusal = if (why is NbkRefused.FeeTooLow || why is NbkRefused.AmountsTooHigh) view.refusedNotice.text else ""
-    NbkFeeChoice(NbkFeeSpeed.entries, view.feeSpeed, view.costs.feePerKvb, "", refusal, send)
+    NbkFeeChoice(NbkFeeSpeed.entries, view.feeSpeed, view.speedRates, view.costs.feePerKvb, "", refusal, send)
     if (view.passwordState != NbkPasswordState.OFF) {
         Text("Strength of the password lock", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         Column(Modifier.selectableGroup()) {

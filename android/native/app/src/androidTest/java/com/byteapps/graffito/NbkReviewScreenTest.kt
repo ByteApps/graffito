@@ -66,7 +66,7 @@ class NbkReviewScreenTest : NbkLargeFontTest() {
             val v = launch("nbk-review$name")
             val r = v.review
             rule.onNodeWithText(r.sendButton).assertIsDisplayed()
-            for (fact in listOf(r.ofText, r.whatLine, r.whatDetail, r.textLabel, r.text.reveal(), r.textMissing, r.permanent, r.firstNote.text, r.bringsCardText, r.stays.text, r.afterText, r.detailsLine)) has(fact)
+            for (fact in listOf(r.ofText, r.whatLine, r.whatText, r.whatDetail, r.textLabel, r.text.reveal(), r.textMissing, r.permanent, r.firstNote.text, r.bringsCardText, r.stays.text, r.afterText, r.detailsLine)) has(fact)
             for (line in r.costs.lines) { has(line.label); has(line.amount); has(line.detail) }
             for (warning in r.warnings) { has(warning.title); has(warning.text) }
             s.press(tag(Ids.NBK_DETAILS))
@@ -162,7 +162,7 @@ class NbkReviewScreenTest : NbkLargeFontTest() {
         val taken = launch("nbk-sent")
         has(taken.sent.title); has(taken.sent.text)
         for (paid in taken.sent.paid) has(paid.line)
-        has("Private note to Ana. Only you and Ana can read it.")
+        has("Private note to Ana")
         sends(NbkAction.Faster(taken.sent.id)) {
             s.reach(tag(Ids.NBK_FASTER))
             rule.onNodeWithTag(Ids.NBK_FASTER).settledClick(rule)
@@ -189,20 +189,27 @@ class NbkReviewScreenTest : NbkLargeFontTest() {
         assertEquals(v.faster.speeds.size, s.count(Ids.NBK_FEE_SPEED))
         for (no in listOf("Economy", "Normal")) assertEquals(no, 0, rule.onAllNodes(tag(Ids.NBK_FEE_SPEED) and hasText(no)).fetchSemanticsNodes().size)
         s.tap(tag(Ids.NBK_FEE_SPEED) and hasText("Custom"), NbkAction.FeeSpeed(NbkFeeSpeed.CUSTOM))
+        assertEquals(1, rule.onAllNodes(tag(Ids.NBK_FEE_SPEED) and hasText("Fast") and hasText("4 sat/vB")).fetchSemanticsNodes().size)
         s.show(v.copy(faster = v.faster.copy(feeSpeed = NbkFeeSpeed.CUSTOM)))
+        rule.onNode(tag(Ids.NBK_FEE_SPEED) and hasText("Fast") and hasText("4 sat/vB")).assertExists()
         has("At least 3 sat/vB. It is 2 sat/vB now.")
         sends(NbkAction.FeeRate(6_000uL)) { rule.onNodeWithTag(Ids.NBK_FEE_RATE).performTextReplacement("6") }
         sends(NbkAction.ReviewNote) { rule.onNodeWithTag(Ids.NBK_REVIEW_NOTE).performTouchInput { doubleClick() } }
         assertLastIsFree(hasText("The new total replaces the old one. You do not pay both."))
         val low = launch("nbk-faster-too-low")
-        has(low.faster.refusedNotice.title); has(low.faster.refusedNotice.text)
+        assertEquals("it stands at the field and at the button", 0, s.count(Ids.NBK_STATUS))
         rule.onNode(tag(Ids.NBK_REFUSED) and hasText("Choose at least 3 sat/vB.")).assertIsDisplayed()
         rule.onNodeWithTag(Ids.NBK_REVIEW_NOTE).assertIsNotEnabled()
         rule.onNode(tag(Ids.NBK_FEE_RATE) and hasText("2")).assertExists()
         has("At least 3 sat/vB. It is 2 sat/vB now.")
+        // What was typed for another note does not stay.
+        rule.onNodeWithTag(Ids.NBK_FEE_RATE).performTextReplacement("9")
+        s.show(low.copy(faster = low.faster.copy(id = "ab".repeat(32))))
+        rule.onNode(tag(Ids.NBK_FEE_RATE) and hasText("2")).assertExists()
         for (name in listOf("nbk-faster-in-a-block", "nbk-faster-not-the-newest")) {
             val no = launch(name)
-            has(no.faster.refusedNotice.title); has(no.faster.refusedNotice.text); has(no.faster.whatLine)
+            has(no.faster.refusedNotice.title); has(no.faster.refusedNotice.text)
+            assertEquals("$name: a card with nothing but a title", 0, rule.onAllNodes(hasText(no.faster.whatLine), useUnmergedTree = true).fetchSemanticsNodes().size)
             assertEquals("$name: nothing to choose", 0, s.count(Ids.NBK_FEE_SPEED) + s.count(Ids.NBK_COST) + s.count(Ids.NBK_REVIEW_NOTE))
             rule.onNodeWithText("Back to notebook").assertIsDisplayed()
             s.tapSending(tag(Ids.NBK_GO_BACK), Action.Ui(UiAction.NavBack))

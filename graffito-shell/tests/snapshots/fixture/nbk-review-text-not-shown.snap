@@ -1363,6 +1363,11 @@ Views {
         },
         refused_short_len: 0,
         private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1379,8 +1384,8 @@ Views {
             password: true,
             with_earlier_key: true,
         },
-        what_line_len: 78,
-        what_detail: "It uses the key of an earlier note again: whoever gets that key or opens that note needs only the password to read this one. Anyone can still see that this notebook sent something to an address, and when.",
+        what_line_len: 37,
+        what_detail: "Anyone can still see that this notebook sent something to an address, and when.",
         text_from: NotShown,
         text_label: "",
         text: <redacted, 0 bytes>,
@@ -1518,6 +1523,7 @@ Views {
         refused_short_len: 0,
         back_button: "",
         text_missing: "The text is not shown here. It is locked with its password, which Graffito does not keep. It is the same text as before.",
+        what_text_len: 182,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1541,7 +1547,7 @@ Views {
                 password: true,
             },
         ),
-        what_line: "Private note",
+        what_line_len: 19,
         old_fee: Some(
             666,
         ),
@@ -1618,6 +1624,12 @@ Views {
         fee_hint: "At least 3 sat/vB. It is 2 sat/vB now.",
         costs_title: "New cost: 666 sats more",
         back_button: "",
+        speed_rates: [
+            NbkSpeedRate {
+                speed: Fast,
+                per_kvb: 4000,
+            },
+        ],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1986,6 +1998,7 @@ Views {
             refused_short_len: 0,
             back_button: "",
             text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -2059,4 +2072,4 @@ cost: "Network fee"
 cost: "Sent to Ana"
 cost: "Total"
 cost: "Stays in your notebook"
-says: "Private note to Ana. Only you and Ana can read it. They need the password too."
+says: "Private note to Ana, with a password."

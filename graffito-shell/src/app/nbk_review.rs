@@ -265,6 +265,8 @@ pub(super) struct Beside {
     /// The highest block that the scan has something in.
     pub highest: Option<u64>,
     pub brings_card: bool,
+    /// What of the fee is for that card. `None`: not known.
+    pub card_fee: Option<u64>,
     /// Whether an earlier own transaction paid this script.
     pub paid_before: Vec<Vec<u8>>,
     /// The owner pays in place of something that was lost and may still arrive.
@@ -322,12 +324,17 @@ pub(super) fn page(made: &send::Prepared, beside: Beside) -> NbkReviewView {
     };
     let brings_card = if beside.brings_card { NbkGoesAlong::OwnCard } else { NbkGoesAlong::Nothing };
     let after = after(made.after());
+    let mut costs = text::costs(facts.fee(), facts.fee_per_kvb(), &to, Some(theirs), facts.leaving(), Some(beside.has));
+    if beside.brings_card {
+        text::card_in_the_fee(&mut costs, NbkBringCard::Chosen { extra: beside.card_fee });
+    }
     let mut page = NbkReviewView {
         number: beside.number,
         name: beside.name,
         of_text: text::of_text(&beside.of),
         id: facts.txid().into(),
         what_line: text::what_line(&is, &to),
+        what_text: text::what_text(&is, &to),
         what_detail: text::what_detail(&is),
         text_missing: text::text_missing(&is, &beside.of, text_from),
         text_from,
@@ -409,6 +416,15 @@ pub(super) fn stays(of: &pay::Stays) -> NbkStays {
     let coins: Vec<_> = of.coins().iter().map(|(coin, why)| NbkStayingCoin { sats: coin.sats, why: why_stays(*why) }).collect();
     let being_spent = coins.iter().any(|coin| coin.why == NbkWhyStays::BeingSpent);
     NbkStays { sats: of.sats(), coins, text: text::stays_text(of.sats(), being_spent) }
+}
+
+/// What the page after sending calls it.
+pub(super) fn sent_line(review: &NbkReviewView) -> String {
+    match &review.what {
+        NbkWhat::ToContacts { .. } => text::private_note_to(&review.outputs.iter().filter_map(named).collect::<Vec<_>>()),
+        NbkWhat::Myself { .. } => text::PRIVATE_NOTE_TO_YOURSELF.into(),
+        _ => review.what_line.clone(),
+    }
 }
 
 /// Whom the reviewed bytes pay, for the page after sending.

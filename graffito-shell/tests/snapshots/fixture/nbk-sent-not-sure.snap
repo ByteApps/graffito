@@ -1363,6 +1363,11 @@ Views {
         },
         refused_short_len: 0,
         private_off_len: 0,
+        address_refused: NbkAddressRefused {
+            count: 0,
+            text: "",
+        },
+        speed_rates: [],
     },
     nbk_review: NbkReviewView {
         number: 0,
@@ -1426,6 +1431,7 @@ Views {
         refused_short_len: 0,
         back_button: "",
         text_missing: "",
+        what_text_len: 0,
     },
     nbk_sent: NbkSentView {
         number: 0,
@@ -1454,14 +1460,14 @@ Views {
         text: "The server did not answer. This notebook waits until you send it again. That uses the same bitcoin, so only one of the two can count.",
         again_button: "Send again",
         faster_button: "",
-        what_line_len: 50,
+        what_line_len: 19,
     },
     nbk_faster: NbkFasterView {
         number: 0,
         name: "",
         id: "",
         what: None,
-        what_line: "",
+        what_line_len: 0,
         old_fee: None,
         old_fee_per_kvb: None,
         least_per_kvb: None,
@@ -1490,6 +1496,7 @@ Views {
         fee_hint: "",
         costs_title: "",
         back_button: "",
+        speed_rates: [],
     },
     nbk_own_card: NbkOwnCardView {
         number: 0,
@@ -1858,6 +1865,7 @@ Views {
             refused_short_len: 0,
             back_button: "",
             text_missing: "",
+            what_text_len: 0,
         },
         contacts_see: None,
         contacts_see_text: "",
@@ -1919,4 +1927,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-says: "Private note to Ana. Only you and Ana can read it."
+says: "Private note to Ana"

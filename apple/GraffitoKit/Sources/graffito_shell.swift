@@ -4315,6 +4315,78 @@ public func FfiConverterTypeNbkAddContactView_lift(_ buf: RustBuffer) throws -> 
 }
 
 
+/**
+ * Why the address that was given last was not taken. It is about that one alone: the note without it can be
+ * reviewed. The client shows it until what is typed there changes or the field is closed.
+ */
+public struct NbkAddressRefused: Equatable, Hashable {
+    /**
+     * How many were refused since the page was opened. Another number is another refusal, also with the
+     * same text.
+     */
+    public var count: UInt32
+    /**
+     * Without what was typed. Empty: the last one was taken, or none was given.
+     */
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * How many were refused since the page was opened. Another number is another refusal, also with the
+         * same text.
+         */count: UInt32, 
+        /**
+         * Without what was typed. Empty: the last one was taken, or none was given.
+         */text: String) {
+        self.count = count
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkAddressRefused: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkAddressRefused: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkAddressRefused {
+        return
+            try NbkAddressRefused(
+                count: FfiConverterUInt32.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkAddressRefused, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.count, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkAddressRefused_lift(_ buf: RustBuffer) throws -> NbkAddressRefused {
+    return try FfiConverterTypeNbkAddressRefused.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkAddressRefused_lower(_ value: NbkAddressRefused) -> RustBuffer {
+    return FfiConverterTypeNbkAddressRefused.lower(value)
+}
+
+
 public struct NbkAnswerButton: Equatable, Hashable {
     public var answer: NbkAnswer
     public var label: String
@@ -6138,6 +6210,11 @@ public struct NbkFasterView: Equatable, Hashable {
      * cannot be raised at all. Then there are no speeds and no costs. It does what back does.
      */
     public var backButton: String
+    /**
+     * What each of `speeds` is, without `Custom`. That of `fee_speed` is what was chosen, and no later
+     * answer of a server changes it.
+     */
+    public var speedRates: [NbkSpeedRate]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6173,7 +6250,11 @@ public struct NbkFasterView: Equatable, Hashable {
         /**
          * "Back to notebook": the main button in place of `review_button`, on, when the fee of this one
          * cannot be raised at all. Then there are no speeds and no costs. It does what back does.
-         */backButton: String) {
+         */backButton: String, 
+        /**
+         * What each of `speeds` is, without `Custom`. That of `fee_speed` is what was chosen, and no later
+         * answer of a server changes it.
+         */speedRates: [NbkSpeedRate]) {
         self.number = number
         self.name = name
         self.id = id
@@ -6195,6 +6276,7 @@ public struct NbkFasterView: Equatable, Hashable {
         self.feeHint = feeHint
         self.costsTitle = costsTitle
         self.backButton = backButton
+        self.speedRates = speedRates
     }
 
     
@@ -6233,7 +6315,8 @@ public struct FfiConverterTypeNbkFasterView: FfiConverterRustBuffer {
                 speeds: FfiConverterSequenceTypeNbkFeeSpeed.read(from: &buf), 
                 feeHint: FfiConverterString.read(from: &buf), 
                 costsTitle: FfiConverterString.read(from: &buf), 
-                backButton: FfiConverterString.read(from: &buf)
+                backButton: FfiConverterString.read(from: &buf), 
+                speedRates: FfiConverterSequenceTypeNbkSpeedRate.read(from: &buf)
         )
     }
 
@@ -6259,6 +6342,7 @@ public struct FfiConverterTypeNbkFasterView: FfiConverterRustBuffer {
         FfiConverterString.write(value.feeHint, into: &buf)
         FfiConverterString.write(value.costsTitle, into: &buf)
         FfiConverterString.write(value.backButton, into: &buf)
+        FfiConverterSequenceTypeNbkSpeedRate.write(value.speedRates, into: &buf)
     }
 }
 
@@ -8232,7 +8316,8 @@ public struct NbkRecipient: Equatable, Hashable {
      */
     public var usedBefore: Bool
     /**
-     * "No contact card · the note would be public". Empty: there is one.
+     * "No contact card · the note would be public", or for a contact whose card is not used any more
+     * "Ask for their new card · no private note yet". Empty: there is one.
      */
     public var cardText: String
 
@@ -8255,7 +8340,8 @@ public struct NbkRecipient: Equatable, Hashable {
          * This address was paid before.
          */usedBefore: Bool, 
         /**
-         * "No contact card · the note would be public". Empty: there is one.
+         * "No contact card · the note would be public", or for a contact whose card is not used any more
+         * "Ask for their new card · no private note yet". Empty: there is one.
          */cardText: String) {
         self.key = key
         self.person = person
@@ -8602,7 +8688,7 @@ public struct NbkReviewView: Equatable, Hashable {
      */
     public var whatLine: String
     /**
-     * Who else could read it, and what strangers see of it.
+     * What strangers see of it.
      */
     public var whatDetail: String
     public var textFrom: NbkTextFrom
@@ -8637,7 +8723,7 @@ public struct NbkReviewView: Equatable, Hashable {
      */
     public var first: NbkFirstNote
     /**
-     * Why the first private note to somebody costs more, and what that means later. Empty for
+     * Why it costs more than a later one, and what that means for those. Empty for
      * `NbkFirstNote::No`.
      */
     public var firstNote: NbkNotice
@@ -8686,6 +8772,11 @@ public struct NbkReviewView: Equatable, Hashable {
      * `NbkTextFrom::NotShown`; for a new one nothing can be sent then.
      */
     public var textMissing: String
+    /**
+     * Between `what_line` and `what_detail`, as large as the rest of the page: who can read it if it has a
+     * password, and who else could because a key is used again. Empty: `what_line` says all of it.
+     */
+    public var whatText: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8706,7 +8797,7 @@ public struct NbkReviewView: Equatable, Hashable {
          * "Private note to Ana. Only you and Ana can read it."
          */whatLine: String, 
         /**
-         * Who else could read it, and what strangers see of it.
+         * What strangers see of it.
          */whatDetail: String, textFrom: NbkTextFrom, 
         /**
          * "Your note" or "Anyone will see exactly this".
@@ -8728,7 +8819,7 @@ public struct NbkReviewView: Equatable, Hashable {
          * Not from the bytes: it is what the builder was asked.
          */first: NbkFirstNote, 
         /**
-         * Why the first private note to somebody costs more, and what that means later. Empty for
+         * Why it costs more than a later one, and what that means for those. Empty for
          * `NbkFirstNote::No`.
          */firstNote: NbkNotice, 
         /**
@@ -8762,7 +8853,11 @@ public struct NbkReviewView: Equatable, Hashable {
         /**
          * Why the text is not there, and what it is all the same. Set exactly for a note with
          * `NbkTextFrom::NotShown`; for a new one nothing can be sent then.
-         */textMissing: String) {
+         */textMissing: String, 
+        /**
+         * Between `what_line` and `what_detail`, as large as the rest of the page: who can read it if it has a
+         * password, and who else could because a key is used again. Empty: `what_line` says all of it.
+         */whatText: String) {
         self.number = number
         self.name = name
         self.showsPrivateText = showsPrivateText
@@ -8798,6 +8893,7 @@ public struct NbkReviewView: Equatable, Hashable {
         self.refusedShort = refusedShort
         self.backButton = backButton
         self.textMissing = textMissing
+        self.whatText = whatText
     }
 
     
@@ -8850,7 +8946,8 @@ public struct FfiConverterTypeNbkReviewView: FfiConverterRustBuffer {
                 question: FfiConverterTypeNbkQuestion.read(from: &buf), 
                 refusedShort: FfiConverterString.read(from: &buf), 
                 backButton: FfiConverterString.read(from: &buf), 
-                textMissing: FfiConverterString.read(from: &buf)
+                textMissing: FfiConverterString.read(from: &buf), 
+                whatText: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8890,6 +8987,7 @@ public struct FfiConverterTypeNbkReviewView: FfiConverterRustBuffer {
         FfiConverterString.write(value.refusedShort, into: &buf)
         FfiConverterString.write(value.backButton, into: &buf)
         FfiConverterString.write(value.textMissing, into: &buf)
+        FfiConverterString.write(value.whatText, into: &buf)
     }
 }
 
@@ -9067,8 +9165,8 @@ public struct NbkSentView: Equatable, Hashable {
      */
     public var fasterButton: String
     /**
-     * What was reviewed: "Private note to Ana. Only you and Ana can read it." Empty: it is no note, or
-     * Graffito is locked.
+     * What was reviewed: "Private note to Ana". Who could read it was said on the review. Empty: it is no
+     * note, or Graffito is locked.
      */
     public var whatLine: String
 
@@ -9088,8 +9186,8 @@ public struct NbkSentView: Equatable, Hashable {
          * "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
          */fasterButton: String, 
         /**
-         * What was reviewed: "Private note to Ana. Only you and Ana can read it." Empty: it is no note, or
-         * Graffito is locked.
+         * What was reviewed: "Private note to Ana". Who could read it was said on the review. Empty: it is no
+         * note, or Graffito is locked.
          */whatLine: String) {
         self.number = number
         self.name = name
@@ -9162,6 +9260,69 @@ public func FfiConverterTypeNbkSentView_lift(_ buf: RustBuffer) throws -> NbkSen
 #endif
 @Sendable public func FfiConverterTypeNbkSentView_lower(_ value: NbkSentView) -> RustBuffer {
     return FfiConverterTypeNbkSentView.lower(value)
+}
+
+
+/**
+ * What a speed costs now.
+ */
+public struct NbkSpeedRate: Equatable, Hashable {
+    public var speed: NbkFeeSpeed
+    /**
+     * Sats for 1,000 vB.
+     */
+    public var perKvb: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(speed: NbkFeeSpeed, 
+        /**
+         * Sats for 1,000 vB.
+         */perKvb: UInt64) {
+        self.speed = speed
+        self.perKvb = perKvb
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkSpeedRate: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkSpeedRate: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkSpeedRate {
+        return
+            try NbkSpeedRate(
+                speed: FfiConverterTypeNbkFeeSpeed.read(from: &buf), 
+                perKvb: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkSpeedRate, into buf: inout [UInt8]) {
+        FfiConverterTypeNbkFeeSpeed.write(value.speed, into: &buf)
+        FfiConverterUInt64.write(value.perKvb, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkSpeedRate_lift(_ buf: RustBuffer) throws -> NbkSpeedRate {
+    return try FfiConverterTypeNbkSpeedRate.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkSpeedRate_lower(_ value: NbkSpeedRate) -> RustBuffer {
+    return FfiConverterTypeNbkSpeedRate.lower(value)
 }
 
 
@@ -9935,7 +10096,7 @@ public struct NbkWriteView: Equatable, Hashable {
      */
     public var readersDetail: String
     /**
-     * "Ask for their card". Empty: not offered.
+     * "Ask for their card". Empty: not offered, as long as `NbkAction::AskForCard` does nothing.
      */
     public var askCardButton: String
     /**
@@ -10000,6 +10161,14 @@ public struct NbkWriteView: Equatable, Hashable {
      * can be.
      */
     public var privateOff: String
+    /**
+     * Beside the field of an address.
+     */
+    public var addressRefused: NbkAddressRefused
+    /**
+     * What each speed is now, without `Custom`. Empty: no server has said it.
+     */
+    public var speedRates: [NbkSpeedRate]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10019,7 +10188,7 @@ public struct NbkWriteView: Equatable, Hashable {
          * Why it cannot be private. Empty: it can, or nothing was chosen.
          */readersDetail: String, 
         /**
-         * "Ask for their card". Empty: not offered.
+         * "Ask for their card". Empty: not offered, as long as `NbkAction::AskForCard` does nothing.
          */askCardButton: String, 
         /**
          * `Clear` comes with an empty `text`, `password` and `password_again`: see [`Self::lock`].
@@ -10061,7 +10230,13 @@ public struct NbkWriteView: Equatable, Hashable {
         /**
          * "You do not have Ben’s contact card.": beside "Private" while that cannot be chosen. Empty: it
          * can be.
-         */privateOff: String) {
+         */privateOff: String, 
+        /**
+         * Beside the field of an address.
+         */addressRefused: NbkAddressRefused, 
+        /**
+         * What each speed is now, without `Custom`. Empty: no server has said it.
+         */speedRates: [NbkSpeedRate]) {
         self.number = number
         self.name = name
         self.showsPrivateText = showsPrivateText
@@ -10091,6 +10266,8 @@ public struct NbkWriteView: Equatable, Hashable {
         self.question = question
         self.refusedShort = refusedShort
         self.privateOff = privateOff
+        self.addressRefused = addressRefused
+        self.speedRates = speedRates
     }
 
     
@@ -10137,7 +10314,9 @@ public struct FfiConverterTypeNbkWriteView: FfiConverterRustBuffer {
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
                 question: FfiConverterTypeNbkQuestion.read(from: &buf), 
                 refusedShort: FfiConverterString.read(from: &buf), 
-                privateOff: FfiConverterString.read(from: &buf)
+                privateOff: FfiConverterString.read(from: &buf), 
+                addressRefused: FfiConverterTypeNbkAddressRefused.read(from: &buf), 
+                speedRates: FfiConverterSequenceTypeNbkSpeedRate.read(from: &buf)
         )
     }
 
@@ -10171,6 +10350,8 @@ public struct FfiConverterTypeNbkWriteView: FfiConverterRustBuffer {
         FfiConverterTypeNbkQuestion.write(value.question, into: &buf)
         FfiConverterString.write(value.refusedShort, into: &buf)
         FfiConverterString.write(value.privateOff, into: &buf)
+        FfiConverterTypeNbkAddressRefused.write(value.addressRefused, into: &buf)
+        FfiConverterSequenceTypeNbkSpeedRate.write(value.speedRates, into: &buf)
     }
 }
 
@@ -20839,7 +21020,8 @@ public func FfiConverterTypeNbkFields_lift(_ buf: RustBuffer) throws -> NbkField
 
 
 /**
- * Whether it is the first private note to somebody, which carries the key for later ones.
+ * Whether it carries the key for later private notes to somebody: the first one does, one with the own
+ * contact card, and one that renews the key.
  */
 
 public enum NbkFirstNote: Equatable, Hashable {
@@ -32519,6 +32701,31 @@ fileprivate struct FfiConverterSequenceTypeNbkRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNbkRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkSpeedRate: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkSpeedRate]
+
+    public static func write(_ value: [NbkSpeedRate], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkSpeedRate.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkSpeedRate] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkSpeedRate]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkSpeedRate.read(from: &buf))
         }
         return seq
     }

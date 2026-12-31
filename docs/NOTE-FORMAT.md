@@ -1222,9 +1222,9 @@ has opened the setup note, and whoever got `P` in another way.
   `copy_secret`, another `P` or a tag; make a public note of the sender, a step of its chain or a card; spend a coin; change
   a note that is there; or put their own `P` in the place of this one.
 
-The app has to tell the user, in plain words: "Later notes to this contact are cheaper because they reuse one key from your
-first note. If someone else gets that key or opens that first note, they can read all notes to this contact until the key is
-renewed. Renewing does not help if they have your recovery phrase or your contact's."
+The app has to tell the user, in plain words, at each note that carries a key: "Later notes to Ana reuse one key from this
+note. If someone else gets that key or opens this note, they can read all later notes to Ana until the key is renewed."
+Renewing does not help if they have your recovery phrase or your contact's.
 
 **What an observer sees:** `FF 01 05` says that an earlier note to the same mailbox carried a key. How often a key is renewed
 can be seen too. **Post-quantum:** a later note uses only symmetric functions, so it is as safe as the X-Wing ciphertext of

@@ -1,0 +1,1 @@
+- 2026-12-31: The pages after the review said who alone can read a note, without what the review says about a key that is used again. Rule: that sentence stands only where the rest of it stands too. Gate: `only_the_review_says_who_can_read_a_note` (`graffito-shell/tests/nbk_views.rs`).

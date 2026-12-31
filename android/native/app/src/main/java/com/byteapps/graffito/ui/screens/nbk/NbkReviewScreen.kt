@@ -133,6 +133,7 @@ private fun Making() = Row(
 @Composable
 private fun What(view: NbkReviewView, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
     NbkIconLine(icon, view.whatLine, MaterialTheme.typography.titleLarge.forNames(), Modifier.testTag(Ids.NBK_WHAT).semantics(mergeDescendants = true) { heading() })
+    if (view.whatText.isNotEmpty()) Text(view.whatText, style = MaterialTheme.typography.bodyMedium)
     if (view.whatDetail.isNotEmpty()) Text(view.whatDetail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 

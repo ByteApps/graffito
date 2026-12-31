@@ -10,7 +10,7 @@ use app_core::notes_core::address::Recipient;
 use app_core::notes_core::note_format::build::{dust_limit, FeeRate};
 use app_core::notes_core::note_format::card::Card;
 
-use super::super::nbk_review::{cost, high_fee, of_the_bitcoin, paid, sent, short};
+use super::super::nbk_review::{cost, high_fee, of_the_bitcoin, paid, sent, sent_line, short};
 use super::super::nbk_work::{Draft, Make, Priced, Rates, Wanted, Whom};
 use super::*;
 use crate::copy::notebooks::{name_server, notice_names_server};
@@ -26,8 +26,10 @@ pub(super) struct Person {
     pub number: u32,
     pub name: String,
     pub card: Option<Card>,
-    /// There is a new card, and it is not used before the owner has compared it.
+    /// The card is not used before the owner has compared a new one.
     pub to_compare: bool,
+    /// With it: there is no new one yet, so the owner has to ask for it first.
+    pub to_ask: bool,
 }
 
 impl Person {
@@ -51,6 +53,9 @@ struct Chosen {
     line: String,
     sats: u64,
 }
+
+/// Each speed that has a rate now.
+const SPEEDS: [NbkFeeSpeed; 3] = [NbkFeeSpeed::Economy, NbkFeeSpeed::Normal, NbkFeeSpeed::Fast];
 
 /// The fee that the owner chose.
 #[derive(Clone, Copy, Default)]
@@ -101,7 +106,9 @@ struct Writing {
     ask: NbkAsk,
     /// The lost ones that `NbkAsk::PayAgain` is about: a yes is about these, and no later one.
     asked: Vec<Txid>,
-    /// Why the last recipient was not taken, or the last review not made. Until the next change, or
+    /// How many addresses were not taken, and why the last one was not.
+    addresses_refused: NbkAddressRefused,
+    /// Why the last contact was not taken, or the last review not made. Until the next change, or
     /// the next review if [`NbkRefused::needs_a_change`] says that this one can be asked for again.
     refused: Option<NbkRefused>,
     /// Goes up with every change.
@@ -114,8 +121,12 @@ struct Writing {
 struct Raising {
     number: u32,
     id: Txid,
-    /// `None`: the owner chose none yet ([`Raising::chosen`]).
+    /// `None`: there was none on the page yet, and the owner chose none ([`Raising::chosen`]). Once there is
+    /// one it stays, with its [`Self::rate`], whatever a server says later: the tap on "Review higher
+    /// fee" is about what the page shows.
     fee: Option<Fee>,
+    /// Of `fee`. `None` with a `fee`: none that is taken.
+    rate: Option<FeeRate>,
     before: Option<Result<Before, NbkRefused>>,
     /// As [`Writing::refused`].
     refused: Option<NbkRefused>,
@@ -289,6 +300,7 @@ impl Writing {
             fee: Fee::default(),
             ask: NbkAsk::Nothing,
             asked: Vec::new(),
+            addresses_refused: NbkAddressRefused::default(),
             refused: None,
             version: 0,
             priced: None,
@@ -312,16 +324,16 @@ impl Writing {
         (self.password, self.again) = Default::default();
     }
 
-    fn add(&mut self, contact: Option<u32>, script: Vec<u8>, line: String, card: NbkHasCard) {
+    /// False: they are there already.
+    fn add(&mut self, contact: Option<u32>, script: Vec<u8>, line: String, card: NbkHasCard) -> bool {
         if self.to.iter().any(|to| to.script == script || (contact.is_some() && to.contact == contact)) {
-            self.refused = Some(NbkRefused::Recipients);
-            return;
+            return false;
         }
         self.keys += 1;
         let sats = dust_limit(&script);
         self.to.push(Chosen { key: format!("r{}", self.keys), contact, script, line, sats });
         if self.readers == NbkReaders::Everyone {
-            return;
+            return true;
         }
         let nothing_yet = self.text.is_empty() && !self.password_on && !self.wants_private && self.to.len() == 1;
         // Whose card has to be compared can still get a private note, and not before that. So the page
@@ -334,6 +346,12 @@ impl Writing {
             // It stays private, and the owner says what becomes of it.
             (self.readers, self.ask) = (NbkReaders::Contacts, NbkAsk::NoLongerPrivate);
         }
+        true
+    }
+
+    fn refuse_address(&mut self, why: &str) {
+        self.addresses_refused.count += 1;
+        self.addresses_refused.text = why.into();
     }
 
     fn remove(&mut self, goes: impl Fn(&Chosen) -> bool) {
@@ -422,16 +440,24 @@ impl State {
             NbkAction::AddContact(contact) => {
                 if let Some(person) = writes.person(Some(contact)) {
                     // Only somebody with a card has an address here.
-                    match &person.card {
-                        Some(card) => page.add(Some(contact), card.mailbox_script(), person.name.clone(), person.has_card()),
-                        None => page.refused = Some(NbkRefused::Recipients),
+                    let added = person.card.as_ref().is_some_and(|card| {
+                        page.add(Some(contact), card.mailbox_script(), person.name.clone(), person.has_card())
+                    });
+                    if !added {
+                        page.refused = Some(NbkRefused::Recipients);
                     }
                 }
             }
             NbkAction::AddAddress(typed) => match Recipient::parse(network, typed.as_str()) {
-                Ok(to) => page.add(None, to.spk, short(&to.address), NbkHasCard::No),
+                // Said beside its field and not of the draft, which can be reviewed without it.
+                Ok(to) => {
+                    page.addresses_refused.text.clear();
+                    if !page.add(None, to.spk, short(&to.address), NbkHasCard::No) {
+                        page.refuse_address(text::ADDRESS_IS_THERE);
+                    }
+                }
                 // Without what was typed: that can be a key.
-                Err(_) => page.refused = Some(NbkRefused::Recipients),
+                Err(_) => page.refuse_address(text::ADDRESS_NOT_USABLE),
             },
             NbkAction::RemoveRecipient(key) => page.remove(|to| to.key == key),
             NbkAction::RecipientSats(key, sats) => {
@@ -475,6 +501,7 @@ impl State {
                     if let (NbkFeeSpeed::Custom, None, Some(Ok(before))) = (fee.speed, fee.per_kvb, &raising.before) {
                         fee.per_kvb = Some(before.least);
                     }
+                    raising.rate = fee.rate(writes.rates);
                     (raising.fee, raising.refused) = (Some(fee), None);
                 }
             }
@@ -564,11 +591,10 @@ impl State {
             }
             Route::NbkFaster => {
                 let Some(raising) = &writes.raising else { return };
-                let fee = raising.chosen(writes.rates);
-                let (number, id, rate) = (raising.number, raising.id, fee.rate(writes.rates));
-                if rate.is_some() && raising.cannot_review(fee, rate).is_none() && self.notebook_waits(number, false).is_none() {
-                    self.sign(number, Make::Faster(id), fee, Vec::new());
-                }
+                // Only what the page shows, with the button on.
+                let Some(fee) = raising.fee.filter(|_| self.faster_page(raising).is_some_and(|page| page.can_review)) else { return };
+                let (number, id, rate) = (raising.number, raising.id, raising.rate);
+                self.sign(number, Make::Faster(id), (fee.speed, rate), Vec::new());
             }
             _ => {}
         }
@@ -577,17 +603,17 @@ impl State {
     fn sign_draft(&mut self, agreed: Vec<Txid>) {
         let writes = &self.keys.nbk.write;
         if let Some(page) = &writes.page {
-            let (number, draft, fee) = (page.number, writes.draft(page), page.fee);
+            let (number, draft, fee) = (page.number, writes.draft(page), (page.fee.speed, page.fee.rate(writes.rates)));
             self.sign(number, Make::Note(draft), fee, agreed);
         }
     }
 
-    /// Asks a worker for the signed bytes and their page. Nothing leaves the device.
-    fn sign(&mut self, number: u32, make: Make, fee: Fee, agreed: Vec<Txid>) {
+    /// Asks a worker for the signed bytes and their page. Nothing leaves the device. Without a rate it is
+    /// that of the server for the speed.
+    fn sign(&mut self, number: u32, make: Make, (speed, rate): (NbkFeeSpeed, Option<FeeRate>), agreed: Vec<Txid>) {
         self.drop_review();
         let nbk = &mut self.keys.nbk;
         let Some(row) = nbk.rows.get(&number) else { return };
-        let (rate, speed) = (fee.rate(nbk.write.rates), fee.speed);
         // What the last one failed of can be over.
         if let Some(page) = &mut nbk.write.page {
             page.refused = None;
@@ -662,12 +688,14 @@ impl State {
         let review = std::mem::take(&mut *self.view.nbk_review);
         let NbkReviewView { number, name, of, of_text, .. } = review;
         let own_node = self.keys.nbk.own_node();
+        // Here its button would change nothing: the way on is back, where it is made again.
+        let NbkNotice { title, text: body, .. } = refused_notice(&why, "", own_node);
         *self.view.nbk_review = NbkReviewView {
             number,
             name,
             of,
             of_text,
-            refused_notice: refused_notice(&why, "", own_node),
+            refused_notice: NbkNotice { title, text: body, ..Default::default() },
             refused_short: refused_short(&why, "", own_node),
             refused: Some(why),
             back_button: text::back_button(self.view.ui.return_screen).into(),
@@ -820,7 +848,7 @@ impl State {
             name: review.name.clone(),
             id: id.into(),
             what: sent(&review.what),
-            what_line: if is_step { String::new() } else { review.what_line.clone() },
+            what_line: if is_step { String::new() } else { sent_line(review) },
             paid: paid(review),
             state: NbkSending::Sending,
             title: title.into(),
@@ -925,7 +953,9 @@ impl State {
         *self.view.nbk_review = NbkReviewView { number, name, of_text: text::of_text(&of), of, ..Default::default() };
         self.view.nbk_review.set_what(NbkWhat::Nothing);
         (self.view.ui.return_screen, self.view.ui.screen) = (Route::NbkNotebook, Route::NbkReview);
-        self.sign(number, Make::Again(id), Fee::default(), Vec::new());
+        let speed = NbkFeeSpeed::default();
+        let rate = Fee { speed, per_kvb: None }.rate(self.keys.nbk.write.rates);
+        self.sign(number, Make::Again(id), (speed, rate), Vec::new());
     }
 
     // --- a higher fee ---
@@ -937,7 +967,7 @@ impl State {
             return;
         }
         self.drop_review();
-        self.keys.nbk.write.raising = Some(Raising { number, id, fee: None, before: None, refused: None });
+        self.keys.nbk.write.raising = Some(Raising { number, id, fee: None, rate: None, before: None, refused: None });
         self.view.ui.screen = Route::NbkFaster;
         self.look_at_notebooks(Job::Write(number));
         self.ask_before();
@@ -1011,6 +1041,11 @@ impl State {
     }
 
     pub(super) fn paint_writing(&mut self) {
+        let asks = self.asks_for_rates();
+        let writes = &mut self.keys.nbk.write;
+        if let Some(raising) = writes.raising.as_mut().filter(|_| !asks) {
+            raising.hold(writes.rates);
+        }
         let writes = &self.keys.nbk.write;
         let page = writes.page.as_ref().and_then(|page| self.write_page(page));
         let faster = writes.raising.as_ref().and_then(|raising| self.faster_page(raising));
@@ -1031,6 +1066,7 @@ impl State {
         let recipients: Vec<NbkRecipient> = page.to.iter().enumerate().map(|(i, to)| {
             let person = writes.person(to.contact);
             let card = person.map_or(NbkHasCard::No, Person::has_card);
+            let card_text = if person.is_some_and(|person| person.to_ask) { text::ASK_FOR_NEW_CARD } else { text::recipient_card(card) };
             NbkRecipient {
                 key: to.key.clone(),
                 person: person.map(|person| NbkPerson { contact: person.number, name: person.name.clone() }),
@@ -1038,14 +1074,18 @@ impl State {
                 card,
                 sats: to.sats,
                 used_before: used(i),
-                card_text: text::recipient_card(card).into(),
+                card_text: card_text.into(),
             }
         }).collect();
         let lines = |card: Option<NbkHasCard>| -> Vec<String> {
             recipients.iter().filter(|r| card.is_none_or(|card| r.card == card)).map(|r| r.line.clone()).collect()
         };
-        let (names, without, to_compare) = (lines(None), lines(Some(NbkHasCard::No)), lines(Some(NbkHasCard::HasToBeCompared)));
-        let unlocked = [without.clone(), to_compare.clone()].concat();
+        let (names, without, not_compared) = (lines(None), lines(Some(NbkHasCard::No)), lines(Some(NbkHasCard::HasToBeCompared)));
+        let unlocked = [without.clone(), not_compared].concat();
+        let (to_ask, to_compare): (Vec<_>, Vec<_>) = page.to.iter()
+            .filter_map(|to| writes.person(to.contact)).filter(|person| person.to_compare)
+            .partition(|person| person.to_ask);
+        let [to_ask, to_compare] = [to_ask, to_compare].map(|all| all.iter().map(|person| person.name.clone()).collect::<Vec<_>>());
         let theirs = page.to.iter().map(|to| to.sats).fold(0, u64::saturating_add);
         let fee = priced.map(|priced| priced.fee);
         let rate = page.fee.rate(writes.rates).map(|rate| rate.fee(1_000));
@@ -1071,12 +1111,11 @@ impl State {
         let can_review = blocked.is_none() && !making && page.ask == NbkAsk::Nothing;
         // Also why the last one failed, if it can be asked for again.
         let refused = blocked.or_else(|| page.refused.clone());
-        let to_be_compared = match &refused {
-            Some(NbkRefused::NoContactCard { recipient }) => {
-                recipients.get(*recipient as usize).is_some_and(|r| r.card == NbkHasCard::HasToBeCompared)
-            }
-            _ => false,
-        };
+        // Whose card has to be compared first, and whether there is a new one yet.
+        let compares_first = match &refused {
+            Some(NbkRefused::NoContactCard { recipient }) => page.to.get(*recipient as usize).and_then(|to| writes.person(to.contact)),
+            _ => None,
+        }.filter(|person| person.to_compare).map(|person| person.to_ask);
         let about = match &refused {
             Some(NbkRefused::NoContactCard { recipient } | NbkRefused::TooLittle { recipient, .. }) => {
                 names.get(*recipient as usize).cloned().unwrap_or_default()
@@ -1089,7 +1128,7 @@ impl State {
             number: page.number,
             name: row.facts.row.name.clone(),
             readers_line: text::readers_line(page.readers, &names, &unlocked),
-            readers_detail: text::readers_detail(page.readers, &without, &to_compare),
+            readers_detail: text::readers_detail(page.readers, &without, &to_compare, &to_ask),
             recipients,
             fields: NbkFields::Typing,
             text: page.text.clone(),
@@ -1107,23 +1146,36 @@ impl State {
             warnings,
             review_button: if making { text::PREPARING } else { text::review_button(page.readers) }.into(),
             can_review,
-            refused_notice: match &refused {
-                Some(_) if to_be_compared => text::compare_first(&about),
-                Some(why) => refused_notice(why, &about, own_node),
-                None => NbkNotice::default(),
+            refused_notice: match (&refused, compares_first) {
+                (Some(_), Some(to_ask)) => text::compare_first(&about, to_ask),
+                (Some(why), None) => refused_notice(why, &about, own_node),
+                (None, _) => NbkNotice::default(),
             },
-            refused_short: match &refused {
-                Some(_) if to_be_compared => text::compare_first_short(&about),
-                Some(why) => refused_short(why, &about, own_node),
-                None => String::new(),
+            refused_short: match (&refused, compares_first) {
+                (Some(_), Some(to_ask)) => text::compare_first_short(&about, to_ask),
+                (Some(why), None) => refused_short(why, &about, own_node),
+                (None, _) => String::new(),
             },
             refused,
-            private_off: text::private_off(&without, &to_compare),
+            private_off: text::private_off(&without, &to_compare, &to_ask),
+            address_refused: page.addresses_refused.clone(),
+            speed_rates: SPEEDS.into_iter().filter_map(|speed| {
+                let rate = Fee { speed, per_kvb: None }.rate(writes.rates)?;
+                Some(NbkSpeedRate { speed, per_kvb: rate.fee(1_000) })
+            }).collect(),
             question: text::question(page.ask, &unlocked),
             ..Default::default()
         };
         view.set_readers(page.readers);
         Some(view)
+    }
+
+    /// The first answer about the fees is on its way. The page "Speed up" waits for it, so that it does not
+    /// begin with a fee that the owner has to type.
+    fn asks_for_rates(&self) -> bool {
+        let nbk = &self.keys.nbk;
+        let number = nbk.write.raising.as_ref().map(|raising| raising.number);
+        nbk.write.rates.is_none() && number.is_some_and(|number| nbk.busy.contains(&Job::Write(number)))
     }
 
     fn faster_page(&self, raising: &Raising) -> Option<NbkFasterView> {
@@ -1134,9 +1186,11 @@ impl State {
         let paid = waiting.map_or(&[][..], |waiting| &waiting.paid);
         let names: Vec<String> = paid.iter().map(|paid| paid.person.as_ref().map_or_else(|| short(&paid.address), |p| p.name.clone())).collect();
         let theirs = paid.iter().map(|paid| paid.sats).sum::<u64>();
-        let before = raising.before.as_ref().and_then(|before| before.as_ref().ok());
+        let is_early = raising.fee.is_none() && self.asks_for_rates();
+        let before = raising.before.as_ref().and_then(|before| before.as_ref().ok()).filter(|_| !is_early);
         let chosen = raising.chosen(writes.rates);
-        let rate = chosen.rate(writes.rates);
+        let rate = if raising.fee.is_some() { raising.rate } else { chosen.rate(writes.rates).filter(|_| !is_early) };
+        let speeds = if is_early { Vec::new() } else { raising.speeds(writes.rates) };
         // The same bytes with another number in them.
         let fee = before.zip(rate).map(|(before, rate)| rate.fee(before.fee.saturating_mul(1_000) / before.rate.max(1)));
         let has = before.zip(row.facts.page.sats).map(|(before, sats)| sats + before.fee + theirs);
@@ -1149,12 +1203,16 @@ impl State {
         let refused = blocked.or_else(|| raising.refused.clone()).or_else(|| not_known.cloned());
         let high = rate.is_some_and(|rate| rate.fee(1_000) >= text::HIGH_FEE_PER_KVB);
         let own_node = self.keys.nbk.own_node();
+        let what_line = |waiting: &NbkWaiting| match waiting.what {
+            NbkSent::ToContacts { .. } if !names.is_empty() => text::private_note_to(&names),
+            _ => waiting.what_line.clone(),
+        };
         let about = NbkFasterView {
             number: raising.number,
             name: row.facts.row.name.clone(),
             id,
             what: waiting.map(|waiting| waiting.what),
-            what_line: waiting.map_or(String::new(), |waiting| waiting.what_line.clone()),
+            what_line: waiting.map_or(String::new(), what_line),
             refused_notice: refused.as_ref().map(|why| refused_notice(why, "", own_node)).unwrap_or_default(),
             refused_short: refused.as_ref().map(|why| refused_short(why, "", own_node)).unwrap_or_default(),
             ..Default::default()
@@ -1168,7 +1226,8 @@ impl State {
             old_fee_per_kvb: before.map(|before| before.rate),
             least_per_kvb: before.map(|before| before.least),
             fee_speed: chosen.speed,
-            speeds: raising.speeds(writes.rates),
+            speed_rates: speeds.iter().filter_map(|speed| raising.speed_rate(*speed, writes.rates)).collect(),
+            speeds,
             fee_hint: before.map_or(String::new(), |before| text::fee_hint(before.least, before.rate)),
             costs_title: text::new_cost(fee, before.map(|before| before.fee)),
             costs: text::costs(fee, rate.map(|rate| rate.fee(1_000)), &names, Some(theirs), fee.map(|fee| fee + theirs), has),
@@ -1191,11 +1250,27 @@ impl Raising {
     /// Each speed that is enough to take the place of the one before, and the owner's own rate.
     fn speeds(&self, rates: Option<Rates>) -> Vec<NbkFeeSpeed> {
         let Some(Ok(before)) = &self.before else { return Vec::new() };
-        let of = |speed| Fee { speed, per_kvb: None }.rate(rates);
-        let enough = |speed: &NbkFeeSpeed| of(*speed).is_some_and(|rate| rate.fee(1_000) >= before.least);
-        let mut all: Vec<_> = [NbkFeeSpeed::Economy, NbkFeeSpeed::Normal, NbkFeeSpeed::Fast].into_iter().filter(enough).collect();
+        let enough = |speed: &NbkFeeSpeed| self.speed_rate(*speed, rates).is_some_and(|of| of.per_kvb >= before.least);
+        let mut all: Vec<_> = SPEEDS.into_iter().filter(enough).collect();
         all.push(NbkFeeSpeed::Custom);
         all
+    }
+
+    /// The speed that is chosen has the rate that it had then. `None`: not known, or an own rate.
+    fn speed_rate(&self, speed: NbkFeeSpeed, rates: Option<Rates>) -> Option<NbkSpeedRate> {
+        let is_chosen = self.fee.is_some_and(|fee| fee.speed == speed);
+        let rate = if is_chosen { self.rate } else { Fee { speed, per_kvb: None }.rate(rates) };
+        rate.filter(|_| speed != NbkFeeSpeed::Custom).map(|rate| NbkSpeedRate { speed, per_kvb: rate.fee(1_000) })
+    }
+
+    /// The page has a fee to show now: it is the chosen one until the owner chooses another.
+    fn hold(&mut self, rates: Option<Rates>) {
+        if self.fee.is_none() && matches!(self.before, Some(Ok(_))) {
+            let fee = self.chosen(rates);
+            if let Some(rate) = fee.rate(rates) {
+                (self.fee, self.rate) = (Some(fee), Some(rate));
+            }
+        }
     }
 
     /// Until the owner chooses, it is the first speed that is enough. Without one it is the least rate
@@ -1274,7 +1349,13 @@ impl Writes {
     /// No server said what a fee is, and the owner has chosen none.
     pub fn forgets_rates(&mut self) {
         self.rates = None;
-        self.raising.as_mut().expect("the page is open").fee = None;
+        let raising = self.raising.as_mut().expect("the page is open");
+        (raising.fee, raising.rate) = (None, None);
+    }
+
+    /// The page "Speed up" has not heard yet what the note cost.
+    pub fn forgets_what_it_cost(&mut self) {
+        self.raising.as_mut().expect("the page is open").before = None;
     }
 
     /// Something is on its way to the server.

@@ -3949,6 +3949,55 @@ public object FfiConverterTypeNbkAddContactView: FfiConverterRustBuffer<NbkAddCo
 
 
 
+/**
+ * Why the address that was given last was not taken. It is about that one alone: the note without it can be
+ * reviewed. The client shows it until what is typed there changes or the field is closed.
+ */
+data class NbkAddressRefused (
+    /**
+     * How many were refused since the page was opened. Another number is another refusal, also with the
+     * same text.
+     */
+    var `count`: kotlin.UInt
+    , 
+    /**
+     * Without what was typed. Empty: the last one was taken, or none was given.
+     */
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkAddressRefused: FfiConverterRustBuffer<NbkAddressRefused> {
+    override fun read(buf: ByteBuffer): NbkAddressRefused {
+        return NbkAddressRefused(
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkAddressRefused) = (
+            FfiConverterUInt.allocationSize(value.`count`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: NbkAddressRefused, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`count`, buf)
+            FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
 data class NbkAnswerButton (
     var `answer`: NbkAnswer
     , 
@@ -5393,6 +5442,12 @@ data class NbkFasterView (
      * cannot be raised at all. Then there are no speeds and no costs. It does what back does.
      */
     var `backButton`: kotlin.String
+    , 
+    /**
+     * What each of `speeds` is, without `Custom`. That of `fee_speed` is what was chosen, and no later
+     * answer of a server changes it.
+     */
+    var `speedRates`: List<NbkSpeedRate>
     
 ){
     
@@ -5430,6 +5485,7 @@ public object FfiConverterTypeNbkFasterView: FfiConverterRustBuffer<NbkFasterVie
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterSequenceTypeNbkSpeedRate.read(buf),
         )
     }
 
@@ -5454,7 +5510,8 @@ public object FfiConverterTypeNbkFasterView: FfiConverterRustBuffer<NbkFasterVie
             FfiConverterSequenceTypeNbkFeeSpeed.allocationSize(value.`speeds`) +
             FfiConverterString.allocationSize(value.`feeHint`) +
             FfiConverterString.allocationSize(value.`costsTitle`) +
-            FfiConverterString.allocationSize(value.`backButton`)
+            FfiConverterString.allocationSize(value.`backButton`) +
+            FfiConverterSequenceTypeNbkSpeedRate.allocationSize(value.`speedRates`)
     )
 
     override fun write(value: NbkFasterView, buf: ByteBuffer) {
@@ -5479,6 +5536,7 @@ public object FfiConverterTypeNbkFasterView: FfiConverterRustBuffer<NbkFasterVie
             FfiConverterString.write(value.`feeHint`, buf)
             FfiConverterString.write(value.`costsTitle`, buf)
             FfiConverterString.write(value.`backButton`, buf)
+            FfiConverterSequenceTypeNbkSpeedRate.write(value.`speedRates`, buf)
     }
 }
 
@@ -7018,7 +7076,8 @@ data class NbkRecipient (
     var `usedBefore`: kotlin.Boolean
     , 
     /**
-     * "No contact card · the note would be public". Empty: there is one.
+     * "No contact card · the note would be public", or for a contact whose card is not used any more
+     * "Ask for their new card · no private note yet". Empty: there is one.
      */
     var `cardText`: kotlin.String
     
@@ -7317,7 +7376,7 @@ data class NbkReviewView (
     var `whatLine`: kotlin.String
     , 
     /**
-     * Who else could read it, and what strangers see of it.
+     * What strangers see of it.
      */
     var `whatDetail`: kotlin.String
     , 
@@ -7365,7 +7424,7 @@ data class NbkReviewView (
     var `first`: NbkFirstNote
     , 
     /**
-     * Why the first private note to somebody costs more, and what that means later. Empty for
+     * Why it costs more than a later one, and what that means for those. Empty for
      * `NbkFirstNote::No`.
      */
     var `firstNote`: NbkNotice
@@ -7427,6 +7486,12 @@ data class NbkReviewView (
      * `NbkTextFrom::NotShown`; for a new one nothing can be sent then.
      */
     var `textMissing`: kotlin.String
+    , 
+    /**
+     * Between `what_line` and `what_detail`, as large as the rest of the page: who can read it if it has a
+     * password, and who else could because a key is used again. Empty: `what_line` says all of it.
+     */
+    var `whatText`: kotlin.String
     
 ){
     
@@ -7478,6 +7543,7 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -7516,7 +7582,8 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterTypeNbkQuestion.allocationSize(value.`question`) +
             FfiConverterString.allocationSize(value.`refusedShort`) +
             FfiConverterString.allocationSize(value.`backButton`) +
-            FfiConverterString.allocationSize(value.`textMissing`)
+            FfiConverterString.allocationSize(value.`textMissing`) +
+            FfiConverterString.allocationSize(value.`whatText`)
     )
 
     override fun write(value: NbkReviewView, buf: ByteBuffer) {
@@ -7555,6 +7622,7 @@ public object FfiConverterTypeNbkReviewView: FfiConverterRustBuffer<NbkReviewVie
             FfiConverterString.write(value.`refusedShort`, buf)
             FfiConverterString.write(value.`backButton`, buf)
             FfiConverterString.write(value.`textMissing`, buf)
+            FfiConverterString.write(value.`whatText`, buf)
     }
 }
 
@@ -7699,8 +7767,8 @@ data class NbkSentView (
     var `fasterButton`: kotlin.String
     , 
     /**
-     * What was reviewed: "Private note to Ana. Only you and Ana can read it." Empty: it is no note, or
-     * Graffito is locked.
+     * What was reviewed: "Private note to Ana". Who could read it was said on the review. Empty: it is no
+     * note, or Graffito is locked.
      */
     var `whatLine`: kotlin.String
     
@@ -7759,6 +7827,50 @@ public object FfiConverterTypeNbkSentView: FfiConverterRustBuffer<NbkSentView> {
             FfiConverterString.write(value.`againButton`, buf)
             FfiConverterString.write(value.`fasterButton`, buf)
             FfiConverterString.write(value.`whatLine`, buf)
+    }
+}
+
+
+
+/**
+ * What a speed costs now.
+ */
+data class NbkSpeedRate (
+    var `speed`: NbkFeeSpeed
+    , 
+    /**
+     * Sats for 1,000 vB.
+     */
+    var `perKvb`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNbkSpeedRate: FfiConverterRustBuffer<NbkSpeedRate> {
+    override fun read(buf: ByteBuffer): NbkSpeedRate {
+        return NbkSpeedRate(
+            FfiConverterTypeNbkFeeSpeed.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NbkSpeedRate) = (
+            FfiConverterTypeNbkFeeSpeed.allocationSize(value.`speed`) +
+            FfiConverterULong.allocationSize(value.`perKvb`)
+    )
+
+    override fun write(value: NbkSpeedRate, buf: ByteBuffer) {
+            FfiConverterTypeNbkFeeSpeed.write(value.`speed`, buf)
+            FfiConverterULong.write(value.`perKvb`, buf)
     }
 }
 
@@ -8364,7 +8476,7 @@ data class NbkWriteView (
     var `readersDetail`: kotlin.String
     , 
     /**
-     * "Ask for their card". Empty: not offered.
+     * "Ask for their card". Empty: not offered, as long as `NbkAction::AskForCard` does nothing.
      */
     var `askCardButton`: kotlin.String
     , 
@@ -8450,6 +8562,16 @@ data class NbkWriteView (
      * can be.
      */
     var `privateOff`: kotlin.String
+    , 
+    /**
+     * Beside the field of an address.
+     */
+    var `addressRefused`: NbkAddressRefused
+    , 
+    /**
+     * What each speed is now, without `Custom`. Empty: no server has said it.
+     */
+    var `speedRates`: List<NbkSpeedRate>
     
 ){
     
@@ -8495,6 +8617,8 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterTypeNbkQuestion.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeNbkAddressRefused.read(buf),
+            FfiConverterSequenceTypeNbkSpeedRate.read(buf),
         )
     }
 
@@ -8527,7 +8651,9 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
             FfiConverterTypeNbkQuestion.allocationSize(value.`question`) +
             FfiConverterString.allocationSize(value.`refusedShort`) +
-            FfiConverterString.allocationSize(value.`privateOff`)
+            FfiConverterString.allocationSize(value.`privateOff`) +
+            FfiConverterTypeNbkAddressRefused.allocationSize(value.`addressRefused`) +
+            FfiConverterSequenceTypeNbkSpeedRate.allocationSize(value.`speedRates`)
     )
 
     override fun write(value: NbkWriteView, buf: ByteBuffer) {
@@ -8560,6 +8686,8 @@ public object FfiConverterTypeNbkWriteView: FfiConverterRustBuffer<NbkWriteView>
             FfiConverterTypeNbkQuestion.write(value.`question`, buf)
             FfiConverterString.write(value.`refusedShort`, buf)
             FfiConverterString.write(value.`privateOff`, buf)
+            FfiConverterTypeNbkAddressRefused.write(value.`addressRefused`, buf)
+            FfiConverterSequenceTypeNbkSpeedRate.write(value.`speedRates`, buf)
     }
 }
 
@@ -18948,7 +19076,8 @@ public object FfiConverterTypeNbkFields: FfiConverterRustBuffer<NbkFields> {
 
 
 /**
- * Whether it is the first private note to somebody, which carries the key for later ones.
+ * Whether it carries the key for later private notes to somebody: the first one does, one with the own
+ * contact card, and one that renews the key.
  */
 sealed class NbkFirstNote {
     
@@ -32912,6 +33041,34 @@ public object FfiConverterSequenceTypeNbkRow: FfiConverterRustBuffer<List<NbkRow
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeNbkRow.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNbkSpeedRate: FfiConverterRustBuffer<List<NbkSpeedRate>> {
+    override fun read(buf: ByteBuffer): List<NbkSpeedRate> {
+        val len = buf.getInt()
+        return List<NbkSpeedRate>(len) {
+            FfiConverterTypeNbkSpeedRate.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NbkSpeedRate>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNbkSpeedRate.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NbkSpeedRate>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNbkSpeedRate.write(it, buf)
         }
     }
 }

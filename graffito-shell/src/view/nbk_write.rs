@@ -355,7 +355,8 @@ pub struct NbkRecipient {
     pub sats: u64,
     /// This address was paid before.
     pub used_before: bool,
-    /// "No contact card · the note would be public". Empty: there is one.
+    /// "No contact card · the note would be public", or for a contact whose card is not used any more
+    /// "Ask for their new card · no private note yet". Empty: there is one.
     pub card_text: String,
 }
 
@@ -372,6 +373,27 @@ impl fmt::Debug for NbkRecipient {
             .field("card_text", card_text)
             .finish()
     }
+}
+
+/// Why the address that was given last was not taken. It is about that one alone: the note without it can be
+/// reviewed. The client shows it until what is typed there changes or the field is closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NbkAddressRefused {
+    /// How many were refused since the page was opened. Another number is another refusal, also with the
+    /// same text.
+    pub count: u32,
+    /// Without what was typed. Empty: the last one was taken, or none was given.
+    pub text: String,
+}
+
+/// What a speed costs now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NbkSpeedRate {
+    pub speed: NbkFeeSpeed,
+    /// Sats for 1,000 vB.
+    pub per_kvb: u64,
 }
 
 /// How hard it is to try passwords. More of it takes longer to open, on every device.
@@ -442,7 +464,7 @@ pub struct NbkWriteView {
     pub readers_line: String,
     /// Why it cannot be private. Empty: it can, or nothing was chosen.
     pub readers_detail: String,
-    /// "Ask for their card". Empty: not offered.
+    /// "Ask for their card". Empty: not offered, as long as `NbkAction::AskForCard` does nothing.
     pub ask_card_button: String,
     /// `Clear` comes with an empty `text`, `password` and `password_again`: see [`Self::lock`].
     pub fields: NbkFields,
@@ -480,6 +502,10 @@ pub struct NbkWriteView {
     /// "You do not have Ben’s contact card.": beside "Private" while that cannot be chosen. Empty: it
     /// can be.
     pub private_off: String,
+    /// Beside the field of an address.
+    pub address_refused: NbkAddressRefused,
+    /// What each speed is now, without `Custom`. Empty: no server has said it.
+    pub speed_rates: Vec<NbkSpeedRate>,
 }
 
 impl NbkWriteView {
@@ -512,7 +538,7 @@ impl fmt::Debug for NbkWriteView {
             ask_card_button, fields, text, password_state, password, password_again, password_cost,
             password_text, bring_card,
             bring_card_text, fee_speed, costs, cost_line, cost_detail, warnings, review_button, can_review,
-            refused, refused_notice, question, refused_short, private_off,
+            refused, refused_notice, question, refused_short, private_off, address_refused, speed_rates,
         } = self;
         f.debug_struct("NbkWriteView")
             .field("number", number)
@@ -544,6 +570,8 @@ impl fmt::Debug for NbkWriteView {
             .field("question", question)
             .field("refused_short_len", &refused_short.len())
             .field("private_off_len", &private_off.len())
+            .field("address_refused", address_refused)
+            .field("speed_rates", speed_rates)
             .finish()
     }
 }
@@ -827,7 +855,8 @@ pub enum NbkReviewOf {
     HigherFee { id: String, old_fee: u64 },
 }
 
-/// Whether it is the first private note to somebody, which carries the key for later ones.
+/// Whether it carries the key for later private notes to somebody: the first one does, one with the own
+/// contact card, and one that renews the key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NbkFirstNote {
@@ -865,7 +894,7 @@ pub struct NbkReviewView {
     pub what: NbkWhat,
     /// "Private note to Ana. Only you and Ana can read it."
     pub what_line: String,
-    /// Who else could read it, and what strangers see of it.
+    /// What strangers see of it.
     pub what_detail: String,
     pub text_from: NbkTextFrom,
     /// "Your note" or "Anyone will see exactly this".
@@ -886,7 +915,7 @@ pub struct NbkReviewView {
     pub warnings: Vec<NbkWarning>,
     /// Not from the bytes: it is what the builder was asked.
     pub first: NbkFirstNote,
-    /// Why the first private note to somebody costs more, and what that means later. Empty for
+    /// Why it costs more than a later one, and what that means for those. Empty for
     /// `NbkFirstNote::No`.
     pub first_note: NbkNotice,
     /// Not from the bytes: it is what the builder was asked.
@@ -914,6 +943,9 @@ pub struct NbkReviewView {
     /// Why the text is not there, and what it is all the same. Set exactly for a note with
     /// `NbkTextFrom::NotShown`; for a new one nothing can be sent then.
     pub text_missing: String,
+    /// Between `what_line` and `what_detail`, as large as the rest of the page: who can read it if it has a
+    /// password, and who else could because a key is used again. Empty: `what_line` says all of it.
+    pub what_text: String,
 }
 
 impl NbkReviewView {
@@ -948,7 +980,7 @@ impl fmt::Debug for NbkReviewView {
             number, name, shows_private_text, of, of_text, id, what, what_line, what_detail, text_from,
             text_label, text, permanent, costs, inputs, outputs, vsize, lock_time, details_line, warnings,
             first, first_note, brings_card, brings_card_text, stays, after, after_text, send_button, can_send, refused,
-            refused_notice, question, refused_short, back_button, text_missing,
+            refused_notice, question, refused_short, back_button, text_missing, what_text,
         } = self;
         f.debug_struct("NbkReviewView")
             .field("number", number)
@@ -986,6 +1018,7 @@ impl fmt::Debug for NbkReviewView {
             .field("refused_short_len", &refused_short.len())
             .field("back_button", back_button)
             .field("text_missing", text_missing)
+            .field("what_text_len", &what_text.len())
             .finish()
     }
 }
@@ -1025,8 +1058,8 @@ pub struct NbkSentView {
     pub again_button: String,
     /// "Speed up": `NbkAction::Faster` with `id`. Empty: not offered.
     pub faster_button: String,
-    /// What was reviewed: "Private note to Ana. Only you and Ana can read it." Empty: it is no note, or
-    /// Graffito is locked.
+    /// What was reviewed: "Private note to Ana". Who could read it was said on the review. Empty: it is no
+    /// note, or Graffito is locked.
     pub what_line: String,
 }
 
@@ -1086,6 +1119,9 @@ pub struct NbkFasterView {
     /// "Back to notebook": the main button in place of `review_button`, on, when the fee of this one
     /// cannot be raised at all. Then there are no speeds and no costs. It does what back does.
     pub back_button: String,
+    /// What each of `speeds` is, without `Custom`. That of `fee_speed` is what was chosen, and no later
+    /// answer of a server changes it.
+    pub speed_rates: Vec<NbkSpeedRate>,
 }
 
 impl fmt::Debug for NbkFasterView {
@@ -1093,14 +1129,14 @@ impl fmt::Debug for NbkFasterView {
         let NbkFasterView {
             number, name, id, what, what_line, old_fee, old_fee_per_kvb, least_per_kvb, fee_speed, costs,
             same_text, warnings, review_button, can_review, refused, refused_notice, refused_short, speeds, fee_hint,
-            costs_title, back_button,
+            costs_title, back_button, speed_rates,
         } = self;
         f.debug_struct("NbkFasterView")
             .field("number", number)
             .field("name", name)
             .field("id", id)
             .field("what", what)
-            .field("what_line", what_line)
+            .field("what_line_len", &what_line.len())
             .field("old_fee", old_fee)
             .field("old_fee_per_kvb", old_fee_per_kvb)
             .field("least_per_kvb", least_per_kvb)
@@ -1117,6 +1153,7 @@ impl fmt::Debug for NbkFasterView {
             .field("fee_hint", fee_hint)
             .field("costs_title", costs_title)
             .field("back_button", back_button)
+            .field("speed_rates", speed_rates)
             .finish()
     }
 }
