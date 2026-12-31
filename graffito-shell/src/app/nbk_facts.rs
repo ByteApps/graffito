@@ -534,6 +534,7 @@ impl Facts {
         let page = &mut facts.page;
         page.unfinished = state.unfinished;
         page.waits_for = waits_for.into_iter().map(|(why, stops)| text::waits_for(why, stops)).collect();
+        page.waits_for.extend(book.unseen_end().then(text::search_end_not_seen));
         page.can_add_bitcoin = true;
         facts.set_book(from_book);
         facts.tried = Some(tried(&state.notes));

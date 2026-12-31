@@ -15,7 +15,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use app_core::chain::{http_client, AnyTransport, ChainClient, NoIndex, Spender, TxLookupStatus, TxPlace};
+use app_core::chain::{http_client, node_cannot_say, AnyTransport, ChainClient, NoIndex, Spender, TxLookupStatus, TxPlace, Transport};
 use app_core::identity::{generate_mnemonic, index_fp8, KeyMaterial};
 use app_core::notebook_account::Notebook;
 use app_core::notebook_cards::{look_at_card, CardWalks, For, Given, NotAccepted, Reader, Unfinished};
@@ -315,7 +315,7 @@ fn a_step_that_is_gone_is_told_from_one_that_the_node_cannot_find() {
     assert_eq!(format!("{:?}", ana.book.settled()), "Settled(1 steps, 0 cards)");
     let coins = ana.book.final_spends(&gone).to_vec();
     assert_eq!(coins.len(), 1);
-    assert!(node.net().searched_whole(ana.notebook()), "the node said that its search went well");
+    assert!(node.net().searched_whole(ana.notebook()).unwrap(), "the node said that its search went well");
 
     // A reorganisation puts the other one into the chain.
     node.rpc("invalidateblock", json!([block]));
@@ -355,6 +355,9 @@ fn a_step_that_is_gone_is_told_from_one_that_the_node_cannot_find() {
         let link = CardPointer { network: NET, txid }.to_text();
         let looked = look_at_card(&reader, &mut CardWalks::new(), Given::Text(&link), For::NewContact(0));
         assert_eq!(looked.map(drop), Err(says));
+        // The page of a card blames the index only for this answer.
+        let bytes = net.transport.get_text(&format!("/tx/{}/hex", txid_hex(&txid)));
+        assert_eq!(bytes.is_err_and(|why| node_cannot_say(&why)), !node.has_index());
     }
     eprintln!("a_step_that_is_gone (index: {}, step {}): PASS", node.has_index(), txid_hex(&gone));
 }

@@ -339,7 +339,9 @@ pub fn join_before_end<T: Transport>(
 /// [`WhyStays::BeingSpent`]: no reason to wait, because it may never get into a block.
 ///
 /// The scan is a search of the whole notebook ([`NotebookScan::is_whole`]), otherwise
-/// [`Refusal::SearchFirst`]. [`Refusal::JoinFirst`] and [`Refusal::WaitForABlock`] say what comes
+/// [`Refusal::SearchFirst`]. On the owner's node a search that nobody saw end is not whole
+/// ([`NotebookScan::not_whole`]), and one more there does not help: then another server is asked.
+/// [`Refusal::JoinFirst`] and [`Refusal::WaitForABlock`] say what comes
 /// before it.
 pub fn end<T: Transport>(
     from: &Writer<'_, T>,

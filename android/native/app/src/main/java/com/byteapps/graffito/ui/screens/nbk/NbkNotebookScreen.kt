@@ -173,8 +173,11 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
     var menu by remember { mutableStateOf(false) }
     var titleCut by remember(view.name) { mutableStateOf(false) }
     // What a question is about is fixed when it is asked, so the answer is about what was seen.
-    var givingUp by remember { mutableStateOf<NbkWaiting?>(null) }
-    var lettingGo by remember { mutableStateOf<LetGoQuestion?>(null) }
+    val stillWaits = { asked: NbkWaiting -> view.waiting.any { it.id == asked.id } }
+    var givingUp by rememberAskedAbout(stillWaits)
+    val missing = view.missing
+    val canLetGo = { _: LetGoQuestion -> missing.canLetGo && (missing.steps.isNotEmpty() || missing.cards.isNotEmpty()) }
+    var lettingGo by rememberAskedAbout(canLetGo)
     val nameCard = view.waitsFor.map { it.notice }.firstOrNull { it.wayOut == NbkWayOut.NAME_CARD }
     var naming by rememberAsked(nameCard != null)
     var lookingAtLost by rememberAsked(view.lost.isNotEmpty())
@@ -282,13 +285,13 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
         }
     }
 
-    givingUp?.let { waiting ->
+    givingUp?.takeIf(stillWaits)?.let { waiting ->
         NbkQuestionDialog(
             waiting.giveUpTitle, waiting.text, "Give up", Ids.NBK_GIVE_UP, danger = true,
             onConfirm = { givingUp = null; send(NbkAction.GiveUp(waiting.id)) }, onDismiss = { givingUp = null },
         )
     }
-    lettingGo?.let { asked ->
+    lettingGo?.takeIf(canLetGo)?.let { asked ->
         NbkQuestionDialog(
             asked.title, asked.text, "Let them go", Ids.NBK_LET_GO_MISSING, danger = true,
             onConfirm = { lettingGo = null; send(NbkAction.LetGoMissing(asked.steps, asked.cards)) }, onDismiss = { lettingGo = null },

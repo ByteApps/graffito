@@ -619,6 +619,14 @@ pub enum NoIndex {
     Unfinished,
 }
 
+const CANNOT_SAY: &str = "cannot establish absence of";
+
+/// Whether a node answered, and only cannot say whether it has the transaction. Any other error can
+/// be a passing one.
+pub fn node_cannot_say(why: &Error) -> bool {
+    matches!(why, Error::Http(text) if text.contains(CANNOT_SAY))
+}
+
 /// From an answer of `getindexinfo`. `None`: the index is there and finished.
 fn no_index(info: &serde_json::Value) -> Option<NoIndex> {
     match info.get("txindex") {
@@ -1054,10 +1062,7 @@ impl CoreRpcTransport {
                     // above. `TxLookupStatus`/`tx_lookup_status` treat any
                     // non-"404"-prefixed `Error::Http` (and every
                     // `Error::Transport`) as `Unknown`, never `NotFound`.
-                    Err(Error::Http(format!(
-                        "bitcoind: cannot establish absence of {txid} \
-                         (txindex/IBD/mempool state unresolved)"
-                    )))
+                    Err(Error::Http(format!("bitcoind: {CANNOT_SAY} {txid} (txindex/IBD/mempool state unresolved)")))
                 }
             }
             RpcOutcome::RpcError { code, message } => Err(Error::Http(format!(
@@ -1665,7 +1670,8 @@ impl CoreRpcTransport {
     /// [`Self::RESCAN_TIMEOUT`]) is waited for until the wallet is idle, and not made again as long
     /// as the node has the descriptors of that import and was not started again since. The node does
     /// not tell a search that somebody stopped (`abortrescan`) in that time from a finished one, so
-    /// the mark stays as it is: [`Self::saw_search_end`].
+    /// the mark stays as it is: [`Self::saw_search_end`]. The price: after every restart of the node
+    /// such a search is made once more, of the whole chain, and its answer can be lost again.
     ///
     /// Refuses a node that is older than [`Self::LISTS_MOVES`].
     pub(super) fn register(&self, specs: Vec<WatchDescriptor>) -> Result<(), NotWatched> {
@@ -2532,6 +2538,24 @@ impl CoreRpcTransport {
         Ok(Some(BlockPlace { height, hash: txid_from_hex(hash)?, position: number("blockindex") }))
     }
 
+    /// Whether the node says of a transaction that was kept as confirmed that it is in no block. That
+    /// its place is only not known, as without an index or in a deleted block, does not say so.
+    fn is_out_of_its_block(&self, txid: &str, place: &TxPlace) -> bool {
+        match place {
+            TxPlace::InBlock(_) => false,
+            TxPlace::Waiting => true,
+            TxPlace::NotKnown if esplora_shape::tx_json_cache_get(&(self.node_key(), txid.into())).is_none() => false,
+            TxPlace::NotKnown => {
+                let in_wallet = self.rpc(Some(&Self::watch_wallet()), "gettransaction", serde_json::json!([txid])).ok();
+                let of_it = in_wallet.filter(|tx| tx.get("txid").and_then(|v| v.as_str()) == Some(txid));
+                match of_it.and_then(|tx| tx.get("confirmations")?.as_i64()) {
+                    Some(confirmations) => confirmations <= 0,
+                    None => matches!(self.getrawtransaction(txid, 1), Err(Error::Http(text)) if text.starts_with("404")),
+                }
+            }
+        }
+    }
+
     fn place_of(&self, txid: &Txid, blocks: &mut HashMap<String, serde_json::Value>) -> Result<TxPlace, Error> {
         let id = txid_hex(txid);
         if let Some(place) = self.place_in_wallet(&id)? {
@@ -2601,7 +2625,11 @@ impl Transport for CoreRpcTransport {
         self.request_count.fetch_add(txids.len() as u32, Ordering::Relaxed);
         let mut blocks = HashMap::new();
         let places = txids.iter().map(|txid| self.place_of(txid, &mut blocks)).collect::<Result<Vec<_>, _>>()?;
-        esplora_shape::tx_json_cache_check(&self.node_key(), txids, &places);
+        for (txid, place) in txids.iter().zip(&places) {
+            if self.is_out_of_its_block(&txid_hex(txid), place) {
+                esplora_shape::tx_json_cache_forget(&self.node_key(), txid);
+            }
+        }
         Ok(places)
     }
 

@@ -2690,7 +2690,7 @@ fn a_real_node_searches_for_notebooks_once_and_names_places() {
         client.register_notebooks(&[&used, &fresh], 0).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(calls(&proxy, "importdescriptors"), imports, "{name}");
         assert_eq!(mark()[1], if imports == 1 { "done" } else { "begun" }, "{name}");
-        assert_eq!(client.searched_whole(&fresh), imports == 1, "{name}");
+        assert_eq!(client.searched_whole(&fresh).unwrap(), imports == 1, "{name}");
         eprintln!("mark {name}: {imports} imports, registered");
     }
     assert_eq!(mark()[2], "999", "the range as the node has it");

@@ -572,6 +572,7 @@ impl Files {
             lost: Vec::new(),
             marks: BTreeMap::new(),
             top_up: None,
+            unseen_end: never_used.has_unseen_end(),
         };
         Book::start(self, book, keys, state)
     }
@@ -585,7 +586,7 @@ impl Files {
             return Err(StoreError::Refused("the cards of another notebook"));
         }
         let restoring = |slot, why| {
-            Box::new(Restoring { files: self.clone(), slot, notebook: notebook.clone(), why, highest: None })
+            Box::new(Restoring { files: self.clone(), slot, notebook: notebook.clone(), why, highest: None, unseen_end: false })
         };
         let read = self.read(self.slot("nbk-book", Some(notebook.number())), |bytes| {
             State::read(bytes, keys, |cards| WrittenCards::from_json(cards, own))
@@ -729,12 +730,18 @@ pub struct Restoring {
     notebook: Notebook,
     why: WhyRestore,
     highest: Option<SeenBlock>,
+    unseen_end: bool,
 }
 
 impl Restoring {
     /// For [`Self::finish`]: as [`Book::saw_block`].
     pub fn saw_block(&mut self, highest: Option<SeenBlock>) {
         self.highest = highest;
+    }
+
+    /// For [`Self::finish`]: nobody saw the search end that this is restored from.
+    pub fn end_not_seen(&mut self, not_seen: bool) {
+        self.unseen_end = not_seen;
     }
 
     pub fn why(&self) -> WhyRestore {
@@ -782,6 +789,7 @@ impl Restoring {
             lost: Vec::new(),
             marks: BTreeMap::new(),
             top_up: None,
+            unseen_end: self.unseen_end,
         };
         let slot = Slot { path: self.slot.path.clone(), seen: self.slot.seen, of: PhantomData };
         Book::start(&self.files, slot, keys, state)
@@ -1259,6 +1267,8 @@ struct State {
     /// What each step of `settled`, and the carrier of each card of it, spends.
     final_spends: BTreeMap<Txid, Vec<Outpoint>>,
     highest: Option<SeenBlock>,
+    /// [`Book::unseen_end`]
+    unseen_end: bool,
     /// Each card once. It stays after the owner was told, for its name.
     gone_cards: Vec<GoneCard>,
     proof: Proof,
@@ -1344,6 +1354,24 @@ impl Book {
     /// [`Self::cards_from_chain`].
     pub fn cards_to_find(&self) -> bool {
         self.state.cards_to_find
+    }
+
+    /// Nobody saw the owner's node end the search that this book was made from: what another device
+    /// did with the notebook may be missing here. The caller searches the whole notebook again until
+    /// it can say [`Self::saw_search_end`]. It stops nothing.
+    pub fn unseen_end(&self) -> bool {
+        self.state.unseen_end
+    }
+
+    /// After a search of the whole notebook that was seen to end, once the book has what it found.
+    pub fn saw_search_end(&mut self, keys: &NotebookKeys) -> Result<(), StoreError> {
+        if !self.state.unseen_end {
+            return Ok(());
+        }
+        self.change(keys, |state| {
+            state.unseen_end = false;
+            Ok(())
+        })
     }
 
     /// The transaction that carries an own card, by [`Card::hash`](notes_core::note_format::card::Card::hash).
@@ -2265,6 +2293,7 @@ impl State {
             cards: value(self.cards.to_json())?,
             carriers: carriers.collect::<Result<_, _>>()?,
             cards_to_find: self.cards_to_find,
+            unseen_end: self.unseen_end,
             final_steps: self.settled.steps.iter().map(txid_hex).collect(),
             final_cards: self.settled.cards.iter().map(hex::encode).collect(),
             final_spends: self
@@ -2427,7 +2456,7 @@ impl State {
         if shown.into_iter().any(|index| index % 2 == 0 || notebook.address(RECEIVE, index).is_err()) {
             return Err(Bad::Unreadable);
         }
-        Ok(State { addresses, cards, carriers, cards_to_find, settled, final_spends, highest, gone_cards, proof, journal, lost, marks, top_up })
+        Ok(State { addresses, cards, carriers, cards_to_find, settled, final_spends, highest, gone_cards, proof, journal, lost, marks, top_up, unseen_end: saved.unseen_end })
     }
 }
 
@@ -2449,6 +2478,7 @@ struct SavedBook {
     final_spends: Vec<SavedSpends>,
     #[serde(deserialize_with = "Option::deserialize")]
     highest: Option<SavedBlock>,
+    unseen_end: bool,
     gone_cards: Vec<SavedGone>,
     proof: Proof,
     journal: Vec<SavedEntry>,

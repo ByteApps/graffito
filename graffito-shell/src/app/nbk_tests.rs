@@ -91,6 +91,8 @@ struct Faults {
     /// As a Core node without an index: of what it lacks it says neither where it is nor that it is
     /// not there, and of a coin that is spent not who has it.
     no_index: bool,
+    /// What fails for `no_index` fails for another reason, which can pass.
+    overloaded: bool,
     /// Its chain ends here, and it has nothing of what came later.
     ends: Option<u64>,
 }
@@ -307,7 +309,8 @@ impl Server {
                         (true, _) => ("500 no", "no".into()),
                         (false, None) => ("404 no", "no".into()),
                         // As the transport of such a node: no bytes, and not that it is not there.
-                        (false, Some(body)) if body.is_empty() && faults.lock().unwrap().no_index => ("500 no", "no".into()),
+                        (false, Some(body)) if body.is_empty() && faults.lock().unwrap().overloaded => ("500 no", "no".into()),
+                        (false, Some(body)) if body.is_empty() && faults.lock().unwrap().no_index => ("500 no", "bitcoind: cannot establish absence of it".into()),
                         (false, Some(body)) => ("200 OK", body),
                     };
                     let _ = write!(c, "HTTP/1.1 {code}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
@@ -1468,7 +1471,7 @@ fn what_a_node_says_before_a_scan() {
     let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()));
     let net = open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap();
     fn node<'a>(net: &'a ChainClient<AnyTransport>, watch: &'a dyn Fn(&[&Notebook]) -> Result<(), NotWatched>) -> super::super::nbk_work::Server<'a> {
-        super::super::nbk_work::Server { net, watch, searches: &|| false, searched_whole: &|_| true, no_index: &|| None, height: &|| None, own_node: true, chosen: true }
+        super::super::nbk_work::Server { net, watch, searches: &|| false, searched_whole: &|_| Ok(true), no_index: &|| None, height: &|| None, own_node: true, chosen: true }
     }
     let of = notebook(3);
     for why in [NotWatched::StillSearching, NotWatched::StillLoading] {
@@ -1508,7 +1511,7 @@ fn a_search_that_waited_asks_first_for_what_it_waited_for() {
         asked.lock().unwrap().push(numbers.clone());
         if numbers.contains(&1) { Err(NotWatched::StillSearching) } else { Ok(()) }
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, searched_whole: &|_| true, no_index: &|| None, height: &|| None, own_node: true, chosen: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, searched_whole: &|_| Ok(true), no_index: &|| None, height: &|| None, own_node: true, chosen: true };
     for seen in [vec![vec![], vec![0], vec![1, 2]], vec![vec![1, 2]]] {
         let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::List, list: None, waits: false };
         open.run(&server, &mut end);
@@ -1592,7 +1595,7 @@ fn a_wait_does_not_start_the_count_again() {
         true => Err(NotWatched::StillSearching),
         false => Ok(()),
     };
-    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, searched_whole: &|_| true, no_index: &|| None, height: &|| None, own_node: true, chosen: true };
+    let server = super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, searched_whole: &|_| Ok(true), no_index: &|| None, height: &|| None, own_node: true, chosen: true };
     let mut end = End { poster: c.app.st.poster.clone(), id: open.id, job: Job::Further, list: None, waits: false };
     open.run(&server, &mut end);
     assert!(end.waits);

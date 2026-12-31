@@ -2534,6 +2534,29 @@ fn what_a_final_one_spends_is_kept_until_it_is_let_go() {
     assert_eq!(good(&dir).final_spends(&id(&facts)), spends);
 }
 
+/// It is in the first write of the book, new or restored, and goes only with a search that was seen to end.
+#[test]
+fn a_book_keeps_that_nobody_saw_its_search_end() {
+    for unseen in [false, true] {
+        let (made, found) = (Dir::new(), Dir::new());
+        let Read::NoneYet(mut slot) = made.files().read_index().unwrap() else { panic!() };
+        let never_used = if unseen { unused(keys()).end_not_seen() } else { unused(keys()) };
+        drop(made.files().new_notebook(keys(), &mut slot, &mut Index::default(), never_used, "Diary").unwrap());
+        let world = World::new(&[60_000]);
+        let mut restore = restoring(&found);
+        restore.end_not_seen(unseen);
+        drop(restore.finish(keys(), &world.scan(), &world.restored(), &Settled::none()).unwrap());
+        for dir in [&made, &found] {
+            let mut book = good(dir);
+            assert_eq!(book.unseen_end(), unseen);
+            book.reserve(keys()).unwrap();
+            assert_eq!(good(dir).unseen_end(), unseen, "another write keeps it");
+            book.saw_search_end(keys()).unwrap();
+            assert!(!book.unseen_end() && !good(dir).unseen_end());
+        }
+    }
+}
+
 #[test]
 fn the_highest_block_and_the_spent_coins_are_read_strictly() {
     use serde_json::{json, Value};
@@ -2559,6 +2582,7 @@ fn the_highest_block_and_the_spent_coins_are_read_strictly() {
         assert!(!read("final_spends", Some(bad.clone())), "{bad}");
     }
     assert!(!read("highest", None) && !read("final_spends", None), "it lacks the field");
+    assert!(read("unseen_end", Some(json!(true))) && !read("unseen_end", None) && !read("unseen_end", Some(json!(1))));
 }
 
 #[test]

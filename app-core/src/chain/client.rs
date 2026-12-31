@@ -243,12 +243,13 @@ impl ChainClient<AnyTransport> {
     }
 
     /// Whether what a whole search of this notebook did not find can count as not there: the user's
-    /// own node said that its search of the whole chain went well. No if that is not known, as when
+    /// own node said that its search of the whole chain went well. `false` if that is not known, as when
     /// the answer was lost or did not come in time: somebody can have stopped the search. After
-    /// [`Self::register_notebooks`]. Other backends have no search that could end early.
-    pub fn searched_whole(&self, notebook: &Notebook) -> bool {
-        let AnyTransport::Core(node) = &self.transport else { return true };
-        watched(notebook, 0).and_then(|spec| node.saw_search_end(&spec)).unwrap_or(false)
+    /// [`Self::register_notebooks`]. Other backends have no search that could end early. An error only
+    /// says that the node did not answer now.
+    pub fn searched_whole(&self, notebook: &Notebook) -> Result<bool, Error> {
+        let AnyTransport::Core(node) = &self.transport else { return Ok(true) };
+        node.saw_search_end(&watched(notebook, 0)?)
     }
 }
 

@@ -1021,7 +1021,10 @@ impl Transport for ElectrumTransport {
             found = self.places_once(txids)?;
         }
         let places = found.into_iter().map(|place| place.ok_or_else(contradiction)).collect::<Result<Vec<_>, _>>()?;
-        esplora_shape::tx_json_cache_check(&self.node_key(), txids, &places);
+        // Such a server has an index: what it does not know is not there.
+        for (txid, _) in txids.iter().zip(&places).filter(|(_, place)| !matches!(place, TxPlace::InBlock(_))) {
+            esplora_shape::tx_json_cache_forget(&self.node_key(), txid);
+        }
         Ok(places)
     }
 

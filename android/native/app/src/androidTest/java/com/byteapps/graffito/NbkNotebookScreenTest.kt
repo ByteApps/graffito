@@ -159,6 +159,26 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
         goesForGood("the question for the card's name", none, v) { dialogs() > 0 }
     }
 
+    /** A lock takes the payment off the page, and the question about it: a tap would only ask for the unlock. */
+    @Test fun theQuestionToGiveUpGoesWithItsPayment() {
+        val v = launch("nbk-notebook-waiting")
+        val asked = v.notebook.waiting.first { it.giveUp == NbkGiveUp.OFFERED }
+        val others = v.copy(notebook = v.notebook.copy(waiting = v.notebook.waiting.filter { it.id != asked.id }))
+        for (ended in listOf(s.fixture("nbk-notebook-locked"), others)) {
+            s.tap(tagIn(Ids.NBK_GIVE_UP, Ids.nbkWaiting(asked.id)))
+            goesForGood("the question to give up", ended, v) { dialogs() > 0 }
+        }
+    }
+
+    @Test fun theQuestionToLetGoGoesWhenNothingCanBe() {
+        val v = launch("nbk-notebook-missing")
+        val unsure = v.copy(notebook = v.notebook.copy(missing = v.notebook.missing.copy(canLetGo = false)))
+        for (ended in listOf(s.fixture("nbk-notebook-locked"), unsure)) {
+            s.tap(tag(Ids.NBK_LET_GO_MISSING))
+            goesForGood("the question to let go", ended, v) { dialogs() > 0 }
+        }
+    }
+
     @Test fun goneAndMissingThings() {
         val gone = launch("nbk-notebook-cards-gone").notebook
         rule.onNodeWithText(gone.goneCardsTitle).assertExists()

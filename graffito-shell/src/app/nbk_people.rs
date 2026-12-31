@@ -346,8 +346,10 @@ impl Open {
             Err(why) => {
                 drop(vault); // the node is asked
                 // These two are also what such a node gives: it says of the transaction of somebody else
-                // only that it does not know it, and trying again does not help.
-                let no_answer = matches!(why, engine::NotAccepted::Unfinished(Unfinished::NoAnswer | Unfinished::ChainNotChecked));
+                // only that it does not know it, and trying again does not help. A call that failed says
+                // nothing of the index.
+                let no_answer = matches!(why, engine::NotAccepted::Unfinished(Unfinished::NoAnswer | Unfinished::ChainNotChecked))
+                    && net.transport.cannot_say.get();
                 let no_index = no_answer.then(|| (server.no_index)()).flatten();
                 return Ok(no_index.map_or_else(|| CardLook::NotAccepted(not_accepted(why)), CardLook::NodeCannotSay));
             }

@@ -823,7 +823,7 @@ impl State {
                     let (searches, height) = (|| super::node_searches(&net), || super::complete_height(&net));
                     let server = Server {
                         net: &net, watch: &watch, searches: &searches, height: &height,
-                        searched_whole: &|_| false, no_index: &|| None, own_node, chosen: false,
+                        searched_whole: &|_| Ok(false), no_index: &|| None, own_node, chosen: false,
                     };
                     open.send(&server, number, turn, &sends, high_fee);
                 }

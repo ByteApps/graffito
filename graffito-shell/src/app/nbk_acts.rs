@@ -150,12 +150,12 @@ impl Open {
             name => name.into(),
         };
         // Another device can have made it.
-        let scan = self.look_for(server, number)?;
+        let (scan, certain) = self.look_for(server, number)?;
         let Some(never_used) = scan.never_used() else {
             if self.vault()?.index.found >= NEW_ONES {
                 self.say(News::More);
             } else {
-                self.put_in(server, number, scan, None)?;
+                self.put_in(server, number, scan, certain, None)?;
             }
             return Err(Trouble::Stopped);
         };
@@ -164,11 +164,13 @@ impl Open {
             let keys = NotebookKeys::from_key(&self.material()?, self.about.network, number).map_err(|_| Trouble::Over)?;
             let mut vault = self.vault()?;
             let Vault { index, slot: Some(slot), .. } = &mut *vault else { return Err(Trouble::Newer) };
+            // On the owner's node this can also be a search that ended early: the book says so.
+            let never_used = if certain { never_used } else { never_used.end_not_seen() };
             files.new_notebook(&keys, slot, index, never_used, &name)?;
         }
         println!("cb: nbk made");
         // It is there. What its first look says is said of the notebook.
-        match self.put_in(server, number, scan, Some(&name)) {
+        match self.put_in(server, number, scan, certain, Some(&name)) {
             Err(why) if !why.is_of_server() => Err(why),
             _ => Ok(Ok(())),
         }

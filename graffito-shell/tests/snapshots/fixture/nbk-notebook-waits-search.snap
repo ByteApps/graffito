@@ -1362,6 +1362,16 @@ Views {
                     way_out: SearchAgain,
                 },
             },
+            NbkWaitsFor {
+                why: ScanIncomplete,
+                stops: Nothing,
+                notice: NbkNotice {
+                    title: "Maybe not everything was found",
+                    text: "Your node searched its chain for this notebook, and Graffito did not see that search end. Another device with your recovery phrase may already use this notebook. Use another server once to find out.",
+                    button: "",
+                    way_out: Nothing,
+                },
+            },
         ],
         waiting: [],
         lost: [],

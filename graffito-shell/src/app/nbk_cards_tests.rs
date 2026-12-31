@@ -753,8 +753,16 @@ fn a_node_without_an_index_says_why_it_cannot_find_a_card() {
         assert_eq!(c.a().looked, no_answer);
     }
     assert_eq!(looks(&mut c, None), "The server did not answer.");
+    // The index is not to blame for a question that failed.
+    c.server.faults.lock().unwrap().overloaded = true;
+    assert_eq!(looks(&mut c, Some(NoIndex::Missing)), "The server did not answer.");
+    c.server.faults.lock().unwrap().overloaded = false;
     // It is there: the index does not matter then.
     c.server.has(ana, Some(101));
+    // Also if the node has it, and only cannot say in which block.
+    c.server.faults.lock().unwrap().blind = true;
+    assert!(looks(&mut c, Some(NoIndex::Missing)).starts_with("Your node cannot find"));
+    c.server.faults.lock().unwrap().blind = false;
     looks(&mut c, Some(NoIndex::Missing));
     assert_eq!(c.a().looked, NbkLooked::Asks);
 }

@@ -438,6 +438,13 @@ pub fn lost_text(why: NbkWhyLost) -> String {
     format!("{what} It may still arrive, so be careful before you send it again.")
 }
 
+/// The notebook was made or restored from a search of the owner's node that nobody saw end. It stops
+/// nothing. To search again with that node does not help, so there is no button.
+pub fn search_end_not_seen() -> NbkWaitsFor {
+    let text = "Your node searched its chain for this notebook, and Graffito did not see that search end. Another device with your recovery phrase may already use this notebook. Use another server once to find out.";
+    NbkWaitsFor { why: NbkWhy::ScanIncomplete, stops: NbkStops::Nothing, notice: notice("Maybe not everything was found", text, NbkWayOut::Nothing) }
+}
+
 pub fn waits_for(why: NbkWhy, stops: NbkStops) -> NbkWaitsFor {
     use NbkWayOut::*;
     let (title, text, way_out) = match why {

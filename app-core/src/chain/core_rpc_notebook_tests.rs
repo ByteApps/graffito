@@ -234,7 +234,7 @@ fn a_node_that_still_reads_its_mempool_is_scanned_later() {
 #[test]
 fn only_a_search_that_the_node_said_went_well_is_a_whole_one() {
     let node = Node::start();
-    let whole = |number| client(&node.0).searched_whole(&notebook(number));
+    let whole = |number| client(&node.0).searched_whole(&notebook(number)).unwrap();
     assert!(!whole(0), "never searched");
     node.register(&[0], 0).unwrap();
     assert!(whole(0) && !whole(1));
@@ -242,14 +242,14 @@ fn only_a_search_that_the_node_said_went_well_is_a_whole_one() {
     node.register(&[1], 1_700_000_000).unwrap();
     assert!(!whole(1));
     node.0.script("getaddressinfo", |_| code(-1));
-    assert!(!whole(0), "no answer");
+    assert!(client(&node.0).searched_whole(&notebook(0)).is_err(), "no answer is not a no");
     // `abortrescan` while the answer is waited for.
     let node = Node::start();
     node.set(|w| w.import = Import::ErrorCode);
     assert!(node.register(&[0], 0).is_err());
-    assert!(!client(&node.0).searched_whole(&notebook(0)));
+    assert!(!client(&node.0).searched_whole(&notebook(0)).unwrap());
     let esplora = ChainClient::new(AnyTransport::new("http://127.0.0.1:1", None).unwrap(), Network::Regtest);
-    assert!(esplora.searched_whole(&notebook(0)) && esplora.transport.request_count() == 0);
+    assert!(esplora.searched_whole(&notebook(0)).unwrap() && esplora.transport.request_count() == 0);
 }
 
 /// While the index is built, Core answers for a transaction in a block with the same error as for one
@@ -308,6 +308,40 @@ fn a_node_without_an_index_reads_a_watched_transaction_from_its_block() {
     }
 }
 
+/// What was kept as confirmed goes when the node says that it is in no block, and stays when the node
+/// only cannot say where it is.
+#[test]
+fn a_transaction_that_was_kept_goes_only_if_the_node_says_otherwise() {
+    use crate::chain::esplora_shape::{tx_json_cache_get, tx_json_cache_maybe_insert};
+    let tx = strangers(1)[0].clone();
+    let (hex, block) = (tx.hex.clone(), "cd".repeat(32));
+    let in_block = MockResponse::Ok(json!({"hex": hex, "blockhash": block, "confirmations": 3}));
+    let in_wallet = |confirmations: i64| MockResponse::Ok(json!({"txid": tx.id, "confirmations": confirmations}));
+    let (none, synced) = (json!({}), json!({"txindex": {"synced": true}}));
+    for (name, index, wallet, node, kept) in [
+        ("no index, and not in the wallet", &none, code(-5), code(-5), true),
+        ("its block was deleted", &none, code(-5), in_block, true),
+        ("a finished index", &synced, code(-5), code(-5), false),
+        ("the wallet has it in no block", &none, in_wallet(0), code(-5), false),
+        ("the wallet has another one in its place", &none, in_wallet(-2), code(-5), false),
+        ("it waits", &none, code(-5), MockResponse::Ok(json!({"hex": hex})), false),
+    ] {
+        let mock = node_with(&strangers(2)[1], &[]);
+        mock.set("getblockcount", MockResponse::Ok(json!(9)));
+        mock.set("getmempoolentry", code(-5));
+        mock.set("getblock", code(-1));
+        mock.set("getindexinfo", MockResponse::Ok(index.clone()));
+        mock.set("gettransaction", wallet);
+        mock.script("getrawtransaction", move |_| node.clone());
+        let net = client(&mock);
+        let AnyTransport::Core(core) = &net.transport else { unreachable!() };
+        let key = (core.node_key(), tx.id.clone());
+        tx_json_cache_maybe_insert(key.clone(), true, &json!({"txid": tx.id, "status": {"confirmed": true}, "vin": [], "vout": []}));
+        assert!(!matches!(net.tx_places(&[tx.txid]).unwrap()[0], TxPlace::InBlock(_)), "{name}");
+        assert_eq!(tx_json_cache_get(&key).is_some(), kept, "{name}");
+    }
+}
+
 #[test]
 fn a_failed_search_is_an_error_every_time_until_one_succeeds() {
     for fails in [Import::Fails, Import::ErrorCode, Import::OneShort] {
@@ -347,7 +381,7 @@ fn a_search_whose_answer_was_lost_is_waited_for() {
         w.searching = false;
         w.import = Import::Works;
     });
-    let whole = || client(&node.0).searched_whole(&notebook(0));
+    let whole = || client(&node.0).searched_whole(&notebook(0)).unwrap();
     for _ in 0..2 {
         node.register(&[0], 0).unwrap();
         assert_eq!(node.imports().len(), 1, "it is not made again");

@@ -387,6 +387,7 @@ fn notebook_state(name: &str) -> NbkView {
             all.extend(because(Everything, &[
                 NbkWhy::SentNotFound, NbkWhy::TwoSpends, NbkWhy::SignatureWrong, NbkWhy::OrderNotKnown, NbkWhy::ScanIncomplete,
             ]));
+            all.push(text::search_end_not_seen());
             needs_owner(&mut b, all);
         }
         "waits-cards" => {
