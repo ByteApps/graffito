@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use app_core::bitcoin;
+use app_core::chain::NoIndex;
 use app_core::derive::btc_network;
 use app_core::notebook_account::{Notebook, CHANGE};
 use app_core::notebook_scan::{NotebookScan, ScannedTx, Whose};
@@ -65,6 +66,14 @@ pub(in crate::app) struct NotThere {
     /// What was final once: only after a search of the whole notebook, on a server that the owner
     /// chose.
     pub settled: Option<store::Missing>,
+    /// Own transactions of the journal, and what was final once, that would be here if the server
+    /// could say that it does not have them.
+    pub cannot_say: BTreeSet<Txid>,
+    pub unsure: Option<store::Missing>,
+    /// `unsure` is so because nobody saw the owner's node end its own search of the chain.
+    pub unseen_end: bool,
+    /// Why it cannot. `None`: it is not known, and nothing is said of those two.
+    pub no_index: Option<NoIndex>,
     /// What each step was that was in a block and that the scan lacks now, as the last scan with it
     /// says. Not on the disk: after a lock only the ids are left.
     pub what: BTreeMap<Txid, (NbkSent, Vec<NbkPaid>)>,
@@ -84,6 +93,12 @@ impl NotThere {
             Some(versions) if versions.is_subset(&self.sent) => NbkGiveUp::Offered,
             Some(_) => NbkGiveUp::NotOffered,
         }
+    }
+
+    /// Why these versions are not offered, if that is only because the server cannot say.
+    pub fn no_give_up(&self, versions: &BTreeSet<Txid>) -> Option<NoIndex> {
+        let only_that = !versions.is_subset(&self.sent) && versions.iter().all(|v| self.sent.contains(v) || self.cannot_say.contains(v));
+        self.no_index.filter(|_| only_that)
     }
 
     /// Every own step that was in a block in the scan `before` and is not in the scan `now`.
@@ -383,7 +398,9 @@ impl FromBook {
                 false if not_arrived(&id) => NbkGiveUp::NotOffered,
                 false => not_there.give_up(book, id),
             };
-            let text = text::waiting_text(sent, give_up).into();
+            let versions = book.versions_to_give_up(id).filter(|_| !sent && !not_arrived(&id));
+            let why_not = versions.and_then(|versions| not_there.no_give_up(&versions));
+            let text = why_not.map_or_else(|| text::waiting_text(sent, give_up).into(), |why| text::waiting_cannot_say(why == NoIndex::Unfinished));
             let offer = match () {
                 () if !sent => NbkOffer::SendAgain,
                 () if faster == Some(id) => NbkOffer::Faster,
@@ -401,14 +418,21 @@ impl FromBook {
             let line = known.map_or_else(String::new, |(what, paid)| text::missing_line(*what, paid));
             NbkMissingStep { id: id_text(id), line, paid: known.map_or_else(Vec::new, |(_, paid)| paid.clone()) }
         };
-        let missing = not_there.settled.as_ref().map_or_else(NbkMissing::default, |missing| NbkMissing {
+        let can = not_there.settled.as_ref().map(|missing| (missing, true, text::MISSING.into()));
+        let why_unsure = || match not_there.no_index {
+            _ if not_there.unseen_end => Some(text::MISSING_UNSEEN_END.to_owned()),
+            why => why.map(|why| text::missing_cannot_say(why == NoIndex::Unfinished)),
+        };
+        let cannot = || Some((not_there.unsure.as_ref()?, false, why_unsure()?));
+        let missing = can.or_else(cannot).map_or_else(NbkMissing::default, |(missing, can_let_go, text)| NbkMissing {
             steps: missing.steps().iter().map(id_text).collect(),
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
-            text: text::MISSING.into(),
-            title: text::MISSING_TITLE.into(),
+            text,
+            title: if can_let_go { text::MISSING_TITLE } else { text::MISSING_UNSURE_TITLE }.into(),
             step_lines: missing.steps().iter().map(step).collect(),
-            ask_title: text::LET_GO_TITLE.into(),
-            ask_text: text::LET_GO.into(),
+            ask_title: if can_let_go { text::LET_GO_TITLE.into() } else { String::new() },
+            ask_text: if can_let_go { text::LET_GO.into() } else { String::new() },
+            can_let_go,
         });
         let (proof, own_card) = proof_of(book);
         let seen = scan.into_iter().flat_map(|scan| scan.transactions.iter());
@@ -510,6 +534,7 @@ impl Facts {
         let page = &mut facts.page;
         page.unfinished = state.unfinished;
         page.waits_for = waits_for.into_iter().map(|(why, stops)| text::waits_for(why, stops)).collect();
+        page.waits_for.extend(book.unseen_end().then(text::search_end_not_seen));
         page.can_add_bitcoin = true;
         facts.set_book(from_book);
         facts.tried = Some(tried(&state.notes));

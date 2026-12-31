@@ -30,6 +30,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -185,6 +186,17 @@ internal fun NbkQuestionDialog(
 internal fun rememberAsked(possible: Boolean): MutableState<Boolean> {
     val asked = rememberSaveable(stateSaver = ASKED_SAVER) { mutableStateOf(false) }
     SideEffect { if (!possible) asked.value = false }
+    return asked
+}
+
+/**
+ * The same for a question about one thing, as it was when it was asked. It is closed for good when [possible] does not
+ * hold for it any more, as after a lock. A page that is leaving draws its last view, and its question with it.
+ */
+@Composable
+internal fun <T : Any> rememberAskedAbout(possible: (T) -> Boolean): MutableState<T?> {
+    val asked = remember { mutableStateOf<T?>(null) }
+    SideEffect { if (asked.value?.let(possible) == false) asked.value = null }
     return asked
 }
 

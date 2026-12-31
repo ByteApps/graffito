@@ -1344,6 +1344,7 @@ Views {
             ],
             ask_title: "Let these go?",
             ask_text: "Ask another server first: it may have them. If you let them go, this notebook goes on without them, and your contacts may need your new contact card.",
+            can_let_go: true,
         },
         gone_cards_title: "",
     },

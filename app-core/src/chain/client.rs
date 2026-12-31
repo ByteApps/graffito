@@ -213,6 +213,15 @@ fn page_bundle(
 /// the gap behind the last one. The node goes further by itself as addresses are used.
 const WATCHED_END: u32 = mailbox_index(u8::MAX) + GAP;
 
+fn watched(notebook: &Notebook, since: u64) -> Result<WatchDescriptor, Error> {
+    Ok(WatchDescriptor {
+        descriptor: notebook.descriptor()?,
+        network: notebook.network(),
+        timestamp: since,
+        range_end: WATCHED_END,
+    })
+}
+
 impl ChainClient<AnyTransport> {
     /// Have the user's own node watch these notebooks, both chains with every mailbox.
     /// **Before every scan of a notebook, and a scan only after `Ok`:** a node says
@@ -230,15 +239,17 @@ impl ChainClient<AnyTransport> {
         let AnyTransport::Core(node) = &self.transport else {
             return Ok(());
         };
-        let family = |notebook: &&Notebook| {
-            Ok(WatchDescriptor {
-                descriptor: notebook.descriptor()?,
-                network: notebook.network(),
-                timestamp: since,
-                range_end: WATCHED_END,
-            })
-        };
-        node.register(notebooks.iter().map(family).collect::<Result<_, Error>>()?)
+        node.register(notebooks.iter().map(|notebook| watched(notebook, since)).collect::<Result<_, Error>>()?)
+    }
+
+    /// Whether what a whole search of this notebook did not find can count as not there: the user's
+    /// own node said that its search of the whole chain went well. `false` if that is not known, as when
+    /// the answer was lost or did not come in time: somebody can have stopped the search. After
+    /// [`Self::register_notebooks`]. Other backends have no search that could end early. An error only
+    /// says that the node did not answer now.
+    pub fn searched_whole(&self, notebook: &Notebook) -> Result<bool, Error> {
+        let AnyTransport::Core(node) = &self.transport else { return Ok(true) };
+        node.saw_search_end(&watched(notebook, 0)?)
     }
 }
 

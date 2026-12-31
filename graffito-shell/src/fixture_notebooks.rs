@@ -26,7 +26,7 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-notebook-newer-app", "nbk-notebook-file-missing", "nbk-notebook-file-set-aside",
     "nbk-notebook-senders", "nbk-notebook-closed-notes", "nbk-notebook-waiting", "nbk-notebook-lost",
     "nbk-notebook-waits-search", "nbk-notebook-waits-cards", "nbk-notebook-waits-file",
-    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-long",
+    "nbk-notebook-cards-gone", "nbk-notebook-missing", "nbk-notebook-missing-unsure", "nbk-notebook-long",
     "nbk-add-bitcoin-used", "nbk-add-bitcoin-used-anyway", "nbk-add-bitcoin-shown-again",
     "nbk-add-bitcoin-incoming", "nbk-add-bitcoin-none", "nbk-add-bitcoin-locked", "nbk-add-bitcoin-long",
 ];
@@ -387,6 +387,7 @@ fn notebook_state(name: &str) -> NbkView {
             all.extend(because(Everything, &[
                 NbkWhy::SentNotFound, NbkWhy::TwoSpends, NbkWhy::SignatureWrong, NbkWhy::OrderNotKnown, NbkWhy::ScanIncomplete,
             ]));
+            all.push(text::search_end_not_seen());
             needs_owner(&mut b, all);
         }
         "waits-cards" => {
@@ -408,7 +409,7 @@ fn notebook_state(name: &str) -> NbkView {
             b.gone_cards = vec![card(60, Some((3, "Mia"))), card(61, Some((4, "Mia at work")))];
             (b.gone_cards_title, b.gone_cards_text) = (text::GONE_CARDS_TITLE.into(), text::GONE_CARDS.into());
         }
-        "missing" => {
+        "missing" | "missing-unsure" => {
             needs_owner(&mut b, because(Everything, &[NbkWhy::ScanIncomplete]));
             let to_ana = vec![paid(ana(), A3, 1_000)];
             let line = text::missing_line(NbkSent::ToContacts { password: false }, &to_ana);
@@ -420,7 +421,18 @@ fn notebook_state(name: &str) -> NbkView {
                 step_lines: vec![NbkMissingStep { id: id(70), line, paid: to_ana }, NbkMissingStep { id: id(73), ..Default::default() }],
                 ask_title: text::LET_GO_TITLE.into(),
                 ask_text: text::LET_GO.into(),
+                can_let_go: true,
             };
+            if name == "missing-unsure" {
+                b.missing = NbkMissing {
+                    text: text::missing_cannot_say(false),
+                    title: text::MISSING_UNSURE_TITLE.into(),
+                    ask_title: String::new(),
+                    ask_text: String::new(),
+                    can_let_go: false,
+                    ..b.missing
+                };
+            }
         }
         "long" => {
             b.name = LONG_NAME.into();

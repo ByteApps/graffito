@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.SecureWindow
@@ -202,15 +203,29 @@ class NbkScreen(private val rule: ComposeTestRule) {
             val n = rule.onNode(node).fetchSemanticsNode()
             if (!inList(n)) return
             val view = rule.onNode(lazyList).fetchSemanticsNode().boundsInRoot
-            var bottom = view.bottom
-            for (fab in listOf(Ids.NBK_WRITE_NOTE, Ids.NBK_CREATE)) {
-                if (count(fab) == 1) bottom = minOf(bottom, rule.onAllNodesWithTag(fab)[0].fetchSemanticsNode().boundsInRoot.top)
-            }
+            val bottom = clearBottom()
             val middle = n.positionInRoot.y + n.size.height / 2f
             if (middle > view.top + 8f && middle < bottom - 8f) return
             rule.onNode(lazyList).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, middle - (view.top + bottom) / 2f) }
             rule.waitForIdle()
         }
+    }
+
+    /** The lower end of what is in the list and above the floating button. */
+    private fun clearBottom(): Float {
+        val fabs = listOf(Ids.NBK_WRITE_NOTE, Ids.NBK_CREATE).filter { count(it) == 1 }
+        val tops = fabs.map { rule.onAllNodesWithTag(it)[0].fetchSemanticsNode().boundsInRoot.top }
+        return (tops + rule.onNode(lazyList).fetchSemanticsNode().boundsInRoot.bottom).min()
+    }
+
+    /** Scrolls the list until [last], the last text of a card, stands at the lower end, with the edge of its card. */
+    fun scrollToTheEndOf(last: SemanticsMatcher) {
+        reach(last)
+        val node = rule.onNode(last).fetchSemanticsNode()
+        val edge = with(node.layoutInfo.density) { 24.dp.toPx() }
+        val by = node.positionInRoot.y + node.size.height + edge - clearBottom()
+        rule.onNode(lazyList).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
+        rule.waitForIdle()
     }
 
     /** Where a node and the floating button are, for the message of a tap that sent nothing. */

@@ -2662,7 +2662,8 @@ fn a_real_node_searches_for_notebooks_once_and_names_places() {
 
     // Core has widened the range by its keypool, and refuses the first one now. The
     // account is imported again if the mark is missing, says failed, or is about an
-    // import that the node did not get; not if only the answer to it was lost.
+    // import that the node did not get; not if only the answer to it was lost: nobody knows then
+    // that the search went well.
     let first_address = fresh.address(0, 0).unwrap().address;
     let mark = || {
         let info = node.rpc(Some(&watch_wallet()), "getaddressinfo", serde_json::json!([first_address]));
@@ -2678,17 +2679,18 @@ fn a_real_node_searches_for_notebooks_once_and_names_places() {
     };
     let (stamp, begun) = (mark()[5].clone(), 1);
     let cases: [(&str, &dyn Fn() -> String, u32); 4] = [
+        ("answer lost", &|| changed("begun", begun, "begun"), 0),
         ("missing", &String::new, 1),
         ("failed", &|| changed("begun", 4, "0"), 1),
         ("not received", &|| changed("begun", 5, &stamp), 1),
-        ("answer lost", &|| changed("begun", begun, "begun"), 0),
     ];
     for (name, label, imports) in cases {
         node.rpc(Some(&watch_wallet()), "setlabel", serde_json::json!([first_address, label()]));
         let (client, proxy) = new_client();
         client.register_notebooks(&[&used, &fresh], 0).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(calls(&proxy, "importdescriptors"), imports, "{name}");
-        assert_eq!(mark()[1], "done", "{name}");
+        assert_eq!(mark()[1], if imports == 1 { "done" } else { "begun" }, "{name}");
+        assert_eq!(client.searched_whole(&fresh).unwrap(), imports == 1, "{name}");
         eprintln!("mark {name}: {imports} imports, registered");
     }
     assert_eq!(mark()[2], "999", "the range as the node has it");
