@@ -11,6 +11,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -20,9 +23,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkNew
 import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkStatus
+import uniffi.graffito_shell.NbkWhyNoNew
 import uniffi.graffito_shell.NbkWayOut
 
 /** "Notebooks" at the largest font: its states, and every button. */
@@ -99,6 +104,20 @@ class NbkListScreenTest : NbkLargeFontTest() {
         s.tap(inDialog(Ids.NBK_CREATE), NbkAction.Create(""))
         s.tap(tag(Ids.NBK_CREATE))
         type("Garden")
+        s.tap(inDialog(Ids.NBK_CREATE), NbkAction.Create("Garden"))
+    }
+
+    /** A search, as after a rotation, keeps the question and what was typed; it can be answered when that is done. */
+    @Test fun aSearchKeepsTheQuestionForAName() {
+        val open = launch("nbk-list")
+        val searching = NbkNew.Refused(NbkWhyNoNew.STILL_SEARCHING)
+        s.tap(tag(Ids.NBK_CREATE))
+        type("Garden")
+        s.show(open.copy(list = open.list.copy(newNotebook = searching, newText = "When the search is done.")))
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(inDialog(Ids.NBK_CREATE) and isNotEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasText("When the search is done.") and hasAnyAncestor(isDialog())).assertExists()
+        s.show(open)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(inDialog(Ids.NBK_CREATE) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         s.tap(inDialog(Ids.NBK_CREATE), NbkAction.Create("Garden"))
     }
 

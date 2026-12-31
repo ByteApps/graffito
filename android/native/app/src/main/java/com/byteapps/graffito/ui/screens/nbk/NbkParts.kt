@@ -203,7 +203,7 @@ private val PROCESS = java.util.UUID.randomUUID().toString()
 private val ASKED_SAVER = OfThisProcess(false)
 private val NAME_SAVER = OfThisProcess("")
 
-/** A dialog that takes a name. [allowEmpty]: the shell has a name of its own for an empty one. */
+/** A dialog that takes a name. [allowEmpty]: the shell has a name of its own for an empty one. [waits]: it cannot be used just now. */
 @Composable
 internal fun NbkNameDialog(
     title: String,
@@ -213,9 +213,10 @@ internal fun NbkNameDialog(
     allowEmpty: Boolean,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
+    waits: Boolean = false,
 ) {
     var name by rememberSaveable(stateSaver = NAME_SAVER) { mutableStateOf("") }
-    val usable = allowEmpty || name.isNotBlank()
+    val usable = !waits && (allowEmpty || name.isNotBlank())
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = secureDialogProperties(),
