@@ -24,6 +24,10 @@ use crate::copy::notebooks_cards as text;
 use crate::copy::notebooks_write::question;
 use crate::secret::Secret;
 
+/// Closing a notebook, the sats that came with notes, and the bitcoin of all.
+#[path = "nbk_close.rs"]
+mod close;
+
 /// No card, link or file is longer (docs/NOTE-FORMAT.md 7.7): what is, no worker sees.
 const LONGEST_CARD: usize = 4_096;
 
@@ -82,10 +86,12 @@ struct Page {
     ask: NbkContactAsk,
 }
 
-/// A card that a worker signs or has signed, by the number of that wish.
+/// A card or a step that a worker signs or has signed, by the number of that wish.
 struct Signed {
     turn: u64,
     number: u32,
+    /// The page that asked for it. Back leads there.
+    from: Route,
     /// The transaction whose high fee the owner said yes to.
     high_fee: Option<Txid>,
 }
@@ -100,6 +106,8 @@ pub(super) struct Cards {
     not_now: bool,
     asks_proof_off: bool,
     recording: Option<Recording>,
+    /// "Close notebook", or the sats that came with notes.
+    step: Option<close::Step>,
     making: Option<Signed>,
     reviewed: Option<Signed>,
     adding: Option<Adding>,
@@ -112,6 +120,9 @@ impl Cards {
     /// The notebooks are closed: nothing that a worker holds is there any more.
     pub fn close(&mut self) {
         (self.own, self.making, self.reviewed) = (None, None, None);
+        if let Some(step) = &mut self.step {
+            step.starts_anew();
+        }
         self.people = People::default(); // they can be those of another network next
         if let Some(adding) = &mut self.adding {
             let asked = adding.looking || matches!(adding.looked, Some(CardLook::Asks { .. }));
@@ -142,8 +153,8 @@ impl Cards {
     /// Nothing of a card, a contact or a typed text is in it.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        let Cards { people, not_saved: _, own, not_now: _, asks_proof_off: _, recording, making, reviewed, adding, picked, page, comparing } = self;
-        people.all.is_empty() && people.mine.is_empty() && own.is_none() && recording.is_none() && making.is_none()
+        let Cards { people, not_saved: _, own, not_now: _, asks_proof_off: _, recording, step, making, reviewed, adding, picked, page, comparing } = self;
+        people.all.is_empty() && people.mine.is_empty() && own.is_none() && recording.is_none() && step.is_none() && making.is_none()
             && reviewed.is_none() && adding.is_none() && picked.is_none() && page.is_none() && comparing.is_none()
     }
 
@@ -227,6 +238,8 @@ impl State {
             NbkAction::WordsSaid(number, card, said) => self.words_said(number, &card, said),
             NbkAction::AnswerContact(number, ask, answer) => self.answer_contact(number, ask, answer),
             NbkAction::WriteTo(number) => self.write_to(number),
+            a @ (NbkAction::CloseNotebook | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_)
+            | NbkAction::ReviewClose | NbkAction::ReceivedSats | NbkAction::MoveReceived) => self.on_step(a),
             _ => return,
         }
         self.keys.nbk.stale = true;
@@ -249,15 +262,16 @@ impl State {
             left |= cards.own.take().is_some();
             (cards.not_now, cards.asks_proof_off) = (false, false);
         }
+        // Until it is known that the reviewed one went out.
+        let on_step = |step: &close::Step| screen == step.page() || matches!(screen, Route::NbkStepReview | Route::NbkSent);
+        left |= cards.step.take_if(|step| !on_step(step)).is_some();
         if !matches!(screen, Route::NbkContact | Route::NbkCompare) {
             left |= cards.page.take().is_some();
         }
         if screen != Route::NbkCompare {
             cards.comparing = None;
         }
-        if screen != Route::NbkRecordCard {
-            cards.making = None; // what comes of it is dropped then
-        }
+        cards.making.take_if(|making| making.from != screen); // what comes of it is dropped then
         let reviewed = cards.reviewed.take_if(|_| screen != Route::NbkStepReview);
         let adding = cards.adding.take_if(|_| screen != Route::NbkAddContact);
         cards.picked.take_if(|_| screen != Route::NbkAddContact);
@@ -282,9 +296,13 @@ impl State {
 
     /// The notebooks are open again. No server is asked by that: the pages of the own card need one.
     pub(super) fn cards_again(&mut self) {
+        if let Some(step) = self.keys.nbk.cards.step.as_ref().filter(|_| self.view.ui.screen == Route::NbkStepReview) {
+            self.view.ui.screen = step.page(); // what was signed is gone, what was chosen is not
+        }
         match self.view.ui.screen {
             Route::NbkOwnCard | Route::NbkCardSettings | Route::NbkRecordCard | Route::NbkStepReview => self.view.ui.screen = Route::NbkNotebook,
             Route::NbkAddContact => self.adding_again(),
+            Route::NbkClose | Route::NbkReceivedSats => self.step_again(),
             Route::NbkContact | Route::NbkCompare if self.keys.nbk.cards.page.is_none() => self.view.ui.screen = Route::NbkContacts,
             _ => {}
         }
@@ -342,6 +360,7 @@ impl State {
                     self.card_looked(turn, CardLook::NotAccepted(why));
                 }
             }
+            Job::Step(number) => self.step_without_answer(number),
             _ => {}
         }
     }
@@ -465,7 +484,7 @@ impl State {
         let Some(Recording { number, which, form, name, .. }) = &nbk.cards.recording else { return };
         let (number, Some(row)) = (*number, nbk.rows.get(number)) else { return };
         let turn = nbk.write.next_turn();
-        nbk.cards.making = Some(Signed { turn, number, high_fee: None });
+        nbk.cards.making = Some(Signed { turn, number, from: Route::NbkRecordCard, high_fee: None });
         let wanted = NewCardWanted {
             turn,
             number,
@@ -483,16 +502,10 @@ impl State {
 
     /// The answer of a worker. If the owner has gone on since, its bytes are dropped.
     pub(super) fn card_reviewed(&mut self, turn: u64, made: Result<Box<NbkStepReviewView>, NbkNoCard>) {
-        let own_node = self.keys.nbk.own_node();
         let cards = &mut self.keys.nbk.cards;
         let making = cards.making.take_if(|making| making.turn == turn);
         match (making, made) {
-            (Some(signed), Ok(mut page)) => {
-                page.contacts_see_text = name_server(&page.contacts_see_text, own_node);
-                cards.reviewed = Some(signed);
-                self.view.nbk_step_review = page;
-                (self.view.ui.return_screen, self.view.ui.screen) = (Route::NbkRecordCard, Route::NbkStepReview);
-            }
+            (Some(signed), Ok(page)) => self.show_step(signed, page),
             (Some(_), Err(why)) => {
                 if let Some(recording) = &mut cards.recording {
                     recording.refused = Some(why);
@@ -503,13 +516,20 @@ impl State {
         }
     }
 
+    fn show_step(&mut self, signed: Signed, mut page: Box<NbkStepReviewView>) {
+        page.contacts_see_text = name_server(&page.contacts_see_text, self.keys.nbk.own_node());
+        (self.view.ui.return_screen, self.view.ui.screen) = (signed.from, Route::NbkStepReview);
+        self.keys.nbk.cards.reviewed = Some(signed);
+        self.view.nbk_step_review = page;
+    }
+
     /// Sends the review that is on the page, once. Every other id does nothing.
     fn send_step(&mut self, id: &str) {
         let page = &self.view.nbk_step_review;
         if self.view.ui.screen != Route::NbkStepReview || !page.can_send || !page.may_send() || page.review.id != id {
             return;
         }
-        let Some(Signed { turn, number, high_fee }) = self.keys.nbk.cards.reviewed.take() else { return };
+        let Some(Signed { turn, number, high_fee, .. }) = self.keys.nbk.cards.reviewed.take() else { return };
         let page = std::mem::take(&mut *self.view.nbk_step_review);
         let Some(url) = self.base_url() else {
             self.drop_bytes(number, turn);
@@ -518,11 +538,12 @@ impl State {
         self.give_to_server(url, (number, turn), &page.review, high_fee, true);
     }
 
-    /// Nothing went out: the page to record is there again, and says why.
+    /// Nothing went out: the page that made it is there again, and says why.
     pub(super) fn step_not_sent(&mut self, why: NbkRefused) {
         if let Some(recording) = &mut self.keys.nbk.cards.recording {
             recording.refused = Some(NbkNoCard::Refused { why });
             self.view.ui.screen = Route::NbkRecordCard;
+        } else if self.step_is_back(&why) {
         } else if self.view.ui.screen == Route::NbkSent {
             self.view.ui.screen = Route::NbkNotebook;
         }
@@ -855,6 +876,7 @@ impl State {
         *self.view.nbk_add_contact = adding.unwrap_or_default();
         *self.view.nbk_contact = page.unwrap_or_default();
         self.view.nbk_compare = comparing.unwrap_or_default();
+        self.paint_step();
     }
 }
 

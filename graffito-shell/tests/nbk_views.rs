@@ -807,6 +807,9 @@ fn closing_shows_each_amount_as_it_was_given() {
                 NbkSum::AddedToTheRest => r.added,
             };
             assert_eq!(l.amount == "Not known yet", known.is_none(), "{name}: {}", l.label);
+            // Nothing is signed yet, so what the fee changes is an estimate, and it says so.
+            let is_exact = known.is_none() || matches!(l.sum, NbkSum::InNotebook | NbkSum::FromReceived);
+            assert_eq!(l.amount.starts_with("about "), !is_exact, "{name}: {}", l.label);
         }
         if v.ui.screen == Route::NbkClose {
             let tied = c.stays.coins.iter().any(|s| s.why == NbkWhyStays::BeingSpent);
@@ -816,6 +819,7 @@ fn closing_shows_each_amount_as_it_was_given() {
             if let (Some(has), Some(fee), Some(arrives)) = (c.in_notebook, c.fee, c.arrives) {
                 assert_eq!(has, fee + arrives + c.stays.coins.iter().map(|s| s.sats).sum::<u64>(), "{name}");
             }
+            assert_eq!(c.refused.is_some(), !c.refused_short.is_empty(), "{name}");
             assert!(c.refused == Some(NbkRefused::Locked) || c.arriving_text.contains("stays in this notebook"), "{name}");
         }
     }
@@ -853,7 +857,7 @@ fn the_bitcoin_of_all_notebooks_is_whole_or_not_known() {
     assert_eq!((of("nbk-bitcoin").total, of("nbk-bitcoin").total_line.as_str()), (Some(34_345), "All notebooks: 34,345 sats"));
     let part = of("nbk-bitcoin-not-known");
     assert!(part.total.is_none() && part.not_known == 2 && part.total_line == "All notebooks: Not known yet");
-    assert_eq!(part.not_known_text, "2 notebooks were not searched yet.");
+    assert_eq!(part.not_known_text, "The total is not complete. 2 notebooks were not searched yet, or could not be read.");
     let mut b = NbkBitcoinView::default();
     let row = |sats| NbkBitcoinRow { number: 0, name: String::new(), sats, line: String::new(), archived: true };
     b.set_rows(vec![row(Some(u64::MAX)), row(Some(1))]);

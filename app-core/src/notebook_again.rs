@@ -35,7 +35,7 @@ pub fn send_again<T: Transport>(
     if !book.not_sure().any(|open| open.txid() == *note) && !book.older_one_waits(note, from.scan) {
         return Err(Refusal::LookAgain);
     }
-    if matches!(entry.meant(), SentAs::Payment | SentAs::End) {
+    if !entry.meant().can_go_again() {
         return Err(BuildError::NotReplaceable.into());
     }
     // Its other versions go with it: one of them all can be in a block.

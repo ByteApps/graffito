@@ -1,0 +1,446 @@
+//! Closing a notebook, the sats that came with notes, and the bitcoin of all notebooks, on the shell
+//! thread. The work is in `nbk_steps.rs`; the review and what follows it are those of a card
+//! ([`Signed`], [`State::send_step`]).
+//!
+//! Every amount is what the engine said: before the review of a transaction that nobody signed, and
+//! on the review of the signed bytes. Nothing is added up here. A question is asked before
+//! anything is signed, and only the answer to it becomes an agreement.
+
+use app_core::notes_core::address::Recipient;
+
+use super::super::super::nbk_facts::not_read;
+use super::super::super::nbk_work::{Estimated, Goal, RestTo, StepWanted};
+use super::super::*;
+use super::{Signed, State};
+use crate::copy::notebooks::{bitcoin_line, name_server, notice_names_server};
+use crate::copy::notebooks_cards as text;
+use crate::copy::notebooks_write::{question, PREPARING};
+use crate::secret::Secret;
+
+/// The page "Close notebook", or that about the sats that came with notes.
+pub(super) struct Step {
+    number: u32,
+    choice: Choice,
+    /// The number of the estimate that was asked for last, until it is there.
+    asking: Option<u64>,
+    said: Option<Result<Box<Estimated>, NbkRefused>>,
+    /// Why the last review was not made, or not sent.
+    refused: Option<NbkRefused>,
+    /// The lost ones that `NbkAsk::PayAgain` is about now. Empty: it is not open.
+    asked: Vec<Txid>,
+}
+
+enum Choice {
+    Close {
+        to: NbkCloseTo,
+        address: Secret,
+        /// Of that address, if it can be paid on this network.
+        script: Option<Vec<u8>>,
+    },
+    Received,
+}
+
+impl Step {
+    fn new(number: u32, choice: Choice) -> Self {
+        Step { number, choice, asking: None, said: None, refused: None, asked: Vec::new() }
+    }
+
+    /// The page that it is on.
+    pub fn page(&self) -> Route {
+        match self.choice {
+            Choice::Close { .. } => Route::NbkClose,
+            Choice::Received => Route::NbkReceivedSats,
+        }
+    }
+
+    /// What was said is about something else now: no answer to it counts, and no yes is left.
+    pub fn starts_anew(&mut self) {
+        (self.asking, self.said, self.refused, self.asked) = Default::default();
+    }
+
+    /// `None`: the owner has not chosen where the bitcoin goes.
+    fn goal(&self) -> Option<Goal> {
+        Some(match &self.choice {
+            Choice::Received => Goal::MoveReceived,
+            Choice::Close { to: NbkCloseTo::NotChosen, .. } => return None,
+            Choice::Close { to: NbkCloseTo::Notebook { number }, .. } => Goal::Close(RestTo::Notebook(*number)),
+            Choice::Close { to: NbkCloseTo::Address, script, .. } => Goal::Close(RestTo::Script(script.clone()?)),
+        })
+    }
+
+    /// What is missing on the page itself.
+    fn lacks(&self) -> Option<NbkRefused> {
+        match &self.choice {
+            _ if self.goal().is_some() => None,
+            Choice::Close { to: NbkCloseTo::Address, address, .. } if !address.as_str().trim().is_empty() => Some(NbkRefused::Recipients),
+            Choice::Close { .. } | Choice::Received => Some(NbkRefused::NobodyChosen),
+        }
+    }
+}
+
+#[cfg(test)]
+impl super::Cards {
+    /// A page that took an address that it should not take.
+    pub fn close_to_for_tests(&mut self, to: Vec<u8>) {
+        if let Some(Step { choice: Choice::Close { script, .. }, .. }) = &mut self.step {
+            *script = Some(to);
+        }
+    }
+}
+
+/// Whether the review is still offered: the engine makes the step that comes first, or what failed
+/// can be over by now. Everything else has a way out in its notice.
+fn may_try(why: &NbkRefused) -> bool {
+    matches!(
+        why,
+        NbkRefused::JoinFirst | NbkRefused::PayToNotebookFirst | NbkRefused::LookAgain | NbkRefused::ServerMissing | NbkRefused::NoRandomNumbers
+    )
+}
+
+impl State {
+    pub(super) fn on_step(&mut self, a: NbkAction) {
+        match a {
+            NbkAction::CloseNotebook if self.view.ui.screen == Route::NbkNotebook => self.open_closing(),
+            NbkAction::CloseToNotebook(other) => {
+                if self.keys.nbk.takes_the_rest(other) {
+                    self.choose_rest(NbkCloseTo::Notebook { number: other }, Secret::default(), None);
+                }
+            }
+            NbkAction::CloseToAddress(typed) => {
+                let script = Recipient::parse(self.network, typed.as_str()).ok().map(|to| to.spk);
+                self.choose_rest(NbkCloseTo::Address, typed, script);
+            }
+            NbkAction::ReceivedSats if self.view.ui.screen == Route::NbkCardSettings => {
+                let nbk = &mut self.keys.nbk;
+                let Some(number) = nbk.shown.filter(|number| nbk.rows.contains_key(number)) else { return };
+                nbk.cards.step = Some(Step::new(number, Choice::Received));
+                self.view.ui.screen = Route::NbkReceivedSats;
+                self.ask_estimate();
+            }
+            NbkAction::ReviewClose | NbkAction::MoveReceived => {
+                let page = if matches!(a, NbkAction::ReviewClose) { Route::NbkClose } else { Route::NbkReceivedSats };
+                self.review_step(page);
+            }
+            _ => {}
+        }
+    }
+
+    fn open_closing(&mut self) {
+        let nbk = &mut self.keys.nbk;
+        let Some(number) = nbk.shown.filter(|number| nbk.rows.contains_key(number)) else { return };
+        let choice = Choice::Close { to: NbkCloseTo::NotChosen, address: Secret::default(), script: None };
+        nbk.cards.step = Some(Step::new(number, choice));
+        self.view.ui.screen = Route::NbkClose;
+    }
+
+    fn choose_rest(&mut self, chosen: NbkCloseTo, typed: Secret, of_it: Option<Vec<u8>>) {
+        let cards = &mut self.keys.nbk.cards;
+        let Some(step) = cards.step.as_mut().filter(|_| self.view.ui.screen == Route::NbkClose) else { return };
+        let Choice::Close { to, address, script } = &mut step.choice else { return };
+        if *to == chosen && *address == typed && (chosen != NbkCloseTo::Address || step.said.is_some() || step.asking.is_some()) {
+            return; // the same once more
+        }
+        (*to, *address, *script) = (chosen, typed, of_it);
+        cards.making = None; // it would go somewhere else
+        self.ask_estimate();
+    }
+
+    /// What the step on the page would do. Nothing is signed for it.
+    fn ask_estimate(&mut self) {
+        let nbk = &mut self.keys.nbk;
+        let Some(step) = &mut nbk.cards.step else { return };
+        step.starts_anew();
+        let (number, Some(goal)) = (step.number, step.goal()) else { return };
+        let turn = nbk.write.next_turn();
+        step.asking = Some(turn);
+        nbk.says(|open| open.says_estimate(StepWanted { turn, number, notebook: String::new(), goal, agreed: Vec::new() }));
+        self.start_card_job(Job::Step(number));
+    }
+
+    pub(in super::super) fn estimated(&mut self, turn: u64, said: Result<Box<Estimated>, NbkRefused>) {
+        if let Some(step) = self.keys.nbk.cards.step.as_mut().filter(|step| step.asking == Some(turn)) {
+            (step.asking, step.said) = (None, Some(said));
+        }
+    }
+
+    /// Somebody looked at the notebook, as the notice said: what comes next is asked anew.
+    pub(in super::super) fn step_looked(&mut self, number: u32) {
+        let cards = &self.keys.nbk.cards;
+        let is_on_page = cards.step.as_ref().is_some_and(|step| step.number == number && step.page() == self.view.ui.screen);
+        // A question or a review that is being made is about what the owner sees.
+        if is_on_page && cards.making.is_none() && cards.step.as_ref().is_some_and(|step| step.asked.is_empty() && step.asking.is_none()) {
+            self.ask_estimate();
+        }
+    }
+
+    /// The notebooks are open again: after another server with the choice of before, after a lock
+    /// without it. No server is asked by an unlock.
+    pub(super) fn step_again(&mut self) {
+        match (self.view.ui.screen, self.keys.nbk.cards.step.is_some()) {
+            (Route::NbkClose | Route::NbkReceivedSats, true) => self.ask_estimate(),
+            (Route::NbkClose, false) => {
+                self.view.ui.screen = Route::NbkNotebook;
+                self.open_closing();
+            }
+            (Route::NbkReceivedSats, false) => self.view.ui.screen = Route::NbkNotebook,
+            _ => {}
+        }
+    }
+
+    /// The job ended, or never ran, and said nothing of it.
+    pub(super) fn step_without_answer(&mut self, number: u32) {
+        let cards = &mut self.keys.nbk.cards;
+        let Some(step) = cards.step.as_mut().filter(|step| step.number == number) else { return };
+        if step.asking.take().is_some() {
+            step.said = Some(Err(NbkRefused::ServerMissing));
+        }
+        if let Some(turn) = cards.making.as_ref().filter(|making| making.from == step.page()).map(|making| making.turn) {
+            self.step_reviewed(turn, Err(NbkRefused::ServerMissing));
+        }
+    }
+
+    fn review_step(&mut self, page: Route) {
+        let Some(step) = self.keys.nbk.cards.step.as_ref().filter(|_| self.view.ui.screen == page) else { return };
+        let number = step.number;
+        // As the page is now, which can be newer than the one that was seen.
+        let offered = match page {
+            Route::NbkClose => self.close_page(step).is_some_and(|view| view.can_review),
+            Route::NbkReceivedSats => {
+                self.received_page(step).is_some_and(|view| view.can_move && matches!(view.state, NbkReceived::CanMove { .. }))
+            }
+            _ => false,
+        };
+        if !offered {
+            return;
+        }
+        // Nothing is signed beside something lost without a yes.
+        let lost = self.keys.nbk.may_still_arrive(number);
+        match &mut self.keys.nbk.cards.step {
+            Some(step) if !lost.is_empty() => step.asked = lost,
+            _ => self.sign_step(Vec::new()),
+        }
+    }
+
+    /// The answer to `NbkAsk::PayAgain`: about those that it was asked of.
+    pub(in super::super) fn answer_step(&mut self, ask: NbkAsk, answer: NbkAnswer) {
+        let step = self.keys.nbk.cards.step.as_mut().filter(|step| ask == NbkAsk::PayAgain && !step.asked.is_empty());
+        let Some(step) = step.filter(|step| step.page() == self.view.ui.screen) else { return };
+        match answer {
+            NbkAnswer::PayAgain => {
+                let agreed = std::mem::take(&mut step.asked);
+                self.sign_step(agreed);
+            }
+            NbkAnswer::NotNow => step.asked.clear(),
+            _ => {} // no answer to this
+        }
+    }
+
+    /// Asks a worker for the signed bytes and their page. Nothing leaves the device.
+    fn sign_step(&mut self, agreed: Vec<Txid>) {
+        let nbk = &mut self.keys.nbk;
+        let Some(step) = &mut nbk.cards.step else { return };
+        let (number, Some(goal), Some(row)) = (step.number, step.goal(), nbk.rows.get(&step.number)) else { return };
+        let turn = nbk.write.next_turn();
+        (step.refused, step.asking) = (None, None);
+        nbk.cards.making = Some(Signed { turn, number, from: step.page(), high_fee: None });
+        let notebook = row.facts.row.name.clone();
+        nbk.says(|open| open.says_step(StepWanted { turn, number, notebook, goal, agreed }));
+        self.start_card_job(Job::Step(number));
+    }
+
+    /// The answer of a worker. If the owner has gone on since, its bytes are dropped.
+    pub(in super::super) fn step_reviewed(&mut self, turn: u64, made: Result<Box<NbkStepReviewView>, NbkRefused>) {
+        let nbk = &mut self.keys.nbk;
+        let making = nbk.cards.making.take_if(|making| making.turn == turn);
+        match (making, made) {
+            (Some(signed), Ok(page)) => self.show_step(signed, page),
+            (None, Ok(page)) => self.drop_bytes(page.review.number, turn),
+            (Some(signed), Err(why)) => {
+                // The look has found something lost that the page did not know: it is asked now.
+                let asks = why == NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold };
+                let lost = if asks { nbk.may_still_arrive(signed.number) } else { Vec::new() };
+                if let Some(step) = &mut nbk.cards.step {
+                    (step.refused, step.asked) = (Some(why).filter(|_| lost.is_empty()), lost);
+                }
+            }
+            (None, Err(_)) => {}
+        }
+    }
+
+    /// Nothing of the reviewed step went out: its page is there again, and says why. `false`: there is none.
+    pub(super) fn step_is_back(&mut self, why: &NbkRefused) -> bool {
+        let Some(step) = &mut self.keys.nbk.cards.step else { return false };
+        step.refused = Some(why.clone());
+        self.view.ui.screen = step.page();
+        true
+    }
+
+    // --- the pages ---
+
+    pub(super) fn paint_step(&mut self) {
+        let step = self.keys.nbk.cards.step.as_ref();
+        let (close, received) = (step.and_then(|step| self.close_page(step)), step.and_then(|step| self.received_page(step)));
+        *self.view.nbk_close = close.unwrap_or_default();
+        *self.view.nbk_received_sats = received.unwrap_or_default();
+    }
+
+    /// Why nothing can be reviewed now, whatever was chosen; and then why this cannot.
+    fn why_no_step(&self, step: &Step) -> (Option<NbkRefused>, Option<NbkRefused>) {
+        let waits = self.notebook_waits(step.number, false);
+        let said = || step.said.as_ref().and_then(|said| said.as_ref().err());
+        (waits, step.lacks().or_else(|| step.refused.as_ref().or_else(said).cloned()))
+    }
+
+    fn close_page(&self, step: &Step) -> Option<NbkCloseView> {
+        let Choice::Close { to, address, .. } = &step.choice else { return None };
+        let nbk = &self.keys.nbk;
+        let (facts, own_node) = (&nbk.rows.get(&step.number)?.facts, nbk.own_node());
+        let (waits, refused) = self.why_no_step(step);
+        let making = nbk.cards.making.is_some();
+        let offered = waits.is_none() && refused.as_ref().map_or(step.said.is_some(), may_try);
+        let can_review = step.goal().is_some() && offered && !making && step.asked.is_empty();
+        let refused = waits.or(refused);
+        let said = step.said.as_ref().and_then(|said| said.as_ref().ok()).filter(|_| refused.is_none());
+        let (fee, arrives) = (said.map(|said| said.fee), said.map(|said| said.arrives));
+        let mut stays = said.map(|said| said.stays.clone()).unwrap_or_default();
+        let behind = stays.coins.iter().filter(|coin| coin.why != NbkWhyStays::BeingSpent).count();
+        stays.text = text::close_stays(behind, stays.sats);
+        let mut lines = vec![text::sum_line(NbkSum::InNotebook, facts.row.sats), text::sum_line(NbkSum::NetworkFee, fee)];
+        lines.extend((behind > 0).then(|| text::sum_line(NbkSum::StaysBehind, Some(stays.sats))));
+        lines.push(text::sum_line(NbkSum::Arrives, arrives));
+        Some(NbkCloseView {
+            number: step.number,
+            name: facts.row.name.clone(),
+            title: text::close_title(&facts.row.name),
+            intro: text::CLOSE_INTRO.into(),
+            to: *to,
+            notebooks: nbk.others_for_the_rest(step.number),
+            fields: NbkFields::Typing,
+            address: address.clone(),
+            in_notebook: facts.row.sats,
+            fee,
+            arrives,
+            lines,
+            stays_detail: text::close_stays_detail(&stays),
+            stays,
+            waiting_text: text::close_waiting(said.and_then(|said| said.being_spent)),
+            arriving_text: text::CLOSE_ARRIVING.into(),
+            contacts_text: text::CLOSE_CONTACTS.into(),
+            review_button: if making { PREPARING } else { text::REVIEW }.into(),
+            can_review,
+            refused_notice: refused.as_ref().map(|why| notice_names_server(text::close_refused(why), own_node)).unwrap_or_default(),
+            refused_short: refused.as_ref().map(|why| name_server(&text::close_refused_short(why), own_node)).unwrap_or_default(),
+            refused,
+            pay_again: question(if step.asked.is_empty() { NbkAsk::Nothing } else { NbkAsk::PayAgain }, &[]),
+        })
+    }
+
+    fn received_page(&self, step: &Step) -> Option<NbkReceivedSatsView> {
+        let Choice::Received = step.choice else { return None };
+        let nbk = &self.keys.nbk;
+        let (facts, own_node) = (&nbk.rows.get(&step.number)?.facts, nbk.own_node());
+        let (waits, refused) = self.why_no_step(step);
+        let mut refused = waits.or(refused);
+        let said = step.said.as_ref().and_then(|said| said.as_ref().ok()).filter(|_| refused.is_none());
+        let state = match said {
+            _ if refused.is_some() => NbkReceived::Refused,
+            None => NbkReceived::NotAsked,
+            Some(said) if said.coins > 0 => NbkReceived::CanMove { more: said.more },
+            Some(said) if said.unconfirmed || said.being_spent.is_some() => {
+                refused = Some(NbkRefused::WaitForABlock);
+                NbkReceived::Refused
+            }
+            Some(said) if said.small.0 > 0 => NbkReceived::TooSmall,
+            Some(_) => NbkReceived::Nothing,
+        };
+        let moves = said.filter(|_| matches!(state, NbkReceived::CanMove { .. }));
+        let (notes, sats) = match (state, said) {
+            (NbkReceived::CanMove { .. }, Some(said)) => (Some(said.coins), Some(said.spent)),
+            (NbkReceived::TooSmall | NbkReceived::Nothing, Some(said)) => (Some(said.small.0), Some(said.small.1)),
+            _ => (None, None),
+        };
+        let (fee, added) = (moves.map(|said| said.fee), moves.map(|said| said.arrives));
+        let name = &facts.row.name;
+        let (title, intro) = text::received(state, name, notes, sats);
+        let (go, leave) = text::received_buttons(state);
+        let making = nbk.cards.making.is_some();
+        Some(NbkReceivedSatsView {
+            number: step.number,
+            name: name.clone(),
+            state,
+            title: title.into(),
+            intro,
+            notes,
+            sats,
+            fee,
+            added,
+            lines: moves.map_or_else(Vec::new, |_| {
+                let lines = [(NbkSum::FromReceived, sats), (NbkSum::NetworkFee, fee), (NbkSum::AddedToTheRest, added)];
+                lines.map(|(sum, known)| text::sum_line(sum, known)).into()
+            }),
+            stays: said.map(|said| said.stays.clone()).unwrap_or_default(),
+            warning: if moves.is_some() { text::RECEIVED_WARNING.into() } else { String::new() },
+            detail: text::received_detail(state).into(),
+            move_button: if making && !go.is_empty() { PREPARING } else { go }.into(),
+            leave_button: leave.into(),
+            refused_notice: refused.as_ref().map(|why| notice_names_server(text::move_refused(why), own_node)).unwrap_or_default(),
+            refused,
+            can_move: moves.is_some() && !making && step.asked.is_empty(),
+            pay_again: question(if step.asked.is_empty() { NbkAsk::Nothing } else { NbkAsk::PayAgain }, &[]),
+        })
+    }
+
+    // --- the bitcoin of all notebooks ---
+
+    pub(in super::super) fn open_all_bitcoin(&mut self) {
+        if self.keys.nbk.about.is_none() {
+            return; // no wallet with notebooks
+        }
+        self.view.ui.screen = Route::NbkBitcoin;
+        self.keys.nbk.stale = true;
+        if !self.keys.nbk.busy.contains(&Job::Further) {
+            self.look_at_notebooks(Job::List);
+        }
+        // That one leaves the archived ones out, and one that was closed can get bitcoin again.
+        let archived = self.keys.nbk.rows.iter().filter(|(_, row)| row.facts.archived).map(|(number, _)| *number);
+        for number in archived.collect::<Vec<_>>() {
+            self.look_at_notebooks(Job::One { number, whole: false });
+        }
+    }
+}
+
+impl Notebooks {
+    /// The notebooks that can take the bitcoin of `number`: the others in the list whose book can be read.
+    fn others_for_the_rest(&self, number: u32) -> Vec<NbkCloseChoice> {
+        let good = |row: &&Row| {
+            let row = &row.facts;
+            row.row.number != number && !row.archived && !row.not_read && !matches!(row.row.status, NbkStatus::NotReadable { .. })
+        };
+        let choice = |row: &Row| NbkCloseChoice { number: row.facts.row.number, name: row.facts.row.name.clone() };
+        self.rows.values().filter(good).map(choice).collect()
+    }
+
+    fn takes_the_rest(&self, other: u32) -> bool {
+        self.cards.step.as_ref().is_some_and(|step| self.others_for_the_rest(step.number).iter().any(|choice| choice.number == other))
+    }
+
+    /// All of them, also the archived ones. What could not be read is not known, whatever it had before.
+    pub(in super::super) fn all_bitcoin(&self) -> NbkBitcoinView {
+        let row = |row: &Row| {
+            let sats = row.facts.row.sats.filter(|_| !row.facts.not_read && !not_read(row.facts.row.status));
+            NbkBitcoinRow {
+                number: row.facts.row.number,
+                name: row.facts.row.name.clone(),
+                sats,
+                line: bitcoin_line(sats),
+                archived: row.facts.archived,
+            }
+        };
+        let mut view = NbkBitcoinView::default();
+        // None in the list, and nobody has looked yet: that is no sum of 0.
+        if !self.rows.is_empty() || (self.closed().is_none() && self.list == NbkStatus::UpToDate) {
+            view.set_rows(self.rows.values().map(row).collect());
+        }
+        view
+    }
+}

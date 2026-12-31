@@ -4,7 +4,7 @@
 //! phrase, and is the only use of that word here.
 
 use super::notebooks::{from_detail, from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET};
-use super::notebooks_write::refused as send_refused;
+use super::notebooks_write::{refused as send_refused, waits_short};
 use crate::view::*;
 
 pub const NOT_A_PHRASE: &str = "These eight words are not a recovery phrase.";
@@ -142,7 +142,7 @@ fn fault(why: NbkCardFault) -> &'static str {
 }
 
 /// The pages that ask for a transaction which is no note.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Card,
     Closing,
@@ -215,13 +215,23 @@ fn refused_on(page: Page, why: &NbkRefused) -> NbkNotice {
         NbkRefused::NotEnoughBitcoin => {
             too_little(notice("Not enough bitcoin", "This card costs more than this notebook has.", AddBitcoin))
         }
+        // The newest bitcoin lies on the card: `BuildError::NewestCoin`.
+        NbkRefused::BitcoinNotReady if page == Moving => notice(
+            "The sats cannot be moved yet",
+            "The newest bitcoin of this notebook lies on your contact card. The next thing you send from this notebook moves it on.",
+            Nothing,
+        ),
         NbkRefused::BitcoinNotReady => too_little(send_refused(why, "")),
         NbkRefused::NobodyChosen => match page {
             Closing => notice("", "Choose where the bitcoin goes.", Nothing),
             Card | Moving => does_not_fit(),
         },
         NbkRefused::Recipients | NbkRefused::OtherNetwork => match page {
-            Closing => notice("This address cannot be paid", "Check that all of it is there, and that it is for this Bitcoin network.", Nothing),
+            Closing => notice(
+                "This address cannot be used",
+                "Check that all of it is there, and that it is for this Bitcoin network. It cannot be an address of this notebook. To use another notebook of yours, choose it above.",
+                Nothing,
+            ),
             Card | Moving => does_not_fit(),
         },
         NbkRefused::AmountsTooHigh => {
@@ -834,6 +844,7 @@ pub const CLOSE_INTRO: &str = "Its bitcoin moves out and the notebook is closed.
 pub const CLOSE_CONTACTS: &str = "Your contacts will see that this notebook was closed. To get private notes again, give them the card of another notebook.";
 pub const CLOSE_ARRIVING: &str = "Bitcoin that arrives while you close it stays in this notebook.";
 pub const CLOSE_SMALL: &str = "Moving them now would cost more than they hold. They stay yours, and you can move them when fees are lower.";
+pub const CLOSE_NOT_IN_A_BLOCK: &str = "Bitcoin that is not in a block yet cannot go along. It stays in this notebook.";
 pub const REVIEW: &str = "Review";
 
 pub fn close_title(name: &str) -> String {
@@ -856,10 +867,70 @@ pub fn close_stays(coins: usize, sum: u64) -> String {
     }
 }
 
+/// Why they stay, each reason that applies. What a waiting transaction uses is in [`close_waiting`].
+/// An end takes the bitcoin of every contact card along.
+pub fn close_stays_detail(stays: &NbkStays) -> String {
+    let (mut small, mut waits) = (false, false);
+    for coin in &stays.coins {
+        match coin.why {
+            NbkWhyStays::TooSmall | NbkWhyStays::TooMany => small = true,
+            NbkWhyStays::NotInABlock => waits = true,
+            NbkWhyStays::BeingSpent | NbkWhyStays::LaterCard | NbkWhyStays::OnlyAtTheEnd => {}
+        }
+    }
+    let said = [(small, CLOSE_SMALL), (waits, CLOSE_NOT_IN_A_BLOCK)];
+    said.iter().filter(|(applies, _)| *applies).map(|(_, text)| *text).collect::<Vec<_>>().join(" ")
+}
+
 pub fn close_refused(why: &NbkRefused) -> NbkNotice {
     refused_on(Page::Closing, why)
 }
 
+/// Beside the button of closing, in one line: what to do about it.
+pub fn close_refused_short(why: &NbkRefused) -> String {
+    match why {
+        NbkRefused::Locked => "Unlock to close this notebook.",
+        NbkRefused::NobodyChosen => "Choose where the bitcoin goes.",
+        NbkRefused::Recipients | NbkRefused::OtherNetwork => "Check the address.",
+        NbkRefused::SearchFirst => "Search the whole notebook first.",
+        NbkRefused::JoinFirst => "Closing takes more than one step. This is the first.",
+        NbkRefused::PayToNotebookFirst => "One step comes first. It costs a network fee.",
+        NbkRefused::WaitForABlock => "Wait until what you sent before is in a block.",
+        NbkRefused::NotebookWaits { why: NbkWhy::EarlierNotSure } => "Wait until it is known whether the last one was sent.",
+        NbkRefused::NotebookWaits { why } | NbkRefused::OwnCardsWait { why } => waits_short(*why),
+        NbkRefused::LookAgain => "Look again at this notebook first.",
+        NbkRefused::NoBitcoin | NbkRefused::NotEnoughBitcoin | NbkRefused::BitcoinNotReady => {
+            "Its bitcoin does not cover the network fee now."
+        }
+        NbkRefused::AmountsTooHigh => "Look again, or use another server.",
+        NbkRefused::ServerMissing => "The server did not answer everything. Try again.",
+        NbkRefused::TooFarBack => "Your bitcoin could not be checked, so nothing was sent.",
+        NbkRefused::NoRandomNumbers => "This device gave no random numbers. Try again.",
+        NbkRefused::NotWhatWasMeant { .. } => "Nothing was sent. Try again.",
+        NbkRefused::NotSigned | NbkRefused::ProgramError => "Close Graffito and open it again.",
+        // The title of the notice says the rest. Most of these cannot come up here: see [`refused_on`].
+        NbkRefused::TooLarge
+        | NbkRefused::EmptyMailboxFirst
+        | NbkRefused::NoMoreCards
+        | NbkRefused::RecordCardFirst
+        | NbkRefused::TextEmpty
+        | NbkRefused::TextNotAllowed
+        | NbkRefused::TextTooLong
+        | NbkRefused::PasswordEmpty | NbkRefused::PasswordsDiffer
+        | NbkRefused::NoContactCard { .. }
+        | NbkRefused::TooLittle { .. }
+        | NbkRefused::NotEnoughMemory
+        | NbkRefused::NotTheNewest
+        | NbkRefused::InABlock
+        | NbkRefused::NotFromHere
+        | NbkRefused::FeeTooLow { .. }
+        | NbkRefused::NotReplaceable => "This notebook cannot be closed now.",
+    }
+    .into()
+}
+
+/// Before anything is signed: what is on the page before the review. So all that a fee changes is said
+/// to be about so much.
 pub fn sum_line(sum: NbkSum, known: Option<u64>) -> NbkSumLine {
     let label = match sum {
         NbkSum::InNotebook => "In this notebook",
@@ -869,7 +940,12 @@ pub fn sum_line(sum: NbkSum, known: Option<u64>) -> NbkSumLine {
         NbkSum::FromReceived => "From received notes",
         NbkSum::AddedToTheRest => "Added to the rest",
     };
-    NbkSumLine { sum, label: label.into(), amount: known.map_or_else(|| NOT_KNOWN_YET.into(), sats) }
+    let is_estimate = match sum {
+        NbkSum::NetworkFee | NbkSum::StaysBehind | NbkSum::Arrives | NbkSum::AddedToTheRest => true,
+        NbkSum::InNotebook | NbkSum::FromReceived => false,
+    };
+    let amount = |n| if is_estimate { format!("about {}", sats(n)) } else { sats(n) };
+    NbkSumLine { sum, label: label.into(), amount: known.map_or_else(|| NOT_KNOWN_YET.into(), amount) }
 }
 
 // --- the review of what is no note ---
@@ -906,8 +982,8 @@ pub fn total_line(total: Option<u64>) -> String {
 pub fn not_known_text(notebooks: u32) -> String {
     match notebooks {
         0 => String::new(),
-        1 => "1 notebook was not searched yet.".into(),
-        n => format!("{n} notebooks were not searched yet."),
+        1 => "The total is not complete. 1 notebook was not searched yet, or could not be read.".into(),
+        n => format!("The total is not complete. {n} notebooks were not searched yet, or could not be read."),
     }
 }
 

@@ -4616,6 +4616,16 @@ data class NbkCloseView (
     var `refused`: NbkRefused?
     , 
     var `refusedNotice`: NbkNotice
+    , 
+    /**
+     * Beside the button, in one line: what to do about `refused`. Empty: nothing.
+     */
+    var `refusedShort`: kotlin.String
+    , 
+    /**
+     * `NbkAsk::PayAgain`, before anything is signed: answered with `NbkAction::Answer` and an empty id.
+     */
+    var `payAgain`: NbkQuestion
     
 ){
     
@@ -4653,6 +4663,8 @@ public object FfiConverterTypeNbkCloseView: FfiConverterRustBuffer<NbkCloseView>
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeNbkRefused.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNbkQuestion.read(buf),
         )
     }
 
@@ -4677,7 +4689,9 @@ public object FfiConverterTypeNbkCloseView: FfiConverterRustBuffer<NbkCloseView>
             FfiConverterString.allocationSize(value.`reviewButton`) +
             FfiConverterBoolean.allocationSize(value.`canReview`) +
             FfiConverterOptionalTypeNbkRefused.allocationSize(value.`refused`) +
-            FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`)
+            FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
+            FfiConverterString.allocationSize(value.`refusedShort`) +
+            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`)
     )
 
     override fun write(value: NbkCloseView, buf: ByteBuffer) {
@@ -4702,6 +4716,8 @@ public object FfiConverterTypeNbkCloseView: FfiConverterRustBuffer<NbkCloseView>
             FfiConverterBoolean.write(value.`canReview`, buf)
             FfiConverterOptionalTypeNbkRefused.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
+            FfiConverterString.write(value.`refusedShort`, buf)
+            FfiConverterTypeNbkQuestion.write(value.`payAgain`, buf)
     }
 }
 
@@ -6878,6 +6894,16 @@ data class NbkReceivedSatsView (
     var `refused`: NbkRefused?
     , 
     var `refusedNotice`: NbkNotice
+    , 
+    /**
+     * While it is false `MoveReceived` does nothing: a question is open, or the review is being made.
+     */
+    var `canMove`: kotlin.Boolean
+    , 
+    /**
+     * As on [`NbkCloseView`].
+     */
+    var `payAgain`: NbkQuestion
     
 ){
     
@@ -6911,6 +6937,8 @@ public object FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer<NbkRec
             FfiConverterString.read(buf),
             FfiConverterOptionalTypeNbkRefused.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeNbkQuestion.read(buf),
         )
     }
 
@@ -6931,7 +6959,9 @@ public object FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer<NbkRec
             FfiConverterString.allocationSize(value.`moveButton`) +
             FfiConverterString.allocationSize(value.`leaveButton`) +
             FfiConverterOptionalTypeNbkRefused.allocationSize(value.`refused`) +
-            FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`)
+            FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
+            FfiConverterBoolean.allocationSize(value.`canMove`) +
+            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`)
     )
 
     override fun write(value: NbkReceivedSatsView, buf: ByteBuffer) {
@@ -6952,6 +6982,8 @@ public object FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer<NbkRec
             FfiConverterString.write(value.`leaveButton`, buf)
             FfiConverterOptionalTypeNbkRefused.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
+            FfiConverterBoolean.write(value.`canMove`, buf)
+            FfiConverterTypeNbkQuestion.write(value.`payAgain`, buf)
     }
 }
 

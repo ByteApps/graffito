@@ -1778,17 +1778,17 @@ Views {
             NbkSumLine {
                 sum: NetworkFee,
                 label: "Network fee",
-                amount: "1,300 sats",
+                amount: "about 1,300 sats",
             },
             NbkSumLine {
                 sum: StaysBehind,
                 label: "Stays behind",
-                amount: "588 sats",
+                amount: "about 588 sats",
             },
             NbkSumLine {
                 sum: Arrives,
                 label: "Arrives",
-                amount: "18,412 sats",
+                amount: "about 18,412 sats",
             },
         ],
         stays: NbkStays {
@@ -1816,6 +1816,13 @@ Views {
         review_button: "Review",
         can_review: true,
         refused: None,
+        refused_short: "",
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1923,6 +1930,13 @@ Views {
         move_button: "",
         leave_button: "",
         refused: None,
+        can_move: false,
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,

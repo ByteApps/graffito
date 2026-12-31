@@ -75,9 +75,9 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             // They sign, or open the book of what was sent. After the prompt nothing that was signed
             // before is there any more, so `Send` then sends nothing.
             | NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_)
-            | NbkAction::ReviewCard | NbkAction::SendStep(_)
+            | NbkAction::ReviewCard | NbkAction::SendStep(_) | NbkAction::ReviewClose | NbkAction::MoveReceived
             // They read the own card, or write in the book.
-            | NbkAction::OwnCard | NbkAction::SaveCardFile | NbkAction::SetSenderProof(_) | NbkAction::AnswerCard(..)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
+            | NbkAction::OwnCard | NbkAction::ReceivedSats | NbkAction::SaveCardFile | NbkAction::SetSenderProof(_) | NbkAction::AnswerCard(..)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
         Action::AccountPicker(AccountPickerAction::AccountsPage(_)) => other_accounts,
         Action::AccountPicker(AccountPickerAction::ShowMoreAccounts) => {
             let v = &st.view.account_picker;
@@ -152,8 +152,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | NbkAction::WriteTo(_) | NbkAction::OpenNote(_) | NbkAction::AboutSender(..)
             | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..) | NbkAction::MarkVerified(..)
             | NbkAction::MarkFrom(..) | NbkAction::Unmark(_) | NbkAction::CloseNotebook
-            | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_) | NbkAction::ReviewClose
-            | NbkAction::ReceivedSats | NbkAction::MoveReceived | NbkAction::AllBitcoin
+            | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_) | NbkAction::AllBitcoin
             | NbkAction::OpenWithPassword(..))
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate

@@ -1,0 +1,753 @@
+//! Closing a notebook, the sats that came with notes and the bitcoin of all notebooks, driven by the
+//! actions of the client against the server of `nbk_tests.rs`. What a page says is compared with the
+//! bytes that the server got.
+
+use super::*;
+
+const POSTED: &str = "/tx";
+/// What everybody else pays here.
+const HAS: u64 = 24_300;
+
+/// An address of nobody here.
+fn stranger(n: u8) -> (String, bitcoin::ScriptBuf) {
+    let script = bitcoin::ScriptBuf::from_bytes([&[0, 20][..], &[n; 20]].concat());
+    (bitcoin::Address::from_script(&script, bitcoin::Network::Regtest).unwrap().to_string(), script)
+}
+
+fn spk(number: u32, index: u32) -> bitcoin::ScriptBuf {
+    notebook(number).address(0, index).unwrap().spk.into()
+}
+
+fn mailbox(number: u32) -> bitcoin::ScriptBuf {
+    notebook(number).mailbox(0).unwrap().spk.into()
+}
+
+/// A payment by somebody else. `n` makes it another one.
+fn pays(n: u8, to: bitcoin::ScriptBuf, sats: u64) -> bitcoin::Transaction {
+    let mut tx = payment_to(0, 1);
+    tx.input[0].previous_output.txid = bitcoin::Txid::from_byte_array([100 + n; 32]);
+    tx.output[0] = bitcoin::TxOut { value: bitcoin::Amount::from_sat(sats), script_pubkey: to };
+    tx
+}
+
+fn id_of(tx: &bitcoin::Transaction) -> String {
+    tx.compute_txid().to_string()
+}
+
+/// The outputs that have sats. An end also has one with data, which closes the chain of notes.
+fn pays_whom(tx: &bitcoin::Transaction) -> Vec<&bitcoin::ScriptBuf> {
+    tx.output.iter().filter(|output| output.value.to_sat() > 0).map(|output| &output.script_pubkey).collect()
+}
+
+fn paid_out(tx: &bitcoin::Transaction) -> u64 {
+    tx.output.iter().map(|output| output.value.to_sat()).sum()
+}
+
+/// The page says no reason, no question, and nothing that was signed.
+fn nothing_was_done(c: &Case) {
+    assert_eq!((c.server.asked_for(POSTED), c.server.sent().len(), c.open().pending_change(0)), (0, 0, 0));
+    assert_eq!(*c.app.st.view.nbk_step_review, NbkStepReviewView::default());
+}
+
+impl Case {
+    fn cl(&self) -> &NbkCloseView {
+        &self.app.st.view.nbk_close
+    }
+
+    fn re(&self) -> &NbkReceivedSatsView {
+        &self.app.st.view.nbk_received_sats
+    }
+
+    fn all(&self) -> &NbkBitcoinView {
+        &self.app.st.view.nbk_bitcoin
+    }
+
+    fn on(&self) -> Route {
+        self.app.st.view.ui.screen
+    }
+
+    fn step_review(&self) -> &NbkStepReviewView {
+        &self.app.st.view.nbk_step_review
+    }
+
+    /// "Close notebook" on the page of the notebook, and an address.
+    fn closes_to(&mut self, address: &str) {
+        self.does(NbkAction::CloseNotebook);
+        assert_eq!(self.on(), Route::NbkClose);
+        self.does(NbkAction::CloseToAddress(address.into()));
+    }
+
+    fn opens_received(&mut self) {
+        self.does(NbkAction::CardSettings);
+        self.does(NbkAction::ReceivedSats);
+        assert_eq!(self.on(), Route::NbkReceivedSats);
+    }
+
+    fn makes(&mut self, a: NbkAction) {
+        self.app.tap(a);
+        self.until("the review", |c| c.on() == Route::NbkStepReview && c.still());
+    }
+
+    fn sends_it(&mut self) -> bitcoin::Transaction {
+        let id = self.step_review().review.id.clone();
+        self.app.tap(NbkAction::SendStep(id.clone()));
+        self.until("an answer", |c| c.app.st.view.nbk_sent.state != NbkSending::Sending);
+        self.until("the book", |c| c.app.st.keys.nbk.rows.values().any(|row| row.facts.page.waiting.iter().any(|w| w.id == id)));
+        self.quiet();
+        self.until("all is done", Case::still);
+        let sent = self.server.sent().last().unwrap().clone();
+        assert_eq!(id_of(&sent), id, "the reviewed one, and no other");
+        sent
+    }
+
+    fn answers(&mut self, ask: NbkAsk, answer: NbkAnswer) {
+        self.app.tap(NbkAction::Answer(String::new(), ask, answer));
+    }
+
+    /// Something that never arrived, and may still.
+    fn loses_one(&mut self) {
+        let signed = id_of(&self.has_signed());
+        self.does(NbkAction::GiveUp(signed.clone()));
+        self.does(NbkAction::ToldOfLost(vec![signed]));
+    }
+}
+
+/// Notebook 0 with one coin of `sats`, and what else the chain has.
+fn with(sats: u64, more: Vec<(bitcoin::Transaction, Option<u64>)>) -> Case {
+    let c = opened();
+    let mut chain = vec![(pays(0, spk(0, 1), sats), Some(100))];
+    chain.extend(more);
+    *c.server.chain.lock().unwrap() = chain;
+    finds(c)
+}
+
+/// Notebooks 0 and 1, each with bitcoin. The page of notebook 0 is open.
+fn two() -> Case {
+    with(HAS, vec![(pays(1, spk(1, 1), 5_000), Some(101))])
+}
+
+// --- closing ---
+
+/// Before the review everything is what the engine expects, and no byte is signed for it. The review
+/// and what the server gets are the same transaction.
+#[test]
+fn a_notebook_is_closed_to_an_address() {
+    let mut c = with(HAS, vec![(pays(1, spk(0, 3), 100), Some(101)), (pays(2, spk(0, 4), 100), Some(101))]);
+    c.does(NbkAction::CloseNotebook);
+    let page = c.cl().clone();
+    assert_eq!((page.can_review, page.refused, page.fee, page.arrives), (false, Some(NbkRefused::NobodyChosen), None, None));
+    assert_eq!(page.in_notebook, c.page().sats);
+    assert!(page.arriving_text.contains("stays in this notebook"), "{}", page.arriving_text);
+
+    let (address, script) = stranger(7);
+    c.does(NbkAction::CloseToAddress(address.as_str().into()));
+    let page = c.cl().clone();
+    assert_eq!((page.can_review, page.refused.clone(), page.to), (true, None, NbkCloseTo::Address), "{:?}", page.refused);
+    assert!(page.lines.iter().filter(|line| line.sum != NbkSum::InNotebook).all(|line| line.amount.starts_with("about ")), "{:?}", page.lines);
+    assert_eq!((page.stays.sats, page.stays.coins.len()), (200, 2));
+    assert!(page.stays.coins.iter().all(|coin| coin.why == NbkWhyStays::TooSmall) && !page.stays_detail.is_empty());
+    nothing_was_done(&c);
+
+    c.makes(NbkAction::ReviewClose);
+    let review = c.step_review().clone();
+    assert_eq!((c.server.asked_for(POSTED), review.review.what), (0, NbkWhat::End));
+    let sent = c.sends_it();
+    assert_eq!((pays_whom(&sent), sent.input.len()), (vec![&script], 1));
+    let (arrives, fee) = (paid_out(&sent), HAS - paid_out(&sent));
+    assert_eq!((review.arrives, review.review.costs.fee), (Some(arrives), Some(fee)));
+    assert_eq!((review.review.costs.to_recipients, review.review.costs.total), (Some(arrives), Some(HAS)));
+    assert_eq!((review.review.costs.stays, review.review.stays.sats), (Some(200), 200));
+    assert_eq!((page.arrives, page.fee), (Some(arrives), Some(fee)), "the estimate was right");
+
+    // Book, keys and notes are still there, and the list has it.
+    c.server.has(sent, Some(102));
+    c.goes_home();
+    c.does(NbkAction::Refresh);
+    assert!(c.page().waiting.is_empty() && !c.page().notes.is_empty());
+    assert!(c.files().keys().any(|name| name.starts_with("nbk-book")));
+    assert!(c.list().rows.iter().chain(&c.list().archived).any(|row| row.number == 0));
+}
+
+impl Case {
+    /// Back as often as it takes to the page of the notebook.
+    fn goes_home(&mut self) {
+        for _ in 0..4 {
+            if self.on() != Route::NbkNotebook {
+                self.app.tap(UiAction::NavBack);
+            }
+        }
+        assert_eq!(self.on(), Route::NbkNotebook);
+    }
+}
+
+/// Another notebook gets it on the address that it shows, never on its contact card.
+#[test]
+fn a_notebook_is_closed_to_another_one() {
+    let mut c = two();
+    c.does(NbkAction::CloseNotebook);
+    assert_eq!(c.cl().notebooks.iter().map(|to| to.number).collect::<Vec<_>>(), [1]);
+    for other in [0, 7] {
+        c.does(NbkAction::CloseToNotebook(other));
+        assert_eq!((c.cl().to, c.cl().can_review), (NbkCloseTo::NotChosen, false), "{other}");
+    }
+    c.does(NbkAction::CloseToNotebook(1));
+    assert!(c.cl().can_review, "{:?}", c.cl().refused);
+    nothing_was_done(&c);
+    c.makes(NbkAction::ReviewClose);
+    let review = c.step_review().clone();
+    // Only its page asks for another one: these leave the bytes that the owner looks at.
+    c.does(NbkAction::ReviewClose);
+    c.does(NbkAction::MoveReceived);
+    assert_eq!((c.on(), c.step_review() == &review), (Route::NbkStepReview, true));
+    let sent = c.sends_it();
+    // Address 1 was paid, so it shows the next one.
+    assert_eq!(pays_whom(&sent), [&spk(1, 3)]);
+    assert_ne!(pays_whom(&sent), [&mailbox(1)]);
+    assert_eq!((review.arrives, review.review.costs.to_recipients), (Some(paid_out(&sent)), Some(0)), "nobody else gets it");
+}
+
+#[test]
+fn an_address_that_cannot_be_used_is_refused() {
+    let mut c = two();
+    let address = |script: &bitcoin::ScriptBuf, network| bitcoin::Address::from_script(script, network).unwrap().to_string();
+    let elsewhere = address(&stranger(7).1, bitcoin::Network::Bitcoin);
+    let (own, later) = (address(&spk(0, 1), bitcoin::Network::Regtest), address(&spk(0, 3), bitcoin::Network::Regtest));
+    let (box_here, box_there) = (address(&mailbox(0), bitcoin::Network::Regtest), address(&mailbox(1), bitcoin::Network::Regtest));
+    c.does(NbkAction::CloseNotebook);
+    for text in ["no address", &elsewhere, &own, &later, &box_here, &box_there] {
+        c.does(NbkAction::CloseToAddress(text.into()));
+        assert_eq!((c.cl().refused.clone(), c.cl().can_review), (Some(NbkRefused::Recipients), false), "{text}");
+        assert_eq!(c.cl().address.as_str(), text);
+        c.does(NbkAction::ReviewClose);
+        assert_eq!(c.on(), Route::NbkClose);
+        nothing_was_done(&c);
+    }
+    // An address of another notebook that is no mailbox is fine.
+    c.does(NbkAction::CloseToAddress(address(&spk(1, 3), bitcoin::Network::Regtest).as_str().into()));
+    assert!(c.cl().can_review);
+}
+
+/// The worker looks once more by itself: whatever the page let through, nothing is signed for it.
+#[test]
+fn the_worker_refuses_the_addresses_behind_the_page() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    for (what, script) in [("own", spk(0, 1)), ("own card", mailbox(0)), ("card of another one", mailbox(1))] {
+        c.does(NbkAction::CloseToAddress(stranger(7).0.as_str().into()));
+        assert!(c.cl().can_review, "{what}");
+        c.app.st.keys.nbk.cards.close_to_for_tests(script.into_bytes());
+        c.does(NbkAction::ReviewClose);
+        assert_eq!((c.on(), c.cl().refused.clone()), (Route::NbkClose, Some(NbkRefused::Recipients)), "{what}");
+        nothing_was_done(&c);
+        c.does(NbkAction::CloseToAddress(stranger(8).0.as_str().into()));
+    }
+}
+
+/// An address that this notebook has paid before is said on the review.
+#[test]
+fn an_address_that_was_paid_before_is_said() {
+    let (address, script) = stranger(7);
+    let mut c = with(HAS, vec![]);
+    let before = made_elsewhere(&c.server, |writer, _, book| {
+        let paid = app_core::notebook_confirm::Paid { script: script.to_bytes(), sats: 3_000 };
+        let Ok(end) = app_core::notebook_pay::end(writer, book, &[paid], spk(1, 1).as_bytes(), two_sats()) else { panic!() };
+        end.send(book, writer.keys).unwrap().into_bytes()
+    });
+    c.server.has(before, Some(102));
+    c.server.has(pays(3, spk(0, 3), HAS), Some(103));
+    c.does(NbkAction::Refresh);
+    c.closes_to(&address);
+    c.makes(NbkAction::ReviewClose);
+    assert!(c.step_review().review.warnings.iter().any(|w| matches!(w.why, NbkWarn::AddressUsedBefore { .. })), "{:?}", c.step_review().review.warnings);
+    c.app.tap(UiAction::NavBack);
+    c.does(NbkAction::CloseToAddress(stranger(8).0.as_str().into()));
+    c.makes(NbkAction::ReviewClose);
+    assert!(c.step_review().review.warnings.iter().all(|w| !matches!(w.why, NbkWarn::AddressUsedBefore { .. })));
+}
+
+/// Nothing is there to close, or not enough for the fee, or it is not in a block.
+#[test]
+fn what_cannot_be_closed_now_says_why() {
+    let mut c = with(200, vec![]);
+    c.closes_to(&stranger(7).0);
+    let page = c.cl().clone();
+    assert!(!page.can_review && page.refused.is_some() && !page.refused_notice.title.is_empty() && !page.refused_short.is_empty());
+    nothing_was_done(&c);
+    // It gets some, and the look at the notebook is enough for the page.
+    c.server.has(pays(4, spk(0, 3), HAS), Some(102));
+    c.does(NbkAction::Refresh);
+    assert!(c.cl().can_review, "{:?}", c.cl().refused);
+}
+
+/// Bitcoin that is not in a block yet stays, and the page says so.
+#[test]
+fn what_is_not_in_a_block_stays_behind() {
+    // The server is asked whose coins that payment waits on.
+    let before = pays(1, stranger(9).1, 9_500);
+    let mut waits = pays(2, spk(0, 3), 9_000);
+    waits.input[0].previous_output = bitcoin::OutPoint { txid: before.compute_txid(), vout: 0 };
+    let mut c = with(HAS, vec![(before, Some(99)), (waits, None)]);
+    c.closes_to(&stranger(7).0);
+    let page = c.cl().clone();
+    assert!(page.can_review, "{:?}", page.refused);
+    assert_eq!(page.stays.coins.iter().map(|coin| (coin.sats, coin.why)).collect::<Vec<_>>(), [(9_000, NbkWhyStays::NotInABlock)]);
+    assert!(page.stays_detail.contains("not in a block"), "{}", page.stays_detail);
+    c.makes(NbkAction::ReviewClose);
+    assert_eq!(c.step_review().review.stays.sats, 9_000);
+    assert_eq!(c.sends_it().input.len(), 1);
+}
+
+/// Bitcoin of a step before that is in no block yet: the end waits for it, and says so.
+#[test]
+fn closing_waits_for_the_block_of_an_own_step() {
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    c.opens_received();
+    c.makes(NbkAction::MoveReceived);
+    let step = c.sends_it();
+    c.goes_home();
+    c.does(NbkAction::Refresh);
+    c.closes_to(&stranger(7).0);
+    assert_eq!((c.cl().refused.clone(), c.cl().can_review), (Some(NbkRefused::WaitForABlock), false));
+    c.does(NbkAction::ReviewClose);
+    assert_eq!((c.on(), c.server.sent().len()), (Route::NbkClose, 1));
+    c.server.has(step, Some(102));
+    c.does(NbkAction::Refresh);
+    c.makes(NbkAction::ReviewClose);
+    assert_eq!(c.step_review().review.what, NbkWhat::End);
+    assert_eq!(pays_whom(&c.sends_it()), [&stranger(7).1]);
+}
+
+/// A closed notebook that gets bitcoin is on the page of all bitcoin, also when it was archived.
+#[test]
+fn a_closed_notebook_that_gets_bitcoin_is_shown() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    let sent = c.sends_it();
+    c.server.has(sent, Some(102));
+    c.goes_home();
+    c.does(NbkAction::Refresh);
+    c.does(NbkAction::Archive(0, true));
+    c.does(NbkAction::AllBitcoin);
+    assert_eq!(c.on(), Route::NbkBitcoin);
+    let rows = |c: &Case| c.all().rows.iter().map(|row| (row.number, row.sats, row.archived)).collect::<Vec<_>>();
+    assert_eq!((rows(&c), c.all().total), (vec![(0, Some(0), true), (1, Some(5_000), false)], Some(5_000)));
+    c.app.tap(UiAction::NavBack);
+    c.server.has(pays(5, spk(0, 3), 700), Some(103));
+    c.does(NbkAction::AllBitcoin);
+    assert_eq!((rows(&c), c.all().total, c.all().not_known), (vec![(0, Some(700), true), (1, Some(5_000), false)], Some(5_700), 0));
+}
+
+/// Paying a lost one again is asked before anything is signed, each time.
+#[test]
+fn a_loss_is_asked_about_before_an_end_is_signed() {
+    let mut c = with(2_000_000, vec![]);
+    c.loses_one();
+    c.server.names_a_fee_of(600);
+    let ended = |c: &mut Case, id: &str, answer| c.app.tap(NbkAction::Answer(id.into(), NbkAsk::HighFee, answer));
+    c.closes_to(&stranger(7).0);
+    let asks = |c: &mut Case| {
+        assert!(c.cl().can_review, "{:?}", c.cl().refused);
+        c.does(NbkAction::ReviewClose);
+        assert_eq!((c.on(), c.cl().pay_again.ask, c.cl().can_review), (Route::NbkClose, NbkAsk::PayAgain, false));
+        c.does(NbkAction::ReviewClose);
+        nothing_was_done(c);
+    };
+    asks(&mut c);
+    c.answers(NbkAsk::HighFee, NbkAnswer::PayAgain); // to another question
+    c.answers(NbkAsk::PayAgain, NbkAnswer::Understood);
+    assert_eq!(c.cl().pay_again.ask, NbkAsk::PayAgain);
+    c.answers(NbkAsk::PayAgain, NbkAnswer::NotNow);
+    c.until("all is done", Case::still);
+    nothing_was_done(&c);
+    asks(&mut c);
+    // Another address is another payment.
+    c.does(NbkAction::CloseToAddress(stranger(8).0.as_str().into()));
+    assert_eq!(c.cl().pay_again.ask, NbkAsk::Nothing);
+    asks(&mut c);
+    c.answers(NbkAsk::PayAgain, NbkAnswer::PayAgain);
+    c.until("the review", |c| c.on() == Route::NbkStepReview && c.still());
+    let page = c.step_review().clone();
+    assert!(page.review.warnings.iter().any(|w| w.why == NbkWarn::BothCouldGoThrough));
+    assert_eq!((page.review.question.ask, page.can_send), (NbkAsk::HighFee, false));
+    c.does(NbkAction::SendStep(page.review.id.clone()));
+    assert_eq!((c.on(), c.server.asked_for(POSTED)), (Route::NbkStepReview, 0));
+    ended(&mut c, &page.review.id, NbkAnswer::NotNow);
+    c.until("the bytes are gone", |c| c.still() && c.open().pending_change(0) == 0);
+    assert_eq!(c.on(), Route::NbkClose);
+    asks(&mut c);
+    c.answers(NbkAsk::PayAgain, NbkAnswer::PayAgain);
+    c.until("the review", |c| c.on() == Route::NbkStepReview && c.still());
+    let id = c.step_review().review.id.clone();
+    ended(&mut c, &id, NbkAnswer::Understood);
+    assert_eq!(pays_whom(&c.sends_it()), [&stranger(8).1]);
+}
+
+/// Pages that forgot to ask: nothing is signed beside a loss.
+#[test]
+fn a_loss_that_the_page_does_not_know_is_asked_about() {
+    let mut c = with(HAS, vec![]);
+    c.loses_one();
+    c.closes_to(&stranger(7).0);
+    let told = std::mem::take(&mut c.app.st.keys.nbk.rows.get_mut(&0).unwrap().facts.told_lost);
+    assert_eq!(told.len(), 1);
+    c.does(NbkAction::ReviewClose);
+    // The worker refused, and the look that it began with has told the page: it asks now.
+    assert_eq!((c.on(), c.cl().pay_again.ask, c.cl().can_review), (Route::NbkClose, NbkAsk::PayAgain, false));
+    nothing_was_done(&c);
+}
+
+/// The review ends with its page, with another choice, with another server and with a lock.
+#[test]
+fn a_review_of_an_end_is_dropped_when_it_is_left() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    let first = c.step_review().review.id.clone();
+    c.app.tap(UiAction::NavBack);
+    assert_eq!((c.on(), c.cl().can_review), (Route::NbkClose, true));
+    c.until("the bytes are gone", Case::still);
+    c.does(NbkAction::SendStep(first.clone()));
+    nothing_was_done(&c);
+    // It is being made while the owner chooses another one.
+    c.app.tap(NbkAction::ReviewClose);
+    assert!(!c.cl().can_review);
+    c.app.tap(NbkAction::CloseToNotebook(1));
+    c.until("all is done", Case::still);
+    assert_eq!((c.on(), c.cl().can_review), (Route::NbkClose, true));
+    nothing_was_done(&c);
+    // And while the page is left.
+    c.app.tap(NbkAction::ReviewClose);
+    c.app.tap(UiAction::NavBack);
+    c.until("all is done", Case::still);
+    assert_eq!((c.on(), *c.cl() == NbkCloseView::default()), (Route::NbkNotebook, true));
+    nothing_was_done(&c);
+}
+
+/// Another server: the choice stays, the signed bytes do not.
+#[test]
+fn another_server_ends_the_review_of_an_end() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    let id = c.step_review().review.id.clone();
+    let other = Server::start();
+    *other.chain.lock().unwrap() = c.server.chain.lock().unwrap().clone();
+    c.app.st.node_urls.insert("regtest".into(), other.url.clone());
+    c.until("open again", |c| c.on() != Route::NbkStepReview && c.still() && c.cl().can_review);
+    assert_eq!((c.on(), c.cl().to, c.cl().address.as_str()), (Route::NbkClose, NbkCloseTo::Address, stranger(7).0.as_str()));
+    c.does(NbkAction::SendStep(id));
+    assert_eq!((other.asked_for(POSTED), c.open().pending_change(0)), (0, 0));
+    nothing_was_done(&c);
+    c.makes(NbkAction::ReviewClose);
+    c.app.tap(NbkAction::SendStep(c.step_review().review.id.clone()));
+    c.until("it is there", |_| other.sent().len() == 1);
+    assert!(c.server.sent().is_empty());
+}
+
+/// A lock on each page: nothing typed or signed is left, and nobody is asked for a server after it.
+#[test]
+fn a_lock_ends_closing_on_each_page() {
+    let (address, _) = stranger(7);
+    for reviewed in [false, true] {
+        let mut c = two();
+        c.closes_to(&address);
+        let typed: &crate::secret::Secret = &c.cl().address; // what is pasted by mistake can be a key
+        assert_eq!(typed.as_str(), address);
+        assert!(!format!("{:?}", c.app.st.view).contains(&address));
+        assert!(!format!("{:?}", NbkAction::CloseToAddress(address.as_str().into())).contains(&address));
+        if reviewed {
+            c.makes(NbkAction::ReviewClose);
+        }
+        c.leaves();
+        assert!(c.cl().address.is_empty() && !c.cl().can_review && c.app.st.keys.nbk.cards.is_empty());
+        assert_eq!(*c.app.st.view.nbk_step_review, NbkStepReviewView::default());
+        c.comes_back();
+        c.unlocks();
+        c.until("all is done", Case::still);
+        assert!(c.cl().address.is_empty() && !c.cl().can_review, "{:?}", c.cl());
+        c.does(NbkAction::ReviewClose);
+        nothing_was_done(&c);
+    }
+}
+
+/// While the server is asked for the estimate, and gives none.
+#[test]
+fn without_a_server_there_is_no_estimate_and_it_can_be_tried_again() {
+    let mut c = two();
+    c.server.broken.store(true, Ordering::SeqCst);
+    c.closes_to(&stranger(7).0);
+    assert!(c.cl().refused.is_some(), "{:?}", c.cl());
+    assert_eq!((c.cl().fee, c.cl().arrives), (None, None));
+    nothing_was_done(&c);
+    c.server.broken.store(false, Ordering::SeqCst);
+    c.does(NbkAction::Refresh);
+    c.until("the estimate", |c| c.cl().can_review && c.cl().fee.is_some());
+}
+
+/// The server says nothing: the end waits, and is never made a second time by itself.
+#[test]
+fn an_end_without_an_answer_offers_no_second_one() {
+    for (how_said, how) in [("no answer", Takes::NoAnswer { has_it: false }), ("refused", Takes::Refuses)] {
+        let mut c = two();
+        c.closes_to(&stranger(7).0);
+        c.makes(NbkAction::ReviewClose);
+        c.server.takes(how);
+        let id = c.step_review().review.id.clone();
+        c.app.tap(NbkAction::SendStep(id.clone()));
+        c.until("an answer", |c| !matches!(c.app.st.view.nbk_sent.state, NbkSending::Sending | NbkSending::Nothing));
+        c.quiet();
+        c.until("all is done", Case::still);
+        let sent = &c.app.st.view.nbk_sent;
+        assert!(sent.again_button.is_empty(), "{sent:?}");
+        c.goes_home();
+        c.does(NbkAction::Refresh);
+        let waiting = c.page().waiting.clone();
+        assert!(waiting.iter().all(|w| w.offer != NbkOffer::SendAgain), "{waiting:?}");
+        c.does(NbkAction::CloseNotebook);
+        c.does(NbkAction::CloseToAddress(stranger(8).0.as_str().into()));
+        let before = c.server.asked_for(POSTED);
+        c.does(NbkAction::ReviewClose);
+        assert_eq!((c.on(), c.server.asked_for(POSTED)), (Route::NbkClose, before));
+        // The way on: the server does not have it, so it is given up, and a new end asks first.
+        c.goes_home();
+        c.does(NbkAction::GiveUp(id.clone()));
+        assert!(c.page().waiting.is_empty() && c.page().lost.iter().any(|lost| lost.id == id), "{how_said}");
+        c.closes_to(&stranger(8).0);
+        assert!(c.cl().can_review, "{how_said}: {:?}", c.cl().refused);
+        c.does(NbkAction::ReviewClose);
+        assert_eq!(c.cl().pay_again.ask, NbkAsk::PayAgain);
+        c.server.takes(Takes::Yes);
+        c.answers(NbkAsk::PayAgain, NbkAnswer::PayAgain);
+        c.until("the review", |c| c.on() == Route::NbkStepReview && c.still());
+        assert_eq!(pays_whom(&c.sends_it()), [&stranger(8).1]);
+    }
+}
+
+/// More coins than one transaction takes: first they are joined, and that is said.
+#[test]
+fn many_coins_are_joined_first() {
+    let mut many = pays(1, spk(0, 1), 5_000);
+    many.output = vec![many.output[0].clone(); 1_001];
+    let mut c = with(HAS, vec![(many, Some(101))]);
+    c.closes_to(&stranger(7).0);
+    assert_eq!((c.cl().refused.clone(), c.cl().can_review), (Some(NbkRefused::JoinFirst), true));
+    assert_eq!(c.cl().arrives, None);
+    c.makes(NbkAction::ReviewClose);
+    let page = c.step_review().clone();
+    assert_eq!((page.review.what, page.arrives), (NbkWhat::Payment { keeps_chain: false }, None));
+    let sent = c.sends_it();
+    assert!(sent.output.iter().all(|output| output.script_pubkey != stranger(7).1));
+}
+
+/// And the end comes after the block of the last join. Every look asks for each of a thousand coins,
+/// so this takes minutes: run it by hand.
+#[test]
+#[ignore = "takes minutes: a thousand coins"]
+fn after_the_joins_comes_the_end() {
+    let mut many = pays(1, spk(0, 1), 5_000);
+    many.output = vec![many.output[0].clone(); 1_001];
+    let mut c = with(HAS, vec![(many, Some(101))]);
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    let id = c.step_review().review.id.clone();
+    c.app.tap(NbkAction::SendStep(id));
+    c.takes_long();
+    let join = c.server.sent()[0].clone();
+    c.goes_home();
+    c.server.has(join.clone(), None);
+    c.app.tap(NbkAction::Refresh);
+    c.takes_long();
+    c.app.tap(NbkAction::CloseNotebook);
+    c.app.tap(NbkAction::CloseToAddress(stranger(7).0.as_str().into()));
+    c.takes_long();
+    assert_eq!((c.cl().refused.clone(), c.cl().can_review), (Some(NbkRefused::WaitForABlock), false));
+    c.server.has(join, Some(102));
+    c.app.tap(NbkAction::Refresh);
+    c.takes_long();
+    assert!(c.cl().can_review && c.cl().refused.is_none(), "{:?}", c.cl().refused);
+    c.app.tap(NbkAction::ReviewClose);
+    c.takes_long();
+    assert_eq!((c.on(), &c.step_review().review.what), (Route::NbkStepReview, &NbkWhat::End));
+    let id = c.step_review().review.id.clone();
+    c.app.tap(NbkAction::SendStep(id));
+    c.takes_long();
+    let sent = c.server.sent();
+    assert_eq!((pays_whom(&sent[1]), sent.len()), (vec![&stranger(7).1], 2));
+}
+
+impl Case {
+    /// Until nothing runs, for more than the usual time.
+    fn takes_long(&mut self) {
+        let start = Instant::now();
+        loop {
+            self.step();
+            std::thread::sleep(Duration::from_millis(20));
+            if self.still() && self.app.st.view.nbk_sent.state != NbkSending::Sending {
+                return;
+            }
+            assert!(start.elapsed() < LONG * 30, "it does not end");
+        }
+    }
+}
+
+// --- the sats that came with notes ---
+
+#[test]
+fn received_sats_are_moved_to_the_rest() {
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101)), (pays(2, mailbox(0), 100), Some(101))]);
+    let has = c.page().sats;
+    c.opens_received();
+    let page = c.re().clone();
+    assert_eq!((page.state, page.notes, page.sats, page.can_move), (NbkReceived::CanMove { more: 0 }, Some(1), Some(6_000), true), "{page:?}");
+    assert_eq!(page.lines.iter().map(|line| line.amount.starts_with("about ")).collect::<Vec<_>>(), [false, true, true]);
+    assert_eq!(page.stays.sats, 100);
+    nothing_was_done(&c);
+    c.makes(NbkAction::MoveReceived);
+    let review = c.step_review().clone();
+    let sent = c.sends_it();
+    let out = paid_out(&sent);
+    let spent: u64 = sent.input.iter().map(|input| if input.previous_output.txid == pays(0, spk(0, 1), HAS).compute_txid() { HAS } else { 6_000 }).sum();
+    assert_eq!((review.review.costs.fee, review.arrives), (Some(spent - out), None));
+    assert_eq!(page.fee, review.review.costs.fee);
+    assert_eq!(review.review.costs.stays, has.map(|has| has - (spent - out)));
+    assert!(sent.output.iter().all(|output| notebook(0).address(1, 0).unwrap().spk == output.script_pubkey.as_bytes()
+        || (0..20).any(|n| notebook(0).address(1, n).unwrap().spk == output.script_pubkey.as_bytes())), "only change of the notebook");
+}
+
+#[test]
+fn received_sats_that_cannot_be_moved_say_why() {
+    let state = |more| {
+        let mut c = with(HAS, more);
+        c.opens_received();
+        c.does(NbkAction::MoveReceived);
+        nothing_was_done(&c);
+        assert!(!c.re().can_move && c.on() == Route::NbkReceivedSats);
+        c.re().clone()
+    };
+    let page = state(vec![]);
+    assert_eq!((page.state, page.notes), (NbkReceived::Nothing, Some(0)));
+    let page = state(vec![(pays(1, mailbox(0), 100), Some(101)), (pays(2, mailbox(0), 90), Some(101))]);
+    assert_eq!((page.state, page.notes, page.sats), (NbkReceived::TooSmall, Some(2), Some(190)));
+    let page = state(vec![(pays(1, mailbox(0), 6_000), None)]);
+    assert_eq!((page.state, page.refused), (NbkReceived::Refused, Some(NbkRefused::WaitForABlock)));
+}
+
+#[test]
+fn a_loss_is_asked_about_before_received_sats_are_moved() {
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    c.loses_one();
+    c.opens_received();
+    let asks = |c: &mut Case| {
+        c.does(NbkAction::MoveReceived);
+        assert_eq!((c.on(), c.re().pay_again.ask, c.re().can_move), (Route::NbkReceivedSats, NbkAsk::PayAgain, false), "{:?}", c.re());
+        nothing_was_done(c);
+    };
+    asks(&mut c);
+    c.answers(NbkAsk::PayAgain, NbkAnswer::NotNow);
+    nothing_was_done(&c);
+    asks(&mut c);
+    c.answers(NbkAsk::PayAgain, NbkAnswer::PayAgain);
+    c.until("the review", |c| c.on() == Route::NbkStepReview && c.still());
+    c.sends_it();
+}
+
+/// A high fee is asked about on the review of this page too, and "no" is back on it.
+#[test]
+fn a_high_fee_for_received_sats_needs_a_yes() {
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 2_000_000), Some(101))]);
+    c.server.names_a_fee_of(600);
+    c.opens_received();
+    for answer in [NbkAnswer::NotNow, NbkAnswer::Understood] {
+        c.makes(NbkAction::MoveReceived);
+        let page = c.step_review().clone();
+        assert_eq!((page.review.question.ask, page.can_send), (NbkAsk::HighFee, false));
+        c.does(NbkAction::SendStep(page.review.id.clone()));
+        assert_eq!((c.on(), c.server.asked_for(POSTED)), (Route::NbkStepReview, 0));
+        c.does(NbkAction::Answer(page.review.id.clone(), NbkAsk::HighFee, answer));
+        if answer == NbkAnswer::NotNow {
+            c.until("the bytes are gone", |c| c.still() && c.open().pending_change(0) == 0);
+            assert_eq!((c.on(), c.re().can_move), (Route::NbkReceivedSats, true));
+        }
+    }
+    c.sends_it();
+}
+
+/// Another server while the review is open: the page is there again, with an estimate by that one.
+#[test]
+fn another_server_ends_the_review_of_received_sats() {
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    c.opens_received();
+    c.makes(NbkAction::MoveReceived);
+    let id = c.step_review().review.id.clone();
+    let other = Server::start();
+    *other.chain.lock().unwrap() = c.server.chain.lock().unwrap().clone();
+    c.app.st.node_urls.insert("regtest".into(), other.url.clone());
+    c.until("open again", |c| c.on() == Route::NbkReceivedSats && c.still() && c.re().can_move);
+    c.does(NbkAction::SendStep(id));
+    assert_eq!((other.asked_for(POSTED), c.open().pending_change(0)), (0, 0));
+    nothing_was_done(&c);
+}
+
+#[test]
+fn a_lock_ends_the_page_of_received_sats() {
+    for reviewed in [false, true] {
+        let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+        c.opens_received();
+        if reviewed {
+            c.makes(NbkAction::MoveReceived);
+        }
+        c.leaves();
+        assert_eq!((c.re().sats, c.re().can_move, c.app.st.keys.nbk.cards.is_empty()), (None, false, true));
+        c.comes_back();
+        c.unlocks();
+        c.until("all is done", Case::still);
+        assert_ne!(c.on(), Route::NbkStepReview);
+        c.does(NbkAction::MoveReceived);
+        nothing_was_done(&c);
+    }
+}
+
+// --- the bitcoin of all notebooks ---
+
+/// A book that cannot be read is no notebook without bitcoin, whatever its scan says.
+#[test]
+fn a_notebook_that_could_not_be_read_is_not_known() {
+    let mut c = two();
+    c.does(NbkAction::AllBitcoin);
+    assert_eq!((c.all().total, c.all().not_known, c.all().not_known_text.as_str()), (Some(HAS + 5_000), 0, ""));
+    c.app.tap(UiAction::NavBack);
+    c.leaves();
+    let books: Vec<_> = c.files().into_keys().filter(|name| name.starts_with("nbk-book")).collect();
+    assert_eq!(books.len(), 2);
+    let dir = c.app.st.data_dir.join("nbk-local");
+    std::fs::write(dir.join(&books[1]), "{").unwrap();
+    c.server.broken.store(true, Ordering::SeqCst);
+    c.comes_back();
+    c.unlocks();
+    c.does(NbkAction::AllBitcoin);
+    assert_eq!(c.all().rows.len(), 2);
+    let unknown: Vec<_> = c.all().rows.iter().filter(|row| row.sats.is_none()).map(|row| row.number).collect();
+    assert_eq!((unknown.len(), c.all().not_known), (1, 1), "{:?}", c.all());
+    assert!(c.all().not_known_text.contains("not complete"));
+    assert_eq!(c.all().total, None, "a smaller sum is not the whole");
+    // Nor can it take the bitcoin of another one.
+    let good = 1 - unknown[0];
+    c.does(NbkAction::Open(good));
+    c.does(NbkAction::CloseNotebook);
+    assert!(c.cl().notebooks.is_empty());
+    c.does(NbkAction::CloseToNotebook(unknown[0]));
+    assert_eq!(c.cl().to, NbkCloseTo::NotChosen);
+}
+
+/// The page of all bitcoin after a lock says what the locked list says, and none of it is called whole
+/// when it is not known.
+#[test]
+fn a_lock_leaves_on_the_page_of_all_bitcoin_what_the_list_shows() {
+    let mut c = two();
+    c.does(NbkAction::AllBitcoin);
+    c.leaves();
+    assert!(c.app.st.keys.nbk.closed().is_some() && c.all().empty_text.is_empty(), "{:?}", c.all());
+    let listed: Vec<_> = c.list().rows.iter().map(|row| (row.name.clone(), row.sats)).collect();
+    assert_eq!(c.all().rows.iter().map(|row| (row.name.clone(), row.sats)).collect::<Vec<_>>(), listed);
+}

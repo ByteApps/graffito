@@ -725,6 +725,7 @@ impl State {
         match self.view.ui.screen {
             Route::NbkWrite if id.is_empty() => self.answer_draft(ask, answer),
             Route::NbkRecordCard if id.is_empty() => self.answer_beside_lost(ask, answer),
+            Route::NbkClose | Route::NbkReceivedSats if id.is_empty() => self.answer_step(ask, answer),
             screen @ (Route::NbkReview | Route::NbkStepReview) => {
                 let step = &mut self.view.nbk_step_review;
                 let is_step = screen == Route::NbkStepReview;
@@ -1240,7 +1241,10 @@ pub(super) fn refused_short(why: &NbkRefused, about: &str, own_node: bool) -> St
 
 /// What the page after sending says.
 fn set_sent(page: &mut NbkSentView, state: NbkSending, faster: bool, own_node: bool) {
-    let (title, body, again) = text::sending(state);
+    let (title, body, again) = match page.what {
+        Some(NbkSent::Payment | NbkSent::End) => text::sending_step(state),
+        _ => text::sending(state),
+    };
     page.state = state;
     (page.title, page.text, page.again_button) = (name_server(title, own_node), name_server(body, own_node), again.into());
     page.faster_button = if faster { text::SPEED_UP.into() } else { String::new() };

@@ -60,6 +60,11 @@ pub(in crate::app) use people::{CardGiven, CardLook, Given as GivenCard, Known, 
 mod own;
 pub(in crate::app) use own::{NewCardWanted, OwnCardPage};
 
+/// The end of a notebook, and the sats that came with notes.
+#[path = "nbk_steps.rs"]
+mod steps;
+pub(in crate::app) use steps::{Estimated, Goal, RestTo, StepWanted};
+
 /// How often a scan is made again because the book changed or a card was not found.
 const TRIES: usize = 3;
 /// How many notebooks searches add before the owner asks for more ([`Index::found`]). A server that
@@ -105,6 +110,9 @@ pub(in crate::app) enum Job {
     ReviewCard(u32),
     /// Looks at the card of [`Open::says_card_given`] with this notebook.
     Card(u32),
+    /// What [`Open::says_estimate`] would cost, and signs what [`Open::says_step`] has, for the owner to
+    /// look at: closing, or moving the sats that came with notes.
+    Step(u32),
 }
 
 /// Why a job, or a part of it, did not end as it should.
@@ -199,6 +207,10 @@ pub(in crate::app) enum News {
     OwnCard(u32, Box<OwnCardPage>),
     /// What came of a [`NewCardWanted`], by its number.
     CardReviewed(u64, Result<Box<NbkStepReviewView>, NbkNoCard>),
+    /// What a step would do, by the number of that wish.
+    Estimated(u64, Result<Box<Estimated>, NbkRefused>),
+    /// What came of a [`StepWanted`] that signs, by its number.
+    StepReviewed(u64, Result<Box<NbkStepReviewView>, NbkRefused>),
     /// The last word of every [`Act`].
     Acted(Act),
     /// The last word of every job, also of one that never ran. `None`: the status of the list
@@ -475,6 +487,9 @@ struct Said {
     /// A card that somebody gave to the owner.
     card: Option<CardGiven>,
     new_card: Option<NewCardWanted>,
+    /// A step to look at before it is signed, and one to sign.
+    estimate: Option<StepWanted>,
+    step: Option<StepWanted>,
 }
 
 /// What a scan starts from. Nothing of it is secret.
@@ -664,6 +679,7 @@ impl Open {
             Job::OwnCard(number) => self.own_card(server, number),
             Job::ReviewCard(_) => self.review_card(server),
             Job::Card(number) => self.look_at_cards(server, number),
+            Job::Step(_) => self.steps(server),
             Job::Create => {
                 self.say(News::Made(self.create(server)));
                 return;
@@ -686,6 +702,7 @@ impl Open {
             (Job::OwnCard(number), _) => self.no_own_card(number),
             (Job::ReviewCard(_), _) => self.no_review_of_card(&why),
             (Job::Card(_), _) => self.no_look_at_card(),
+            (Job::Step(_), _) => self.no_steps(&why),
             (Job::One { number, .. } | Job::Write(number), Some(status)) => self.say(News::Failed(number, status)),
             (Job::One { .. } | Job::Write(_), None) => {}
         }

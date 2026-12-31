@@ -148,6 +148,13 @@ pub(super) struct Around {
     versions: Vec<Txid>,
 }
 
+impl Around {
+    /// The scripts of [`Open::around`] that an own transaction paid.
+    pub(super) fn paid_before(&self) -> &[Vec<u8>] {
+        &self.paid
+    }
+}
+
 /// A server of which only what was asked before is known, or one whose answers are kept.
 struct Heard<'a> {
     of: Option<&'a dyn Transport>,
@@ -199,7 +206,7 @@ fn as_note<R>(draft: &Draft, make: impl FnOnce(&NewNote<'_>) -> R) -> R {
 }
 
 /// `work` with all that the engine writes with. An error if nothing was seen since the unlock.
-fn with_writer<T: Transport, R>(
+pub(super) fn with_writer<T: Transport, R>(
     net: &ChainClient<T>,
     material: &KeyMaterial,
     held: &mut Held,

@@ -1765,6 +1765,13 @@ Views {
         review_button: "",
         can_review: false,
         refused: None,
+        refused_short: "",
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1882,7 +1889,7 @@ Views {
                         why: TooSmall,
                     },
                 ],
-                text: "Stays behind: 2 coins · 588 sats",
+                text: "588 sats cannot be used now and stay behind.",
             },
             after: Ended,
             after_text: "Your next note opens the notebook again. Contacts then need your contact card again.",
@@ -1943,6 +1950,13 @@ Views {
         move_button: "",
         leave_button: "",
         refused: None,
+        can_move: false,
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,

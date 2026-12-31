@@ -1796,6 +1796,13 @@ Views {
         refused: Some(
             WaitForABlock,
         ),
+        refused_short: "Wait until what you sent before is in a block.",
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "Wait for a block",
             text_len: 97,
@@ -1903,6 +1910,13 @@ Views {
         move_button: "",
         leave_button: "",
         refused: None,
+        can_move: false,
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,

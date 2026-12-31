@@ -125,6 +125,12 @@ impl Notebook {
         self.address(RECEIVE, mailbox_index(card))
     }
 
+    /// Whether this is the mailbox of any card, made or not: only a card gives it. This derives all of
+    /// them, so it is not for a thread that must not wait.
+    pub fn is_mailbox(&self, script: &[u8]) -> bool {
+        (0..=u8::MAX).any(|card| self.mailbox(card).is_ok_and(|mailbox| mailbox.spk == script))
+    }
+
     /// The private key of one address, derived now and wiped on drop. Refused if
     /// `material` is not the key of this notebook.
     pub fn private_key(&self, material: &KeyMaterial, chain: usize, index: u32) -> Result<SpendingKey, Error> {
@@ -361,6 +367,15 @@ impl AddressBook {
         let reach = u32::try_from(self.last_confirmed(chain) + i64::from(GAP)).unwrap_or(MAX_INDEX);
         let pending = self.pending.keys().filter(|_| chain == CHANGE);
         (0..=reach.min(MAX_INDEX)).chain(self.used[chain].keys().chain(pending).copied()).collect()
+    }
+
+    /// Whether this is an address of `notebook` that the book has given or can give now, or the
+    /// mailbox of any card. `notebook` is that of the book.
+    pub(crate) fn gives(&self, notebook: &Notebook, script: &[u8]) -> bool {
+        let of = |chain| self.within_reach(chain).into_iter().map(move |index| (chain, index));
+        let given = of(RECEIVE).chain(of(CHANGE));
+        given.into_iter().any(|(chain, index)| notebook.address(chain, index).is_ok_and(|address| address.spk == script))
+            || notebook.is_mailbox(script)
     }
 
     /// The next index: the lowest free one, else the lowest one whose payment is gone.
