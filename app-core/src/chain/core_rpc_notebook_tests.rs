@@ -232,6 +232,117 @@ fn a_node_that_still_reads_its_mempool_is_scanned_later() {
 }
 
 #[test]
+fn only_a_search_that_the_node_said_went_well_is_a_whole_one() {
+    let node = Node::start();
+    let whole = |number| client(&node.0).searched_whole(&notebook(number)).unwrap();
+    assert!(!whole(0), "never searched");
+    node.register(&[0], 0).unwrap();
+    assert!(whole(0) && !whole(1));
+    // From a later time on: not of the whole chain.
+    node.register(&[1], 1_700_000_000).unwrap();
+    assert!(!whole(1));
+    node.0.script("getaddressinfo", |_| code(-1));
+    assert!(client(&node.0).searched_whole(&notebook(0)).is_err(), "no answer is not a no");
+    // `abortrescan` while the answer is waited for.
+    let node = Node::start();
+    node.set(|w| w.import = Import::ErrorCode);
+    assert!(node.register(&[0], 0).is_err());
+    assert!(!client(&node.0).searched_whole(&notebook(0)).unwrap());
+    let esplora = ChainClient::new(AnyTransport::new("http://127.0.0.1:1", None).unwrap(), Network::Regtest);
+    assert!(esplora.searched_whole(&notebook(0)).unwrap() && esplora.transport.request_count() == 0);
+}
+
+/// While the index is built, Core answers for a transaction in a block with the same error as for one
+/// that does not exist.
+#[test]
+fn only_a_finished_index_says_that_a_transaction_is_not_there() {
+    use crate::chain::TxLookupStatus;
+    let coins = strangers(1);
+    let mock = node_with(&coins[0], &[]);
+    mock.set("getblockcount", MockResponse::Ok(json!(9)));
+    mock.set("getmempoolentry", code(-5));
+    for (info, why) in [
+        (json!({}), Some(NoIndex::Missing)),
+        (json!({"txindex": {"synced": false, "best_block_height": 3}}), Some(NoIndex::Unfinished)),
+        (json!({"txindex": {}}), Some(NoIndex::Unfinished)),
+        (json!({"txindex": {"synced": true, "best_block_height": 9}}), None),
+    ] {
+        mock.set("getindexinfo", MockResponse::Ok(info.clone()));
+        let net = client(&mock);
+        let AnyTransport::Core(core) = &net.transport else { unreachable!() };
+        assert_eq!(core.no_index().unwrap(), why, "{info}");
+        let says = if why.is_none() { TxLookupStatus::NotFound } else { TxLookupStatus::Unknown };
+        assert_eq!(net.tx_lookup_status(&"ab".repeat(32)), says, "{info}");
+        let status = core.preflight().unwrap();
+        let expected = (why != Some(NoIndex::Missing), why == Some(NoIndex::Unfinished));
+        assert_eq!((status.txindex, status.txindex_unfinished), expected);
+    }
+}
+
+/// The watch wallet knows the block, and with that the node finds it without its index. One that the
+/// wallet has in no block stays not known.
+#[test]
+fn a_node_without_an_index_reads_a_watched_transaction_from_its_block() {
+    use crate::chain::TxLookupStatus;
+    let mock = node_with(&strangers(1)[0], &[]);
+    let (id, block) = ("ab".repeat(32), "cd".repeat(32));
+    mock.set("getindexinfo", MockResponse::Ok(json!({})));
+    mock.set("getblockcount", MockResponse::Ok(json!(9)));
+    mock.set("getmempoolentry", code(-5));
+    let expected = block.clone();
+    mock.script("getrawtransaction", move |params| match params.get(2) {
+        Some(hash) if *hash == expected && params[1] == 0 => MockResponse::Ok(json!("00ff")),
+        Some(hash) if *hash == expected => MockResponse::Ok(json!({"confirmations": 2, "vin": [], "vout": []})),
+        _ => code(-5),
+    });
+    for confirmations in [2, 0, -1] {
+        mock.set("gettransaction", MockResponse::Ok(json!({
+            "txid": id, "confirmations": confirmations, "blockheight": 8, "blockhash": block, "blockindex": 1,
+        })));
+        let net = client(&mock);
+        let places = net.tx_places(&[[0xab; 32]]).unwrap();
+        assert_eq!(matches!(places[0], TxPlace::InBlock(_)), confirmations > 0);
+        // Also after it was seen in a block.
+        let found = matches!(net.tx_lookup_status(&id), TxLookupStatus::Found(_));
+        assert_eq!((found, net.fetch_tx_hex(&id).ok().as_deref() == Some("00ff")), (confirmations > 0, confirmations > 0));
+    }
+}
+
+/// What was kept as confirmed goes when the node says that it is in no block, and stays when the node
+/// only cannot say where it is.
+#[test]
+fn a_transaction_that_was_kept_goes_only_if_the_node_says_otherwise() {
+    use crate::chain::esplora_shape::{tx_json_cache_get, tx_json_cache_maybe_insert};
+    let tx = strangers(1)[0].clone();
+    let (hex, block) = (tx.hex.clone(), "cd".repeat(32));
+    let in_block = MockResponse::Ok(json!({"hex": hex, "blockhash": block, "confirmations": 3}));
+    let in_wallet = |confirmations: i64| MockResponse::Ok(json!({"txid": tx.id, "confirmations": confirmations}));
+    let (none, synced) = (json!({}), json!({"txindex": {"synced": true}}));
+    for (name, index, wallet, node, kept) in [
+        ("no index, and not in the wallet", &none, code(-5), code(-5), true),
+        ("its block was deleted", &none, code(-5), in_block, true),
+        ("a finished index", &synced, code(-5), code(-5), false),
+        ("the wallet has it in no block", &none, in_wallet(0), code(-5), false),
+        ("the wallet has another one in its place", &none, in_wallet(-2), code(-5), false),
+        ("it waits", &none, code(-5), MockResponse::Ok(json!({"hex": hex})), false),
+    ] {
+        let mock = node_with(&strangers(2)[1], &[]);
+        mock.set("getblockcount", MockResponse::Ok(json!(9)));
+        mock.set("getmempoolentry", code(-5));
+        mock.set("getblock", code(-1));
+        mock.set("getindexinfo", MockResponse::Ok(index.clone()));
+        mock.set("gettransaction", wallet);
+        mock.script("getrawtransaction", move |_| node.clone());
+        let net = client(&mock);
+        let AnyTransport::Core(core) = &net.transport else { unreachable!() };
+        let key = (core.node_key(), tx.id.clone());
+        tx_json_cache_maybe_insert(key.clone(), true, &json!({"txid": tx.id, "status": {"confirmed": true}, "vin": [], "vout": []}));
+        assert!(!matches!(net.tx_places(&[tx.txid]).unwrap()[0], TxPlace::InBlock(_)), "{name}");
+        assert_eq!(tx_json_cache_get(&key).is_some(), kept, "{name}");
+    }
+}
+
+#[test]
 fn a_failed_search_is_an_error_every_time_until_one_succeeds() {
     for fails in [Import::Fails, Import::ErrorCode, Import::OneShort] {
         let node = Node::start();
@@ -266,9 +377,21 @@ fn a_search_whose_answer_was_lost_is_waited_for() {
     assert!(matches!(node.register(&[0], 0), Err(NotWatched::StillSearching)));
     // While it goes on nothing is imported, and no scan may start.
     assert!(matches!(node.register(&[0], 0), Err(NotWatched::StillSearching)));
-    node.set(|w| w.searching = false);
+    node.set(|w| {
+        w.searching = false;
+        w.import = Import::Works;
+    });
+    let whole = || client(&node.0).searched_whole(&notebook(0)).unwrap();
+    for _ in 0..2 {
+        node.register(&[0], 0).unwrap();
+        assert_eq!(node.imports().len(), 1, "it is not made again");
+        // Somebody can have stopped it, and the node does not say so.
+        assert!(!whole());
+    }
+    // The next start of the node makes it again, and this time the answer comes.
+    node.set(|w| w.started = 2_000);
     node.register(&[0], 0).unwrap();
-    assert_eq!(node.imports().len(), 1);
+    assert_eq!((node.imports().len(), whole()), (2, true));
     // Started again in the middle of the search: it did not finish.
     let node = Node::start();
     node.set(|w| w.import = Import::AnswerLost);

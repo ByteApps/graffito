@@ -1384,6 +1384,9 @@ impl Session {
             let _ = book.settle(keys, now);
         }
         let (cards, not_made_here) = self.own_cards(&txs, trouble, keys, own, book, typed);
+        // Which transaction carries a card is in the book by now. A write that is refused is no harm: without
+        // these coins there is less proof that something is gone, and the next refresh tries again.
+        let _ = book.keep_final_spends(keys, scan);
         let (goes_on, latest) = match trouble.map_or_else(|| self.goes_on(&txs, book), Err) {
             Ok((goes_on, latest)) => (goes_on, latest),
             Err(why) => (GoesOn::NoAnswer(why), None),

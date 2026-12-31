@@ -572,9 +572,12 @@ pub struct NbkMissing {
     pub title: String,
     /// One for each of `steps`, in their order.
     pub step_lines: Vec<NbkMissingStep>,
-    /// The question before `NbkAction::LetGoMissing`.
+    /// The question before `NbkAction::LetGoMissing`. Empty unless `can_let_go`.
     pub ask_title: String,
     pub ask_text: String,
+    /// Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
+    /// that these are gone, and the text says what helps.
+    pub can_let_go: bool,
 }
 
 /// What a notebook waits for. In this order: what the last refresh found, the own contact cards,

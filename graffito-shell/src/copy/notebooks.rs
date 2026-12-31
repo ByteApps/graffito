@@ -15,6 +15,8 @@ pub const USE_OLD_ADDRESS: &str = "Use the old address anyway";
 pub const GONE_CARDS_TITLE: &str = "Contact cards not on the chain";
 pub const GONE_CARDS: &str = "A search of the whole notebook did not find these cards. Each may still arrive.";
 pub const MISSING_TITLE: &str = "Not found in a full search";
+/// While nothing can be let go: it is not known.
+pub const MISSING_UNSURE_TITLE: &str = "Not found, but maybe still there";
 pub const MISSING: &str = "They were in a block before. Let them go only if another server does not have them either. Your contacts may need your new contact card after that.";
 pub const LET_GO_TITLE: &str = "Let these go?";
 pub const LET_GO: &str = "Ask another server first: it may have them. If you let them go, this notebook goes on without them, and your contacts may need your new contact card.";
@@ -400,6 +402,29 @@ pub fn waiting_text(sent: bool, give_up: NbkGiveUp) -> &'static str {
     }
 }
 
+/// Why nothing can be given up or let go here, and what helps. `what`: "this is" or "they are".
+fn cannot_say(what: &str, still_building: bool) -> String {
+    match still_building {
+        false => format!("Your node cannot say whether {what} gone. Turn on its transaction index (txindex=1), or use another server for this."),
+        true => format!("Your node cannot say yet whether {what} gone: it is still building its transaction index. Try again when it is done, or use another server for this."),
+    }
+}
+
+/// Instead of [`waiting_text`].
+pub fn waiting_cannot_say(still_building: bool) -> String {
+    format!("{} {}", waiting_text(false, NbkGiveUp::NotOffered), cannot_say("this is", still_building))
+}
+
+/// Instead of [`MISSING`]: the answer to the node's own search of its chain was lost, as when that takes
+/// longer than Graffito waits, and the node keeps no word of how it ended. To search again with it does
+/// not help.
+pub const MISSING_UNSEEN_END: &str = "They were in a block before, and may still be there. Your node searched its whole chain for this notebook, but Graffito did not get the result. Searching again with this node does not help. Use another server for this.";
+
+/// Instead of [`MISSING`].
+pub fn missing_cannot_say(still_building: bool) -> String {
+    format!("They were in a block before. {}", cannot_say("they are", still_building))
+}
+
 /// All of them end with the same warning: nothing here is proof that it cannot arrive.
 pub fn lost_text(why: NbkWhyLost) -> String {
     let seen = |n: u32| if n == 1 { "1 confirmation".into() } else { format!("{} confirmations", commas(n.into())) };
@@ -414,6 +439,13 @@ pub fn lost_text(why: NbkWhyLost) -> String {
         NbkWhyLost::GivenUp => "You gave it up.".into(),
     };
     format!("{what} It may still arrive, so be careful before you send it again.")
+}
+
+/// The notebook was made or restored from a search of the owner's node that nobody saw end. It stops
+/// nothing. To search again with that node does not help, so there is no button.
+pub fn search_end_not_seen() -> NbkWaitsFor {
+    let text = "Your node searched its chain for this notebook, but Graffito did not get the result. If another device with your recovery phrase has used this notebook, some of it may be missing here. Use another server once to check.";
+    NbkWaitsFor { why: NbkWhy::ScanIncomplete, stops: NbkStops::Nothing, notice: notice("Maybe not everything was found", text, NbkWayOut::Nothing) }
 }
 
 pub fn waits_for(why: NbkWhy, stops: NbkStops) -> NbkWaitsFor {

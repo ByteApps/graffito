@@ -6,7 +6,8 @@ use app_core::notes_core::note_format::contact::PlacedCard;
 use app_core::notes_core::note_format::hand_over::CardPointer;
 use app_core::notes_core::note_format::parse::ParsedTx;
 
-use super::acts::allow;
+use super::super::super::nbk_work::{CardGiven, GivenCard};
+use super::acts::{allow, id};
 use super::*;
 
 /// The page of one note.
@@ -741,6 +742,79 @@ fn a_hostile_card_is_refused_and_nothing_of_it_is_kept() {
     c.pastes(&link_to(&payment(0)));
     assert!(matches!(c.a().looked, NbkLooked::NotAccepted { .. }));
     assert!(c.people().is_empty() && !c.files().contains_key(CONTACTS));
+}
+
+/// The card of somebody else is not in the wallet that such a node watches, so it cannot find it. That
+/// is said, and not that the server did not answer or that the card is not there.
+#[test]
+fn a_node_without_an_index_says_why_it_cannot_find_a_card() {
+    let (mut c, link) = with_ana();
+    let ana = c.server.chain.lock().unwrap().iter().find(|(tx, _)| link_to(tx) == link).unwrap().0.clone();
+    c.server.lacks(&ana);
+    c.server.has_no_index(true);
+    c.gives(&link);
+    let no_answer = NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::NoAnswer } };
+    assert_eq!((&c.a().looked, c.a().notice.text.as_str()), (&no_answer, "The server did not answer."), "another server");
+    let looks = |c: &mut Case, no_index| {
+        let given = CardGiven { turn: c.app.st.keys.nbk.cards.look_for_tests().unwrap(), given: GivenCard::Text(link.as_str().into()), whose: None };
+        c.open().says_card_given(given);
+        c.node_does(Job::Card(0), no_index, true);
+        c.a().notice.text.clone()
+    };
+    for (why, says) in [(NoIndex::Missing, "it has no transaction index. Turn it on (txindex=1)"), (NoIndex::Unfinished, "it is still building its transaction index.")] {
+        let text = looks(&mut c, Some(why));
+        assert!(text.starts_with("Your node cannot find the transaction of this card") && text.contains(says), "{text}");
+        assert_eq!(c.a().looked, no_answer);
+    }
+    assert_eq!(looks(&mut c, None), "The server did not answer.");
+    // The index is not to blame for a question that failed.
+    c.server.faults.lock().unwrap().overloaded = true;
+    assert_eq!(looks(&mut c, Some(NoIndex::Missing)), "The server did not answer.");
+    c.server.faults.lock().unwrap().overloaded = false;
+    // It is there: the index does not matter then.
+    c.server.has(ana, Some(101));
+    // Also if the node has it, and only cannot say in which block.
+    c.server.faults.lock().unwrap().blind = true;
+    assert!(looks(&mut c, Some(NoIndex::Missing)).starts_with("Your node cannot find"));
+    c.server.faults.lock().unwrap().blind = false;
+    looks(&mut c, Some(NoIndex::Missing));
+    assert_eq!(c.a().looked, NbkLooked::Asks);
+}
+
+/// An own card that went out from its page, beside a contact: when it is gone, its coin still shows
+/// that, also in a node without an index and after a lock. And the contact, whose card such a node
+/// cannot find, is only not checked.
+#[test]
+fn a_card_from_its_page_keeps_what_shows_later_that_it_is_gone() {
+    for form in [NbkCardForm::Whole, NbkCardForm::Hash] {
+        let mut c = knows_ana();
+        let ana = c.server.chain.lock().unwrap().iter().find(|(_, height)| *height == Some(101)).unwrap().0.clone();
+        c.app.tap(NbkAction::Open(0));
+        let card = c.has_card(form);
+        c.app.tap(NbkAction::Open(0));
+        c.does(NbkAction::Refresh);
+        c.server.lacks(&card);
+        c.server.lacks(&ana);
+        c.server.has_no_index(true);
+        for _ in 0..2 {
+            c.locks_and_unlocks();
+            c.app.tap(NbkAction::Open(0));
+            // Behind the block of the card, which is in the book.
+            c.server.ends_at(Some(101));
+            c.node_looks(true, Some(NoIndex::Missing), true);
+            assert_eq!(c.page().missing, NbkMissing::default(), "{form:?}");
+            c.server.ends_at(None);
+            c.node_looks(true, Some(NoIndex::Missing), true);
+            let missing = c.page().missing.clone();
+            assert!(missing.steps == [id(&card)] && missing.cards.len() == 1 && missing.can_let_go, "{form:?} {missing:?}");
+            let people = &c.app.st.view.nbk_contacts.rows;
+            assert_eq!((people.len(), people[0].chain), (1, NbkContactChain::NotChecked));
+        }
+        c.server.has_no_index(false);
+        c.server.has(ana, Some(101));
+        c.does(NbkAction::Refresh);
+        assert_eq!(c.app.st.view.nbk_contacts.rows[0].chain, NbkContactChain::Checked);
+    }
 }
 
 /// Somebody records the card of somebody else under another name.

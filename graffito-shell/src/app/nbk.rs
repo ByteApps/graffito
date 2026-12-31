@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_core::chain::{AnyTransport, ChainClient};
+use app_core::chain::{AnyTransport, ChainClient, NoIndex};
 use app_core::notebook_account::Notebook;
 use app_core::notes_core::note_format::parse::Txid;
 
@@ -439,7 +439,7 @@ impl State {
             NbkAction::LetGoMissing(steps, cards) => {
                 let same = |page: &NbkView| {
                     let shown: BTreeSet<_> = page.missing.cards.iter().map(|card| &card.key).collect();
-                    !page.missing.text.is_empty()
+                    page.missing.can_let_go
                         && steps.iter().collect::<BTreeSet<_>>() == page.missing.steps.iter().collect()
                         && cards.iter().collect::<BTreeSet<_>>() == shown
                 };
@@ -620,7 +620,12 @@ impl State {
                     let watch = |notebooks: &[&Notebook]| net.register_notebooks(notebooks, 0);
                     let searches = || node_searches(&net);
                     let height = || complete_height(&net);
-                    open.run(&Server { net: &net, watch: &watch, searches: &searches, height: &height, own_node, chosen }, &mut end);
+                    let (searched_whole, no_index) = (|notebook: &Notebook| net.searched_whole(notebook), || no_index(&net));
+                    let server = Server {
+                        net: &net, watch: &watch, searches: &searches, height: &height,
+                        searched_whole: &searched_whole, no_index: &no_index, own_node, chosen,
+                    };
+                    open.run(&server, &mut end);
                 }
                 Err(why) => open.no_server(why, own_node, &mut end),
             }
@@ -817,6 +822,14 @@ fn complete_height(net: &ChainClient<AnyTransport>) -> Option<u64> {
     match &net.transport {
         AnyTransport::Core(node) => node.complete_height().ok()?,
         _ => net.tip_height().ok(),
+    }
+}
+
+/// Why the owner's node cannot say that something is not there. Other servers can.
+fn no_index(net: &ChainClient<AnyTransport>) -> Option<NoIndex> {
+    match &net.transport {
+        AnyTransport::Core(node) => node.no_index().ok()?,
+        _ => None,
     }
 }
 

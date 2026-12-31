@@ -479,6 +479,7 @@ record NbkMissing
   step_lines: Vec<NbkMissingStep>
   ask_title: String
   ask_text: String
+  can_let_go: bool
 record NbkMissingStep
   id: String
   line: String

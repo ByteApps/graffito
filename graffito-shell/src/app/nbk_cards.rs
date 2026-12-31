@@ -136,6 +136,12 @@ impl Cards {
         self.picked.is_some()
     }
 
+    /// The number of the look on the page.
+    #[cfg(test)]
+    pub fn look_for_tests(&self) -> Option<u64> {
+        self.adding.as_ref().map(|adding| adding.turn)
+    }
+
     /// Nothing of a card, a contact or a typed text is in it.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
@@ -1075,6 +1081,7 @@ impl Cards {
                 }),
                 CardLook::Asks { .. } => NbkLooked::Asks,
                 CardLook::NotAccepted(why) => NbkLooked::NotAccepted { why: *why },
+                CardLook::NodeCannotSay(_) => NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::NoAnswer } },
                 CardLook::LookAgain | CardLook::NotSaved(_) => NbkLooked::LookAgain,
             },
         };
@@ -1082,6 +1089,7 @@ impl Cards {
             _ if !has_reader => text::no_notebook_yet(),
             _ if adding.bad_name => text::name_refused(),
             (Some(CardLook::NotSaved(why)), _) => text::contacts_not_read(*why),
+            (Some(CardLook::NodeCannotSay(why)), _) => text::node_cannot_find_card(*why == NoIndex::Unfinished),
             (_, NbkLooked::NotAccepted { why }) => notice_names_server(text::not_accepted(*why), own_node),
             _ => self.people.why.map(text::contacts_not_read).unwrap_or_default(),
         };

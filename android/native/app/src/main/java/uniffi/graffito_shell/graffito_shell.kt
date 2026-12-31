@@ -5688,11 +5688,17 @@ data class NbkMissing (
     var `stepLines`: List<NbkMissingStep>
     , 
     /**
-     * The question before `NbkAction::LetGoMissing`.
+     * The question before `NbkAction::LetGoMissing`. Empty unless `can_let_go`.
      */
     var `askTitle`: kotlin.String
     , 
     var `askText`: kotlin.String
+    , 
+    /**
+     * Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
+     * that these are gone, and the text says what helps.
+     */
+    var `canLetGo`: kotlin.Boolean
     
 ){
     
@@ -5716,6 +5722,7 @@ public object FfiConverterTypeNbkMissing: FfiConverterRustBuffer<NbkMissing> {
             FfiConverterSequenceTypeNbkMissingStep.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5726,7 +5733,8 @@ public object FfiConverterTypeNbkMissing: FfiConverterRustBuffer<NbkMissing> {
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterSequenceTypeNbkMissingStep.allocationSize(value.`stepLines`) +
             FfiConverterString.allocationSize(value.`askTitle`) +
-            FfiConverterString.allocationSize(value.`askText`)
+            FfiConverterString.allocationSize(value.`askText`) +
+            FfiConverterBoolean.allocationSize(value.`canLetGo`)
     )
 
     override fun write(value: NbkMissing, buf: ByteBuffer) {
@@ -5737,6 +5745,7 @@ public object FfiConverterTypeNbkMissing: FfiConverterRustBuffer<NbkMissing> {
             FfiConverterSequenceTypeNbkMissingStep.write(value.`stepLines`, buf)
             FfiConverterString.write(value.`askTitle`, buf)
             FfiConverterString.write(value.`askText`, buf)
+            FfiConverterBoolean.write(value.`canLetGo`, buf)
     }
 }
 

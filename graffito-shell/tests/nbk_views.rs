@@ -8,7 +8,7 @@ use nbk_strings::Strings;
 
 fn all() -> Vec<(&'static str, Views)> {
     let out: Vec<_> = fixture_names().iter().filter(|n| n.starts_with("nbk-")).map(|n| (*n, fixture(n).unwrap())).collect();
-    assert_eq!(out.len(), 195);
+    assert_eq!(out.len(), 196);
     out
 }
 
@@ -258,9 +258,11 @@ fn rows_and_reasons_are_filled() {
         }
         assert_eq!(v.nbk.gone_cards.is_empty(), v.nbk.gone_cards_title.is_empty() && v.nbk.gone_cards_text.is_empty(), "{name}");
         let missing = &v.nbk.missing;
-        for said in [&missing.title, &missing.ask_title, &missing.ask_text] {
-            assert_eq!(said.is_empty(), missing.text.is_empty(), "{name}");
+        assert_eq!(missing.title.is_empty(), missing.text.is_empty(), "{name}");
+        for asked in [&missing.ask_title, &missing.ask_text] {
+            assert_eq!(asked.is_empty(), !missing.can_let_go, "{name}: a question only where they can be let go");
         }
+        assert!(!missing.can_let_go || !missing.text.is_empty(), "{name}");
         assert!(missing.steps.iter().eq(missing.step_lines.iter().map(|step| &step.id)), "{name}: a line for each step");
         for w in &v.nbk.waits_for {
             assert!(!w.notice.title.is_empty() && !w.notice.text.is_empty(), "{name}: {w:?}");

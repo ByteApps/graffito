@@ -559,6 +559,16 @@ pub fn not_accepted(why: NbkNotAccepted) -> NbkNotice {
     }
 }
 
+/// Instead of [`not_accepted`]: the owner's own node answered, and cannot find what is not of an own
+/// notebook.
+pub fn node_cannot_find_card(still_building: bool) -> NbkNotice {
+    let text = match still_building {
+        false => "Your node cannot find the transaction of this card: it has no transaction index. Turn it on (txindex=1), or use another server for this.",
+        true => "Your node cannot find the transaction of this card yet: it is still building its transaction index. Try again when it is done, or use another server for this.",
+    };
+    notice("Not checked yet", text, NbkWayOut::TryAgain)
+}
+
 /// Title and text of the page. The rest of `Asks` stands beside the words.
 pub fn looked(what: &NbkLooked, same_name: Option<&str>) -> (String, String) {
     let one = |title: &str, text: &str| (title.to_string(), text.to_string());
