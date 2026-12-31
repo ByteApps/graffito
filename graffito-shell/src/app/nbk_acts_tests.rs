@@ -1116,7 +1116,27 @@ fn a_search_that_nobody_saw_end_shows_nothing_as_gone() {
     for seen in [false, true] {
         c.node_looks(true, None, seen);
         assert_eq!(c.page().status, NbkStatus::NeedsOwner, "the card is missed");
-        assert_eq!(c.page().missing.can_let_go, seen);
+        let NbkMissing { steps, cards, text, can_let_go } = c.page().missing.clone();
+        assert_eq!((&steps, cards.len(), can_let_go), (&vec![id(&card)], 1, seen));
+        assert_eq!(text, if seen { text::MISSING } else { text::MISSING_UNSEEN_END });
+        if !seen {
+            c.until("the address", Case::still);
+            c.app.tap(NbkAction::LetGoMissing(steps, vec![cards[0].key.clone()]));
+            assert!(c.still(), "it is not offered, so nothing starts");
+            c.node_looks(false, None, seen);
+            assert_eq!(c.page().missing.text, text, "a quick look says the same");
+            // It has the card all the same: nothing is said to be missing.
+            c.server.has(card.clone(), Some(101));
+            c.server.hides(Some(&card));
+            c.node_looks(true, None, seen);
+            assert_eq!(c.page().missing, NbkMissing::default());
+            c.server.lacks(&card);
+            // An index would not help either, so it is not what is said.
+            c.server.has_no_index(true);
+            c.node_looks(true, Some(NoIndex::Missing), seen);
+            assert_eq!(c.page().missing.text, text);
+            c.server.has_no_index(false);
+        }
         c.until("the address", Case::still);
         assert_eq!(c.adding().state == NbkAddress::ShownAgain, seen);
     }

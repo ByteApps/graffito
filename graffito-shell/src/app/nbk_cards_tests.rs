@@ -741,7 +741,7 @@ fn a_node_without_an_index_says_why_it_cannot_find_a_card() {
     c.gives(&link);
     let no_answer = NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::NoAnswer } };
     assert_eq!((&c.a().looked, c.a().notice.text.as_str()), (&no_answer, "The server did not answer."), "another server");
-    let mut looks = |c: &mut Case, no_index| {
+    let looks = |c: &mut Case, no_index| {
         let given = CardGiven { turn: c.app.st.keys.nbk.cards.look_for_tests().unwrap(), given: GivenCard::Text(link.as_str().into()), whose: None };
         c.open().says_card_given(given);
         c.node_does(Job::Card(0), no_index, true);

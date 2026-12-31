@@ -348,6 +348,11 @@ pub fn waiting_cannot_say(still_building: bool) -> String {
     format!("{} {}", waiting_text(false, NbkGiveUp::NotOffered), cannot_say(still_building))
 }
 
+/// Instead of [`MISSING`]: the answer to the node's own search of its chain was lost, as when that takes
+/// longer than Graffito waits, and the node keeps no word of how it ended. To search again with it does
+/// not help.
+pub const MISSING_UNSEEN_END: &str = "A search of the whole notebook did not find these. They may still be there: your node searched its whole chain for this notebook, and Graffito did not see that search end well. Use another server for this.";
+
 /// Instead of [`MISSING`].
 pub fn missing_cannot_say(still_building: bool) -> String {
     format!("A search of the whole notebook did not find these. {}", cannot_say(still_building))

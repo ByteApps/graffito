@@ -987,12 +987,12 @@ impl Open {
 
         // A file that could not be written. What was seen is shown with it.
         let mut refused = None;
-        let mut asked_all = true;
+        let (mut asked_all, mut saw_end) = (true, true);
         let tip = || net.tip_height();
         let (scan, searched) = match (seen, &mut *book) {
             (Seen::New { scan, whole, certain, before, mut after }, HeldBook::Good(book)) => {
-                asked_all = whole.is_some();
-                let (scan, whole) = if certain { (scan, whole) } else { (scan.not_whole(), None) };
+                (asked_all, saw_end) = (whole.is_some(), certain);
+                let scan = if certain { scan } else { scan.not_whole() };
                 blocks.saw_all(book.highest_block(), last.iter().chain([&scan]));
                 book.saw_block(blocks.to_save(book.highest_block(), tip).map_err(|why| self.failed(why))?);
                 book.mark_gone(&scan, &mut after)?;
@@ -1062,9 +1062,10 @@ impl Open {
                 let missing = what_is_missing(keys, &all, book).ok().flatten().filter(|_| server.chosen);
                 if let Some(missing) = missing.filter(|_| blocks.are_all_on(server)) {
                     match none_is_there(&net, &missing, book, before.as_ref()) {
-                        Proof::Lacks => not_there.settled = Some(missing),
-                        Proof::CannotSay => not_there.unsure = Some(missing),
                         Proof::Not => {}
+                        Proof::Lacks if saw_end => not_there.settled = Some(missing),
+                        // Without that end also an index would not help, so this reason is the one that is said.
+                        Proof::Lacks | Proof::CannotSay => (not_there.unsure, not_there.unseen_end) = (Some(missing), !saw_end),
                     }
                 }
             }

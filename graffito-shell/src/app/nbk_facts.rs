@@ -65,6 +65,8 @@ pub(in crate::app) struct NotThere {
     /// could say that it does not have them.
     pub cannot_say: BTreeSet<Txid>,
     pub unsure: Option<store::Missing>,
+    /// `unsure` is so because nobody saw the owner's node end its own search of the chain.
+    pub unseen_end: bool,
     /// Why it cannot. `None`: it is not known, and nothing is said of those two.
     pub no_index: Option<NoIndex>,
 }
@@ -370,7 +372,11 @@ impl FromBook {
             NbkCard { key: hex::encode(hash), number: known.map(|k| k.0), name: known.map_or(String::new(), |k| k.1.into()) }
         };
         let can = not_there.settled.as_ref().map(|missing| (missing, true, text::MISSING.into()));
-        let cannot = || Some((not_there.unsure.as_ref()?, false, text::missing_cannot_say(not_there.no_index? == NoIndex::Unfinished)));
+        let why_unsure = || match not_there.no_index {
+            _ if not_there.unseen_end => Some(text::MISSING_UNSEEN_END.to_owned()),
+            why => why.map(|why| text::missing_cannot_say(why == NoIndex::Unfinished)),
+        };
+        let cannot = || Some((not_there.unsure.as_ref()?, false, why_unsure()?));
         let missing = can.or_else(cannot).map_or_else(NbkMissing::default, |(missing, can_let_go, text)| NbkMissing {
             steps: missing.steps().iter().map(id_text).collect(),
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
