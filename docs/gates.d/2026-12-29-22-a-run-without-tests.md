@@ -1,0 +1,1 @@
+- 2026-12-29: an emulator run of a few classes read "PASS" with 0 tests, because the emulator had gone offline and Gradle still ended well. `native-verify.sh` now fails a run of chosen classes in which no test ran.

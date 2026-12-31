@@ -13,6 +13,7 @@ use app_core::notes_core::note_format::card::Card;
 use super::super::nbk_review::{cost, high_fee, of_the_bitcoin, paid, sent, short};
 use super::super::nbk_work::{Draft, Make, Priced, Rates, Wanted, Whom};
 use super::*;
+use crate::copy::notebooks::{name_server, notice_names_server};
 use crate::copy::notebooks_write as text;
 use crate::secret::Secret;
 
@@ -648,7 +649,7 @@ impl State {
     fn refuse_review(&mut self, why: NbkRefused) {
         let review = std::mem::take(&mut *self.view.nbk_review);
         let NbkReviewView { number, name, of, of_text, .. } = review;
-        let refused_notice = text::refused(&why, "");
+        let refused_notice = refused_notice(&why, "", self.keys.nbk.own_node());
         *self.view.nbk_review = NbkReviewView { number, name, of, of_text, refused: Some(why), refused_notice, ..Default::default() };
         self.view.nbk_review.set_what(NbkWhat::Nothing);
     }
@@ -680,7 +681,8 @@ impl State {
     }
 
     /// Before every publish: a review lives as long as its page.
-    pub(super) fn settle_writing(&mut self) {
+    /// `own_node`: of the server that the notebooks asked till now.
+    pub(super) fn settle_writing(&mut self, own_node: bool) {
         let (writes, screen) = (&self.keys.nbk.write, self.view.ui.screen);
         let left = writes.making.as_ref().is_some_and(|making| making.from != screen);
         if left || (writes.reviewed.is_some() && screen != Route::NbkReview) {
@@ -693,7 +695,7 @@ impl State {
             *self.view.nbk_review = NbkReviewView::default();
         }
         if writes.sending.is_none() {
-            end_sending(&mut self.view.nbk_sent);
+            end_sending(&mut self.view.nbk_sent, own_node);
         }
     }
 
@@ -857,14 +859,16 @@ impl State {
 
     /// What the server answered.
     pub(super) fn sent(&mut self, id: &str, state: NbkSending) {
+        let own_node = self.keys.nbk.own_node();
         let writes = &mut self.keys.nbk.write;
         if writes.sending.take_if(|sending| sending.id == id).is_some() && self.view.nbk_sent.id == id {
-            set_sent(&mut self.view.nbk_sent, state, false);
+            set_sent(&mut self.view.nbk_sent, state, false, own_node);
         }
     }
 
     /// A look at the notebook says more of what was sent than the answer to it.
     pub(super) fn follow_sent(&mut self, number: u32) {
+        let own_node = self.keys.nbk.own_node();
         let page = &mut self.view.nbk_sent;
         let followed = matches!(page.state, NbkSending::Taken | NbkSending::NotSure | NbkSending::ServerRefused);
         let Some(row) = self.keys.nbk.rows.get(&number) else { return };
@@ -875,8 +879,8 @@ impl State {
         }
         let offer = facts.waiting.iter().find(|waiting| waiting.id == page.id).map_or(NbkOffer::Nothing, |waiting| waiting.offer);
         match () {
-            () if there => set_sent(page, NbkSending::Taken, offer == NbkOffer::Faster),
-            () if page.state == NbkSending::Taken => set_sent(page, NbkSending::NotSure, false),
+            () if there => set_sent(page, NbkSending::Taken, offer == NbkOffer::Faster, own_node),
+            () if page.state == NbkSending::Taken => set_sent(page, NbkSending::NotSure, false, own_node),
             () => {}
         }
         // Where the notebook does not offer it, it would do nothing.
@@ -1052,6 +1056,7 @@ impl State {
             }
             _ => String::new(),
         };
+        let own_node = self.keys.nbk.own_node();
         let state = page.password_state();
         let mut view = NbkWriteView {
             number: page.number,
@@ -1077,7 +1082,7 @@ impl State {
             can_review,
             refused_notice: match &refused {
                 Some(_) if to_be_compared => text::compare_first(&about),
-                Some(why) => text::refused(why, &about),
+                Some(why) => refused_notice(why, &about, own_node),
                 None => NbkNotice::default(),
             },
             refused,
@@ -1124,7 +1129,7 @@ impl State {
             warnings: if high { vec![text::warning(NbkWarn::HighFee, "")] } else { Vec::new() },
             review_button: if making { text::PREPARING } else { text::REVIEW_FEE }.into(),
             can_review,
-            refused_notice: refused.as_ref().map(|why| text::refused(why, "")).unwrap_or_default(),
+            refused_notice: refused.as_ref().map(|why| refused_notice(why, "", self.keys.nbk.own_node())).unwrap_or_default(),
             refused,
         })
     }
@@ -1143,24 +1148,30 @@ impl Raising {
     }
 }
 
+/// Why something cannot be done. A text about somebody stays: a name is no server.
+pub(super) fn refused_notice(why: &NbkRefused, about: &str, own_node: bool) -> NbkNotice {
+    let notice = text::refused(why, about);
+    if about.is_empty() { notice_names_server(notice, own_node) } else { notice }
+}
+
 /// What the page after sending says.
-fn set_sent(page: &mut NbkSentView, state: NbkSending, faster: bool) {
+fn set_sent(page: &mut NbkSentView, state: NbkSending, faster: bool, own_node: bool) {
     let (title, body, again) = text::sending(state);
     page.state = state;
-    (page.title, page.text, page.again_button) = (title.into(), body.into(), again.into());
+    (page.title, page.text, page.again_button) = (name_server(title, own_node), name_server(body, own_node), again.into());
     page.faster_button = if faster { text::SPEED_UP.into() } else { String::new() };
 }
 
 /// Whom it went to is gone, and what was being sent is not known any more.
-pub(super) fn lock_sent(page: &mut NbkSentView) {
+pub(super) fn lock_sent(page: &mut NbkSentView, own_node: bool) {
     page.paid.clear();
-    end_sending(page);
+    end_sending(page, own_node);
 }
 
 /// Nobody hears the answer any more.
-fn end_sending(page: &mut NbkSentView) {
+fn end_sending(page: &mut NbkSentView, own_node: bool) {
     if page.state == NbkSending::Sending {
-        set_sent(page, NbkSending::NotSure, false);
+        set_sent(page, NbkSending::NotSure, false, own_node);
     }
 }
 
@@ -1169,5 +1180,15 @@ fn end_sending(page: &mut NbkSentView) {
 impl Writes {
     pub fn is_pricing(&self) -> bool {
         self.pricing
+    }
+
+    /// Something is on its way to the server.
+    pub fn now_sends(&mut self, id: &str) {
+        self.sending = Some(Sending { number: 0, id: id.into(), draft: None, is_step: false });
+    }
+
+    /// The last review was refused.
+    pub fn refuses(&mut self, why: NbkRefused) {
+        self.page.as_mut().expect("the page is open").refused = Some(why);
     }
 }

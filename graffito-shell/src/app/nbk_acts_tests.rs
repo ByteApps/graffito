@@ -524,6 +524,7 @@ fn what_never_arrived_is_given_up_and_stays_until_the_owner_saw_it() {
     let signed = c.has_signed();
     assert_eq!(c.waits(), [(id(&signed), false, NbkGiveUp::Offered)]);
     assert!(c.page().waiting[0].text.contains("may still arrive"));
+    assert_eq!(c.page().waiting[0].give_up_title, "Give up this note?");
     // Something else, and nothing at all.
     for wrong in ["", "a", &"ab".repeat(32)] {
         c.does(NbkAction::GiveUp(wrong.into()));
@@ -814,7 +815,10 @@ fn what_a_whole_search_lacks_is_let_go_only_as_it_was_shown() {
     assert_eq!(c.page().missing, NbkMissing::default());
     c.server.lacks(&card);
     c.does(NbkAction::SearchAgain(0));
-    let NbkMissing { steps, cards, text, can_let_go: true } = c.page().missing.clone() else { panic!() };
+    let NbkMissing { steps, cards, text, title, step_lines, ask_title, ask_text, can_let_go: true } = c.page().missing.clone() else { panic!() };
+    assert_eq!((title.as_str(), ask_title.as_str()), ("Not found in a full search", "Let these go?"));
+    assert!(ask_text.starts_with("Ask another server first") && ask_text.contains("new contact card"));
+    assert_eq!(step_lines, [NbkMissingStep { id: id(&card), line: "Your contact card".into(), paid: vec![] }]);
     assert_eq!((&steps, cards.len(), cards[0].name.as_str()), (&vec![id(&card)], 1, "Mia"));
     assert!(text.contains("new contact card"));
     let keys = vec![cards[0].key.clone()];
@@ -830,10 +834,35 @@ fn what_a_whole_search_lacks_is_let_go_only_as_it_was_shown() {
 
     let gone: Vec<_> = c.page().gone_cards.iter().map(|card| (card.key.clone(), card.name.clone())).collect();
     assert_eq!(gone, [(keys[0].clone(), "Mia".to_string())]);
+    assert_eq!(c.page().gone_cards_title, "Contact cards not on the chain");
     c.does(NbkAction::ToldOfCards(vec!["ab".repeat(32)]));
     assert_eq!(c.page().gone_cards.len(), 1);
     c.does(NbkAction::ToldOfCards(keys));
-    assert!(c.page().gone_cards.is_empty() && c.page().gone_cards_text.is_empty());
+    assert!(c.page().gone_cards.is_empty() && c.page().gone_cards_text.is_empty() && c.page().gone_cards_title.is_empty());
+}
+
+/// What it was is known from the scan before, through every look that lacks it, until a lock: the
+/// files have only its id.
+#[test]
+fn a_missing_step_is_named_as_long_as_the_app_knows_it() {
+    let mut c = found();
+    let note = own_note(&c.server);
+    c.server.has(note.clone(), Some(101));
+    c.does(NbkAction::Refresh);
+    c.server.lacks(&note);
+    c.does(NbkAction::Refresh);
+    let step = |line: &str| [NbkMissingStep { id: id(&note), line: line.into(), paid: vec![] }];
+    for _ in 0..2 {
+        c.does(NbkAction::SearchAgain(0));
+        assert_eq!(c.page().missing.steps, [id(&note)]);
+        assert_eq!(c.page().missing.step_lines, step("Private note to yourself"));
+    }
+    c.leaves();
+    assert_eq!(c.page().missing, NbkMissing::default());
+    c.comes_back();
+    c.unlocks();
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.page().missing.step_lines, step(""), "only the id is left");
 }
 
 /// A search that finds nothing is not enough: the server has to show that it does not have it. A node
@@ -1014,8 +1043,10 @@ fn a_node_without_an_index_says_why_nothing_can_be_let_go() {
     c.server.has_no_index(true);
     for (why, says) in [(NoIndex::Missing, NO_INDEX), (NoIndex::Unfinished, UNFINISHED)] {
         c.node_looks(true, Some(why), true);
-        let NbkMissing { steps, cards, text, can_let_go } = c.page().missing.clone();
+        let NbkMissing { steps, cards, text, can_let_go, title, step_lines, ask_title, ask_text } = c.page().missing.clone();
         assert_eq!((&steps, cards.len(), can_let_go), (&vec![id(&card)], 1, false));
+        assert_eq!((title.as_str(), ask_title + &ask_text), (text::MISSING_UNSURE_TITLE, String::new()), "nothing is asked");
+        assert_eq!(step_lines[0].line, "Your contact card");
         assert!(text.contains(says) && text.contains("cannot say"), "{text}");
         c.app.tap(NbkAction::LetGoMissing(steps, vec![cards[0].key.clone()]));
         assert!(c.still(), "it is not offered, so nothing starts");
@@ -1116,7 +1147,7 @@ fn a_search_that_nobody_saw_end_shows_nothing_as_gone() {
     for seen in [false, true] {
         c.node_looks(true, None, seen);
         assert_eq!(c.page().status, NbkStatus::NeedsOwner, "the card is missed");
-        let NbkMissing { steps, cards, text, can_let_go } = c.page().missing.clone();
+        let NbkMissing { steps, cards, text, can_let_go, .. } = c.page().missing.clone();
         assert_eq!((&steps, cards.len(), can_let_go), (&vec![id(&card)], 1, seen));
         assert_eq!(text, if seen { text::MISSING } else { text::MISSING_UNSEEN_END });
         if !seen {
@@ -1444,7 +1475,9 @@ fn an_action_right_after_the_unlock_does_nothing() {
     let name: fn() -> (Case, NbkAction) = || (asks_for_the_name(), NbkAction::NameCard("Mia".into()));
     for (what, make) in before_each_change().into_iter().chain([("create", create), ("name", name)]) {
         let (mut c, action) = make();
-        let (before, rows, asks) = (shown(&c), c.list().rows.len(), c.asks_for_a_name());
+        let (mut before, rows, asks) = (shown(&c), c.list().rows.len(), c.asks_for_a_name());
+        // What a missing step was is not known after a lock.
+        before.3.step_lines.iter_mut().for_each(|step| *step = NbkMissingStep { id: step.id.clone(), ..Default::default() });
         c.leaves();
         c.comes_back();
         let (files, asked) = (c.files(), c.server.asked());

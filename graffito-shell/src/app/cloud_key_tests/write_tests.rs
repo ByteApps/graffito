@@ -810,6 +810,20 @@ fn a_key_from_before_the_check_was_true_is_asked_about_once() {
     }
 }
 
+/// The question comes over the list of the new notebooks too, where the app starts with them.
+#[test]
+fn the_question_comes_over_the_new_list_too() {
+    let (mut p, mem) = Phone::real(None, BackupFields::default());
+    p.st.keys.nbk = crate::app::nbk::Notebooks::new(true);
+    mem.set_end_to_end(Ok(false));
+    p.probe();
+    p.import(X);
+    p.work();
+    mem.set_end_to_end(Ok(true));
+    p.resume();
+    assert_eq!((p.st.view.ui.screen, p.st.view.ui.show_cloud_backup_ask), (Route::NbkList, true));
+}
+
 // ---- the erase ----
 
 /// "Use a different key…" removes the copy too, says so until it is gone, and offers

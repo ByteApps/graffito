@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 import uniffi.graffito_shell.Route
@@ -49,6 +50,8 @@ fun ScreenScaffold(
     bottomBar: @Composable () -> Unit = {},
     /** False greys the top-bar back button (a publish in progress cannot be left). */
     backEnabled: Boolean = true,
+    /** Whether the title of the [compact] bar is cut off: a screen with a name of the user's there shows it whole in its content. */
+    onTitleCut: ((Boolean) -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val scroll = if (compact) TopAppBarDefaults.pinnedScrollBehavior() else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -65,7 +68,10 @@ fun ScreenScaffold(
         modifier = Modifier.testTag(Ids.screen(route)).nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             if (compact) {
-                TopAppBar(title = { Text(title, maxLines = 1) }, navigationIcon = nav, actions = actions, scrollBehavior = scroll)
+                TopAppBar(title = { Text(
+            title, maxLines = 1, overflow = if (onTitleCut == null) TextOverflow.Clip else TextOverflow.Ellipsis,
+            onTextLayout = { layout -> onTitleCut?.invoke(layout.isLineEllipsized(0)) },
+        ) }, navigationIcon = nav, actions = actions, scrollBehavior = scroll)
             } else {
                 LargeFlexibleTopAppBar(title = { Text(title) }, navigationIcon = nav, actions = actions, scrollBehavior = scroll)
             }

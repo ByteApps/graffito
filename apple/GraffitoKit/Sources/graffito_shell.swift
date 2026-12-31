@@ -6524,6 +6524,19 @@ public struct NbkMissing: Equatable, Hashable {
      */
     public var text: String
     /**
+     * Over `text`.
+     */
+    public var title: String
+    /**
+     * One for each of `steps`, in their order.
+     */
+    public var stepLines: [NbkMissingStep]
+    /**
+     * The question before `NbkAction::LetGoMissing`. Empty unless `can_let_go`.
+     */
+    public var askTitle: String
+    public var askText: String
+    /**
      * Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
      * that these are gone, and the text says what helps.
      */
@@ -6539,12 +6552,25 @@ public struct NbkMissing: Equatable, Hashable {
          * Empty: nothing is missing.
          */text: String, 
         /**
+         * Over `text`.
+         */title: String, 
+        /**
+         * One for each of `steps`, in their order.
+         */stepLines: [NbkMissingStep], 
+        /**
+         * The question before `NbkAction::LetGoMissing`. Empty unless `can_let_go`.
+         */askTitle: String, askText: String, 
+        /**
          * Whether `NbkAction::LetGoMissing` is offered. False with a text: the owner's node cannot say
          * that these are gone, and the text says what helps.
          */canLetGo: Bool) {
         self.steps = steps
         self.cards = cards
         self.text = text
+        self.title = title
+        self.stepLines = stepLines
+        self.askTitle = askTitle
+        self.askText = askText
         self.canLetGo = canLetGo
     }
 
@@ -6567,6 +6593,10 @@ public struct FfiConverterTypeNbkMissing: FfiConverterRustBuffer {
                 steps: FfiConverterSequenceString.read(from: &buf), 
                 cards: FfiConverterSequenceTypeNbkCard.read(from: &buf), 
                 text: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                stepLines: FfiConverterSequenceTypeNbkMissingStep.read(from: &buf), 
+                askTitle: FfiConverterString.read(from: &buf), 
+                askText: FfiConverterString.read(from: &buf), 
                 canLetGo: FfiConverterBool.read(from: &buf)
         )
     }
@@ -6575,6 +6605,10 @@ public struct FfiConverterTypeNbkMissing: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.steps, into: &buf)
         FfiConverterSequenceTypeNbkCard.write(value.cards, into: &buf)
         FfiConverterString.write(value.text, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterSequenceTypeNbkMissingStep.write(value.stepLines, into: &buf)
+        FfiConverterString.write(value.askTitle, into: &buf)
+        FfiConverterString.write(value.askText, into: &buf)
         FfiConverterBool.write(value.canLetGo, into: &buf)
     }
 }
@@ -6592,6 +6626,87 @@ public func FfiConverterTypeNbkMissing_lift(_ buf: RustBuffer) throws -> NbkMiss
 #endif
 @Sendable public func FfiConverterTypeNbkMissing_lower(_ value: NbkMissing) -> RustBuffer {
     return FfiConverterTypeNbkMissing.lower(value)
+}
+
+
+/**
+ * One of [`NbkMissing::steps`]. `Debug` withholds to whom it went.
+ */
+public struct NbkMissingStep: Equatable, Hashable {
+    /**
+     * The id of its transaction.
+     */
+    public var id: String
+    /**
+     * "Private note to Ana", or only "Private note" if somebody it paid is no contact: see `paid`.
+     * Empty: Graffito does not know any more what it was. Show the id then.
+     */
+    public var line: String
+    /**
+     * As [`NbkWaiting::paid`].
+     */
+    public var paid: [NbkPaid]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The id of its transaction.
+         */id: String, 
+        /**
+         * "Private note to Ana", or only "Private note" if somebody it paid is no contact: see `paid`.
+         * Empty: Graffito does not know any more what it was. Show the id then.
+         */line: String, 
+        /**
+         * As [`NbkWaiting::paid`].
+         */paid: [NbkPaid]) {
+        self.id = id
+        self.line = line
+        self.paid = paid
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NbkMissingStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNbkMissingStep: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NbkMissingStep {
+        return
+            try NbkMissingStep(
+                id: FfiConverterString.read(from: &buf), 
+                line: FfiConverterString.read(from: &buf), 
+                paid: FfiConverterSequenceTypeNbkPaid.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NbkMissingStep, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.line, into: &buf)
+        FfiConverterSequenceTypeNbkPaid.write(value.paid, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNbkMissingStep_lift(_ buf: RustBuffer) throws -> NbkMissingStep {
+    return try FfiConverterTypeNbkMissingStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNbkMissingStep_lower(_ value: NbkMissingStep) -> RustBuffer {
+    return FfiConverterTypeNbkMissingStep.lower(value)
 }
 
 
@@ -6647,6 +6762,11 @@ public struct NbkNote: Equatable, Hashable {
      */
     public var blockTime: UInt64?
     public var unread: Bool
+    /**
+     * What a row of the notes shows under `from_line`: the part of `from_detail` that the line does
+     * not say already. Mostly empty. The note's own page and "About the sender" say all of it.
+     */
+    public var rowDetail: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6683,7 +6803,11 @@ public struct NbkNote: Equatable, Hashable {
          * The time in the header of its block, in seconds since 1970 UTC. The client shows it in
          * the phone's own time zone instead of `place_line`. `None`: in no block, or the server did
          * not say; then `place_line` is shown. A miner sets it, so it can be an hour or two off.
-         */blockTime: UInt64?, unread: Bool) {
+         */blockTime: UInt64?, unread: Bool, 
+        /**
+         * What a row of the notes shows under `from_line`: the part of `from_detail` that the line does
+         * not say already. Mostly empty. The note's own page and "About the sender" say all of it.
+         */rowDetail: String) {
         self.id = id
         self.from = from
         self.notSure = notSure
@@ -6699,6 +6823,7 @@ public struct NbkNote: Equatable, Hashable {
         self.placeLine = placeLine
         self.blockTime = blockTime
         self.unread = unread
+        self.rowDetail = rowDetail
     }
 
     
@@ -6731,7 +6856,8 @@ public struct FfiConverterTypeNbkNote: FfiConverterRustBuffer {
                 place: FfiConverterTypeNbkPlace.read(from: &buf), 
                 placeLine: FfiConverterString.read(from: &buf), 
                 blockTime: FfiConverterOptionUInt64.read(from: &buf), 
-                unread: FfiConverterBool.read(from: &buf)
+                unread: FfiConverterBool.read(from: &buf), 
+                rowDetail: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -6751,6 +6877,7 @@ public struct FfiConverterTypeNbkNote: FfiConverterRustBuffer {
         FfiConverterString.write(value.placeLine, into: &buf)
         FfiConverterOptionUInt64.write(value.blockTime, into: &buf)
         FfiConverterBool.write(value.unread, into: &buf)
+        FfiConverterString.write(value.rowDetail, into: &buf)
     }
 }
 
@@ -9203,7 +9330,7 @@ public struct NbkView: Equatable, Hashable {
      */
     public var showsPrivateText: Bool
     /**
-     * Some received notes were not tried yet: refresh again.
+     * Some received notes were not tried yet. The shell goes on by itself while the page is open.
      */
     public var unfinished: Bool
     /**
@@ -9221,6 +9348,10 @@ public struct NbkView: Equatable, Hashable {
      */
     public var goneCardsText: String
     public var missing: NbkMissing
+    /**
+     * Over `gone_cards_text`. Empty: none.
+     */
+    public var goneCardsTitle: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9242,7 +9373,7 @@ public struct NbkView: Equatable, Hashable {
          * recording and the app switcher, as the note page does. False while Graffito is locked.
          */showsPrivateText: Bool, 
         /**
-         * Some received notes were not tried yet: refresh again.
+         * Some received notes were not tried yet. The shell goes on by itself while the page is open.
          */unfinished: Bool, 
         /**
          * The most pressing first. Empty: it can write.
@@ -9252,7 +9383,10 @@ public struct NbkView: Equatable, Hashable {
          */goneCards: [NbkCard], 
         /**
          * Empty: none.
-         */goneCardsText: String, missing: NbkMissing) {
+         */goneCardsText: String, missing: NbkMissing, 
+        /**
+         * Over `gone_cards_text`. Empty: none.
+         */goneCardsTitle: String) {
         self.number = number
         self.name = name
         self.status = status
@@ -9270,6 +9404,7 @@ public struct NbkView: Equatable, Hashable {
         self.goneCards = goneCards
         self.goneCardsText = goneCardsText
         self.missing = missing
+        self.goneCardsTitle = goneCardsTitle
     }
 
     
@@ -9304,7 +9439,8 @@ public struct FfiConverterTypeNbkView: FfiConverterRustBuffer {
                 lost: FfiConverterSequenceTypeNbkLost.read(from: &buf), 
                 goneCards: FfiConverterSequenceTypeNbkCard.read(from: &buf), 
                 goneCardsText: FfiConverterString.read(from: &buf), 
-                missing: FfiConverterTypeNbkMissing.read(from: &buf)
+                missing: FfiConverterTypeNbkMissing.read(from: &buf), 
+                goneCardsTitle: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -9326,6 +9462,7 @@ public struct FfiConverterTypeNbkView: FfiConverterRustBuffer {
         FfiConverterSequenceTypeNbkCard.write(value.goneCards, into: &buf)
         FfiConverterString.write(value.goneCardsText, into: &buf)
         FfiConverterTypeNbkMissing.write(value.missing, into: &buf)
+        FfiConverterString.write(value.goneCardsTitle, into: &buf)
     }
 }
 
@@ -9372,6 +9509,11 @@ public struct NbkWaiting: Equatable, Hashable {
      * `SendAgain` exactly while `sent` is false. Both open the review, which shows whom it pays.
      */
     public var offer: NbkOffer
+    /**
+     * The title of the question before `NbkAction::GiveUp`: "Give up this note?". `text` is under
+     * it. Empty unless `give_up` is `Offered`.
+     */
+    public var giveUpTitle: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9390,7 +9532,11 @@ public struct NbkWaiting: Equatable, Hashable {
          */sent: Bool, text: String, giveUp: NbkGiveUp, 
         /**
          * `SendAgain` exactly while `sent` is false. Both open the review, which shows whom it pays.
-         */offer: NbkOffer) {
+         */offer: NbkOffer, 
+        /**
+         * The title of the question before `NbkAction::GiveUp`: "Give up this note?". `text` is under
+         * it. Empty unless `give_up` is `Offered`.
+         */giveUpTitle: String) {
         self.id = id
         self.what = what
         self.whatLine = whatLine
@@ -9399,6 +9545,7 @@ public struct NbkWaiting: Equatable, Hashable {
         self.text = text
         self.giveUp = giveUp
         self.offer = offer
+        self.giveUpTitle = giveUpTitle
     }
 
     
@@ -9424,7 +9571,8 @@ public struct FfiConverterTypeNbkWaiting: FfiConverterRustBuffer {
                 sent: FfiConverterBool.read(from: &buf), 
                 text: FfiConverterString.read(from: &buf), 
                 giveUp: FfiConverterTypeNbkGiveUp.read(from: &buf), 
-                offer: FfiConverterTypeNbkOffer.read(from: &buf)
+                offer: FfiConverterTypeNbkOffer.read(from: &buf), 
+                giveUpTitle: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -9437,6 +9585,7 @@ public struct FfiConverterTypeNbkWaiting: FfiConverterRustBuffer {
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterTypeNbkGiveUp.write(value.giveUp, into: &buf)
         FfiConverterTypeNbkOffer.write(value.offer, into: &buf)
+        FfiConverterString.write(value.giveUpTitle, into: &buf)
     }
 }
 
@@ -28710,7 +28859,7 @@ public func FfiConverterTypeSettingsAction_lift(_ buf: RustBuffer) throws -> Set
 public enum ShellTab: Equatable, Hashable {
     
     /**
-     * The notebook list (`Route::Notebooks`).
+     * The notebook list (`Route::Notebooks`; with the new notebooks `Route::NbkList`).
      */
     case notes
     /**
@@ -31941,6 +32090,31 @@ fileprivate struct FfiConverterSequenceTypeNbkLost: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNbkLost.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNbkMissingStep: FfiConverterRustBuffer {
+    typealias SwiftType = [NbkMissingStep]
+
+    public static func write(_ value: [NbkMissingStep], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNbkMissingStep.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NbkMissingStep] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NbkMissingStep]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNbkMissingStep.read(from: &buf))
         }
         return seq
     }

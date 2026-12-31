@@ -341,6 +341,15 @@ fn a_name_that_is_not_proven_comes_after_the_doubt() {
                 let n = NbkNote::sent_by(from(&sender, person), why.map(not_sure), by_you.clone());
                 let case = format!("{sender:?} {why:?} {by_you:?}: {:?}, {:?}", n.from_line, n.from_detail);
                 let proven = matches!(sender, engine::Sender::Contact { .. }) && why.is_none();
+                // The row: only what the line above it does not say, and never instead of its doubt.
+                let other_card = matches!(sender, engine::Sender::Contact { by: engine::By::Chain { names_another_card: true }, .. });
+                let adds = matches!(why, Some(
+                    engine::NotSure::ServerContradictsItself | engine::NotSure::ChainBroken | engine::NotSure::ChainEnded
+                    | engine::NotSure::SeveralContacts
+                ));
+                assert_eq!(!n.row_detail.is_empty(), other_card || adds, "{case}: {:?}", n.row_detail);
+                assert!(n.from_detail.contains(&n.row_detail), "{case}: the page of the note says less");
+                assert_eq!(n.row_detail.contains("Ana") || n.row_detail.contains("Ben"), other_card, "{case}: a name");
                 assert_eq!(n.proven, proven, "{case}");
                 assert_eq!(n.from_line.starts_with("From"), proven, "{case}");
                 if let Some(why) = why {
@@ -365,6 +374,86 @@ fn a_name_that_is_not_proven_comes_after_the_doubt() {
         }
     }
     assert_eq!(seen.len(), DOUBTS.len() + 1, "{seen:?}");
+}
+
+/// "Your node" for the owner's own node, "the server" for any other: in every text, and in no name.
+#[test]
+fn every_text_names_the_server_by_whose_it_is() {
+    use NbkWhy::*;
+    let why_no_new = [
+        NbkWhyNoNew::TwoUnused, NbkWhyNoNew::Locked, NbkWhyNoNew::StillSearching, NbkWhyNoNew::SearchStopped,
+        NbkWhyNoNew::ServerUnreachable, NbkWhyNoNew::NodeCannot, NbkWhyNoNew::NewerApp, NbkWhyNoNew::DiskRefused,
+    ];
+    let mut page = NbkView::default();
+    page.waits_for = [
+        SentNotFound, TwoSpends, SignatureWrong, OrderNotKnown, ScanIncomplete, ChainEnded, ChainBroken, ChainPassedOn, CardsMadeAgain,
+        CardNameNeeded, CardMissing, CardChainNotOpen, CardWithoutProof, DiskRefused, FilesBusy, BackupNotOff, FileChanged,
+        EarlierNotSure, LostNotTold, ServerProofWrong, AddressesWrong, ProgramError,
+    ]
+    .map(|why| text::waits_for(why, NbkStops::Nothing))
+    .into();
+    let person = NbkPerson { contact: 1, name: "the server".into() };
+    let notes = every_doubt().into_iter().map(|why| NbkNote::sent_by(NbkFrom::NotebookOf { person: person.clone() }, why.map(not_sure), NbkByYou::Nothing));
+    page.set_notes(notes.collect());
+    let says = |page: &NbkView, own_node| {
+        let mut all: Vec<String> = why_no_new.map(|why| text::name_server(text::new_text(NbkNew::Refused { why }), own_node)).into();
+        all.extend(page.waits_for.iter().flat_map(|w| [w.notice.title.clone(), w.notice.text.clone()]));
+        // Without the name of the contact, which is no server.
+        all.extend(page.notes.iter().flat_map(|n| [n.from_detail.replace("the server’s notebook", ""), n.row_detail.clone()]));
+        for status in [
+            NbkStatus::Searching { first: true, own_node }, NbkStatus::Searching { first: false, own_node },
+            NbkStatus::SearchStopped { own_node }, NbkStatus::ServerUnreachable { own_node },
+        ] {
+            all.extend([text::status_notice(status), text::list_notice(status)].map(|n| n.title + " " + &n.text));
+        }
+        all.iter().filter(|t| t.to_lowercase().contains("the server")).count()
+    };
+    let of_a_server = says(&page, false);
+    assert!(of_a_server > 12, "{of_a_server}");
+    let before = page.clone();
+    page.name_server(false);
+    assert!(page == before);
+    page.name_server(true);
+    assert_eq!(says(&page, true), 0);
+    let notes = page.notes.iter().zip(&before.notes);
+    assert!(notes.clone().all(|(n, was)| n.from_line == was.from_line && n.from_detail.starts_with("Sent from the server’s notebook.")));
+    assert_eq!(notes.filter(|(n, was)| n.row_detail != was.row_detail).count(), 2);
+}
+
+/// A question about something that waits says what it is, and is there only while it can be answered.
+#[test]
+fn giving_up_asks_about_what_it_is() {
+    for (what, title) in [
+        (NbkSent::Public, "Give up this note?"), (NbkSent::ToContacts { password: true }, "Give up this note?"),
+        (NbkSent::Myself { password: false }, "Give up this note?"), (NbkSent::Card, "Give up this contact card?"),
+        (NbkSent::CardHash, "Give up this contact card?"), (NbkSent::Payment, "Give up this payment?"),
+        (NbkSent::End, "Give up closing this notebook?"),
+    ] {
+        assert_eq!(text::give_up_title(what), title);
+    }
+    let page = crate::fixture("nbk-notebook-waiting").unwrap().nbk;
+    assert!(page.waiting.iter().all(|w| w.give_up_title.is_empty() == (w.give_up != NbkGiveUp::Offered)));
+}
+
+/// The names of those it went to, if all are known.
+#[test]
+fn a_missing_step_says_what_it_was_and_to_whom() {
+    let to = |name: Option<&str>| NbkPaid {
+        person: name.map(|name| NbkPerson { contact: 1, name: name.into() }), address: "a".into(), sats: 330, line: String::new(),
+    };
+    let private = NbkSent::ToContacts { password: false };
+    for (what, paid, line) in [
+        (private, vec![to(Some("Ana"))], "Private note to Ana"),
+        (private, vec![to(Some("Ana")), to(Some("Ben"))], "Private note to Ana and Ben"),
+        (private, vec![to(Some("Ana")), to(Some("Ben")), to(Some("Mia"))], "Private note to Ana, Ben and Mia"),
+        (private, vec![to(Some("Ana")), to(None)], "Private note"),
+        (NbkSent::Myself { password: false }, vec![], "Private note to yourself"),
+        (NbkSent::Payment, vec![to(None)], "Payment"),
+    ] {
+        assert_eq!(text::missing_line(what, &paid), line);
+        let step = NbkMissingStep { id: "a".into(), line: line.into(), paid };
+        assert!(!format!("{step:?} {step:#?}").contains("Ana"));
+    }
 }
 
 /// The rest that a sender is said with.

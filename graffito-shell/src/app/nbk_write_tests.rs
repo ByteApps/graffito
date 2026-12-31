@@ -289,9 +289,9 @@ fn the_review_says_what_the_signed_bytes_say_and_exactly_these_are_sent() {
     let outputs: Vec<_> = sent.output.iter().map(|output| output.value.to_sat()).collect();
     assert_eq!(outputs, r.outputs.iter().map(|output| output.sats).collect::<Vec<_>>());
     assert_eq!((c.s().what, c.s().paid.len(), c.s().faster_button.as_str()), (Some(NbkSent::Myself { password: false }), 0, "Speed up"));
+    c.back();
     assert!(c.page().notes.iter().any(|note| note.id == r.id && note.text == r.text.as_str()));
     // The next note starts with an empty page.
-    c.back();
     c.does(NbkAction::WriteNote);
     assert!(c.w().text.is_empty());
 }
@@ -571,8 +571,62 @@ fn after_no_answer_the_same_note_goes_again_and_nothing_else() {
         let sent = c.server.sent();
         assert_eq!((sent.len(), inputs(&sent[first.len()])), (first.len() + 1, inputs(&first[0])));
         assert_eq!(c.s().state, NbkSending::Taken);
+        c.back();
         assert_eq!(c.page().notes.iter().filter(|note| note.text == TEXT).count(), 1);
     }
+}
+
+/// "Your node" only while it is the owner's own that was asked, also when another one is set or the
+/// app leaves the screen before the answer.
+#[test]
+fn the_pages_of_writing_name_the_owners_node() {
+    for (own, leaves) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (mut c, _node) = if own { let (c, node) = loading_node(); (c, Some(node)) } else { (opened(), None) };
+        let (is, is_not) = if own { ("Your node", "The server") } else { ("The server", "Your node") };
+        let named = |title: &str, text: &str| {
+            let all = format!("{title} {text}");
+            assert!(all.contains(is) && !all.contains(is_not), "own: {own}: {all}");
+        };
+        c.app.st.keys.nbk.rows.insert(0, Row { facts: Facts::default(), looking: None, goes_on: false });
+        c.app.tap(NbkAction::Open(0));
+        c.app.tap(NbkAction::WriteNote);
+        assert_eq!(c.at(), Route::NbkWrite);
+        c.types(TEXT);
+        c.app.st.keys.nbk.write.refuses(NbkRefused::ServerMissing);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        named(&c.w().refused_notice.title, "");
+
+        let sending = |c: &mut Case| {
+            c.app.st.keys.nbk.write.now_sends("1");
+            c.app.st.view.nbk_sent = NbkSentView { id: "1".into(), state: NbkSending::Sending, ..Default::default() };
+        };
+        for state in [NbkSending::Taken, NbkSending::NotSure, NbkSending::ServerRefused] {
+            sending(&mut c);
+            c.app.st.sent("1", state);
+            assert_eq!(c.s().state, state);
+            named(&c.s().title, &c.s().text);
+        }
+        sending(&mut c);
+        if leaves {
+            c.leaves();
+        } else {
+            let other = if own { c.server.url.clone() } else { "bitcoind+http://127.0.0.1:1".into() };
+            c.app.st.node_urls.insert("regtest".into(), other);
+            c.step();
+        }
+        assert_eq!(c.s().state, NbkSending::NotSure);
+        named(&c.s().title, &c.s().text);
+        if leaves {
+            // Also what is said while nothing is open.
+            sending(&mut c);
+            c.app.st.sent("1", NbkSending::ServerRefused);
+            named(&c.s().title, &c.s().text);
+        }
+    }
+    // A name is no server.
+    let about = super::super::write::refused_notice(&NbkRefused::NoContactCard { recipient: 0 }, "the server", true);
+    assert!(about.text.contains("the server") || about.title.contains("the server"), "{about:?}");
 }
 
 /// What the server answers is not believed when it names something else, also before the look.

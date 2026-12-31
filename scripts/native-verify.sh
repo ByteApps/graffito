@@ -561,8 +561,9 @@ step_android() {
   find android/native/app/build/outputs/connected_android_test_additional_output -name '*.png' -path '*/gates/*' \
     -newer "$OUT/emulator.pid" -exec cp {} "$OUT/shots/android-gates/" \; 2>/dev/null || true
   gate_shots android || rc=1
-  # Totals from this run's JUnit XML; a FULL run must also reach the floor.
-  local floor=0; [ -s "$OUT/android.subset" ] || floor=$ANDROID_TEST_FLOOR
+  # Totals from this run's JUnit XML; a FULL run must also reach the floor. A subset must have run at least one
+  # test: Gradle has ended well with none when the emulator went offline.
+  local floor=1; [ -s "$OUT/android.subset" ] || floor=$ANDROID_TEST_FLOOR
   rm -f "$OUT/android.totals"
   scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --newer-than "$OUT/emulator.pid" --floor "$floor" \
     > "$OUT/android.totals.full" || rc=1

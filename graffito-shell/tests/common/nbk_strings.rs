@@ -27,18 +27,18 @@ impl Strings {
         }
         let NbkView {
             number: _, name, status: _, notice, sats: _, bitcoin_line, can_add_bitcoin: _, notes, empty, shows_private_text: _,
-            unfinished: _, waits_for, waiting, lost, gone_cards, gone_cards_text, missing,
+            unfinished: _, waits_for, waiting, lost, gone_cards, gone_cards_text, missing, gone_cards_title,
         } = &v.nbk;
-        s.rest([name, bitcoin_line, gone_cards_text]);
+        s.rest([name, bitcoin_line, gone_cards_text, gone_cards_title]);
         s.notice(notice);
         s.notice(empty);
         notes.iter().for_each(|n| s.note(n));
         for NbkWaitsFor { why: _, stops: _, notice } in waits_for {
             s.notice(notice);
         }
-        for NbkWaiting { id, what: _, what_line, paid, sent: _, text, give_up: _, offer: _ } in waiting {
+        for NbkWaiting { id, what: _, what_line, paid, sent: _, text, give_up: _, offer: _, give_up_title } in waiting {
             s.ids.push(id.clone());
-            s.rest([what_line, text]);
+            s.rest([what_line, text, give_up_title]);
             s.paid(paid);
         }
         for NbkLost { id, what: _, what_line, paid, why: _, text } in lost {
@@ -46,7 +46,13 @@ impl Strings {
             s.rest([what_line, text]);
             s.paid(paid);
         }
-        let NbkMissing { steps, cards, text, can_let_go: _ } = missing;
+        let NbkMissing { steps, cards, text, title, step_lines, ask_title, ask_text, can_let_go: _ } = missing;
+        s.rest([title, ask_title, ask_text]);
+        for NbkMissingStep { id, line, paid } in step_lines {
+            s.ids.push(id.clone());
+            s.names([line]);
+            s.paid(paid);
+        }
         s.ids.extend(steps.iter().cloned());
         s.rest([text]);
         for NbkCard { key, number: _, name } in gone_cards.iter().chain(cards) {
@@ -390,10 +396,10 @@ impl Strings {
     fn note(&mut self, n: &NbkNote) {
         let NbkNote {
             id, from, not_sure: _, by_you, proven: _, from_line, from_detail, kind: _, kind_line, closed: _, text, place: _,
-            place_line, block_time: _, unread: _,
+            place_line, block_time: _, unread: _, row_detail,
         } = n;
         self.ids.push(id.clone());
-        self.rest([from_line, from_detail, kind_line, text, place_line]);
+        self.rest([from_line, from_detail, kind_line, text, place_line, row_detail]);
         match from {
             NbkFrom::Unknown | NbkFrom::Myself | NbkFrom::NotOpen { notebook_of: None } => {}
             NbkFrom::Contact { person, proof: _ }

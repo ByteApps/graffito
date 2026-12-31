@@ -603,7 +603,7 @@ impl State {
     fn show_backup_ask(&mut self, stamp: BackupStamp) {
         let c = &self.keys.cloud;
         let about = c.fields.key_backup_ask.filter(|id| Some(*id) == c.fields.key_backup_id && Some(*id) == self.backup_key());
-        let here = self.view.ui.screen == Route::Notebooks && about.is_some();
+        let here = matches!(self.view.ui.screen, Route::Notebooks | Route::NbkList) && about.is_some();
         if self.view.ui.show_cloud_backup_ask {
             self.view.ui.show_cloud_backup_ask = here;
             return;

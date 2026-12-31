@@ -3,17 +3,19 @@
 //!
 //! No rest arm below: a new variant in the engine stops this from compiling.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use app_core::bitcoin;
 use app_core::chain::NoIndex;
 use app_core::derive::btc_network;
 use app_core::notebook_account::{Notebook, CHANGE};
-use app_core::notebook_scan::{NotebookScan, Whose};
+use app_core::notebook_scan::{NotebookScan, ScannedTx, Whose};
 use app_core::notebook_state as engine;
 use app_core::notebook_store as store;
-use app_core::notes_core::note_format::card_record::Present;
+use app_core::notes_core::note_format::card_record::{CardRecord, Present};
 use app_core::notes_core::note_format::parse::{ParsedTx, Txid};
+use app_core::notes_core::note_format::read::Note;
+use app_core::notes_core::note_format::shape::Class;
 
 use crate::copy::notebooks as text;
 use crate::view::*;
@@ -37,6 +39,9 @@ pub(in crate::app) struct Facts {
     pub told_lost: Vec<Txid>,
     /// The own transactions that the server has, each by its very id.
     pub there: BTreeSet<String>,
+    /// The private notes that a refresh got to, open or not, also the hidden ones. `None`: there was no
+    /// refresh since the unlock.
+    pub tried: Option<BTreeSet<Txid>>,
 }
 
 /// What the book alone says, and no server.
@@ -69,6 +74,15 @@ pub(in crate::app) struct NotThere {
     pub unseen_end: bool,
     /// Why it cannot. `None`: it is not known, and nothing is said of those two.
     pub no_index: Option<NoIndex>,
+    /// What each step was that was in a block and that the scan lacks now, as the last scan with it
+    /// says. Not on the disk: after a lock only the ids are left.
+    pub what: BTreeMap<Txid, (NbkSent, Vec<NbkPaid>)>,
+}
+
+/// The private notes that a refresh got to.
+pub(in crate::app) fn tried(notes: &[engine::NoteRow]) -> BTreeSet<Txid> {
+    let tried = |row: &&engine::NoteRow| matches!(row.what, engine::What::Private { closed, .. } if closed != Some(engine::Closed::NotYet));
+    notes.iter().filter(tried).map(|row| row.txid).collect()
 }
 
 impl NotThere {
@@ -85,6 +99,18 @@ impl NotThere {
     pub fn no_give_up(&self, versions: &BTreeSet<Txid>) -> Option<NoIndex> {
         let only_that = !versions.is_subset(&self.sent) && versions.iter().all(|v| self.sent.contains(v) || self.cannot_say.contains(v));
         self.no_index.filter(|_| only_that)
+    }
+
+    /// Every own step that was in a block in the scan `before` and is not in the scan `now`.
+    pub fn keep_what(&mut self, before: Option<&NotebookScan>, now: &NotebookScan, notebook: &Notebook) {
+        self.what.retain(|id, _| !now.transactions.contains_key(id));
+        let Some(before) = before else { return };
+        let left = before.transactions.iter().filter(|(id, _)| !now.transactions.contains_key(*id));
+        for (id, there) in left.filter(|(_, there)| there.whose == Whose::Own && there.height.is_some()) {
+            if let Some(what) = meant(there, notebook) {
+                self.what.insert(*id, (what, paid(&there.tx, None, notebook, |script| before.is_own(script))));
+            }
+        }
     }
 }
 
@@ -208,6 +234,21 @@ fn sent(as_: store::SentAs) -> NbkSent {
         store::SentAs::CardHash => NbkSent::CardHash,
         store::SentAs::Payment => NbkSent::Payment,
         store::SentAs::End => NbkSent::End,
+    }
+}
+
+/// What a step of the chain was. `None`: this version cannot read it.
+fn meant(step: &ScannedTx, notebook: &Notebook) -> Option<NbkSent> {
+    let (Class::Step { note, .. } | Class::End { note }) = &step.class else { return None };
+    match note {
+        Note::Public { .. } => Some(NbkSent::Public),
+        Note::SelfNote { password, .. } => Some(NbkSent::Myself { password: *password }),
+        Note::ContactNote { password, .. } | Note::PairNote { password, .. } => Some(NbkSent::ToContacts { password: *password }),
+        Note::UncheckedCard(_) => CardRecord::of(&step.tx, notebook.network()).map(|_| NbkSent::Card),
+        Note::CardHash(_) => Some(NbkSent::CardHash),
+        Note::Payment => Some(NbkSent::Payment),
+        Note::End => Some(NbkSent::End),
+        Note::NotANote | Note::CannotRead(_) => None,
     }
 }
 
@@ -366,10 +407,16 @@ impl FromBook {
                 () => NbkOffer::Nothing,
             };
             let (what_line, paid) = (text::sent_line(what).into(), whom(entry));
-            NbkWaiting { id: id_text(&id), what, what_line, paid, sent, text, give_up, offer }
+            let give_up_title = if give_up == NbkGiveUp::Offered { text::give_up_title(what).into() } else { String::new() };
+            NbkWaiting { id: id_text(&id), what, what_line, paid, sent, text, give_up, offer, give_up_title }
         };
         let card = |hash, known: Option<(u8, &str)>| {
             NbkCard { key: hex::encode(hash), number: known.map(|k| k.0), name: known.map_or(String::new(), |k| k.1.into()) }
+        };
+        let step = |id: &Txid| {
+            let known = not_there.what.get(id);
+            let line = known.map_or_else(String::new, |(what, paid)| text::missing_line(*what, paid));
+            NbkMissingStep { id: id_text(id), line, paid: known.map_or_else(Vec::new, |(_, paid)| paid.clone()) }
         };
         let can = not_there.settled.as_ref().map(|missing| (missing, true, text::MISSING.into()));
         let why_unsure = || match not_there.no_index {
@@ -381,6 +428,10 @@ impl FromBook {
             steps: missing.steps().iter().map(id_text).collect(),
             cards: missing.cards().iter().map(|m| card(m.card, m.known.as_ref().map(|(n, name)| (*n, name.as_str())))).collect(),
             text,
+            title: if can_let_go { text::MISSING_TITLE } else { text::MISSING_UNSURE_TITLE }.into(),
+            step_lines: missing.steps().iter().map(step).collect(),
+            ask_title: if can_let_go { text::LET_GO_TITLE.into() } else { String::new() },
+            ask_text: if can_let_go { text::LET_GO.into() } else { String::new() },
             can_let_go,
         });
         let (proof, own_card) = proof_of(book);
@@ -485,12 +536,21 @@ impl Facts {
         page.waits_for = waits_for.into_iter().map(|(why, stops)| text::waits_for(why, stops)).collect();
         page.can_add_bitcoin = true;
         facts.set_book(from_book);
+        facts.tried = Some(tried(&state.notes));
         facts
+    }
+
+    /// Whether another refresh gets further: some notes are left, and this one got to one that the
+    /// refresh `before` did not get to. So it ends when all were tried, whatever is still left.
+    pub fn gets_further(&self, before: Option<&Facts>) -> bool {
+        let Some(now) = self.tried.as_ref().filter(|_| self.page.unfinished) else { return false };
+        before.and_then(|before| before.tried.as_ref()).is_none_or(|before| !now.is_subset(before))
     }
 
     pub fn set_book(&mut self, from_book: FromBook) {
         let page = &mut self.page;
-        page.gone_cards_text = if from_book.gone_cards.is_empty() { String::new() } else { text::GONE_CARDS.into() };
+        let (title, text) = if from_book.gone_cards.is_empty() { ("", "") } else { (text::GONE_CARDS_TITLE, text::GONE_CARDS) };
+        (page.gone_cards_title, page.gone_cards_text) = (title.into(), text.into());
         let FromBook { waiting, lost, gone_cards, missing, told_lost, there, proof, own_card } = from_book;
         (page.waiting, page.lost, page.gone_cards, page.missing) = (waiting, lost, gone_cards, missing);
         (self.told_lost, self.there, self.proof, self.own_card) = (told_lost, there, proof, own_card);
@@ -516,5 +576,6 @@ impl Facts {
         (self.row.newest, self.row.unread) = (NbkNewest::NotKnown, None);
         self.row.snippet.clear();
         self.own_card = None; // its name; the book says it again
+        self.tried = None; // after the unlock nothing was tried yet
     }
 }

@@ -19,6 +19,7 @@ use super::super::nbk_card_facts::{not_accepted, other_in};
 use super::super::nbk_work::{CardGiven, CardLook, GivenCard, Known, NewCardWanted, OwnCardPage, People};
 use super::write::Person;
 use super::*;
+use crate::copy::notebooks::{name_server, notice_names_server};
 use crate::copy::notebooks_cards as text;
 use crate::copy::notebooks_write::question;
 use crate::secret::Secret;
@@ -177,9 +178,9 @@ impl Cards {
         };
         let not_sure = note.not_sure.filter(|_| from.is_some());
         let said = NbkNote::sent_by(from.unwrap_or(NbkFrom::Unknown), not_sure, note.by_you.clone());
-        let NbkNote { from, not_sure, by_you, proven, from_line, from_detail, .. } = said;
+        let NbkNote { from, not_sure, by_you, proven, from_line, from_detail, row_detail, .. } = said;
         (note.from, note.not_sure, note.by_you, note.proven) = (from, not_sure, by_you, proven);
-        (note.from_line, note.from_detail) = (from_line, from_detail);
+        (note.from_line, note.from_detail, note.row_detail) = (from_line, from_detail, row_detail);
     }
 }
 
@@ -482,10 +483,12 @@ impl State {
 
     /// The answer of a worker. If the owner has gone on since, its bytes are dropped.
     pub(super) fn card_reviewed(&mut self, turn: u64, made: Result<Box<NbkStepReviewView>, NbkNoCard>) {
+        let own_node = self.keys.nbk.own_node();
         let cards = &mut self.keys.nbk.cards;
         let making = cards.making.take_if(|making| making.turn == turn);
         match (making, made) {
-            (Some(signed), Ok(page)) => {
+            (Some(signed), Ok(mut page)) => {
+                page.contacts_see_text = name_server(&page.contacts_see_text, own_node);
                 cards.reviewed = Some(signed);
                 self.view.nbk_step_review = page;
                 (self.view.ui.return_screen, self.view.ui.screen) = (Route::NbkRecordCard, Route::NbkStepReview);
@@ -839,11 +842,11 @@ impl State {
             self.view.ui.screen = Route::NbkContacts; // it was removed
             self.keys.nbk.cards.page = None;
         }
-        let nbk = &self.keys.nbk;
+        let (nbk, own_node) = (&self.keys.nbk, self.keys.nbk.own_node());
         let (contacts, own, settings) = (nbk.contacts_page(), nbk.own_page(), nbk.settings_page(self));
         let recording = nbk.cards.recording.as_ref().and_then(|page| nbk.recording_page(page));
-        let adding = nbk.cards.adding.as_ref().map(|adding| nbk.cards.adding_page(adding, self.reader().is_some()));
-        let page = nbk.cards.page.as_ref().map(|page| nbk.cards.contact_page(page));
+        let adding = nbk.cards.adding.as_ref().map(|adding| nbk.cards.adding_page(adding, self.reader().is_some(), own_node));
+        let page = nbk.cards.page.as_ref().map(|page| nbk.cards.contact_page(page, own_node));
         let comparing = nbk.cards.comparing.and_then(|number| nbk.cards.known(number)).map(comparing_page);
         self.view.nbk_contacts = contacts;
         *self.view.nbk_own_card = own.unwrap_or_default();
@@ -859,6 +862,10 @@ impl Notebooks {
     #[cfg(test)]
     pub fn cards_own_file(&self) -> Vec<u8> {
         self.cards.own.as_ref().and_then(|(_, page)| page.as_ref()).map_or_else(Vec::new, |page| page.file.clone())
+    }
+
+    fn no_card(&self, why: &NbkNoCard) -> NbkNotice {
+        notice_names_server(text::no_card(why), self.own_node())
     }
 
     fn contacts_page(&self) -> NbkContactsView {
@@ -889,7 +896,11 @@ impl Notebooks {
         let (number, page) = self.cards.own.as_ref()?;
         let name = self.rows.get(number)?.facts.row.name.clone();
         let Some(page) = page else { return Some(NbkOwnCardView { number: *number, name, ..Default::default() }) };
-        let mut view = page.view.clone();
+        let (mut view, own_node) = (page.view.clone(), self.own_node());
+        view.notice = notice_names_server(view.notice, own_node);
+        if let Some(chain) = &mut view.chain {
+            chain.text = name_server(&chain.text, own_node);
+        }
         if view.state == NbkOwnCardState::Ready {
             view.intro = text::own_card_intro(&name);
         }
@@ -937,7 +948,7 @@ impl Notebooks {
             record_first_notice: record_first.map(text::why_record).unwrap_or_default(),
             new_card_text: text::NEW_CARD.into(),
             new_card_button: if facts.own_card.is_some() { text::NEW_CARD_BUTTON } else { text::MAKE_CARD }.into(),
-            refused_notice: refused.as_ref().map(text::no_card).unwrap_or_default(),
+            refused_notice: refused.as_ref().map(|why| self.no_card(why)).unwrap_or_default(),
             refused,
             question: text::card_question(ask, &name, Vec::new()),
             name,
@@ -966,7 +977,7 @@ impl Notebooks {
             cost_line: text::record_cost(None, &name),
             permanent: text::record_permanent(page.form, page.name.as_str().trim()),
             review_button: if making { text::PREPARING } else { text::record_button(page.form) }.into(),
-            refused_notice: page.refused.as_ref().map(text::no_card).unwrap_or_default(),
+            refused_notice: page.refused.as_ref().map(|why| self.no_card(why)).unwrap_or_default(),
             refused: page.refused.clone(),
             question: text::card_question(ask, &name, gone),
             pay_again: question(if page.asked.is_empty() { NbkAsk::Nothing } else { NbkAsk::PayAgain }, &[]),
@@ -996,7 +1007,7 @@ impl Cards {
         other_in(why).and_then(|number| self.person(number))
     }
 
-    fn adding_page(&self, adding: &Adding, has_reader: bool) -> NbkAddContactView {
+    fn adding_page(&self, adding: &Adding, has_reader: bool, own_node: bool) -> NbkAddContactView {
         let whose = adding.whose.and_then(|number| self.person(number));
         let gone = || NbkLooked::LookAgain; // a contact who was removed since
         let looked = match &adding.looked {
@@ -1022,7 +1033,7 @@ impl Cards {
             _ if adding.bad_name => text::name_refused(),
             (Some(CardLook::NotSaved(why)), _) => text::contacts_not_read(*why),
             (Some(CardLook::NodeCannotSay(why)), _) => text::node_cannot_find_card(*why == NoIndex::Unfinished),
-            (_, NbkLooked::NotAccepted { why }) => text::not_accepted(*why),
+            (_, NbkLooked::NotAccepted { why }) => notice_names_server(text::not_accepted(*why), own_node),
             _ => self.people.why.map(text::contacts_not_read).unwrap_or_default(),
         };
         let mut view = NbkAddContactView {
@@ -1048,7 +1059,7 @@ impl Cards {
                 card_name: name.clone(),
                 card_has_proof: Some(*proof),
                 why: Some(*why),
-                why_text: text::why_asked(*why, whose.as_ref().map_or("", |person| &person.name), &other),
+                why_text: text::why_asked(*why, whose.as_ref().map_or("", |person| &person.name), &other, own_node),
                 same_keys: *same_keys,
                 same_name_text: same.as_ref().map_or(String::new(), |person| text::same_name(&person.name)),
                 contact_name: adding.name.clone(),
@@ -1066,11 +1077,14 @@ impl Cards {
             };
         }
         (view.title, view.text) = text::looked(&looked, same.as_ref().map(|person| person.name.as_str()));
+        if looked == NbkLooked::Looking {
+            view.text = name_server(&view.text, own_node); // the others can have a name in them
+        }
         (view.whose, view.looked, view.same_name) = (whose, looked, same);
         view
     }
 
-    fn contact_page(&self, page: &Page) -> NbkContactView {
+    fn contact_page(&self, page: &Page, own_node: bool) -> NbkContactView {
         let Some(known) = self.known(page.number) else { return NbkContactView::default() };
         let name = known.name.as_str();
         let other = known.refused.and_then(|why| self.other_name(why));
@@ -1089,7 +1103,7 @@ impl Cards {
             proposed_name: if proposes { proposed.into() } else { String::new() },
             proposed_name_text: if proposes { text::proposed_name(proposed) } else { String::new() },
             chain: known.chain,
-            chain_text: text::contact_chain(known.chain).into(),
+            chain_text: name_server(text::contact_chain(known.chain), own_node),
             stopped: known.stopped,
             not_taken: known.refused,
             stopped_notice: if known.stopped { text::not_taken(known.refused, name, other_name) } else { NbkNotice::default() },

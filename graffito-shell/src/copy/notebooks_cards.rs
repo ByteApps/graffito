@@ -3,7 +3,7 @@
 //! or a warning stands at the BEGINNING of its text. "Another wallet" is another app with the same
 //! phrase, and is the only use of that word here.
 
-use super::notebooks::{from_detail, from_line, notice, sats, waits_for, NOT_KNOWN_YET};
+use super::notebooks::{from_detail, from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET};
 use super::notebooks_write::refused as send_refused;
 use crate::view::*;
 
@@ -491,13 +491,15 @@ pub fn second_name(name: &str, taken: &[String]) -> String {
     (2..).map(|n| format!("{name} {n}")).find(|n| !taken.contains(n)).unwrap_or_default()
 }
 
-/// Why it is asked for a contact who is there already. `other`: of `NbkNotTaken`.
-pub fn why_asked(why: NbkWhyAsked, name: &str, other: &str) -> String {
+/// Why it is asked for a contact who is there already. `other`: of `NbkNotTaken`. The server is named
+/// here, before the names of people are in the text.
+pub fn why_asked(why: NbkWhyAsked, name: &str, other: &str, own_node: bool) -> String {
+    let server = name_server("The server", own_node);
     let found = match why {
         NbkWhyAsked::NewContact => return String::new(),
-        NbkWhyAsked::ChainBroken => format!("The server shows that another app used the notebook of {name}."),
-        NbkWhyAsked::ChainEnded => format!("The server shows that {name} closed the notebook."),
-        NbkWhyAsked::OtherChain => format!("The server does not show that this card comes from the notebook of {name}."),
+        NbkWhyAsked::ChainBroken => format!("{server} shows that another app used the notebook of {name}."),
+        NbkWhyAsked::ChainEnded => format!("{server} shows that {name} closed the notebook."),
+        NbkWhyAsked::OtherChain => format!("{server} does not show that this card comes from the notebook of {name}."),
         NbkWhyAsked::WithoutProof => format!("This card has no sender proof, and the one you have of {name} has it."),
         NbkWhyAsked::NotTheNextCard => format!("This is not the next card after the one you have of {name}."),
         NbkWhyAsked::NotTaken { why } => return not_taken(Some(why), name, other).text,

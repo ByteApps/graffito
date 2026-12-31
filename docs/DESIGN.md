@@ -258,7 +258,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D36. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D21, D24, D26, D27, D28, D30, D31, D33.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D37. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D21, D24, D26, D27, D28, D30, D31, D33.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
@@ -285,6 +285,7 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 - **D32.** On Android, an Orphaned or Dropped note in a notebook's list and in Transactions has its word in the error colour and no icon (`statusColor` in `ui/screens/HomeScreen.kt`, used by `ActivityScreen.kt`). As on the note's own screen, the word is in the label colour and an error icon has the error colour.
 - **D34.** Apple has none of the 2026-12-27 weak-key screens: no "Create with dice" door, no "Dice only" switch or mixed mode on the dice screen, no line about 12 and 18 words, and no question before an import (it does not set `asksImportQuestions`).
 - **D35.** The dice screen shows nothing when Create is refused by the shell (`on_dice_continue` in `graffito-shell/src/app/screens/dice.rs`; `DiceScreen` does not draw `status`).
+- **D36.** Android `StatusLine` (`ui/screens/Common.kt`) is red words with no icon. Error icon in `colorScheme.error` before it and words in `onSurface` when the shell says it is an error; `onSurface` and no icon otherwise. The shell saying which it is comes as its own contract change.
 
 ## Changing this guide
 

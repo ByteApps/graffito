@@ -87,17 +87,19 @@ fn app_key(text: &str) -> State {
 
 #[test]
 fn the_origin_follows_the_way_the_wallet_opened() {
-    for (way, st, want) in [
-        ("boot", booted(ABANDON), KeyStore),
-        ("Welcome unlock", restored(ABANDON), KeyStore),
-        ("create", created(), KeyStore),
-        ("import", import(ABANDON), KeyStore),
-        ("APP_KEY", app_key(ABANDON), SessionOnly),
-        ("watch-only import", import(TPUB), SessionOnly),
-        ("watch-only boot", booted(TPUB), SessionOnly),
-        ("watch-only unlock", restored(TPUB), SessionOnly),
-    ] {
-        assert_eq!(st.keys.material.origin(), Some(want), "{way}");
+    // One after the other: all of them at once are too much for the stack of a test.
+    let ways: [(&str, fn() -> State, SeedOrigin); 8] = [
+        ("boot", || booted(ABANDON), KeyStore),
+        ("Welcome unlock", || restored(ABANDON), KeyStore),
+        ("create", created, KeyStore),
+        ("import", || import(ABANDON), KeyStore),
+        ("APP_KEY", || app_key(ABANDON), SessionOnly),
+        ("watch-only import", || import(TPUB), SessionOnly),
+        ("watch-only boot", || booted(TPUB), SessionOnly),
+        ("watch-only unlock", || restored(TPUB), SessionOnly),
+    ];
+    for (way, open, want) in ways {
+        assert_eq!(open().keys.material.origin(), Some(want), "{way}");
     }
     // `app_key` above stands for this line; the environment is not touched here.
     assert!(include_str!("boot_keys.rs").contains("app_key_env().map(|m| st.activate(&m, false))"));

@@ -475,7 +475,15 @@ record NbkMissing
   steps: Vec<String>
   cards: Vec<NbkCard>
   text: String
+  title: String
+  step_lines: Vec<NbkMissingStep>
+  ask_title: String
+  ask_text: String
   can_let_go: bool
+record NbkMissingStep
+  id: String
+  line: String
+  paid: Vec<NbkPaid>
 record NbkNote
   id: String
   from: NbkFrom
@@ -492,6 +500,7 @@ record NbkNote
   place_line: String
   block_time: Option<u64>
   unread: bool
+  row_detail: String
 record NbkNoteView
   number: u32
   name: String
@@ -720,6 +729,7 @@ record NbkView
   gone_cards: Vec<NbkCard>
   gone_cards_text: String
   missing: NbkMissing
+  gone_cards_title: String
 record NbkWaiting
   id: String
   what: NbkSent
@@ -729,6 +739,7 @@ record NbkWaiting
   text: String
   give_up: NbkGiveUp
   offer: NbkOffer
+  give_up_title: String
 record NbkWaitsFor
   why: NbkWhy
   stops: NbkStops

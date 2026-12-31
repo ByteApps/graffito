@@ -1140,6 +1140,7 @@ Views {
                 place_line: "Block 9,999,999",
                 block_time: None,
                 unread: false,
+                row_detail_len: 55,
             },
             NbkNote {
                 id: "6e0de0d63ac272577a19b7501de21cc07e36ac7702e524d52f5cabd598091624",
@@ -1167,6 +1168,7 @@ Views {
                 place_line: "Pending",
                 block_time: None,
                 unread: false,
+                row_detail_len: 102,
             },
         ],
         empty: NbkNotice {
@@ -1186,8 +1188,13 @@ Views {
             steps: [],
             cards: [],
             text: "",
+            title: "",
+            step_lines: [],
+            ask_title: "",
+            ask_text: "",
             can_let_go: false,
         },
+        gone_cards_title: "",
     },
     nbk_add_bitcoin: NbkAddBitcoinView {
         number: 0,
@@ -1590,6 +1597,7 @@ Views {
             place_line: "",
             block_time: None,
             unread: false,
+            row_detail_len: 0,
         },
         compared: NoContact,
         compare_button: "",
@@ -1760,4 +1768,6 @@ Views {
     },
 }
 note: "Says it’s from Alexandrina Featherstonehaugh" / "The sender cannot be checked. Not proven. The server’s answers do not fit together." / "A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. A long note that goes on and on. "
+row: "Not proven. The server’s answers do not fit together."
 note: "Not proven yet: Alexandrina Featherstonehaugh" / "This note names another contact card. A reply goes to Alexandrina Featherstonehaugh, not to that card. Not proven before it is in a block." / "DonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrtDonaudampfschifffahrt"
+row: "This note names another contact card. A reply goes to Alexandrina Featherstonehaugh, not to that card."
