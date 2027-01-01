@@ -14,6 +14,7 @@ import uniffi.graffito_shell.NbkCardAnswer
 import uniffi.graffito_shell.NbkCardAsk
 import uniffi.graffito_shell.NbkCardForm
 import uniffi.graffito_shell.NbkCardQuestion
+import uniffi.graffito_shell.NbkClosed
 import uniffi.graffito_shell.NbkCompared
 import uniffi.graffito_shell.NbkFeeSpeed
 import uniffi.graffito_shell.NbkFields
@@ -21,6 +22,7 @@ import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkKind
 import uniffi.graffito_shell.NbkListView
 import uniffi.graffito_shell.NbkNote
+import uniffi.graffito_shell.NbkNotePassword
 import uniffi.graffito_shell.NbkNoteView
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkPasswordCost
@@ -248,6 +250,18 @@ fun isConfirmed(view: NbkNoteView): Boolean =
 
 /** What [NbkNote.fromDetail] says against the sender and the text of the page does not have already. */
 fun doubtLeftOut(view: NbkNoteView): String = view.note.fromDetail.takeIf { it !in view.senderText }.orEmpty()
+
+/** Whether the sender is spoken of under the head of the page: not while Graffito is locked, and not for a note that is not here any more. */
+fun speaksOfSender(view: NbkNoteView): Boolean = view.note.closed != NbkClosed.LOCKED && view.passwordState != NbkNotePassword.LOOK_AGAIN
+
+/** At a large font the card with the password comes before what is said of the sender, which would fill the screen. */
+fun passwordComesFirst(view: NbkNoteView, fontScale: Float): Boolean = fontScale >= 1.5f && view.note.closed != null && view.passwordTitle.isNotEmpty()
+
+/** Whether the note names another card than that of its sender: something to know, and no doubt about who sent it. */
+fun namesAnotherCard(note: NbkNote): Boolean = (note.from as? NbkFrom.Contact)?.proof == NbkProof.CHAIN_NAMES_ANOTHER_CARD
+
+/** The shell's words for a mark that was not saved, the one error among what it says beside the page of a note. */
+internal const val MARK_NOT_SAVED = "The mark was not saved. Try again."
 
 /** Whether the page of a note is kept out of screenshots: the text of a private note is on it, or a password can be typed. */
 fun hidesNotePage(view: NbkNoteView): Boolean = view.showsPrivateText || view.fields == NbkFields.TYPING

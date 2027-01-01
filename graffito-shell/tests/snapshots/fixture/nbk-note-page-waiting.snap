@@ -1755,7 +1755,7 @@ Views {
         password_error: "",
         open_button: "",
         sender_title_len: 19,
-        sender_text_len: 113,
+        sender_text_len: 119,
     },
     nbk_close: NbkCloseView {
         number: 0,
@@ -1922,6 +1922,6 @@ note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
 says: "Not proven yet: Ana"
-says: "Not proven before it is in a block. We can’t confirm this is from Ana. Ask Ana another way before you trust it."
+says: "Not proven before it is in a block. Graffito can’t confirm this is from Ana. Ask Ana another way before you trust it."
 says: "Not proven yet: Ana"
 says: "The keys are under the blue pot."

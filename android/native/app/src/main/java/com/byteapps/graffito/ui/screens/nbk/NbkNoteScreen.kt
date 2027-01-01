@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -132,7 +133,9 @@ private fun NotePage(
     val readable = notebook.status !is NbkStatus.NotReadable && note.closed != NbkClosed.LOCKED
     val busy = notebook.status is NbkStatus.Searching || notebook.status == NbkStatus.NotReadable(NbkNotReadable.OPENING)
     val locked = note.id.isNotEmpty() && !readable && !busy && (note.closed == NbkClosed.LOCKED || notebook.notice.wayOut == NbkWayOut.UNLOCK)
-    val open = { if (password.value.text.isNotEmpty()) trying.run { val typed = password.secret(); password.clear(); send(NbkAction.OpenWithPassword(note.id, typed)) } }
+    // The button and the keyboard's Done: once, and only with something typed for a note that takes it.
+    val open = { if (view.openButton.isNotEmpty() && !locked && !opening && password.value.text.isNotEmpty()) trying.run { val typed = password.secret(); password.clear(); send(NbkAction.OpenWithPassword(note.id, typed)) } }
+    val passwordFirst = passwordComesFirst(view, LocalDensity.current.fontScale)
 
     ScreenScaffold(
         Route.NBK_NOTE_PAGE, "Note", onBack, compact = true,
@@ -140,9 +143,9 @@ private fun NotePage(
             when {
                 locked -> NoteBar(status, notebook.notice.button.ifEmpty { "Unlock" }, Ids.NBK_UNLOCK) { send(NbkAction.Unlock) }
                 opening -> NoteBar(status, "Opening…", Ids.NBK_OPEN_WITH_PASSWORD, enabled = false, busy = true) {}
-                view.openButton.isNotEmpty() -> NoteBar(status, view.openButton, Ids.NBK_OPEN_WITH_PASSWORD, enabled = password.value.text.isNotEmpty(), onClick = open)
+                view.openButton.isNotEmpty() -> NoteBar(status, view.openButton, Ids.NBK_OPEN_WITH_PASSWORD, enabled = password.value.text.isNotEmpty(), error = if (passwordFirst) view.passwordError else "", onClick = open)
                 view.passwordState == NbkNotePassword.LOOK_AGAIN -> NoteBar(status, "Go back", Ids.NBK_GO_BACK, icon = null, onClick = onBack)
-                status.isNotEmpty() -> PinnedBar { PinnedStatus(status) }
+                status.isNotEmpty() -> PinnedBar { NoteStatus(status) }
             }
         },
     ) { pad ->
@@ -167,7 +170,8 @@ private fun NotePage(
             }
             // What is closed, or was until its password came, has the sender first: so it stands beside the field, and stays where it was.
             val senderFirst = note.closed != null || (note.kind as? NbkKind.Private)?.password == true
-            if (senderFirst) sender()
+            val speaks = speaksOfSender(view)
+            if (speaks && senderFirst && !passwordFirst) sender()
             when {
                 note.closed == null -> {
                     if (senderFirst) HorizontalDivider(side)
@@ -175,15 +179,15 @@ private fun NotePage(
                     HorizontalDivider(side)
                 }
                 view.passwordState == NbkNotePassword.LOOK_AGAIN -> ClosedCard(view.passwordError, "", Icons.Filled.Warning)
-                view.passwordTitle.isNotEmpty() -> PasswordCard(view, password, opening)
+                view.passwordTitle.isNotEmpty() -> PasswordCard(view, password, opening, errorInBar = passwordFirst && status.isEmpty(), onDone = open)
                 else -> ClosedCard(
                     note.text, view.passwordText,
                     if (note.closed == NbkClosed.DAMAGED || note.closed == NbkClosed.NOT_FOR_US) Icons.Filled.Warning else Icons.Filled.Lock,
                 )
             }
-            if (!senderFirst) sender()
-            if (view.passwordState == NbkNotePassword.OPENED && view.passwordText.isNotEmpty()) NbkIconLine(Icons.Filled.Lock, view.passwordText, MaterialTheme.typography.bodyMedium, side)
-            blockOf(note)?.let { Text("On Bitcoin · block ${grouped(it)}", side, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (speaks && (!senderFirst || passwordFirst)) sender()
+            if (view.passwordState == NbkNotePassword.OPENED && view.passwordText.isNotEmpty()) NbkIconLine(OpenLockIcon, view.passwordText, MaterialTheme.typography.bodyMedium, side)
+            if (view.passwordState != NbkNotePassword.LOOK_AGAIN) blockOf(note)?.let { Text("On Bitcoin · block ${grouped(it)}", side, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
     // Both are the shell's: it opens them and closes them, also at a lock.
@@ -211,11 +215,17 @@ private fun ClearWhenTheAppIsLeft(field: NbkSecretField) {
     }
 }
 
-/** The bar with the one main button, and over it what the shell says. */
+/** What the shell says beside the page. */
 @Composable
-private fun NoteBar(status: String, label: String, tag: String, icon: ImageVector? = Icons.Filled.Lock, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) = PinnedBar {
+private fun NoteStatus(status: String) = PinnedStatus(status, errorIcon = status == MARK_NOT_SAVED)
+
+/** The bar with the one main button, and over it what the shell says, or else why the last try failed ([error]). */
+@Composable
+private fun NoteBar(
+    status: String, label: String, tag: String, icon: ImageVector? = Icons.Filled.Lock, enabled: Boolean = true, busy: Boolean = false, error: String = "", onClick: () -> Unit,
+) = PinnedBar {
     Column {
-        PinnedStatus(status)
+        if (status.isNotEmpty()) NoteStatus(status) else PinnedStatus(error, Ids.NBK_PASSWORD_ERROR, errorIcon = true)
         MainButton(
             onClick = onClick, enabled = enabled,
             modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).heightIn(min = 48.dp).testTag(tag),
@@ -309,6 +319,8 @@ private fun Sender(view: NbkNoteView, acts: Boolean, marks: Boolean, guard: Acti
             { guard.run { send(mark.second) } }, Modifier.heightIn(min = 48.dp).testTag(mark.first), enabled = change == 0 || paused,
         ) { Text(view.markButton, textAlign = TextAlign.Center) }
         if (acts && view.compareButton.isNotEmpty() && contact != null) NbkCardButton(view.compareButton, Ids.NBK_COMPARE_WORDS) { send(NbkAction.CompareWords(contact)) }
+        // The same as a tap on the head of the page, which does not look like a button.
+        if (acts && hasASender(note)) TextButton({ send(NbkAction.AboutSender(note.id, true)) }, Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_ABOUT_SENDER_BUTTON)) { Text("About the sender", textAlign = TextAlign.Center) }
     }
     if (note.proven || note.closed != null) Column(Modifier.fillMaxWidth().padding(horizontal = screenMargin()), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
     else NbkCardBox("", icon = null) { content() }
@@ -323,10 +335,14 @@ private fun ClosedCard(title: String, text: String, icon: ImageVector) = NbkOutl
 
 /** The field for the password. While a try runs there is none: what was typed is gone, and the shell says what it does. */
 @Composable
-private fun PasswordCard(view: NbkNoteView, password: NbkSecretField, opening: Boolean) = NbkOutlined {
-    NbkIconLine(Icons.Filled.Lock, view.passwordTitle, MaterialTheme.typography.titleMedium, Modifier.semantics(mergeDescendants = true) { heading() })
+private fun PasswordCard(view: NbkNoteView, password: NbkSecretField, opening: Boolean, errorInBar: Boolean, onDone: () -> Unit) = NbkOutlined {
+    NbkIconLine(Icons.Filled.Lock, if (opening) "Opening…" else view.passwordTitle, MaterialTheme.typography.titleMedium, Modifier.semantics(mergeDescendants = true) { heading() })
     if (!opening) {
-        NbkPasswordField(password, "Password", Ids.NBK_NOTE_PASSWORD, last = true, error = view.passwordError, errorIsNews = true) {}
+        NbkPasswordField(
+            password, "Password", Ids.NBK_NOTE_PASSWORD, last = true, error = view.passwordError, errorIsNews = true,
+            // Too little memory says nothing against what was typed.
+            wrong = view.passwordState != NbkNotePassword.NOT_ENOUGH_MEMORY, quiet = errorInBar, onDone = onDone,
+        ) {}
         NbkBody(view.passwordText)
     } else if (view.passwordState == NbkNotePassword.WORKING) Row(
         Modifier.fillMaxWidth().testTag(Ids.NBK_SENDING).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -400,6 +416,17 @@ private val ByYouIcon: ImageVector = ImageVector.Builder(
     pathData = addPathNodes(
         "M11,12c2.21,0 4,-1.79 4,-4s-1.79,-4 -4,-4s-4,1.79 -4,4s1.79,4 4,4zM9,17l3,-2.94c-0.39,-0.04 -0.68,-0.06 -1,-0.06c-2.67,0 -8,1.34 -8,4v2h9L9,17z" +
             "M15.47,20.5L12,17l1.4,-1.41l2.07,2.08l5.13,-5.17l1.4,1.41L15.47,20.5z",
+    ),
+    fill = SolidColor(Color.Black),
+).build()
+
+/** An open lock (the Material "lock_open"), which material-icons-core does not ship: the note was closed, and is open now. */
+private val OpenLockIcon: ImageVector = ImageVector.Builder(
+    name = "OpenLock", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
+).addPath(
+    pathData = addPathNodes(
+        "M12,17c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2s-2,0.9 -2,2s0.9,2 2,2zM18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6h1.9c0,-1.71 1.39,-3.1 3.1,-3.1" +
+            "s3.1,1.39 3.1,3.1v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM18,20H6V10h12v10z",
     ),
     fill = SolidColor(Color.Black),
 ).build()

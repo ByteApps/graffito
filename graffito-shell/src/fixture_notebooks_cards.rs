@@ -453,9 +453,14 @@ fn from_list(place: usize) -> NbkNote {
 
 /// The same note with another sender.
 fn sent_by(place: usize, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou) -> NbkNote {
+    closed_from(place, from, not_sure, by_you, None)
+}
+
+fn closed_from(place: usize, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou, closed: Option<NbkClosed>) -> NbkNote {
     let n = from_list(place);
-    let sender = NbkNote::sent_by(from, not_sure, by_you);
+    let sender = NbkNote::closed_from(from, not_sure, by_you, closed);
     NbkNote {
+        closed,
         from: sender.from,
         not_sure,
         by_you: sender.by_you,
@@ -487,7 +492,7 @@ fn asks_password(state: NbkNotePassword, typed: &str) -> NbkNoteView {
     let kind = NbkKind::Private { password: true };
     let closed = Some(NbkClosed::PasswordNeeded);
     let from = NbkFrom::NotOpen { notebook_of: Some(person(1, "Ana")) };
-    let note = NbkNote { kind, closed, text: list_text::note_text(kind, closed, ""), ..sent_by(1, from, None, NbkByYou::Nothing) };
+    let note = NbkNote { kind, text: list_text::note_text(kind, closed, ""), ..closed_from(1, from, None, NbkByYou::Nothing, closed) };
     let mut n = page(note, NbkCompared::NoContact);
     n.set_password(state, typed.into());
     n

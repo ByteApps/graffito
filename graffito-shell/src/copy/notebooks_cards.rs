@@ -3,7 +3,7 @@
 //! or a warning stands at the BEGINNING of its text. "Another wallet" is another app with the same
 //! phrase, and is the only use of that word here.
 
-use super::notebooks::{from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET, PICKED};
+use super::notebooks::{checked_when_open, from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET, PICKED};
 use super::notebooks_write::{check_again, refused as send_refused, waits_short};
 use crate::view::*;
 
@@ -715,17 +715,17 @@ pub fn contact_answer(answer: NbkContactAnswer) -> &'static str {
 // --- who sent a note ---
 
 pub const WHO_SENT: &str = "Who sent this note?";
-pub const ONLY_THIS_NOTE: &str = "Only this note is marked. The app cannot check your choice.";
+pub const ONLY_THIS_NOTE: &str = "Only this note is marked. Graffito cannot check your choice.";
 pub const SENT_FROM: &str = "Sent from this address";
 
-pub const MARK_NOT_SAVED: &str = "The mark was not saved.";
+pub const MARK_NOT_SAVED: &str = "The mark was not saved. Try again.";
 
 pub fn mark_button(mark: NbkMark) -> &'static str {
     match mark {
         NbkMark::Nothing => "",
         NbkMark::Verify => "Mark as verified",
         NbkMark::Pick => "Mark who sent it…",
-        NbkMark::Undo => "Undo",
+        NbkMark::Undo => "Remove my mark",
     }
 }
 
@@ -752,6 +752,10 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     };
     let person = match &note.from {
         NbkFrom::Myself => return own("You", String::new()),
+        // That it is checked when it is open is said already.
+        NbkFrom::NotOpen { .. } if checked_when_open(&note.from, note.not_sure, note.closed) && !matches!(note.by_you, NbkByYou::Picked { .. }) => {
+            return own("Not open yet", with(marked.trim_start().into()))
+        }
         NbkFrom::NotOpen { .. } => return own("Not open yet", with(format!("Open the note to see what it says of its sender.{marked}"))),
         NbkFrom::Unknown => None,
         NbkFrom::Contact { person, .. } | NbkFrom::NotebookOf { person } | NbkFrom::SaysItIsFrom { person } => Some(person),
@@ -759,7 +763,11 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     if note.proven {
         let name = person.map_or("", |p| p.name.as_str());
         return match compared {
-            NbkCompared::Compared => own("Sender confirmed", with(format!("Sent from the notebook on the card of {name}. You compared its check words."))),
+            NbkCompared::Compared => {
+                let other_card = matches!(note.from, NbkFrom::Contact { proof: NbkProof::ChainNamesAnotherCard, .. });
+                let title = if other_card { "Names another contact card" } else { "Sender confirmed" };
+                own(title, with(format!("Sent from the notebook on the card of {name}. You compared its check words.")))
+            }
             NbkCompared::NotCompared | NbkCompared::NoContact => {
                 own("Words not compared", with(format!("Sent from the notebook on the card of {name}. You have not checked that this card is really from {name}.")))
             }
@@ -767,8 +775,8 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     }
     let doubt = |person: &NbkPerson| {
         let name = &person.name;
-        let title = from_line(&note.from, note.not_sure, &note.by_you);
-        (title, with(format!("We can’t confirm this is from {name}. Ask {name} another way before you trust it.{marked}")))
+        let title = from_line(&note.from, note.not_sure, &note.by_you, note.closed);
+        (title, with(format!("Graffito can’t confirm this is from {name}. Ask {name} another way before you trust it.{marked}")))
     };
     // The engine says who it is and that it is not proven yet: no mark of the owner comes before that.
     if let NbkFrom::Contact { person, .. } = &note.from {
@@ -778,10 +786,10 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
         (NbkByYou::Picked { person }, _) => {
             // The rest is why, with the name of the server as on this page.
             let why = detail.trim_start_matches(PICKED);
-            let text = format!("The app could not confirm it. You marked this note as from {}.{why}", person.name);
+            let text = format!("Graffito could not confirm it. You marked this note as from {}.{why}", person.name);
             own("Picked by you", text)
         }
-        (NbkByYou::Verified, Some(_)) => own("Verified by you", "The app itself could not confirm it. You marked this note.".into()),
+        (NbkByYou::Verified, Some(_)) => own("Verified by you", "Graffito could not confirm it. You marked this note.".into()),
         (NbkByYou::Nothing | NbkByYou::Verified, None) => {
             let what = match note.kind {
                 NbkKind::Private { .. } | NbkKind::Card | NbkKind::End | NbkKind::CannotRead => "This note does not show who wrote it.",
@@ -833,6 +841,7 @@ pub fn node_cannot_find_behind(still_building: bool) -> &'static str {
 // --- a note with a password ---
 
 pub const NEEDS_PASSWORD: &str = "This note needs a password.";
+pub const OPENING: &str = "Opening…";
 pub const TYPE_AGAIN: &str = "Graffito was locked. Type the password of the note again.";
 
 pub fn note_password(state: NbkNotePassword, note: &NbkNote) -> &'static str {

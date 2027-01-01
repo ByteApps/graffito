@@ -1739,7 +1739,7 @@ Views {
             },
         ],
         pick_title: "Who sent this note?",
-        pick_text: "Only this note is marked. The app cannot check your choice.",
+        pick_text: "Only this note is marked. Graffito cannot check your choice.",
         about: NbkAboutSender {
             open: false,
             address_len: None,

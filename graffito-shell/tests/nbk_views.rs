@@ -169,7 +169,7 @@ fn the_two_facts_about_notes_are_never_out_of_step() {
     let (mut proven, mut private) = ([0, 0], [0, 0]);
     for (name, v) in all() {
         for n in &v.nbk.notes {
-            let same = NbkNote::sent_by(n.from.clone(), n.not_sure, n.by_you.clone());
+            let same = NbkNote::closed_from(n.from.clone(), n.not_sure, n.by_you.clone(), n.closed);
             assert_eq!((n.proven, &n.from_line, &n.from_detail), (same.proven, &same.from_line, &same.from_detail), "{name}");
             assert_eq!(n.row_detail, same.row_detail, "{name}");
             assert_eq!(n.proven, n.from_line.starts_with("From"), "{name}: {}", n.from_line);
@@ -801,7 +801,11 @@ fn a_note_page_confirms_only_what_is_proven() {
     let mut titles = std::collections::BTreeSet::new();
     for (name, v) in all().into_iter().filter(|(_, v)| v.ui.screen == Route::NbkNotePage) {
         let n = &v.nbk_note_page;
-        assert_eq!(n.sender_title == "Sender confirmed", n.note.proven && n.compared == NbkCompared::Compared, "{name}");
+        let other_card = matches!(n.note.from, NbkFrom::Contact { proof: NbkProof::ChainNamesAnotherCard, .. });
+        assert_eq!(n.sender_title == "Sender confirmed", n.note.proven && n.compared == NbkCompared::Compared && !other_card, "{name}");
+        // The page says the same of a closed note as the list would.
+        let same = NbkNote::closed_from(n.note.from.clone(), n.note.not_sure, n.note.by_you.clone(), n.note.closed);
+        assert_eq!((&n.note.from_line, &n.note.from_detail), (&same.from_line, &same.from_detail), "{name}");
         assert_eq!(n.mark, NbkMark::of(&n.note), "{name}");
         assert_eq!(n.mark == NbkMark::Nothing, n.mark_button.is_empty(), "{name}");
         let open = matches!(n.note.kind, NbkKind::Private { .. }) && n.note.closed.is_none();
@@ -821,7 +825,7 @@ fn a_note_page_confirms_only_what_is_proven() {
         }
         titles.insert(n.sender_title.clone());
     }
-    for title in ["Sender confirmed", "Words not compared", "Says it’s from Ana", "Unknown sender", "Verified by you", "You"] {
+    for title in ["Sender confirmed", "Names another contact card", "Words not compared", "Says it’s from Ana", "Unknown sender", "Verified by you", "You"] {
         assert!(titles.contains(title), "{title}: {titles:?}");
     }
     let waiting = fixture("nbk-note-page-waiting").unwrap().nbk_note_page;

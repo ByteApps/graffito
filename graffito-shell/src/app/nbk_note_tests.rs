@@ -125,7 +125,10 @@ impl Case {
             return assert!(*n == NbkNoteView::default());
         }
         assert!(n.password.is_empty(), "the worker has it, and no view");
-        assert_eq!(n.sender_title == "Sender confirmed", n.note.proven && n.compared == NbkCompared::Compared);
+        let other_card = matches!(n.note.from, NbkFrom::Contact { proof: NbkProof::ChainNamesAnotherCard, .. });
+        let compared = n.note.proven && n.compared == NbkCompared::Compared;
+        assert_eq!(n.sender_title == "Sender confirmed", compared && !other_card);
+        assert_eq!(n.sender_title == "Names another contact card", compared && other_card);
         assert_eq!((n.mark, n.mark == NbkMark::Nothing), (NbkMark::of(&n.note), n.mark_button.is_empty()));
         let open = matches!(n.note.kind, NbkKind::Private { .. }) && n.note.closed.is_none();
         assert_eq!(n.shows_private_text, open || n.fields == NbkFields::Typing);
@@ -273,7 +276,7 @@ fn the_page_of_a_note_names_the_owners_node() {
         let text = c.n().sender_text.clone();
         let start = format!("Sent from the server’s notebook. The sender cannot be checked. {} shows this notebook as closed. ", if own { "Your node" } else { "The server" });
         let rest = text.strip_prefix(&start).unwrap_or_else(|| panic!("{text}"));
-        assert!(rest.starts_with("We can’t confirm this is from the server. Ask the server another way"), "{rest}");
+        assert!(rest.starts_with("Graffito can’t confirm this is from the server. Ask the server another way"), "{rest}");
         free.store(true, Ordering::SeqCst);
     }
 }
@@ -288,6 +291,8 @@ fn a_password_opens_one_note_until_the_lock_and_is_kept_nowhere() {
     c.does(NbkAction::Refresh);
     c.reads(&id);
     assert_eq!((c.n().password_state, c.n().note.closed), (NbkNotePassword::Asked, Some(NbkClosed::PasswordNeeded)));
+    // Who sent it is checked with the opening, and until then nothing says that it was tried in vain.
+    assert!(c.n().note.from_line.starts_with("Not checked yet: Ana") && c.sender().1.ends_with("The sender is checked when the note is open."), "{:?}", c.sender());
     assert!(c.sender().0 == "Not open yet" && c.n().note.unread && c.n().shows_private_text, "{:?}", c.sender());
     // An empty one, and one for another note.
     c.tries(&id, "");
@@ -633,7 +638,7 @@ fn a_mark_that_the_disk_refuses_is_said_and_not_shown() {
     allow(&folder, false);
     c.notes(NbkAction::MarkVerified(id.clone(), 0));
     allow(&folder, true);
-    assert_eq!((c.n().note.by_you.clone(), c.app.status()), (NbkByYou::Nothing, "The mark was not saved."));
+    assert_eq!((c.n().note.by_you.clone(), c.app.status()), (NbkByYou::Nothing, "The mark was not saved. Try again."));
     assert!(c.book_file() == file);
     c.notes(NbkAction::MarkVerified(id, 0));
     assert_eq!(c.n().note.by_you, NbkByYou::Verified);
@@ -673,7 +678,7 @@ fn a_picked_sender_is_only_the_owners_word() {
     c.notes(NbkAction::PickSender(id.clone(), true));
     c.notes(NbkAction::MarkFrom(id.clone(), 0));
     assert!(matches!(&c.n().note.by_you, NbkByYou::Picked { person } if person.name == "Ana"));
-    assert!(!c.n().note.proven && !c.n().picking && c.sender().1.starts_with("The app could not confirm it."), "{:?}", c.sender());
+    assert!(!c.n().note.proven && !c.n().picking && c.sender().1.starts_with("Graffito could not confirm it."), "{:?}", c.sender());
     assert_eq!(c.row(&id).from_line, "Picked by you: Ana");
 }
 

@@ -389,6 +389,8 @@ object Ids {
     const val NBK_OWN_CARD = "nbk.own-card"
     const val NBK_OPEN_NOTE = "nbk.open-note"
     const val NBK_ABOUT_SENDER = "nbk.about-sender"
+    const val NBK_ABOUT_SENDER_BUTTON = "nbk.about-sender-button"
+    const val NBK_PASSWORD_ERROR = "nbk.password-error"
     const val NBK_GIVE_UP = "nbk.give-up"
     const val NBK_SEND_AGAIN = "nbk.send-again"
     const val NBK_FASTER = "nbk.faster"
@@ -541,6 +543,6 @@ object Ids {
         NBK_CARD_TEXT, NBK_CARD_FILE, NBK_CONTACT_NAME, NBK_OPEN_CONTACT, NBK_SAVE_CONTACT_NAME, NBK_REMOVE_CONTACT, NBK_COMPARE_WORDS,
         NBK_WORDS_SAID, NBK_WRITE_TO,
         NBK_SENDER, NBK_SENDER_TEXT, NBK_SENDER_ADDRESS, NBK_LOOK_AT_SENDER_CARD, NBK_PICK_SENDER, NBK_MARK_VERIFIED, NBK_UNMARK,
-        NBK_OPEN_WITH_PASSWORD,
+        NBK_OPEN_WITH_PASSWORD, NBK_ABOUT_SENDER_BUTTON, NBK_PASSWORD_ERROR,
     )
 }

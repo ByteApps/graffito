@@ -1123,7 +1123,12 @@ impl NbkNoteView {
         self.password = if state.is_typed() { typed } else { Secret::default() };
         self.fields = if state.is_typed() { NbkFields::Typing } else { NbkFields::Clear };
         self.shows_private_text = self.note.is_private_and_open() || state.is_typed();
-        self.password_title = if state.is_typed() { text::NEEDS_PASSWORD.into() } else { String::new() };
+        self.password_title = match state {
+            NbkNotePassword::Working => text::OPENING,
+            _ if state.is_typed() => text::NEEDS_PASSWORD,
+            _ => "",
+        }
+        .into();
         self.password_text = text::note_password(state, &self.note).into();
         self.password_error = text::password_error(state).into();
         self.open_button = text::open_button(state).into();

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -15,10 +16,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.byteapps.graffito.ui.screens.nbk.isConfirmed
+import com.byteapps.graffito.ui.screens.nbk.speaksOfSender
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkByYou
-import uniffi.graffito_shell.NbkCompared
 import uniffi.graffito_shell.NbkFields
 import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkMark
@@ -34,7 +36,7 @@ val NBK_NOTE_PAGES = listOf("nbk-note-page") + listOf(
 
 /** What the shell says beside the page (`copy::notebooks_cards`; held in `NbkLogicTest`). */
 const val NBK_TYPE_AGAIN = "Graffito was locked. Type the password of the note again."
-const val NBK_MARK_NOT_SAVED = "The mark was not saved."
+const val NBK_MARK_NOT_SAVED = "The mark was not saved. Try again."
 
 /** The page while the notebook is locked: a public note stays, as in the shell. */
 fun nbkLockedNotebook(v: NbkShown): NbkShown {
@@ -63,15 +65,18 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
             val v = hiding(s.fixture(name))
             val n = v.note
             wants(n.note.fromLine)
-            for (text in listOf(n.senderTitle, n.senderText, n.passwordTitle, n.passwordError)) if (!n.picking && !n.about.open) wants(text)
+            for (text in listOf(n.passwordTitle, n.passwordError)) if (!n.picking && !n.about.open) wants(text)
+            // Locked, or gone: the head of the page says who, and nothing under it.
+            val speaks = speaksOfSender(n)
+            if (!speaks) assertEquals("$name: no block about the sender", 0, s.count(Ids.NBK_SENDER_TEXT))
+            else for (text in listOf(n.senderTitle, n.senderText)) if (!n.picking && !n.about.open) wants(text)
             if (n.note.closed == null) assertTrue("$name: the text of the note", has(n.note.text)) else assertEquals("$name: no text", 0, s.count(Ids.NBK_NOTE_TEXT))
             val doubt = n.note.fromDetail
             if (doubt.isNotEmpty() && !n.about.open) {
                 val times = rule.onAllNodes(hasText(doubt, substring = true), useUnmergedTree = true).fetchSemanticsNodes().size
-                assertEquals("$name: the doubt is said once", 1, times)
+                assertEquals("$name: the doubt is said once", if (speaks) 1 else 0, times)
             }
-            val sure = n.note.proven && n.compared == NbkCompared.COMPARED
-            assertEquals("$name: confirmed", sure, has("Sender confirmed"))
+            assertEquals("$name: confirmed", isConfirmed(n), has("Sender confirmed"))
             assertEquals("$name: marked by the owner", n.note.byYou is NbkByYou.Verified, has("Verified by you"))
             // The windows over the page too.
             assertEquals("$name: secure", n.showsPrivateText || n.fields == NbkFields.TYPING, s.isSecure())
@@ -82,19 +87,21 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
 
     /** The check mark is for these fixtures and no other. */
     @Test fun theCheckMarkIsForASenderWithoutAnyDoubt() = assertEquals(
-        listOf("", "-about", "-opened").map { "nbk-note-page$it" }, NBK_NOTE_PAGES.filter { com.byteapps.graffito.ui.screens.nbk.isConfirmed(s.fixture(it).note) },
+        listOf("", "-about", "-opened").map { "nbk-note-page$it" }, NBK_NOTE_PAGES.filter { isConfirmed(s.fixture(it).note) },
     )
 
     @Test fun whatTheOwnerCanSayOfTheSender() {
         val proven = launch("nbk-note-page-not-compared")
         s.tap(tag(Ids.NBK_COMPARE_WORDS), NbkAction.CompareWords((proven.note.note.from as NbkFrom.Contact).person.contact))
         s.tap(tag(Ids.NBK_ABOUT_SENDER), NbkAction.AboutSender(proven.note.note.id, true))
+        s.tap(tag(Ids.NBK_ABOUT_SENDER_BUTTON), NbkAction.AboutSender(proven.note.note.id, true))
         assertEquals("nothing to mark", 0, s.count(Ids.NBK_MARK_VERIFIED) + s.count(Ids.NBK_PICK_SENDER) + s.count(Ids.NBK_UNMARK))
 
         val says = launch("nbk-note-page-says").note
         s.tap(tag(Ids.NBK_MARK_VERIFIED), NbkAction.MarkVerified(says.note.id, (says.note.from as NbkFrom.SaysItIsFrom).person.contact))
         val unknown = launch("nbk-note-page-unknown").note
         s.tap(tag(Ids.NBK_PICK_SENDER), NbkAction.PickSender(unknown.note.id, true))
+        s.tap(tag(Ids.NBK_ABOUT_SENDER_BUTTON), NbkAction.AboutSender(unknown.note.id, true))
         for (name in listOf("nbk-note-page-verified", "nbk-note-page-picked", "nbk-note-page-marked-waiting")) {
             val marked = launch(name).note
             assertEquals(name, NbkMark.UNDO, marked.mark)
@@ -102,10 +109,10 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
         }
         // An own note has no sender to ask about.
         launch("nbk-note-page-own")
-        assertEquals(0, s.count(Ids.NBK_ABOUT_SENDER) + s.count(Ids.NBK_PICK_SENDER))
+        assertEquals(0, s.count(Ids.NBK_ABOUT_SENDER) + s.count(Ids.NBK_ABOUT_SENDER_BUTTON) + s.count(Ids.NBK_PICK_SENDER))
     }
 
-    /** Undo stands where the mark was made: a double tap makes it, and does not take it back. */
+    /** The button that takes a mark back stands where it was made: a double tap makes it, and does not take it back. */
     @Test fun aDoubleTapMarksOnce() {
         val v = launch("nbk-note-page-says")
         node(Ids.NBK_MARK_VERIFIED).performScrollTo()
@@ -188,6 +195,37 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
         node(Ids.NBK_OPEN_WITH_PASSWORD).assertIsNotEnabled()
     }
 
+    /** Done on the keyboard is the button: nothing without a password, and one try with one, also when it is pressed again. */
+    @Test fun doneOnTheKeyboardOpensTheNote() {
+        val v = launch("nbk-note-page-asks-password")
+        s.clear()
+        node(Ids.NBK_NOTE_PASSWORD).performImeAction()
+        rule.waitForIdle()
+        assertEquals("nothing typed", emptyList<Action>(), s.actions())
+        typePassword(typed)
+        node(Ids.NBK_NOTE_PASSWORD).performImeAction()
+        rule.waitUntil(WAIT_MS) { s.actions().isNotEmpty() }
+        rule.waitForIdle()
+        // While it is tried there is no field to press it in.
+        assertEquals(0, s.count(Ids.NBK_NOTE_PASSWORD))
+        assertEquals(listOf(Action.Nbk(NbkAction.OpenWithPassword(v.note.note.id, RedactedSecret(typed)))), s.actions())
+        assertFalse("still drawn", has(typed))
+    }
+
+    /** At this font the field comes before what is said of the sender, and why a try failed also stands over the button. */
+    @Test fun theFieldComesFirstAtALargeFont() {
+        for (name in listOf("asks-password", "wrong-password", "no-memory")) {
+            val v = launch("nbk-note-page-$name").note
+            fun top(t: String) = node(t).fetchSemanticsNode().positionInRoot.y
+            assertTrue(name, top(Ids.NBK_NOTE_PASSWORD) < top(Ids.NBK_SENDER_TEXT))
+            val error = v.passwordError
+            assertEquals(name, if (error.isEmpty()) 0 else 1, s.count(Ids.NBK_PASSWORD_ERROR))
+            if (error.isNotEmpty()) rule.onNode(tag(Ids.NBK_PASSWORD_ERROR) and hasText(error)).assertIsDisplayed()
+            // Too little memory says nothing against what was typed.
+            assertEquals(name, name == "wrong-password", SemanticsProperties.Error in node(Ids.NBK_NOTE_PASSWORD).fetchSemanticsNode().config)
+        }
+    }
+
     /** What the view has is never put into the field, and what was typed is in nothing that Android saves. */
     @Test fun aRotationForgetsThePassword() {
         for (name in listOf("asks-password", "wrong-password", "no-memory")) {
@@ -253,7 +291,7 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
         val public = nbkLockedNotebook(s.fixture("nbk-note-page-unknown"))
         launch(public)
         assertTrue(has(public.note.note.text))
-        assertEquals(0, s.count(Ids.NBK_PICK_SENDER) + s.count(Ids.NBK_ABOUT_SENDER))
+        assertEquals(0, s.count(Ids.NBK_PICK_SENDER) + s.count(Ids.NBK_ABOUT_SENDER) + s.count(Ids.NBK_ABOUT_SENDER_BUTTON))
         s.tap(tag(Ids.NBK_UNLOCK), NbkAction.Unlock)
     }
 
@@ -269,6 +307,7 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
     @Test fun aNoteThatHasToBeLookedAtAgainGoesBack() {
         val v = launch("nbk-note-page-look-again")
         assertEquals(NbkNotePassword.LOOK_AGAIN, v.note.passwordState)
+        assertFalse("no block either", has("On Bitcoin"))
         s.tapSending(tag(Ids.NBK_GO_BACK), Action.Ui(UiAction.NavBack))
     }
 
@@ -282,14 +321,14 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
     @Test fun theEndCanBeReached() {
         for (name in listOf("nbk-note-page-not-compared", "nbk-note-page-marked-waiting", "nbk-note-page-opened")) {
             val v = launch(name).note
-            val last = if (v.passwordState == NbkNotePassword.OPENED) v.passwordText else if (v.note.blockTime != null) "On Bitcoin" else v.markButton
+            val last = if (v.passwordState == NbkNotePassword.OPENED) v.passwordText else if (v.note.blockTime != null) "On Bitcoin" else "About the sender"
             s.scrollToTheEnd()
             rule.onNode(hasText(last, substring = true), useUnmergedTree = true).assertIsDisplayed()
         }
         for (name in listOf("nbk-note-page-asks-password", "nbk-note-page-wrong-password", "nbk-note-page-no-memory")) {
-            val v = launch(name).note
+            launch(name)
             s.scrollToTheEnd()
-            rule.onNode(hasText(v.passwordText), useUnmergedTree = true).assertIsDisplayed()
+            rule.onNode(hasText("On Bitcoin", substring = true), useUnmergedTree = true).assertIsDisplayed()
         }
     }
 }

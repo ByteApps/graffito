@@ -24,9 +24,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -410,7 +412,7 @@ private fun NoteRow(note: NbkNote, readable: Boolean, send: (NbkAction) -> Unit)
                 Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // Only what the from line does not say; the whole of it is on the note's page.
-            if (note.rowDetail.isNotEmpty()) NbkWarningLine(note.rowDetail)
+            if (note.rowDetail.isNotEmpty()) NbkWarningLine(note.rowDetail, if (namesAnotherCard(note)) Icons.Filled.Info else Icons.Filled.Warning)
         }
     } }
 }

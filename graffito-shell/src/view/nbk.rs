@@ -359,16 +359,22 @@ pub struct NbkNote {
 
 impl NbkNote {
     /// A note with all that is said of its sender, and nothing else yet. The one way to fill these
-    /// seven fields, so that they cannot say different things.
+    /// seven fields, so that they cannot say different things. Of a closed note: [`Self::closed_from`].
     pub fn sent_by(from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou) -> Self {
+        Self::closed_from(from, not_sure, by_you, None)
+    }
+
+    /// The same for a note that is `closed`, which is set too. What is said of its sender depends on it.
+    pub fn closed_from(from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou, closed: Option<NbkClosed>) -> Self {
         NbkNote {
             proven: from.is_proven(not_sure),
-            from_line: text::from_line(&from, not_sure, &by_you),
-            from_detail: text::from_detail(&from, not_sure, &by_you),
+            from_line: text::from_line(&from, not_sure, &by_you, closed),
+            from_detail: text::from_detail(&from, not_sure, &by_you, closed),
             row_detail: text::row_detail(&from, not_sure),
             from,
             not_sure,
             by_you,
+            closed,
             ..Default::default()
         }
     }

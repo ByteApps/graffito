@@ -660,7 +660,7 @@ fn a_mark_of_the_owner_proves_nothing() {
                 let note = NbkNote::sent_by(from.clone(), None, by_you.clone());
                 let (title, said) = text::sender(&note, compared);
                 assert!(!note.proven && title != "Sender confirmed" && title != "Words not compared", "{title}");
-                assert!(["The app ", "This public note does not"].iter().any(|doubt| said.starts_with(doubt)), "{said}");
+                assert!(["Graffito could not confirm it.", "This public note does not"].iter().any(|doubt| said.starts_with(doubt)), "{said}");
                 assert!(text::compare_button(&note, compared).is_empty());
             }
         }
@@ -671,7 +671,7 @@ fn a_mark_of_the_owner_proves_nothing() {
         note.name_server(true);
         text::sender(&note, NbkCompared::NoContact)
     };
-    let first = "The app could not confirm it. You marked this note as from Person 1.";
+    let first = "Graffito could not confirm it. You marked this note as from Person 1.";
     assert_eq!(picked(None), ("Picked by you".to_string(), first.to_string()));
     for (why, says) in [
         (NbkNotSure::Waiting, "Not proven before it is in a block."),
@@ -692,7 +692,7 @@ fn a_mark_of_the_owner_proves_nothing() {
                 let (title, said) = text::sender(&note, compared);
                 assert_eq!(title, "Not proven yet: Person 1");
                 assert_eq!(title, note.from_line, "the list says the same");
-                let (doubt, mark) = (said.find("We can’t confirm this is from Person 1"), said.find("You marked this note"));
+                let (doubt, mark) = (said.find("Graffito can’t confirm this is from Person 1"), said.find("You marked this note"));
                 assert!(doubt.is_some() && doubt < mark, "{said}");
                 assert_eq!(said.contains("Person 2"), by_you != NbkByYou::Verified, "{said}");
             }
@@ -896,7 +896,7 @@ fn a_doubt_about_a_person_stays_and_a_server_is_named() {
         text::contact_chain(NbkContactChain::Ended).to_string(), text::own_chain(NbkStands::Ended, false), text::own_chain(NbkStands::Broken, false),
         text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainEnded }), text::why_asked(NbkWhyAsked::ChainEnded, "Ana", "", false),
         text::own_chain(NbkStands::PassedOn, true), text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainBroken }),
-        crate::copy::notebooks::from_detail(&NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), &NbkByYou::Nothing),
+        crate::copy::notebooks::from_detail(&NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), &NbkByYou::Nothing, None),
     ];
     assert!(ended.iter().all(|said| said.to_lowercase().contains("the server shows")), "{ended:?}");
 }

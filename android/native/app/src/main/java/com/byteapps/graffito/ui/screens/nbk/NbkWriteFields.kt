@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -115,29 +116,34 @@ internal fun NbkNoteField(field: NbkSecretField, private: Boolean, tag: String, 
     }
 }
 
-/** Why what was handed over did not work: an icon and normal text, read out when it comes. */
+/** Why what was handed over did not work: an error icon and normal text, read out when it comes, unless that is [said elsewhere][quiet]. */
 @Composable
-private fun FieldNews(text: String) = Row(
-    Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun FieldNews(text: String, quiet: Boolean) = Row(
+    Modifier.semantics(mergeDescendants = true) { if (!quiet) liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
-    Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(smallIconSize()))
+    Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(smallIconSize()), tint = MaterialTheme.colorScheme.error)
     Text(text, color = MaterialTheme.colorScheme.onSurface)
 }
 
 /**
  * A password: masked, with a button that shows it, and never offered to the keyboard's memory or to autofill. [error] is said under it, and
- * read out when it comes if it [is news][errorIsNews] and not about what is being typed.
+ * read out when it comes if it [is news][errorIsNews] and not about what is being typed. [wrong]: it is about what was typed, so the field has the
+ * colours of an error. [quiet]: the page reads it out in another place. [onDone]: what the keyboard's Done does beside closing the keyboard.
  */
 @Composable
-internal fun NbkPasswordField(field: NbkSecretField, label: String, tag: String, last: Boolean, error: String = "", errorIsNews: Boolean = false, onTyped: (RedactedSecret) -> Unit) {
+internal fun NbkPasswordField(
+    field: NbkSecretField, label: String, tag: String, last: Boolean, error: String = "", errorIsNews: Boolean = false, wrong: Boolean = true, quiet: Boolean = false,
+    onDone: (() -> Unit)? = null, onTyped: (RedactedSecret) -> Unit,
+) {
     var show by remember { mutableStateOf(false) }
     val type = { v: TextFieldValue -> if (field.type(v)) onTyped(field.secret()) }
     WithSensitiveToolbar(true, { field.value }, type) {
         OutlinedTextField(
             field.value, type, Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = true,
-            isError = error.isNotEmpty(), supportingText = if (error.isEmpty()) null else ({ if (errorIsNews) FieldNews(error) else Text(error) }),
+            isError = wrong && error.isNotEmpty(), supportingText = if (error.isEmpty()) null else ({ if (errorIsNews) FieldNews(error, quiet) else Text(error) }),
             visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = secretKeyboard(if (last) ImeAction.Done else ImeAction.Next),
+            keyboardActions = if (onDone == null) KeyboardActions.Default else KeyboardActions(onDone = { defaultKeyboardAction(ImeAction.Done); onDone() }),
             trailingIcon = {
                 IconButton(onClick = { show = !show }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(if (show) VisibilityOffIcon else VisibilityIcon, contentDescription = if (show) "Hide ${label.lowercase()}" else "Show ${label.lowercase()}")

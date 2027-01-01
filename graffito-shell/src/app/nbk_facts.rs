@@ -318,13 +318,13 @@ fn note(row: &engine::NoteRow, scan: &NotebookScan, opened: Option<&str>) -> Nbk
         block_time: scan.transactions.get(&row.txid).filter(|tx| tx.height.is_some()).and_then(|tx| tx.time),
         place,
         place_line: text::place_line(place),
-        ..NbkNote::sent_by(from(&row.sender), row.not_sure.map(not_sure), by_you)
+        ..NbkNote::closed_from(from(&row.sender), row.not_sure.map(not_sure), by_you, why)
     }
 }
 
 /// All that is said of its sender, in a note that is there: the seven fields of [`NbkNote::sent_by`].
 pub(in crate::app) fn set_sender(note: &mut NbkNote, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou) {
-    let NbkNote { from, not_sure, by_you, proven, from_line, from_detail, row_detail, .. } = NbkNote::sent_by(from, not_sure, by_you);
+    let NbkNote { from, not_sure, by_you, proven, from_line, from_detail, row_detail, .. } = NbkNote::closed_from(from, not_sure, by_you, note.closed);
     (note.from, note.not_sure, note.by_you, note.proven) = (from, not_sure, by_you, proven);
     (note.from_line, note.from_detail, note.row_detail) = (from_line, from_detail, row_detail);
 }

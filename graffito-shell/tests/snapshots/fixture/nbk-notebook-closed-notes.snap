@@ -1126,8 +1126,8 @@ Views {
                 not_sure: None,
                 by_you: Nothing,
                 proven: false,
-                from_line_len: 28,
-                from_detail_len: 57,
+                from_line_len: 33,
+                from_detail_len: 72,
                 kind: Private {
                     password: false,
                 },
@@ -1183,8 +1183,8 @@ Views {
                 not_sure: None,
                 by_you: Nothing,
                 proven: false,
-                from_line_len: 28,
-                from_detail_len: 57,
+                from_line_len: 33,
+                from_detail_len: 72,
                 kind: Private {
                     password: false,
                 },
@@ -1977,9 +1977,9 @@ Views {
         lines: [],
     },
 }
-note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "Unlock to read this note."
+note: "Not checked yet: Ana’s notebook" / "Sent from Ana’s notebook. The sender is checked when the note is open." / "Unlock to read this note."
 note: "Unknown sender" / "" / "This note needs a password."
-note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "It cannot be read before the first note of this contact is found."
+note: "Not checked yet: Ana’s notebook" / "Sent from Ana’s notebook. The sender is checked when the note is open." / "It cannot be read before the first note of this contact is found."
 note: "Unknown sender" / "" / "This note is damaged and cannot be read."
 note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "No contact card of this notebook opens this note."
 note: "Unknown sender" / "" / "Not opened yet."

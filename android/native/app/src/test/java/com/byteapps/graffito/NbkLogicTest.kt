@@ -2,6 +2,7 @@ package com.byteapps.graffito
 
 import androidx.compose.runtime.saveable.SaverScope
 import com.byteapps.graffito.ui.screens.nbk.ADD_CONTACT
+import com.byteapps.graffito.ui.screens.nbk.MARK_NOT_SAVED
 import com.byteapps.graffito.ui.screens.nbk.OfThisProcess
 import com.byteapps.graffito.ui.screens.nbk.SAME_KEYS
 import com.byteapps.graffito.ui.screens.nbk.answerOfClosing
@@ -11,14 +12,18 @@ import com.byteapps.graffito.ui.screens.nbk.hasASender
 import com.byteapps.graffito.ui.screens.nbk.initialOf
 import com.byteapps.graffito.ui.screens.nbk.letterOf
 import com.byteapps.graffito.ui.screens.nbk.mayStillShow
+import com.byteapps.graffito.ui.screens.nbk.isConfirmed
 import com.byteapps.graffito.ui.screens.nbk.namedIn
+import com.byteapps.graffito.ui.screens.nbk.namesAnotherCard
 import com.byteapps.graffito.ui.screens.nbk.notebookIsOpen
 import com.byteapps.graffito.ui.screens.nbk.optionsLine
+import com.byteapps.graffito.ui.screens.nbk.passwordComesFirst
 import com.byteapps.graffito.ui.screens.nbk.rateLine
 import com.byteapps.graffito.ui.screens.nbk.rateToType
 import com.byteapps.graffito.ui.screens.nbk.rowStatusLine
 import com.byteapps.graffito.ui.screens.nbk.satsLine
 import com.byteapps.graffito.ui.screens.nbk.sentLabel
+import com.byteapps.graffito.ui.screens.nbk.speaksOfSender
 import com.byteapps.graffito.ui.screens.nbk.speedLabel
 import com.byteapps.graffito.ui.screens.nbk.strengthLabel
 import com.byteapps.graffito.ui.screens.nbk.typedRate
@@ -31,22 +36,29 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.NbkAboutSender
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkByYou
 import uniffi.graffito_shell.NbkCardAnswer
 import uniffi.graffito_shell.NbkCardAnswerButton
 import uniffi.graffito_shell.NbkCardAsk
+import uniffi.graffito_shell.NbkCardBehind
 import uniffi.graffito_shell.NbkCardQuestion
 import uniffi.graffito_shell.NbkClosed
+import uniffi.graffito_shell.NbkCompared
 import uniffi.graffito_shell.NbkFeeSpeed
+import uniffi.graffito_shell.NbkFields
 import uniffi.graffito_shell.NbkFrom
 import uniffi.graffito_shell.NbkKind
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkMark
 import uniffi.graffito_shell.NbkMissing
 import uniffi.graffito_shell.NbkNew
 import uniffi.graffito_shell.NbkNewest
 import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkNote
+import uniffi.graffito_shell.NbkNotePassword
+import uniffi.graffito_shell.NbkNoteView
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkPasswordCost
 import uniffi.graffito_shell.NbkPerson
@@ -208,7 +220,40 @@ class NbkLogicTest {
     /** What the tests of the page show beside it is what the shell says. */
     @Test fun theStatusOfTheNotePageIsTheShells() {
         val shell = java.io.File(root, "graffito-shell/src/copy/notebooks_cards.rs").readText()
-        for (said in listOf("Graffito was locked. Type the password of the note again.", "The mark was not saved.")) assertTrue(said, "\"$said\"" in shell)
+        for (said in listOf("Graffito was locked. Type the password of the note again.", MARK_NOT_SAVED)) assertTrue(said, "\"$said\"" in shell)
+        assertTrue("the one with the error icon", "pub const MARK_NOT_SAVED: &str = \"$MARK_NOT_SAVED\";" in shell)
+    }
+
+    private fun page(note: NbkNote, compared: NbkCompared = NbkCompared.COMPARED, state: NbkNotePassword = NbkNotePassword.NOT_NEEDED, passwordTitle: String = "") = NbkNoteView(
+        0u, "Diary", false, note, compared, "Title", "Text", "", NbkMark.NOTHING, "", false, emptyList(), "", "",
+        NbkAboutSender(false, null, "", "", NbkCardBehind.NOT_ASKED, "", "", ""), state, NbkFields.CLEAR, RedactedSecret(""), passwordTitle, "", "", "",
+    )
+
+    /** After a lock and for a note that is gone the page says nothing more of the sender, whatever the note still has. */
+    @Test fun aLockedOrLostNoteIsNotSpokenOf() {
+        for (why in NbkClosed.entries) assertEquals("$why", why != NbkClosed.LOCKED, speaksOfSender(page(noteOf(NbkFrom.NotOpen(null), closed = why, detail = "Not checked yet."))))
+        assertTrue(speaksOfSender(page(noteOf(NbkFrom.Unknown))))
+        val asks = noteOf(NbkFrom.NotOpen(ana), closed = NbkClosed.PASSWORD_NEEDED)
+        for (state in NbkNotePassword.entries) assertEquals("$state", state != NbkNotePassword.LOOK_AGAIN, speaksOfSender(page(asks, state = state)))
+    }
+
+    @Test fun thePasswordComesFirstOnlyAtALargeFont() {
+        val asks = page(noteOf(NbkFrom.NotOpen(ana), closed = NbkClosed.PASSWORD_NEEDED), passwordTitle = "This note needs a password.")
+        assertTrue(passwordComesFirst(asks, 2f) && passwordComesFirst(asks, 1.5f))
+        assertFalse(passwordComesFirst(asks, 1f) || passwordComesFirst(asks, 1.3f))
+        assertFalse("no field", passwordComesFirst(asks.copy(passwordTitle = ""), 2f))
+        assertFalse("open", passwordComesFirst(page(noteOf(NbkFrom.Unknown)), 2f))
+    }
+
+    /** Another card is something to know: no triangle, and no check mark either. */
+    @Test fun anotherCardIsNoDoubtAndNotConfirmed() {
+        for (proof in NbkProof.entries) {
+            val note = noteOf(NbkFrom.Contact(ana, proof), proven = true)
+            assertEquals("$proof", proof == NbkProof.CHAIN_NAMES_ANOTHER_CARD, namesAnotherCard(note))
+            assertEquals("$proof", proof != NbkProof.CHAIN_NAMES_ANOTHER_CARD, isConfirmed(page(note)))
+            assertFalse("$proof", isConfirmed(page(note, NbkCompared.NOT_COMPARED)))
+        }
+        for (from in listOf(NbkFrom.Unknown, NbkFrom.SaysItIsFrom(ana), NbkFrom.NotebookOf(ana))) assertFalse("$from", namesAnotherCard(noteOf(from)))
     }
 
     /** Closing a question never says what the owner did not tap: "keep it on" would settle the one after a restore. */
