@@ -584,8 +584,8 @@ fn what_no_password_opens_says_why() {
         c.step();
         c.holds_to_its_word();
         assert!(c.n().note.closed == Some(why) && c.n().note.text.contains(text) && c.n().password_state == NbkNotePassword::NotNeeded);
-        // At once, and not only after the next refresh.
-        let note = c.n().note.clone();
+        // Also in what the page is drawn from, and not only after the next refresh.
+        let note = c.app.st.keys.nbk.rows[&0].facts.page.notes.iter().find(|note| note.id == id).unwrap().clone();
         let anew = NbkNote::closed_from(note.from.clone(), note.not_sure, note.by_you.clone(), Some(why));
         assert_eq!((&note.from_line, &note.from_detail, &note.row_detail), (&anew.from_line, &anew.from_detail, &anew.row_detail), "{why:?}");
         assert_eq!(note.from_detail.contains("is checked when"), why == NbkClosed::NoPairKeyYet, "{}", note.from_detail);
