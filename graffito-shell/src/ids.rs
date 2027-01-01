@@ -252,6 +252,8 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("nbk.sender", "label: who the note is from, with the doubt first"),
     ("nbk.sender-text", "label: what is known about that, and what to do"),
     ("nbk.sender-address", "label: the address that the note was sent from"),
+    ("nbk.about-sender-button", "button: opens what is known about the sender, beside what is said of them"),
+    ("nbk.password-error", "label: why the password did not open the note"),
     // Closing, received sats and the bitcoin of all notebooks.
     ("nbk.close-to.<number>", "row: a notebook that can take the bitcoin"),
     ("nbk.close-address", "field: the address that can take the bitcoin"),

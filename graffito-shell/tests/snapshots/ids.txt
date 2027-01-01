@@ -164,6 +164,7 @@ modals.remove-contact
 modals.reset-identity
 modals.save-rename
 nbk.about-sender
+nbk.about-sender-button
 nbk.add-address
 nbk.add-bitcoin
 nbk.add-card
@@ -235,6 +236,7 @@ nbk.open-with-password
 nbk.output.<n>
 nbk.own-card
 nbk.password-cost
+nbk.password-error
 nbk.password-on
 nbk.password-text
 nbk.phrase-line.<n>
