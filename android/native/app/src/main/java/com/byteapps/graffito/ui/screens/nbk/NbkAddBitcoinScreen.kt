@@ -55,7 +55,7 @@ fun NbkAddBitcoinScreen(view: NbkAddBitcoinView, dispatch: (Action) -> Unit, onS
             val notice = view.notice
             // What is on the way to it.
             val incoming: @Composable () -> Unit = {
-                for (payment in view.incoming) NbkCardBox("", icon = null) { NbkBody(payment.line) }
+                for (payment in view.incoming) NbkCardBox("", IN_A_LIST, icon = null) { NbkBody(payment.line) }
             }
             // At a large font they come after the address, so that the QR code is on the first screen.
             val incomingLast = LocalDensity.current.fontScale >= 1.5f
@@ -64,7 +64,7 @@ fun NbkAddBitcoinScreen(view: NbkAddBitcoinView, dispatch: (Action) -> Unit, onS
                 if (!notice.isEmpty()) NbkNoticeBlock(notice, Ids.NBK_ADDRESS_NOTICE, wayOutTag(notice.wayOut, view.number), onButton = button)
                 incoming()
             } else {
-                if (!notice.isEmpty()) NbkCardBox(notice.title, Modifier.testTag(Ids.NBK_ADDRESS_NOTICE)) {
+                if (!notice.isEmpty()) NbkCardBox(notice.title, IN_A_LIST.testTag(Ids.NBK_ADDRESS_NOTICE)) {
                     NbkBody(notice.text)
                     if (notice.button.isNotEmpty()) NbkCardButton(notice.button, wayOutTag(notice.wayOut, view.number), button)
                     if (view.oldAddressButton.isNotEmpty()) TextButton(

@@ -242,10 +242,10 @@ impl Strings {
         }
         let NbkReceivedSatsView {
             number: _, name, state: _, title, intro, notes: _, sats: _, fee: _, added: _, lines, stays, warning, detail, move_button,
-            leave_button, refused: _, refused_notice, can_move: _, pay_again,
+            leave_button, refused: _, refused_notice, can_move: _, pay_again, steps_text,
         } = &*v.nbk_received_sats;
         self.question(pay_again);
-        self.rest([name, title, intro, &stays.text, warning, detail, move_button, leave_button]);
+        self.rest([name, title, intro, &stays.text, warning, detail, move_button, leave_button, steps_text]);
         self.sums(lines);
         self.notice(refused_notice);
         for NbkPhraseLine { fact: _, title, text } in &v.nbk_phrase.lines {

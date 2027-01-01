@@ -569,8 +569,11 @@ fn every_reason_to_ask_has_a_text() {
     for why in every_why_asked() {
         let said = text::why_asked(why_asked(why), "Ana", "Ben", false);
         assert_eq!(said.is_empty(), why == cards::WhyAsked::NewContact, "{why:?}");
-        if matches!(why, cards::WhyAsked::ChainBroken | cards::WhyAsked::ChainEnded | cards::WhyAsked::OtherChain) {
-            assert!(said.starts_with("The server "), "{said}");
+        // Only the server says so, and the text does not know it either.
+        match why {
+            cards::WhyAsked::ChainEnded | cards::WhyAsked::OtherChain => assert!(said.starts_with("The server "), "{said}"),
+            cards::WhyAsked::ChainBroken => assert!(said.starts_with("Another app seems to have used "), "{said}"),
+            _ => {}
         }
     }
 }
@@ -599,6 +602,9 @@ fn every_reason_against_a_given_card_has_a_text() {
     assert_eq!(text::not_accepted(not_accepted(N::MixedUp)), text::not_accepted(not_accepted(N::Number)));
     let waits = text::not_accepted(not_accepted(N::Unfinished(U::WaitsForABlock))).text;
     assert!(waits.starts_with("A card can be added only when it is in a block."));
+    let named = text::card_waits("Ana");
+    assert_eq!((named.text, named.way_out), (format!("The name written on the card is “Ana”. {waits}"), NbkWayOut::TryAgain));
+    assert_eq!(text::card_waits("").text, waits);
 }
 
 #[test]
@@ -895,12 +901,14 @@ fn a_doubt_about_a_person_stays_and_a_server_is_named() {
         }
     }
     let ended = [
-        text::contact_chain(NbkContactChain::Ended, "Ana", false), text::own_chain(NbkStands::Ended, false), text::own_chain(NbkStands::Broken, false),
+        text::own_chain(NbkStands::Ended, false), text::own_chain(NbkStands::Broken, false),
         text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainEnded }), text::why_asked(NbkWhyAsked::ChainEnded, "Ana", "", false),
         text::own_chain(NbkStands::PassedOn, true), text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainBroken }),
         crate::copy::notebooks::from_detail(&NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), &NbkByYou::Nothing),
     ];
     assert!(ended.iter().all(|said| said.to_lowercase().contains("the server shows")), "{ended:?}");
+    // Where no server is named, it only seems so.
+    assert!(text::contact_chain(NbkContactChain::Ended, "Ana", false).starts_with("This notebook looks closed."));
 }
 
 /// Each kind of transaction has one page that sends it, never both and never none but for what

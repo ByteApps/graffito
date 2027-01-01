@@ -1653,7 +1653,7 @@ Views {
         contact_name_note_len: 0,
         words_text_len: 90,
         words_detail_len: 44,
-        without_text_len: 78,
+        without_text_len: 87,
         notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1915,6 +1915,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        steps_text: "",
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1938,4 +1939,4 @@ says: "Ana"
 says: "This card is for a different notebook. It may be Ana’s, or someone else using the name. Your contact Ana stays as it is."
 says: "Ask Ana for the check words on their card, in person or by phone. Compare them with these:"
 says: "If they are different, do not add this card."
-says: "Notes from Ana will then show “Words not compared”. You can compare later."
+says: "Notes from this contact will then show “Words not compared”. You can compare later."

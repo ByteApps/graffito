@@ -90,6 +90,8 @@ private fun OwnCardPage(view: NbkOwnCardView, status: String, dispatch: (Action)
     val save: @Composable () -> Unit = {
         TextButton({ saving.run { send(NbkAction.SaveCardFile) } }, Modifier.wideButton(Ids.NBK_SAVE_CARD_FILE)) { Text("Save as file", textAlign = TextAlign.Center) }
     }
+    // A card that was found, and nobody said yet whose it is.
+    val asksWhose = ready && !view.canShare && view.question.ask == NbkCardAsk.NOTHING
     // The same way out twice would be two buttons with one meaning.
     val notice = if (view.recordButton.isEmpty()) view.notice else view.notice.copy(button = "", wayOut = NbkWayOut.NOTHING)
     var cut by remember { mutableStateOf(false) }
@@ -110,7 +112,11 @@ private fun OwnCardPage(view: NbkOwnCardView, status: String, dispatch: (Action)
                 // The first card of the notebook, or the present one once more.
                 val which = if (view.refused == NbkNoCard.NoCardYet) NbkWhichCard.NEXT else NbkWhichCard.AGAIN
                 MainButton({ send(NbkAction.RecordCard(which, NbkCardForm.HASH)) }, Modifier.wideButton(Ids.NBK_RECORD_CARD)) { Text(view.recordButton, textAlign = TextAlign.Center) }
-            } else if (view.state != NbkOwnCardState.NOT_KNOWN && notice.button.isEmpty()) NbkBackBar("Back to notebook", onBack)
+            } else if (asksWhose) NbkButtonsBar {
+                // The shell asks again each time the page is opened.
+                MainButton({ send(NbkAction.OwnCard) }, Modifier.wideButton(Ids.NBK_OWN_CARD)) { Text("Is this my card?", textAlign = TextAlign.Center) }
+                TextButton(onBack, Modifier.wideButton(Ids.NBK_GO_BACK)) { Text(BACK, textAlign = TextAlign.Center) }
+            } else if (view.state != NbkOwnCardState.NOT_KNOWN && notice.button.isEmpty()) NbkBackBar(BACK, onBack)
         },
     ) { pad ->
         Column(
@@ -133,11 +139,7 @@ private fun OwnCardPage(view: NbkOwnCardView, status: String, dispatch: (Action)
                 NbkLarge(view.intro, side)
                 CardCode(view.qr)
                 if (view.qrText.isNotEmpty()) Text(view.qrText, side, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-            } else if (view.question.ask == NbkCardAsk.NOTHING) NbkCardBox("This card is not shared") {
-                NbkBody("It was not made on this device. Say whether it is yours before you share it.")
-                // The shell asks again each time the page is opened.
-                NbkCardButton("Is this my card?", Ids.NBK_OWN_CARD) { send(NbkAction.OwnCard) }
-            }
+            } else if (asksWhose) NbkCardBox("This card is not shared") { NbkBody("It was not made on this device. Say whether it is yours before you share it.") }
             Column(side) {
                 Text("Name shown on the card", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(view.cardName.ifEmpty { "No name" }, style = MaterialTheme.typography.bodyLarge.forNames())
@@ -175,6 +177,7 @@ private fun CardCode(parts: List<QrMatrix>) {
     QrCodeFill(parts[shown % parts.size], Modifier.padding(horizontal = screenMargin()).widthIn(max = 360.dp).fillMaxWidth().testTag(Ids.NBK_CARD_QR), description = "QR code of your contact card")
 }
 
+private const val BACK = "Back to notebook"
 private const val TITLE = "My contact card"
 private const val PART_MS = 300L
 

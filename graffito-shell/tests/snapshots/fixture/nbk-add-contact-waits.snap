@@ -1642,7 +1642,7 @@ Views {
         without_text_len: 0,
         notice: NbkNotice {
             title: "Not checked yet",
-            text_len: 71,
+            text_len: 114,
             button: "Check again",
             way_out: TryAgain,
         },
@@ -1901,6 +1901,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        steps_text: "",
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1918,4 +1919,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-says: "A card can be added only when it is in a block. This one waits for one."
+says: "The name written on the card is “Ana”. A card can be added only when it is in a block. This one waits for one."

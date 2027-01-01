@@ -1876,34 +1876,34 @@ Views {
             more: 2,
         },
         title: "Move the sats from received notes?",
-        intro: "240 notes you received in “Diary” came with 70,560 sats together. You can move them in with the rest of its bitcoin.",
+        intro: "1,000 of the notes you received in “Diary” came with 294,000 sats together. You can move them in with the rest of its bitcoin.",
         notes: Some(
-            240,
+            1000,
         ),
         sats: Some(
-            70560,
+            294000,
         ),
         fee: Some(
-            29000,
+            136100,
         ),
         added: Some(
-            41560,
+            157900,
         ),
         lines: [
             NbkSumLine {
                 sum: FromReceived,
-                label: "From received notes",
-                amount: "70,560 sats",
+                label: "From the first part",
+                amount: "294,000 sats",
             },
             NbkSumLine {
                 sum: NetworkFee,
                 label: "Network fee",
-                amount: "about 29,000 sats",
+                amount: "about 136,100 sats",
             },
             NbkSumLine {
                 sum: AddedToTheRest,
                 label: "Added to the rest",
-                amount: "about 41,560 sats",
+                amount: "about 157,900 sats",
             },
         ],
         stays: NbkStays {
@@ -1912,8 +1912,8 @@ Views {
             text: "",
         },
         warning: "Moving them shows everyone that these addresses belong to the same person.",
-        detail: "Your contacts then need your new card. Old notes stay readable.",
-        move_button: "Move and make a new card",
+        detail: "You can make your new card when all parts are moved. Your contacts then need it. Old notes stay readable.",
+        move_button: "Move the first part",
         leave_button: "Not now",
         refused: None,
         can_move: true,
@@ -1923,6 +1923,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        steps_text: "This is the first of about 3 payments. Each has its own network fee.",
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,

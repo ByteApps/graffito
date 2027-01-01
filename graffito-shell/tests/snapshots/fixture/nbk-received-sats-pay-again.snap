@@ -1928,10 +1928,11 @@ Views {
                 },
                 NbkAnswerButton {
                     answer: PayAgain,
-                    label: "Pay again",
+                    label: "Move again",
                 },
             ],
         },
+        steps_text: "",
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,

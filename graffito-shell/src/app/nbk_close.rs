@@ -87,6 +87,11 @@ impl super::Cards {
         }
     }
 
+    /// What the page says it would do, as if the server had said so.
+    pub fn estimates_for_tests(&mut self, said: Estimated) {
+        self.step.as_mut().expect("the page is open").said = Some(Ok(Box::new(said)));
+    }
+
     /// The last review of the page was refused.
     pub fn refuses_step_for_tests(&mut self, why: NbkRefused) {
         self.step.as_mut().expect("the page is open").refused = Some(why);
@@ -381,6 +386,7 @@ impl State {
         let name = &facts.row.name;
         let (title, intro) = text::received(state, name, notes, sats);
         let (go, leave) = text::received_buttons(state);
+        let asked = &step.asked;
         let making = nbk.cards.making.is_some();
         Some(NbkReceivedSatsView {
             number: step.number,
@@ -392,10 +398,7 @@ impl State {
             sats,
             fee,
             added,
-            lines: moves.map_or_else(Vec::new, |_| {
-                let lines = [(NbkSum::FromReceived, sats), (NbkSum::NetworkFee, fee), (NbkSum::AddedToTheRest, added)];
-                lines.map(|(sum, known)| text::sum_line(sum, known)).into()
-            }),
+            lines: text::received_lines(state, sats, fee, added),
             stays: said.map(|said| said.stays.clone()).unwrap_or_default(),
             warning: if moves.is_some() { text::RECEIVED_WARNING.into() } else { String::new() },
             detail: text::received_detail(state).into(),
@@ -403,8 +406,9 @@ impl State {
             leave_button: leave.into(),
             refused_notice: refused.as_ref().map(|why| notice_names_server(text::move_refused(why), own_node)).unwrap_or_default(),
             refused,
-            can_move: moves.is_some() && !making && step.asked.is_empty(),
-            pay_again: question(if step.asked.is_empty() { NbkAsk::Nothing } else { NbkAsk::PayAgain }, &[]),
+            can_move: moves.is_some() && !making && asked.is_empty(),
+            pay_again: if asked.is_empty() { NbkQuestion::default() } else { text::move_again(asked.iter().all(|id| facts.lost_moves.contains(id))) },
+            steps_text: text::received_steps(state),
         })
     }
 

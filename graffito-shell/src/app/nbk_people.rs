@@ -111,6 +111,9 @@ pub(in crate::app) enum CardLook {
     Takes(u32),
     Asks { card: CardHash, name: String, proof: bool, why: NbkWhyAsked, same_keys: bool, words: NbkCheckWords },
     NotAccepted(NbkNotAccepted),
+    /// It is recorded, and in no block yet. `name`: as on the card, empty if it has none or could not be
+    /// read again.
+    Waits { name: String },
     /// The owner's own node cannot find a transaction that is not of an own notebook.
     NodeCannotSay(NoIndex),
     LookAgain,
@@ -120,7 +123,7 @@ pub(in crate::app) enum CardLook {
 impl CardLook {
     /// The server did not answer, or could not: another one may.
     pub fn is_of_server(&self) -> bool {
-        matches!(self, CardLook::NodeCannotSay(_) | CardLook::NotAccepted(NbkNotAccepted::Unfinished { .. }))
+        matches!(self, CardLook::NodeCannotSay(_) | CardLook::Waits { .. } | CardLook::NotAccepted(NbkNotAccepted::Unfinished { .. }))
     }
 }
 
@@ -489,6 +492,11 @@ impl Open {
             Ok(looked) => looked,
             Err(why) => {
                 drop(vault); // the node is asked
+                // Its transaction has this card, or it would have been refused before.
+                if why == engine::NotAccepted::Unfinished(Unfinished::WaitsForABlock) {
+                    let card = engine::card_given(&net, self.about.network, given);
+                    return Ok(CardLook::Waits { name: card.map_or_else(|_| String::new(), |card| card.card.name().into()) });
+                }
                 // These two are also what such a node gives: it says of the transaction of somebody else
                 // only that it does not know it, and trying again does not help.
                 let no_answer = matches!(why, engine::NotAccepted::Unfinished(Unfinished::NoAnswer | Unfinished::ChainNotChecked));

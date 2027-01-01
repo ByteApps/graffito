@@ -120,6 +120,7 @@ class NbkContactScreensTest : NbkLargeFontTest() {
             if (c.writeRefused.isNotEmpty()) assertEquals(name, 0, s.count(Ids.NBK_WRITE_TO))
             val last = listOf(Ids.NBK_WRITE_TO, Ids.NBK_COMPARE_WORDS).firstOrNull { c.compareButton.isNotEmpty() && s.count(it) == 1 && (it == Ids.NBK_WRITE_TO || c.writeRefused.isNotEmpty()) }
             assertLastIsFree(tag(last ?: Ids.NBK_REMOVE_CONTACT))
+            if (name == "ended") assertEquals("the words of a notebook that has ended", 0, s.count(Ids.NBK_COMPARE_WORDS))
         }
         for (name in listOf("broken", "ended")) assertTrue(name, s.fixture("nbk-contact-$name").cards.contact.writeRefused.isNotEmpty())
     }
@@ -277,16 +278,26 @@ class NbkContactScreensTest : NbkLargeFontTest() {
         has(launch("nbk-add-contact-looking").cards.add.text)
     }
 
-    /** "Check again" gives the same card once more. One from a file is not in the view, so only the file can be opened again. */
+    /** A card that waits stands there by its name, with nothing to give another one until it is dropped. "Check again" gives the same one once more. */
     @Test fun aCardThatWasNotCheckedIsLookedAtAgain() {
         val v = s.fixture("nbk-add-contact-waits")
         launch(v.adding { it.copy(cardText = RedactedSecret("the same card")) })
         has(v.cards.add.notice.title); has(v.cards.add.notice.text)
         s.tap(hasText("Check again"), NbkAction.CardText(RedactedSecret("the same card")))
-        // What is typed goes before it.
+        assertEquals(0, s.count(Ids.NBK_CARD_TEXT) + s.count(Ids.NBK_CARD_FILE))
+        s.tap(hasText("Add another card"), NbkAction.CardText(RedactedSecret("")))
+        // One that was behind a note is not in the view: it is checked again from there.
+        s.show(v.adding { it.copy(cardText = RedactedSecret(""), leaveButton = "Back to note") })
+        assertEquals("a button without an effect", 0, rule.onAllNodes(hasText("Check again")).fetchSemanticsNodes().size)
+        s.tapSending(tag(Ids.NBK_GO_BACK) and hasText("Back to note"), Action.Ui(UiAction.NavBack))
+        s.tap(hasText("Add another card"), NbkAction.CardText(RedactedSecret("")))
+        // Of the others that were not checked, what is typed goes before it.
+        val other = uniffi.graffito_shell.NbkLooked.NotAccepted(uniffi.graffito_shell.NbkNotAccepted.Unfinished(uniffi.graffito_shell.NbkUnfinished.NOT_FOUND))
+        s.show(v.adding { it.copy(cardText = RedactedSecret("the same card"), looked = other) })
+        s.tap(hasText("Check again"), NbkAction.CardText(RedactedSecret("the same card")))
         node(Ids.NBK_CARD_TEXT).performTextInput("another")
         s.tap(hasText("Check card"), NbkAction.CardText(RedactedSecret("another")))
-        s.show(v.adding { it.copy(cardText = RedactedSecret("")) })
+        s.show(v.adding { it.copy(cardText = RedactedSecret(""), looked = other) })
         assertEquals("a button without an effect", 0, rule.onAllNodes(hasText("Check again")).fetchSemanticsNodes().size)
         rule.onNodeWithTag(Ids.NBK_CARD_FILE).assertIsEnabled()
         has(launch("nbk-add-contact-look-again").cards.add.title)

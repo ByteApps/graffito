@@ -749,7 +749,11 @@ impl State {
 
     fn look_at_found(&mut self, found: Result<Box<PlacedCard>, NbkNotAccepted>) {
         match found {
-            Ok(card) => self.look_at_given(GivenCard::Card(card), Secret::default()),
+            // As a link, so that the same one can be checked again without the file.
+            Ok(card) => {
+                let link = card.to_link().into();
+                self.look_at_given(GivenCard::Card(card), link);
+            }
             Err(why) => {
                 if let Some(adding) = &mut self.keys.nbk.cards.adding {
                     (adding.turn, adding.looking) = (0, false);
@@ -898,7 +902,9 @@ impl State {
         let from = self.view.ui.screen;
         let note = &self.view.nbk_note_page;
         let of_note = from == Route::NbkNotePage && !note.compare_button.is_empty() && sender_in(&note.note.from).is_some_and(|person| person.contact == number);
-        if of_note || from == Route::NbkContact && self.keys.nbk.cards.page.as_ref().is_some_and(|page| page.number == number) {
+        let of_contact = from == Route::NbkContact && self.view.nbk_contact.person.as_ref().is_some_and(|person| person.contact == number)
+            && !self.view.nbk_contact.compare_button.is_empty();
+        if of_note || of_contact {
             self.keys.nbk.cards.comparing = Some(number);
             (self.view.ui.return_screen, self.view.ui.screen) = (from, Route::NbkCompare);
         }
@@ -1145,6 +1151,7 @@ impl Cards {
                 }),
                 CardLook::Asks { .. } => NbkLooked::Asks,
                 CardLook::NotAccepted(why) => NbkLooked::NotAccepted { why: *why },
+                CardLook::Waits { .. } => NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock } },
                 CardLook::NodeCannotSay(_) => NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::NoAnswer } },
                 CardLook::LookAgain | CardLook::NotSaved(_) => NbkLooked::LookAgain,
             },
@@ -1153,6 +1160,8 @@ impl Cards {
             _ if !has_reader => text::no_notebook_yet(),
             _ if adding.bad_name => text::name_refused(),
             (Some(CardLook::NotSaved(why)), _) => text::contacts_not_read(*why),
+            // No server is named, and its name can be anything.
+            (Some(CardLook::Waits { name }), _) => text::card_waits(name),
             (Some(CardLook::NodeCannotSay(why)), _) => text::node_cannot_find_card(*why == NoIndex::Unfinished),
             (_, NbkLooked::NotAccepted { why }) => notice_names_server(text::not_accepted(*why), own_node),
             _ => self.people.why.map(text::contacts_not_read).unwrap_or_default(),
@@ -1192,7 +1201,7 @@ impl Cards {
                 buttons: [NbkAddAs::WordsMatch, NbkAddAs::WithoutComparing]
                     .map(|add| NbkAddButton { add, label: text::add_label(add, known, is_new).into() })
                     .into(),
-                without_text: text::without_comparing(typed),
+                without_text: if known { text::SECOND_WITHOUT_COMPARING.into() } else { text::without_comparing(typed) },
                 leave_button: text::DONT_ADD.into(),
                 ..view
             };
@@ -1224,7 +1233,7 @@ impl Cards {
             name: page.name.clone().unwrap_or_else(|| name.into()),
             compared: compared(known),
             compared_text: text::compared(compared(known), name),
-            compare_button: if known.compared { "" } else { text::COMPARE_WORDS }.into(),
+            compare_button: text::compare_words(compared(known), known.chain).into(),
             card_has_proof: known.card.has_promise(),
             proposed_name: if proposes { proposed.into() } else { String::new() },
             proposed_name_text: if proposes { text::proposed_name(proposed) } else { String::new() },

@@ -61,7 +61,9 @@ import uniffi.graffito_shell.NbkAddContactView
 import uniffi.graffito_shell.NbkFields
 import uniffi.graffito_shell.NbkListView
 import uniffi.graffito_shell.NbkLooked
+import uniffi.graffito_shell.NbkNotAccepted
 import uniffi.graffito_shell.NbkPerson
+import uniffi.graffito_shell.NbkUnfinished
 import uniffi.graffito_shell.NbkWayOut
 import uniffi.graffito_shell.NbkWhyAsked
 import uniffi.graffito_shell.Route
@@ -105,7 +107,9 @@ private fun AddContactPage(view: NbkAddContactView, hasNotebook: Boolean, dispat
     val look = { text: RedactedSecret -> if (!text.isEmpty()) { given.clear(); send(NbkAction.CardText(text)) } }
     // The same card once more. One from a file is not there any more: then the file is opened again.
     val again = (view.notice.wayOut == NbkWayOut.TRY_AGAIN || looked is NbkLooked.LookAgain) && !view.cardText.isEmpty()
-    val takesCard = typing && hasNotebook && (looked is NbkLooked.NotAsked || looked is NbkLooked.NotAccepted || looked is NbkLooked.LookAgain)
+    // That card stands on the page by its name until it is in a block, or the owner drops it. Then there is a field again.
+    val waits = typing && hasNotebook && looked is NbkLooked.NotAccepted && (looked.why as? NbkNotAccepted.Unfinished)?.why == NbkUnfinished.WAITS_FOR_A_BLOCK
+    val takesCard = typing && hasNotebook && !waits && (looked is NbkLooked.NotAsked || looked is NbkLooked.NotAccepted || looked is NbkLooked.LookAgain)
     val large = LocalDensity.current.fontScale >= 1.5f
     val add = { with: NbkAddAs -> asked = true; guard.run { send(NbkAction.AddCard(view.card, with)) } }
 
@@ -118,6 +122,13 @@ private fun AddContactPage(view: NbkAddContactView, hasNotebook: Boolean, dispat
                     view.buttons.firstOrNull()?.let { MainButton({ add(it.add) }, Modifier.wideButton(Ids.nbkAdd(0))) { Text(it.label, textAlign = TextAlign.Center) } }
                     // At a large font they stand at the end of the page: here they would leave no room for the words.
                     if (!large) OtherWays(view, add, onBack)
+                }
+                waits -> NbkButtonsBar {
+                    val drop = { send(NbkAction.CardText(NOTHING_TYPED)) }
+                    // One that was behind a note is checked again from there.
+                    if (again) MainButton({ look(view.cardText) }, Modifier.wideButton()) { Text(view.notice.button, textAlign = TextAlign.Center) }
+                    else if (view.leaveButton.isNotEmpty()) MainButton(onBack, Modifier.wideButton(Ids.NBK_GO_BACK)) { Text(view.leaveButton, textAlign = TextAlign.Center) }
+                    TextButton(drop, Modifier.wideButton()) { Text("Add another card", textAlign = TextAlign.Center) }
                 }
                 takesCard -> NbkButtonsBar {
                     if (!again && given.value.text.isBlank()) NbkBody("Paste or type a card first.")

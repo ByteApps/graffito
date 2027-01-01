@@ -162,12 +162,8 @@ internal fun NbkSignedText(view: NbkReviewView, modifier: Modifier) = OutlinedCa
 }
 
 @Composable
-internal fun NbkInfoCard(text: String, tag: String = "", icon: ImageVector = Icons.Filled.Info) = NbkCardBox("", if (tag.isEmpty()) Modifier else Modifier.testTag(tag), icon = null) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, contentDescription = null)
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-    }
-}
+internal fun NbkInfoCard(text: String, tag: String = "", icon: ImageVector = Icons.Filled.Info) =
+    NbkCardBox("", if (tag.isEmpty()) Modifier else Modifier.testTag(tag), icon = { Icon(icon, contentDescription = null) }) { NbkBody(text) }
 
 /** Every coin that goes in and everything that comes out, in the order of the transaction. */
 @Composable

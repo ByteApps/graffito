@@ -4,7 +4,8 @@
 //! phrase, and is the only use of that word here.
 
 use super::notebooks::{from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET, PICKED};
-use super::notebooks_write::{check_again, refused as send_refused, waits_short, CHECK_AGAIN};
+use super::commas;
+use super::notebooks_write::{check_again, question, refused as send_refused, waits_short, CHECK_AGAIN};
 use crate::view::*;
 
 pub const NOT_A_PHRASE: &str = "These eight words are not a recovery phrase.";
@@ -496,6 +497,9 @@ pub fn without_comparing(name: &str) -> String {
     format!("Notes from {} will then show “Words not compared”. You can compare later.", or_unnamed(name))
 }
 
+/// The same for a second contact of one name: the name would say the wrong one.
+pub const SECOND_WITHOUT_COMPARING: &str = "Notes from this contact will then show “Words not compared”. You can compare later.";
+
 pub fn add_label(add: NbkAddAs, known: bool, new: bool) -> &'static str {
     match add {
         NbkAddAs::WordsMatch if !new => "Words match, use this card",
@@ -524,7 +528,7 @@ pub fn why_asked(why: NbkWhyAsked, name: &str, other: &str, own_node: bool) -> S
     let server = name_server("The server", own_node);
     let found = match why {
         NbkWhyAsked::NewContact => return String::new(),
-        NbkWhyAsked::ChainBroken => format!("{server} shows that another app used the notebook of {name}."),
+        NbkWhyAsked::ChainBroken => format!("Another app seems to have used the notebook of {name}."),
         NbkWhyAsked::ChainEnded => format!("{server} shows that {name} closed the notebook."),
         NbkWhyAsked::OtherChain => format!("{server} does not show that this card comes from the notebook of {name}."),
         NbkWhyAsked::WithoutProof => format!("This card has no sender proof, and the one you have of {name} has it."),
@@ -590,6 +594,15 @@ pub fn not_accepted(why: NbkNotAccepted) -> NbkNotice {
     }
 }
 
+/// Instead of [`not_accepted`], with the name on the card. It names no server.
+pub fn card_waits(name: &str) -> NbkNotice {
+    let waits = not_accepted(NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock });
+    if name.is_empty() {
+        return waits;
+    }
+    NbkNotice { text: format!("The name written on the card is “{name}”. {}", waits.text), ..waits }
+}
+
 /// Instead of [`not_accepted`]: the owner's own node answered, and cannot find what is not of an own
 /// notebook.
 pub fn node_cannot_find_card(still_building: bool) -> NbkNotice {
@@ -648,6 +661,15 @@ pub fn card_behind_note(what: &NbkLooked, text: &str) -> String {
 // --- contacts ---
 
 pub const COMPARE_WORDS: &str = "Compare words";
+/// On the page of a contact. The words of a notebook that has ended help with nothing: its card is not
+/// used any more.
+pub fn compare_words(compared: NbkCompared, chain: NbkContactChain) -> &'static str {
+    match compared {
+        NbkCompared::NotCompared if chain != NbkContactChain::Ended => COMPARE_WORDS,
+        NbkCompared::NotCompared | NbkCompared::Compared | NbkCompared::NoContact => "",
+    }
+}
+
 pub const REMOVE_CONTACT: &str = "Remove contact";
 pub const LOOK_AT_NEW_CARD: &str = "Add their new card…";
 
@@ -661,7 +683,7 @@ pub fn compared(compared: NbkCompared, name: &str) -> String {
     }
 }
 
-/// The server is named before the name of a person is in the text.
+/// No server is named in a text with the name of a person. What is known only from it is said to look so.
 pub fn contact_chain(chain: NbkContactChain, name: &str, own_node: bool) -> String {
     let said = match chain {
         NbkContactChain::NotChecked => "Not checked yet.",
@@ -670,7 +692,7 @@ pub fn contact_chain(chain: NbkContactChain, name: &str, own_node: bool) -> Stri
         NbkContactChain::NotRecorded => "The server shows another card or none in its transaction. Ask for the card again.",
         NbkContactChain::ServerContradictsItself => "Not checked. The server’s answers do not fit together.",
         NbkContactChain::Broken => return format!("New notes from {name} cannot be checked. Ask {name} for the new card."),
-        NbkContactChain::Ended => "The server shows this notebook as closed. Ask for the card of another one.",
+        NbkContactChain::Ended => return format!("This notebook looks closed. Ask {name} for the card of another one."),
     };
     name_server(said, own_node)
 }
@@ -1055,12 +1077,17 @@ pub fn not_known_text(notebooks: u32) -> String {
 
 pub const RECEIVED_WARNING: &str = "Moving them shows everyone that these addresses belong to the same person.";
 pub const RECEIVED_CARD: &str = "Your contacts then need your new card. Old notes stay readable.";
+const RECEIVED_CARD_LATER: &str = "You can make your new card when all parts are moved. Your contacts then need it. Old notes stay readable.";
 const RECEIVED_LATER: &str = "The sats stay yours and are counted in this notebook. You can move them later, when there are more or fees are lower.";
 
 pub fn received(state: NbkReceived, notebook: &str, notes: Option<u32>, sum: Option<u64>) -> (&'static str, String) {
     let came = match notes.zip(sum) {
+        // What one payment can move, and not all that came.
+        Some((n, sum)) if matches!(state, NbkReceived::CanMove { more: 1.. }) => {
+            format!("{} of the notes you received in “{notebook}” came with {} together.", commas(n.into()), sats(sum))
+        }
         Some((1, n)) => format!("1 note you received in “{notebook}” came with {}.", sats(n)),
-        Some((many, n)) => format!("{many} notes you received in “{notebook}” came with {} together.", sats(n)),
+        Some((many, n)) => format!("{} notes you received in “{notebook}” came with {} together.", commas(many.into()), sats(n)),
         None => format!("How many sats came with notes in “{notebook}” is not known yet."),
     };
     match state {
@@ -1069,23 +1096,59 @@ pub fn received(state: NbkReceived, notebook: &str, notes: Option<u32>, sum: Opt
             ("Move the sats from received notes?", format!("{came} You can move them in with the rest of its bitcoin."))
         }
         NbkReceived::TooSmall => ("Too small to move now", format!("{came} Moving so little would cost most of it or more.")),
-        NbkReceived::Nothing => ("Nothing to move", format!("No sats lie on the contact card of “{notebook}”.")),
+        NbkReceived::Nothing => ("Nothing to move", format!("No sats from received notes are left to move in “{notebook}”.")),
         NbkReceived::Refused => ("", String::new()),
     }
 }
 
 pub fn received_detail(state: NbkReceived) -> &'static str {
     match state {
-        NbkReceived::CanMove { .. } => RECEIVED_CARD,
+        NbkReceived::CanMove { more: 0 } => RECEIVED_CARD,
+        NbkReceived::CanMove { .. } => RECEIVED_CARD_LATER,
         NbkReceived::TooSmall => RECEIVED_LATER,
         NbkReceived::NotAsked | NbkReceived::Nothing | NbkReceived::Refused => "",
     }
 }
 
+/// The sum before the review. Each amount is about the payment that comes now.
+pub fn received_lines(state: NbkReceived, sum: Option<u64>, fee: Option<u64>, added: Option<u64>) -> Vec<NbkSumLine> {
+    let NbkReceived::CanMove { more } = state else { return Vec::new() };
+    let mut first = sum_line(NbkSum::FromReceived, sum);
+    if more > 0 {
+        first.label = "From the first part".into();
+    }
+    vec![first, sum_line(NbkSum::NetworkFee, fee), sum_line(NbkSum::AddedToTheRest, added)]
+}
+
+/// Under that sum.
+pub fn received_steps(state: NbkReceived) -> String {
+    match state {
+        NbkReceived::CanMove { more: more @ 1.. } => {
+            format!("This is the first of about {} payments. Each has its own network fee.", commas(u64::from(more) + 1))
+        }
+        NbkReceived::CanMove { more: 0 } | NbkReceived::NotAsked | NbkReceived::TooSmall | NbkReceived::Nothing | NbkReceived::Refused => String::new(),
+    }
+}
+
+/// `NbkAsk::PayAgain` on this page. `of_moves`: all that was lost only moved bitcoin inside the notebook.
+/// Else nothing says that there was a move before.
+pub fn move_again(of_moves: bool) -> NbkQuestion {
+    let (text, label) = match of_moves {
+        true => ("An earlier move seems lost, but it may still arrive. If you move again, both could go through.", "Move again"),
+        false => ("An earlier transaction seems lost, but it may still arrive. If you move the sats now, both could go through.", "Move anyway"),
+    };
+    let mut asked = NbkQuestion { text: text.into(), ..question(NbkAsk::PayAgain, &[]) };
+    for button in asked.answers.iter_mut().filter(|button| button.answer == NbkAnswer::PayAgain) {
+        button.label = label.into();
+    }
+    asked
+}
+
 /// The button that goes on, and the one that leaves.
 pub fn received_buttons(state: NbkReceived) -> (&'static str, &'static str) {
     match state {
-        NbkReceived::CanMove { .. } => ("Move and make a new card", "Not now"),
+        NbkReceived::CanMove { more: 0 } => ("Move and make a new card", "Not now"),
+        NbkReceived::CanMove { .. } => ("Move the first part", "Not now"),
         NbkReceived::NotAsked | NbkReceived::TooSmall | NbkReceived::Nothing | NbkReceived::Refused => ("", "OK"),
     }
 }

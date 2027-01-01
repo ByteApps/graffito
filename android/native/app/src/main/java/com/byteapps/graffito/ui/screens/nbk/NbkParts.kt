@@ -87,7 +87,10 @@ internal fun NbkWarningLine(text: String, icon: ImageVector = Icons.Filled.Warni
     }
 }
 
-/** The tinted card of something to look at: its title, what it says, and what can be done. */
+/**
+ * The tinted card of something to look at: its title, what it says, and what can be done. Without a title the icon stands beside what it says.
+ * The room above and below it is that of the page: a list that has none puts [IN_A_LIST] around it.
+ */
 @Composable
 internal fun NbkCardBox(
     title: String,
@@ -97,18 +100,24 @@ internal fun NbkCardBox(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
-        modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 8.dp),
+        modifier.fillMaxWidth().padding(horizontal = screenMargin()),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (icon != null || title.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (title.isEmpty() && icon != null) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            icon()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        } else Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (title.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 icon?.invoke()
-                if (title.isNotEmpty()) Text(title, Modifier.weight(1f), style = titleStyle)
+                Text(title, Modifier.weight(1f), style = titleStyle)
             }
             content()
         }
     }
 }
+
+/** The room of a [NbkCardBox] in a list whose items have none between them. */
+internal val IN_A_LIST = Modifier.padding(vertical = 8.dp)
 
 /** For a line that is full of names: a long one breaks at a syllable, and no line is left short for it. */
 internal fun TextStyle.forNames() = copy(hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph)

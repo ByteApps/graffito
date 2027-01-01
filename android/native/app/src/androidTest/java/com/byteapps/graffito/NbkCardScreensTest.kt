@@ -139,7 +139,10 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         s.show(v.own { it.copy(question = nbkNoCardQuestion()) })
         rule.onNodeWithText("This card is not shared").assertExists()
         assertEquals(0, s.count(Ids.NBK_SAVE_CARD_FILE) + s.count(Ids.NBK_RECORD_CARD))
+        node(Ids.NBK_OWN_CARD).assertIsDisplayed()
         s.tap(tag(Ids.NBK_OWN_CARD) and hasText("Is this my card?"), NbkAction.OwnCard)
+        assertLastIsFree(tag(Ids.NBK_GO_BACK))
+        s.tapSending(tag(Ids.NBK_GO_BACK) and hasText("Back to notebook"), Action.Ui(UiAction.NavBack))
     }
 
     /** "Try again" asks for what is missing: a look at the notebook alone would leave the page as it is. */
@@ -311,6 +314,46 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         assertTrue("${s.actions()}", s.actions().isEmpty())
     }
 
+    /** An amount is one piece, beside its label or whole under it, and nothing of it is cut off. */
+    @Test fun anAmountIsNeverBroken() {
+        for (name in listOf("nbk-received-sats", "nbk-received-sats-more-steps")) {
+            val r = launch(name).cards.received
+            has(r.intro); has(r.stepsText); has(r.moveButton)
+            assertEquals(name, 3, r.lines.size)
+            for ((n, line) in r.lines.withIndex()) {
+                s.reach(tag(Ids.nbkCostLine(n)))
+                fun laidOut(text: String) = rule.onNode(hasText(text) and hasAnyAncestor(tag(Ids.nbkCostLine(n))), useUnmergedTree = true).fetchSemanticsNode()
+                val (label, amount) = laidOut(line.label) to laidOut(line.amount)
+                val found = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                amount.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(found)
+                assertEquals("$name: ${line.amount} is broken", 1, found.single().lineCount)
+                // `hasVisualOverflow` is also true of a line that was measured wider than it is drawn.
+                val drawn = found.single().getLineRight(0) - found.single().getLineLeft(0)
+                assertTrue("$name: ${line.amount} is cut off, $drawn in ${amount.size}", drawn <= amount.size.width + 1f)
+                // In its line, and not in what of it is on the screen: a long page is scrolled.
+                val row = node(Ids.nbkCostLine(n)).fetchSemanticsNode()
+                val (right, bottom) = amount.positionInRoot.x + amount.size.width to amount.positionInRoot.y + amount.size.height
+                assertTrue("$name: ${line.amount} leaves its line", right <= row.positionInRoot.x + row.size.width + 1f && bottom <= row.positionInRoot.y + row.size.height + 1f)
+                val (l, a) = label.positionInRoot to amount.positionInRoot
+                val beside = a.x >= l.x + label.size.width && a.y < l.y + label.size.height
+                assertTrue("$name: ${line.amount} at $a, ${line.label} at $l", beside || a.y >= l.y + label.size.height && a.x == l.x)
+            }
+        }
+    }
+
+    /** A box stands as far from the next one as from the sum. */
+    @Test fun theBoxesStandEquallyFarApart() {
+        val r = launch("nbk-received-sats").cards.received
+        val px = rule.density.density
+        fun box(text: String): androidx.compose.ui.semantics.SemanticsNode = rule.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode()
+        s.reach(hasText(r.detail))
+        val (sum, warning, detail) = Triple(node(Ids.NBK_COST).fetchSemanticsNode(), box(r.warning), box(r.detail))
+        // The text stands 16 dp inside its box, and the tag of the sum is on its margin.
+        val first = (warning.positionInRoot.y - 16 * px) - (sum.positionInRoot.y + sum.size.height)
+        val second = (detail.positionInRoot.y - 16 * px) - (warning.positionInRoot.y + warning.size.height + 16 * px)
+        assertEquals("between the sum and a box, and between two boxes", first, second, 1.5f)
+    }
+
     /** Where nothing can be moved there is the reason and one way, and no button to move. */
     @Test fun receivedSatsThatStay() {
         for (name in listOf("too-small", "nothing")) {
@@ -323,7 +366,6 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         val waits = launch("nbk-received-sats-wait-for-a-block")
         has(waits.cards.received.refusedNotice.title); has(waits.cards.received.refusedNotice.text)
         assertEquals(0, s.count(Ids.NBK_MOVE_RECEIVED))
-        has(launch("nbk-received-sats-more-steps").cards.received.title)
         has(launch("nbk-received-sats-not-asked").cards.received.title)
         assertEquals("no amount and no button before the server answered", 0, s.count(Ids.NBK_MOVE_RECEIVED) + s.count(Ids.NBK_COST))
         launch(waits.copy(notebook = s.fixture("nbk-notebook-locked").notebook).received { it.copy(name = "") })
@@ -331,6 +373,7 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         // A lost one that could still arrive is asked about before another is made.
         val again = launch("nbk-received-sats-pay-again")
         has(again.cards.received.payAgain.text)
+        rule.onNode(tag(Ids.nbkAnswer(1)) and hasText("Move again")).assertExists()
         s.tap(tag(Ids.nbkAnswer(1)), NbkAction.Answer("", NbkAsk.PAY_AGAIN, NbkAnswer.PAY_AGAIN))
     }
 

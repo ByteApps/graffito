@@ -4077,7 +4077,8 @@ public struct NbkAddContactView: Equatable, Hashable {
      */
     public var fields: NbkFields
     /**
-     * The pasted card or link.
+     * The pasted card or link, or the card of a file as a link. It goes back in `NbkAction::CardText` to
+     * check the same card again.
      */
     public var cardText: Secret
     public var looked: NbkLooked
@@ -4156,7 +4157,8 @@ public struct NbkAddContactView: Equatable, Hashable {
          * `Clear` comes with both fields empty: see [`Self::lock`].
          */fields: NbkFields, 
         /**
-         * The pasted card or link.
+         * The pasted card or link, or the card of a file as a link. It goes back in `NbkAction::CardText` to
+         * check the same card again.
          */cardText: Secret, looked: NbkLooked, title: String, text: String, 
         /**
          * The id of the card that is on the page, 64 hex digits (its hash). NEVER the card itself, its
@@ -5725,6 +5727,10 @@ public struct NbkContactView: Equatable, Hashable {
      * "Words not compared. …" The doubt is first.
      */
     public var comparedText: String
+    /**
+     * Empty: not offered, and `CompareWords` does nothing here. So it is when the notebook of the card has
+     * ended.
+     */
     public var compareButton: String
     public var cardHasProof: Bool
     /**
@@ -5783,7 +5789,11 @@ public struct NbkContactView: Equatable, Hashable {
          */name: Secret, compared: NbkCompared, 
         /**
          * "Words not compared. …" The doubt is first.
-         */comparedText: String, compareButton: String, cardHasProof: Bool, 
+         */comparedText: String, 
+        /**
+         * Empty: not offered, and `CompareWords` does nothing here. So it is when the notebook of the card has
+         * ended.
+         */compareButton: String, cardHasProof: Bool, 
         /**
          * The newest card has another name than the contact. A proposal: the name stays until the owner
          * changes it. Empty: none.
@@ -8179,7 +8189,7 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
     public var warning: String
     public var detail: String
     /**
-     * "Move and make a new card". Opens the review. Empty: not offered.
+     * "Move and make a new card", or "Move the first part". Opens the review. Empty: not offered.
      */
     public var moveButton: String
     /**
@@ -8193,9 +8203,13 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
      */
     public var canMove: Bool
     /**
-     * As on [`NbkCloseView`].
+     * As on [`NbkCloseView`], in the words of this page.
      */
     public var payAgain: NbkQuestion
+    /**
+     * Under `lines`: that they are about the first of several payments. Empty: one moves all.
+     */
+    public var stepsText: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8210,7 +8224,7 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
          * What it shows to everybody.
          */warning: String, detail: String, 
         /**
-         * "Move and make a new card". Opens the review. Empty: not offered.
+         * "Move and make a new card", or "Move the first part". Opens the review. Empty: not offered.
          */moveButton: String, 
         /**
          * "Not now", or "OK" when there is nothing to do. It leaves all as it is, and is back.
@@ -8219,8 +8233,11 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
          * While it is false `MoveReceived` does nothing: a question is open, or the review is being made.
          */canMove: Bool, 
         /**
-         * As on [`NbkCloseView`].
-         */payAgain: NbkQuestion) {
+         * As on [`NbkCloseView`], in the words of this page.
+         */payAgain: NbkQuestion, 
+        /**
+         * Under `lines`: that they are about the first of several payments. Empty: one moves all.
+         */stepsText: String) {
         self.number = number
         self.name = name
         self.state = state
@@ -8240,6 +8257,7 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
         self.refusedNotice = refusedNotice
         self.canMove = canMove
         self.payAgain = payAgain
+        self.stepsText = stepsText
     }
 
     
@@ -8276,7 +8294,8 @@ public struct FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer {
                 refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
                 canMove: FfiConverterBool.read(from: &buf), 
-                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf)
+                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf), 
+                stepsText: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8300,6 +8319,7 @@ public struct FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer {
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterBool.write(value.canMove, into: &buf)
         FfiConverterTypeNbkQuestion.write(value.payAgain, into: &buf)
+        FfiConverterString.write(value.stepsText, into: &buf)
     }
 }
 
@@ -18056,7 +18076,8 @@ public enum NbkAction: Equatable, Hashable {
     case addContactCard(UInt32?
     )
     /**
-     * The pasted, typed or scanned card or link, whole. It is looked at and nothing is added.
+     * The pasted, typed or scanned card or link, whole. It is looked at and nothing is added. Empty: the
+     * card on the page is dropped, and another one can be given.
      */
     case cardText(Secret
     )
@@ -25559,6 +25580,10 @@ public enum NbkUnfinished: Equatable, Hashable {
     case notFound
     case noAnswer
     case wrongAnswer
+    /**
+     * The card itself is in no block. `NbkAddContactView::notice` has its name. Only "check again" and "add
+     * another card" (`NbkAction::CardText`, empty) are offered, and no field for a card.
+     */
     case waitsForABlock
     case chainNotChecked
     case chainWaits

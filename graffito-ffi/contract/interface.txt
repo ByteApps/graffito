@@ -622,6 +622,7 @@ record NbkReceivedSatsView
   refused_notice: NbkNotice
   can_move: bool
   pay_again: NbkQuestion
+  steps_text: String
 record NbkRecipient
   key: String
   person: Option<NbkPerson>

@@ -324,7 +324,7 @@ fn asks(name: &str, words: [&str; 8], whose: Option<NbkPerson>, why: NbkWhyAsked
         words_text: text::compare_with(&theirs),
         words_detail: text::words_detail(&theirs, known),
         buttons: vec![button(NbkAddAs::WordsMatch), button(NbkAddAs::WithoutComparing)],
-        without_text: text::without_comparing(&theirs),
+        without_text: if known { text::SECOND_WITHOUT_COMPARING.into() } else { text::without_comparing(&theirs) },
         leave_button: if known { text::DONT_ADD.into() } else { String::new() },
         ..Default::default()
     }
@@ -333,6 +333,7 @@ fn asks(name: &str, words: [&str; 8], whose: Option<NbkPerson>, why: NbkWhyAsked
 fn looked(what: NbkLooked) -> NbkAddContactView {
     let (title, body) = text::looked(&what, None, None);
     let notice = match what {
+        NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock } } => text::card_waits("Ana"),
         NbkLooked::NotAccepted { why } => text::not_accepted(why),
         _ => NbkNotice::default(),
     };
@@ -382,7 +383,7 @@ fn contact(name: &str, compared: NbkCompared, chain: NbkContactChain) -> NbkCont
         name: name.into(),
         compared,
         compared_text: text::compared(compared, name),
-        compare_button: if compared == NbkCompared::NotCompared { text::COMPARE_WORDS.into() } else { String::new() },
+        compare_button: text::compare_words(compared, chain).into(),
         card_has_proof: true,
         chain,
         chain_text: text::contact_chain(chain, name, false),
@@ -771,20 +772,13 @@ fn received(state: NbkReceived, notes: Option<u32>, amounts: Option<(u64, u64)>)
         sats: sum,
         fee,
         added,
-        lines: if moves {
-            vec![
-                text::sum_line(NbkSum::FromReceived, sum),
-                text::sum_line(NbkSum::NetworkFee, fee),
-                text::sum_line(NbkSum::AddedToTheRest, added),
-            ]
-        } else {
-            Vec::new()
-        },
+        lines: text::received_lines(state, sum, fee, added),
         warning: if moves { text::RECEIVED_WARNING.into() } else { String::new() },
         detail: text::received_detail(state).into(),
         move_button: go.into(),
         leave_button: leave.into(),
         can_move: moves,
+        steps_text: text::received_steps(state),
         ..Default::default()
     }
 }
@@ -799,10 +793,11 @@ fn received_state(name: &str) -> NbkReceivedSatsView {
         "not-asked" => received(NbkReceived::NotAsked, None, None),
         "pay-again" => NbkReceivedSatsView {
             can_move: false,
-            pay_again: write_text::question(NbkAsk::PayAgain, &[]),
+            pay_again: text::move_again(true),
             ..received(NbkReceived::CanMove { more: 0 }, Some(6), Some((900, 864)))
         },
-        "more-steps" => received(NbkReceived::CanMove { more: 2 }, Some(240), Some((29_000, 41_560))),
+        // As many as one payment takes (`MAX_INPUTS`), at 2 sat/vB.
+        "more-steps" => received(NbkReceived::CanMove { more: 2 }, Some(1_000), Some((136_100, 157_900))),
         "wait-for-a-block" => {
             let why = NbkRefused::WaitForABlock;
             NbkReceivedSatsView {

@@ -192,10 +192,10 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                 }
                 item("bitcoin") { BitcoinCard(view, offersAdd = view.canAddBitcoin && !blockAdds) { send(NbkAction.AddBitcoin) } }
                 if (!centred && !view.notice.isEmpty()) item("status") {
-                    NbkNoticeCard(view.notice, Ids.NBK_STATUS, wayOutTag(view.notice.wayOut, view.number), working) { wayOut(view.notice.wayOut) }
+                    Box(IN_A_LIST) { NbkNoticeCard(view.notice, Ids.NBK_STATUS, wayOutTag(view.notice.wayOut, view.number), working) { wayOut(view.notice.wayOut) } }
                 }
                 if (view.goneCards.isNotEmpty()) item("gone-cards") {
-                    NbkCardBox(view.goneCardsTitle) {
+                    NbkCardBox(view.goneCardsTitle, IN_A_LIST) {
                         NbkBody(view.goneCardsText)
                         for (card in view.goneCards) NbkBody(card.name.ifEmpty { "Contact card" })
                         val seen = view.goneCards.map { it.key }
@@ -204,7 +204,7 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                 }
                 if (view.missing.text.isNotEmpty()) item("missing") {
                     val missing = view.missing
-                    NbkCardBox(missing.title) {
+                    NbkCardBox(missing.title, IN_A_LIST) {
                         NbkBody(missing.text)
                         for (step in missing.stepLines) {
                             // Without a line Graffito no longer knows what it was.
@@ -222,7 +222,7 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                 }
                 itemsIndexed(view.waitsFor, key = { i, _ -> "waits-$i" }) { i, waits ->
                     val notice = waits.notice
-                    NbkNoticeCard(notice, Ids.nbkWaitsFor(i), wayOutTag(notice.wayOut, view.number)) { wayOut(notice.wayOut) }
+                    Box(IN_A_LIST) { NbkNoticeCard(notice, Ids.nbkWaitsFor(i), wayOutTag(notice.wayOut, view.number)) { wayOut(notice.wayOut) } }
                 }
                 itemsIndexed(view.waiting, key = { _, w -> "waiting-${w.id}" }) { _, waiting ->
                     WaitingCard(waiting, send) { givingUp = waiting }
@@ -296,7 +296,7 @@ internal fun PaidLines(paid: List<NbkPaid>) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WaitingCard(waiting: NbkWaiting, send: (NbkAction) -> Unit, onGiveUp: () -> Unit) {
-    NbkCardBox(waiting.whatLine, Modifier.testTag(Ids.nbkWaiting(waiting.id)), icon = {
+    NbkCardBox(waiting.whatLine, IN_A_LIST.testTag(Ids.nbkWaiting(waiting.id)), icon = {
         val line = with(LocalDensity.current) { MaterialTheme.typography.titleSmall.lineHeight.toDp() }
         Box(Modifier.height(line), contentAlignment = Alignment.Center) { NbkClock() }
     }) {
@@ -326,7 +326,7 @@ private fun LostSheet(view: NbkView, onClose: () -> Unit, onSeen: (List<String>)
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 if (title.isNotEmpty()) Text(title, Modifier.padding(horizontal = screenMargin(), vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-                for (lost in view.lost) NbkCardBox(lost.whatLine, Modifier.testTag(Ids.nbkLost(lost.id))) {
+                for (lost in view.lost) NbkCardBox(lost.whatLine, IN_A_LIST.testTag(Ids.nbkLost(lost.id))) {
                     PaidLines(lost.paid)
                     NbkBody(lost.text)
                 }

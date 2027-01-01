@@ -96,6 +96,7 @@ private fun ReceivedSatsPage(view: NbkReceivedSatsView, notebook: NbkView, dispa
             NbkHeadline(view.title, side)
             NbkLarge(view.intro, side)
             SumCard(view.lines)
+            if (view.stepsText.isNotEmpty()) NbkBody(view.stepsText, side)
             if (view.warning.isNotEmpty()) NbkInfoCard(view.warning, icon = Icons.Filled.Warning)
             if (view.stays.text.isNotEmpty()) NbkBody(view.stays.text, side)
             if (moves && view.detail.isNotEmpty()) NbkInfoCard(view.detail, icon = ContactCardIcon) else if (view.detail.isNotEmpty()) NbkLarge(view.detail, side)
@@ -105,7 +106,7 @@ private fun ReceivedSatsPage(view: NbkReceivedSatsView, notebook: NbkView, dispa
     if (!leaving) NbkAskQuestion(view.payAgain, "", send, pause = true)
 }
 
-/** The sum before the review, line by line; each amount is the shell's text. What is added to the rest stands below a line, as a total does. */
+/** The sum before the review, line by line; each amount is the shell's text, and never broken in two. What is added to the rest stands below a line, as a total does. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SumCard(lines: List<NbkSumLine>) {
@@ -115,13 +116,14 @@ private fun SumCard(lines: List<NbkSumLine>) {
             val total = line.sum == NbkSum.ADDED_TO_THE_REST
             if (total) HorizontalDivider()
             val weight = if (total) FontWeight.Bold else null
-            // The amount goes under its label where the two do not fit beside each other.
+            // The amount goes whole under its label where the two do not fit beside each other. Without a weight: one would give it what is left of the
+            // line, and break it there.
             FlowRow(Modifier.fillMaxWidth().testTag(Ids.nbkCostLine(n)).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     line.label, Modifier.padding(end = 16.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = weight,
                     color = if (total) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(line.amount, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = weight, textAlign = TextAlign.End)
+                Text(line.amount, style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
             }
         }
     }

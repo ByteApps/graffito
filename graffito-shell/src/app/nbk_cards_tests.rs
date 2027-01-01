@@ -966,6 +966,45 @@ fn a_look_that_ends_late_or_not_at_all_adds_nobody() {
     assert!(c.people().is_empty());
 }
 
+/// A card that waits for a block is named, however it came. The same one can be checked again, also without
+/// its file, and it can be dropped for another one. What is behind it in the page stays: for whom it is.
+#[test]
+fn a_card_that_waits_is_named_and_can_be_checked_again_or_dropped() {
+    const WAITS: NbkLooked = NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock } };
+    for came in ["pointer", "link", "file"] {
+        for whose in [None, Some(0)] {
+            let mut c = if whose.is_some() { knows_ana() } else { found() };
+            sats_for(&c.server, COPIER, 0);
+            let next = their_card(&c.server, COPIER, "Eve", RecordAs::Whole, 120);
+            c.server.has(next.clone(), None);
+            c.app.tap(NbkAction::AddContactCard(whose));
+            match came {
+                "pointer" => c.app.tap(NbkAction::CardText(CardPointer { network: Network::Regtest, txid: parsed(&next).txid() }.to_text().as_str().into())),
+                "link" => c.app.tap(NbkAction::CardText(placed(&next).to_link().as_str().into())),
+                _ => {
+                    c.host.next_pick_bytes(&placed(&next).to_file());
+                    c.app.tap(NbkAction::CardFile);
+                }
+            }
+            for _ in 0..2 {
+                c.until("a look", |c| c.a().looked != NbkLooked::Looking && c.still());
+                assert_eq!(c.a().looked, WAITS, "{came}");
+                assert!(c.a().notice.text.starts_with("The name written on the card is “Eve”."), "{came}: {}", c.a().notice.text);
+                assert!(!format!("{:?}", c.a()).contains("Eve") && !c.a().card_text.is_empty() && c.a().buttons.is_empty());
+                c.app.tap(NbkAction::CardText(c.a().card_text.as_str().into()));
+                assert_eq!(c.a().looked, NbkLooked::Looking);
+            }
+            c.until("a look", |c| c.a().looked != NbkLooked::Looking && c.still());
+            c.app.tap(NbkAction::CardText("".into()));
+            assert_eq!((c.a().looked.clone(), c.a().whose.as_ref().map(|person| person.contact)), (NbkLooked::NotAsked, whose));
+            assert!(c.a().card_text.is_empty() && c.a().notice.text.is_empty() && c.a().title == "Add contact");
+            c.server.has(next.clone(), Some(121));
+            c.pastes(&placed(&next).to_link());
+            assert_eq!(c.a().looked, NbkLooked::Asks, "{came}");
+        }
+    }
+}
+
 #[test]
 fn a_contact_that_the_disk_does_not_take_is_not_there() {
     let (mut c, link) = with_ana();
@@ -1122,8 +1161,17 @@ fn write_to_is_offered_exactly_while_a_private_note_can_be_sealed() {
         let is_over = matches!(chain, NotRecorded | Broken | Ended);
         assert_eq!((c.p().write_refused.is_empty(), c.p().can_get_private == Some(NbkHasCard::Yes)), (!is_over, !is_over), "{chain:?}");
         assert!(!is_over || !c.p().new_card_button.is_empty(), "{chain:?}: the button that takes its place");
-        if chain == Broken {
-            assert_eq!(c.p().chain_text, "New notes from Ana cannot be checked. Ask Ana for the new card.");
+        match chain {
+            Broken => assert_eq!(c.p().chain_text, "New notes from Ana cannot be checked. Ask Ana for the new card."),
+            Ended => assert_eq!(c.p().chain_text, "This notebook looks closed. Ask Ana for the card of another one."),
+            _ => {}
+        }
+        // The words of a notebook that has ended help with nothing.
+        assert_eq!(c.p().compare_button.is_empty(), chain == Ended, "{chain:?}");
+        c.app.tap(NbkAction::CompareWords(0));
+        assert_eq!(c.screen(), if chain == Ended { Route::NbkContact } else { Route::NbkCompare }, "{chain:?}");
+        if chain != Ended {
+            c.goes_back();
         }
         c.app.tap(NbkAction::WriteTo(0));
         assert_eq!(c.screen(), if is_over { Route::NbkContact } else { Route::NbkWrite }, "{chain:?}");
@@ -1988,7 +2036,7 @@ fn the_pages_of_cards_and_contacts_name_the_owners_node() {
     use crate::app::nbk_work::{CardLook, OwnCardPage};
     let link = with_ana().1; // one wallet at a time
     let mut people = knows_ana().app.st.keys.nbk.cards.people_for_tests();
-    (people.all[0].name, people.all[0].chain) = ("the server".into(), NbkContactChain::Ended);
+    (people.all[0].name, people.all[0].chain) = ("the server".into(), NbkContactChain::NotRecorded);
     for own in [true, false] {
         let (mut c, _node) = if own { let (c, node) = loading_node(); (c, Some(node)) } else { (found(), None) };
         let (is, is_not) = if own { ("our node", "he server") } else { ("he server", "our node") };
@@ -2038,12 +2086,17 @@ fn the_pages_of_cards_and_contacts_name_the_owners_node() {
         c.app.tap(NbkAction::CardText(link.as_str().into()));
         assert_eq!(c.a().text, "Checking that this card is on Bitcoin.", "no server is named, so none is named wrong");
         let of = turn(&mut c);
-        let why = NbkWhyAsked::ChainBroken;
-        let words = NbkCheckWords::default();
-        let asks = CardLook::Asks { card: [1; 32], name: "Ana".into(), proof: true, why, same_keys: false, words };
-        says(&mut c, News::CardLooked(of, Box::new(asks)));
         let start = if own { "Your node shows" } else { "The server shows" };
-        assert_eq!(c.a().why_text, format!("{start} that another app used the notebook of the server. Compare the words before you use it."));
+        for (why, said) in [
+            (NbkWhyAsked::ChainEnded, format!("{start} that the server closed the notebook.")),
+            (NbkWhyAsked::ChainBroken, "Another app seems to have used the notebook of the server.".into()),
+        ] {
+            let asks = CardLook::Asks { card: [1; 32], name: "Ana".into(), proof: true, why, same_keys: false, words: NbkCheckWords::default() };
+            says(&mut c, News::CardLooked(of, Box::new(asks)));
+            assert_eq!(c.a().why_text, format!("{said} Compare the words before you use it."));
+        }
+        says(&mut c, News::CardLooked(of, Box::new(CardLook::Waits { name: "the server".into() })));
+        assert!(c.a().notice.text.starts_with("The name written on the card is “the server”."), "{}", c.a().notice.text);
         let not = CardLook::NotAccepted(NbkNotAccepted::Unfinished { why: NbkUnfinished::NotFound });
         says(&mut c, News::CardLooked(of, Box::new(not)));
         named(&c.a().notice.text);

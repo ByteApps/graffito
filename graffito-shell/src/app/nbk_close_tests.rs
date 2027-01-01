@@ -1023,6 +1023,8 @@ fn received_sats_that_cannot_be_moved_say_why() {
     let page = state(vec![]);
     assert_eq!((page.state, page.notes), (NbkReceived::Nothing, Some(0)));
     assert_eq!((page.move_button.as_str(), page.leave_button.as_str()), ("", "OK"));
+    // They may have been moved before.
+    assert!(page.intro.starts_with("No sats from received notes are left to move in “"), "{}", page.intro);
     let page = state(vec![(pays(1, mailbox(0), 100), Some(101)), (pays(2, mailbox(0), 90), Some(101))]);
     assert_eq!((page.state, page.notes, page.sats), (NbkReceived::TooSmall, Some(2), Some(190)));
     let page = state(vec![(pays(1, mailbox(0), 6_000), None)]);
@@ -1046,6 +1048,64 @@ fn a_loss_is_asked_about_before_received_sats_are_moved() {
     c.answers(NbkAsk::PayAgain, NbkAnswer::PayAgain);
     c.until("the review", |c| c.on() == Route::NbkStepReview && c.still());
     c.sends_it();
+}
+
+/// The question says "again" only if what is lost was a move. Of a lost note the words leave it open.
+#[test]
+fn a_lost_move_is_asked_about_as_a_move() {
+    for was_a_move in [true, false] {
+        let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+        if was_a_move {
+            c.opens_received();
+            c.makes(NbkAction::MoveReceived);
+            c.server.takes(Takes::NoAnswer { has_it: false });
+            let moved = c.step_review().review.id.clone();
+            c.app.tap(NbkAction::SendStep(moved.clone()));
+            c.until("an answer", |c| !matches!(c.app.st.view.nbk_sent.state, NbkSending::Sending | NbkSending::Nothing));
+            c.quiet();
+            c.until("all is done", Case::still);
+            c.server.takes(Takes::Yes);
+            c.goes_home();
+            c.does(NbkAction::GiveUp(moved.clone()));
+            assert_eq!(c.lost().len(), 1, "{:?}", c.page().waiting);
+            c.does(NbkAction::ToldOfLost(vec![moved]));
+        } else {
+            c.loses_one();
+        }
+        c.opens_received();
+        c.does(NbkAction::MoveReceived);
+        let asked = c.re().pay_again.clone();
+        assert_eq!(asked.ask, NbkAsk::PayAgain, "{:?}", c.re());
+        let (starts, button) = if was_a_move { ("An earlier move seems lost", "Move again") } else { ("An earlier transaction seems lost", "Move anyway") };
+        assert!(asked.text.starts_with(starts) && asked.text.contains("it may still arrive"), "{}", asked.text);
+        assert!(asked.text.ends_with("both could go through."), "{}", asked.text);
+        assert_eq!((asked.answers[1].answer, asked.answers[1].label.as_str()), (NbkAnswer::PayAgain, button));
+        // The other pages pay, and say so.
+        c.goes_home();
+        c.closes_to(&stranger(7).0);
+        c.does(NbkAction::ReviewClose);
+        assert_eq!(c.cl().pay_again.answers[1].label, "Pay again");
+    }
+}
+
+/// One payment takes a thousand coins. With more, all on the page is about the first one, and says so.
+#[test]
+fn more_received_sats_than_one_payment_moves_are_called_a_part() {
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    c.opens_received();
+    let one = c.re().clone();
+    assert!(one.steps_text.is_empty() && one.lines[0].label == "From received notes" && one.move_button == "Move and make a new card");
+    let said = crate::app::nbk_work::Estimated { coins: 1_000, spent: 294_000, fee: 136_100, arrives: 157_900, more: 2, ..Default::default() };
+    c.app.st.keys.nbk.cards.estimates_for_tests(said);
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    let page = c.re().clone();
+    assert_eq!((page.state, page.notes, page.can_move), (NbkReceived::CanMove { more: 2 }, Some(1_000), true));
+    assert_eq!(page.steps_text, "This is the first of about 3 payments. Each has its own network fee.");
+    assert!(page.intro.starts_with("1,000 of the notes you received in “"), "{}", page.intro);
+    assert_eq!((page.lines[0].label.as_str(), page.lines[0].amount.as_str()), ("From the first part", "294,000 sats"));
+    assert_eq!(page.move_button, "Move the first part");
+    assert!(page.detail.starts_with("You can make your new card when all parts are moved."));
 }
 
 /// A high fee is asked about on the review of this page too, and "no" is back on it.

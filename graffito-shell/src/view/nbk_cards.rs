@@ -673,6 +673,8 @@ pub enum NbkUnfinished {
     NotFound,
     NoAnswer,
     WrongAnswer,
+    /// The card itself is in no block. `NbkAddContactView::notice` has its name. Only "check again" and "add
+    /// another card" (`NbkAction::CardText`, empty) are offered, and no field for a card.
     WaitsForABlock,
     ChainNotChecked,
     ChainWaits,
@@ -729,7 +731,8 @@ pub struct NbkAddContactView {
     pub whose: Option<NbkPerson>,
     /// `Clear` comes with both fields empty: see [`Self::lock`].
     pub fields: NbkFields,
-    /// The pasted card or link.
+    /// The pasted card or link, or the card of a file as a link. It goes back in `NbkAction::CardText` to
+    /// check the same card again.
     pub card_text: Secret,
     pub looked: NbkLooked,
     pub title: String,
@@ -835,6 +838,8 @@ pub struct NbkContactView {
     pub compared: NbkCompared,
     /// "Words not compared. …" The doubt is first.
     pub compared_text: String,
+    /// Empty: not offered, and `CompareWords` does nothing here. So it is when the notebook of the card has
+    /// ended.
     pub compare_button: String,
     pub card_has_proof: bool,
     /// The newest card has another name than the contact. A proposal: the name stays until the owner
@@ -1411,7 +1416,7 @@ pub struct NbkReceivedSatsView {
     /// What it shows to everybody.
     pub warning: String,
     pub detail: String,
-    /// "Move and make a new card". Opens the review. Empty: not offered.
+    /// "Move and make a new card", or "Move the first part". Opens the review. Empty: not offered.
     pub move_button: String,
     /// "Not now", or "OK" when there is nothing to do. It leaves all as it is, and is back.
     pub leave_button: String,
@@ -1419,12 +1424,14 @@ pub struct NbkReceivedSatsView {
     pub refused_notice: NbkNotice,
     /// While it is false `MoveReceived` does nothing: a question is open, or the review is being made.
     pub can_move: bool,
-    /// As on [`NbkCloseView`].
+    /// As on [`NbkCloseView`], in the words of this page.
     pub pay_again: NbkQuestion,
+    /// Under `lines`: that they are about the first of several payments. Empty: one moves all.
+    pub steps_text: String,
 }
 debug_withholds!(NbkReceivedSatsView {
     number, name, state, title, intro, notes, sats, fee, added, lines, stays, warning, detail, move_button, leave_button, refused,
-    can_move, pay_again;
+    can_move, pay_again, steps_text;
     ;
     refused_notice
 });
