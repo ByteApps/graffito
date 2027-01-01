@@ -628,6 +628,90 @@ fn a_picked_sender_is_only_the_owners_word() {
     assert_eq!(c.row(&id).from_line, "Picked by you: Ana");
 }
 
+impl Case {
+    fn picks(&mut self, id: &str, contact: u32) {
+        self.app.tap(NbkAction::PickSender(id.into(), true));
+        assert!(self.n().picking);
+        self.app.tap(NbkAction::MarkFrom(id.into(), contact));
+        assert!(!self.n().picking);
+    }
+
+    fn picked(&self, id: &str) -> String {
+        match self.row(id).by_you {
+            NbkByYou::Picked { person } => person.name,
+            _ => String::new(),
+        }
+    }
+}
+
+/// Ana and Ben are contacts, and somebody else wrote two notes.
+fn two_to_pick_from() -> (Case, String, String) {
+    let mut c = knows_ana();
+    sats_for(&c.server, COPIER, 0);
+    let first = public_note(&c.server, COPIER, "It is me", Some(103));
+    let second = public_note(&c.server, COPIER, "Me again", Some(104));
+    c.shows();
+    c.does(NbkAction::Refresh);
+    let mut people = c.app.st.keys.nbk.cards.people_for_tests();
+    let mut ben = people.all[0].clone();
+    (ben.number, ben.name, ben.hash, ben.cards) = (1, "Ben".into(), [2; 32], vec![[2; 32]]);
+    people.all.push(ben);
+    c.app.st.people_said(people);
+    c.reads(&second);
+    c.reads(&first);
+    (c, first, second)
+}
+
+/// The owner picks again, and goes on to the next note, while the first mark is still being saved.
+#[test]
+fn the_last_choice_of_a_sender_is_saved_for_each_note() {
+    let (mut c, first, second) = two_to_pick_from();
+    let open = c.open();
+    let disk = hold_disk();
+    c.picks(&first, 0);
+    c.until("it waits for the disk", |_| open.waits_for_the_disk());
+    c.picks(&first, 0);
+    c.picks(&first, 1);
+    c.goes_back();
+    c.app.tap(NbkAction::OpenNote(second.clone()));
+    c.picks(&second, 1);
+    c.picks(&second, 0);
+    assert_eq!((c.picked(&first), c.picked(&second)), (String::new(), String::new()), "nothing is shown before it is saved");
+    drop((disk, open));
+    c.until("all is saved", Case::still);
+    assert_eq!((c.picked(&first), c.picked(&second)), ("Ben".into(), "Ana".into()));
+    assert!(c.app.st.keys.nbk.marks.is_empty());
+    // It is what the book has: taking one back leaves the other.
+    c.notes(NbkAction::Unmark(second.clone()));
+    assert_eq!((c.picked(&first), c.picked(&second)), ("Ben".into(), String::new()));
+}
+
+/// Those that wait when the lock comes are not saved, not even after the next unlock.
+#[test]
+fn a_choice_that_waits_ends_with_a_lock() {
+    let (mut c, first, second) = two_to_pick_from();
+    let file = c.book_file();
+    let open = c.open();
+    let disk = hold_disk();
+    c.picks(&first, 0);
+    c.until("it waits for the disk", |_| open.waits_for_the_disk());
+    c.picks(&first, 1);
+    c.goes_back();
+    c.app.tap(NbkAction::OpenNote(second.clone()));
+    c.picks(&second, 0);
+    assert_eq!(c.app.st.keys.nbk.marks.len(), 2);
+    c.leaves();
+    assert!(c.app.st.keys.nbk.marks.is_empty());
+    drop(disk);
+    c.until("no key is left", |_| open.kept() == Some(0));
+    assert!(c.book_file() == file);
+    drop(open);
+    c.comes_back();
+    c.unlocks();
+    c.until("all is done", Case::still);
+    assert_eq!((c.picked(&first), c.picked(&second)), (String::new(), String::new()));
+}
+
 /// A mark names a card. "Verified" is said only while the note names whoever has it, now or before.
 #[test]
 fn a_mark_never_moves_to_another_person() {

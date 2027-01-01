@@ -1499,6 +1499,80 @@ fn a_made_up_block_does_not_hide_a_true_one() {
     }
 }
 
+/// The server that the app comes with names other blocks at each look, for a real payment and for many that
+/// it made up. The book does not grow with that, and the true block that it named before still counts at a
+/// server of the owner that is behind.
+#[test]
+fn a_server_that_names_other_blocks_at_each_look_does_not_fill_the_book() {
+    let (mut c, gone) = Case::found_with_one_gone(false);
+    c.server.has(payment_to(0, 3), Some(107));
+    c.others_look();
+    let made_up: Vec<_> = (0..30u32).map(|n| {
+        let mut tx = payment_to(0, 3);
+        tx.input[0].previous_output.vout = 1_000 + n;
+        tx
+    }).collect();
+    let mut sizes = Vec::new();
+    for look in 0..12 {
+        // Below and above the true one, and no height twice.
+        for (n, tx) in made_up.iter().enumerate() {
+            let height = 1_000 + 100 * look + n as u64;
+            c.server.has(tx.clone(), Some(if n == 0 { 106 } else { height }));
+        }
+        c.server.has(payment(0), Some(50_000 + look));
+        c.server.says_it_ends_at(Some(60_000));
+        c.others_look();
+        let book = std::fs::read_to_string(c.path("nbk-book")).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&book[book.find('\n').unwrap()..]).unwrap();
+        sizes.push((saved["claims"].as_array().unwrap().len(), book.len()));
+        if look % 4 == 3 { c.locks_and_unlocks() }
+    }
+    let bytes = sizes[6..].iter().map(|(_, bytes)| *bytes);
+    assert!(sizes[6..].iter().all(|(claims, _)| *claims == 65), "{sizes:?}");
+    assert!(bytes.clone().max().unwrap() - bytes.min().unwrap() < 100, "{sizes:?}");
+
+    // A server of the owner has none of it, and is behind.
+    c.server.says_it_ends_at(None);
+    c.server.has(payment(0), Some(100));
+    made_up.iter().chain([&payment_to(0, 3)]).for_each(|tx| c.server.lacks(tx));
+    for _ in 0..2 {
+        c.server.ends_at(Some(105));
+        c.does(NbkAction::SearchAgain(0));
+        assert!(!c.offers(&gone));
+        c.locks_and_unlocks();
+    }
+    c.server.ends_at(Some(105 + 2016));
+    c.does(NbkAction::SearchAgain(0));
+    assert!(c.offers(&gone), "at the latest when the chain has grown so far");
+}
+
+/// Somebody else wrote the book meanwhile, with a claim about a payment whose block is known here as a
+/// lower one. It counts from then on, also in what is written next.
+#[test]
+fn a_claim_in_a_book_that_was_read_again_counts() {
+    let (mut c, gone) = Case::found_with_one_gone(false);
+    c.server.has(payment_to(0, 3), Some(107));
+    c.others_look();
+    let theirs = std::fs::read(c.path("nbk-book")).unwrap();
+    c.server.has(payment_to(0, 3), Some(103));
+    c.does(NbkAction::SearchAgain(0));
+    c.server.lacks(&payment_to(0, 3));
+    c.server.ends_at(Some(105));
+    c.does(NbkAction::SearchAgain(0));
+    assert!(c.offers(&gone), "a server of the owner named the lower block");
+    std::fs::write(c.path("nbk-book"), theirs).unwrap();
+    // Something new, so that the book has to be written.
+    c.server.has(payment_to(0, 4), Some(104));
+    for _ in 0..2 {
+        c.does(NbkAction::SearchAgain(0));
+        assert!(!c.offers(&gone));
+        c.locks_and_unlocks();
+    }
+    c.server.ends_at(Some(107));
+    c.does(NbkAction::SearchAgain(0));
+    assert!(c.offers(&gone));
+}
+
 /// The server that the app comes with names the block of the highest payment above the end of its own
 /// chain. That block is not saved, and the one that was saved stays.
 #[test]

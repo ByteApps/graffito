@@ -295,7 +295,21 @@ impl State {
         let Some(page) = &mut nbk.note else { return };
         page.picking = false;
         if let (number, Some(id)) = (page.number, id_of(&page.id)) {
-            self.act(number, Given::Mark(id, mark));
+            nbk.marks.insert((number, id), mark); // in the place of an earlier choice that still waits
+            self.save_marks(number);
+        }
+    }
+
+    /// One after the other: the next one when this one has ended. A lock drops those that wait.
+    pub(super) fn save_marks(&mut self, number: u32) {
+        let nbk = &mut self.keys.nbk;
+        if nbk.doing.contains(&Act { number, what: What::Mark }) {
+            return;
+        }
+        let Some(note) = nbk.marks.keys().find(|(of, _)| *of == number).copied() else { return };
+        let Some(mark) = nbk.marks.remove(&note) else { return };
+        if !self.act(number, Given::Mark(note.1, mark)) {
+            self.view.ui.status = text::MARK_NOT_SAVED.into();
         }
     }
 

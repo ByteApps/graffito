@@ -24,7 +24,7 @@ use app_core::notebook_state::{
 };
 use app_core::notebook_store::{
     Answer, Book, Contacts, Files, Index, IndexRow, Missing, Opened, Read, Restoring, SeenBlock, SeenBlocks, Slot,
-    StoreError, WhyRestore,
+    StoreError, WhyRestore, OF_NOBODY,
 };
 use app_core::notes_core::note_format::card::Card;
 use app_core::notes_core::note_format::own_cards::OwnCards;
@@ -343,16 +343,9 @@ struct Held {
 struct Named {
     /// The last word of a server of the owner.
     chosen: Option<u64>,
-    /// Of any other server since then, or nobody knows of which. All of them: one that is made up must
-    /// not hide one that is true.
+    /// Claims: what any other server says on top of that since then, or nobody knows which one. Not only
+    /// the last or the highest: one that is made up must not hide one that is true.
     others: BTreeSet<u64>,
-}
-
-impl Named {
-    /// What the other servers say on top of that.
-    fn claims(&self) -> impl Iterator<Item = u64> + '_ {
-        self.others.iter().copied().filter(|height| Some(*height) > self.chosen)
-    }
 }
 
 /// The block of each transaction of the notebook that a server named since the unlock, those of the
@@ -366,10 +359,16 @@ impl Named {
 /// After a reorganisation a transaction can be in a lower block or in none. The first is named by the
 /// next server. In the second case the way out is shut only until the new chain is as long as the old
 /// one was: it is a height and not a certain block that a server has to have.
+///
+/// There are at most [`CLAIMS`] claims, and one of [`OF_NOBODY`]: [`Self::keeps_few`].
 #[derive(Default)]
 struct Blocks(BTreeMap<Txid, Named>);
 
-/// How far a claim ([`Named::claims`]) can be above the end of the chain of a server of the owner and
+/// How many claims are kept as they were named, here and in the book. A server can name other blocks at
+/// each look, for ever.
+const CLAIMS: usize = 64;
+
+/// How far a claim ([`Named::others`]) can be above the end of the chain of a server of the owner and
 /// still count there: about two weeks of blocks. Below that this server can be the one that is behind,
 /// and a claim that was made up ends when the chain has grown so far. What is higher counts for nothing
 /// there and goes: a server can name any height, and it would shut the way out for good. The price: a
@@ -388,9 +387,47 @@ impl Blocks {
         let named = self.0.entry(of).or_default();
         if chosen {
             *named = Named { chosen: Some(height), others: BTreeSet::new() };
-        } else {
+        } else if Some(height) > named.chosen {
             named.others.insert(height);
         }
+    }
+
+    /// The highest [`CLAIMS`] claims stay as they are. In the place of all others there is one, as high as
+    /// the highest of them, so a server that lacks what one of them says lacks that height too. It must
+    /// protect until then, whatever is said later of the transactions that it stands for: it is of
+    /// nobody, no server can name another block for it, and it is never dropped, only lowered
+    /// ([`Self::drops_made_up`]).
+    ///
+    /// The price is paid only after so many claims, and is what one made-up claim costs anyway: at a server
+    /// of the owner the way out can be shut until its chain has [`AHEAD`] more blocks. With true claims it
+    /// is nothing: these are the oldest ones.
+    fn keeps_few(&mut self) {
+        let mut claims: Vec<(u64, Txid)> = self.claims().filter(|(_, of)| *of != OF_NOBODY).collect();
+        claims.sort_unstable();
+        claims.truncate(claims.len().saturating_sub(CLAIMS));
+        let Some((highest, _)) = claims.last().copied() else { return };
+        for (height, of) in claims {
+            self.0.entry(of).and_modify(|named| { named.others.remove(&height); });
+        }
+        let nobody = self.0.entry(OF_NOBODY).or_default();
+        nobody.others = nobody.others.last().copied().max(Some(highest)).into_iter().collect();
+        self.0.retain(|_, named| named.chosen.is_some() || !named.others.is_empty());
+    }
+
+    fn claims(&self) -> impl Iterator<Item = (u64, Txid)> + '_ {
+        self.0.iter().flat_map(|(of, named)| named.others.iter().map(|height| (*height, *of)))
+    }
+
+    /// The book was read again, and somebody else wrote it: what it says comes to what is known here, and
+    /// takes nothing away. Of two last words of a server of the owner the higher one counts.
+    fn joins(&mut self, saved: &SeenBlocks) {
+        if let Some(SeenBlock { height, of }) = saved.chosen {
+            let named = self.0.entry(of).or_default();
+            named.chosen = named.chosen.max(Some(height));
+            named.others.retain(|claim| Some(*claim) > named.chosen);
+        }
+        saved.claims.iter().for_each(|claim| self.saw(claim.of, claim.height, false));
+        self.keeps_few();
     }
 
     /// `last` is the scan before `now`: nobody knows any more which server it is of. A quick look
@@ -408,18 +445,24 @@ impl Blocks {
         for (id, height) in now.transactions.iter().filter_map(|(id, t)| Some((*id, t.height?))) {
             self.saw(id, height, chosen && (whole || before(&id) != Some(height)));
         }
+        // Not before: this server can have said of one that `last` has that it is in another block.
+        self.keeps_few();
     }
 
-    /// At a server of the owner: the claims that count for nothing there are gone, also for the book.
-    /// Whether there were any.
+    /// At a server of the owner: the claims that count for nothing there are gone, also for the book. The
+    /// one of [`OF_NOBODY`] can stand for a lower one that does count, so it only gets as low as the
+    /// highest that can. Whether there were any.
     fn drops_made_up(&mut self, server: &Server<'_>) -> bool {
         // It is asked only if there is a claim above all that a server of the owner named.
-        let highest = self.0.values().flat_map(Named::claims).max();
+        let highest = self.claims().map(|(height, _)| height).max();
         if !server.chosen || highest <= self.0.values().filter_map(|named| named.chosen).max() {
             return false;
         }
         let Some(end) = (server.height)().filter(|end| highest.is_some_and(|claim| is_made_up(claim, *end))) else { return false };
-        self.0.retain(|_, named| {
+        self.0.retain(|of, named| {
+            if *of == OF_NOBODY {
+                named.others = named.others.iter().map(|claim| (*claim).min(end.saturating_add(AHEAD))).collect();
+            }
             named.others.retain(|claim| !is_made_up(*claim, end));
             named.chosen.is_some() || !named.others.is_empty()
         });
@@ -432,11 +475,11 @@ impl Blocks {
     /// ([`Self::saw`], [`Self::drops_made_up`]). After [`Self::saw_all`], which has the saved ones.
     fn to_save(&self, saved: &SeenBlocks, tip: impl FnOnce() -> Result<u64, Error>) -> Result<SeenBlocks, Error> {
         let both = |to: u64| {
-            // All of them, also a lower one or two in one block: a server can name one only to have it go
-            // later, and what it hid until then would be lost.
+            // All that are here, also a lower one or two in one block: a server can name one only to have it
+            // go later, and what it hid until then would be lost. The one of nobody always: what it stands
+            // for can be lower than the end.
             let known: BTreeSet<_> = saved.claims.iter().map(|b| (b.height, b.of)).collect();
-            let claims = self.0.iter().flat_map(|(id, named)| named.claims().map(|height| (height, *id)));
-            let claims: BTreeSet<_> = claims.filter(|b| b.0 <= to || known.contains(b)).collect();
+            let claims: BTreeSet<_> = self.claims().filter(|b| b.0 <= to || b.1 == OF_NOBODY || known.contains(b)).collect();
             // A height above the end of a chain can be in the place of the saved one here.
             let stays = saved.chosen.filter(|saved| self.0.get(&saved.of).and_then(|named| named.chosen) >= Some(saved.height));
             let chosen = self.0.iter().filter_map(|(id, named)| Some(SeenBlock { height: named.chosen?, of: *id }));
@@ -450,10 +493,9 @@ impl Blocks {
     /// Whether the server has all of them, so that it can say that something is not there.
     fn are_all_on(&self, server: &Server<'_>) -> bool {
         let Some(end) = (server.height)() else { return false };
-        self.0.values().all(|named| {
-            let claims = named.claims().filter(|claim| !(server.chosen && is_made_up(*claim, end)));
-            named.chosen.into_iter().chain(claims).all(|height| height <= end)
-        })
+        let counts = |(claim, of): &(u64, Txid)| *of == OF_NOBODY || !(server.chosen && is_made_up(*claim, end));
+        let claims = self.claims().filter(counts).map(|(claim, _)| claim);
+        self.0.values().filter_map(|named| named.chosen).chain(claims).all(|height| height <= end)
     }
 }
 
@@ -1335,6 +1377,9 @@ impl Held {
         let FromDisk { book, scan, slot } = FromDisk::read(files, &self.keys, &self.own)?;
         (self.book, self.scan, self.slot, self.session) = (book, scan, slot, Session::new(&self.keys));
         (self.not_there, self.state, self.ready, self.searched) = (NotThere::default(), None, None, false);
+        if let HeldBook::Good(book) = &self.book {
+            self.blocks.joins(book.highest_blocks());
+        }
         Ok(())
     }
 
@@ -1387,6 +1432,7 @@ fn answers<T: Transport>(
             blocks.saw(*id, at.height.into(), server.chosen);
         }
     }
+    blocks.keeps_few();
     // Before it is asked who spent the coins: it can get the blocks meanwhile.
     let can_lack = places.contains(&TxPlace::NotKnown) && blocks.are_all_on(server);
     let chain = Chain { net, tip: net.tip_height()?, scan, before, can_lack };
@@ -1720,5 +1766,171 @@ fn a_card_that_was_not_stored_is_not_all_that_was_found() {
     }
     for why in [CardsNotKnown::Store(StoreError::Busy), CardsNotKnown::LacksOne, CardsNotKnown::NoAnswer(NoAnswer::ScanIncomplete)] {
         assert!(!has_all_found(&CardList::NotKnown(why), &ended));
+    }
+}
+
+#[cfg(test)]
+mod blocks_tests {
+    use super::*;
+
+    const TRUE: Txid = [255; 32];
+
+    fn id(n: u64) -> Txid {
+        let mut id = [1; 32];
+        id[..8].copy_from_slice(&n.to_le_bytes());
+        id
+    }
+
+    /// A server whose chain ends there.
+    fn at<R>(end: u64, chosen: bool, asks: impl FnOnce(&Server<'_>) -> R) -> R {
+        static NET: std::sync::OnceLock<ChainClient<AnyTransport>> = std::sync::OnceLock::new();
+        let net = NET.get_or_init(|| crate::app::pending::open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap());
+        asks(&Server {
+            net, watch: &|_| Ok(()), searches: &|| false, height: &|| Some(end),
+            searched_whole: &|_| Ok(true), no_index: &|| None, own_node: chosen, chosen,
+        })
+    }
+
+    fn saves(blocks: &Blocks, saved: &SeenBlocks, tip: u64) -> SeenBlocks {
+        let Ok(now) = blocks.to_save(saved, || Ok(tip)) else { panic!() };
+        now
+    }
+
+    /// What a new unlock has of it.
+    fn opens(saved: &SeenBlocks) -> Blocks {
+        let mut blocks = Blocks::default();
+        blocks.joins(saved);
+        blocks
+    }
+
+    /// The owner looks with the end of a chain there: whether something can count as not there.
+    fn shows_gone(blocks: &mut Blocks, end: u64) -> bool {
+        at(end, true, |server| { blocks.drops_made_up(server); blocks.are_all_on(server) })
+    }
+
+    /// However often a server names other blocks, also for transactions that it made up.
+    #[test]
+    fn a_server_cannot_have_more_claims_kept_than_so_many() {
+        let (mut blocks, mut saved) = (Blocks::default(), SeenBlocks::default());
+        blocks.saw(TRUE, 1_000, false);
+        for look in 0..3_000 {
+            blocks.saw(id(look), 2_000 + look * 7, false);
+            blocks.saw(id(look % 3), 900 - look % 700, false);
+            blocks.keeps_few();
+            saved = saves(&blocks, &saved, 1_000_000);
+            assert!(blocks.claims().count() <= CLAIMS + 1 && blocks.0.len() <= CLAIMS + 1 && saved.claims.len() <= CLAIMS + 1);
+        }
+        assert_eq!(saved.claims.len(), CLAIMS + 1);
+        for mut blocks in [opens(&saved), blocks] {
+            assert_eq!(saves(&blocks, &saved, 0), saved, "nothing is lost with a lock");
+            assert!(!shows_gone(&mut blocks, 999));
+        }
+    }
+
+    /// The true claim is one of those that others stand for. It protects also after a server of the owner
+    /// has named other blocks for all that the other server used, and at a chain that is far behind first.
+    #[test]
+    fn a_claim_that_others_stand_for_still_protects() {
+        let above = |n: u64| 1_001 + n;
+        for (what, first, invented) in [("close", None, 1_001), ("too high at first", Some(900), 2_950), ("no chain has it", None, 1_000_000_000)] {
+            let mut blocks = Blocks::default();
+            blocks.saw(id(9_999), 990, false);
+            blocks.saw(TRUE, 1_000, false);
+            (0..2 * CLAIMS as u64).for_each(|n| blocks.saw(id(n), invented - 1_001 + above(n), false));
+            blocks.keeps_few();
+            assert!(!blocks.0.contains_key(&TRUE), "{what}: it is not kept itself");
+            // The server names no end of a chain above them.
+            let mut blocks = opens(&saves(&blocks, &SeenBlocks::default(), 995));
+            if let Some(end) = first {
+                assert!(!shows_gone(&mut blocks, end), "{what}");
+            }
+            (0..2 * CLAIMS as u64).for_each(|n| blocks.saw(id(n), 500, true));
+            for end in [980, 989, 990, 995, 999] {
+                assert!(!shows_gone(&mut blocks, end), "{what}: {end}");
+            }
+            // It ends with a chain that has grown by so much, whatever was made up.
+            assert!(shows_gone(&mut blocks, 999 + AHEAD), "{what}");
+        }
+    }
+
+    /// Up to so many nothing changes: each one goes by itself.
+    #[test]
+    fn a_few_claims_are_kept_as_they_were_named() {
+        let mut blocks = Blocks::default();
+        (0..CLAIMS as u64).for_each(|n| blocks.saw(id(n), 1_000 + n, false));
+        blocks.keeps_few();
+        assert_eq!((blocks.claims().count(), blocks.0.contains_key(&OF_NOBODY)), (CLAIMS, false));
+        (0..CLAIMS as u64).for_each(|n| blocks.saw(id(n), 1_000, true));
+        assert!(blocks.claims().count() == 0 && shows_gone(&mut blocks, 1_000));
+        blocks.saw(id(0), 999, false);
+        assert_eq!(blocks.0[&id(0)].others.len(), 0, "a lower one says nothing, and is not kept");
+    }
+
+    /// Beside one that keeps every claim: where that one shows nothing as gone, neither does this one.
+    #[test]
+    fn the_bound_never_opens_a_way_out() {
+        let mut state = 7u64;
+        let mut any = |below: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % below
+        };
+        let mut stood_for = 0;
+        for round in 0..300 {
+            let (mut all, mut few) = (Blocks::default(), Blocks::default());
+            let (mut all_saved, mut few_saved) = (SeenBlocks::default(), SeenBlocks::default());
+            for _ in 0..60 {
+                let (what, near) = (any(12), any(6_000));
+                match what {
+                    0..=5 => {
+                        for _ in 0..any(40) {
+                            let (of, height) = (id(any(150)), near + any(300));
+                            [&mut all, &mut few].into_iter().for_each(|blocks| blocks.saw(of, height, false));
+                        }
+                        few.keeps_few();
+                    }
+                    6 | 7 => {
+                        for _ in 0..any(20) {
+                            let (of, height) = (id(any(150)), any(2_000));
+                            [&mut all, &mut few].into_iter().for_each(|blocks| blocks.saw(of, height, true));
+                        }
+                    }
+                    8 => {
+                        at(near, true, |server| [&mut all, &mut few].into_iter().for_each(|blocks| { blocks.drops_made_up(server); }));
+                    }
+                    9 | 10 => {
+                        (all_saved, few_saved) = (saves(&all, &all_saved, near), saves(&few, &few_saved, near));
+                        assert!(few_saved.claims.len() <= CLAIMS + 1);
+                    }
+                    _ => {
+                        (all_saved, few_saved) = (saves(&all, &all_saved, near), saves(&few, &few_saved, near));
+                        // By hand: `joins` would bound the first one too.
+                        all = Blocks::default();
+                        all_saved.chosen.iter().for_each(|block| all.saw(block.of, block.height, true));
+                        all_saved.claims.iter().for_each(|block| all.saw(block.of, block.height, false));
+                        few = opens(&few_saved);
+                    }
+                }
+                stood_for += usize::from(few.0.contains_key(&OF_NOBODY));
+                for (end, chosen) in [(near, true), (near + 50, false), (any(6_300), true), (any(6_300), false)] {
+                    let gone = |blocks: &Blocks| at(end, chosen, |server| blocks.are_all_on(server));
+                    assert!(gone(&all) || !gone(&few), "round {round}: {end} {chosen}");
+                }
+            }
+        }
+        assert!(stood_for > 1_000, "{stood_for}");
+    }
+
+    /// What somebody else wrote comes to what is known, and takes nothing of it away.
+    #[test]
+    fn a_book_that_was_read_again_only_adds() {
+        let block = |height, of| SeenBlock { height, of };
+        let mut blocks = Blocks::default();
+        blocks.saw(TRUE, 103, true);
+        blocks.saw(id(1), 104, false);
+        blocks.joins(&SeenBlocks { chosen: Some(block(101, TRUE)), claims: vec![block(107, TRUE), block(105, id(1)), block(102, TRUE)] });
+        assert_eq!(blocks.0[&TRUE].chosen, Some(103));
+        assert_eq!(blocks.claims().collect::<BTreeSet<_>>(), [(104, id(1)), (105, id(1)), (107, TRUE)].into());
+        blocks.joins(&SeenBlocks { chosen: Some(block(107, TRUE)), claims: Vec::new() });
+        assert_eq!((blocks.0[&TRUE].chosen, blocks.0[&TRUE].others.len()), (Some(107), 0));
     }
 }

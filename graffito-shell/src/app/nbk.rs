@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use app_core::chain::{AnyTransport, ChainClient, NoIndex};
 use app_core::notebook_account::Notebook;
+use app_core::notes_core::note_format::card::CardHash;
 use app_core::notes_core::note_format::parse::Txid;
 
 use super::nbk_facts::{set_row_status, set_status, Facts};
@@ -89,6 +90,9 @@ pub(in crate::app) struct Notebooks {
     no_new: Option<NbkWhyNoNew>,
     /// Asked for on the disk and not ended.
     doing: BTreeSet<Act>,
+    /// The last word of the owner on who sent a note, by notebook and note, while an earlier mark in that
+    /// notebook is being saved. By the card, as in [`Given::Mark`].
+    marks: BTreeMap<(u32, Txid), Option<(bool, CardHash)>>,
     /// The notebook of the open page.
     shown: Option<u32>,
     /// Its page is on the screen, as the views were filled last. Only then the opened private texts
@@ -154,6 +158,7 @@ impl Notebooks {
         self.again.clear();
         self.waiting.clear();
         self.doing.clear();
+        self.marks.clear();
         self.write.close();
         self.cards.close();
         if let Some(note) = &mut self.note {
@@ -719,6 +724,9 @@ impl State {
                 let again = nbk.adding.as_ref().is_some_and(|adding| adding.again && adding.number == act.number);
                 if act.what == What::Address && again && self.asks_for_address(act.number) {
                     self.ask_for_address();
+                }
+                if act.what == What::Mark {
+                    self.save_marks(act.number);
                 }
             }
             News::Failed(number, status) => nbk.set_status(number, status),

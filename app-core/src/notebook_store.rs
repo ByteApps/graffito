@@ -846,9 +846,13 @@ pub struct SeenBlock {
     pub of: Txid,
 }
 
+/// [`SeenBlock::of`] of a claim that stands for claims of several transactions. None has this id.
+pub const OF_NOBODY: Txid = [0; 32];
+
 /// The highest one that a server of the owner named, and what any other server named: those are only
 /// claims, and none of them takes the place of the first. There can be more than one, from the highest
-/// down: one that is made up must not hide one that is true.
+/// down: one that is made up must not hide one that is true. How many there can be is for the caller to
+/// bound, who puts one of [`OF_NOBODY`] in the place of the others.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SeenBlocks {
     pub chosen: Option<SeenBlock>,
