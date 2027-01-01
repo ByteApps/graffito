@@ -12,9 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +45,7 @@ import com.byteapps.graffito.RedactedSecret
 import com.byteapps.graffito.ui.LocalOverlaySecurity
 import com.byteapps.graffito.ui.WithSensitiveToolbar
 import com.byteapps.graffito.ui.screens.ActionGuard
+import com.byteapps.graffito.ui.screens.DialogText
 import com.byteapps.graffito.ui.screens.PinnedBar
 import com.byteapps.graffito.ui.screens.QUESTION_PAUSE_MS
 import com.byteapps.graffito.ui.screens.screenMargin
@@ -158,7 +157,7 @@ internal fun NbkAnswers(about: Any, title: String, text: String, lines: List<Str
         properties = DialogProperties(dismissOnClickOutside = outside, securePolicy = LocalOverlaySecurity.current.policy()),
         title = { Text(title) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DialogText {
                 if (notice != null && !notice.isEmpty()) {
                     Text(notice.title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
                     Text(notice.text)

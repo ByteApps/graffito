@@ -505,10 +505,12 @@ pub struct NbkRecordCardView {
     /// beside it. Asked after `question`, before anything is signed, and answered with
     /// `NbkAction::Answer` and an empty id, as on the page of writing.
     pub pay_again: NbkQuestion,
+    /// As [`NbkCardSettingsView::move_received_button`], after a review that was refused for it.
+    pub move_received_button: String,
 }
 debug_withholds!(NbkRecordCardView {
     number, name, which, form, title, intro, what_you_get, fields, card_name, sender_proof, about, cost_line,
-    review_button, can_review, refused, question, pay_again;
+    review_button, can_review, refused, question, pay_again, move_received_button;
     permanent;
     refused_notice
 });
@@ -566,10 +568,13 @@ pub struct NbkCardSettingsView {
     pub refused: Option<NbkNoCard>,
     pub refused_notice: NbkNotice,
     pub question: NbkCardQuestion,
+    /// "Move received sats…": the next card waits for that. It opens `Route::NbkReceivedSats` with
+    /// `NbkAction::ReceivedSats`. Empty: it does not wait for it, or it is not known.
+    pub move_received_button: String,
 }
 debug_withholds!(NbkCardSettingsView {
     number, name, sender_proof, proof_text, card_has_proof, about, about_per_note, cost_text, record_first, new_card_text,
-    new_card_button, can_make_card, refused, question;
+    new_card_button, can_make_card, refused, question, move_received_button;
     ;
     record_first_notice, refused_notice
 });
@@ -767,9 +772,9 @@ pub struct NbkAddContactView {
     pub notice: NbkNotice,
 }
 debug_withholds!(NbkAddContactView {
-    whose, fields, card_text, looked, title, card, card_has_proof, why, same_keys, same_name, contact_name, words,
+    whose, fields, card_text, looked, card, card_has_proof, why, same_keys, same_name, contact_name, words,
     words_title, buttons, leave_button;
-    text, card_name, why_text, same_name_text, contact_name_note, words_text, words_detail, without_text;
+    title, text, card_name, why_text, same_name_text, contact_name_note, words_text, words_detail, without_text;
     notice
 });
 
@@ -854,11 +859,14 @@ pub struct NbkContactView {
     pub remove_button: String,
     pub notice: NbkNotice,
     pub question: NbkContactQuestion,
+    /// Beside `write_button`, why it does nothing now: no private note is sealed for the card in use.
+    /// Empty: it can be tapped.
+    pub write_refused: String,
 }
 debug_withholds!(NbkContactView {
-    person, fields, name, compared, compare_button, card_has_proof, chain, chain_text, stopped, not_taken, other,
+    person, fields, name, compared, compare_button, card_has_proof, chain, stopped, not_taken, other,
     new_card_button, can_get_private, remove_button, question;
-    compared_text, proposed_name, proposed_name_text, write_button;
+    compared_text, chain_text, proposed_name, proposed_name_text, write_button, write_refused;
     stopped_notice, notice
 });
 

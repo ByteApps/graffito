@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
@@ -51,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.MainButton
 import com.byteapps.graffito.ui.ScheduleIcon
+import com.byteapps.graffito.ui.screens.DialogText
 import com.byteapps.graffito.ui.screens.screenMargin
 import com.byteapps.graffito.ui.secureDialogProperties
 import uniffi.graffito_shell.NbkNotice
@@ -174,7 +173,7 @@ internal fun NbkQuestionDialog(
         onDismissRequest = onDismiss,
         properties = secureDialogProperties(),
         title = if (title.isEmpty()) null else ({ Text(title) }),
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text) } },
+        text = { DialogText { Text(text) } },
         confirmButton = {
             TextButton(
                 onConfirm, Modifier.heightIn(min = 48.dp).testTag(tag),
@@ -241,7 +240,7 @@ internal fun NbkNameDialog(
         properties = secureDialogProperties(),
         title = { Text(title) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DialogText {
                 if (text.isNotEmpty()) Text(text)
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }

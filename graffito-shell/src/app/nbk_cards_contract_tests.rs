@@ -542,7 +542,7 @@ fn a_refused_next_card_stops_all_and_accuses_nobody() {
         texts.push(said);
     }
     assert_eq!(text::not_taken(None, "Ana", ""), text::not_taken(Some(NbkNotTaken::StoppedBefore), "Ana", ""));
-    let copied = text::looked(&NbkLooked::OfContact { person: person(1) }, None).1;
+    let copied = text::looked(&NbkLooked::OfContact { person: person(1) }, None, None).1;
     assert!(copied.contains("can’t say which") && copied.contains("remove Person 1"));
 }
 
@@ -605,7 +605,7 @@ fn every_reason_against_a_given_card_has_a_text() {
 fn every_chain_has_its_words() {
     use engine::{ContactChain as C, Stands};
     let all = [C::Checked, C::Waiting, C::NotChecked, C::NotRecorded, C::ServerContradictsItself, C::Broken, C::Ended];
-    let mut said: Vec<_> = all.map(|c| text::contact_chain(contact_chain(c))).to_vec();
+    let mut said: Vec<_> = all.map(|c| text::contact_chain(contact_chain(c), "Ana", false)).to_vec();
     assert!(said[0].is_empty() && said[1..].iter().all(|t| !t.is_empty()));
     said.dedup();
     assert_eq!(said.len(), 7);
@@ -790,6 +790,8 @@ fn no_page_of_cards_or_closing_speaks_of_writing_a_note() {
     let of_later = [
         "contacts could not check a note by the present one.", "contacts could not check a note by the old one.",
         "your next note opens it again.", "does not say that your notes carry a sender proof",
+        // Where the sats are from, and not what the owner does.
+        "the sats that came with notes",
     ];
     let whys = [
         Y::SentNotFound, Y::TwoSpends, Y::SignatureWrong, Y::OrderNotKnown, Y::ScanIncomplete, Y::ChainEnded, Y::ChainBroken,
@@ -850,7 +852,7 @@ fn no_page_of_cards_or_closing_speaks_of_writing_a_note() {
 /// is never hidden behind the state of a chain.
 #[test]
 fn a_doubt_about_a_person_stays_and_a_server_is_named() {
-    let takes = |compared| text::looked(&NbkLooked::Takes { person: person(1), compared }, None).1;
+    let takes = |compared| text::looked(&NbkLooked::Takes { person: person(1), compared }, None, None).1;
     assert!(takes(NbkCompared::Compared).contains("compare the words again"));
     for never in [NbkCompared::NotCompared, NbkCompared::NoContact] {
         assert!(takes(never).starts_with("Words not compared.") && !takes(never).contains("again"));
@@ -868,7 +870,7 @@ fn a_doubt_about_a_person_stays_and_a_server_is_named() {
         }
     }
     let ended = [
-        text::contact_chain(NbkContactChain::Ended).to_string(), text::own_chain(NbkStands::Ended, false), text::own_chain(NbkStands::Broken, false),
+        text::contact_chain(NbkContactChain::Ended, "Ana", false), text::own_chain(NbkStands::Ended, false), text::own_chain(NbkStands::Broken, false),
         text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainEnded }), text::why_asked(NbkWhyAsked::ChainEnded, "Ana", "", false),
         text::own_chain(NbkStands::PassedOn, true), text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainBroken }),
         crate::copy::notebooks::from_detail(&NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), &NbkByYou::Nothing),

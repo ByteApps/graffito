@@ -128,18 +128,18 @@ impl Strings {
         self.card_question(question);
         let NbkRecordCardView {
             number: _, name, which: _, form: _, title, intro, what_you_get, fields: _, card_name, sender_proof: _, about: _, cost_line,
-            permanent, review_button, can_review: _, refused: _, refused_notice, question, pay_again,
+            permanent, review_button, can_review: _, refused: _, refused_notice, question, pay_again, move_received_button,
         } = &*v.nbk_record_card;
-        self.rest([name, title, intro, &card_name.as_str().to_string(), cost_line, permanent, review_button]);
+        self.rest([name, title, intro, &card_name.as_str().to_string(), cost_line, permanent, review_button, move_received_button]);
         self.rest.extend(what_you_get.iter().cloned());
         self.notice(refused_notice);
         self.question(pay_again);
         self.card_question(question);
         let NbkCardSettingsView {
             number: _, name, sender_proof: _, proof_text, card_has_proof: _, about: _, about_per_note: _, cost_text, record_first: _,
-            record_first_notice, new_card_text, new_card_button, can_make_card: _, refused: _, refused_notice, question,
+            record_first_notice, new_card_text, new_card_button, can_make_card: _, refused: _, refused_notice, question, move_received_button,
         } = &*v.nbk_card_settings;
-        self.rest([name, proof_text, cost_text, new_card_text, new_card_button]);
+        self.rest([name, proof_text, cost_text, new_card_text, new_card_button, move_received_button]);
         self.notice(record_first_notice);
         self.notice(refused_notice);
         self.card_question(question);
@@ -175,11 +175,11 @@ impl Strings {
         let NbkContactView {
             person, fields: _, name, compared: _, compared_text, compare_button, card_has_proof: _, proposed_name, proposed_name_text,
             chain: _, chain_text, stopped: _, not_taken: _, other, stopped_notice, new_card_button, can_get_private: _, write_button,
-            remove_button, notice, question,
+            remove_button, notice, question, write_refused,
         } = &*v.nbk_contact;
         person.iter().chain(other).for_each(|p| self.person(p));
         self.rest([&name.as_str().to_string(), compared_text, compare_button, proposed_name, proposed_name_text, chain_text]);
-        self.rest([new_card_button, write_button, remove_button]);
+        self.rest([new_card_button, write_button, remove_button, write_refused]);
         self.notice(stopped_notice);
         self.notice(notice);
         let NbkContactQuestion { ask: _, title, text, answers } = question;

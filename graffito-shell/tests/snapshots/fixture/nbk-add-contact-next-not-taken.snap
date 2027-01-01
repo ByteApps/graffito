@@ -1555,6 +1555,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        move_received_button: "",
         permanent_len: 0,
         refused_notice: NbkNotice {
             title: "",
@@ -1584,6 +1585,7 @@ Views {
             cards_len: 0,
             answers: [],
         },
+        move_received_button: "",
         record_first_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1617,7 +1619,6 @@ Views {
         fields: Typing,
         card_text: <redacted, 0 bytes>,
         looked: Asks,
-        title: "Add contact",
         card: "add85fdd642a902f117db103d0601ac04ff958c5548befcfafc59da2021ed9e6",
         card_has_proof: Some(
             true,
@@ -1648,7 +1649,8 @@ Views {
             },
         ],
         leave_button: "",
-        text_len: 28,
+        title_len: 11,
+        text_len: 53,
         card_name_len: 3,
         why_text_len: 272,
         same_name_text_len: 0,
@@ -1671,7 +1673,6 @@ Views {
         compare_button: "",
         card_has_proof: false,
         chain: NotChecked,
-        chain_text: "",
         stopped: false,
         not_taken: None,
         other: None,
@@ -1685,9 +1686,11 @@ Views {
             text_len: 0,
         },
         compared_text_len: 0,
+        chain_text_len: 0,
         proposed_name_len: 0,
         proposed_name_text_len: 0,
         write_button_len: 0,
+        write_refused_len: 0,
         stopped_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1934,7 +1937,7 @@ note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
 words: stone violin harbor mountain mushroom rocket island velvet / "These eight words are not a recovery phrase."
-says: "You received a contact card."
+says: "You received a new contact card for your contact Ana."
 says: "Ana"
 says: "The next card of Ana was not accepted: the card of Ben names the same next card. One of the two has copied the other, or both are the same notebook. Graffito can’t say which. The card you have stays in use, and nothing new is taken over until you accept a card yourself."
 says: "Ask Ana for the check words on their card, in person or by phone. Compare them with these:"

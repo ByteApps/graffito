@@ -91,6 +91,7 @@ import com.byteapps.graffito.ui.screens.QrZoomDialog
 import uniffi.graffito_shell.ActivityAction
 import uniffi.graffito_shell.HomeAction
 import uniffi.graffito_shell.ModalsAction
+import uniffi.graffito_shell.NbkReceivedSatsView
 import uniffi.graffito_shell.NoteAction
 import uniffi.graffito_shell.NotebooksAction
 import com.byteapps.graffito.ui.screens.AccountPickerScreen
@@ -225,6 +226,7 @@ data class ScreenViews(
     val nbkAddContact: NbkAddContactView,
     val nbkContact: NbkContactView,
     val nbkCompare: NbkCompareView,
+    val nbkReceivedSats: NbkReceivedSatsView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
     /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
@@ -299,7 +301,7 @@ data class ScreenViews(
                 app.compose(), app.change(), app.payFrom(), app.confirm(), app.coins(), app.sweep(), app.exportPsbt(), app.fundingWalletScreen(), app.privateKeys(), app.quantumKeys(),
                 app.nbkList(), app.nbk(), app.nbkAddBitcoin(),
                 app.nbkWrite(), app.nbkReview(), app.nbkSent(), app.nbkFaster(), app.nbkContacts(),
-                app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare(),
+                app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare(), app.nbkReceivedSats(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -748,7 +750,7 @@ fun GraffitoContent(
                 // The shell goes to these only with its own switch for the new notebooks on.
                 in NBK_ROUTES -> NbkScreens(
                     r, views.ui.status, views.nbkList, views.nbk, views.nbkAddBitcoin, views.nbkWrite, views.nbkContacts, views.nbkReview, views.nbkSent, views.nbkFaster,
-                    NbkCardViews(views.nbkOwnCard, views.nbkRecordCard, views.nbkCardSettings, views.nbkStepReview, views.nbkAddContact, views.nbkContact, views.nbkCompare),
+                    NbkCardViews(views.nbkOwnCard, views.nbkRecordCard, views.nbkCardSettings, views.nbkStepReview, views.nbkAddContact, views.nbkContact, views.nbkCompare, views.nbkReceivedSats),
                     dispatch, sw, onShare = share,
                     // From the same snapshot as the views, so a page never takes the views after it left for its own.
                     leaving = r != route,

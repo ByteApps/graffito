@@ -179,7 +179,7 @@ impl Open {
     }
 
     /// `None`: the server names no fee that can be.
-    fn rate_now(&self, server: &Server<'_>) -> Result<Option<FeeRate>, Trouble> {
+    pub(super) fn rate_now(&self, server: &Server<'_>) -> Result<Option<FeeRate>, Trouble> {
         let [_, normal, _] = rates(&self.net(server).fee_rates().map_err(|why| self.failed(why))?);
         Ok(FeeRate::per_kvb(normal))
     }

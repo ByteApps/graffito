@@ -19,7 +19,7 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-own-card-restored", "nbk-own-card-record-first", "nbk-own-card-passed-on", "nbk-own-card-locked",
     "nbk-own-card-long",
     "nbk-record-card-first", "nbk-record-card-again", "nbk-record-card-gone-cards", "nbk-record-card-name-too-long",
-    "nbk-record-card-pay-first", "nbk-record-card-no-bitcoin", "nbk-record-card-locked",
+    "nbk-record-card-pay-first", "nbk-record-card-no-bitcoin", "nbk-record-card-locked", "nbk-record-card-sats-first",
     "nbk-card-settings-off", "nbk-card-settings-turn-off", "nbk-card-settings-after-restore",
     "nbk-card-settings-without-proof", "nbk-card-settings-sats-first",
     "nbk-contacts-empty", "nbk-contacts-long",
@@ -45,7 +45,7 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-step-review-end-address", "nbk-step-review-join", "nbk-step-review-received", "nbk-step-review-wrong",
     "nbk-bitcoin-not-known", "nbk-bitcoin-empty", "nbk-bitcoin-long",
     "nbk-received-sats-too-small", "nbk-received-sats-nothing", "nbk-received-sats-more-steps",
-    "nbk-received-sats-wait-for-a-block",
+    "nbk-received-sats-wait-for-a-block", "nbk-received-sats-not-asked", "nbk-received-sats-pay-again",
     "nbk-backup-words",
 ];
 
@@ -202,6 +202,10 @@ fn record_card_state(name: &str) -> NbkRecordCardView {
             r = record_card(NbkWhichCard::Again, Whole, "Sam", Some(3_300));
             refuse(&mut r, NbkNoCard::Refused { why: NbkRefused::NotEnoughBitcoin });
         }
+        "sats-first" => {
+            refuse(&mut r, NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst });
+            r.move_received_button = text::MOVE_RECEIVED.into();
+        }
         "locked" => r.lock(),
         _ => unreachable!("{name} is in STATES"),
     }
@@ -249,6 +253,7 @@ fn card_settings_state(name: &str) -> NbkCardSettingsView {
             let why = NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst };
             s.refused_notice = text::no_card(&why);
             s.refused = Some(why);
+            s.move_received_button = text::MOVE_RECEIVED.into();
         }
         _ => unreachable!("{name} is in STATES"),
     }
@@ -295,7 +300,7 @@ fn asks(name: &str, words: [&str; 8], whose: Option<NbkPerson>, why: NbkWhyAsked
     let looked = NbkLooked::Asks;
     let known = same_name.is_some();
     let new = whose.is_none();
-    let (title, body) = text::looked(&looked, same_name.as_ref().map(|p| p.name.as_str()));
+    let (title, body) = text::looked(&looked, same_name.as_ref().map(|p| p.name.as_str()), whose.as_ref().map(|p| p.name.as_str()));
     let taken: Vec<String> = same_name.iter().map(|p| p.name.clone()).collect();
     let theirs = whose.as_ref().map_or(name, |p| p.name.as_str()).to_string();
     let button = |add| NbkAddButton { add, label: text::add_label(add, known, new).into() };
@@ -326,7 +331,7 @@ fn asks(name: &str, words: [&str; 8], whose: Option<NbkPerson>, why: NbkWhyAsked
 }
 
 fn looked(what: NbkLooked) -> NbkAddContactView {
-    let (title, body) = text::looked(&what, None);
+    let (title, body) = text::looked(&what, None, None);
     let notice = match what {
         NbkLooked::NotAccepted { why } => text::not_accepted(why),
         _ => NbkNotice::default(),
@@ -380,11 +385,12 @@ fn contact(name: &str, compared: NbkCompared, chain: NbkContactChain) -> NbkCont
         compare_button: if compared == NbkCompared::NotCompared { text::COMPARE_WORDS.into() } else { String::new() },
         card_has_proof: true,
         chain,
-        chain_text: text::contact_chain(chain).into(),
+        chain_text: text::contact_chain(chain, name, false),
         new_card_button: if open { String::new() } else { text::LOOK_AT_NEW_CARD.into() },
         can_get_private: Some(if open { NbkHasCard::Yes } else { NbkHasCard::HasToBeCompared }),
         write_button: text::write_to(name),
         remove_button: text::REMOVE_CONTACT.into(),
+        write_refused: if open { String::new() } else { text::write_refused(name) },
         ..Default::default()
     }
 }
@@ -790,6 +796,12 @@ fn received_state(name: &str) -> NbkReceivedSatsView {
             ..received(NbkReceived::TooSmall, Some(1), None)
         },
         "nothing" => received(NbkReceived::Nothing, Some(0), None),
+        "not-asked" => received(NbkReceived::NotAsked, None, None),
+        "pay-again" => NbkReceivedSatsView {
+            can_move: false,
+            pay_again: write_text::question(NbkAsk::PayAgain, &[]),
+            ..received(NbkReceived::CanMove { more: 0 }, Some(6), Some((900, 864)))
+        },
         "more-steps" => received(NbkReceived::CanMove { more: 2 }, Some(240), Some((29_000, 41_560))),
         "wait-for-a-block" => {
             let why = NbkRefused::WaitForABlock;

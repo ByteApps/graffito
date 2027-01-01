@@ -32,7 +32,9 @@ import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkAsk
 import uniffi.graffito_shell.NbkCardAsk
+import uniffi.graffito_shell.NbkCardFault
 import uniffi.graffito_shell.NbkFields
+import uniffi.graffito_shell.NbkNoCard
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkRecordCardView
 import uniffi.graffito_shell.NbkSenderProof
@@ -65,16 +67,27 @@ private fun RecordCardPage(view: NbkRecordCardView, dispatch: (Action) -> Unit, 
     LaunchedEffect(view.refused) { if (asked && view.refused != null) { asked = false; scroll.animateScrollTo(0) } }
     val asks = view.question.ask != NbkCardAsk.NOTHING || view.payAgain.ask != NbkAsk.NOTHING
     val busy = typing && !view.canReview && view.refused == null && !asks
+    // What has to be done first is the main button then, with the reason over it. The card comes after it.
+    val first: Pair<String, NbkAction>? = when {
+        view.moveReceivedButton.isNotEmpty() -> view.moveReceivedButton to NbkAction.ReceivedSats
+        view.refusedNotice.wayOut == NbkWayOut.ADD_BITCOIN -> view.refusedNotice.button to NbkAction.AddBitcoin
+        else -> null
+    }
+    val firstTag = if (view.moveReceivedButton.isNotEmpty()) Ids.NBK_RECEIVED_SATS else Ids.NBK_ADD_BITCOIN
+    // Said under the field, where it is put right.
+    val badName = view.refused == NbkNoCard.Fault(NbkCardFault.NAME)
+    val review = { asked = true; guard.run { send(NbkAction.ReviewCard) } }
     ExcludeFromAutofill()
     val title = view.title.ifEmpty { "My contact card" }
     var cut by remember { mutableStateOf(false) }
     ScreenScaffold(
         Route.NBK_RECORD_CARD, title, onBack, compact = true, onTitleCut = { cut = it },
         bottomBar = {
-            if (typing) NbkCommitBar(
+            if (typing && first != null) NbkCommitBar(first.first, firstTag, null, enabled = true, busy = false, reason = view.refusedNotice.text) { send(first.second) }
+            else if (typing) NbkCommitBar(
                 view.reviewButton, Ids.NBK_REVIEW_CARD, null, enabled = view.canReview, busy = busy,
                 reason = if (view.refused != null && !view.canReview) shortReason(view.refusedNotice) else "",
-            ) { asked = true; guard.run { send(NbkAction.ReviewCard) } }
+            ) { review() }
         },
     ) { pad ->
         Column(
@@ -84,20 +97,23 @@ private fun RecordCardPage(view: NbkRecordCardView, dispatch: (Action) -> Unit, 
             val side = Modifier.fillMaxWidth().padding(horizontal = screenMargin())
             // This page records it already, so that way out would lead nowhere.
             val notice = view.refusedNotice.let { if (it.wayOut == NbkWayOut.RECORD_CARD) it.withoutButton() else it }
-            val wayOut = { wayOutFromPage(notice.wayOut, view.number)?.let(dispatch); Unit }
+            val wayOut = {
+                // A look at the notebook alone would leave the reason here.
+                if (notice.wayOut == NbkWayOut.TRY_AGAIN) review() else { wayOutFromPage(notice.wayOut, view.number)?.let(dispatch); Unit }
+            }
             // At a large font the bar has no room for it.
             if (cut) NbkHeadline(title, side)
             if (!typing) {
                 if (notice.isEmpty()) NbkWorking("One moment…") else NbkNoticeBlock(notice, Ids.NBK_CARD_NOTICE, wayOutTag(notice.wayOut, view.number), onButton = wayOut)
                 return@Column
             }
-            if (!notice.isEmpty()) NbkNoticeCard(notice, Ids.NBK_CARD_NOTICE, wayOutTag(notice.wayOut, view.number), onButton = wayOut)
+            if (!notice.isEmpty() && first == null && !badName) NbkNoticeCard(notice, Ids.NBK_CARD_NOTICE, wayOutTag(notice.wayOut, view.number), onButton = wayOut)
             NbkLarge(view.intro, side)
             if (view.whatYouGet.isNotEmpty()) NbkOutlined {
                 Text("What you get", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 for (line in view.whatYouGet) NbkBody(line)
             }
-            NbkNameField(name, "Name shown on the card", "", side.testTag(Ids.NBK_CARD_NAME), error = notice.title.isNotEmpty() && view.refused is uniffi.graffito_shell.NbkNoCard.Fault) { send(NbkAction.CardName(it)) }
+            NbkNameField(name, "Name shown on the card", if (badName) notice.text else "", side.testTag(Ids.NBK_CARD_NAME), error = badName) { send(NbkAction.CardName(it)) }
             NbkBody(if (view.senderProof == NbkSenderProof.OFF) "Without sender proof" else "With sender proof", side)
             NbkBody(view.costLine, side.testTag(Ids.NBK_COST))
             if (view.permanent.isNotEmpty()) NbkCardBox("") { NbkBody(view.permanent) }

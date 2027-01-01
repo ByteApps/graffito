@@ -4945,6 +4945,11 @@ public struct NbkCardSettingsView: Equatable, Hashable {
     public var refused: NbkNoCard?
     public var refusedNotice: NbkNotice
     public var question: NbkCardQuestion
+    /**
+     * "Move received sats…": the next card waits for that. It opens `Route::NbkReceivedSats` with
+     * `NbkAction::ReceivedSats`. Empty: it does not wait for it, or it is not known.
+     */
+    public var moveReceivedButton: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4968,7 +4973,11 @@ public struct NbkCardSettingsView: Equatable, Hashable {
          */newCardButton: String, 
         /**
          * [`Self::may_make_card`]
-         */canMakeCard: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion) {
+         */canMakeCard: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion, 
+        /**
+         * "Move received sats…": the next card waits for that. It opens `Route::NbkReceivedSats` with
+         * `NbkAction::ReceivedSats`. Empty: it does not wait for it, or it is not known.
+         */moveReceivedButton: String) {
         self.number = number
         self.name = name
         self.senderProof = senderProof
@@ -4985,6 +4994,7 @@ public struct NbkCardSettingsView: Equatable, Hashable {
         self.refused = refused
         self.refusedNotice = refusedNotice
         self.question = question
+        self.moveReceivedButton = moveReceivedButton
     }
 
     
@@ -5018,7 +5028,8 @@ public struct FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer {
                 canMakeCard: FfiConverterBool.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
-                question: FfiConverterTypeNbkCardQuestion.read(from: &buf)
+                question: FfiConverterTypeNbkCardQuestion.read(from: &buf), 
+                moveReceivedButton: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -5039,6 +5050,7 @@ public struct FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer {
         FfiConverterOptionTypeNbkNoCard.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
+        FfiConverterString.write(value.moveReceivedButton, into: &buf)
     }
 }
 
@@ -5751,6 +5763,11 @@ public struct NbkContactView: Equatable, Hashable {
     public var removeButton: String
     public var notice: NbkNotice
     public var question: NbkContactQuestion
+    /**
+     * Beside `write_button`, why it does nothing now: no private note is sealed for the card in use.
+     * Empty: it can be tapped.
+     */
+    public var writeRefused: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5788,7 +5805,11 @@ public struct NbkContactView: Equatable, Hashable {
          */newCardButton: String, 
         /**
          * Whether a private note can be sealed for them. `None`: not known, or locked.
-         */canGetPrivate: NbkHasCard?, writeButton: String, removeButton: String, notice: NbkNotice, question: NbkContactQuestion) {
+         */canGetPrivate: NbkHasCard?, writeButton: String, removeButton: String, notice: NbkNotice, question: NbkContactQuestion, 
+        /**
+         * Beside `write_button`, why it does nothing now: no private note is sealed for the card in use.
+         * Empty: it can be tapped.
+         */writeRefused: String) {
         self.person = person
         self.fields = fields
         self.name = name
@@ -5810,6 +5831,7 @@ public struct NbkContactView: Equatable, Hashable {
         self.removeButton = removeButton
         self.notice = notice
         self.question = question
+        self.writeRefused = writeRefused
     }
 
     
@@ -5848,7 +5870,8 @@ public struct FfiConverterTypeNbkContactView: FfiConverterRustBuffer {
                 writeButton: FfiConverterString.read(from: &buf), 
                 removeButton: FfiConverterString.read(from: &buf), 
                 notice: FfiConverterTypeNbkNotice.read(from: &buf), 
-                question: FfiConverterTypeNbkContactQuestion.read(from: &buf)
+                question: FfiConverterTypeNbkContactQuestion.read(from: &buf), 
+                writeRefused: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -5874,6 +5897,7 @@ public struct FfiConverterTypeNbkContactView: FfiConverterRustBuffer {
         FfiConverterString.write(value.removeButton, into: &buf)
         FfiConverterTypeNbkNotice.write(value.notice, into: &buf)
         FfiConverterTypeNbkContactQuestion.write(value.question, into: &buf)
+        FfiConverterString.write(value.writeRefused, into: &buf)
     }
 }
 
@@ -8460,6 +8484,10 @@ public struct NbkRecordCardView: Equatable, Hashable {
      * `NbkAction::Answer` and an empty id, as on the page of writing.
      */
     public var payAgain: NbkQuestion
+    /**
+     * As [`NbkCardSettingsView::move_received_button`], after a review that was refused for it.
+     */
+    public var moveReceivedButton: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8494,7 +8522,10 @@ public struct NbkRecordCardView: Equatable, Hashable {
          * `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
          * beside it. Asked after `question`, before anything is signed, and answered with
          * `NbkAction::Answer` and an empty id, as on the page of writing.
-         */payAgain: NbkQuestion) {
+         */payAgain: NbkQuestion, 
+        /**
+         * As [`NbkCardSettingsView::move_received_button`], after a review that was refused for it.
+         */moveReceivedButton: String) {
         self.number = number
         self.name = name
         self.which = which
@@ -8514,6 +8545,7 @@ public struct NbkRecordCardView: Equatable, Hashable {
         self.refusedNotice = refusedNotice
         self.question = question
         self.payAgain = payAgain
+        self.moveReceivedButton = moveReceivedButton
     }
 
     
@@ -8550,7 +8582,8 @@ public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
                 refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
                 question: FfiConverterTypeNbkCardQuestion.read(from: &buf), 
-                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf)
+                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf), 
+                moveReceivedButton: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8574,6 +8607,7 @@ public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
         FfiConverterTypeNbkQuestion.write(value.payAgain, into: &buf)
+        FfiConverterString.write(value.moveReceivedButton, into: &buf)
     }
 }
 

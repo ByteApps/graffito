@@ -1555,6 +1555,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        move_received_button: "",
         permanent_len: 0,
         refused_notice: NbkNotice {
             title: "",
@@ -1584,6 +1585,7 @@ Views {
             cards_len: 0,
             answers: [],
         },
+        move_received_button: "",
         record_first_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1612,7 +1614,6 @@ Views {
         fields: Typing,
         card_text: <redacted, 0 bytes>,
         looked: Asks,
-        title: "Add contact",
         card: "add85fdd642a902f117db103d0601ac04ff958c5548befcfafc59da2021ed9e6",
         card_has_proof: Some(
             true,
@@ -1639,6 +1640,7 @@ Views {
             },
         ],
         leave_button: "",
+        title_len: 11,
         text_len: 28,
         card_name_len: 0,
         why_text_len: 0,
@@ -1662,7 +1664,6 @@ Views {
         compare_button: "",
         card_has_proof: false,
         chain: NotChecked,
-        chain_text: "",
         stopped: false,
         not_taken: None,
         other: None,
@@ -1676,9 +1677,11 @@ Views {
             text_len: 0,
         },
         compared_text_len: 0,
+        chain_text_len: 0,
         proposed_name_len: 0,
         proposed_name_text_len: 0,
         write_button_len: 0,
+        write_refused_len: 0,
         stopped_notice: NbkNotice {
             title: "",
             text_len: 0,

@@ -53,6 +53,11 @@ impl Recording {
     fn ask_nothing(&mut self) {
         (self.asks_gone, self.asked, self.despite) = Default::default();
     }
+
+    /// The card was refused for the sats that came with notes: those are moved first.
+    fn waits_for_received(&self) -> bool {
+        self.refused == Some(NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst })
+    }
 }
 
 /// The page for a card that came in.
@@ -156,6 +161,24 @@ impl Cards {
         let Cards { people, not_saved: _, own, not_now: _, asks_proof_off: _, recording, step, making, reviewed, adding, picked, page, comparing } = self;
         people.all.is_empty() && people.mine.is_empty() && own.is_none() && recording.is_none() && step.is_none() && making.is_none()
             && reviewed.is_none() && adding.is_none() && picked.is_none() && page.is_none() && comparing.is_none()
+    }
+
+    /// The notebook was searched as the page to record a card said: why the last review was not made is asked
+    /// anew by the next one. What was typed wrong stays wrong.
+    pub fn searched_for_record(&mut self, number: u32) {
+        if let Some(recording) = self.recording.as_mut().filter(|recording| recording.number == number) {
+            recording.refused.take_if(|why| why.can_pass());
+        }
+    }
+
+    /// The notebook has another amount: that it cannot pay for the card is not known any more.
+    pub fn bitcoin_changed(&mut self, number: u32) {
+        if let Some(recording) = self.recording.as_mut().filter(|recording| recording.number == number) {
+            let of_bitcoin = |why: &mut NbkNoCard| {
+                matches!(why, NbkNoCard::Refused { why: NbkRefused::NoBitcoin | NbkRefused::NotEnoughBitcoin })
+            };
+            recording.refused.take_if(of_bitcoin);
+        }
     }
 
     /// Another contact than `besides` with this name.
@@ -847,7 +870,9 @@ impl State {
 
     fn write_to(&mut self, number: u32) {
         let on_page = self.view.ui.screen == Route::NbkContact && self.keys.nbk.cards.known(number).is_some();
-        let Some(reader) = self.reader().filter(|_| on_page) else { return };
+        // As the page says: nothing is sealed for the card of somebody who has to give a new one.
+        let offered = on_page && !self.keys.nbk.cards.known(number).is_some_and(Known::asks_for_card);
+        let Some(reader) = self.reader().filter(|_| offered) else { return };
         self.keys.nbk.shown = Some(reader);
         self.on_write(NbkAction::WriteNote);
         self.on_write(NbkAction::AddContact(number));
@@ -950,6 +975,7 @@ impl Notebooks {
         let (number, own) = self.cards.own.as_ref()?;
         let facts = &self.rows.get(number)?.facts;
         let name = facts.row.name.clone();
+        let moves_first = own.as_ref().is_some_and(|page| page.moves_first);
         let own = own.as_ref().and_then(|page| page.view.refused.clone());
         let lacks_proof = matches!(facts.own_card, Some((false, _))) && facts.proof != NbkSenderProof::Off;
         let record_first = match own {
@@ -962,6 +988,9 @@ impl Notebooks {
         });
         // One whose newest card cannot be named is recorded again: that is the way out.
         let refused = refused.filter(|why| *why != NbkNoCard::CardsNotKnown { why: NbkWhy::CardNameNeeded });
+        // Only the next card waits for the sats that came with notes, and not the same one once more.
+        let moves_first = refused.is_none() && record_first.is_none() && moves_first;
+        let refused = refused.or_else(|| moves_first.then_some(NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst }));
         let ask = match facts.proof {
             NbkSenderProof::On | NbkSenderProof::OnAskOnce if self.cards.asks_proof_off => NbkCardAsk::TurnOffProof,
             NbkSenderProof::OnAskOnce if !self.cards.not_now => NbkCardAsk::ProofAfterRestore,
@@ -980,6 +1009,7 @@ impl Notebooks {
             refused_notice: refused.as_ref().map(|why| self.no_card(why)).unwrap_or_default(),
             refused,
             question: text::card_question(ask, &name, Vec::new()),
+            move_received_button: if moves_first { text::MOVE_RECEIVED.into() } else { String::new() },
             name,
             ..Default::default()
         };
@@ -1010,6 +1040,7 @@ impl Notebooks {
             refused: page.refused.clone(),
             question: text::card_question(ask, &name, gone),
             pay_again: question(if page.asked.is_empty() { NbkAsk::Nothing } else { NbkAsk::PayAgain }, &[]),
+            move_received_button: if page.waits_for_received() { text::MOVE_RECEIVED.into() } else { String::new() },
             name,
             ..Default::default()
         };
@@ -1105,10 +1136,11 @@ impl Cards {
                 ..view
             };
         }
-        (view.title, view.text) = text::looked(&looked, same.as_ref().map(|person| person.name.as_str()));
-        if looked == NbkLooked::Looking {
-            view.text = name_server(&view.text, own_node); // the others can have a name in them
-        }
+        (view.title, view.text) = text::looked(
+            &looked,
+            same.as_ref().map(|person| person.name.as_str()),
+            whose.as_ref().map(|person| person.name.as_str()),
+        );
         (view.whose, view.looked, view.same_name) = (whose, looked, same);
         view
     }
@@ -1132,7 +1164,7 @@ impl Cards {
             proposed_name: if proposes { proposed.into() } else { String::new() },
             proposed_name_text: if proposes { text::proposed_name(proposed) } else { String::new() },
             chain: known.chain,
-            chain_text: name_server(text::contact_chain(known.chain), own_node),
+            chain_text: text::contact_chain(known.chain, name, own_node),
             stopped: known.stopped,
             not_taken: known.refused,
             stopped_notice: if known.stopped { text::not_taken(known.refused, name, other_name) } else { NbkNotice::default() },
@@ -1148,6 +1180,7 @@ impl Cards {
                     .map_or_else(NbkNotice::default, |other| text::name_of_another(&other.name)),
             },
             question: text::contact_question(page.ask, name),
+            write_refused: if known.asks_for_card() { text::write_refused(name) } else { String::new() },
             other,
         }
     }

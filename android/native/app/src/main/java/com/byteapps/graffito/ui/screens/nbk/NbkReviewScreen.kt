@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -131,11 +132,11 @@ internal fun NbkMaking() = NbkWorking("Preparing…", Ids.NBK_SENDING)
 
 /** A page that waits for the shell, and for what. */
 @Composable
-internal fun NbkWorking(text: String, tag: String = Ids.NBK_STATUS) = Row(
+internal fun NbkWorking(text: String, tag: String = Ids.NBK_STATUS, spinner: @Composable () -> Unit = { NbkSpinner() }) = Row(
     Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 24.dp).testTag(tag).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
 ) {
-    NbkSpinner()
+    spinner()
     Text(text, style = MaterialTheme.typography.bodyLarge)
 }
 
@@ -161,9 +162,9 @@ internal fun NbkSignedText(view: NbkReviewView, modifier: Modifier) = OutlinedCa
 }
 
 @Composable
-internal fun NbkInfoCard(text: String, tag: String = "") = NbkCardBox("", if (tag.isEmpty()) Modifier else Modifier.testTag(tag), icon = null) {
+internal fun NbkInfoCard(text: String, tag: String = "", icon: ImageVector = Icons.Filled.Info) = NbkCardBox("", if (tag.isEmpty()) Modifier else Modifier.testTag(tag), icon = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(Icons.Filled.Info, contentDescription = null)
+        Icon(icon, contentDescription = null)
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
     }
 }

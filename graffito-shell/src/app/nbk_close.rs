@@ -115,7 +115,7 @@ impl State {
                 let script = Recipient::parse(self.network, typed.as_str()).ok().map(|to| to.spk);
                 self.choose_rest(NbkCloseTo::Address, typed, script);
             }
-            NbkAction::ReceivedSats if self.view.ui.screen == Route::NbkCardSettings => {
+            NbkAction::ReceivedSats if self.leads_to_received() => {
                 let nbk = &mut self.keys.nbk;
                 let Some(number) = nbk.shown.filter(|number| nbk.rows.contains_key(number)) else { return };
                 nbk.cards.step = Some(Step::new(number, Choice::Received));
@@ -127,6 +127,15 @@ impl State {
                 self.review_step(page);
             }
             _ => {}
+        }
+    }
+
+    /// From the settings of the card always, and from the page to record one only if that waits for it.
+    fn leads_to_received(&self) -> bool {
+        match self.view.ui.screen {
+            Route::NbkCardSettings => true,
+            Route::NbkRecordCard => self.keys.nbk.cards.recording.as_ref().is_some_and(super::Recording::waits_for_received),
+            _ => false,
         }
     }
 

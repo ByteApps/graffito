@@ -58,7 +58,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
     fun fixture(name: String): NbkShown {
         val app = GraffitoApp.newFixture(name)
         return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status, app.nbkWrite(), app.nbkContacts(), app.nbkReview(), app.nbkSent(), app.nbkFaster(),
-            NbkCardViews(app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare()),
+            NbkCardViews(app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare(), app.nbkReceivedSats()),
         ).also { app.close() }
     }
 

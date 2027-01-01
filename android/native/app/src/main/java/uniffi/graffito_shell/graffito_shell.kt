@@ -4430,6 +4430,12 @@ data class NbkCardSettingsView (
     var `refusedNotice`: NbkNotice
     , 
     var `question`: NbkCardQuestion
+    , 
+    /**
+     * "Move received sats…": the next card waits for that. It opens `Route::NbkReceivedSats` with
+     * `NbkAction::ReceivedSats`. Empty: it does not wait for it, or it is not known.
+     */
+    var `moveReceivedButton`: kotlin.String
     
 ){
     
@@ -4462,6 +4468,7 @@ public object FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer<NbkCar
             FfiConverterOptionalTypeNbkNoCard.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkCardQuestion.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -4481,7 +4488,8 @@ public object FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer<NbkCar
             FfiConverterBoolean.allocationSize(value.`canMakeCard`) +
             FfiConverterOptionalTypeNbkNoCard.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
-            FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`)
+            FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`) +
+            FfiConverterString.allocationSize(value.`moveReceivedButton`)
     )
 
     override fun write(value: NbkCardSettingsView, buf: ByteBuffer) {
@@ -4501,6 +4509,7 @@ public object FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer<NbkCar
             FfiConverterOptionalTypeNbkNoCard.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterTypeNbkCardQuestion.write(value.`question`, buf)
+            FfiConverterString.write(value.`moveReceivedButton`, buf)
     }
 }
 
@@ -5084,6 +5093,12 @@ data class NbkContactView (
     var `notice`: NbkNotice
     , 
     var `question`: NbkContactQuestion
+    , 
+    /**
+     * Beside `write_button`, why it does nothing now: no private note is sealed for the card in use.
+     * Empty: it can be tapped.
+     */
+    var `writeRefused`: kotlin.String
     
 ){
     
@@ -5121,6 +5136,7 @@ public object FfiConverterTypeNbkContactView: FfiConverterRustBuffer<NbkContactV
             FfiConverterString.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkContactQuestion.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -5145,7 +5161,8 @@ public object FfiConverterTypeNbkContactView: FfiConverterRustBuffer<NbkContactV
             FfiConverterString.allocationSize(value.`writeButton`) +
             FfiConverterString.allocationSize(value.`removeButton`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`notice`) +
-            FfiConverterTypeNbkContactQuestion.allocationSize(value.`question`)
+            FfiConverterTypeNbkContactQuestion.allocationSize(value.`question`) +
+            FfiConverterString.allocationSize(value.`writeRefused`)
     )
 
     override fun write(value: NbkContactView, buf: ByteBuffer) {
@@ -5170,6 +5187,7 @@ public object FfiConverterTypeNbkContactView: FfiConverterRustBuffer<NbkContactV
             FfiConverterString.write(value.`removeButton`, buf)
             FfiConverterTypeNbkNotice.write(value.`notice`, buf)
             FfiConverterTypeNbkContactQuestion.write(value.`question`, buf)
+            FfiConverterString.write(value.`writeRefused`, buf)
     }
 }
 
@@ -7202,6 +7220,11 @@ data class NbkRecordCardView (
      * `NbkAction::Answer` and an empty id, as on the page of writing.
      */
     var `payAgain`: NbkQuestion
+    , 
+    /**
+     * As [`NbkCardSettingsView::move_received_button`], after a review that was refused for it.
+     */
+    var `moveReceivedButton`: kotlin.String
     
 ){
     
@@ -7237,6 +7260,7 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkCardQuestion.read(buf),
             FfiConverterTypeNbkQuestion.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -7259,7 +7283,8 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterOptionalTypeNbkNoCard.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
             FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`) +
-            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`)
+            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`) +
+            FfiConverterString.allocationSize(value.`moveReceivedButton`)
     )
 
     override fun write(value: NbkRecordCardView, buf: ByteBuffer) {
@@ -7282,6 +7307,7 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterTypeNbkCardQuestion.write(value.`question`, buf)
             FfiConverterTypeNbkQuestion.write(value.`payAgain`, buf)
+            FfiConverterString.write(value.`moveReceivedButton`, buf)
     }
 }
 

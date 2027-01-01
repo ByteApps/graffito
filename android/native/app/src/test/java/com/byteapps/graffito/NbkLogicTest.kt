@@ -6,6 +6,7 @@ import com.byteapps.graffito.ui.screens.nbk.OfThisProcess
 import com.byteapps.graffito.ui.screens.nbk.SAME_KEYS
 import com.byteapps.graffito.ui.screens.nbk.answerOfClosing
 import com.byteapps.graffito.ui.screens.nbk.cardLine
+import com.byteapps.graffito.ui.screens.nbk.dispatchWayOut
 import com.byteapps.graffito.ui.screens.nbk.formatBlockTime
 import com.byteapps.graffito.ui.screens.nbk.initialOf
 import com.byteapps.graffito.ui.screens.nbk.mayStillShow
@@ -230,6 +231,24 @@ class NbkLogicTest {
         for (way in listOf(NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD)) assertEquals(Action.Ui(UiAction.NavBack), wayOutFromPage(way, 0u))
         assertEquals(Action.Nbk(NbkAction.Unlock), wayOutFromPage(NbkWayOut.UNLOCK, 0u))
         assertEquals(null, wayOutFromPage(NbkWayOut.NOTHING, 0u))
+    }
+
+    /** DESIGN.md: a dialog's text that is longer than its room shows the arrow. One that scrolls by itself is cut without a sign. */
+    @Test fun dialogsOfTheNotebooksScrollWithTheirArrow() {
+        val pages = java.io.File(root, "android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk").listFiles()!!
+        val dialogs = pages.flatMap { page -> page.readText().split("AlertDialog(").drop(1).map { page.name to it.substringBefore("confirmButton") } }
+        assertTrue("${dialogs.size}", dialogs.size >= 4)
+        for ((name, body) in dialogs) assertTrue(name, "DialogText {" in body && "verticalScroll" !in body)
+    }
+
+    /** "Try again" is what the page asked for and did not get; every other way out is the same on each page. */
+    @Test fun tryAgainIsWhatThePageAskedFor() {
+        for (way in NbkWayOut.values()) {
+            val sent = mutableListOf<Action>()
+            dispatchWayOut(way, 3u, NbkAction.OwnCard) { sent.add(it) }
+            val want = if (way == NbkWayOut.TRY_AGAIN) Action.Nbk(NbkAction.OwnCard) else wayOutFromPage(way, 3u)
+            assertEquals("$way", listOfNotNull(want), sent)
+        }
     }
 
     /**

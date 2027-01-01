@@ -1555,6 +1555,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        move_received_button: "",
         permanent_len: 0,
         refused_notice: NbkNotice {
             title: "",
@@ -1584,6 +1585,7 @@ Views {
             cards_len: 0,
             answers: [],
         },
+        move_received_button: "",
         record_first_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1617,7 +1619,6 @@ Views {
                 name_len: 3,
             },
         },
-        title: "This card cannot be told from another one",
         card: "",
         card_has_proof: None,
         why: None,
@@ -1631,7 +1632,8 @@ Views {
         words_title: "",
         buttons: [],
         leave_button: "",
-        text_len: 184,
+        title_len: 41,
+        text_len: 182,
         card_name_len: 0,
         why_text_len: 0,
         same_name_text_len: 0,
@@ -1654,7 +1656,6 @@ Views {
         compare_button: "",
         card_has_proof: false,
         chain: NotChecked,
-        chain_text: "",
         stopped: false,
         not_taken: None,
         other: None,
@@ -1668,9 +1669,11 @@ Views {
             text_len: 0,
         },
         compared_text_len: 0,
+        chain_text_len: 0,
         proposed_name_len: 0,
         proposed_name_text_len: 0,
         write_button_len: 0,
+        write_refused_len: 0,
         stopped_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1916,4 +1919,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-says: "It has something of the card of Ana. One of the two has copied the other, or both are the same notebook. Graffito can’t say which. If you remove Ana, you can look at this card again."
+says: "It has something of the card of Ana. One of the two has copied the other, or both are the same notebook. Graffito can’t say which. If you remove Ana, you can check this card again."

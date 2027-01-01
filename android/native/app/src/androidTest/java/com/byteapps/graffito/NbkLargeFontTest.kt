@@ -1,5 +1,6 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -11,8 +12,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import com.byteapps.graffito.ui.screens.DIALOG_TEXT_MORE
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -70,6 +74,15 @@ abstract class NbkLargeFontTest {
         s.show(again)
         assertTrue("$what came back by itself", !shown())
         assertTrue("sent ${s.actions()}", s.actions().isEmpty())
+    }
+
+    /** DESIGN.md, "Dialogs": text longer than its room shows the arrow, and the arrow goes at the end of the text. */
+    protected fun assertDialogScrollsWithItsArrow() {
+        val arrow = tag(DIALOG_TEXT_MORE)
+        assertEquals("the dialog is cut without a sign", 1, rule.onAllNodes(arrow, useUnmergedTree = true).fetchSemanticsNodes().size)
+        val body = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(isDialog())
+        rule.onNode(body).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(arrow, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
     }
 
     /** At the end of the page, [last] is wholly in view and no floating button is over it. */

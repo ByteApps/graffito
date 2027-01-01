@@ -65,6 +65,7 @@ import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.ExcludeFromAutofill
 import com.byteapps.graffito.ui.LocalOverlaySecurity
 import com.byteapps.graffito.ui.MainButton
+import com.byteapps.graffito.ui.screens.DialogText
 import com.byteapps.graffito.ui.screens.PinnedBar
 import com.byteapps.graffito.ui.screens.PinnedStatus
 import com.byteapps.graffito.ui.screens.screenMargin
@@ -314,7 +315,7 @@ internal fun NbkAskQuestion(question: NbkQuestion, id: String, send: (NbkAction)
     AlertDialog(
         onDismissRequest = close, modifier = Modifier.testTag(Ids.NBK_QUESTION), properties = secureDialogProperties(),
         title = { Text(question.title) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(question.text) } },
+        text = { DialogText { Text(question.text) } },
         confirmButton = { all.filter { it.value.answer != NbkAnswer.NOT_NOW }.forEach { (n, it) -> button(n, it) } },
         dismissButton = { all.filter { it.value.answer == NbkAnswer.NOT_NOW }.forEach { (n, it) -> button(n, it) } },
     )

@@ -343,6 +343,7 @@ record NbkCardSettingsView
   refused: Option<NbkNoCard>
   refused_notice: NbkNotice
   question: NbkCardQuestion
+  move_received_button: String
 record NbkCheckWords
   words: Vec<String>
   not_a_phrase: String
@@ -419,6 +420,7 @@ record NbkContactView
   remove_button: String
   notice: NbkNotice
   question: NbkContactQuestion
+  write_refused: String
 record NbkContactsView
   rows: Vec<NbkContactRow>
   empty: NbkNotice
@@ -648,6 +650,7 @@ record NbkRecordCardView
   refused_notice: NbkNotice
   question: NbkCardQuestion
   pay_again: NbkQuestion
+  move_received_button: String
 record NbkRestoredCard
   number: u8
   name: String

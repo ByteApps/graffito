@@ -289,6 +289,7 @@ android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkLogic.k
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkNotebookScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkOwnCardScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkPage.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkReceivedSatsScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkRecordCardScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkReviewScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkScreens.kt

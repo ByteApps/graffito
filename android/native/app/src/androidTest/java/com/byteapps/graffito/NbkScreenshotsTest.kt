@@ -50,14 +50,15 @@ class NbkScreenshotsTest {
         listOf("too-low", "in-a-block", "not-the-newest").map { "nbk-faster-$it" } +
         listOf("nbk-own-card", "nbk-record-card", "nbk-card-settings", "nbk-contacts", "nbk-add-contact", "nbk-contact", "nbk-compare", "nbk-compare-locked", "nbk-step-review") +
         listOf("published", "none", "waits", "found", "restored", "record-first", "passed-on", "locked", "long").map { "nbk-own-card-$it" } +
-        listOf("first", "again", "gone-cards", "name-too-long", "pay-first", "no-bitcoin", "locked").map { "nbk-record-card-$it" } +
+        listOf("first", "again", "gone-cards", "name-too-long", "pay-first", "no-bitcoin", "sats-first", "locked").map { "nbk-record-card-$it" } +
         listOf("off", "turn-off", "after-restore", "without-proof", "sats-first").map { "nbk-card-settings-$it" } + listOf("empty", "long").map { "nbk-contacts-$it" } +
         listOf(
             "paste", "looking", "same-name", "next-card", "next-not-taken", "own", "held", "old", "of-contact", "takes", "takes-not-compared", "look-again",
             "unreadable", "waits", "no-name", "locked", "long",
         ).map { "nbk-add-contact-$it" } +
         listOf("compared", "stopped", "stopped-before", "same-notebook", "broken", "ended", "new-name", "remove", "words-differ", "locked").map { "nbk-contact-$it" } +
-        listOf("hash", "asked", "note-and-card", "end", "end-address", "join", "received", "wrong").map { "nbk-step-review-$it" }
+        listOf("hash", "asked", "note-and-card", "end", "end-address", "join", "received", "wrong").map { "nbk-step-review-$it" } + "nbk-received-sats" +
+        listOf("too-small", "nothing", "more-steps", "wait-for-a-block", "not-asked", "pay-again").map { "nbk-received-sats-$it" }
 
     /** States of the pages of writing that no fixture has: named fields of one, changed. */
     private val changed: List<Pair<String, () -> NbkShown>> = listOf(

@@ -67,7 +67,13 @@ private fun CardSettingsPage(view: NbkCardSettingsView, notebook: NbkView, dispa
                 return@Column
             }
             val refused = view.refusedNotice
-            if (!refused.isEmpty()) NbkNoticeCard(refused, Ids.NBK_CARD_NOTICE, wayOutTag(refused.wayOut, view.number)) { wayOutFromPage(refused.wayOut, view.number)?.let(dispatch) }
+            // It is said once: the button below is off for the same reason.
+            if (!refused.isEmpty() && view.moveReceivedButton.isNotEmpty()) NbkCardBox(refused.title, Modifier.testTag(Ids.NBK_CARD_NOTICE)) {
+                NbkBody(refused.text)
+                NbkCardButton(view.moveReceivedButton, Ids.NBK_RECEIVED_SATS) { send(NbkAction.ReceivedSats) }
+            } else if (!refused.isEmpty()) NbkNoticeCard(refused, Ids.NBK_CARD_NOTICE, wayOutTag(refused.wayOut, view.number)) {
+                dispatchWayOut(refused.wayOut, view.number, NbkAction.CardSettings, dispatch)
+            }
             // Its way out records a card, which the shell takes only while a new one can be made.
             val first = if (view.canMakeCard) view.recordFirstNotice else view.recordFirstNotice.withoutButton()
             if (!first.isEmpty()) NbkNoticeCard(first, Ids.NBK_STATUS, wayOutTag(first.wayOut, view.number)) { wayOutFromPage(first.wayOut, view.number)?.let(dispatch) }
@@ -86,7 +92,7 @@ private fun CardSettingsPage(view: NbkCardSettingsView, notebook: NbkView, dispa
                     Icon(ContactCardIcon, contentDescription = null, Modifier.padding(end = ButtonDefaults.IconSpacing).size(ButtonDefaults.IconSize))
                     Text(view.newCardButton, textAlign = TextAlign.Center)
                 }
-                if (!view.canMakeCard && !refused.isEmpty()) NbkBody(shortReason(refused), Modifier.testTag(Ids.NBK_REFUSED))
+                if (!view.canMakeCard && !refused.isEmpty() && view.moveReceivedButton.isEmpty()) NbkBody(shortReason(refused), Modifier.testTag(Ids.NBK_REFUSED))
             }
         }
     }

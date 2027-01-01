@@ -871,6 +871,101 @@ fn received_sats_are_moved_to_the_rest() {
         || (0..20).any(|n| notebook(0).address(1, n).unwrap().spk == output.script_pubkey.as_bytes())), "only change of the notebook");
 }
 
+/// The next card waits for the sats that came with notes. The settings know it and lead there, the page
+/// to record a card leads there once it was refused for it, and both are left by the real way back.
+/// After the move nothing stands in the way of the card.
+#[test]
+fn the_next_card_waits_for_received_sats_and_leads_to_them() {
+    let first = Some(NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst });
+    let mut c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    c.does(NbkAction::CardSettings);
+    let settings = |c: &Case| (*c.app.st.view.nbk_card_settings).clone();
+    let set = settings(&c);
+    assert_eq!((set.refused.clone(), set.can_make_card, set.move_received_button.as_str()), (first.clone(), false, "Move received sats…"));
+    c.does(NbkAction::RecordCard(NbkWhichCard::Next, NbkCardForm::Hash));
+    assert_eq!(c.on(), Route::NbkCardSettings, "no page that could only refuse");
+    c.does(NbkAction::ReceivedSats);
+    assert!(c.on() == Route::NbkReceivedSats && c.re().can_move);
+    c.does(UiAction::NavBack);
+    assert_eq!((c.on(), settings(&c)), (Route::NbkCardSettings, set), "back, and the same as before");
+
+    // Without the settings, from the page of the own card.
+    c.does(NbkAction::OwnCard);
+    c.does(NbkAction::RecordCard(NbkWhichCard::Next, NbkCardForm::Hash));
+    let record = |c: &Case| (*c.app.st.view.nbk_record_card).clone();
+    assert!(record(&c).refused.is_none() && record(&c).move_received_button.is_empty());
+    c.does(NbkAction::ReceivedSats);
+    assert_eq!(c.on(), Route::NbkRecordCard, "nothing was refused yet");
+    c.does(NbkAction::ReviewCard);
+    assert_eq!((c.on(), record(&c).refused, record(&c).move_received_button.as_str()), (Route::NbkRecordCard, first, "Move received sats…"));
+    nothing_was_done(&c);
+    c.does(NbkAction::ReceivedSats);
+    assert!(c.on() == Route::NbkReceivedSats && c.re().can_move);
+    c.makes(NbkAction::MoveReceived);
+    c.does(UiAction::NavBack);
+    assert_eq!((c.on(), c.server.asked_for(POSTED)), (Route::NbkReceivedSats, 0));
+    c.makes(NbkAction::MoveReceived);
+    let moved = c.sends_it();
+    c.server.has(moved, Some(103));
+    c.does(UiAction::NavBack);
+    c.does(NbkAction::Refresh);
+    c.does(NbkAction::CardSettings);
+    assert!(settings(&c).refused.is_none() && settings(&c).move_received_button.is_empty());
+    if settings(&c).question.ask == NbkCardAsk::ProofAfterRestore {
+        c.does(NbkAction::AnswerCard(0, NbkCardAsk::ProofAfterRestore, vec![], NbkCardAnswer::KeepOn));
+    }
+    c.does(NbkAction::RecordCard(NbkWhichCard::Next, NbkCardForm::Hash));
+    c.makes(NbkAction::ReviewCard);
+    assert!(c.step_review().can_send);
+}
+
+/// The page to record a card offers to add bitcoin until some came, and then the review again.
+#[test]
+fn a_card_that_could_not_be_paid_can_be_reviewed_when_bitcoin_came() {
+    let mut c = with(300, vec![]);
+    c.does(NbkAction::OwnCard);
+    c.does(NbkAction::RecordCard(NbkWhichCard::Next, NbkCardForm::Hash));
+    c.does(NbkAction::CardName("Mia".into()));
+    let record = |c: &Case| (*c.app.st.view.nbk_record_card).clone();
+    for came in [false, true] {
+        c.does(NbkAction::ReviewCard);
+        let page = record(&c);
+        assert_eq!((c.on(), page.refused_notice.way_out), (Route::NbkRecordCard, NbkWayOut::AddBitcoin), "{:?}", page.refused);
+        if came {
+            c.server.has(pays(1, spk(0, 1), HAS), Some(102));
+        }
+        c.does(NbkAction::Refresh);
+        let sats = c.app.st.keys.nbk.rows[&0].facts.row.sats;
+        assert_eq!((record(&c).refused.is_none(), record(&c).can_review), (came, true), "{sats:?}: {:?}", record(&c).refused);
+    }
+    c.makes(NbkAction::ReviewCard);
+    assert!(c.step_review().can_send);
+    drop(c); // one wallet at a time
+    // The way to add it leads to the notebook, and the page is a new one from there.
+    let mut c = with(300, vec![]);
+    c.does(NbkAction::OwnCard);
+    c.does(NbkAction::RecordCard(NbkWhichCard::Next, NbkCardForm::Hash));
+    c.does(NbkAction::CardName("Mia".into()));
+    c.does(NbkAction::ReviewCard);
+    c.does(NbkAction::AddBitcoin);
+    c.does(UiAction::NavBack);
+    assert_eq!(c.on(), Route::NbkNotebook);
+}
+
+/// What came in too small to move is no reason, nor is what waits for a block, and nobody is asked for a fee
+/// when nothing came in on a card.
+#[test]
+fn only_sats_that_can_be_moved_hold_the_next_card() {
+    for (more, asks) in [(vec![], false), (vec![(pays(1, mailbox(0), 100), Some(101))], true), (vec![(pays(1, mailbox(0), 6_000), None)], true)] {
+        let mut c = with(HAS, more);
+        let before = c.server.asked_for("/v1/fees/recommended");
+        c.does(NbkAction::CardSettings);
+        let set = &c.app.st.view.nbk_card_settings;
+        assert!(set.refused.is_none() && set.move_received_button.is_empty(), "{:?}", set.refused);
+        assert_eq!(c.server.asked_for("/v1/fees/recommended") > before, asks);
+    }
+}
+
 #[test]
 fn received_sats_that_cannot_be_moved_say_why() {
     let state = |more| {
