@@ -394,6 +394,7 @@ impl Open {
         match job {
             Job::Card(_) => said.card.is_some(),
             Job::ReviewCard(_) => said.new_card.is_some(),
+            Job::Step(_) => said.step.is_some() || said.estimate.is_some(),
             _ => false,
         }
     }

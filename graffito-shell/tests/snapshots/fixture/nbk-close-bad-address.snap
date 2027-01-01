@@ -1801,9 +1801,16 @@ Views {
         refused: Some(
             Recipients,
         ),
+        refused_short: "Check the address.",
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
-            title: "This address cannot be paid",
-            text_len: 71,
+            title: "This address cannot be used",
+            text_len: 164,
             button: "",
             way_out: Nothing,
         },
@@ -1909,6 +1916,13 @@ Views {
         move_button: "",
         leave_button: "",
         refused: None,
+        can_move: false,
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1926,4 +1940,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-says: "Check that all of it is there, and that it is for this Bitcoin network."
+says: "Check that all of it is there, and that it is for this Bitcoin network. It cannot be an address of this notebook. To use another notebook of yours, choose it above."

@@ -1772,6 +1772,13 @@ Views {
         review_button: "",
         can_review: false,
         refused: None,
+        refused_short: "",
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1855,7 +1862,7 @@ Views {
         total: None,
         total_line: "All notebooks: Not known yet",
         not_known: 2,
-        not_known_text: "2 notebooks were not searched yet.",
+        not_known_text: "The total is not complete. 2 notebooks were not searched yet, or could not be read.",
         rows: [
             NbkBitcoinRow {
                 number: 0,
@@ -1904,6 +1911,13 @@ Views {
         move_button: "",
         leave_button: "",
         refused: None,
+        can_move: false,
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,

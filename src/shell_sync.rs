@@ -3598,7 +3598,11 @@ mod tests {
         let d = Views::default();
         let dv = format!("{v:#?}");
         let dd = format!("{d:#?}");
-        let (a, b): (Vec<&str>, Vec<&str>) = (dv.lines().collect(), dd.lines().collect());
+        // The views of the new notebooks come last. Slint does not have them, and `filled()` leaves
+        // them out, so they are the same.
+        let of_slint = |l: &&str| !l.starts_with("    nbk");
+        let (a, b): (Vec<&str>, Vec<&str>) =
+            (dv.lines().take_while(of_slint).collect(), dd.lines().take_while(of_slint).collect());
         // Top-level scalar fields appear as `    name: value,` lines at 8 spaces.
         let field =
             |l: &&str| l.starts_with("        ") && !l.starts_with("         ") && l.contains(": ");

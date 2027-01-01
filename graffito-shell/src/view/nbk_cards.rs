@@ -1238,10 +1238,14 @@ pub struct NbkCloseView {
     /// Also `JoinFirst`, `SearchFirst` and `WaitForABlock`: closing can take several steps.
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,
+    /// Beside the button, in one line: what to do about `refused`. Empty: nothing.
+    pub refused_short: String,
+    /// `NbkAsk::PayAgain`, before anything is signed: answered with `NbkAction::Answer` and an empty id.
+    pub pay_again: NbkQuestion,
 }
 debug_withholds!(NbkCloseView {
     number, name, title, intro, to, notebooks, fields, address, in_notebook, fee, arrives, lines, stays, stays_detail,
-    waiting_text, arriving_text, contacts_text, review_button, can_review, refused;
+    waiting_text, arriving_text, contacts_text, review_button, can_review, refused, refused_short, pay_again;
     ;
     refused_notice
 });
@@ -1253,6 +1257,7 @@ impl NbkCloseView {
             name: core::mem::take(&mut self.name),
             refused: Some(NbkRefused::Locked),
             refused_notice: text::close_refused(&NbkRefused::Locked),
+            refused_short: text::close_refused_short(&NbkRefused::Locked),
             ..Default::default()
         };
     }
@@ -1403,12 +1408,31 @@ pub struct NbkReceivedSatsView {
     pub leave_button: String,
     pub refused: Option<NbkRefused>,
     pub refused_notice: NbkNotice,
+    /// While it is false `MoveReceived` does nothing: a question is open, or the review is being made.
+    pub can_move: bool,
+    /// As on [`NbkCloseView`].
+    pub pay_again: NbkQuestion,
 }
 debug_withholds!(NbkReceivedSatsView {
-    number, name, state, title, intro, notes, sats, fee, added, lines, stays, warning, detail, move_button, leave_button, refused;
+    number, name, state, title, intro, notes, sats, fee, added, lines, stays, warning, detail, move_button, leave_button, refused,
+    can_move, pay_again;
     ;
     refused_notice
 });
+
+impl NbkReceivedSatsView {
+    pub fn lock(&mut self) {
+        *self = NbkReceivedSatsView {
+            number: self.number,
+            name: core::mem::take(&mut self.name),
+            state: NbkReceived::Refused,
+            leave_button: text::received_buttons(NbkReceived::Refused).1.into(),
+            refused: Some(NbkRefused::Locked),
+            refused_notice: text::move_refused(&NbkRefused::Locked),
+            ..Default::default()
+        };
+    }
+}
 
 // --- the page with the recovery phrase ---
 

@@ -41,6 +41,7 @@ const KNOWN_BLOCKING: &[(&str, &str, &str, &str)] = &[
     ("nbk_send.rs", "get_ready_to_write", ".fee_rates(", "a job that `look_at_notebooks` gives to the scan lane"),
     ("nbk_send.rs", "make", ".fee_rates(", "part of `Job::Review`, likewise"),
     ("nbk_own.rs", "make_card", ".fee_rates(", "part of `Job::ReviewCard`, likewise"),
+    ("nbk_steps.rs", "rate_now", ".fee_rates(", "part of `Job::Step`, likewise"),
     ("nbk_write.rs", "give_to_server", "open_client(", "in what `beside` runs on a thread of its own"),
     ("nbk_work.rs", "none_is_there", ".tx_places(", "part of the same job, only called by `take_into` behind `answers`"),
     ("nbk_work.rs", "spenders", ".who_spent(", "part of the same job, only called by `answers` and `none_is_there`"),

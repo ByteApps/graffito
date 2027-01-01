@@ -806,6 +806,15 @@ fn no_page_of_cards_or_closing_speaks_of_writing_a_note() {
     assert_eq!(here, listed);
     let waits = whys.into_iter().flat_map(|why| [NbkRefused::NotebookWaits { why }, NbkRefused::OwnCardsWait { why }]);
     let mut do_not_fit = [Vec::new(), Vec::new(), Vec::new()];
+    // The pages that move bitcoin offer only what works from them: `every_button_of_a_refusal_does_something`.
+    for why in every_refusal().into_iter().chain(waits.clone()) {
+        for n in [text::close_refused(&why), text::move_refused(&why)] {
+            assert_eq!(n.button.is_empty(), n.way_out == NbkWayOut::Nothing, "{why:?}");
+            assert_eq!(n.way_out == NbkWayOut::Unlock, why == NbkRefused::Locked, "{why:?}");
+            let works = [NbkWayOut::Nothing, NbkWayOut::Unlock, NbkWayOut::TryAgain, NbkWayOut::SearchAgain];
+            assert!(works.contains(&n.way_out), "{why:?}: {n:?}");
+        }
+    }
     for why in every_refusal().into_iter().chain(waits) {
         let card = text::no_card(&NbkNoCard::Refused { why: why.clone() });
         for (nr, n) in [card, text::close_refused(&why), text::move_refused(&why)].into_iter().enumerate() {

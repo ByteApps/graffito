@@ -19,14 +19,15 @@ use app_core::chain::{http_client, node_cannot_say, AnyTransport, ChainClient, N
 use app_core::identity::{generate_mnemonic, index_fp8, KeyMaterial};
 use app_core::notebook_account::Notebook;
 use app_core::notebook_cards::{look_at_card, CardWalks, For, Given, NotAccepted, Reader, Unfinished};
-use app_core::notebook_confirm::{Paid, What};
+use app_core::notebook_confirm::{Paid, Role, What};
 use app_core::notebook_keys::{CardsToMake, NotebookKeys};
-use app_core::notebook_pay::{empty_mailboxes, end, join_before_end, pay, After, Moving, WhyStays};
+use app_core::notebook_pay::{empty_mailboxes, end, estimate_end, join_before_end, pay, After, Moving, WhyStays};
 use app_core::notebook_scan::{scan_notebook, search_notebook, NeverUsed, NotebookScan, Reach};
 use app_core::notebook_send::{speed_up, what_is_missing, write, NewNote, Prepared, Refusal, To, Writer};
 use app_core::notebook_state::{CardList, CardsNotKnown, GoesOn, NotebookState, Session, Unlocked, WhyNew};
 use app_core::notebook_store::{Answer, Book, Files, Index, Read};
 use app_core::notes_core::note_format::build::FeeRate;
+use app_core::notes_core::note_format::coins::Place;
 use app_core::notes_core::note_format::hand_over::{CardPointer, HandOverError};
 use app_core::notes_core::note_format::own_cards::OwnCards;
 use app_core::notes_core::note_format::parse::{split_outpoint, Txid};
@@ -155,17 +156,30 @@ struct Now {
 impl Person {
     /// A device with this phrase. Before the first payment every one of them is new.
     fn new(phrase: &bip39::Mnemonic, device: &str) -> Self {
+        Self::of(phrase, 0, device, |notebook| NeverUsed::phrase_just_made(notebook).unwrap())
+    }
+
+    fn of(phrase: &bip39::Mnemonic, number: u32, device: &str, unused: impl FnOnce(&Notebook) -> NeverUsed) -> Self {
         let material = KeyMaterial::Mnemonic(phrase.clone());
-        let keys = NotebookKeys::from_key(&material, NET, 0).unwrap();
+        let keys = NotebookKeys::from_key(&material, NET, number).unwrap();
         let own = CardsToMake::of(&material, keys.notebook()).unwrap().make().unwrap();
         let tag = index_fp8(&material, NET).unwrap();
         let dir = std::env::temp_dir().join(format!("graffito-node-{}-{tag}-{device}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let files = Files::new(&dir, NET, &tag, |_| Ok(())).unwrap();
         let Read::NoneYet(mut slot) = files.read_index().unwrap() else { panic!() };
-        let unused = NeverUsed::phrase_just_made(keys.notebook()).unwrap();
+        let unused = unused(keys.notebook());
         let book = files.new_notebook(&keys, &mut slot, &mut Index::default(), unused, "Diary").unwrap();
         Person { session: Session::new(&keys), material, keys, own, book, _dir: Dir(dir) }
+    }
+
+    /// Notebook `number` of a phrase that has another one: it is new because the node finds nothing of it.
+    fn further(node: &Node, phrase: &bip39::Mnemonic, number: u32, device: &str) -> Self {
+        Self::of(phrase, number, device, |notebook| {
+            let net = node.net();
+            net.register_notebooks(&[notebook], 0).unwrap();
+            search_notebook(&net, notebook).unwrap().0.never_used().unwrap()
+        })
     }
 
     fn notebook(&self) -> &Notebook {
@@ -192,6 +206,17 @@ impl Person {
     }
 
     fn asks<R>(&mut self, node: &Node, now: &Now, ask: impl FnOnce(&Writer<'_, AnyTransport>, &mut Book) -> R) -> R {
+        self.asks_beside(node, now, None, ask)
+    }
+
+    /// `other`: an address of another notebook of this person.
+    fn asks_beside<R>(
+        &mut self,
+        node: &Node,
+        now: &Now,
+        other: Option<(&[u8], &Notebook, Place)>,
+        ask: impl FnOnce(&Writer<'_, AnyTransport>, &mut Book) -> R,
+    ) -> R {
         let net = node.net();
         let writer = Writer {
             net: &net,
@@ -200,7 +225,10 @@ impl Person {
             session: &self.session,
             state: &now.state,
             scan: &now.scan,
-            own: &|script| now.scan.place_of(script).map(|place| (self.keys.notebook(), place)),
+            own: &|script| {
+                let here = now.scan.place_of(script).map(|place| (self.keys.notebook(), place));
+                here.or_else(|| other.filter(|(of, ..)| *of == script).map(|(_, notebook, place)| (notebook, place)))
+            },
             contact: &|_| None,
         };
         ask(&writer, &mut self.book)
@@ -496,4 +524,87 @@ fn a_notebook_lives_on_a_real_node() {
     let sent: BTreeSet<_> = now.scan.transactions.keys().filter(|id| node.waits(id)).collect();
     assert!(sent.is_empty());
     eprintln!("a_notebook_lives_on_a_real_node: PASS");
+}
+
+// --- closing into another notebook ---
+
+/// What the notebook has that nothing spends.
+fn has(now: &Now) -> u64 {
+    now.scan.coins.iter().filter(|found| found.spent_by.is_none()).map(|found| found.coin.sats).sum()
+}
+
+/// The end pays the address that another notebook of the same phrase shows for "Add bitcoin". That
+/// one finds it like any payment and writes with it, and the closed one has only what was too small.
+#[test]
+#[ignore = "SKIPPED: needs a throwaway regtest node, see docs/TESTING.md"]
+fn a_notebook_is_closed_into_another_one() {
+    const SMALL: u64 = 300;
+    let _one = NODE.lock().unwrap_or_else(|e| e.into_inner());
+    let node = Node::of_env();
+    let phrase = generate_mnemonic(12).unwrap();
+    let mut diary = Person::new(&phrase, "closed");
+    diary.looks(&node);
+    // At this rate it costs more to move the small one than it has.
+    let dear = rate(5);
+    node.funds(&[(diary.address(0, 1), 100_000), (diary.address(0, 3), 60_000), (diary.address(0, 5), SMALL)]);
+    node.mine(1);
+    let now = diary.looks(&node);
+    let note = |text| NewNote::Public { text, to: &[] };
+    let made = diary.asks(&node, &now, |w, book| write(w, book, &note("the last one"), rate(2))).unwrap();
+    let last = diary.sends(&node, made).unwrap();
+    node.mine(1);
+    let now = diary.looks(&node);
+    let had = has(&now);
+
+    let mut letters = Person::further(&node, &phrase, 1, "goes-on");
+    let empty = letters.looks(&node);
+    assert!(empty.scan.coins.is_empty() && empty.state.goes_on == GoesOn::NewChain(WhyNew::First));
+    let given = letters.book.top_up(&letters.keys).unwrap().index;
+    assert_eq!(given % 2, 1, "the even ones are of contact cards");
+    let to = letters.notebook().address(0, given).unwrap().spk;
+
+    // What is said before, and what the bytes say.
+    let step = diary.asks(&node, &now, |w, book| estimate_end(w, book, &to, dear)).unwrap();
+    let beside = Some((&to[..], letters.notebook(), Place { chain: 0, index: given }));
+    let made = diary.asks_beside(&node, &now, beside, |w, book| end(w, book, &[], &to, dear)).unwrap();
+    assert_eq!((made.after(), made.facts().fee()), (After::Ended, Some(step.fee)));
+    let paid: Vec<_> = made.facts().outputs().iter().filter(|output| output.sats > 0).collect();
+    assert_eq!(paid.len(), 1);
+    assert_eq!((&paid[0].script, paid[0].sats), (&to, step.arrives));
+    assert!(matches!(&paid[0].role, Role::Own { notebook: 1, place } if place.index == given), "{:?}", paid[0].role);
+    let stays: Vec<_> = made.stays().coins().iter().map(|(coin, why)| (coin.sats, *why)).collect();
+    assert_eq!((stays, had), (vec![(SMALL, WhyStays::TooSmall)], step.fee + step.arrives + SMALL));
+    let ended = diary.sends(&node, made).unwrap();
+    let now = diary.looks(&node);
+    assert_eq!((has(&now), now.state.goes_on == GoesOn::NewChain(WhyNew::Ended)), (SMALL, true));
+    assert_eq!(has(&letters.looks(&node)), step.arrives, "also before it is in a block");
+    node.mine(1);
+
+    // It is a coin like any other there, and starts the first chain of that notebook.
+    let now = letters.looks(&node);
+    let [found] = &now.scan.coins[..] else { panic!("{} coins", now.scan.coins.len()) };
+    assert_eq!((split_outpoint(&found.coin.outpoint).0, found.coin.sats), (ended, step.arrives));
+    assert!(now.state.goes_on == GoesOn::NewChain(WhyNew::First), "it does not go on with the chain that was ended");
+    let next = letters.book.top_up(&letters.keys).unwrap();
+    assert_eq!((next.index > given, next.before), (true, Some(given)));
+    let made = letters.asks(&node, &now, |w, book| write(w, book, &note("goes on here"), rate(2))).unwrap();
+    assert_eq!((made.starts_chain(), split_outpoint(&made.facts().inputs()[0].outpoint).0), (Some(WhyNew::First), ended));
+    let first = letters.sends(&node, made).unwrap();
+    node.mine(6);
+    assert_eq!(newest(&letters.looks(&node)), first);
+
+    // The closed one still has its note and what stayed, and nothing waits.
+    let now = diary.looks(&node);
+    assert_eq!(has(&now), SMALL);
+    assert!(now.scan.transactions.contains_key(&last) && now.scan.transactions.contains_key(&ended));
+    assert!(diary.book.journal().is_empty() && diary.book.lost().is_empty());
+
+    // The rest goes back.
+    let now = letters.looks(&node);
+    let rest = node.back(0).script;
+    let made = letters.asks(&node, &now, |w, book| end(w, book, &[], &rest, rate(2))).unwrap();
+    letters.sends(&node, made).unwrap();
+    node.mine(1);
+    assert_eq!(has(&letters.looks(&node)), 0);
+    eprintln!("a_notebook_is_closed_into_another_one: PASS");
 }

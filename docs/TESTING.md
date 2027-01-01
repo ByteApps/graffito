@@ -129,7 +129,8 @@ emulator.
 - `core_rpc_conformance` needs a node and fails without one. It is not a
   skip. A run that finishes in under a second did not run.
 - `notebook_node` takes a notebook of the new note format through its whole
-  life on a node: notes, payments, their higher fees, a join and the end.
+  life on a node: notes, payments, their higher fees, a join and the end,
+  and closes one into another notebook of the same phrase.
   Without `--ignored` cargo prints it as `ignored, SKIPPED: ...`; with it, a
   missing node fails. It needs the same variables, and a throwaway node with
   Core 30 or newer (`scripts/regtest-node.sh start`), never a shared one:

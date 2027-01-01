@@ -1772,6 +1772,13 @@ Views {
         review_button: "",
         can_review: false,
         refused: None,
+        refused_short: "",
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1888,12 +1895,12 @@ Views {
             NbkSumLine {
                 sum: NetworkFee,
                 label: "Network fee",
-                amount: "29,000 sats",
+                amount: "about 29,000 sats",
             },
             NbkSumLine {
                 sum: AddedToTheRest,
                 label: "Added to the rest",
-                amount: "41,560 sats",
+                amount: "about 41,560 sats",
             },
         ],
         stays: NbkStays {
@@ -1906,6 +1913,13 @@ Views {
         move_button: "Move and make a new card",
         leave_button: "Not now",
         refused: None,
+        can_move: true,
+        pay_again: NbkQuestion {
+            ask: Nothing,
+            title: "",
+            text_len: 0,
+            answers: [],
+        },
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,

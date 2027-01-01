@@ -151,6 +151,10 @@ graffito-shell/src/app/nbk_own.rs
 graffito-shell/src/app/nbk_people.rs
 graffito-shell/src/app/nbk_card_facts.rs
 graffito-shell/src/app/nbk_cards_tests.rs
+# Closing them, and moving the sats that came with notes: where the bitcoin goes, what is asked before it is signed, and what stays.
+graffito-shell/src/app/nbk_close.rs
+graffito-shell/src/app/nbk_steps.rs
+graffito-shell/src/app/nbk_close_tests.rs
 # The setting that puts the system prompt before the boot read of the saved key, here and through the bridge.
 graffito-shell/src/app/ask_to_unlock_tests.rs
 graffito-ffi/src/ask_to_unlock_tests.rs
