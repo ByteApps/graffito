@@ -38,7 +38,10 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
         for (note in v.notes) {
             s.tap(tagIn(Ids.NBK_OPEN_NOTE, Ids.nbkNote(note.id)), NbkAction.OpenNote(note.id))
             if (note.from !is NbkFrom.Myself) {
-                s.tap(tagIn(Ids.NBK_ABOUT_SENDER, Ids.nbkNote(note.id)), NbkAction.AboutSender(note.id, true))
+                // The sheet is on the page of the note, and only for one that is open.
+                val opens = NbkAction.OpenNote(note.id)
+                if (note.closed == null) s.tap(tagIn(Ids.NBK_ABOUT_SENDER, Ids.nbkNote(note.id)), opens, NbkAction.AboutSender(note.id, true))
+                else s.tap(tagIn(Ids.NBK_ABOUT_SENDER, Ids.nbkNote(note.id)), opens)
             }
         }
         assertLastIsFree(tag(Ids.nbkNote(v.notes.last().id)), fab = Ids.NBK_WRITE_NOTE)

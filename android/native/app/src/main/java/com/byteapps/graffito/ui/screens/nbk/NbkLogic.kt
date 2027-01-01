@@ -14,10 +14,17 @@ import uniffi.graffito_shell.NbkCardAnswer
 import uniffi.graffito_shell.NbkCardAsk
 import uniffi.graffito_shell.NbkCardForm
 import uniffi.graffito_shell.NbkCardQuestion
+import uniffi.graffito_shell.NbkCompared
 import uniffi.graffito_shell.NbkFeeSpeed
+import uniffi.graffito_shell.NbkFields
+import uniffi.graffito_shell.NbkFrom
+import uniffi.graffito_shell.NbkKind
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkNote
+import uniffi.graffito_shell.NbkNoteView
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkPasswordCost
+import uniffi.graffito_shell.NbkProof
 import uniffi.graffito_shell.NbkReaders
 import uniffi.graffito_shell.NbkRow
 import uniffi.graffito_shell.NbkSenderProof
@@ -214,3 +221,33 @@ internal fun notebookIsOpen(notebook: NbkView, number: UInt, name: String): Bool
 
 /** The same for a page about the contacts, which are of all notebooks: whether they can be read. */
 internal fun notebooksAreOpen(list: NbkListView): Boolean = list.status !is NbkStatus.NotReadable && list.status !is NbkStatus.NotAsked
+
+// --- one note ---
+
+/** Whether who sent [note] can be asked about, as the shell's `has_a_sender`: it is a note of somebody else, and it is open. */
+fun hasASender(note: NbkNote): Boolean =
+    note.closed == null && note.from !is NbkFrom.Myself && (note.kind is NbkKind.Public || note.kind is NbkKind.Private)
+
+/** The contact that [note] is from, or says it is from: whom its marks and its check words are about. Not who sent it. */
+fun namedIn(note: NbkNote): UInt? = when (val from = note.from) {
+    is NbkFrom.Contact -> from.person.contact
+    is NbkFrom.NotebookOf -> from.person.contact
+    is NbkFrom.SaysItIsFrom -> from.person.contact
+    is NbkFrom.Unknown, is NbkFrom.Myself, is NbkFrom.NotOpen -> null
+}
+
+/** The letter in the round picture: only for a contact who is proven to have sent it. Empty: a person without a name. */
+fun letterOf(note: NbkNote): String = (note.from as? NbkFrom.Contact)?.takeIf { note.proven }?.let { initialOf(it.person.name) }.orEmpty()
+
+/**
+ * Whether the sender gets the check mark: proven, the words of the contact compared, and no warning with it. A note that names another card is proven
+ * too, and the shell shows it with a warning.
+ */
+fun isConfirmed(view: NbkNoteView): Boolean =
+    view.note.proven && view.compared == NbkCompared.COMPARED && (view.note.from as? NbkFrom.Contact)?.proof.let { it == NbkProof.SENDER_PROOF || it == NbkProof.CHAIN }
+
+/** What [NbkNote.fromDetail] says against the sender and the text of the page does not have already. */
+fun doubtLeftOut(view: NbkNoteView): String = view.note.fromDetail.takeIf { it !in view.senderText }.orEmpty()
+
+/** Whether the page of a note is kept out of screenshots: the text of a private note is on it, or a password can be typed. */
+fun hidesNotePage(view: NbkNoteView): Boolean = view.showsPrivateText || view.fields == NbkFields.TYPING

@@ -413,7 +413,12 @@ impl Blocks {
     /// The price is paid only after so many claims, and is what one made-up claim costs anyway: at a server
     /// of the owner the way out can be shut until its chain has [`AHEAD`] more blocks. With true claims it
     /// is nothing: these are the oldest ones.
+    ///
+    /// A book can have several of nobody, and few of all others: the highest stands for them all.
     fn keeps_few(&mut self) {
+        if let Some(nobody) = self.0.get_mut(&OF_NOBODY) {
+            nobody.others = nobody.others.last().copied().into_iter().collect();
+        }
         let mut claims: Vec<(u64, Txid)> = self.claims().filter(|(_, of)| *of != OF_NOBODY).collect();
         claims.sort_unstable();
         claims.truncate(claims.len().saturating_sub(CLAIMS));
@@ -1935,6 +1940,22 @@ mod blocks_tests {
             }
         }
         assert!(stood_for > 1_000, "{stood_for}");
+    }
+
+    /// A book with several claims of nobody and few others, as no write of today makes it.
+    #[test]
+    fn several_claims_of_nobody_in_a_book_become_the_highest() {
+        let block = |height, of| SeenBlock { height, of };
+        let claims = || vec![block(1_000, TRUE), block(1_200, OF_NOBODY), block(1_500, OF_NOBODY), block(1_100, OF_NOBODY)];
+        let mut blocks = Blocks::default();
+        blocks.joins(&SeenBlocks { chosen: None, claims: claims() });
+        assert_eq!(blocks.claims().collect::<BTreeSet<_>>(), [(1_000, TRUE), (1_500, OF_NOBODY)].into());
+        // Also beside one that is known here, and with no other claim at all.
+        blocks.joins(&SeenBlocks { chosen: None, claims: vec![block(1_400, OF_NOBODY), block(1_600, OF_NOBODY)] });
+        assert_eq!(blocks.claims().collect::<BTreeSet<_>>(), [(1_000, TRUE), (1_600, OF_NOBODY)].into());
+        let mut alone = Blocks::default();
+        alone.joins(&SeenBlocks { chosen: None, claims: claims().split_off(1) });
+        assert_eq!(alone.claims().collect::<Vec<_>>(), [(1_500, OF_NOBODY)]);
     }
 
     /// What somebody else wrote comes to what is known, and takes nothing of it away.

@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
@@ -110,6 +111,7 @@ class NbkRootTest {
             "nbk-review" to Route.NBK_REVIEW, "nbk-sent" to Route.NBK_SENT, "nbk-faster" to Route.NBK_FASTER,
             "nbk-own-card" to Route.NBK_OWN_CARD, "nbk-record-card" to Route.NBK_RECORD_CARD, "nbk-card-settings" to Route.NBK_CARD_SETTINGS, "nbk-step-review" to Route.NBK_STEP_REVIEW,
             "nbk-contacts" to Route.NBK_CONTACTS, "nbk-add-contact" to Route.NBK_ADD_CONTACT, "nbk-contact" to Route.NBK_CONTACT, "nbk-compare" to Route.NBK_COMPARE,
+            "nbk-note-page" to Route.NBK_NOTE_PAGE,
         )) {
             model.loadFixture(fixture)
             awaitOnly(route)
@@ -151,18 +153,19 @@ class NbkRootTest {
         assertFalse("still in front after back on the list", scenario!!.state == Lifecycle.State.RESUMED)
     }
 
-    /** The real shell's way back from each page of the cards, and of them only the page that takes a card and the review are kept out of screenshots. */
+    /** The real shell's way back from each page of the cards, and of them only the page that takes a card, the review and a private note are kept out of screenshots. */
     @Test fun backFromThePagesOfTheCards() {
         launch("nbk-list", Route.NBK_LIST)
         for ((fixture, routes) in listOf(
             "nbk-card-settings" to listOf(Route.NBK_CARD_SETTINGS, Route.NBK_NOTEBOOK), "nbk-own-card" to listOf(Route.NBK_OWN_CARD, Route.NBK_NOTEBOOK),
             "nbk-step-review" to listOf(Route.NBK_STEP_REVIEW, Route.NBK_RECORD_CARD), "nbk-compare" to listOf(Route.NBK_COMPARE, Route.NBK_CONTACT, Route.NBK_CONTACTS, Route.NBK_LIST),
             "nbk-add-contact" to listOf(Route.NBK_ADD_CONTACT, Route.NBK_CONTACTS),
+            "nbk-note-page" to listOf(Route.NBK_NOTE_PAGE, Route.NBK_NOTEBOOK), "nbk-note-page-asks-password" to listOf(Route.NBK_NOTE_PAGE, Route.NBK_NOTEBOOK),
         )) {
             model.loadFixture(fixture)
             awaitOnly(routes.first())
             // The shell hides every review that is not of a public note.
-            val hidden = routes.first() == Route.NBK_ADD_CONTACT || routes.first() == Route.NBK_STEP_REVIEW
+            val hidden = routes.first() in setOf(Route.NBK_ADD_CONTACT, Route.NBK_STEP_REVIEW, Route.NBK_NOTE_PAGE)
             rule.waitUntil(WAIT_MS) { secure() == hidden }
             for (route in routes.drop(1)) {
                 assertTrue("$fixture: back is the shell's before $route", takesBack())
@@ -483,8 +486,8 @@ class NbkRootTest {
     }
 
     /** The pages of writing at the root, with a shell that goes on to the review and sends as the real one does. */
-    private fun openWriting(name: String) {
-        state.value = views(name)
+    private fun openWriting(name: String, change: (ScreenViews) -> ScreenViews = { it }) {
+        state.value = change(views(name))
         content = launchComposeAwaiting(
             rule, name, ready = { count(Ids.screen(state.value!!.ui.screen)) == 1 },
             content = { a ->
@@ -501,8 +504,67 @@ class NbkRootTest {
         state.value = when ((a as? Action.Nbk)?.v1) {
             is NbkAction.ReviewNote -> now.copy(ui = now.ui.copy(screen = Route.NBK_REVIEW), nbkReview = views("nbk-review").nbkReview)
             is NbkAction.Send -> now.copy(ui = now.ui.copy(screen = Route.NBK_SENT), nbkReview = empty.nbkReview, nbkWrite = empty.nbkWrite, nbkSent = views("nbk-sent").nbkSent)
-            else -> now
+            is NbkAction.OpenNote -> now.copy(ui = now.ui.copy(screen = Route.NBK_NOTE_PAGE), nbkNotePage = views("nbk-note-page").nbkNotePage.let { page ->
+                page.copy(note = now.nbk.notes.first { it.id == (a as Action.Nbk).v1.let { o -> (o as NbkAction.OpenNote).v1 } })
+            })
+            is NbkAction.WriteNote -> now.copy(ui = now.ui.copy(screen = Route.NBK_WRITE), nbkWrite = views("nbk-write-empty").nbkWrite)
+            is NbkAction.Open -> now.copy(ui = now.ui.copy(screen = Route.NBK_NOTEBOOK))
+            else -> if (a == BACK && now.ui.screen == Route.NBK_WRITE) now.copy(ui = now.ui.copy(screen = Route.NBK_NOTEBOOK), nbkWrite = empty.nbkWrite)
+            else if (a == BACK && now.ui.screen == Route.NBK_NOTE_PAGE) now.copy(ui = now.ui.copy(screen = Route.NBK_NOTEBOOK), nbkNotePage = empty.nbkNotePage)
+            else if (a == BACK && now.ui.screen == Route.NBK_NOTEBOOK) now.copy(ui = now.ui.copy(screen = Route.NBK_LIST)) else now
         }
+    }
+
+    private fun awaitPage(route: Route) {
+        rule.waitUntil(WAIT_MS) { state.value!!.ui.screen == route && count(Ids.screen(route)) == 1 && com.byteapps.graffito.ui.screens.nbk.NBK_ROUTES.all { it == route || count(Ids.screen(it)) == 0 } }
+        rule.waitForIdle()
+    }
+
+    private val notes = androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.IndexForKey)
+
+    /** Back from a note is to the place in the list where it was tapped; a notebook that is opened anew begins at its newest note. */
+    @Test fun backFromANoteIsToItsPlaceInTheList() {
+        openWriting("nbk-notebook") { v -> v.copy(nbk = v.nbk.copy(notes = (0..5).flatMap { n -> v.nbk.notes.map { it.copy(id = "${it.id}-$n") } })) }
+        val note = state.value!!.nbk.notes[20]
+        val row = hasTestTag(Ids.NBK_OPEN_NOTE) and hasAnyAncestor(hasTestTag(Ids.nbkNote(note.id)))
+        rule.onNode(notes).performScrollToNode(hasTestTag(Ids.nbkNote(note.id)))
+        rule.onNode(notes).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -333f) }
+        rule.waitForIdle()
+        val before = rule.onNode(row).fetchSemanticsNode().positionInRoot
+        rule.onNode(row).settledClick(rule)
+        awaitPage(Route.NBK_NOTE_PAGE)
+        TestEnv.systemBack()
+        awaitPage(Route.NBK_NOTEBOOK)
+        val after = rule.onNode(row).fetchSemanticsNode().positionInRoot
+        assertEquals("$before $after", before.y, after.y, 1.5f)
+        // The place is for the way back from a note alone: from writing the page comes back at the top, where the new note is.
+        rule.onNodeWithTag(Ids.NBK_WRITE_NOTE).settledClick(rule)
+        awaitPage(Route.NBK_WRITE)
+        TestEnv.systemBack()
+        awaitPage(Route.NBK_NOTEBOOK)
+        assertEquals("at the newest note after writing", 1, count(Ids.nbkNote(state.value!!.nbk.notes.first().id)))
+        TestEnv.systemBack()
+        awaitPage(Route.NBK_LIST)
+        rule.onNode(hasTestTag(Ids.NBK_OPEN) and hasAnyAncestor(hasTestTag(Ids.nbkRow(state.value!!.nbk.number)))).settledClick(rule)
+        awaitPage(Route.NBK_NOTEBOOK)
+        assertEquals("at the newest note", 1, count(Ids.nbkNote(state.value!!.nbk.notes.first().id)))
+    }
+
+    /** Frame by frame from the list into a private note and back out of it. */
+    @Test fun aPrivateNoteIsSecureUntilItIsGone() {
+        // The notebook has no private text here, so the window is secure for the note alone.
+        openWriting("nbk-note-page") { v -> v.copy(nbk = closed(v.nbk)) }
+        val text = state.value!!.nbkNotePage.note.text
+        assertTrue(shows(text) && contentSecure())
+        rule.mainClock.autoAdvance = false
+        TestEnv.systemBack()
+        val end = SystemClock.uptimeMillis() + WAIT_MS
+        while (BACK !in sent && SystemClock.uptimeMillis() < end) SystemClock.sleep(20)
+        assertTrue("the note goes out with its text", contentFrames(text) > 1)
+        assertFalse(shows(text))
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(WAIT_MS) { !contentSecure() }
+        awaitPage(Route.NBK_NOTEBOOK)
     }
 
     private fun contentFrames(text: String): Int {

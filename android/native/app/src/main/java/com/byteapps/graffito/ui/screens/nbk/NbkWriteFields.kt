@@ -1,10 +1,17 @@
 package com.byteapps.graffito.ui.screens.nbk
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,6 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -105,15 +115,27 @@ internal fun NbkNoteField(field: NbkSecretField, private: Boolean, tag: String, 
     }
 }
 
-/** A password: masked, with a button that shows it, and never offered to the keyboard's memory or to autofill. [error] is said under it. */
+/** Why what was handed over did not work: an icon and normal text, read out when it comes. */
 @Composable
-internal fun NbkPasswordField(field: NbkSecretField, label: String, tag: String, last: Boolean, error: String = "", onTyped: (RedactedSecret) -> Unit) {
+private fun FieldNews(text: String) = Row(
+    Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(smallIconSize()))
+    Text(text, color = MaterialTheme.colorScheme.onSurface)
+}
+
+/**
+ * A password: masked, with a button that shows it, and never offered to the keyboard's memory or to autofill. [error] is said under it, and
+ * read out when it comes if it [is news][errorIsNews] and not about what is being typed.
+ */
+@Composable
+internal fun NbkPasswordField(field: NbkSecretField, label: String, tag: String, last: Boolean, error: String = "", errorIsNews: Boolean = false, onTyped: (RedactedSecret) -> Unit) {
     var show by remember { mutableStateOf(false) }
     val type = { v: TextFieldValue -> if (field.type(v)) onTyped(field.secret()) }
     WithSensitiveToolbar(true, { field.value }, type) {
         OutlinedTextField(
             field.value, type, Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = true,
-            isError = error.isNotEmpty(), supportingText = if (error.isEmpty()) null else ({ Text(error) }),
+            isError = error.isNotEmpty(), supportingText = if (error.isEmpty()) null else ({ if (errorIsNews) FieldNews(error) else Text(error) }),
             visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = secretKeyboard(if (last) ImeAction.Done else ImeAction.Next),
             trailingIcon = {

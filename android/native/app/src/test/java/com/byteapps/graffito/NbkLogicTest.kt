@@ -7,8 +7,11 @@ import com.byteapps.graffito.ui.screens.nbk.SAME_KEYS
 import com.byteapps.graffito.ui.screens.nbk.answerOfClosing
 import com.byteapps.graffito.ui.screens.nbk.cardLine
 import com.byteapps.graffito.ui.screens.nbk.formatBlockTime
+import com.byteapps.graffito.ui.screens.nbk.hasASender
 import com.byteapps.graffito.ui.screens.nbk.initialOf
+import com.byteapps.graffito.ui.screens.nbk.letterOf
 import com.byteapps.graffito.ui.screens.nbk.mayStillShow
+import com.byteapps.graffito.ui.screens.nbk.namedIn
 import com.byteapps.graffito.ui.screens.nbk.notebookIsOpen
 import com.byteapps.graffito.ui.screens.nbk.optionsLine
 import com.byteapps.graffito.ui.screens.nbk.rateLine
@@ -46,7 +49,9 @@ import uniffi.graffito_shell.NbkNotReadable
 import uniffi.graffito_shell.NbkNote
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkPasswordCost
+import uniffi.graffito_shell.NbkPerson
 import uniffi.graffito_shell.NbkPlace
+import uniffi.graffito_shell.NbkProof
 import uniffi.graffito_shell.NbkReaders
 import uniffi.graffito_shell.NbkRow
 import uniffi.graffito_shell.NbkSenderProof
@@ -175,6 +180,35 @@ class NbkLogicTest {
         assertEquals("Card 1, “Sam”, with sender proof", cardLine(0u, "Sam", true))
         assertEquals("Card 256, without a name, without sender proof", cardLine(255u, "", false))
         assertEquals("A card, “Sam”", cardLine(null, "Sam", null))
+    }
+
+    private val ana = NbkPerson(1u, "Ana")
+    private fun noteOf(from: NbkFrom, proven: Boolean = false, closed: NbkClosed? = null, kind: NbkKind = NbkKind.Public, detail: String = "") =
+        note("a", "Hello", null).copy(from = from, proven = proven, closed = closed, kind = kind, fromDetail = detail)
+
+    /** Nobody who is not proven gets a letter, and only the engine's word on it counts. */
+    @Test fun theLetterIsOnlyForAProvenSender() {
+        val contact = NbkFrom.Contact(ana, NbkProof.SENDER_PROOF)
+        assertEquals("A", letterOf(noteOf(contact, proven = true)))
+        for (from in listOf(contact, NbkFrom.SaysItIsFrom(ana), NbkFrom.Unknown, NbkFrom.Myself, NbkFrom.NotOpen(ana))) assertEquals("$from", "", letterOf(noteOf(from)))
+        assertEquals("", letterOf(noteOf(NbkFrom.SaysItIsFrom(ana), proven = true)))
+    }
+
+    @Test fun onlyTheSenderOfAnOpenNoteOfSomebodyElseIsAskedAbout() {
+        assertTrue(hasASender(noteOf(NbkFrom.Unknown)) && hasASender(noteOf(NbkFrom.SaysItIsFrom(ana), kind = NbkKind.Private(true))))
+        assertFalse(hasASender(noteOf(NbkFrom.Myself)))
+        for (why in NbkClosed.entries) assertFalse("$why", hasASender(noteOf(NbkFrom.Unknown, closed = why)))
+    }
+
+    @Test fun whoANoteNames() {
+        assertEquals(1u, namedIn(noteOf(NbkFrom.SaysItIsFrom(ana))))
+        for (nobody in listOf(NbkFrom.Unknown, NbkFrom.Myself, NbkFrom.NotOpen(ana))) assertEquals("$nobody", null, namedIn(noteOf(nobody)))
+    }
+
+    /** What the tests of the page show beside it is what the shell says. */
+    @Test fun theStatusOfTheNotePageIsTheShells() {
+        val shell = java.io.File(root, "graffito-shell/src/copy/notebooks_cards.rs").readText()
+        for (said in listOf("Graffito was locked. Type the password of the note again.", "The mark was not saved.")) assertTrue(said, "\"$said\"" in shell)
     }
 
     /** Closing a question never says what the owner did not tap: "keep it on" would settle the one after a restore. */

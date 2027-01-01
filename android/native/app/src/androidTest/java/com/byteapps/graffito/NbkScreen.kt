@@ -34,6 +34,7 @@ import uniffi.graffito_shell.NbkAddBitcoinView
 import uniffi.graffito_shell.NbkContactsView
 import uniffi.graffito_shell.NbkFasterView
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkNoteView
 import uniffi.graffito_shell.NbkReviewView
 import uniffi.graffito_shell.NbkSentView
 import uniffi.graffito_shell.NbkView
@@ -44,7 +45,7 @@ import uniffi.graffito_shell.Route
 data class NbkShown(
     val route: Route, val list: NbkListView, val notebook: NbkView, val add: NbkAddBitcoinView, val status: String,
     val write: NbkWriteView, val contacts: NbkContactsView, val review: NbkReviewView, val sent: NbkSentView, val faster: NbkFasterView,
-    val cards: NbkCardViews, val leaving: Boolean = false,
+    val cards: NbkCardViews, val note: NbkNoteView, val leaving: Boolean = false,
 )
 
 /** The fixtures of the new notebooks on their pages, with what the page sends kept. For the Nbk* tests. */
@@ -54,11 +55,12 @@ class NbkScreen(private val rule: ComposeTestRule) {
     private val sent = CopyOnWriteArrayList<Action>()
     val shared = CopyOnWriteArrayList<String>()
     private var secure: SecureWindow? = null
+    private val place = com.byteapps.graffito.ui.screens.nbk.NbkListPlace()
 
     fun fixture(name: String): NbkShown {
         val app = GraffitoApp.newFixture(name)
         return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status, app.nbkWrite(), app.nbkContacts(), app.nbkReview(), app.nbkSent(), app.nbkFaster(),
-            NbkCardViews(app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare()),
+            NbkCardViews(app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare()), app.nbkNotePage(),
         ).also { app.close() }
     }
 
@@ -84,7 +86,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
                             val saved = remember { SaveableStateRegistry(had) { true }.also { registry = it } }
                             androidx.compose.runtime.key(v.route) { CompositionLocalProvider(LocalSaveableStateRegistry provides saved, LocalOverlaySecurity provides overlays) {
                                 NbkScreens(
-                                    v.route, v.status, v.list, v.notebook, v.add, v.write, v.contacts, v.review, v.sent, v.faster, v.cards, { sent.add(it) }, holder,
+                                    v.route, v.status, v.list, v.notebook, v.add, v.write, v.contacts, v.review, v.sent, v.faster, v.cards, v.note, place, { sent.add(it) }, holder,
                                     onShare = { shared.add(it) }, leaving = v.leaving,
                                 )
                             } }
@@ -148,6 +150,13 @@ class NbkScreen(private val rule: ComposeTestRule) {
         }
         scenario?.close()
         scenario = null
+    }
+
+    /** The app goes out of sight, and comes back. */
+    fun leaveTheApp() {
+        scenario!!.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        scenario!!.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        rule.waitForIdle()
     }
 
     /** Whether the window is kept out of screenshots now; read on the main thread. */

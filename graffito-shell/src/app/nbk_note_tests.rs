@@ -819,6 +819,18 @@ fn a_mark_is_about_the_card_and_not_about_the_name() {
     assert_eq!(c.row(&id).by_you, NbkByYou::Verified);
 }
 
+/// The round picture in the notebook's list: the two actions right after each other.
+#[test]
+fn about_the_sender_opens_from_the_list_with_the_page() {
+    let (mut c, id) = ana_wrote(None);
+    c.shows();
+    c.app.tap(NbkAction::AboutSender(id.clone(), true));
+    assert_eq!((c.screen(), c.n().about.open), (Route::NbkNotebook, false), "alone it does nothing there");
+    c.app.tap(NbkAction::OpenNote(id.clone()));
+    c.app.tap(NbkAction::AboutSender(id, true));
+    assert_eq!((c.screen(), c.n().about.open), (Route::NbkNotePage, true));
+}
+
 /// From the page of a note to the words and to a letter, for the one it proves to be from.
 #[test]
 fn the_words_and_a_letter_start_from_a_proven_sender() {

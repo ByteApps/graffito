@@ -456,6 +456,16 @@ object Ids {
     const val NBK_COMPARE_WORDS = "nbk.compare-words"
     const val NBK_WORDS_SAID = "nbk.words-said"
     const val NBK_WRITE_TO = "nbk.write-to"
+    // One note: who it is from, what the owner says of that, and its password.
+    const val NBK_SENDER = "nbk.sender"
+    const val NBK_SENDER_TEXT = "nbk.sender-text"
+    const val NBK_SENDER_ADDRESS = "nbk.sender-address"
+    const val NBK_LOOK_AT_SENDER_CARD = "nbk.look-at-sender-card"
+    const val NBK_PICK_SENDER = "nbk.pick-sender"
+    const val NBK_MARK_VERIFIED = "nbk.mark-verified"
+    const val NBK_UNMARK = "nbk.unmark"
+    const val NBK_OPEN_WITH_PASSWORD = "nbk.open-with-password"
+    fun nbkPick(contact: UInt): String = "nbk.pick.$contact"
     fun nbkRow(number: UInt): String = "nbk.row.$number"
     fun nbkNote(key: String): String = "nbk.note.$key"
     fun nbkNoteFrom(key: String): String = "nbk.note.$key.from"
@@ -530,5 +540,7 @@ object Ids {
         NBK_STOPPED, NBK_CARD_SETTINGS, NBK_SAVE_CARD_FILE, NBK_CARD_NAME, NBK_REVIEW_CARD, NBK_SEND_STEP, NBK_ADD_CONTACT_CARD,
         NBK_CARD_TEXT, NBK_CARD_FILE, NBK_CONTACT_NAME, NBK_OPEN_CONTACT, NBK_SAVE_CONTACT_NAME, NBK_REMOVE_CONTACT, NBK_COMPARE_WORDS,
         NBK_WORDS_SAID, NBK_WRITE_TO,
+        NBK_SENDER, NBK_SENDER_TEXT, NBK_SENDER_ADDRESS, NBK_LOOK_AT_SENDER_CARD, NBK_PICK_SENDER, NBK_MARK_VERIFIED, NBK_UNMARK,
+        NBK_OPEN_WITH_PASSWORD,
     )
 }

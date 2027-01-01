@@ -1,6 +1,7 @@
 package com.byteapps.graffito.ui.screens.nbk
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import com.byteapps.graffito.ui.SecureWindow
 import uniffi.graffito_shell.Action
@@ -15,6 +16,7 @@ import uniffi.graffito_shell.NbkAddContactView
 import uniffi.graffito_shell.NbkContactsView
 import uniffi.graffito_shell.NbkFasterView
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkNoteView
 import uniffi.graffito_shell.NbkReviewView
 import uniffi.graffito_shell.NbkSentView
 import uniffi.graffito_shell.NbkView
@@ -26,6 +28,7 @@ import uniffi.graffito_shell.UiAction
 val NBK_ROUTES = setOf(
     Route.NBK_LIST, Route.NBK_NOTEBOOK, Route.NBK_ADD_BITCOIN, Route.NBK_WRITE, Route.NBK_REVIEW, Route.NBK_SENT, Route.NBK_FASTER,
     Route.NBK_OWN_CARD, Route.NBK_RECORD_CARD, Route.NBK_CARD_SETTINGS, Route.NBK_STEP_REVIEW, Route.NBK_CONTACTS, Route.NBK_ADD_CONTACT, Route.NBK_CONTACT, Route.NBK_COMPARE,
+    Route.NBK_NOTE_PAGE,
 )
 
 /** The views of the pages about contact cards. */
@@ -41,7 +44,7 @@ data class NbkCardViews(
 @Composable
 fun NbkScreens(
     route: Route,
-    /** The shell's message for the screen (`ui.status`). The list and the own card show it. */
+    /** The shell's message for the screen (`ui.status`). The list, the own card and the page of a note show it. */
     status: String,
     list: NbkListView,
     notebook: NbkView,
@@ -53,6 +56,9 @@ fun NbkScreens(
     sent: NbkSentView,
     faster: NbkFasterView,
     cards: NbkCardViews,
+    note: NbkNoteView,
+    /** Where the notes of the open notebook were scrolled to, for the way back to them. */
+    place: NbkListPlace,
     dispatch: (Action) -> Unit,
     secureWindow: SecureWindow,
     /** What "Share address" and "Share link" do: the platform share sheet. A test takes it instead. */
@@ -64,12 +70,21 @@ fun NbkScreens(
     val share = onShare ?: { shareText(context, it) }
     val back = { dispatch(Action.Ui(UiAction.NavBack)) }
     when (route) {
-        Route.NBK_LIST -> NbkListScreen(status, list, dispatch)
-        Route.NBK_NOTEBOOK -> NbkNotebookScreen(notebook, dispatch, secureWindow, back, leaving)
+        Route.NBK_LIST -> {
+            NbkListScreen(status, list, dispatch)
+            // A notebook that is opened from here begins at its newest note.
+            if (!leaving) LaunchedEffect(Unit) { place.forget() }
+        }
+        Route.NBK_NOTEBOOK -> NbkNotebookScreen(notebook, place, dispatch, secureWindow, back, leaving)
+        Route.NBK_NOTE_PAGE -> NbkNoteScreen(note, notebook, contacts, status, dispatch, secureWindow, back, leaving)
         Route.NBK_ADD_BITCOIN -> NbkAddBitcoinScreen(addBitcoin, dispatch, onShare = share, onBack = back)
         Route.NBK_WRITE -> NbkWriteScreen(write, contacts, notebook, dispatch, secureWindow, back, leaving)
         Route.NBK_REVIEW -> NbkReviewScreen(review, notebook, dispatch, secureWindow, back, leaving)
-        Route.NBK_SENT -> NbkSentScreen(sent, notebook, dispatch, secureWindow, back, leaving)
+        Route.NBK_SENT -> {
+            NbkSentScreen(sent, notebook, dispatch, secureWindow, back, leaving)
+            // Also after a letter that was started from a note: what was sent is at the top.
+            if (!leaving) LaunchedEffect(Unit) { place.forget() }
+        }
         Route.NBK_FASTER -> NbkFasterScreen(faster, notebook, dispatch, secureWindow, back, leaving)
         Route.NBK_OWN_CARD -> NbkOwnCardScreen(cards.own, notebook, status, dispatch, secureWindow, share, back, leaving)
         Route.NBK_RECORD_CARD -> NbkRecordCardScreen(cards.record, notebook, dispatch, secureWindow, back, leaving)

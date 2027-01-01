@@ -9,6 +9,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import uniffi.graffito_shell.NbkCardBehind
 import uniffi.graffito_shell.Route
 
 /**
@@ -57,7 +58,7 @@ class NbkScreenshotsTest {
             "unreadable", "waits", "no-name", "locked", "long",
         ).map { "nbk-add-contact-$it" } +
         listOf("compared", "stopped", "stopped-before", "same-notebook", "broken", "ended", "new-name", "remove", "words-differ", "locked").map { "nbk-contact-$it" } +
-        listOf("hash", "asked", "note-and-card", "end", "end-address", "join", "received", "wrong").map { "nbk-step-review-$it" }
+        listOf("hash", "asked", "note-and-card", "end", "end-address", "join", "received", "wrong").map { "nbk-step-review-$it" } + NBK_NOTE_PAGES
 
     /** States of the pages of writing that no fixture has: named fields of one, changed. */
     private val changed: List<Pair<String, () -> NbkShown>> = listOf(
@@ -73,6 +74,10 @@ class NbkScreenshotsTest {
         "nbk-review-making" to { nbkMaking(s.fixture("nbk-review-send-again")) },
         "nbk-own-card-not-shared" to { s.fixture("nbk-own-card-found").let { it.copy(cards = it.cards.copy(own = it.cards.own.copy(question = nbkNoCardQuestion()))) } },
         "nbk-sent-card" to { nbkCardSent(s.fixture("nbk-sent")) },
+        "nbk-note-page-type-again" to { s.fixture("nbk-note-page-asks-password").copy(status = NBK_TYPE_AGAIN) },
+        "nbk-note-page-mark-not-saved" to { s.fixture("nbk-note-page-unknown").copy(status = NBK_MARK_NOT_SAVED) },
+        "nbk-note-page-public-locked" to { nbkLockedNotebook(s.fixture("nbk-note-page-unknown")) },
+        "nbk-note-page-looking" to { s.fixture("nbk-note-page-about-unknown").let { it.copy(note = it.note.copy(about = it.note.about.copy(behind = NbkCardBehind.NOT_ASKED, behindText = "", behindButton = ""))) } },
         "nbk-review-locked" to { s.fixture("nbk-notebook-locked").let { it.copy(route = Route.NBK_REVIEW) } },
     )
 

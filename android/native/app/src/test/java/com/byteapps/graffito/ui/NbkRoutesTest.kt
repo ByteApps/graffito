@@ -40,6 +40,7 @@ class NbkRoutesTest {
             assertEquals("$r", r == Route.NBK_WRITE, isSecureRoute(r, notePrivate = false, nbkWritePrivate = true))
             assertEquals("$r", r == Route.NBK_REVIEW, isSecureRoute(r, notePrivate = false, nbkReviewPrivate = true))
             assertEquals("$r", r == Route.NBK_STEP_REVIEW, isSecureRoute(r, notePrivate = false, nbkStepReviewPrivate = true))
+            assertEquals("$r", r == Route.NBK_NOTE_PAGE, isSecureRoute(r, notePrivate = false, nbkNoteHidden = true))
         }
         for (r in com.byteapps.graffito.ui.screens.nbk.NBK_ROUTES - Route.NBK_LIST) assertEquals("$r is a page over the tabs", null, Tab.of(r))
     }
