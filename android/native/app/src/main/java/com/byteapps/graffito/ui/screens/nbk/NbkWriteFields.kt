@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.RedactedSecret
 import com.byteapps.graffito.ui.VisibilityIcon
@@ -81,6 +85,17 @@ internal class NbkSecretField {
     fun clear() {
         value = TextFieldValue()
         touched = false
+    }
+}
+
+/** The shell hears of it a moment later, and a lock may not follow. Nothing is composed then, so it is not left to the views. */
+@Composable
+internal fun ClearWhenTheAppIsLeft(field: NbkSecretField) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, field) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) field.clear() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); field.clear() }
     }
 }
 

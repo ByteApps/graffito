@@ -73,7 +73,7 @@ import uniffi.graffito_shell.Route
  * stands beside its check words.
  *
  * A recovery phrase or a key can be pasted here by mistake. So the page is always kept out of screenshots and of autofill, what is typed is only in
- * memory ([NbkSecretField]), and it is gone from here as soon as it was handed over.
+ * memory ([NbkSecretField]), and it is gone from here as soon as it was handed over or the app is left.
  */
 @Composable
 fun NbkAddContactScreen(view: NbkAddContactView, list: NbkListView, dispatch: (Action) -> Unit, secureWindow: SecureWindow, onBack: () -> Unit, leaving: Boolean = false) =
@@ -92,6 +92,7 @@ private fun AddContactPage(view: NbkAddContactView, hasNotebook: Boolean, dispat
     // Not saved, on purpose: see the class. The card is never taken from the view: it was handed over.
     val given = remember { NbkSecretField() }
     given.follow(typing && !leaving, NOTHING_TYPED)
+    ClearWhenTheAppIsLeft(given) // a file that is being picked comes from the shell
     // Another card comes with another name.
     val name = remember(view.card) { NbkSecretField() }
     name.follow(typing && !leaving && view.card.isNotEmpty(), view.contactName)

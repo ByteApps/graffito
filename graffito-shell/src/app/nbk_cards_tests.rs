@@ -1052,6 +1052,19 @@ fn a_card_that_waits_is_named_and_can_be_checked_again_or_dropped() {
     }
 }
 
+/// A card takes a name that turns the direction of a text around. The notice leaves it out then.
+#[test]
+fn a_card_that_waits_is_not_named_by_what_turns_the_text_around() {
+    let mut c = found();
+    sats_for(&c.server, COPIER, 0);
+    let next = their_card(&c.server, COPIER, "Eve\u{202e}anA", RecordAs::Whole, 120);
+    c.server.has(next.clone(), None);
+    c.app.tap(NbkAction::AddContactCard(None));
+    c.pastes(&placed(&next).to_link());
+    assert!(matches!(c.a().looked, NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock } }), "{:?}", c.a().looked);
+    assert_eq!(c.a().notice, crate::copy::notebooks_cards::card_waits(""));
+}
+
 #[test]
 fn a_contact_that_the_disk_does_not_take_is_not_there() {
     let (mut c, link) = with_ana();

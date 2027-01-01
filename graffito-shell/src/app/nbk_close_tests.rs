@@ -963,6 +963,18 @@ fn the_next_card_waits_for_received_sats_and_leads_to_them() {
     assert!(c.step_review().can_send);
 }
 
+/// What is not known there stops nothing: only a lock does. A notebook that is not on the list cannot be read.
+#[test]
+fn whether_sats_move_first_is_not_known_without_the_notebook() {
+    let c = with(HAS, vec![(pays(1, mailbox(0), 6_000), Some(101))]);
+    let net = open_client(&c.server.url, Network::Regtest, None).unwrap();
+    let watch = |_: &[&Notebook]| Ok(());
+    let server = super::super::super::nbk_work::Server { net: &net, watch: &watch, searches: &|| false, height: &|| None, searched_whole: &|_| Ok(true), no_index: &|| None, own_node: false, chosen: false };
+    let open = c.open();
+    assert!(matches!(open.moves_first(&server, 0), Ok(true)));
+    assert!(matches!(open.moves_first(&server, 99), Ok(false)));
+}
+
 /// The page to record a card offers to add bitcoin until some came, and then the review again.
 #[test]
 fn a_card_that_could_not_be_paid_can_be_reviewed_when_bitcoin_came() {

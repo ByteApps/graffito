@@ -15,7 +15,7 @@
 
 use app_core::notebook_cards::{self as engine, card_is_there, Asks, CardWalks, For, Late, Looked, Over, Reader, Unfinished};
 use app_core::notebook_state::{Contact, ContactChain};
-use app_core::notebook_store::{Contacts, ContactsKey};
+use app_core::notebook_store::{clean_contact_name, Contacts, ContactsKey};
 use app_core::notes_core::note_format::card::{short_code_words, Card, CardHash};
 use app_core::notes_core::note_format::contact::PlacedCard;
 
@@ -495,7 +495,8 @@ impl Open {
                 // Its transaction has this card, or it would have been refused before.
                 if why == engine::NotAccepted::Unfinished(Unfinished::WaitsForABlock) {
                     let card = engine::card_given(&net, self.about.network, given);
-                    return Ok(CardLook::Waits { name: card.map_or_else(|_| String::new(), |card| card.card.name().into()) });
+                    // Somebody else wrote it: one that could turn the text around it is not said.
+                    return Ok(CardLook::Waits { name: card.ok().and_then(|card| clean_contact_name(card.card.name())).unwrap_or_default() });
                 }
                 // These two are also what such a node gives: it says of the transaction of somebody else
                 // only that it does not know it, and trying again does not help.

@@ -190,6 +190,10 @@ impl Open {
         self.says().new_card.take()
     }
 
+    /// On the lane of all scans, as [`State::look_at_notebooks`] starts every [`Job::OwnCard`], also one more after
+    /// `News::Ended`: [`Self::outside`] is only for that.
+    ///
+    /// [`State::look_at_notebooks`]: crate::app::State
     pub(super) fn own_card(&self, server: &Server<'_>, number: u32) -> Result<(), Trouble> {
         let done = self.look_at(server, number, false).and_then(|()| self.hand_over(server, number));
         let page = match done {
@@ -224,17 +228,18 @@ impl Open {
 
     /// Whether [`engine::record_card`] of the next card would refuse for the sats that came with notes.
     /// Nothing is signed for it. Without an answer it is not known, which the page does not say: the
-    /// review finds it out. Nothing is asked when nothing came in on a card.
-    fn moves_first(&self, server: &Server<'_>, number: u32) -> Result<bool, Trouble> {
+    /// review finds it out. Nothing is asked when nothing came in on a card. The only
+    /// error is `Over`.
+    pub(in crate::app) fn moves_first(&self, server: &Server<'_>, number: u32) -> Result<bool, Trouble> {
         let on_a_card = |held: &mut Held| {
             let coins = held.scan.iter().flat_map(|scan| &scan.coins).filter(|found| found.spent_by.is_none());
             Ok(coins.into_iter().any(|found| Cards::Next(0).is_mailbox(found.coin.place)))
         };
-        if !self.with_held(number, on_a_card)? {
-            return Ok(false);
-        }
-        let said = self.rate_now(server).and_then(|rate| {
-            let Some(rate) = rate else { return Ok(false) };
+        let said = self.with_held(number, on_a_card).and_then(|on_a_card| {
+            if !on_a_card {
+                return Ok(false);
+            }
+            let Some(rate) = self.rate_now(server)? else { return Ok(false) };
             let (net, material, around) = (self.net(server), self.material()?, self.around(number, &[], None)?);
             self.outside(number, |held| {
                 with_writer(&net, &material, held, &around, &[], |from, book| {
