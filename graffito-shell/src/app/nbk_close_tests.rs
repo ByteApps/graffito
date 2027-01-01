@@ -524,6 +524,50 @@ fn an_end_without_an_answer_offers_no_second_one() {
     }
 }
 
+/// As for a note: an end is given up, and another one paid beside it, only after a server that has every
+/// block that was named before. One that another server named for a payment counts too, over a lock.
+#[test]
+fn an_end_is_not_given_up_at_a_server_that_is_behind() {
+    let mut c = two();
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    c.server.takes(Takes::NoAnswer { has_it: false });
+    let id = c.step_review().review.id.clone();
+    c.app.tap(NbkAction::SendStep(id.clone()));
+    c.until("an answer", |c| !matches!(c.app.st.view.nbk_sent.state, NbkSending::Sending | NbkSending::Nothing));
+    c.quiet();
+    c.until("all is done", Case::still);
+    c.goes_home();
+    let claimed = pays(5, spk(0, 3), 700);
+    c.server.has(claimed.clone(), Some(107));
+    c.others_look();
+    c.server.lacks(&claimed);
+    for _ in 0..2 {
+        c.server.ends_at(Some(106));
+        c.does(NbkAction::SearchAgain(0));
+        let waiting = c.page().waiting.clone();
+        assert_eq!(waiting.iter().map(|w| (w.id.as_str(), w.sent, w.give_up)).collect::<Vec<_>>(), [(id.as_str(), false, NbkGiveUp::NotOffered)]);
+        c.does(NbkAction::GiveUp(id.clone()));
+        assert!(c.page().waiting.len() == 1 && c.page().lost.is_empty());
+        c.closes_to(&stranger(8).0);
+        c.does(NbkAction::ReviewClose);
+        assert_eq!((c.on(), c.cl().can_review, c.cl().pay_again.ask), (Route::NbkClose, false, NbkAsk::Nothing));
+        c.goes_home();
+        c.leaves();
+        c.comes_back();
+        c.unlocks_again();
+        c.until("all is done", Case::still);
+    }
+    c.server.ends_at(Some(107));
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.page().waiting[0].give_up, NbkGiveUp::Offered);
+    c.does(NbkAction::GiveUp(id.clone()));
+    assert!(c.page().waiting.is_empty() && c.page().lost.iter().any(|lost| lost.id == id));
+    c.closes_to(&stranger(8).0);
+    c.does(NbkAction::ReviewClose);
+    assert_eq!((c.on(), c.cl().pay_again.ask), (Route::NbkClose, NbkAsk::PayAgain));
+}
+
 /// More coins than one transaction takes: first they are joined, and that is said.
 #[test]
 fn many_coins_are_joined_first() {

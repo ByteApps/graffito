@@ -2533,32 +2533,33 @@ fn only_a_whole_search_says_that_a_payment_is_gone() {
 
 // --- the highest block, and what the final ones spend ---
 
-/// Said before, it goes into the same write as what was seen there, and nothing else writes it. A
-/// server can name another block, also a lower one.
+/// Said before, they go into the same write as what was seen there, and nothing else writes them. A
+/// server can name another block, also a lower one. Who named it is kept with it.
 #[test]
 fn the_highest_block_is_saved_with_what_was_seen_in_it() {
-    let at = |height, of| Some(SeenBlock { height, of: [of; 32] });
+    let block = |height, of| Some(SeenBlock { height, of: [of; 32] });
+    let at = |height, of| SeenBlocks { chosen: block(height, of), claims: block(height + 1_000, of + 1).into_iter().chain(block(height + 10, 9)).collect() };
     let dir = Dir::new();
     let world = World::new(&[60_000]);
     let mut restoring = restoring(&dir);
     restoring.saw_block(at(100, 1));
     let mut book = restoring.finish(keys(), &world.scan(), &world.restored(), &Settled::none()).unwrap();
-    assert_eq!(good(&dir).highest_block(), at(100, 1));
+    assert_eq!(*good(&dir).highest_blocks(), at(100, 1));
 
     for (next, fault) in [(at(107, 2), None), (at(105, 2), None), (at(108, 3), Some(Fault::Before)), (at(109, 4), Some(Fault::During))] {
-        let saved = book.highest_block();
-        book.saw_block(next);
-        assert_eq!((book.highest_block(), good(&dir).highest_block()), (saved, saved), "not written yet");
+        let saved = book.highest_blocks().clone();
+        book.saw_block(next.clone());
+        assert_eq!((book.highest_blocks(), good(&dir).highest_blocks()), (&saved, &saved), "not written yet");
         let before = book.addresses().clone();
         if let Some(fault) = fault {
             fail_at(1, fault);
             assert_eq!(book.scanned(keys(), &before, before.clone()), Err(BROKEN));
             heal();
-            assert_eq!((book.highest_block(), good(&dir).highest_block()), (saved, saved));
+            assert_eq!((book.highest_blocks(), good(&dir).highest_blocks()), (&saved, &saved));
         }
         // An answer that changes nothing else writes it too.
         if fault.is_some() { book.answer(keys(), &[]) } else { book.scanned(keys(), &before, before.clone()) }.unwrap();
-        assert_eq!((book.highest_block(), good(&dir).highest_block()), (next, next));
+        assert_eq!((book.highest_blocks(), good(&dir).highest_blocks()), (&next, &next));
     }
     // What an answer brings, once.
     let written = body(&dir);
@@ -2567,7 +2568,7 @@ fn the_highest_block_is_saved_with_what_was_seen_in_it() {
     book.answer(keys(), &[]).unwrap();
     heal();
     assert_eq!(body(&dir), written);
-    assert_eq!(format!("{:?}", at(5, 1).unwrap()), "SeenBlock(5)");
+    assert_eq!(format!("{:?}", block(5, 1).unwrap()), "SeenBlock(5)");
 }
 
 /// The coins of a final step and card stay when a later scan does not have them, over a restart, until
@@ -2659,7 +2660,21 @@ fn the_highest_block_and_the_spent_coins_are_read_strictly() {
         assert!(!read("final_spends", Some(bad.clone())), "{bad}");
     }
     assert!(!read("highest", None) && !read("final_spends", None), "it lacks the field");
+    assert!(read("claims", Some(json!([{"height": 5, "txid": id}]))) && !read("claims", Some(json!([{"height": 5}]))));
     assert!(read("unseen_end", Some(json!(true))) && !read("unseen_end", None) && !read("unseen_end", Some(json!(1))));
+}
+
+/// Nobody knows who named the block of a file that does not say so.
+#[test]
+fn a_block_of_a_file_from_before_is_only_a_claim() {
+    use serde_json::{json, Value};
+    let dir = Dir::new();
+    drop(new_book(&dir));
+    let mut book: Value = serde_json::from_str(&body(&dir)).unwrap();
+    assert!(book.as_object_mut().unwrap().remove("claims").is_some());
+    book["highest"] = json!({"height": 5, "txid": "07".repeat(32)});
+    std::fs::write(dir.at(BOOK), frame(keys().book_key(), 1, &book.to_string())).unwrap();
+    assert_eq!(*good(&dir).highest_blocks(), SeenBlocks { chosen: None, claims: vec![SeenBlock { height: 5, of: [7; 32] }] });
 }
 
 #[test]

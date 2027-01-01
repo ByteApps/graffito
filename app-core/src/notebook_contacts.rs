@@ -8,8 +8,8 @@
 //! newer one was written. Whoever can write to the folder of this app can put one back. Then the
 //! contacts are those of that day. Somebody who was removed is there again. A card that was replaced
 //! since is in use, and counts as compared if it did then. What was found later is forgotten: that a
-//! next card was not accepted, and that a chain is over. The next refresh finds these two again, if
-//! the server shows them. Nobody gets in who was never accepted, and no card that the owner never had.
+//! next card was not accepted, that a chain is over, and that a card is not in its transaction. The next
+//! refresh finds these again, if the server shows them. Nobody gets in who was never accepted, and no card that the owner never had.
 //!
 //! Each contact is written with its cards and its [`Trust`], all contacts in one write: one is
 //! wrong without the other. Before that, the reader of the next start reads those bytes.

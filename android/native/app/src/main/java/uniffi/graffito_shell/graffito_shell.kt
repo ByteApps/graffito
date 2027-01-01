@@ -3539,7 +3539,7 @@ data class NbkAboutSender (
     var `behindText`: kotlin.String
     , 
     /**
-     * "Look at this card". Empty: there is none to look at.
+     * "Check this card". Empty: there is none to look at.
      */
     var `behindButton`: kotlin.String
     , 
@@ -6131,7 +6131,8 @@ data class NbkNoteView (
     var `compared`: NbkCompared
     , 
     /**
-     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you".
+     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
+     * "Picked by you".
      */
     var `senderTitle`: kotlin.String
     , 

@@ -4,7 +4,7 @@
 //! | File | Holds | Read | OS backup |
 //! |---|---|---|---|
 //! | `nbk-index-<net>-<fp8>.json` | the list: number, name, archived, last balance and count | while locked | yes |
-//! | `nbk-local/nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, which own steps and cards were final and what they spend, the highest block, cards that are gone, proof setting, journal, what was lost, marks | unlocked | no: an old copy could name an old card |
+//! | `nbk-local/nbk-book-<net>-<fp8>-<n>.json` | [`Book`]: addresses, own cards, which own steps and cards were final and what they spend, the highest blocks that servers named, cards that are gone, proof setting, journal, what was lost, marks | unlocked | no: an old copy could name an old card |
 //! | `nbk-local/nbk-scan-<net>-<fp8>-<n>.json` | [`NotebookScan`] | while locked | no |
 //! | `nbk-local/nbk-cards-<net>-<fp8>.json` | [`Contacts`]: names, every card held, what was compared | unlocked | no |
 //! | `nbk-local/nbk.lock` | nothing: who holds it may write | | no |
@@ -565,7 +565,7 @@ impl Files {
             cards_to_find: false,
             settled: Settled::none(),
             final_spends: BTreeMap::new(),
-            highest: None,
+            highest: SeenBlocks::default(),
             gone_cards: Vec::new(),
             proof: Proof::On,
             journal: Vec::new(),
@@ -586,7 +586,7 @@ impl Files {
             return Err(StoreError::Refused("the cards of another notebook"));
         }
         let restoring = |slot, why| {
-            Box::new(Restoring { files: self.clone(), slot, notebook: notebook.clone(), why, highest: None, unseen_end: false })
+            Box::new(Restoring { files: self.clone(), slot, notebook: notebook.clone(), why, highest: SeenBlocks::default(), unseen_end: false })
         };
         let read = self.read(self.slot("nbk-book", Some(notebook.number())), |bytes| {
             State::read(bytes, keys, |cards| WrittenCards::from_json(cards, own))
@@ -599,7 +599,7 @@ impl Files {
                 files: self.clone(),
                 slot,
                 notebook: notebook.clone(),
-                highest: state.highest,
+                highest: state.highest.clone(),
                 state,
                 known: BTreeSet::new(),
                 seen: BTreeSet::new(),
@@ -729,13 +729,13 @@ pub struct Restoring {
     slot: Slot<State>,
     notebook: Notebook,
     why: WhyRestore,
-    highest: Option<SeenBlock>,
+    highest: SeenBlocks,
     unseen_end: bool,
 }
 
 impl Restoring {
     /// For [`Self::finish`]: as [`Book::saw_block`].
-    pub fn saw_block(&mut self, highest: Option<SeenBlock>) {
+    pub fn saw_block(&mut self, highest: SeenBlocks) {
         self.highest = highest;
     }
 
@@ -782,7 +782,7 @@ impl Restoring {
             cards_to_find: false,
             settled: settled.clone(),
             final_spends: BTreeMap::new(),
-            highest: self.highest,
+            highest: self.highest.clone(),
             gone_cards: Vec::new(),
             proof: Proof::OnAskOnce,
             journal: Vec::new(),
@@ -844,6 +844,19 @@ impl Settled {
 pub struct SeenBlock {
     pub height: u64,
     pub of: Txid,
+}
+
+/// [`SeenBlock::of`] of a claim that stands for claims of several transactions. None has this id.
+pub const OF_NOBODY: Txid = [0; 32];
+
+/// The highest one that a server of the owner named, and what any other server named: those are only
+/// claims, and none of them takes the place of the first. There can be more than one, from the highest
+/// down: one that is made up must not hide one that is true. How many there can be is for the caller to
+/// bound, who puts one of [`OF_NOBODY`] in the place of the others.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeenBlocks {
+    pub chosen: Option<SeenBlock>,
+    pub claims: Vec<SeenBlock>,
 }
 
 /// Without the transaction.
@@ -1232,7 +1245,7 @@ pub struct Book {
     notebook: Notebook,
     state: State,
     /// [`Self::saw_block`], for the next write.
-    highest: Option<SeenBlock>,
+    highest: SeenBlocks,
     /// Which transactions of the journal the server has. Not saved: it is asked again at
     /// every start.
     known: BTreeSet<Txid>,
@@ -1275,7 +1288,7 @@ struct State {
     settled: Settled,
     /// What each step of `settled`, and the carrier of each card of it, spends.
     final_spends: BTreeMap<Txid, Vec<Outpoint>>,
-    highest: Option<SeenBlock>,
+    highest: SeenBlocks,
     /// [`Book::unseen_end`]
     unseen_end: bool,
     /// Each card once. It stays after the owner was told, for its name.
@@ -1296,7 +1309,7 @@ impl Book {
             files: files.clone(),
             slot,
             notebook: keys.notebook().clone(),
-            highest: state.highest,
+            highest: state.highest.clone(),
             state,
             known: BTreeSet::new(),
             seen: BTreeSet::new(),
@@ -1310,7 +1323,7 @@ impl Book {
     /// `next` is the state only once it is on the disk. What the next start could not read is
     /// not written.
     fn save(&mut self, keys: &NotebookKeys, mut next: State) -> Result<(), StoreError> {
-        next.highest = self.highest;
+        next.highest = self.highest.clone();
         self.files.check_keys(keys)?;
         if keys.notebook().number() != self.notebook.number() {
             return Err(StoreError::Refused("the keys of another notebook"));
@@ -1392,16 +1405,16 @@ impl Book {
         &self.state.settled
     }
 
-    /// The highest block in which something of the notebook was seen, as it was saved: a server
-    /// whose chain ends below it is behind, and shows nothing as not there.
-    pub fn highest_block(&self) -> Option<SeenBlock> {
-        self.state.highest
+    /// The highest blocks in which something of the notebook was seen, as they were saved: a server
+    /// whose chain ends below them is behind, and shows nothing as not there.
+    pub fn highest_blocks(&self) -> &SeenBlocks {
+        &self.state.highest
     }
 
     /// The caller says this before it writes what was seen there ([`Self::scanned`],
-    /// [`Self::answer`]): it goes into the same write. It can be lower than before, when a server
-    /// names another block for the transaction that it is of.
-    pub fn saw_block(&mut self, highest: Option<SeenBlock>) {
+    /// [`Self::answer`]): it goes into the same write. It can be lower than before, when a server of
+    /// the owner names another block for the transaction that it is of.
+    pub fn saw_block(&mut self, highest: SeenBlocks) {
         self.highest = highest;
     }
 
@@ -2310,6 +2323,7 @@ impl State {
             let carrier = self.carriers.get(&card.card().card().hash(card.origin()));
             carrier.map(txid_hex).ok_or_else(failed)
         });
+        let block = |block: &SeenBlock| SavedBlock { height: block.height, txid: txid_hex(&block.of) };
         let saved = SavedBook {
             addresses: value(self.addresses.to_json().map_err(StoreError::Addresses)?)?,
             cards: value(self.cards.to_json())?,
@@ -2323,7 +2337,8 @@ impl State {
                 .iter()
                 .map(|(id, coins)| SavedSpends { txid: txid_hex(id), coins: coins.iter().map(hex::encode).collect() })
                 .collect(),
-            highest: self.highest.map(|block| SavedBlock { height: block.height, txid: txid_hex(&block.of) }),
+            highest: self.highest.chosen.as_ref().map(block),
+            claims: Some(self.highest.claims.iter().map(block).collect()),
             gone_cards: self
                 .gone_cards
                 .iter()
@@ -2447,9 +2462,11 @@ impl State {
                 return Err(Bad::Unreadable);
             }
         }
-        let highest = match saved.highest {
-            Some(SavedBlock { height, txid }) => Some(SeenBlock { height, of: txid_from_hex(&txid).map_err(no)? }),
-            None => None,
+        let block = |SavedBlock { height, txid }| Ok(SeenBlock { height, of: txid_from_hex(&txid).map_err(no)? });
+        let highest = saved.highest.map(block).transpose()?;
+        let highest = match saved.claims {
+            Some(claims) => SeenBlocks { chosen: highest, claims: claims.into_iter().map(block).collect::<Result<_, _>>()? },
+            None => SeenBlocks { chosen: None, claims: highest.into_iter().collect() },
         };
         let mut gone_cards: Vec<GoneCard> = Vec::new();
         for SavedGone { card, number, name, told } in saved.gone_cards {
@@ -2500,6 +2517,10 @@ struct SavedBook {
     final_spends: Vec<SavedSpends>,
     #[serde(deserialize_with = "Option::deserialize")]
     highest: Option<SavedBlock>,
+    /// [`SeenBlocks::claims`]. The one field that may be missing: a file of before does not say who named
+    /// its highest block, so that one is only a claim.
+    #[serde(default)]
+    claims: Option<Vec<SavedBlock>>,
     unseen_end: bool,
     gone_cards: Vec<SavedGone>,
     proof: Proof,

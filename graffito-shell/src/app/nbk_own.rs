@@ -6,11 +6,12 @@
 //! [`Ready`](super::send::Ready), and goes out in [`Open::send`] like a note.
 
 use app_core::notebook_cards::{self as engine, Form, HandOver, NewCard, NoCard, PreparedCard, RecordAs, SenderProof, Which};
-use app_core::notebook_confirm::Facts as Signed;
-use app_core::notebook_pay::estimate_emptying;
-use app_core::notebook_send::Prepared;
+use app_core::notebook_account::RECEIVE;
+use app_core::notebook_confirm::{Facts as Signed, Paid};
+use app_core::notebook_pay::{estimate_emptying, pay, After};
+use app_core::notebook_send::{Prepared, Writer};
 use app_core::notebook_store::{Agreed, ToSend};
-use app_core::notes_core::note_format::build::FeeRate;
+use app_core::notes_core::note_format::build::{FeeRate, MIN_CHANGE};
 use app_core::notes_core::note_format::card::CardHash;
 use app_core::notes_core::note_format::coins::Cards;
 use app_core::notes_core::note_format::card_record::{Recorded, WrittenCard};
@@ -23,6 +24,7 @@ use super::acts::good_book;
 use super::send::{drop_ready, not_agreed, rates, why_not, with_writer, with_writer_and_cards, Ready};
 use super::*;
 use crate::copy::notebooks_cards as text;
+use crate::copy::notebooks_write::after_text;
 use crate::secret::Secret;
 use crate::view::*;
 
@@ -155,6 +157,29 @@ fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState,
     page
 }
 
+/// The least that makes a restore look as far as the next card: to the own receive address `index`.
+/// The payment is a step of its own and waits for a block before the card is made. It is not made if
+/// contacts could not follow the notebook behind it.
+fn pay_first<T: Transport>(from: &Writer<'_, T>, book: &mut Book, index: u32, rate: FeeRate) -> Result<Prepared, NoCard> {
+    let to = from.keys.notebook().address(RECEIVE, index).map_err(StoreError::Addresses)?;
+    let made = pay(from, book, &Paid { script: to.spk, sats: MIN_CHANGE }, rate)?;
+    if made.after() == After::ChainStops {
+        made.discard(book, from.keys)?;
+        return Err(NoCard::PayMailboxFirst(index));
+    }
+    Ok(made)
+}
+
+/// The address counts as paid by one that was lost, and by nothing else. So that payment is made once
+/// more: the owner said yes to paying beside all that was lost ([`not_agreed`]).
+fn was_only_paid_by_a_lost_one(from: &Writer<'_, impl Transport>, book: &Book, index: u32) -> bool {
+    let Ok(to) = from.keys.notebook().address(RECEIVE, index) else { return false };
+    let pays = |tx: &ParsedTx| tx.outputs().iter().any(|output| output.script_pubkey == to.spk);
+    let waits = book.journal().iter().any(|entry| pays(entry.transaction()));
+    let is_there = from.scan.transactions.values().any(|seen| pays(&seen.tx));
+    !waits && !is_there && book.lost().iter().any(|lost| pays(lost.entry.transaction()))
+}
+
 impl Open {
     /// For the [`Job::ReviewCard`] that comes next.
     pub fn says_new_card(&self, wanted: NewCardWanted) {
@@ -279,7 +304,13 @@ impl Open {
                 return Ok(Err(NbkNoCard::Refused { why }));
             }
             let made = with_writer_and_cards(&net, &material, held, &around, &[], |from, own, book| {
-                engine::record_card(from, own, book, &new, rate)
+                match engine::record_card(from, own, book, &new, rate) {
+                    Err(NoCard::PayMailboxFirst(index)) => pay_first(from, book, index, rate).map(Made::Note),
+                    Err(NoCard::PaymentWaits(index)) if was_only_paid_by_a_lost_one(from, book, index) => {
+                        pay_first(from, book, index, rate).map(Made::Note)
+                    }
+                    made => made.map(Made::Card),
+                }
             })?;
             let made = match made {
                 Ok(made) => made,
@@ -299,9 +330,17 @@ impl Open {
                 pays_again: !wanted.agreed.is_empty(),
                 first_public: false,
             };
-            let view = NbkStepReviewView::of(page(made.prepared(), beside), Some(contacts_see(made.contacts_see())), None);
+            let (review, see) = match &made {
+                Made::Card(card) => (page(card.prepared(), beside), Some(contacts_see(card.contacts_see()))),
+                // Behind it the owner asks for the card again.
+                Made::Note(step) => {
+                    let after = NbkAfter::AskAgain;
+                    (NbkReviewView { after, after_text: after_text(after), ..page(step, beside) }, None)
+                }
+            };
+            let view = NbkStepReviewView::of(review, see, None);
             let proof = good_book(held)?.1.proof().is_on();
-            held.ready = Some(Ready { turn: wanted.turn, made: Made::Card(made), proof, agreed: wanted.agreed });
+            held.ready = Some(Ready { turn: wanted.turn, made, proof, agreed: wanted.agreed, cards: Vec::new() });
             Ok(Ok(view))
         })
     }

@@ -275,7 +275,10 @@ pub fn back_step(ui: &UiView) -> BackStep {
     if s == Route::NbkCompare {
         return go(if ui.return_screen == Route::NbkNotePage { Route::NbkNotePage } else { Route::NbkContact });
     }
-    if matches!(s, Route::NbkAddContact | Route::NbkContact) {
+    if s == Route::NbkAddContact {
+        return go(if ui.return_screen == Route::NbkNotePage { Route::NbkNotePage } else { Route::NbkContacts });
+    }
+    if s == Route::NbkContact {
         return go(Route::NbkContacts);
     }
     if matches!(s, Route::NbkContacts | Route::NbkBitcoin) {
@@ -388,6 +391,17 @@ mod tests {
         ];
         for (r, want) in cases {
             assert_eq!(back_step(&at(r)), want, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn the_card_behind_a_note_goes_back_to_the_note() {
+        for (page, other) in [(Route::NbkAddContact, Route::NbkContacts), (Route::NbkCompare, Route::NbkContact)] {
+            for (from, to) in [(Route::NbkNotePage, Route::NbkNotePage), (Route::NbkContacts, other), (Route::Settings, other)] {
+                let mut u = at(page);
+                u.return_screen = from;
+                assert_eq!(back_step(&u), set(vec![P::Screen(to)]));
+            }
         }
     }
 

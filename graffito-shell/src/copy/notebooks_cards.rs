@@ -3,7 +3,7 @@
 //! or a warning stands at the BEGINNING of its text. "Another wallet" is another app with the same
 //! phrase, and is the only use of that word here.
 
-use super::notebooks::{from_detail, from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET};
+use super::notebooks::{from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET, PICKED};
 use super::notebooks_write::{check_again, refused as send_refused, waits_short, CHECK_AGAIN};
 use crate::view::*;
 
@@ -468,6 +468,7 @@ pub fn card_question(ask: NbkCardAsk, notebook: &str, cards: Vec<NbkCard>) -> Nb
 // --- somebody else's card ---
 
 pub const ADD_CONTACT: &str = "Add contact";
+pub const BACK_TO_NOTE: &str = "Back to note";
 pub const DONT_ADD: &str = "Don’t add";
 pub const DO_THEY_MATCH: &str = "Do the words match?";
 pub const NAME_ON_CARD: &str = "The name written on the card. You can change it.";
@@ -637,6 +638,13 @@ pub fn looked(what: &NbkLooked, same_name: Option<&str>, whose: Option<&str>) ->
     }
 }
 
+/// The text of [`looked`] for a card that was behind a note, after the doubt.
+pub fn card_behind_note(what: &NbkLooked, text: &str) -> String {
+    const BEHIND: &str = "This card was behind a note, and anyone can write any name on a card. This card does not prove who sent the note.";
+    let nobody = if *what == NbkLooked::Asks { "Not a contact of yours. " } else { "" };
+    format!("{nobody}{BEHIND} {text}").trim_end().into()
+}
+
 // --- contacts ---
 
 pub const COMPARE_WORDS: &str = "Compare words";
@@ -737,6 +745,8 @@ pub const WHO_SENT: &str = "Who sent this note?";
 pub const ONLY_THIS_NOTE: &str = "Only this note is marked. The app cannot check your choice.";
 pub const SENT_FROM: &str = "Sent from this address";
 
+pub const MARK_NOT_SAVED: &str = "The mark was not saved.";
+
 pub fn mark_button(mark: NbkMark) -> &'static str {
     match mark {
         NbkMark::Nothing => "",
@@ -758,7 +768,7 @@ pub fn compare_button(note: &NbkNote, compared: NbkCompared) -> &'static str {
 /// Title and text over the note. A title that confirms comes only from `NbkNote::proven`; every
 /// other one begins with the doubt, and its text too.
 pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
-    let detail = from_detail(&note.from, note.not_sure, &note.by_you);
+    let detail = &note.from_detail;
     let with = |text: String| if detail.is_empty() { text } else { format!("{detail} {text}").trim_end().to_string() };
     let own = |title: &str, text: String| (title.to_string(), text);
     // After a doubt, never in its place.
@@ -793,7 +803,10 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     }
     match (&note.by_you, person) {
         (NbkByYou::Picked { person }, _) => {
-            own("Verified by you", format!("The app could not confirm it. You marked this note as from {}.", person.name))
+            // The rest is why, with the name of the server as on this page.
+            let why = detail.trim_start_matches(PICKED);
+            let text = format!("The app could not confirm it. You marked this note as from {}.{why}", person.name);
+            own("Picked by you", text)
         }
         (NbkByYou::Verified, Some(_)) => own("Verified by you", "The app itself could not confirm it. You marked this note.".into()),
         (NbkByYou::Nothing | NbkByYou::Verified, None) => {
@@ -815,12 +828,20 @@ pub fn address_note(proven: bool) -> &'static str {
     }
 }
 
-/// Text and button.
-pub fn card_behind(behind: NbkCardBehind) -> (&'static str, &'static str) {
+/// Text and button. `not_sure`: of the unknown sender. Before the contacts were looked at, or with no
+/// clear answer, it can be one of them.
+pub fn card_behind(behind: NbkCardBehind, not_sure: Option<NbkNotSure>) -> (&'static str, &'static str) {
     const LOOK: &str = "Check this card";
     match behind {
         NbkCardBehind::NotAsked => ("", ""),
-        NbkCardBehind::SameNotebook => ("Not a contact of yours. The notebook with this card signed the note. Compare the check words to learn whose it is.", LOOK),
+        NbkCardBehind::SameNotebook => match not_sure {
+            None | Some(NbkNotSure::NotOnChain | NbkNotSure::ChainBroken | NbkNotSure::ChainEnded) => {
+                ("Not a contact of yours. The notebook with this card signed the note. Compare the check words to learn whose it is.", LOOK)
+            }
+            Some(NbkNotSure::NotChecked | NbkNotSure::Waiting | NbkNotSure::ServerContradictsItself | NbkNotSure::SeveralContacts) => {
+                ("Not known whose card this is. The notebook with this card signed the note. Compare the check words to learn whose it is.", LOOK)
+            }
+        },
         NbkCardBehind::Hint => ("Not proven. The server led to a card, but nothing shows that the note belongs to it.", LOOK),
         NbkCardBehind::OnlyTheHash => ("Not known. There is a card, and only its owner can show it.", ""),
         NbkCardBehind::NoCard => ("Not known. The notebook that sent it has no card.", ""),
@@ -828,9 +849,18 @@ pub fn card_behind(behind: NbkCardBehind) -> (&'static str, &'static str) {
     }
 }
 
+/// Instead of [`card_behind`] for `NotChecked`: as [`node_cannot_find_card`].
+pub fn node_cannot_find_behind(still_building: bool) -> &'static str {
+    match still_building {
+        false => "Not checked. Your node cannot find the transactions of others: it has no transaction index. Turn it on (txindex=1), or use another server for this.",
+        true => "Not checked. Your node cannot find the transactions of others yet: it is still building its transaction index. Try again when it is done, or use another server for this.",
+    }
+}
+
 // --- a note with a password ---
 
 pub const NEEDS_PASSWORD: &str = "This note needs a password.";
+pub const TYPE_AGAIN: &str = "Graffito was locked. Type the password of the note again.";
 
 pub fn note_password(state: NbkNotePassword, note: &NbkNote) -> &'static str {
     match state {

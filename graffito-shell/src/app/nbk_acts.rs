@@ -6,7 +6,7 @@
 
 use app_core::notebook_account::{next_notebook_to_restore, RECEIVE};
 use app_core::notebook_keys::NotebookKeys;
-use app_core::notebook_store::{Book, StoreError};
+use app_core::notebook_store::{Book, Marks, StoreError};
 use app_core::notes_core::note_format::card::CardHash;
 use app_core::notes_core::note_format::parse::Txid;
 
@@ -26,6 +26,8 @@ pub(in crate::app) enum What {
     ToldOfCards,
     LetGoMissing,
     Proof,
+    Read,
+    Mark,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +47,11 @@ pub(in crate::app) enum Given {
     LetGoMissing(Vec<Txid>, Vec<CardHash>),
     /// The sender proof on or off.
     Proof(bool),
+    /// The owner has seen this note.
+    Read(Txid),
+    /// Who sent this note, as the owner says: whether the note named the contact, and the card of that
+    /// contact. `None`: nothing any more.
+    Mark(Txid, Option<(bool, CardHash)>),
 }
 
 impl Given {
@@ -58,6 +65,8 @@ impl Given {
             Given::ToldOfCards(_) => What::ToldOfCards,
             Given::LetGoMissing(..) => What::LetGoMissing,
             Given::Proof(_) => What::Proof,
+            Given::Read(_) => What::Read,
+            Given::Mark(..) => What::Mark,
         }
     }
 }
@@ -78,6 +87,8 @@ pub(in crate::app) enum Did {
     Listed(u32, String, bool),
     /// The book changed. What follows from that only a refresh says; `whole`: of everything.
     Book { number: u32, now: Box<FromBook>, whole: bool },
+    /// What the book has of this note now.
+    Marks(u32, Txid, Marks),
 }
 
 /// Says that an act ended, however it did.
@@ -210,6 +221,15 @@ impl Open {
                 let (keys, book) = good_book(held)?;
                 Ok(book.set_proof(keys, on)?)
             }),
+            Given::Read(id) => self.mark(number, id, |marks| marks.read = true),
+            Given::Mark(id, says) => {
+                let set = |marks: &mut Marks| (marks.verified_by_you, marks.sender) = (says.is_some_and(|(named, _)| named), says.map(|(_, card)| card));
+                self.mark(number, id, set).inspect_err(|why| {
+                    if !matches!(why, Trouble::Over) {
+                        self.say(News::NotMarked);
+                    }
+                })
+            }
             Given::LetGoMissing(steps, cards) => self.change_book(number, true, |held| {
                 // Exactly these, or nothing: then the search that follows says what is missing.
                 let Some(agreed) = held.not_there.settled.take().and_then(|missing| missing.agreed(&steps, &cards)) else { return Ok(()) };
@@ -284,14 +304,21 @@ impl Open {
     /// `work` with the notebook, as soon as no job has it out: that is for as long as a server takes
     /// to answer. It says itself what it did: later, a job could have said something newer. If somebody else has written its file, once more with what that says now.
     pub(super) fn with_held<R>(&self, number: u32, mut work: impl FnMut(&mut Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
+        self.with_held_beside(number, |held, _| work(held))
+    }
+
+    /// The same, with the contacts as they are at that moment.
+    pub(super) fn with_held_beside<R>(&self, number: u32, mut work: impl FnMut(&mut Held, &super::people::Held) -> Result<R, Trouble>) -> Result<R, Trouble> {
         let mut vault = self.vault()?;
         while vault.out.contains(&number) {
             vault = self.wait_for_a_job(vault)?;
         }
         let mut read_again = false;
         loop {
-            let held = self.held(&mut vault, number)?;
-            match work(held) {
+            self.held(&mut vault, number)?;
+            let Vault { held, people, .. } = &mut *vault;
+            let held = held.get_mut(&number).ok_or(Trouble::Over)?;
+            match work(held, people) {
                 Err(Trouble::Store(StoreError::Changed)) if !read_again => {
                     held.book = HeldBook::No(StoreError::Changed.into());
                     read_again = true;
