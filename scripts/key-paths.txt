@@ -280,14 +280,23 @@ android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyScreens.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/QrCode.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/NoteScreen.kt
 # Show the text of private notes: the page of a new notebook, and what hands it the window to protect. The pages of
-# writing also hold the password fields and the buttons that sign and send.
+# writing also hold the password fields and the buttons that sign and send. Those of the contact cards take a pasted card, which
+# can be a phrase by mistake, have the fields for names, sign and send a card, and say which card was compared.
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkAddContactScreen.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkCardParts.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkCardSettingsScreen.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkContactScreen.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkContactsScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkFasterScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkLogic.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkNotebookScreen.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkOwnCardScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkPage.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkRecordCardScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkReviewScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkScreens.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkSentScreen.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkStepReviewScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkWriteFields.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkWriteParts.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkWriteScreen.kt

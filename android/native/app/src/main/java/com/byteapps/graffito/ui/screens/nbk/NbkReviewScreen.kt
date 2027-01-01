@@ -92,46 +92,56 @@ private fun ReviewPage(view: NbkReviewView, notebook: NbkView, dispatch: (Action
                 return@Column
             }
             NbkReasonCard(view.refusedNotice) { wayOutFromPage(view.refusedNotice.wayOut, view.number)?.let(dispatch) }
-            if (view.ofText.isNotEmpty()) InfoCard(view.ofText)
+            if (view.ofText.isNotEmpty()) NbkInfoCard(view.ofText)
             NbkWarnings(view.warnings)
             if (view.id.isEmpty()) {
-                if (view.refused == null) Making()
+                if (view.refused == null) NbkMaking()
                 return@Column
             }
             if (public) NbkCardBox("", icon = null) {
-                What(view, PublicIcon)
-                NoteText(view, Modifier)
+                NbkWhatItIs(view, PublicIcon)
+                NbkSignedText(view, Modifier)
             } else {
-                What(view, Icons.Filled.Lock, Modifier.padding(horizontal = screenMargin()))
+                NbkWhatItIs(view, Icons.Filled.Lock, Modifier.padding(horizontal = screenMargin()))
             }
-            if (view.firstNote.text.isNotEmpty()) InfoCard(view.firstNote.text, Ids.NBK_FIRST_NOTE)
-            if (!public) NoteText(view, Modifier.padding(horizontal = screenMargin()))
-            if (view.bringsCardText.isNotEmpty()) InfoCard(view.bringsCardText)
+            if (view.firstNote.text.isNotEmpty()) NbkInfoCard(view.firstNote.text, Ids.NBK_FIRST_NOTE)
+            if (!public) NbkSignedText(view, Modifier.padding(horizontal = screenMargin()))
+            if (view.bringsCardText.isNotEmpty()) NbkInfoCard(view.bringsCardText)
             NbkCostCard(view.costs)
-            if (view.stays.text.isNotEmpty()) NbkOutlined(Modifier.testTag(Ids.NBK_STAYS)) {
-                NbkBody(view.stays.text)
-                for (coin in view.stays.coins) NbkBody("${satsLine(coin.sats)}: ${whyStaysLabel(coin.why)}")
-            }
-            if (view.afterText.isNotEmpty()) InfoCard(view.afterText)
-            Details(view)
+            NbkStaysCard(view)
+            if (view.afterText.isNotEmpty()) NbkInfoCard(view.afterText)
+            NbkDetails(view)
         }
     }
     if (!leaving) NbkAskQuestion(view.question, view.id, send)
 }
 
+/** What of the bitcoin in the notebook does not go along, and why. */
+@Composable
+internal fun NbkStaysCard(view: NbkReviewView) {
+    if (view.stays.text.isNotEmpty()) NbkOutlined(Modifier.testTag(Ids.NBK_STAYS)) {
+        NbkBody(view.stays.text)
+        for (coin in view.stays.coins) NbkBody("${satsLine(coin.sats)}: ${whyStaysLabel(coin.why)}")
+    }
+}
+
 /** The shell signs it, or asks the server for it. */
 @Composable
-private fun Making() = Row(
-    Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 24.dp).testTag(Ids.NBK_SENDING).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+internal fun NbkMaking() = NbkWorking("Preparing…", Ids.NBK_SENDING)
+
+/** A page that waits for the shell, and for what. */
+@Composable
+internal fun NbkWorking(text: String, tag: String = Ids.NBK_STATUS) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 24.dp).testTag(tag).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
 ) {
     NbkSpinner()
-    Text("Preparing…", style = MaterialTheme.typography.bodyLarge)
+    Text(text, style = MaterialTheme.typography.bodyLarge)
 }
 
 /** What it is and who can read it, whole and first; under it who else could, and what strangers see all the same. */
 @Composable
-private fun What(view: NbkReviewView, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun NbkWhatItIs(view: NbkReviewView, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
     NbkIconLine(icon, view.whatLine, MaterialTheme.typography.titleLarge.forNames(), Modifier.testTag(Ids.NBK_WHAT).semantics(mergeDescendants = true) { heading() })
     if (view.whatText.isNotEmpty()) Text(view.whatText, style = MaterialTheme.typography.bodyMedium)
     if (view.whatDetail.isNotEmpty()) Text(view.whatDetail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -139,7 +149,7 @@ private fun What(view: NbkReviewView, icon: androidx.compose.ui.graphics.vector.
 
 /** The text as it is in the signed bytes. */
 @Composable
-private fun NoteText(view: NbkReviewView, modifier: Modifier) = OutlinedCard(modifier.fillMaxWidth()) {
+internal fun NbkSignedText(view: NbkReviewView, modifier: Modifier) = OutlinedCard(modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (view.textFrom == NbkTextFrom.NOT_SHOWN) NbkBody(view.textMissing)
         else {
@@ -151,7 +161,7 @@ private fun NoteText(view: NbkReviewView, modifier: Modifier) = OutlinedCard(mod
 }
 
 @Composable
-private fun InfoCard(text: String, tag: String = "") = NbkCardBox("", if (tag.isEmpty()) Modifier else Modifier.testTag(tag), icon = null) {
+internal fun NbkInfoCard(text: String, tag: String = "") = NbkCardBox("", if (tag.isEmpty()) Modifier else Modifier.testTag(tag), icon = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(Icons.Filled.Info, contentDescription = null)
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -160,7 +170,7 @@ private fun InfoCard(text: String, tag: String = "") = NbkCardBox("", if (tag.is
 
 /** Every coin that goes in and everything that comes out, in the order of the transaction. */
 @Composable
-private fun Details(view: NbkReviewView) = NbkMoreCard("Transaction details", view.detailsLine, Ids.NBK_DETAILS) {
+internal fun NbkDetails(view: NbkReviewView) = NbkMoreCard("Transaction details", view.detailsLine, Ids.NBK_DETAILS) {
     Text("Goes in", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
     view.inputs.forEachIndexed { n, coin ->
         Column(Modifier.testTag(Ids.nbkInput(n))) {

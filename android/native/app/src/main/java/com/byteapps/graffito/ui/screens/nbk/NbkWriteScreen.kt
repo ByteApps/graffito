@@ -151,7 +151,7 @@ private fun WritePage(view: NbkWriteView, contacts: NbkContactsView, dispatch: (
             if (private) PasswordCard(view, fields, send)
             if (view.bringCard !is NbkBringCard.NotOffered) NbkOutlined {
                 val chosen = view.bringCard is NbkBringCard.Chosen
-                SwitchRow("Send my contact card along", view.bringCardText, chosen, Ids.NBK_BRING_CARD) { send(NbkAction.BringCard(it)) }
+                NbkSwitchRow("Send my contact card along", view.bringCardText, chosen, Ids.NBK_BRING_CARD) { send(NbkAction.BringCard(it)) }
             }
             NbkCostCard(view.costs, view.costLine)
             OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = screenMargin())) {
@@ -207,7 +207,7 @@ private fun ReaderChoices(view: NbkWriteView, private: NbkReaders, line: String,
 }
 
 @Composable
-private fun SwitchRow(title: String, line: String, on: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+internal fun NbkSwitchRow(title: String, line: String, on: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Switch, onValueChange = onChange).testTag(tag),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -227,7 +227,7 @@ private fun PasswordCard(view: NbkWriteView, fields: NbkWriteFields, send: (NbkA
     val on = state != NbkPasswordState.OFF
     val differs = state == NbkPasswordState.DIFFERS
     NbkOutlined {
-        SwitchRow("Password", if (on) "" else "An extra lock. Whoever reads it needs the password too.", on, Ids.NBK_PASSWORD_ON) { send(NbkAction.PasswordOn(it)) }
+        NbkSwitchRow("Password", if (on) "" else "An extra lock. Whoever reads it needs the password too.", on, Ids.NBK_PASSWORD_ON) { send(NbkAction.PasswordOn(it)) }
         if (!on) return@NbkOutlined
         if (!differs) NbkIconLine(
             if (state == NbkPasswordState.EMPTY) Icons.Filled.Lock else Icons.Filled.Warning, view.passwordText, MaterialTheme.typography.bodyMedium,

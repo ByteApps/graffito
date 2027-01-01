@@ -1,8 +1,13 @@
 package com.byteapps.graffito
 
 import androidx.compose.runtime.saveable.SaverScope
+import com.byteapps.graffito.ui.screens.nbk.ADD_CONTACT
 import com.byteapps.graffito.ui.screens.nbk.OfThisProcess
+import com.byteapps.graffito.ui.screens.nbk.SAME_KEYS
+import com.byteapps.graffito.ui.screens.nbk.answerOfClosing
+import com.byteapps.graffito.ui.screens.nbk.cardLine
 import com.byteapps.graffito.ui.screens.nbk.formatBlockTime
+import com.byteapps.graffito.ui.screens.nbk.initialOf
 import com.byteapps.graffito.ui.screens.nbk.mayStillShow
 import com.byteapps.graffito.ui.screens.nbk.notebookIsOpen
 import com.byteapps.graffito.ui.screens.nbk.optionsLine
@@ -25,6 +30,10 @@ import org.junit.Test
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkByYou
+import uniffi.graffito_shell.NbkCardAnswer
+import uniffi.graffito_shell.NbkCardAnswerButton
+import uniffi.graffito_shell.NbkCardAsk
+import uniffi.graffito_shell.NbkCardQuestion
 import uniffi.graffito_shell.NbkClosed
 import uniffi.graffito_shell.NbkFeeSpeed
 import uniffi.graffito_shell.NbkFrom
@@ -40,6 +49,7 @@ import uniffi.graffito_shell.NbkPasswordCost
 import uniffi.graffito_shell.NbkPlace
 import uniffi.graffito_shell.NbkReaders
 import uniffi.graffito_shell.NbkRow
+import uniffi.graffito_shell.NbkSenderProof
 import uniffi.graffito_shell.NbkSent
 import uniffi.graffito_shell.NbkStatus
 import uniffi.graffito_shell.NbkView
@@ -153,6 +163,34 @@ class NbkLogicTest {
             "PUBLIC" to NbkSent.Public, "TO_CONTACTS" to NbkSent.ToContacts(false), "MYSELF" to NbkSent.Myself(true), "PAYMENT" to NbkSent.Payment, "END" to NbkSent.End,
         )) assertEquals(shell[name], sentLabel(what))
         assertTrue("NbkSent::Card | NbkSent::CardHash => \"${sentLabel(NbkSent.Card)}\"" in sent)
+    }
+
+    @Test fun theWordsAboutCardsAreTheShells() {
+        val shell = java.io.File(root, "graffito-shell/src/copy/notebooks_cards.rs").readText()
+        assertTrue("pub fn same_keys() -> &'static str {\n    \"$SAME_KEYS\"" in shell)
+        assertTrue("pub const ADD_CONTACT: &str = \"$ADD_CONTACT\";" in shell)
+        val line = shell.substringAfter("pub fn restored_line").substringBefore("\n}")
+        assertTrue("format!(\"Card {}, without a name\", u32::from(number) + 1)" in line && "format!(\"Card {}, “{name}”\", u32::from(number) + 1)" in line)
+        assertTrue("\"with sender proof\"" in line && "\"without sender proof\"" in line && "format!(\"{named}, {proof}\")" in line)
+        assertEquals("Card 1, “Sam”, with sender proof", cardLine(0u, "Sam", true))
+        assertEquals("Card 256, without a name, without sender proof", cardLine(255u, "", false))
+        assertEquals("A card, “Sam”", cardLine(null, "Sam", null))
+    }
+
+    /** Closing a question never says what the owner did not tap: "keep it on" would settle the one after a restore. */
+    @Test fun closingAQuestionAboutACardChangesNothing() {
+        fun question(ask: NbkCardAsk, vararg answers: NbkCardAnswer) = NbkCardQuestion(ask, "", "", emptyList(), answers.map { NbkCardAnswerButton(it, "") })
+        val off = arrayOf(NbkCardAnswer.KEEP_ON, NbkCardAnswer.TURN_OFF)
+        assertEquals(NbkCardAnswer.NOT_NOW, answerOfClosing(question(NbkCardAsk.GONE_CARDS, NbkCardAnswer.NOT_NOW, NbkCardAnswer.ALL_THE_SAME), NbkSenderProof.ON))
+        assertEquals(NbkCardAnswer.NOT_NOW, answerOfClosing(question(NbkCardAsk.FOUND_CARD, NbkCardAnswer.NOT_NOW, NbkCardAnswer.IT_IS_MINE), NbkSenderProof.ON))
+        assertEquals(NbkCardAnswer.KEEP_ON, answerOfClosing(question(NbkCardAsk.TURN_OFF_PROOF, *off), NbkSenderProof.ON))
+        assertEquals(null, answerOfClosing(question(NbkCardAsk.TURN_OFF_PROOF, *off), NbkSenderProof.ON_ASK_ONCE))
+        assertEquals(null, answerOfClosing(question(NbkCardAsk.PROOF_AFTER_RESTORE, *off), NbkSenderProof.ON_ASK_ONCE))
+    }
+
+    @Test fun theMarkOfAContactIsItsFirstLetter() {
+        assertEquals(listOf("A", "É", "Ñ", "", "7"), listOf("ana", " e\u0301mile", "ñandu", "  ", "7eleven").map { java.text.Normalizer.normalize(initialOf(it), java.text.Normalizer.Form.NFC) })
+        assertEquals("\uD83E\uDD8A", initialOf("\uD83E\uDD8A fox"))
     }
 
     @Test fun aTypedFeeIsNeverLessThanTyped() {

@@ -275,12 +275,14 @@ internal fun NbkSheet(title: String, onClose: () -> Unit, tag: String = "", secr
 
 /**
  * The question of the shell, on the page or on the review [id]. Closing it is "not now". One question gets one answer,
- * so a tap on a button and the closing after it do not say two things. No answer sends the note.
+ * so a tap on a button and the closing after it do not say two things. No answer sends the note. [pause]: another question can have
+ * stood in the same place, so what goes on waits [QUESTION_PAUSE_MS], and a double tap does not answer what nobody has read.
  */
 @Composable
-internal fun NbkAskQuestion(question: NbkQuestion, id: String, send: (NbkAction) -> Unit) {
+internal fun NbkAskQuestion(question: NbkQuestion, id: String, send: (NbkAction) -> Unit, pause: Boolean = false) {
     if (question.ask == NbkAsk.NOTHING) return
     var answered by remember(question.ask, id) { mutableStateOf(false) }
+    val ready = !pause || rememberPaused(question.ask, id)
     fun answer(with: NbkAnswer) {
         if (answered) return
         // Asking for a card does not end the question.
@@ -306,7 +308,7 @@ internal fun NbkAskQuestion(question: NbkQuestion, id: String, send: (NbkAction)
         return
     }
     val button: @Composable (Int, NbkAnswerButton) -> Unit = { n, it ->
-        TextButton({ answer(it.answer) }, Modifier.heightIn(min = 48.dp).testTag(Ids.nbkAnswer(n))) { Text(it.label) }
+        TextButton({ answer(it.answer) }, Modifier.heightIn(min = 48.dp).testTag(Ids.nbkAnswer(n)), enabled = ready || it.answer == NbkAnswer.NOT_NOW) { Text(it.label) }
     }
     val all = question.answers.withIndex()
     AlertDialog(

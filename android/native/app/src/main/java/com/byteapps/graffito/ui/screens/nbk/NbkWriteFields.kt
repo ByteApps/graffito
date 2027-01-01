@@ -64,6 +64,12 @@ internal class NbkSecretField {
     }
 
     fun secret() = RedactedSecret(value.text)
+
+    /** What was typed was taken, so it does not stay here. */
+    fun clear() {
+        value = TextFieldValue()
+        touched = false
+    }
 }
 
 /** The three secrets of the page of writing, and when each of them goes. */
