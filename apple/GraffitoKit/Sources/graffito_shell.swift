@@ -7131,13 +7131,16 @@ public struct NbkNoteView: Equatable, Hashable {
      */
     public var compared: NbkCompared
     /**
-     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
-     * "Picked by you".
+     * "Sender confirmed", "Words not compared", "Names another contact card" (proven and
+     * compared, and the note names a card that is not the one of this contact), "Unknown sender", "Verified by you", "Picked by you", "You". Of a closed note "Not
+     * open yet", or "Cannot be opened" if it stays closed. Of a name that is not proven
+     * [`NbkNote::from_line`].
      */
     public var senderTitle: String
     public var senderText: String
     /**
-     * "Compare words". Empty: not offered.
+     * "Compare words". Empty: not offered. Unlike on the page of the contact it stays when their notebook
+     * has ended: the words say whether this note is from them.
      */
     public var compareButton: String
     /**
@@ -7173,7 +7176,7 @@ public struct NbkNoteView: Equatable, Hashable {
      */
     public var password: Secret
     /**
-     * "This note needs a password." Empty: there is no field.
+     * "This note needs a password.", and "Opening…" while one is tried. Empty: no password is asked for.
      */
     public var passwordTitle: String
     /**
@@ -7203,11 +7206,14 @@ public struct NbkNoteView: Equatable, Hashable {
          * Whether the words of the contact in `note.from` were compared. Not a proof about the note.
          */compared: NbkCompared, 
         /**
-         * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
-         * "Picked by you".
+         * "Sender confirmed", "Words not compared", "Names another contact card" (proven and
+         * compared, and the note names a card that is not the one of this contact), "Unknown sender", "Verified by you", "Picked by you", "You". Of a closed note "Not
+         * open yet", or "Cannot be opened" if it stays closed. Of a name that is not proven
+         * [`NbkNote::from_line`].
          */senderTitle: String, senderText: String, 
         /**
-         * "Compare words". Empty: not offered.
+         * "Compare words". Empty: not offered. Unlike on the page of the contact it stays when their notebook
+         * has ended: the words say whether this note is from them.
          */compareButton: String, 
         /**
          * Set only by [`Self::set_note`].
@@ -7232,7 +7238,7 @@ public struct NbkNoteView: Equatable, Hashable {
          * or the owner goes back.
          */password: Secret, 
         /**
-         * "This note needs a password." Empty: there is no field.
+         * "This note needs a password.", and "Opening…" while one is tried. Empty: no password is asked for.
          */passwordTitle: String, 
         /**
          * Whom to ask for it, or that the note closes again.

@@ -1069,11 +1069,14 @@ pub struct NbkNoteView {
     pub note: NbkNote,
     /// Whether the words of the contact in `note.from` were compared. Not a proof about the note.
     pub compared: NbkCompared,
-    /// "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
-    /// "Picked by you".
+    /// "Sender confirmed", "Words not compared", "Names another contact card" (proven and
+    /// compared, and the note names a card that is not the one of this contact), "Unknown sender", "Verified by you", "Picked by you", "You". Of a closed note "Not
+    /// open yet", or "Cannot be opened" if it stays closed. Of a name that is not proven
+    /// [`NbkNote::from_line`].
     pub sender_title: String,
     pub sender_text: String,
-    /// "Compare words". Empty: not offered.
+    /// "Compare words". Empty: not offered. Unlike on the page of the contact it stays when their notebook
+    /// has ended: the words say whether this note is from them.
     pub compare_button: String,
     /// Set only by [`Self::set_note`].
     pub mark: NbkMark,
@@ -1093,7 +1096,7 @@ pub struct NbkNoteView {
     /// What was sent with `NbkAction::OpenWithPassword`, only until the note is open, Graffito is locked
     /// or the owner goes back.
     pub password: Secret,
-    /// "This note needs a password." Empty: there is no field.
+    /// "This note needs a password.", and "Opening…" while one is tried. Empty: no password is asked for.
     pub password_title: String,
     /// Whom to ask for it, or that the note closes again.
     pub password_text: String,

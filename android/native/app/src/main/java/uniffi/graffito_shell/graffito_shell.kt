@@ -6136,15 +6136,18 @@ data class NbkNoteView (
     var `compared`: NbkCompared
     , 
     /**
-     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
-     * "Picked by you".
+     * "Sender confirmed", "Words not compared", "Names another contact card" (proven and
+     * compared, and the note names a card that is not the one of this contact), "Unknown sender", "Verified by you", "Picked by you", "You". Of a closed note "Not
+     * open yet", or "Cannot be opened" if it stays closed. Of a name that is not proven
+     * [`NbkNote::from_line`].
      */
     var `senderTitle`: kotlin.String
     , 
     var `senderText`: kotlin.String
     , 
     /**
-     * "Compare words". Empty: not offered.
+     * "Compare words". Empty: not offered. Unlike on the page of the contact it stays when their notebook
+     * has ended: the words say whether this note is from them.
      */
     var `compareButton`: kotlin.String
     , 
@@ -6191,7 +6194,7 @@ data class NbkNoteView (
     var `password`: Secret
     , 
     /**
-     * "This note needs a password." Empty: there is no field.
+     * "This note needs a password.", and "Opening…" while one is tried. Empty: no password is asked for.
      */
     var `passwordTitle`: kotlin.String
     , 

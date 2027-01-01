@@ -3,7 +3,7 @@
 //! or a warning stands at the BEGINNING of its text. "Another wallet" is another app with the same
 //! phrase, and is the only use of that word here.
 
-use super::notebooks::{checked_when_open, from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET, PICKED};
+use super::notebooks::{checked_when_open, from_line, name_server, notice, sats, stays_closed, waits_for, NOT_KNOWN_YET, PICKED};
 use super::commas;
 use super::notebooks_write::{check_again, question, refused as send_refused, waits_short, CHECK_AGAIN};
 use crate::view::*;
@@ -778,7 +778,9 @@ pub fn mark_button(mark: NbkMark) -> &'static str {
     }
 }
 
-/// Only for a note that a contact sent, proven or waiting for a block.
+/// Only for a note that a contact sent, proven or waiting for a block. Also when their notebook has ended,
+/// unlike [`compare_words`]: nothing new is written to that card, but the note is here, and only the words
+/// say whether the card that it is proven by is really theirs.
 pub fn compare_button(note: &NbkNote, compared: NbkCompared) -> &'static str {
     match (&note.from, compared) {
         (NbkFrom::Contact { .. }, NbkCompared::NotCompared) => COMPARE_WORDS,
@@ -804,6 +806,9 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
         // That it is checked when it is open is said already.
         NbkFrom::NotOpen { .. } if checked_when_open(&note.from, note.not_sure, note.closed) && !matches!(note.by_you, NbkByYou::Picked { .. }) => {
             return own("Not open yet", with(marked.trim_start().into()))
+        }
+        NbkFrom::NotOpen { .. } if stays_closed(note.closed) => {
+            return own("Cannot be opened", with(format!("What it says of its sender cannot be read.{marked}")))
         }
         NbkFrom::NotOpen { .. } => return own("Not open yet", with(format!("Open the note to see what it says of its sender.{marked}"))),
         NbkFrom::Unknown => None,

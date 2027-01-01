@@ -225,15 +225,19 @@ pub fn new_text(new: NbkNew) -> &'static str {
     }
 }
 
+/// A note that is damaged, and one that no card opens: neither an unlock nor a password helps.
+pub fn stays_closed(closed: Option<NbkClosed>) -> bool {
+    match closed {
+        Some(NbkClosed::Damaged | NbkClosed::NotForUs) => true,
+        None | Some(NbkClosed::Locked | NbkClosed::PasswordNeeded | NbkClosed::NoPairKeyYet | NbkClosed::NotYet) => false,
+    }
+}
+
 /// Whether opening a closed note also checks who sent it: it is on the chain of the contact, and it can
 /// still be opened. A damaged note and one that no card opens stay closed, so their doubt stays too, and
 /// so does that of an open note whose sender was not found.
 pub fn checked_when_open(from: &NbkFrom, not_sure: Option<NbkNotSure>, closed: Option<NbkClosed>) -> bool {
-    let can_open = match closed {
-        Some(NbkClosed::Locked | NbkClosed::PasswordNeeded | NbkClosed::NoPairKeyYet | NbkClosed::NotYet) => true,
-        None | Some(NbkClosed::Damaged | NbkClosed::NotForUs) => false,
-    };
-    can_open && not_sure.is_none() && matches!(from, NbkFrom::NotOpen { notebook_of: Some(_) })
+    closed.is_some() && !stays_closed(closed) && not_sure.is_none() && matches!(from, NbkFrom::NotOpen { notebook_of: Some(_) })
 }
 
 /// The one line that names a sender. A name that is not proven never stands alone, and what is said

@@ -363,6 +363,14 @@ fn a_name_that_is_not_proven_comes_after_the_doubt() {
                         && !matches!(by_you, NbkByYou::Picked { .. });
                     assert_eq!(n.from_line.starts_with("Not checked yet: "), later, "{case}");
                     assert_eq!(n.from_detail.contains("is checked when the note is open"), later, "{case}");
+                    // And "open it" only where that can be done.
+                    if matches!(sender, engine::Sender::NotOpen { .. }) && closed.is_some() {
+                        let (title, said) = crate::copy::notebooks_cards::sender(&n, NbkCompared::NoContact);
+                        assert_eq!(title, if opens { "Not open yet" } else { "Cannot be opened" }, "{case}");
+                        assert_eq!(said.contains("cannot be read"), !opens, "{case}: {said}");
+                        assert!(opens || !said.contains("Open the note") && !said.contains("when the note is open"), "{case}: {said}");
+                        assert!(said.starts_with(&n.from_detail), "{case}: {said}");
+                    }
                     assert_eq!(n.from_line.starts_with("From"), proven, "{case}");
                     if let Some(why) = why {
                         let reason = text::from_detail(&NbkFrom::Unknown, Some(not_sure(why)), &NbkByYou::Nothing, closed);
