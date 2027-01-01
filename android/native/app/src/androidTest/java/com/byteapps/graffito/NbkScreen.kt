@@ -152,6 +152,15 @@ class NbkScreen(private val rule: ComposeTestRule) {
         scenario = null
     }
 
+    /** Takes the keyboard away, if typing brought it: it comes at its own time, and the page has another height with it. */
+    fun hideKeyboard() {
+        scenario!!.onActivity {
+            androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+        }
+        rule.waitUntil(WAIT_MS) { !TestEnv.keyboardShown() }
+        rule.waitForIdle()
+    }
+
     /** The app goes out of sight, and comes back. */
     fun leaveTheApp() {
         scenario!!.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)

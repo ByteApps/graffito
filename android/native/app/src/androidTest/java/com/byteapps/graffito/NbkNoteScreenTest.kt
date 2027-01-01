@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performImeAction
@@ -233,8 +235,11 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
             assertEquals(name, "", inField())
             typePassword(typed)
             assertEquals("the field takes what is typed", typed, inField())
+            s.hideKeyboard()
             s.scrollToTheEnd()
-            val scrolled = rule.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNode()
+            // The page, and not the text in the bar, which scrolls too where there is little room.
+            val page = androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(Ids.NBK_NOTE_PASSWORD))
+            val scrolled = rule.onNode(page).fetchSemanticsNode()
                 .config[SemanticsProperties.VerticalScrollAxisRange].value().toInt()
             val saved = s.rotate()
             // What is saved is seen here: how far the page was scrolled.
