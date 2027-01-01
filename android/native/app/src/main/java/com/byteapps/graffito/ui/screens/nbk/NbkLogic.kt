@@ -10,13 +10,17 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkCardAnswer
+import uniffi.graffito_shell.NbkCardAsk
 import uniffi.graffito_shell.NbkCardForm
+import uniffi.graffito_shell.NbkCardQuestion
 import uniffi.graffito_shell.NbkFeeSpeed
 import uniffi.graffito_shell.NbkListView
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkPasswordCost
 import uniffi.graffito_shell.NbkReaders
 import uniffi.graffito_shell.NbkRow
+import uniffi.graffito_shell.NbkSenderProof
 import uniffi.graffito_shell.NbkSent
 import uniffi.graffito_shell.NbkStatus
 import uniffi.graffito_shell.NbkView
@@ -156,6 +160,41 @@ fun sentLabel(what: NbkSent): String = when (what) {
     is NbkSent.End -> "Closing this notebook"
 }
 
+// Of the shell's `copy/notebooks_cards.rs`, as above.
+
+/** One card in a question, or the one that is about to be published: "Card 1, “Sam”, with sender proof". [senderProof]: null where it is not known. */
+fun cardLine(number: UByte?, name: String, senderProof: Boolean?): String {
+    val card = if (number == null) "A card" else "Card ${number.toInt() + 1}"
+    val named = if (name.isEmpty()) "$card, without a name" else "$card, “$name”"
+    return when (senderProof) {
+        null -> named
+        true -> "$named, with sender proof"
+        false -> "$named, without sender proof"
+    }
+}
+
+const val SAME_KEYS = "It has the same keys as the card you have. That does not show who recorded it."
+
+/** What stands in the round mark before a contact: the first letter of the name as it is read, also of two code points. */
+fun initialOf(name: String): String {
+    val text = name.trim()
+    val end = java.text.BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }.next()
+    return if (end <= 0) "" else text.substring(0, end).uppercase(Locale.ROOT)
+}
+
+/**
+ * What closing a question about a card says: the answer that changes nothing. Null: the shell has none for it, for "keep it on" would settle
+ * whether the sender proof stays on. Then the page is left, and the question comes again the next time.
+ */
+fun answerOfClosing(question: NbkCardQuestion, proof: NbkSenderProof): NbkCardAnswer? = when {
+    question.answers.any { it.answer == NbkCardAnswer.NOT_NOW } -> NbkCardAnswer.NOT_NOW
+    question.ask == NbkCardAsk.TURN_OFF_PROOF && proof == NbkSenderProof.ON -> NbkCardAnswer.KEEP_ON
+    else -> null
+}
+
+/** What to do about a card that cannot be recorded, in one line beside the button. */
+fun shortReason(notice: NbkNotice): String = notice.text.takeIf { it.length in 1..60 } ?: notice.title
+
 /** "Private · Normal fee", under "Options". */
 fun optionsLine(readers: NbkReaders, speed: NbkFeeSpeed): String {
     val who = when (readers) {
@@ -172,3 +211,6 @@ fun optionsLine(readers: NbkReaders, speed: NbkFeeSpeed): String {
  */
 internal fun notebookIsOpen(notebook: NbkView, number: UInt, name: String): Boolean =
     notebook.status !is NbkStatus.NotReadable && notebook.status !is NbkStatus.NotAsked && notebook.number == number && notebook.name == name
+
+/** The same for a page about the contacts, which are of all notebooks: whether they can be read. */
+internal fun notebooksAreOpen(list: NbkListView): Boolean = list.status !is NbkStatus.NotReadable && list.status !is NbkStatus.NotAsked

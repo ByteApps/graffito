@@ -23,6 +23,7 @@ import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.LocalOverlaySecurity
 import com.byteapps.graffito.ui.OverlaySecurity
 import com.byteapps.graffito.ui.SecureWindow
+import com.byteapps.graffito.ui.screens.nbk.NbkCardViews
 import com.byteapps.graffito.ui.screens.nbk.NbkScreens
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
@@ -43,7 +44,7 @@ import uniffi.graffito_shell.Route
 data class NbkShown(
     val route: Route, val list: NbkListView, val notebook: NbkView, val add: NbkAddBitcoinView, val status: String,
     val write: NbkWriteView, val contacts: NbkContactsView, val review: NbkReviewView, val sent: NbkSentView, val faster: NbkFasterView,
-    val leaving: Boolean = false,
+    val cards: NbkCardViews, val leaving: Boolean = false,
 )
 
 /** The fixtures of the new notebooks on their pages, with what the page sends kept. For the Nbk* tests. */
@@ -56,7 +57,9 @@ class NbkScreen(private val rule: ComposeTestRule) {
 
     fun fixture(name: String): NbkShown {
         val app = GraffitoApp.newFixture(name)
-        return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status, app.nbkWrite(), app.nbkContacts(), app.nbkReview(), app.nbkSent(), app.nbkFaster()).also { app.close() }
+        return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status, app.nbkWrite(), app.nbkContacts(), app.nbkReview(), app.nbkSent(), app.nbkFaster(),
+            NbkCardViews(app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare()),
+        ).also { app.close() }
     }
 
     /** [blocking]: bind the capture holder to the window with "Block screenshots" on, which makes a private page black.
@@ -81,7 +84,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
                             val saved = remember { SaveableStateRegistry(had) { true }.also { registry = it } }
                             androidx.compose.runtime.key(v.route) { CompositionLocalProvider(LocalSaveableStateRegistry provides saved, LocalOverlaySecurity provides overlays) {
                                 NbkScreens(
-                                    v.route, v.status, v.list, v.notebook, v.add, v.write, v.contacts, v.review, v.sent, v.faster, { sent.add(it) }, holder,
+                                    v.route, v.status, v.list, v.notebook, v.add, v.write, v.contacts, v.review, v.sent, v.faster, v.cards, { sent.add(it) }, holder,
                                     onShare = { shared.add(it) }, leaving = v.leaving,
                                 )
                             } }
@@ -128,6 +131,9 @@ class NbkScreen(private val rule: ComposeTestRule) {
         is androidx.compose.runtime.State<*> -> written(v.value)
         else -> v.toString()
     }
+
+    /** Another view, on the main thread, without waiting for it to be drawn. */
+    fun set(shown: NbkShown) { state.value = shown }
 
     /** The same page with another view. */
     fun show(shown: NbkShown) {
@@ -216,7 +222,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
 
     /** The lower end of what is in the list and above the floating button. */
     private fun clearBottom(): Float {
-        val fabs = listOf(Ids.NBK_WRITE_NOTE, Ids.NBK_CREATE).filter { count(it) == 1 }
+        val fabs = listOf(Ids.NBK_WRITE_NOTE, Ids.NBK_CREATE, Ids.NBK_ADD_CONTACT_CARD).filter { count(it) == 1 }
         val tops = fabs.map { rule.onAllNodesWithTag(it)[0].fetchSemanticsNode().boundsInRoot.top }
         return (tops + rule.onNode(lazyList).fetchSemanticsNode().boundsInRoot.bottom).min()
     }

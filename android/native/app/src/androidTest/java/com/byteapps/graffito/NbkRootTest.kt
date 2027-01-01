@@ -108,6 +108,8 @@ class NbkRootTest {
         for ((fixture, route) in listOf(
             "nbk-notebook" to Route.NBK_NOTEBOOK, "nbk-add-bitcoin" to Route.NBK_ADD_BITCOIN, "nbk-write" to Route.NBK_WRITE,
             "nbk-review" to Route.NBK_REVIEW, "nbk-sent" to Route.NBK_SENT, "nbk-faster" to Route.NBK_FASTER,
+            "nbk-own-card" to Route.NBK_OWN_CARD, "nbk-record-card" to Route.NBK_RECORD_CARD, "nbk-card-settings" to Route.NBK_CARD_SETTINGS, "nbk-step-review" to Route.NBK_STEP_REVIEW,
+            "nbk-contacts" to Route.NBK_CONTACTS, "nbk-add-contact" to Route.NBK_ADD_CONTACT, "nbk-contact" to Route.NBK_CONTACT, "nbk-compare" to Route.NBK_COMPARE,
         )) {
             model.loadFixture(fixture)
             awaitOnly(route)
@@ -147,6 +149,29 @@ class NbkRootTest {
         val end = SystemClock.uptimeMillis() + WAIT_MS
         while (scenario!!.state == Lifecycle.State.RESUMED && SystemClock.uptimeMillis() < end) SystemClock.sleep(50)
         assertFalse("still in front after back on the list", scenario!!.state == Lifecycle.State.RESUMED)
+    }
+
+    /** The real shell's way back from each page of the cards, and of them only the page that takes a card and the review are kept out of screenshots. */
+    @Test fun backFromThePagesOfTheCards() {
+        launch("nbk-list", Route.NBK_LIST)
+        for ((fixture, routes) in listOf(
+            "nbk-card-settings" to listOf(Route.NBK_CARD_SETTINGS, Route.NBK_NOTEBOOK), "nbk-own-card" to listOf(Route.NBK_OWN_CARD, Route.NBK_NOTEBOOK),
+            "nbk-step-review" to listOf(Route.NBK_STEP_REVIEW, Route.NBK_RECORD_CARD), "nbk-compare" to listOf(Route.NBK_COMPARE, Route.NBK_CONTACT, Route.NBK_CONTACTS, Route.NBK_LIST),
+            "nbk-add-contact" to listOf(Route.NBK_ADD_CONTACT, Route.NBK_CONTACTS),
+        )) {
+            model.loadFixture(fixture)
+            awaitOnly(routes.first())
+            // The shell hides every review that is not of a public note.
+            val hidden = routes.first() == Route.NBK_ADD_CONTACT || routes.first() == Route.NBK_STEP_REVIEW
+            rule.waitUntil(WAIT_MS) { secure() == hidden }
+            for (route in routes.drop(1)) {
+                assertTrue("$fixture: back is the shell's before $route", takesBack())
+                TestEnv.systemBack()
+                awaitOnly(route)
+                // The notebook itself has private text, the pages of the cards have none.
+                if (route != Route.NBK_NOTEBOOK) rule.waitUntil(WAIT_MS) { !secure() }
+            }
+        }
     }
 
     /** Frame by frame: the window is secure as long as the private text is drawn, also while the page fades out after a real back. */

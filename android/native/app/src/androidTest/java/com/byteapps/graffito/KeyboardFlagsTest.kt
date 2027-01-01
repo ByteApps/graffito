@@ -86,6 +86,8 @@ class KeyboardFlagsTest {
         check("randomness dialog", editorInfo())
         launch("nbk-write-password", Ids.NBK_NOTE_PASSWORD)
         for (field in listOf(Ids.NBK_NOTE_PASSWORD, Ids.NBK_NOTE_PASSWORD_AGAIN)) { focus(field); check(field, editorInfo()) }
+        launch("nbk-add-contact-paste", Ids.NBK_CARD_TEXT)
+        focus(Ids.NBK_CARD_TEXT); check("contact card", editorInfo())
         // Quantum keys, Advanced: the extra entropy for Generate and the private key to import.
         launch("quantum-keys-no-key", Ids.PQ_ADVANCED_TOGGLE)
         rule.onNodeWithTag(Ids.PQ_ADVANCED_TOGGLE).performScrollTo().settledClick(rule)

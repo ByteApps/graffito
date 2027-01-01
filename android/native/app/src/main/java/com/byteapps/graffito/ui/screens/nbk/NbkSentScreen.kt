@@ -109,12 +109,14 @@ private fun SentPage(view: NbkSentView, dispatch: (Action) -> Unit, onBack: () -
                 else if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.titleSmall)
                 PaidLines(view.paid)
             }
+            // A step, as a contact card, is no note: there is no text, and no row that says "Pending".
+            val isNote = view.what is NbkSent.Public || view.what is NbkSent.ToContacts || view.what is NbkSent.Myself
             if (view.fasterButton.isNotEmpty()) NbkCardBox("Taking too long?", icon = null) {
-                NbkBody("You can pay a higher network fee while it waits. The text and who gets it stay the same.")
+                NbkBody("You can pay a higher network fee while it waits." + if (isNote) " The text and who gets it stay the same." else "")
                 NbkCardButton(view.fasterButton, Ids.NBK_FASTER) { send(NbkAction.Faster(view.id)) }
             }
             if (view.state == NbkSending.TAKEN) NbkBody(
-                "You can close Graffito now. In “${view.name}” the note shows “Pending” until it is in a block.", Modifier.padding(horizontal = screenMargin()),
+                "You can close Graffito now." + if (isNote) " In “${view.name}” the note shows “Pending” until it is in a block." else "", Modifier.padding(horizontal = screenMargin()),
             )
         }
     }
