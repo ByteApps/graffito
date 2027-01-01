@@ -200,7 +200,18 @@ pub fn costs(
     total: Option<u64>,
     has: Option<u64>,
 ) -> NbkCosts {
-    let stays = has.zip(total).and_then(|(h, t)| h.checked_sub(t));
+    costs_with_rest(fee, per_kvb, to, to_recipients, total, has.zip(total).and_then(|(h, t)| h.checked_sub(t)))
+}
+
+/// The same where the engine itself says what stays: at the end of a notebook.
+pub fn costs_with_rest(
+    fee: Option<u64>,
+    per_kvb: Option<u64>,
+    to: &[String],
+    to_recipients: Option<u64>,
+    total: Option<u64>,
+    stays: Option<u64>,
+) -> NbkCosts {
     let line = |kind, amount: Option<u64>| NbkCostLine {
         kind,
         label: cost_label(kind, to),
@@ -371,7 +382,7 @@ pub fn refused(why: &NbkRefused, name: &str) -> NbkNotice {
 
 /// The button of a notebook that waits for an answer of the server looks once more, and tries nothing that
 /// failed.
-fn check_again(why: NbkWhy, notice: NbkNotice) -> NbkNotice {
+pub(super) fn check_again(why: NbkWhy, notice: NbkNotice) -> NbkNotice {
     let waits = matches!(why, NbkWhy::SentNotFound | NbkWhy::SignatureWrong | NbkWhy::OrderNotKnown | NbkWhy::EarlierNotSure | NbkWhy::ServerProofWrong);
     if waits { NbkNotice { button: CHECK_AGAIN.into(), ..notice } } else { notice }
 }
@@ -418,7 +429,7 @@ pub fn refused_short(why: &NbkRefused, name: &str) -> String {
 }
 
 /// What helps, or what to wait for. The whole of it is in `notebooks::waits_for`.
-fn waits_short(why: NbkWhy) -> &'static str {
+pub(super) fn waits_short(why: NbkWhy) -> &'static str {
     match why {
         NbkWhy::SentNotFound => "Look again for what you sent before.",
         NbkWhy::TwoSpends => "Wait until one of your two transactions is in a block.",
@@ -786,6 +797,20 @@ pub fn after_text(after: NbkAfter) -> String {
 }
 
 // --- sending ---
+
+/// The same for what cannot be made again from the same coins: a step without a text, and the end of a
+/// notebook. The look at the notebook says what became of it, and lets the owner give it up.
+pub fn sending_step(state: NbkSending) -> (&'static str, &'static str, &'static str) {
+    match state {
+        NbkSending::Nothing | NbkSending::Sending | NbkSending::Taken => sending(state),
+        NbkSending::NotSure => {
+            (sending(state).0, "The server did not answer. This notebook waits until it is known. Look at the notebook again later.", "")
+        }
+        NbkSending::ServerRefused => {
+            (sending(state).0, "It may still arrive if another server has it. Look at the notebook again later.", "")
+        }
+    }
+}
 
 /// Title, text and button.
 pub fn sending(state: NbkSending) -> (&'static str, &'static str, &'static str) {

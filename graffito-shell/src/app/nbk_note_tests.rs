@@ -357,6 +357,55 @@ fn a_note_opened_with_a_password_stays_open_over_pages_and_refreshes_and_over_no
     }
 }
 
+/// The sats that came with a private note move to the rest, and then the notebook is closed. The note stays
+/// what it was: open until the lock, from the same sender, and the same password opens it after that.
+#[test]
+fn a_received_note_stays_when_its_sats_move_and_when_the_notebook_is_closed() {
+    let (mut c, id) = ana_wrote(Some(PASSWORD));
+    c.reads(&id);
+    c.tries(&id, PASSWORD);
+    let said = |c: &Case| (c.n().note.text.clone(), c.n().note.from.clone(), c.n().note.proven, c.n().note.unread, c.sender().0.to_string());
+    let before = said(&c);
+    assert!(before.0 == TEXT && before.2, "{}", before.4);
+    let sats = |c: &Case| c.page().sats.unwrap();
+    let had = sats(&c);
+    c.server.says_it_ends_at(Some(120)); // so that what goes out here gets final
+
+    c.goes_back();
+    c.does(NbkAction::CardSettings);
+    c.does(NbkAction::ReceivedSats);
+    let page = c.app.st.view.nbk_received_sats.clone();
+    assert_eq!((page.state, page.notes, page.sats), (NbkReceived::CanMove { more: 0 }, Some(1), Some(1_000)), "{page:?}");
+    let address = bitcoin::ScriptBuf::from_bytes([&[0, 20][..], &[7; 20]].concat());
+    let address = bitcoin::Address::from_script(&address, bitcoin::Network::Regtest).unwrap().to_string();
+    for (height, a) in [(110, NbkAction::MoveReceived), (111, NbkAction::ReviewClose)] {
+        if a == NbkAction::ReviewClose {
+            c.does(NbkAction::CloseNotebook);
+            c.does(NbkAction::CloseToAddress(address.as_str().into()));
+        }
+        c.app.tap(a);
+        c.until("the review", |c| c.screen() == Route::NbkStepReview && c.still());
+        c.sends_step();
+        c.server.has(c.server.sent().last().unwrap().clone(), Some(height));
+        c.shows();
+        c.does(NbkAction::Refresh);
+        assert!(sats(&c) < had && c.page().waiting.is_empty(), "{height}: it is final");
+        c.reads(&id);
+        assert_eq!(said(&c), before, "{height}");
+        c.goes_back();
+    }
+    assert_eq!(sats(&c), 0);
+    c.reads(&id);
+    c.leaves();
+    c.has_forgotten("lock");
+    c.comes_back();
+    c.unlocks_again();
+    c.until("all is done", Case::still);
+    assert_eq!((c.screen(), c.n().password_state), (Route::NbkNotePage, NbkNotePassword::Asked));
+    c.tries(&id, PASSWORD);
+    assert_eq!(said(&c), before, "after a lock");
+}
+
 /// The server is gone. The note opens all the same, and until it is known who sent it that is said.
 #[test]
 fn a_note_that_opens_without_a_server_names_its_sender_only_after_the_doubt() {

@@ -130,6 +130,9 @@ struct Raising {
     /// Of `fee`. `None` with a `fee`: none that is taken.
     rate: Option<FeeRate>,
     before: Option<Result<Before, NbkRefused>>,
+    /// The number of the question that was asked last, until its answer is there. Each one is asked on a
+    /// thread of its own, so an answer of before a look can come after that of behind it.
+    asking: Option<u64>,
     /// As [`Writing::refused`].
     refused: Option<NbkRefused>,
 }
@@ -215,6 +218,14 @@ impl Writes {
     pub fn next_turn(&mut self) -> u64 {
         self.turn += 1;
         self.turn
+    }
+
+    /// A new question about what the one on the page "Speed up" cost: its number, and of which one.
+    pub(super) fn next_before(&mut self) -> Option<(u64, u32, Txid)> {
+        let turn = self.next_turn();
+        let raising = self.raising.as_mut()?;
+        raising.asking = Some(turn);
+        Some((turn, raising.number, raising.id))
     }
 
     fn person(&self, contact: Option<u32>) -> Option<&Person> {
@@ -758,6 +769,7 @@ impl State {
         match self.view.ui.screen {
             Route::NbkWrite if id.is_empty() => self.answer_draft(ask, answer),
             Route::NbkRecordCard if id.is_empty() => self.answer_beside_lost(ask, answer),
+            Route::NbkClose | Route::NbkReceivedSats if id.is_empty() => self.answer_step(ask, answer),
             screen @ (Route::NbkReview | Route::NbkStepReview) => {
                 let step = &mut self.view.nbk_step_review;
                 let is_step = screen == Route::NbkStepReview;
@@ -971,26 +983,24 @@ impl State {
             return;
         }
         self.drop_review();
-        self.keys.nbk.write.raising = Some(Raising { number, id, fee: None, rate: None, before: None, refused: None });
+        self.keys.nbk.write.raising = Some(Raising { number, id, fee: None, rate: None, before: None, asking: None, refused: None });
         self.view.ui.screen = Route::NbkFaster;
         self.look_at_notebooks(Job::Write(number));
         self.ask_before();
     }
 
     fn ask_before(&mut self) {
-        if let Some(Raising { number, id, .. }) = &self.keys.nbk.write.raising {
-            let (number, id) = (*number, *id);
-            self.beside("nbk-before", move |open| {
-                if let Some(before) = open.before(number, id) {
-                    open.says_before(id, before);
-                }
-            });
+        let Some((turn, number, id)) = self.keys.nbk.write.next_before() else { return };
+        if !self.beside("nbk-before", move |open| open.says_before(turn, open.before(number, id))) {
+            self.before(turn, None);
         }
     }
 
-    pub(super) fn before(&mut self, id: Txid, before: Result<Before, NbkRefused>) {
-        if let Some(raising) = self.keys.nbk.write.raising.as_mut().filter(|raising| raising.id == id) {
-            raising.before = Some(before);
+    /// The answer to the last question. Every earlier one is about what was seen before it.
+    pub(super) fn before(&mut self, turn: u64, before: Option<Result<Before, NbkRefused>>) {
+        if let Some(raising) = self.keys.nbk.write.raising.as_mut().filter(|raising| raising.asking == Some(turn)) {
+            raising.asking = None;
+            raising.before = before.or(raising.before.take());
         }
     }
 
@@ -1320,7 +1330,10 @@ pub(super) fn refused_short(why: &NbkRefused, about: &str, own_node: bool) -> St
 
 /// What the page after sending says.
 fn set_sent(page: &mut NbkSentView, state: NbkSending, faster: bool, own_node: bool) {
-    let (title, body, again) = text::sending(state);
+    let (title, body, again) = match page.what {
+        Some(NbkSent::Payment | NbkSent::End) => text::sending_step(state),
+        _ => text::sending(state),
+    };
     page.state = state;
     (page.title, page.text, page.again_button) = (name_server(title, own_node), name_server(body, own_node), again.into());
     page.faster_button = if faster { text::SPEED_UP.into() } else { String::new() };
@@ -1345,6 +1358,11 @@ fn end_sending(page: &mut NbkSentView, own_node: bool) {
 impl Writes {
     pub fn is_pricing(&self) -> bool {
         self.pricing
+    }
+
+    /// The answer to the last question about what the note cost is not there yet.
+    pub fn asks_before(&self) -> bool {
+        self.raising.as_ref().is_some_and(|raising| raising.asking.is_some())
     }
 
     /// No server said what a fee is, and the owner has chosen none.

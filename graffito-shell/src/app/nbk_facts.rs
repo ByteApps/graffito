@@ -27,6 +27,9 @@ pub(in crate::app) struct Facts {
     pub row: NbkRow,
     pub page: NbkView,
     pub archived: bool,
+    /// Its file could not be read when this was said. What the scan says of its bitcoin is not
+    /// certain then, also when a later status says something else.
+    pub not_read: bool,
     pub locked: NbkView,
     /// Some of it is in a block. `None`: it was never searched.
     pub used: Option<bool>,
@@ -359,6 +362,11 @@ pub(in crate::app) fn set_status(page: &mut NbkView, status: NbkStatus) {
     page.empty = if page.notes.is_empty() { text::empty(status, page.sats, lacks) } else { NbkNotice::default() };
 }
 
+/// Whether its file could not be read, or not be written. A notebook that is locked was read before.
+pub(in crate::app) fn not_read(status: NbkStatus) -> bool {
+    matches!(status, NbkStatus::NotReadable { why } if !matches!(why, NbkNotReadable::Locked | NbkNotReadable::Opening))
+}
+
 pub(in crate::app) fn set_row_status(row: &mut NbkRow, status: NbkStatus) {
     row.status = status;
     row.status_line = text::status_line(status).into();
@@ -419,7 +427,8 @@ impl FromBook {
             let why_not = versions.and_then(|versions| not_there.no_give_up(&versions));
             let text = why_not.map_or_else(|| text::waiting_text(sent, give_up).into(), |why| text::waiting_cannot_say(why == NoIndex::Unfinished));
             let offer = match () {
-                () if !sent => NbkOffer::SendAgain,
+                () if !sent && entry.meant().can_go_again() => NbkOffer::SendAgain,
+                () if !sent => NbkOffer::Nothing,
                 () if faster == Some(id) => NbkOffer::Faster,
                 () => NbkOffer::Nothing,
             };
@@ -501,7 +510,7 @@ impl Facts {
         set_row_status(&mut row, status);
         set_status(&mut page, status);
         set_status(&mut locked, NbkStatus::NotReadable { why: NbkNotReadable::Locked });
-        Facts { row, page, locked, archived: index.archived, used, incoming, ..Default::default() }
+        Facts { row, page, locked, archived: index.archived, not_read: not_read(status), used, incoming, ..Default::default() }
     }
 
     /// From the disk alone, before a server was asked: private notes are not tried yet.

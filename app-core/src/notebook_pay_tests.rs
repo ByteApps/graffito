@@ -1395,3 +1395,70 @@ fn bytes_that_are_not_what_was_meant_are_not_given_out() {
     let why = reads(other, stranger());
     assert!(matches!(why, Err(Refusal::NotWhatWasMeant(_) | Refusal::NotSigned)), "{why:?}");
 }
+
+// --- before it is asked for ---
+
+/// The page says before what the signed bytes say later, and asking for it leaves nothing.
+#[test]
+fn an_estimate_is_what_the_bytes_say_and_leaves_nothing() {
+    let (mut world, mut app, _) = with_card(true);
+    paid_at(&mut world, 9, &[(0, 50_000), (2, 40_000), (2, 136), (4, 30_000)], Some((150, 1)));
+    let now = Now::of(&world, &mut app);
+    let (moment, next_index) = (app.book.moment(), app.book.addresses().next_change().unwrap());
+
+    let end = now.with(&mut app, |w, book| estimate_end(w, book, &elsewhere(), rate(2))).unwrap();
+    let step = now.with(&mut app, |w, book| estimate_emptying(w, book, rate(2))).unwrap();
+    assert!(app.book.moment() == moment && app.book.journal().is_empty());
+    assert_eq!(app.book.addresses().pending_change().count(), 0);
+    assert_eq!(app.book.addresses().next_change().unwrap(), next_index);
+
+    let same = |said: &Estimate, made: &Prepared| {
+        let facts = made.facts();
+        let spent: Vec<_> = facts.inputs().iter().map(|input| (input.outpoint, input.sats.unwrap())).collect();
+        assert_eq!(said.spends.iter().map(|coin| (coin.outpoint, coin.sats)).collect::<Vec<_>>(), spent);
+        let paid: Vec<_> = facts.outputs().iter().filter(|o| !matches!(o.role, Role::Data { .. })).map(|o| o.sats).collect();
+        assert_eq!(said.spent(), said.fee + said.arrives);
+        assert_eq!((said.fee, vec![said.arrives], &said.stays), (facts.fee().unwrap(), paid, made.stays()));
+    };
+    same(&end, &ends(&now, &mut app, &[]).unwrap());
+    let made = next(empties(&now, &mut app).unwrap());
+    assert_eq!((step.more, made.after()), (0, After::ThenCard { more: 0 }));
+    same(&step, &made);
+    made.discard(&mut app.book, keys(ANA)).unwrap();
+
+    // Nothing to move: only what stays, as the step itself says it.
+    let (mut world, mut app, _) = with_card(true);
+    paid_at(&mut world, 9, &[(0, 136)], Some((150, 1)));
+    let now = Now::of(&world, &mut app);
+    let step = now.with(&mut app, |w, book| estimate_emptying(w, book, rate(2))).unwrap();
+    let stays = nothing(empties(&now, &mut app).unwrap());
+    assert_eq!(step, Estimate { stays, ..Estimate::default() });
+    assert_eq!(why(&step.stays), [(136, "small")].into());
+    assert_eq!((step.stays.of(|why| why == WhyStays::TooSmall), step.stays.of(|why| why == WhyStays::BeingSpent)), ((1, 136), (0, 0)));
+
+    // The refusals are those of the end.
+    let mut now = now;
+    now.scan = world.quick(ANA, &now.scan);
+    let why = now.with(&mut app, |w, book| estimate_end(w, book, &elsewhere(), rate(2))).unwrap_err();
+    assert_eq!(why, Refusal::SearchFirst);
+}
+
+/// The bitcoin would be in the notebook that was closed by it.
+#[test]
+fn an_end_does_not_pay_its_own_notebook() {
+    let (world, mut app, _) = with_card(true);
+    let now = Now::of(&world, &mut app);
+    // A top-up, a change address, one that was not given yet, and mailboxes near and far away.
+    for (chain, index) in [(RECEIVE, 1), (CHANGE, 0), (CHANGE, 7), (RECEIVE, 0), (RECEIVE, 510)] {
+        let own = script(ANA, chain, index);
+        assert!(app.book.gives(&own));
+        assert_eq!(keys(ANA).notebook().is_mailbox(&own), chain == RECEIVE && index % 2 == 0);
+        let refused = Err(Refusal::Build(BuildError::Recipient));
+        assert_eq!(now.with(&mut app, |w, book| end(w, book, &[], &own, rate(2))).map(drop), refused);
+        assert_eq!(now.with(&mut app, |w, book| estimate_end(w, book, &own, rate(2))).map(drop), refused);
+        let to = [Paid { script: own, sats: 1_000 }];
+        assert_eq!(now.with(&mut app, |w, book| end(w, book, &to, &elsewhere(), rate(2))).map(drop), refused);
+    }
+    assert!(!app.book.gives(&elsewhere()) && !app.book.gives(&script(BO, RECEIVE, 1)));
+    untouched(&app);
+}

@@ -198,6 +198,7 @@ fn lock_pages(v: &mut Views, own_node: bool) {
     v.nbk_compare.lock();
     v.nbk_note_page.lock();
     v.nbk_close.lock();
+    v.nbk_received_sats.lock();
     *v.nbk_review = NbkReviewView::default();
     *v.nbk_step_review = NbkStepReviewView::default();
     *v.nbk_faster = NbkFasterView::default(); // says to whom the note went
@@ -486,19 +487,14 @@ impl State {
             | NbkAction::SendStep(_) | NbkAction::Contacts | NbkAction::AddContactCard(_) | NbkAction::CardText(_)
             | NbkAction::CardFile | NbkAction::ContactName(_) | NbkAction::AddCard(..) | NbkAction::OpenContact(_)
             | NbkAction::SaveContactName(_) | NbkAction::RemoveContact(_) | NbkAction::CompareWords(_)
-            | NbkAction::WordsSaid(..) | NbkAction::AnswerContact(..) | NbkAction::WriteTo(_)) => self.on_cards(a),
+            | NbkAction::WordsSaid(..) | NbkAction::AnswerContact(..) | NbkAction::WriteTo(_)
+            | NbkAction::CloseNotebook | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_) | NbkAction::ReviewClose
+            | NbkAction::ReceivedSats | NbkAction::MoveReceived) => self.on_cards(a),
             a @ (NbkAction::OpenNote(_) | NbkAction::AboutSender(..) | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..)
             | NbkAction::MarkVerified(..) | NbkAction::MarkFrom(..) | NbkAction::Unmark(_)
             | NbkAction::OpenWithPassword(..)) => self.on_note(a),
-            // Closing, the bitcoin of all: not wired yet.
-            NbkAction::AskForCard(_)
-            | NbkAction::CloseNotebook
-            | NbkAction::CloseToNotebook(_)
-            | NbkAction::CloseToAddress(_)
-            | NbkAction::ReviewClose
-            | NbkAction::ReceivedSats
-            | NbkAction::MoveReceived
-            | NbkAction::AllBitcoin => {}
+            NbkAction::AllBitcoin => self.open_all_bitcoin(),
+            NbkAction::AskForCard(_) => {} // not wired yet
         }
         self.settle_notebooks();
     }
@@ -685,7 +681,7 @@ impl State {
             News::Rates(rates) => self.can_price(rates),
             News::CanPrice => self.can_price(None),
             News::Priced(version, priced) => self.priced(version, priced),
-            News::Before(id, before) => self.before(id, before),
+            News::Before(turn, before) => self.before(turn, before),
             News::Reviewed(turn, made) => self.reviewed(turn, made),
             News::NotSent(id, why) => self.not_sent(&id, why),
             News::Sent(id, state) => self.sent(&id, state),
@@ -699,6 +695,8 @@ impl State {
             News::CardAdded(turn, contact) => self.card_added(turn, contact),
             News::OwnCard(number, page) => self.own_card_said(number, page),
             News::CardReviewed(turn, made) => self.card_reviewed(turn, made),
+            News::Estimated(turn, said) => self.estimated(turn, said),
+            News::StepReviewed(turn, made) => self.step_reviewed(turn, made),
             News::More => nbk.more = true,
             News::MaybeMore => nbk.maybe_more = true,
             News::Made(done) => nbk.no_new = done.err(),
@@ -741,9 +739,10 @@ impl State {
                 }
                 match job {
                     Job::Review(number) => self.review_ended(number),
-                    Job::OwnCard(_) | Job::ReviewCard(_) | Job::Card(_) | Job::Behind(_) => self.card_job_ended(job),
+                    Job::OwnCard(_) | Job::ReviewCard(_) | Job::Card(_) | Job::Behind(_) | Job::Step(_) => self.card_job_ended(job),
                     Job::Password(number) => self.password_job_ended(number),
-                    Job::List | Job::Further | Job::One { .. } | Job::Create | Job::Write(_) => {}
+                    Job::One { number, .. } => self.step_looked(number),
+                    Job::List | Job::Further | Job::Create | Job::Write(_) => {}
                 }
                 if self.keys.nbk.again.remove(&job) {
                     self.look_at_notebooks(job);
@@ -817,6 +816,7 @@ impl State {
         let adding = nbk.adding.as_ref().and_then(|adding| Some(adding.page(&nbk.rows.get(&adding.number)?.facts, closed)));
         (self.view.nbk_list, self.view.nbk) = (list, page.unwrap_or_default());
         self.view.nbk_add_bitcoin = adding.unwrap_or_default();
+        self.view.nbk_bitcoin = self.keys.nbk.all_bitcoin();
         self.paint_writing();
         self.paint_cards();
         self.paint_note();
@@ -968,7 +968,8 @@ impl Notebooks {
             Job::Create => self.no_new = Some(NbkWhyNoNew::ServerUnreachable), // there is no server
             Job::List | Job::Further => self.list = status,
             Job::One { number, .. } | Job::Write(number) => self.set_status(number, status),
-            Job::Review(_) | Job::OwnCard(_) | Job::ReviewCard(_) | Job::Card(_) | Job::Password(_) | Job::Behind(_) => {} // the page says it
+            // The page says it.
+            Job::Review(_) | Job::OwnCard(_) | Job::ReviewCard(_) | Job::Card(_) | Job::Password(_) | Job::Behind(_) | Job::Step(_) => {}
         }
     }
 

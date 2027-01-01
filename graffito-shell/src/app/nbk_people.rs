@@ -545,6 +545,7 @@ impl Open {
             Job::ReviewCard(_) => said.new_card.is_some(),
             Job::Password(number) => said.typed.as_ref().is_some_and(|typed| typed.number == number),
             Job::Behind(number) => said.behind.is_some_and(|(of, ..)| of == number),
+            Job::Step(_) => said.step.is_some() || said.estimate.is_some(),
             _ => false,
         }
     }

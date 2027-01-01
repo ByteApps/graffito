@@ -5,9 +5,11 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-use notes_core::note_format::build::{payment, pay_to_notebook, Draft, FeeRate, Payment, Unsigned};
+use notes_core::note_format::build::{end as last_one, payment, pay_to_notebook, Draft, FeeRate, Payment, Unsigned};
 use notes_core::note_format::card_record::{own_card_records, Present, WrittenCard};
-use notes_core::note_format::coins::{note_input, Cards, Coin, Facts as ChainFacts, NoteInput, OpenChain, Place};
+use notes_core::note_format::coins::{
+    end_input, note_input, Cards, Coin, EndInput, Facts as ChainFacts, NoteInput, OpenChain, Place,
+};
 use notes_core::note_format::contact::Standing;
 use notes_core::note_format::signed::Signed;
 use notes_core::tx::TxOut;
@@ -298,6 +300,19 @@ impl World {
         };
         let tx = self.with_facts(|f| payment(&pay, script(CHANGE, change), rate(fee), 0, f)).unwrap();
         self.facts(&tx, &Meant::Payment { to: &[Paid { script: to, sats }], keeps_chain: false }, Some(change))
+    }
+
+    /// Ends with the coin of this number alone: these are paid, and `rest_to` gets what is left.
+    fn ended(&self, coin: usize, to: &[(&[u8], u64)], rest_to: &[u8], fee: u64) -> Facts {
+        let coins = [self.coins[coin]];
+        let to: Vec<_> = to.iter().map(|(script, sats)| Paid { script: script.to_vec(), sats: *sats }).collect();
+        let outputs = to.iter().map(|to| TxOut { value: to.sats, script_pubkey: to.script.clone() }).collect();
+        let end = self.with_facts(|f| {
+            let first = end_input(OpenChain::None, &coins, Cards::Next(0), rate(fee), f);
+            let Ok(EndInput::Use(first)) = first else { panic!("{first:?}") };
+            last_one(first, &coins, outputs, rest_to.to_vec(), rate(fee), 0, f).unwrap()
+        });
+        self.facts(&end.transaction, &Meant::End { to: &to, rest_to }, None)
     }
 
     fn draft(&self, make: impl FnOnce(notes_core::note_format::coins::FirstInput) -> Draft, change: u32) -> Unsigned {
@@ -1525,6 +1540,68 @@ fn what_takes_the_place_of_a_waiting_one_needs_no_yes_beside_a_loss() {
     let same = Change::AsBefore(r.index);
     assert_eq!(book.save_send(keys(), &less, same, None).unwrap_err(), StoreError::LostNotAgreed);
     book.save_send(keys(), &world.paid(&[0, 1], stranger(), 20_000, r.index, 6), same, None).unwrap();
+}
+
+/// Who gets the rest gets fewer sats when the fee is raised. That pays nobody anew as long as each
+/// output is one of before, to the same script, and none of them is larger.
+#[test]
+fn who_gets_the_rest_may_get_less_of_it_without_a_yes() {
+    let world = World::new(&[60_000, 50_000, 40_000]);
+    let [a, b, c] = [1, 2, 3].map(|n| [&[0, 20][..], &[n; 20]].concat());
+    let (a, b, c) = (a.as_slice(), b.as_slice(), c.as_slice());
+    // The first one waits, and one that paid `c` was lost.
+    let beside_a_loss = |waits: &Facts| {
+        let dir = Dir::new();
+        let mut book = new_book(&dir);
+        book.save_send(keys(), waits, Change::None, None).unwrap();
+        book.answer(keys(), &[(id(waits), Answer::Waiting)]).unwrap();
+        let (r, change) = reserved(&mut book);
+        let gone = world.paid(&[1], c.to_vec(), 20_000, r.index, 2);
+        book.save_send(keys(), &gone, change, None).unwrap();
+        book.give_up(keys(), id(&gone)).unwrap();
+        book.told(keys(), &[id(&gone)]).unwrap();
+        (dir, book)
+    };
+    let goes = |waits: &Facts, next: &Facts| {
+        let (_dir, mut book) = beside_a_loss(waits);
+        match book.save_send(keys(), next, Change::None, None) {
+            Ok(_) => true,
+            Err(StoreError::LostNotAgreed) => false,
+            Err(why) => panic!("{why:?}"),
+        }
+    };
+    let gets = |facts: &Facts, script: &[u8]| facts.outputs().iter().filter(|o| o.script == script).map(|o| o.sats).max().unwrap();
+
+    let alone = world.ended(0, &[], b, 2);
+    let less = world.ended(0, &[], b, 9);
+    assert!(gets(&less, b) < gets(&alone, b));
+    assert!(goes(&alone, &less));
+    assert!(!goes(&less, &alone), "the rest gets larger");
+    assert!(!goes(&alone, &world.ended(0, &[], a, 9)), "somebody else");
+    assert!(!goes(&alone, &world.ended(0, &[], c, 9)), "the one that the lost one paid");
+
+    // With somebody beside the rest, each is looked at alone.
+    let both = world.ended(0, &[(a, 20_000)], b, 2);
+    assert!(goes(&both, &world.ended(0, &[(a, 20_000)], b, 9)));
+    assert!(goes(&both, &world.ended(0, &[(a, 19_999)], b, 9)));
+    let more = world.ended(0, &[(a, 20_001)], b, 9);
+    assert!(gets(&more, b) < gets(&both, b) && !goes(&both, &more), "one gets more, and the rest less");
+    let more = world.ended(0, &[(a, 10_000)], b, 2);
+    assert!(gets(&more, b) > gets(&both, b) && !goes(&both, &more), "one gets less, and the rest more");
+    // The sum for `a` is lower, and there is one payment more.
+    let split = world.ended(0, &[(a, 10_000), (a, 9_000)], b, 40);
+    assert!(gets(&split, b) < gets(&both, b) && !goes(&both, &split), "one more output");
+
+    // Two for one script: each new one needs one of before that is as large.
+    let two = world.ended(0, &[(a, 10_000), (a, 20_000)], b, 2);
+    assert!(goes(&two, &world.ended(0, &[(a, 19_000), (a, 10_000)], b, 20)));
+    assert!(!goes(&two, &world.ended(0, &[(a, 15_000), (a, 10_001)], b, 20)), "both are not above 10,000");
+
+    // Fewer sats to the same one, and it takes the place of nothing.
+    let (_dir, mut book) = beside_a_loss(&alone);
+    let beside = world.ended(2, &[], b, 2);
+    assert!(gets(&beside, b) < gets(&alone, b));
+    assert_eq!(book.save_send(keys(), &beside, Change::None, None).unwrap_err(), StoreError::LostNotAgreed);
 }
 
 /// A server or a slip can name any fee. The yes is for one transaction, and no other version of it.

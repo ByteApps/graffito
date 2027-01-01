@@ -105,6 +105,12 @@ impl Stays {
         stay.fold(0, |sum, (coin, _)| sum.saturating_add(coin.sats))
     }
 
+    /// How many stay for one of these reasons, and their sum.
+    pub fn of(&self, which: impl Fn(WhyStays) -> bool) -> (usize, u64) {
+        let these = self.0.iter().filter(|(_, why)| which(*why));
+        these.fold((0, 0), |(n, sum), (coin, _)| (n + 1, sum.saturating_add(coin.sats)))
+    }
+
     /// Coins that a transaction with this fee rate leaves because of what they are, or because it
     /// has no room for them.
     fn left(coins: Vec<Coin>, beyond: &[Coin], fee_rate: FeeRate) -> Self {
@@ -294,21 +300,36 @@ pub fn empty_mailboxes<T: Transport>(
     book: &mut Book,
     fee_rate: FeeRate,
 ) -> Result<Moving, Refusal> {
-    let mut work = Work::start_with_all(from, book)?;
-    let coins = std::mem::take(&mut work.coins);
+    let Emptying { work, coins, later } = Emptying::start(from, book)?;
     let (chain, cards) = (work.chain, work.cards);
-    let Cards::Next(card) = cards else {
-        return Err(Refusal::NoMoreCards);
-    };
-    let of_no_card = mailbox_index(u8::MAX);
-    let later = coins.iter().filter(|c| cards.is_mailbox(c.place) && c.place.index > mailbox_index(card));
-    let why = |c: &Coin| if c.place.index > of_no_card { WhyStays::OnlyAtTheEnd } else { WhyStays::LaterCard };
-    // What is moved is in blocks, so nothing waits behind it.
-    let going = being_spent(from, book, &[]).filter(|(coin, _)| cards.is_mailbox(coin.place));
-    let later = later.map(|coin| (*coin, why(coin))).chain(going).collect();
     work.next_move(book, &coins, fee_rate, later, |more| After::ThenCard { more }, |change, lock_time, facts| {
         empty(chain, &coins, cards, change, fee_rate, lock_time, facts)
     })
+}
+
+struct Emptying<'a, 'w, T: Transport> {
+    work: Work<'a, 'w, T>,
+    coins: Vec<Coin>,
+    /// What stays and the builder does not name.
+    later: Vec<(Coin, WhyStays)>,
+}
+
+impl<'a, 'w, T: Transport> Emptying<'a, 'w, T> {
+    fn start(from: &'a Writer<'w, T>, book: &Book) -> Result<Self, Refusal> {
+        let mut work = Work::start_with_all(from, book)?;
+        let coins = std::mem::take(&mut work.coins);
+        let cards = work.cards;
+        let Cards::Next(card) = cards else {
+            return Err(Refusal::NoMoreCards);
+        };
+        let of_no_card = mailbox_index(u8::MAX);
+        let later = coins.iter().filter(|c| cards.is_mailbox(c.place) && c.place.index > mailbox_index(card));
+        let why = |c: &Coin| if c.place.index > of_no_card { WhyStays::OnlyAtTheEnd } else { WhyStays::LaterCard };
+        // What is moved is in blocks, so nothing waits behind it.
+        let going = being_spent(from, book, &[]).filter(|(coin, _)| cards.is_mailbox(coin.place));
+        let later = later.map(|coin| (*coin, why(coin))).chain(going).collect();
+        Ok(Emptying { work, coins, later })
+    }
 }
 
 /// The next join before an end that has more coins than fit into one transaction (6.3). Nothing
@@ -350,31 +371,118 @@ pub fn end<T: Transport>(
     rest_to: &[u8],
     fee_rate: FeeRate,
 ) -> Result<Prepared, Refusal> {
-    let mut work = Work::start_with_all(from, book)?;
-    if !from.scan.is_whole() {
-        return Err(Refusal::SearchFirst);
-    }
-    enough_for_each(payouts)?;
-    let coins = std::mem::take(&mut work.coins);
-    let first = work.last_input(&coins, fee_rate)?;
+    let Ending { mut work, coins, transaction, stays } = Ending::start(from, book, payouts, rest_to, fee_rate)?;
     let finishing = work.finishing(&coins, fee_rate);
-    let outputs = || payouts.iter().map(|to| TxOut { value: to.sats, script_pubkey: to.script.clone() }).collect();
-    let made = work.known.ask(|facts| {
-        last_one(first, &coins, outputs(), rest_to.to_vec(), fee_rate, finishing.lock_time(), facts)
-    });
-    let End { transaction, left, beyond, .. } = made.map_err(|why| match why {
-        Refusal::Build(BuildError::JoinFirst) => Refusal::JoinFirst,
-        Refusal::Build(BuildError::NotInABlock(waits)) => {
-            coins.iter().find(|coin| coin.outpoint == waits).map_or(why, |coin| Refusal::WaitForABlock(*coin))
-        }
-        why => why,
-    })?;
     let meant = Meant::End { to: payouts, rest_to };
     let (facts, input_waits) = read(&finishing, book, &mut work.known, &transaction, &meant, None)?;
-    let mut stays = Stays::left(left, &beyond, fee_rate);
-    let spent: Vec<Outpoint> = transaction.inputs().iter().map(|coin| coin.outpoint).collect();
-    stays.0.extend(being_spent(from, book, &spent));
     Ok(prepared(facts, Change::None, input_waits, After::Ended, stays, work.of))
+}
+
+struct Ending<'a, 'w, T: Transport> {
+    work: Work<'a, 'w, T>,
+    coins: Vec<Coin>,
+    /// Not signed.
+    transaction: Unsigned,
+    stays: Stays,
+}
+
+impl<'a, 'w, T: Transport> Ending<'a, 'w, T> {
+    fn start(
+        from: &'a Writer<'w, T>,
+        book: &Book,
+        payouts: &[Paid],
+        rest_to: &[u8],
+        fee_rate: FeeRate,
+    ) -> Result<Self, Refusal> {
+        let mut work = Work::start_with_all(from, book)?;
+        if !from.scan.is_whole() {
+            return Err(Refusal::SearchFirst);
+        }
+        enough_for_each(payouts)?;
+        // It would come back to the notebook that is ended by it.
+        if payouts.iter().map(|to| to.script.as_slice()).chain([rest_to]).any(|script| book.gives(script)) {
+            return Err(BuildError::Recipient.into());
+        }
+        let coins = std::mem::take(&mut work.coins);
+        let first = work.last_input(&coins, fee_rate)?;
+        let lock_time = work.finishing(&coins, fee_rate).lock_time();
+        let outputs = || payouts.iter().map(|to| TxOut { value: to.sats, script_pubkey: to.script.clone() }).collect();
+        let made = work.known.ask(|facts| {
+            last_one(first, &coins, outputs(), rest_to.to_vec(), fee_rate, lock_time, facts)
+        });
+        let End { transaction, left, beyond, .. } = made.map_err(|why| match why {
+            Refusal::Build(BuildError::JoinFirst) => Refusal::JoinFirst,
+            Refusal::Build(BuildError::NotInABlock(waits)) => {
+                coins.iter().find(|coin| coin.outpoint == waits).map_or(why, |coin| Refusal::WaitForABlock(*coin))
+            }
+            why => why,
+        })?;
+        let mut stays = Stays::left(left, &beyond, fee_rate);
+        let spent: Vec<Outpoint> = transaction.inputs().iter().map(|coin| coin.outpoint).collect();
+        stays.0.extend(being_spent(from, book, &spent));
+        Ok(Ending { work, coins, transaction, stays })
+    }
+}
+
+// --- before it is asked for ---
+
+/// What [`end`] or [`empty_mailboxes`] would do with the coins of now, for the page on which the
+/// owner decides. Nothing is signed, reserved or written, so nothing can be sent by it, and what
+/// counts is what the signed bytes say later.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Estimate {
+    /// The coins that it would spend. Empty: there is nothing to move, and all that follows but
+    /// `stays` is 0.
+    pub spends: Vec<Coin>,
+    pub fee: u64,
+    /// What its one output would have: for whom the rest is, or for the notebook itself.
+    pub arrives: u64,
+    /// How many more follow, as in [`After`].
+    pub more: usize,
+    pub stays: Stays,
+}
+
+impl Estimate {
+    /// What the coins that it would spend have.
+    pub fn spent(&self) -> u64 {
+        self.spends.iter().fold(0, |sum, coin| sum.saturating_add(coin.sats))
+    }
+
+    fn of(built: &Unsigned, to: &[u8], more: usize, stays: Stays) -> Self {
+        let transaction = built.transaction();
+        let arrives = transaction.outputs.iter().filter(|output| output.script_pubkey == to).map(|output| output.value);
+        Estimate { spends: built.inputs().to_vec(), fee: built.fee(), arrives: arrives.sum(), more, stays }
+    }
+}
+
+/// Of [`end`] with the rest alone. The refusals are the same, but for those of the signed bytes.
+pub fn estimate_end<T: Transport>(
+    from: &Writer<'_, T>,
+    book: &Book,
+    rest_to: &[u8],
+    fee_rate: FeeRate,
+) -> Result<Estimate, Refusal> {
+    let Ending { transaction, stays, .. } = Ending::start(from, book, &[], rest_to, fee_rate)?;
+    Ok(Estimate::of(&transaction, rest_to, 0, stays))
+}
+
+/// Of the next [`empty_mailboxes`]. The refusals are the same, but for those of the signed bytes.
+pub fn estimate_emptying<T: Transport>(
+    from: &Writer<'_, T>,
+    book: &Book,
+    fee_rate: FeeRate,
+) -> Result<Estimate, Refusal> {
+    let Emptying { mut work, coins, later } = Emptying::start(from, book)?;
+    let (chain, cards) = (work.chain, work.cards);
+    // Every address of the notebook has the same size.
+    let change = work.finishing(&coins, fee_rate).change(0)?;
+    let moves = work.known.ask(|facts| empty(chain, &coins, cards, change.clone(), fee_rate, 0, facts))?;
+    let mut stays = Stays::left(moves.left, &moves.beyond, fee_rate);
+    stays.0.extend(later);
+    Ok(match &moves.next {
+        None => Estimate { stays, ..Default::default() },
+        Some(built) => Estimate::of(built, &change, moves.then, stays),
+    })
 }
 
 // --- what they share ---

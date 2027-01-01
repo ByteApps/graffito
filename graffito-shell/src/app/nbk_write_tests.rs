@@ -977,7 +977,8 @@ fn what_cannot_be_sped_up_has_only_a_way_back() {
     for why in [NbkRefused::InABlock, NbkRefused::NotTheNewest, NbkRefused::NotFromHere, NbkRefused::NotReplaceable] {
         c.app.tap(NbkAction::Faster(id.clone()));
         c.until("what it cost", |c| c.app.st.view.nbk_faster.old_fee.is_some() && c.still());
-        c.app.st.before(id_of(&id).unwrap(), Err(why.clone()));
+        let (turn, ..) = c.app.st.keys.nbk.write.next_before().unwrap();
+        c.app.st.before(turn, Some(Err(why.clone())));
         c.app.st.keys.nbk.stale = true;
         c.step();
         let page = c.app.st.view.nbk_faster.clone();
@@ -989,6 +990,41 @@ fn what_cannot_be_sped_up_has_only_a_way_back() {
         c.back();
         assert_eq!(c.at(), Route::NbkNotebook);
     }
+}
+
+/// Each question about what the note cost runs on a thread of its own. What was found before a look does
+/// not take the place of what was found after it, however late it comes; nor does that of an earlier visit.
+#[test]
+fn a_late_answer_about_what_a_note_cost_is_not_shown() {
+    let mut c = writing();
+    c.types(TEXT);
+    c.reviews();
+    let id = c.sends();
+    c.app.tap(NbkAction::Faster(id.clone()));
+    c.until("what it cost", |c| c.app.st.view.nbk_faster.can_review && c.still());
+    let was_good = |c: &Case| Some(Ok(c.open().before(0, id_of(&id).unwrap()).unwrap().unwrap()));
+    let asks = |c: &mut Case| c.app.st.keys.nbk.write.next_before().unwrap().0;
+    let (first, second) = (asks(&mut c), asks(&mut c));
+    c.app.st.before(second, Some(Err(NbkRefused::InABlock)));
+    let late = was_good(&c);
+    c.app.st.before(first, late);
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    assert_eq!(c.app.st.view.nbk_faster.refused, Some(NbkRefused::InABlock));
+    assert!(!c.app.st.view.nbk_faster.can_review);
+    // One that is not known takes nothing away.
+    let third = asks(&mut c);
+    c.app.st.before(third, None);
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    assert_eq!(c.app.st.view.nbk_faster.refused, Some(NbkRefused::InABlock));
+
+    let left = asks(&mut c);
+    c.back();
+    c.app.tap(NbkAction::Faster(id.clone()));
+    c.app.st.before(left, Some(Err(NbkRefused::NotTheNewest)));
+    c.until("what it cost", Case::still);
+    assert!(c.app.st.view.nbk_faster.can_review && c.app.st.view.nbk_faster.refused.is_none());
 }
 
 /// The password is kept nowhere, so the text cannot be read again when the note goes a second time.

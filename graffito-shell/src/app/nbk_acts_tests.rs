@@ -21,7 +21,7 @@ impl Case {
     /// Nothing runs any more, on the lane or beside it.
     pub(super) fn still(&self) -> bool {
         let nbk = &self.app.st.keys.nbk;
-        nbk.busy.is_empty() && nbk.doing.is_empty()
+        nbk.busy.is_empty() && nbk.doing.is_empty() && !nbk.write.asks_before()
     }
 
     /// The action and all that follows from it.
@@ -1395,7 +1395,7 @@ const MADE_UP: u64 = 1_000_000_000;
 
 impl Case {
     /// The server that the app comes with looks at all of notebook 0.
-    fn others_look(&mut self) {
+    pub(super) fn others_look(&mut self) {
         self.server_does(Job::One { number: 0, whole: true }, None, &|| Ok(true), false);
     }
 
