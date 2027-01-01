@@ -5236,6 +5236,14 @@ public struct NbkCloseView: Equatable, Hashable {
      */
     public var refused: NbkRefused?
     public var refusedNotice: NbkNotice
+    /**
+     * Beside the button, in one line: what to do about `refused`. Empty: nothing.
+     */
+    public var refusedShort: String
+    /**
+     * `NbkAsk::PayAgain`, before anything is signed: answered with `NbkAction::Answer` and an empty id.
+     */
+    public var payAgain: NbkQuestion
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5264,7 +5272,13 @@ public struct NbkCloseView: Equatable, Hashable {
          */arrivingText: String, contactsText: String, reviewButton: String, canReview: Bool, 
         /**
          * Also `JoinFirst`, `SearchFirst` and `WaitForABlock`: closing can take several steps.
-         */refused: NbkRefused?, refusedNotice: NbkNotice) {
+         */refused: NbkRefused?, refusedNotice: NbkNotice, 
+        /**
+         * Beside the button, in one line: what to do about `refused`. Empty: nothing.
+         */refusedShort: String, 
+        /**
+         * `NbkAsk::PayAgain`, before anything is signed: answered with `NbkAction::Answer` and an empty id.
+         */payAgain: NbkQuestion) {
         self.number = number
         self.name = name
         self.title = title
@@ -5286,6 +5300,8 @@ public struct NbkCloseView: Equatable, Hashable {
         self.canReview = canReview
         self.refused = refused
         self.refusedNotice = refusedNotice
+        self.refusedShort = refusedShort
+        self.payAgain = payAgain
     }
 
     
@@ -5324,7 +5340,9 @@ public struct FfiConverterTypeNbkCloseView: FfiConverterRustBuffer {
                 reviewButton: FfiConverterString.read(from: &buf), 
                 canReview: FfiConverterBool.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
-                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf)
+                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                refusedShort: FfiConverterString.read(from: &buf), 
+                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf)
         )
     }
 
@@ -5350,6 +5368,8 @@ public struct FfiConverterTypeNbkCloseView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.canReview, into: &buf)
         FfiConverterOptionTypeNbkRefused.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
+        FfiConverterString.write(value.refusedShort, into: &buf)
+        FfiConverterTypeNbkQuestion.write(value.payAgain, into: &buf)
     }
 }
 
@@ -8142,6 +8162,14 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
     public var leaveButton: String
     public var refused: NbkRefused?
     public var refusedNotice: NbkNotice
+    /**
+     * While it is false `MoveReceived` does nothing: a question is open, or the review is being made.
+     */
+    public var canMove: Bool
+    /**
+     * As on [`NbkCloseView`].
+     */
+    public var payAgain: NbkQuestion
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8160,7 +8188,13 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
          */moveButton: String, 
         /**
          * "Not now", or "OK" when there is nothing to do. It leaves all as it is, and is back.
-         */leaveButton: String, refused: NbkRefused?, refusedNotice: NbkNotice) {
+         */leaveButton: String, refused: NbkRefused?, refusedNotice: NbkNotice, 
+        /**
+         * While it is false `MoveReceived` does nothing: a question is open, or the review is being made.
+         */canMove: Bool, 
+        /**
+         * As on [`NbkCloseView`].
+         */payAgain: NbkQuestion) {
         self.number = number
         self.name = name
         self.state = state
@@ -8178,6 +8212,8 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
         self.leaveButton = leaveButton
         self.refused = refused
         self.refusedNotice = refusedNotice
+        self.canMove = canMove
+        self.payAgain = payAgain
     }
 
     
@@ -8212,7 +8248,9 @@ public struct FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer {
                 moveButton: FfiConverterString.read(from: &buf), 
                 leaveButton: FfiConverterString.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
-                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf)
+                refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                canMove: FfiConverterBool.read(from: &buf), 
+                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf)
         )
     }
 
@@ -8234,6 +8272,8 @@ public struct FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.leaveButton, into: &buf)
         FfiConverterOptionTypeNbkRefused.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
+        FfiConverterBool.write(value.canMove, into: &buf)
+        FfiConverterTypeNbkQuestion.write(value.payAgain, into: &buf)
     }
 }
 

@@ -1006,6 +1006,15 @@ pub enum SentAs {
 }
 
 impl SentAs {
+    /// Whether it can be made once more from the same coins while it is not known if it was sent
+    /// ([`send_again`](crate::notebook_send::send_again)). What cannot is waited for or given up.
+    pub fn can_go_again(self) -> bool {
+        match self {
+            SentAs::Public | SentAs::ToContacts { .. } | SentAs::Myself { .. } | SentAs::Card | SentAs::CardHash => true,
+            SentAs::Payment | SentAs::End => false,
+        }
+    }
+
     fn of(what: &What) -> Option<Self> {
         Some(match *what {
             What::Public { .. } => SentAs::Public,
@@ -1832,7 +1841,7 @@ impl Book {
     /// - [`StoreError::LostNotAgreed`] unless [`Agreed::lost`] has all that they were told of and that
     ///   both this one and it could be paid. That is not what this one takes the place of, nor what
     ///   was built on that; and a higher fee or the same once more of what is in the journal pays
-    ///   nobody anew. Also if one of `agreed` is not lost any more: it may have arrived.
+    ///   nobody anew, also if somebody gets fewer sats by it. Also if one of `agreed` is not lost any more: it may have arrived.
     /// - [`StoreError::HighFeeNotAgreed`] from [`HIGH_FEE_PER_KVB`] on, unless [`Agreed::high_fee`] is
     ///   this very transaction.
     ///
@@ -1970,17 +1979,30 @@ impl Book {
         gone
     }
 
-    /// Whether it takes the place of something in the journal and changes nothing for anybody else: it
+    /// Whether this is an address of the notebook: one that was given, one that can be given now, or
+    /// that of any card.
+    pub fn gives(&self, script: &[u8]) -> bool {
+        self.addresses().gives(&self.notebook, script)
+    }
+
+    /// Whether it takes the place of something in the journal and pays nobody more than that one: it
     /// spends all coins of that one, so it keeps out all that that one kept out, and each output to
-    /// others is one of the replaced one too.
+    /// others is one of the replaced one too, to the same script and with as many sats or fewer. Who
+    /// gets the rest of a notebook gets fewer when the fee is raised. The replaced one is what
+    /// waits, never what was lost.
     fn pays_nobody_anew(&self, facts: &Facts, tx: &ParsedTx) -> bool {
         let spends = |coin: &Outpoint| tx.inputs().iter().any(|input| input.spends == *coin);
+        let is_other = |role: &Role| matches!(role, Role::Recipient { .. } | Role::Unknown);
+        let mut now: Vec<_> = facts.outputs().iter().filter(|o| is_other(&o.role)).map(|o| (o.script.as_slice(), o.sats)).collect();
+        // The largest first, and each takes the largest that is left to its script: if that is too
+        // small, no other way to pair them fits either.
+        now.sort_unstable_by(|a, b| b.cmp(a));
         self.state.journal.iter().filter(|entry| entry.tx.inputs().iter().all(|i| spends(&i.spends))).any(|entry| {
-            let mut before: Vec<_> = entry.tx.outputs().iter().map(|o| (&o.script_pubkey, o.value)).collect();
-            let others = facts.outputs().iter().filter(|o| matches!(o.role, Role::Recipient { .. } | Role::Unknown));
-            others.into_iter().all(|output| {
-                let at = before.iter().position(|(script, sats)| **script == output.script && *sats == output.sats);
-                at.map(|at| before.swap_remove(at)).is_some()
+            let mut before: Vec<_> = entry.tx.outputs().iter().map(|o| (o.script_pubkey.as_slice(), o.value)).collect();
+            before.sort_unstable_by(|a, b| b.cmp(a));
+            now.iter().all(|(script, sats)| {
+                let at = before.iter().position(|(of, had)| of == script && had >= sats);
+                at.map(|at| before.remove(at)).is_some()
             })
         })
     }

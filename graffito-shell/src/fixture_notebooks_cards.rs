@@ -591,7 +591,7 @@ fn close(to: NbkCloseTo) -> NbkCloseView {
             text::sum_line(NbkSum::Arrives, arrives),
         ],
         stays: stays(&[(294, small), (294, small)], &text::close_stays(2, 588)),
-        stays_detail: text::CLOSE_SMALL.into(),
+        stays_detail: text::close_stays_detail(&stays(&[(294, small)], "")),
         arriving_text: text::CLOSE_ARRIVING.into(),
         contacts_text: text::CLOSE_CONTACTS.into(),
         review_button: text::REVIEW.into(),
@@ -618,6 +618,7 @@ fn close_refused(to: NbkCloseTo, why: NbkRefused) -> NbkCloseView {
         stays_detail: String::new(),
         can_review: false,
         refused_notice: text::close_refused(&why),
+        refused_short: text::close_refused_short(&why),
         refused: Some(why),
         ..close(to)
     }
@@ -675,8 +676,9 @@ fn end(role: NbkOutputRole, address: &str) -> NbkStepReviewView {
     r.details_line = write_text::details_line(1, 2);
     let theirs = if own { 0 } else { arrives };
     // What leaves is of the owner, not of this notebook: another notebook of theirs is no loss.
-    r.costs = write_text::costs(Some(fee), Some(2_000), &[], Some(theirs), Some(fee + theirs), Some(fee + theirs + left));
-    r.stays = stays(&[(294, NbkWhyStays::TooSmall), (294, NbkWhyStays::TooSmall)], &text::close_stays(2, left));
+    let to = [format!("{}…{}", &address[..10], &address[address.len() - 5..])];
+    r.costs = write_text::costs_with_rest(Some(fee), Some(2_000), &to, Some(theirs), Some(fee + theirs), Some(left));
+    r.stays = stays(&[(294, NbkWhyStays::TooSmall), (294, NbkWhyStays::TooSmall)], &write_text::stays_text(left, false));
     r.after = NbkAfter::Ended;
     r.after_text = write_text::after_text(r.after);
     NbkStepReviewView::of(r, None, Some(arrives))
@@ -776,6 +778,7 @@ fn received(state: NbkReceived, notes: Option<u32>, amounts: Option<(u64, u64)>)
         detail: text::received_detail(state).into(),
         move_button: go.into(),
         leave_button: leave.into(),
+        can_move: moves,
         ..Default::default()
     }
 }

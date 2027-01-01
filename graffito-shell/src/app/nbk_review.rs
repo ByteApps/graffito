@@ -303,6 +303,15 @@ pub(super) fn page(made: &send::Prepared, beside: Beside) -> NbkReviewView {
     };
     let theirs = outputs.iter().filter(|output| named(output).is_some()).map(|output| output.sats).sum();
     let lock_time = lock_time(facts.lock_time());
+    let (fee, rate, leaving) = (facts.fee(), facts.fee_per_kvb(), facts.leaving());
+    let mut costs = match is {
+        // Another notebook of the owner is nobody else, and what is left is what the end leaves.
+        NbkWhat::End => {
+            let others = outputs.iter().filter(|output| named(output).is_some() && !matches!(output.role, NbkOutputRole::Own { .. }));
+            text::costs_with_rest(fee, rate, &to, Some(others.map(|output| output.sats).sum()), leaving, Some(made.stays().sats()))
+        }
+        _ => text::costs(fee, rate, &to, Some(theirs), leaving, Some(beside.has)),
+    };
     let mut details_line = text::details_line(facts.inputs().len(), outputs.len());
     if let NbkLockTime::Height { height } = lock_time {
         if beside.highest.is_none_or(|highest| u64::from(height) > highest) {
@@ -315,7 +324,6 @@ pub(super) fn page(made: &send::Prepared, beside: Beside) -> NbkReviewView {
     };
     let brings_card = if beside.brings_card { NbkGoesAlong::OwnCard } else { NbkGoesAlong::Nothing };
     let after = after(made.after());
-    let mut costs = text::costs(facts.fee(), facts.fee_per_kvb(), &to, Some(theirs), facts.leaving(), Some(beside.has));
     if beside.brings_card {
         text::card_in_the_fee(&mut costs, NbkBringCard::Chosen { extra: beside.card_fee });
     }
@@ -403,7 +411,7 @@ fn input(fact: &confirm::InputFact) -> NbkInput {
     NbkInput { id: shown_id(&id), output, ours: fact.place.is_some(), sats: fact.sats }
 }
 
-fn stays(of: &pay::Stays) -> NbkStays {
+pub(super) fn stays(of: &pay::Stays) -> NbkStays {
     let coins: Vec<_> = of.coins().iter().map(|(coin, why)| NbkStayingCoin { sats: coin.sats, why: why_stays(*why) }).collect();
     let being_spent = coins.iter().any(|coin| coin.why == NbkWhyStays::BeingSpent);
     NbkStays { sats: of.sats(), coins, text: text::stays_text(of.sats(), being_spent) }

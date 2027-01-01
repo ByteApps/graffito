@@ -371,6 +371,8 @@ record NbkCloseView
   can_review: bool
   refused: Option<NbkRefused>
   refused_notice: NbkNotice
+  refused_short: String
+  pay_again: NbkQuestion
 record NbkCompareView
   person: Option<NbkPerson>
   card: String
@@ -616,6 +618,8 @@ record NbkReceivedSatsView
   leave_button: String
   refused: Option<NbkRefused>
   refused_notice: NbkNotice
+  can_move: bool
+  pay_again: NbkQuestion
 record NbkRecipient
   key: String
   person: Option<NbkPerson>

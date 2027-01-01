@@ -21,7 +21,7 @@ impl Case {
     /// Nothing runs any more, on the lane or beside it.
     pub(super) fn still(&self) -> bool {
         let nbk = &self.app.st.keys.nbk;
-        nbk.busy.is_empty() && nbk.doing.is_empty()
+        nbk.busy.is_empty() && nbk.doing.is_empty() && !nbk.write.asks_before()
     }
 
     /// The action and all that follows from it.

@@ -39,6 +39,9 @@ mod write;
 #[path = "nbk_cards_tests.rs"]
 mod cards;
 
+#[path = "nbk_close_tests.rs"]
+mod close;
+
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const LONG: Duration = Duration::from_secs(20);
 
