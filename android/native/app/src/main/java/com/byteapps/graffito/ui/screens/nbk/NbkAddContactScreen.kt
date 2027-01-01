@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,7 +61,9 @@ import uniffi.graffito_shell.NbkAddContactView
 import uniffi.graffito_shell.NbkFields
 import uniffi.graffito_shell.NbkListView
 import uniffi.graffito_shell.NbkLooked
+import uniffi.graffito_shell.NbkNotAccepted
 import uniffi.graffito_shell.NbkPerson
+import uniffi.graffito_shell.NbkUnfinished
 import uniffi.graffito_shell.NbkWayOut
 import uniffi.graffito_shell.NbkWhyAsked
 import uniffi.graffito_shell.Route
@@ -104,7 +107,9 @@ private fun AddContactPage(view: NbkAddContactView, hasNotebook: Boolean, dispat
     val look = { text: RedactedSecret -> if (!text.isEmpty()) { given.clear(); send(NbkAction.CardText(text)) } }
     // The same card once more. One from a file is not there any more: then the file is opened again.
     val again = (view.notice.wayOut == NbkWayOut.TRY_AGAIN || looked is NbkLooked.LookAgain) && !view.cardText.isEmpty()
-    val takesCard = typing && hasNotebook && (looked is NbkLooked.NotAsked || looked is NbkLooked.NotAccepted || looked is NbkLooked.LookAgain)
+    // That card stands on the page by its name until it is in a block, or the owner drops it. Then there is a field again.
+    val waits = typing && hasNotebook && looked is NbkLooked.NotAccepted && (looked.why as? NbkNotAccepted.Unfinished)?.why == NbkUnfinished.WAITS_FOR_A_BLOCK
+    val takesCard = typing && hasNotebook && !waits && (looked is NbkLooked.NotAsked || looked is NbkLooked.NotAccepted || looked is NbkLooked.LookAgain)
     val large = LocalDensity.current.fontScale >= 1.5f
     val add = { with: NbkAddAs -> asked = true; guard.run { send(NbkAction.AddCard(view.card, with)) } }
 
@@ -118,10 +123,17 @@ private fun AddContactPage(view: NbkAddContactView, hasNotebook: Boolean, dispat
                     // At a large font they stand at the end of the page: here they would leave no room for the words.
                     if (!large) OtherWays(view, add, onBack)
                 }
+                waits -> NbkButtonsBar {
+                    val drop = { send(NbkAction.CardText(NOTHING_TYPED)) }
+                    // One that was behind a note is checked again from there.
+                    if (again) MainButton({ look(view.cardText) }, Modifier.wideButton()) { Text(view.notice.button, textAlign = TextAlign.Center) }
+                    else if (view.leaveButton.isNotEmpty()) MainButton(onBack, Modifier.wideButton(Ids.NBK_GO_BACK)) { Text(view.leaveButton, textAlign = TextAlign.Center) }
+                    TextButton(drop, Modifier.wideButton()) { Text("Add another card", textAlign = TextAlign.Center) }
+                }
                 takesCard -> NbkButtonsBar {
                     if (!again && given.value.text.isBlank()) NbkBody("Paste or type a card first.")
-                    if (again && given.value.text.isBlank()) MainButton({ look(view.cardText) }, Modifier.wideButton()) { Text("Try again", textAlign = TextAlign.Center) }
-                    else MainButton({ look(given.secret()) }, Modifier.wideButton(), enabled = given.value.text.isNotBlank()) { Text("Look at card", textAlign = TextAlign.Center) }
+                    if (again && given.value.text.isBlank()) MainButton({ look(view.cardText) }, Modifier.wideButton()) { Text(view.notice.button.ifEmpty { "Check again" }, textAlign = TextAlign.Center) }
+                    else MainButton({ look(given.secret()) }, Modifier.wideButton(), enabled = given.value.text.isNotBlank()) { Text("Check card", textAlign = TextAlign.Center) }
                 }
                 else -> NbkButtonsBar {
                     val person = personOf(looked)
@@ -145,13 +157,14 @@ private fun AddContactPage(view: NbkAddContactView, hasNotebook: Boolean, dispat
                 return@Column
             }
             if (!notice.isEmpty()) NbkNoticeCard(notice, Ids.NBK_CARD_NOTICE, wayOutTag(notice.wayOut, null)) { wayOutAction(notice.wayOut, null)?.let(dispatch) }
-            view.whose?.let { NbkLarge("For your contact ${it.name}.", side) }
+            // A card that is there already says it itself.
+            if (!asks) view.whose?.let { NbkLarge("For your contact ${it.name}.", side) }
             if (asks) {
                 AskedCard(view, name, side) { send(NbkAction.ContactName(it)) }
                 if (large) Column(side, verticalArrangement = Arrangement.spacedBy(4.dp)) { OtherWays(view, add, onBack) }
                 return@Column
             }
-            if (looked is NbkLooked.Looking) NbkWorking(view.title)
+            if (looked is NbkLooked.Looking) NbkWorking(view.title) { CircularProgressIndicator(Modifier.size(24.dp)) }
             else if (view.title != ADD_CONTACT) NbkHeadline(view.title, side)
             if (looked !is NbkLooked.NotAsked || hasNotebook) NbkLarge(view.text, side)
             if (takesCard) CardInput(given, opening, side, look) { send(NbkAction.CardFile) }
@@ -173,19 +186,20 @@ private fun personOf(looked: NbkLooked): NbkPerson? = when (looked) {
 /** A card that needs an answer: what speaks against it first, then the name it gets, and its words. */
 @Composable
 private fun AskedCard(view: NbkAddContactView, name: NbkSecretField, side: Modifier, onName: (RedactedSecret) -> Unit) {
-    if (view.sameName != null) NbkCardBox(view.title) {
+    if (view.sameName != null && view.whose == null) NbkCardBox(view.title) {
         NbkBody(view.text)
         if (view.sameNameText != view.text) NbkBody(view.sameNameText)
     } else {
         if (view.title != ADD_CONTACT) NbkHeadline(view.title, side)
         NbkLarge(view.text, side)
+        if (view.sameName != null) NbkCardBox("") { NbkBody(view.sameNameText) }
     }
     if (view.whyText.isNotEmpty()) NbkCardBox("") { NbkBody(view.whyText) }
     if (view.sameKeys) NbkBody(SAME_KEYS, side)
     // One that had it before is said above.
     if (view.cardHasProof == false && view.why != NbkWhyAsked.WithoutProof) NbkBody(NO_PROOF, side)
     // The next card of a contact keeps the name that is there.
-    if (view.whose == null) NbkNameField(name, "Name for this contact", view.contactNameNote, side.testTag(Ids.NBK_CONTACT_NAME), onTyped = onName)
+    if (view.whose == null) NbkNameField(name, if (view.sameName == null) "Name for this contact" else "Name for this new contact", view.contactNameNote, side.testTag(Ids.NBK_CONTACT_NAME), onTyped = onName)
     NbkOutlined {
         Text(view.wordsTitle, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         NbkBody(view.wordsText)

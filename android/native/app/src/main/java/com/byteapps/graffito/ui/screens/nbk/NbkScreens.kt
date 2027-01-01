@@ -17,6 +17,7 @@ import uniffi.graffito_shell.NbkContactsView
 import uniffi.graffito_shell.NbkFasterView
 import uniffi.graffito_shell.NbkListView
 import uniffi.graffito_shell.NbkNoteView
+import uniffi.graffito_shell.NbkReceivedSatsView
 import uniffi.graffito_shell.NbkReviewView
 import uniffi.graffito_shell.NbkSentView
 import uniffi.graffito_shell.NbkView
@@ -29,12 +30,13 @@ val NBK_ROUTES = setOf(
     Route.NBK_LIST, Route.NBK_NOTEBOOK, Route.NBK_ADD_BITCOIN, Route.NBK_WRITE, Route.NBK_REVIEW, Route.NBK_SENT, Route.NBK_FASTER,
     Route.NBK_OWN_CARD, Route.NBK_RECORD_CARD, Route.NBK_CARD_SETTINGS, Route.NBK_STEP_REVIEW, Route.NBK_CONTACTS, Route.NBK_ADD_CONTACT, Route.NBK_CONTACT, Route.NBK_COMPARE,
     Route.NBK_NOTE_PAGE,
+    Route.NBK_RECEIVED_SATS,
 )
 
 /** The views of the pages about contact cards. */
 data class NbkCardViews(
     val own: NbkOwnCardView, val record: NbkRecordCardView, val settings: NbkCardSettingsView, val step: NbkStepReviewView,
-    val add: NbkAddContactView, val contact: NbkContactView, val compare: NbkCompareView,
+    val add: NbkAddContactView, val contact: NbkContactView, val compare: NbkCompareView, val received: NbkReceivedSatsView,
 )
 
 /**
@@ -94,6 +96,7 @@ fun NbkScreens(
         Route.NBK_ADD_CONTACT -> NbkAddContactScreen(cards.add, list, dispatch, secureWindow, back, leaving)
         Route.NBK_CONTACT -> NbkContactScreen(cards.contact, list, dispatch, secureWindow, back, leaving)
         Route.NBK_COMPARE -> NbkCompareScreen(cards.compare, list, dispatch, secureWindow, back, leaving)
+        Route.NBK_RECEIVED_SATS -> NbkReceivedSatsScreen(cards.received, notebook, dispatch, secureWindow, back, leaving)
         else -> Unit
     }
 }

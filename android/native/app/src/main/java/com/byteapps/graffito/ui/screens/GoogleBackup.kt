@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -221,13 +222,17 @@ internal fun RemovingPreviousKeyNote(note: String) {
 
 /** A text of the shell as the body of a dialog: its paragraphs 12 dp apart, and it scrolls, with an arrow under it while more is below. */
 @Composable
-internal fun DialogText(text: String, style: TextStyle = MaterialTheme.typography.bodyMedium) {
+internal fun DialogText(text: String, style: TextStyle = MaterialTheme.typography.bodyMedium) = DialogText {
+    for (paragraph in text.split("\n\n")) Text(paragraph, style = style)
+}
+
+/** The same for a body that is more than one text. */
+@Composable
+internal fun DialogText(body: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState()
     Column {
         // Measured after the arrow, so that a full dialog still has room for it.
-        Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (paragraph in text.split("\n\n")) Text(paragraph, style = style)
-        }
+        Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp), content = body)
         MoreBelow(scroll, DIALOG_TEXT_MORE)
     }
 }

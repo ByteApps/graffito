@@ -1555,6 +1555,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        move_received_button: "",
         permanent_len: 0,
         refused_notice: NbkNotice {
             title: "",
@@ -1584,6 +1585,7 @@ Views {
             cards_len: 0,
             answers: [],
         },
+        move_received_button: "",
         record_first_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1612,7 +1614,6 @@ Views {
         fields: Typing,
         card_text: <redacted, 0 bytes>,
         looked: Asks,
-        title: "You already have a contact with this name",
         card: "add85fdd642a902f117db103d0601ac04ff958c5548befcfafc59da2021ed9e6",
         card_has_proof: Some(
             true,
@@ -1644,6 +1645,7 @@ Views {
             },
         ],
         leave_button: "Don’t add",
+        title_len: 36,
         text_len: 122,
         card_name_len: 3,
         why_text_len: 0,
@@ -1651,7 +1653,7 @@ Views {
         contact_name_note_len: 0,
         words_text_len: 90,
         words_detail_len: 44,
-        without_text_len: 78,
+        without_text_len: 87,
         notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1667,7 +1669,6 @@ Views {
         compare_button: "",
         card_has_proof: false,
         chain: NotChecked,
-        chain_text: "",
         stopped: false,
         not_taken: None,
         other: None,
@@ -1681,9 +1682,11 @@ Views {
             text_len: 0,
         },
         compared_text_len: 0,
+        chain_text_len: 0,
         proposed_name_len: 0,
         proposed_name_text_len: 0,
         write_button_len: 0,
+        write_refused_len: 0,
         stopped_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1912,6 +1915,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        steps_text: "",
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1935,4 +1939,4 @@ says: "Ana"
 says: "This card is for a different notebook. It may be Ana’s, or someone else using the name. Your contact Ana stays as it is."
 says: "Ask Ana for the check words on their card, in person or by phone. Compare them with these:"
 says: "If they are different, do not add this card."
-says: "Notes from Ana will then show “Words not compared”. You can compare later."
+says: "Notes from this contact will then show “Words not compared”. You can compare later."

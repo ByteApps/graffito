@@ -783,15 +783,15 @@ pub fn why_stays(why: NbkWhyStays) -> &'static str {
 }
 
 pub fn after_text(after: NbkAfter) -> String {
-    let more = |n: u32| if n == 1 { "about 1 more step".to_string() } else { format!("about {} more steps", commas(n.into())) };
+    let more = |n: u32| if n == 1 { "is one more step".to_string() } else { format!("are about {} more steps", commas(n.into())) };
     match after {
         NbkAfter::ChainGoesOn | NbkAfter::ChainAsBefore => String::new(),
         NbkAfter::ChainStops => "Your next note starts anew. No contact follows this notebook yet.".into(),
         NbkAfter::AskAgain => "This is one step. Try again what you wanted to do when it is sent.".into(),
         NbkAfter::ThenCard { more: 0 } => "Then you can make the next contact card.".into(),
-        NbkAfter::ThenCard { more: n } => format!("There are {} before the next contact card.", more(n)),
+        NbkAfter::ThenCard { more: n } => format!("There {} before the next contact card.", more(n)),
         NbkAfter::ThenEnd { more: 0 } => "Nothing is paid out yet. Then you can close this notebook.".into(),
-        NbkAfter::ThenEnd { more: n } => format!("Nothing is paid out yet. There are {} before you can close this notebook.", more(n)),
+        NbkAfter::ThenEnd { more: n } => format!("Nothing is paid out yet. There {} before you can close this notebook.", more(n)),
         NbkAfter::Ended => "Your next note opens the notebook again. Contacts then need your contact card again.".into(),
     }
 }

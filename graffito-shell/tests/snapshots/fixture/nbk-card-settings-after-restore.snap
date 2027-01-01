@@ -1555,6 +1555,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        move_received_button: "",
         permanent_len: 0,
         refused_notice: NbkNotice {
             title: "",
@@ -1586,12 +1587,12 @@ Views {
         question: NbkCardQuestion {
             ask: ProofAfterRestore,
             title: "Sender proof is on for “Diary”",
-            text_len: 220,
+            text_len: 233,
             cards_len: 0,
             answers: [
                 NbkCardAnswerButton {
                     answer: KeepOn,
-                    label: "On (recommended)",
+                    label: "Keep it on",
                 },
                 NbkCardAnswerButton {
                     answer: TurnOff,
@@ -1599,6 +1600,7 @@ Views {
                 },
             ],
         },
+        move_received_button: "",
         record_first_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1627,7 +1629,6 @@ Views {
         fields: Clear,
         card_text: <redacted, 0 bytes>,
         looked: NotAsked,
-        title: "",
         card: "",
         card_has_proof: None,
         why: None,
@@ -1641,6 +1642,7 @@ Views {
         words_title: "",
         buttons: [],
         leave_button: "",
+        title_len: 0,
         text_len: 0,
         card_name_len: 0,
         why_text_len: 0,
@@ -1664,7 +1666,6 @@ Views {
         compare_button: "",
         card_has_proof: false,
         chain: NotChecked,
-        chain_text: "",
         stopped: false,
         not_taken: None,
         other: None,
@@ -1678,9 +1679,11 @@ Views {
             text_len: 0,
         },
         compared_text_len: 0,
+        chain_text_len: 0,
         proposed_name_len: 0,
         proposed_name_text_len: 0,
         write_button_len: 0,
+        write_refused_len: 0,
         stopped_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1909,6 +1912,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        steps_text: "",
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1926,4 +1930,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-says: "Graffito cannot know whether you had turned it off before. Lets your contacts check that your private notes are from you. If this phrase is also used in another wallet, someone else’s private notes could show as yours."
+says: "Graffito cannot know whether you had turned it off before. Sender proof lets your contacts check that your private notes are from you. If this phrase is also used in another wallet, someone else’s private notes could show as yours."

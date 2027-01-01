@@ -98,7 +98,8 @@ class NbkContactScreensTest : NbkLargeFontTest() {
         assertTrue("no name is saved", "Anna" !in s.rotate())
         launch(v)
         s.tap(tag(Ids.NBK_REMOVE_CONTACT), NbkAction.RemoveContact(n))
-        assertLastIsFree(tag(Ids.NBK_REMOVE_CONTACT))
+        // At this font the second button is the last of the page.
+        assertLastIsFree(tag(Ids.NBK_WRITE_TO))
         launch("nbk-contact-compared")
         assertEquals(0, s.count(Ids.NBK_COMPARE_WORDS))
         s.tap(tag(Ids.NBK_WRITE_TO), NbkAction.WriteTo(n))
@@ -113,8 +114,15 @@ class NbkContactScreensTest : NbkLargeFontTest() {
             for (fact in listOf(c.stoppedNotice.title, c.stoppedNotice.text, c.chainText, c.proposedNameText)) has(fact)
             assertEquals(name, if (c.newCardButton.isEmpty()) 0 else 1, s.count(Ids.NBK_ADD_CONTACT_CARD))
             if (c.newCardButton.isNotEmpty()) s.tap(tag(Ids.NBK_ADD_CONTACT_CARD), NbkAction.AddContactCard(c.person!!.contact))
-            assertLastIsFree(tag(Ids.NBK_REMOVE_CONTACT))
+            // A card that is over has the next one as its button, and why there is none to write.
+            assertEquals(name, if (c.writeRefused.isEmpty()) 0 else 1, s.count(Ids.NBK_REFUSED))
+            has(c.writeRefused)
+            if (c.writeRefused.isNotEmpty()) assertEquals(name, 0, s.count(Ids.NBK_WRITE_TO))
+            val last = listOf(Ids.NBK_WRITE_TO, Ids.NBK_COMPARE_WORDS).firstOrNull { c.compareButton.isNotEmpty() && s.count(it) == 1 && (it == Ids.NBK_WRITE_TO || c.writeRefused.isNotEmpty()) }
+            assertLastIsFree(tag(last ?: Ids.NBK_REMOVE_CONTACT))
+            if (name == "ended") assertEquals("the words of a notebook that has ended", 0, s.count(Ids.NBK_COMPARE_WORDS))
         }
+        for (name in listOf("broken", "ended")) assertTrue(name, s.fixture("nbk-contact-$name").cards.contact.writeRefused.isNotEmpty())
     }
 
     @Test fun removingIsAsked() {
@@ -122,6 +130,7 @@ class NbkContactScreensTest : NbkLargeFontTest() {
             val v = launch("nbk-contact-$name")
             val n = v.cards.contact.person!!.contact
             has(v.cards.contact.question.text)
+            if (ask == NbkContactAsk.WORDS_DIFFER) { assertDialogScrollsWithItsArrow(); launch(v) }
             s.tap(tag(Ids.nbkAnswer(1)), NbkAction.AnswerContact(n, ask, NbkContactAnswer.REMOVE))
             launch(v)
             s.tap(tag(Ids.nbkAnswer(0)), NbkAction.AnswerContact(n, ask, NbkContactAnswer.NOT_NOW))
@@ -141,7 +150,7 @@ class NbkContactScreensTest : NbkLargeFontTest() {
         val n = c.person!!.contact
         has(c.text); has(c.ifDifferent)
         eightWords(c.words.words, c.words.notAPhrase)
-        assertLastIsFree(hasText(c.ifDifferent))
+        assertLastIsFree(hasText(c.differButton))
         s.tap(hasText(c.matchButton), NbkAction.WordsSaid(n, c.card, NbkWordsSaid.MATCH))
         launch(v)
         s.tap(hasText(c.differButton), NbkAction.WordsSaid(n, c.card, NbkWordsSaid.DIFFER))
@@ -161,10 +170,10 @@ class NbkContactScreensTest : NbkLargeFontTest() {
     /** What is handed over is gone from the field at once, and nothing goes out before the tap. */
     @Test fun aTypedCardIsHandedOver() {
         launch("nbk-add-contact-paste")
-        rule.onNodeWithText("Look at card").assertIsNotEnabled()
+        rule.onNodeWithText("Check card").assertIsNotEnabled()
         rule.onNodeWithText("Paste or type a card first.").assertIsDisplayed()
         sends { node(Ids.NBK_CARD_TEXT).performTextInput("a card") }
-        sends(NbkAction.CardText(RedactedSecret("a card"))) { rule.onNodeWithText("Look at card").performTouchInput { doubleClick() } }
+        sends(NbkAction.CardText(RedactedSecret("a card"))) { rule.onNodeWithText("Check card").performTouchInput { doubleClick() } }
         assertEquals("", inField(Ids.NBK_CARD_TEXT))
         s.tap(tag(Ids.NBK_CARD_FILE), NbkAction.CardFile)
         s.tapSending(tag(Ids.NAV_BACK), Action.Ui(UiAction.NavBack))
@@ -269,17 +278,27 @@ class NbkContactScreensTest : NbkLargeFontTest() {
         has(launch("nbk-add-contact-looking").cards.add.text)
     }
 
-    /** "Try again" gives the same card once more. One from a file is not in the view, so only the file can be opened again. */
+    /** A card that waits stands there by its name, with nothing to give another one until it is dropped. "Check again" gives the same one once more. */
     @Test fun aCardThatWasNotCheckedIsLookedAtAgain() {
         val v = s.fixture("nbk-add-contact-waits")
         launch(v.adding { it.copy(cardText = RedactedSecret("the same card")) })
         has(v.cards.add.notice.title); has(v.cards.add.notice.text)
-        s.tap(hasText("Try again"), NbkAction.CardText(RedactedSecret("the same card")))
-        // What is typed goes before it.
+        s.tap(hasText("Check again"), NbkAction.CardText(RedactedSecret("the same card")))
+        assertEquals(0, s.count(Ids.NBK_CARD_TEXT) + s.count(Ids.NBK_CARD_FILE))
+        s.tap(hasText("Add another card"), NbkAction.CardText(RedactedSecret("")))
+        // One that was behind a note is not in the view: it is checked again from there.
+        s.show(v.adding { it.copy(cardText = RedactedSecret(""), leaveButton = "Back to note") })
+        assertEquals("a button without an effect", 0, rule.onAllNodes(hasText("Check again")).fetchSemanticsNodes().size)
+        s.tapSending(tag(Ids.NBK_GO_BACK) and hasText("Back to note"), Action.Ui(UiAction.NavBack))
+        s.tap(hasText("Add another card"), NbkAction.CardText(RedactedSecret("")))
+        // Of the others that were not checked, what is typed goes before it.
+        val other = uniffi.graffito_shell.NbkLooked.NotAccepted(uniffi.graffito_shell.NbkNotAccepted.Unfinished(uniffi.graffito_shell.NbkUnfinished.NOT_FOUND))
+        s.show(v.adding { it.copy(cardText = RedactedSecret("the same card"), looked = other) })
+        s.tap(hasText("Check again"), NbkAction.CardText(RedactedSecret("the same card")))
         node(Ids.NBK_CARD_TEXT).performTextInput("another")
-        s.tap(hasText("Look at card"), NbkAction.CardText(RedactedSecret("another")))
-        s.show(v.adding { it.copy(cardText = RedactedSecret("")) })
-        assertEquals("a button without an effect", 0, rule.onAllNodes(hasText("Try again")).fetchSemanticsNodes().size)
+        s.tap(hasText("Check card"), NbkAction.CardText(RedactedSecret("another")))
+        s.show(v.adding { it.copy(cardText = RedactedSecret(""), looked = other) })
+        assertEquals("a button without an effect", 0, rule.onAllNodes(hasText("Check again")).fetchSemanticsNodes().size)
         rule.onNodeWithTag(Ids.NBK_CARD_FILE).assertIsEnabled()
         has(launch("nbk-add-contact-look-again").cards.add.title)
         has(launch("nbk-add-contact-unreadable").cards.add.notice.text)

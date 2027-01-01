@@ -277,7 +277,7 @@ val stateVariantFixtures: Set<String> = setOf(
     "nbk-own-card-restored", "nbk-own-card-record-first", "nbk-own-card-passed-on",
     "nbk-own-card-locked", "nbk-own-card-long", "nbk-record-card-first", "nbk-record-card-again",
     "nbk-record-card-gone-cards", "nbk-record-card-name-too-long", "nbk-record-card-pay-first",
-    "nbk-record-card-no-bitcoin", "nbk-record-card-locked", "nbk-card-settings-off",
+    "nbk-record-card-no-bitcoin", "nbk-record-card-locked", "nbk-record-card-sats-first", "nbk-card-settings-off",
     "nbk-card-settings-turn-off", "nbk-card-settings-after-restore",
     "nbk-card-settings-without-proof", "nbk-card-settings-sats-first", "nbk-contacts-empty",
     "nbk-contacts-long", "nbk-add-contact-paste", "nbk-add-contact-looking",
@@ -303,7 +303,7 @@ val stateVariantFixtures: Set<String> = setOf(
     "nbk-step-review-join", "nbk-step-review-received", "nbk-step-review-wrong",
     "nbk-bitcoin-not-known", "nbk-bitcoin-empty", "nbk-bitcoin-long", "nbk-received-sats-too-small",
     "nbk-received-sats-nothing", "nbk-received-sats-more-steps",
-    "nbk-received-sats-wait-for-a-block", "nbk-backup-words",
+    "nbk-received-sats-wait-for-a-block", "nbk-received-sats-not-asked", "nbk-received-sats-pay-again", "nbk-backup-words",
 )
 
 /** The fixtures that are one per route (the 47 screens). */

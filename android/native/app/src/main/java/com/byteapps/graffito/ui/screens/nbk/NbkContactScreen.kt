@@ -2,6 +2,7 @@ package com.byteapps.graffito.ui.screens.nbk
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -59,19 +61,34 @@ private fun ContactPage(view: NbkContactView, dispatch: (Action) -> Unit, onBack
     // Not saved, on purpose: see the class. Another contact has another one.
     val name = remember(person?.contact) { NbkSecretField() }
     name.follow(view.fields == NbkFields.TYPING, view.name)
+    val large = LocalDensity.current.fontScale >= 1.5f
+    // The card cannot be used for a private note any more: the next one is what helps, and "Write to" comes back with it.
+    val needsCard = view.writeRefused.isNotEmpty()
+    val compare = view.compareButton.isNotEmpty()
+    // The words first: until they were compared, it is not known who reads what is written.
+    val compareButton: @Composable (Boolean) -> Unit = { main ->
+        val tap = { send(NbkAction.CompareWords(person?.contact ?: 0u)) }
+        val at = Modifier.wideButton(Ids.NBK_COMPARE_WORDS)
+        if (main) MainButton(tap, at) { Text(view.compareButton, textAlign = TextAlign.Center) } else TextButton(tap, at) { Text(view.compareButton, textAlign = TextAlign.Center) }
+    }
+    val writeButton: @Composable (Boolean) -> Unit = { main ->
+        val tap = { send(NbkAction.WriteTo(person?.contact ?: 0u)) }
+        val at = Modifier.wideButton(Ids.NBK_WRITE_TO)
+        val label = @Composable { Text(view.writeButton, style = MaterialTheme.typography.labelLarge.forNames(), textAlign = TextAlign.Center) }
+        if (main) MainButton(tap, at) { label() } else TextButton(tap, at) { label() }
+    }
+    // At a large font it stands at the end of the page.
+    val second: @Composable () -> Unit = { if (compare) { if (needsCard) compareButton(false) else if (view.writeButton.isNotEmpty()) writeButton(false) } }
     ExcludeFromAutofill()
     ScreenScaffold(
         Route.NBK_CONTACT, "Contact", onBack, compact = true,
         bottomBar = {
-            // The words first: until they were compared, it is not known who reads what is written.
             if (person != null) NbkButtonsBar {
-                val compare = view.compareButton.isNotEmpty()
-                if (compare) MainButton({ send(NbkAction.CompareWords(person.contact)) }, Modifier.wideButton(Ids.NBK_COMPARE_WORDS)) { Text(view.compareButton, textAlign = TextAlign.Center) }
-                if (view.writeButton.isNotEmpty()) {
-                    val write = { send(NbkAction.WriteTo(person.contact)) }
-                    val label = @Composable { Text(view.writeButton, style = MaterialTheme.typography.labelLarge.forNames(), textAlign = TextAlign.Center) }
-                    if (compare) TextButton(write, Modifier.wideButton(Ids.NBK_WRITE_TO)) { label() } else MainButton(write, Modifier.wideButton(Ids.NBK_WRITE_TO)) { label() }
-                }
+                if (needsCard) {
+                    NbkBody(view.writeRefused, Modifier.testTag(Ids.NBK_REFUSED))
+                    MainButton({ send(NbkAction.AddContactCard(person.contact)) }, Modifier.wideButton(Ids.NBK_ADD_CONTACT_CARD)) { Text(view.newCardButton, textAlign = TextAlign.Center) }
+                } else if (compare) compareButton(true) else if (view.writeButton.isNotEmpty()) writeButton(true)
+                if (!large) second()
             }
         },
     ) { pad ->
@@ -92,15 +109,15 @@ private fun ContactPage(view: NbkContactView, dispatch: (Action) -> Unit, onBack
             // What is wrong with the card, and the way to the next one with it.
             val stopped = view.stoppedNotice
             val newCard: @Composable () -> Unit = {
-                if (view.newCardButton.isNotEmpty()) NbkCardButton(view.newCardButton, Ids.NBK_ADD_CONTACT_CARD) { send(NbkAction.AddContactCard(person.contact)) }
+                if (view.newCardButton.isNotEmpty() && !needsCard) NbkCardButton(view.newCardButton, Ids.NBK_ADD_CONTACT_CARD) { send(NbkAction.AddContactCard(person.contact)) }
             }
             if (!stopped.isEmpty()) NbkCardBox(stopped.title, Modifier.testTag(Ids.NBK_STOPPED)) {
                 NbkBody(stopped.text)
                 if (view.chainText.isEmpty()) newCard()
             }
-            if (view.chainText.isNotEmpty()) NbkCardBox("", icon = null) {
-                NbkBody(view.chainText)
-                newCard()
+            if (view.chainText.isNotEmpty()) {
+                val body: @Composable ColumnScope.() -> Unit = { NbkBody(view.chainText); newCard() }
+                if (needsCard) NbkCardBox("", content = body) else NbkCardBox("", icon = null, content = body)
             } else if (stopped.isEmpty() && view.newCardButton.isNotEmpty()) Column(side) { newCard() }
             if (view.comparedText.isNotEmpty()) NbkInfoCard(view.comparedText, Ids.NBK_COMPARED)
             if (!view.cardHasProof) NbkBody(NO_PROOF, side)
@@ -113,6 +130,7 @@ private fun ContactPage(view: NbkContactView, dispatch: (Action) -> Unit, onBack
                 { send(NbkAction.RemoveContact(person.contact)) }, Modifier.padding(horizontal = 4.dp).heightIn(min = 48.dp).testTag(Ids.NBK_REMOVE_CONTACT),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text(view.removeButton) }
+            if (large) Column(side) { second() }
         }
     }
     val question = view.question
@@ -148,12 +166,16 @@ private fun ComparePage(view: NbkCompareView, dispatch: (Action) -> Unit, onBack
     // Without all eight there is nothing to compare.
     val can = person != null && view.words.words.size == 8
     val said = { what: NbkWordsSaid -> if (person != null) guard.run { dispatch(Action.Nbk(NbkAction.WordsSaid(person.contact, view.card, what))) } }
+    val large = LocalDensity.current.fontScale >= 1.5f
+    val differ: @Composable () -> Unit = {
+        TextButton({ said(NbkWordsSaid.DIFFER) }, Modifier.wideButton(Ids.NBK_WORDS_SAID)) { Text(view.differButton, textAlign = TextAlign.Center) }
+    }
     ScreenScaffold(
         Route.NBK_COMPARE, "Compare words", onBack, compact = true,
         bottomBar = {
             if (can) NbkButtonsBar {
                 MainButton({ said(NbkWordsSaid.MATCH) }, Modifier.wideButton(Ids.NBK_WORDS_SAID)) { Text(view.matchButton, textAlign = TextAlign.Center) }
-                TextButton({ said(NbkWordsSaid.DIFFER) }, Modifier.wideButton(Ids.NBK_WORDS_SAID)) { Text(view.differButton, textAlign = TextAlign.Center) }
+                if (!large) differ()
             }
         },
     ) { pad ->
@@ -170,6 +192,8 @@ private fun ComparePage(view: NbkCompareView, dispatch: (Action) -> Unit, onBack
             NbkLarge(view.text, side)
             NbkOutlined { NbkWords(view.words) }
             NbkLarge(view.ifDifferent, side)
+            // What to do then, beside it.
+            if (large) Column(side) { differ() }
         }
     }
 }

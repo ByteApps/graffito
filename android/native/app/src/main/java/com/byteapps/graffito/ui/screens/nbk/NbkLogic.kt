@@ -101,6 +101,13 @@ fun wayOutFromPage(way: NbkWayOut, number: UInt): Action? = when (way) {
 }
 
 /**
+ * The same on a page whose "try again" is more than a look at the notebook: [again] is what the page asked for and did not get.
+ */
+internal fun dispatchWayOut(way: NbkWayOut, number: UInt, again: NbkAction, dispatch: (Action) -> Unit) {
+    (if (way == NbkWayOut.TRY_AGAIN) Action.Nbk(again) else wayOutFromPage(way, number))?.let(dispatch)
+}
+
+/**
  * A typed fee, in sat/vB with a point or a comma, as sats for 1,000 vB; rounded up, so that it is never less than what was
  * typed. 0 for what is no number: the shell refuses that, and the fee typed before does not stay chosen.
  */

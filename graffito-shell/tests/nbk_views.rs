@@ -8,7 +8,7 @@ use nbk_strings::Strings;
 
 fn all() -> Vec<(&'static str, Views)> {
     let out: Vec<_> = fixture_names().iter().filter(|n| n.starts_with("nbk-")).map(|n| (*n, fixture(n).unwrap())).collect();
-    assert_eq!(out.len(), 197);
+    assert_eq!(out.len(), 200);
     out
 }
 

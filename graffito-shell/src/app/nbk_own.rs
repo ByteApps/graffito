@@ -8,11 +8,12 @@
 use app_core::notebook_cards::{self as engine, Form, HandOver, NewCard, NoCard, PreparedCard, RecordAs, SenderProof, Which};
 use app_core::notebook_account::RECEIVE;
 use app_core::notebook_confirm::{Facts as Signed, Paid};
-use app_core::notebook_pay::{pay, After};
+use app_core::notebook_pay::{estimate_emptying, pay, After};
 use app_core::notebook_send::{Prepared, Writer};
 use app_core::notebook_store::{Agreed, ToSend};
 use app_core::notes_core::note_format::build::{FeeRate, MIN_CHANGE};
 use app_core::notes_core::note_format::card::CardHash;
+use app_core::notes_core::note_format::coins::Cards;
 use app_core::notes_core::note_format::card_record::{Recorded, WrittenCard};
 use app_core::notes_core::note_format::parse::Txid;
 
@@ -20,7 +21,7 @@ use super::super::nbk_card_facts::{contacts_see, no_card, own_chain, still_waits
 use super::super::nbk_facts::place;
 use super::super::nbk_review::{page, Beside};
 use super::acts::good_book;
-use super::send::{drop_ready, not_agreed, rates, why_not, with_writer_and_cards, Ready};
+use super::send::{drop_ready, not_agreed, rates, why_not, with_writer, with_writer_and_cards, Ready};
 use super::*;
 use crate::copy::notebooks_cards as text;
 use crate::copy::notebooks_write::after_text;
@@ -65,6 +66,9 @@ pub(in crate::app) struct OwnCardPage {
     pub hash: Option<CardHash>,
     /// As it is saved. Empty unless the page has a link.
     pub file: Vec<u8>,
+    /// The next card waits until the sats that came with notes are moved. Only what is known: the
+    /// engine says it again before it makes one.
+    pub moves_first: bool,
 }
 
 /// A card to record, exactly as the page showed it.
@@ -89,7 +93,7 @@ impl OwnCardPage {
         let button = if first { text::MAKE_CARD } else if again { text::RECORD_AGAIN } else { "" };
         let (state, notice) = (NbkOwnCardState::Refused, text::no_card(&why));
         let view = NbkOwnCardView { number, state, notice, record_button: button.into(), refused: Some(why), ..Default::default() };
-        OwnCardPage { view, hash: None, file: Vec::new() }
+        OwnCardPage { view, hash: None, file: Vec::new(), moves_first: false }
     }
 }
 
@@ -100,7 +104,7 @@ fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState,
             let waits: Vec<_> = waits.iter().map(still_waits).collect();
             let (state, notice) = (NbkOwnCardState::Waits, text::still_waits(&waits));
             let view = NbkOwnCardView { number, state, notice, waits, ..Default::default() };
-            OwnCardPage { view, hash: None, file: Vec::new() }
+            OwnCardPage { view, hash: None, file: Vec::new(), moves_first: false }
         }
         Ok(HandOver::Ready(card)) => {
             let (form, link) = match card.form {
@@ -126,7 +130,7 @@ fn own_page(number: u32, given: Result<HandOver, NoCard>, state: &NotebookState,
                 publish_text: if offers_whole { text::PUT_ON_BITCOIN_TEXT.into() } else { String::new() },
                 ..Default::default()
             };
-            OwnCardPage { view, hash: Some(card.hash), file: card.file }
+            OwnCardPage { view, hash: Some(card.hash), file: card.file, moves_first: false }
         }
     };
     let view = &mut page.view;
@@ -189,7 +193,10 @@ impl Open {
     pub(super) fn own_card(&self, server: &Server<'_>, number: u32) -> Result<(), Trouble> {
         let done = self.look_at(server, number, false).and_then(|()| self.hand_over(server, number));
         let page = match done {
-            Ok(page) => page,
+            Ok(mut page) => {
+                page.moves_first = self.moves_first(server, number)?;
+                page
+            }
             Err(why) => match why_not(&why) {
                 Some(why) => OwnCardPage::refused(number, NbkNoCard::Refused { why }),
                 None => return Err(Trouble::Over),
@@ -213,6 +220,32 @@ impl Open {
                 own_page(number, engine::hand_over(from, book), from.state, book)
             })
         })
+    }
+
+    /// Whether [`engine::record_card`] of the next card would refuse for the sats that came with notes.
+    /// Nothing is signed for it. Without an answer it is not known, which the page does not say: the
+    /// review finds it out. Nothing is asked when nothing came in on a card.
+    fn moves_first(&self, server: &Server<'_>, number: u32) -> Result<bool, Trouble> {
+        let on_a_card = |held: &mut Held| {
+            let coins = held.scan.iter().flat_map(|scan| &scan.coins).filter(|found| found.spent_by.is_none());
+            Ok(coins.into_iter().any(|found| Cards::Next(0).is_mailbox(found.coin.place)))
+        };
+        if !self.with_held(number, on_a_card)? {
+            return Ok(false);
+        }
+        let said = self.rate_now(server).and_then(|rate| {
+            let Some(rate) = rate else { return Ok(false) };
+            let (net, material, around) = (self.net(server), self.material()?, self.around(number, &[], None)?);
+            self.outside(number, |held| {
+                with_writer(&net, &material, held, &around, &[], |from, book| {
+                    estimate_emptying(from, book, rate).is_ok_and(|said| !said.spends.is_empty())
+                })
+            })
+        });
+        match said {
+            Err(Trouble::Over) => Err(Trouble::Over),
+            said => Ok(said.unwrap_or(false)),
+        }
     }
 
     // --- a record ---

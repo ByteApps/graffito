@@ -2,6 +2,7 @@ package com.byteapps.graffito.ui.screens.nbk
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -81,7 +82,7 @@ private fun ContactsPage(view: NbkContactsView, dispatch: (Action) -> Unit, onBa
                         Text(view.addButton, textAlign = TextAlign.Center)
                     }
                 }
-            } else if (!notice.isEmpty()) item("notice") { NbkNoticeCard(notice, Ids.NBK_STATUS, wayOutTag(notice.wayOut, null), onButton = button) }
+            } else if (!notice.isEmpty()) item("notice") { Box(IN_A_LIST) { NbkNoticeCard(notice, Ids.NBK_STATUS, wayOutTag(notice.wayOut, null), onButton = button) } }
             items(view.rows, key = { "contact-${it.person.contact}" }) { row ->
                 ContactRow(row) { send(NbkAction.OpenContact(row.person.contact)) }
                 HorizontalDivider()

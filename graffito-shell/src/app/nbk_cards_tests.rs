@@ -619,6 +619,59 @@ fn the_page_of_the_own_card_follows_the_book() {
     assert!(c.o().refused.is_none() && c.o().can_share);
 }
 
+/// The same on the page to record one: "try again" is the review once more, and after a search the old
+/// reason is gone.
+#[test]
+fn a_record_that_the_server_did_not_answer_can_be_reviewed_later() {
+    let mut c = found();
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    for by_search in [true, false] {
+        c.server.broken.store(true, Ordering::SeqCst);
+        c.does(NbkAction::ReviewCard);
+        assert!(c.screen() == Route::NbkRecordCard && c.rec().refused.is_some() && c.rec().can_review);
+        c.server.broken.store(false, Ordering::SeqCst);
+        if by_search {
+            c.does(NbkAction::SearchAgain(0));
+            assert_eq!((c.rec().refused.clone(), c.rec().card_name.as_str()), (None, "Mia"));
+        }
+    }
+    c.reviews_card();
+    c.goes_back();
+    // What was typed is still wrong after a search.
+    c.app.tap(NbkAction::CardName("x".repeat(33).into()));
+    c.does(NbkAction::ReviewCard);
+    c.does(NbkAction::SearchAgain(0));
+    assert_eq!(c.rec().refused, Some(NbkNoCard::Fault { why: NbkCardFault::Name }));
+}
+
+/// "Try again" of a server that did not answer asks for the card once more, and so does the end of a
+/// search that the page asked for. A quick look at the notebook alone never brought it back.
+#[test]
+fn the_own_card_is_there_again_once_the_server_answers() {
+    let mut c = found();
+    c.has_card(NbkCardForm::Whole);
+    let no_server = Some(NbkNoCard::Refused { why: NbkRefused::ServerMissing });
+    for again in [NbkAction::OwnCard, NbkAction::SearchAgain(0)] {
+        c.server.broken.store(true, Ordering::SeqCst);
+        c.does(NbkAction::OwnCard);
+        assert_eq!((c.screen(), c.o().refused.clone(), c.o().notice.way_out), (Route::NbkOwnCard, no_server.clone(), NbkWayOut::TryAgain));
+        c.does(again.clone());
+        assert!(!c.o().can_share && c.o().refused.is_some(), "the server is still away");
+        c.server.broken.store(false, Ordering::SeqCst);
+        c.does(again);
+        assert!(c.screen() == Route::NbkOwnCard && c.o().can_share && c.o().refused.is_none(), "{:?}", c.o().refused);
+        c.goes_back();
+    }
+    // The settings say what the page of the card found out, and it is asked anew there too.
+    c.server.broken.store(true, Ordering::SeqCst);
+    c.does(NbkAction::CardSettings);
+    c.server.broken.store(false, Ordering::SeqCst);
+    c.does(NbkAction::SearchAgain(0));
+    assert!(c.screen() == Route::NbkCardSettings && c.app.st.keys.nbk.cards_own_file().is_empty() == c.o().link.is_empty());
+    assert!(c.o().refused.is_none() && !c.o().link.is_empty(), "{:?}", c.o().refused);
+}
+
 #[test]
 fn the_sender_proof_is_on_and_goes_off_only_after_the_warning() {
     let mut c = found();
@@ -913,6 +966,45 @@ fn a_look_that_ends_late_or_not_at_all_adds_nobody() {
     assert!(c.people().is_empty());
 }
 
+/// A card that waits for a block is named, however it came. The same one can be checked again, also without
+/// its file, and it can be dropped for another one. What is behind it in the page stays: for whom it is.
+#[test]
+fn a_card_that_waits_is_named_and_can_be_checked_again_or_dropped() {
+    const WAITS: NbkLooked = NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock } };
+    for came in ["pointer", "link", "file"] {
+        for whose in [None, Some(0)] {
+            let mut c = if whose.is_some() { knows_ana() } else { found() };
+            sats_for(&c.server, COPIER, 0);
+            let next = their_card(&c.server, COPIER, "Eve", RecordAs::Whole, 120);
+            c.server.has(next.clone(), None);
+            c.app.tap(NbkAction::AddContactCard(whose));
+            match came {
+                "pointer" => c.app.tap(NbkAction::CardText(CardPointer { network: Network::Regtest, txid: parsed(&next).txid() }.to_text().as_str().into())),
+                "link" => c.app.tap(NbkAction::CardText(placed(&next).to_link().as_str().into())),
+                _ => {
+                    c.host.next_pick_bytes(&placed(&next).to_file());
+                    c.app.tap(NbkAction::CardFile);
+                }
+            }
+            for _ in 0..2 {
+                c.until("a look", |c| c.a().looked != NbkLooked::Looking && c.still());
+                assert_eq!(c.a().looked, WAITS, "{came}");
+                assert!(c.a().notice.text.starts_with("The name written on the card is “Eve”."), "{came}: {}", c.a().notice.text);
+                assert!(!format!("{:?}", c.a()).contains("Eve") && !c.a().card_text.is_empty() && c.a().buttons.is_empty());
+                c.app.tap(NbkAction::CardText(c.a().card_text.as_str().into()));
+                assert_eq!(c.a().looked, NbkLooked::Looking);
+            }
+            c.until("a look", |c| c.a().looked != NbkLooked::Looking && c.still());
+            c.app.tap(NbkAction::CardText("".into()));
+            assert_eq!((c.a().looked.clone(), c.a().whose.as_ref().map(|person| person.contact)), (NbkLooked::NotAsked, whose));
+            assert!(c.a().card_text.is_empty() && c.a().notice.text.is_empty() && c.a().title == "Add contact");
+            c.server.has(next.clone(), Some(121));
+            c.pastes(&placed(&next).to_link());
+            assert_eq!(c.a().looked, NbkLooked::Asks, "{came}");
+        }
+    }
+}
+
 #[test]
 fn a_contact_that_the_disk_does_not_take_is_not_there() {
     let (mut c, link) = with_ana();
@@ -1033,6 +1125,10 @@ fn nothing_is_sealed_for_a_contact_whose_chain_is_over() {
     c.app.tap(NbkAction::OpenContact(0));
     assert_eq!((c.p().chain, c.p().can_get_private), (NbkContactChain::Ended, Some(NbkHasCard::HasToBeCompared)));
     assert!(!c.p().new_card_button.is_empty());
+    // "Write to" says why it does nothing, and does nothing.
+    assert!(c.p().write_refused.contains("Add the new card of Ana first."), "{}", c.p().write_refused);
+    c.app.tap(NbkAction::WriteTo(0));
+    assert_eq!(c.screen(), Route::NbkContact);
     c.server.broken.store(true, Ordering::SeqCst);
     c.app.st.look_at_notebooks(Job::One { number: 0, whole: false });
     c.until("all is done", Case::still);
@@ -1045,6 +1141,41 @@ fn nothing_is_sealed_for_a_contact_whose_chain_is_over() {
     c.pastes(&link_to(&new));
     c.adds(NbkAddAs::WordsMatch);
     assert_eq!((c.p().can_get_private, c.people()), (Some(NbkHasCard::Yes), vec![("Ana", true, false)]));
+    assert_eq!(c.p().write_refused, "");
+    c.app.tap(NbkAction::WriteTo(0));
+    assert_eq!(c.screen(), Route::NbkWrite);
+}
+
+/// Each way a chain can be over, and each that leaves the card in use: the button and the reason
+/// beside it always say the same.
+#[test]
+fn write_to_is_offered_exactly_while_a_private_note_can_be_sealed() {
+    use NbkContactChain::*;
+    for chain in [NotChecked, Checked, Waiting, ServerContradictsItself, NotRecorded, Broken, Ended] {
+        let mut c = knows_ana();
+        let mut people = c.app.st.keys.nbk.cards.people_for_tests();
+        people.all[0].chain = chain;
+        c.app.st.people_said(people);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        let is_over = matches!(chain, NotRecorded | Broken | Ended);
+        assert_eq!((c.p().write_refused.is_empty(), c.p().can_get_private == Some(NbkHasCard::Yes)), (!is_over, !is_over), "{chain:?}");
+        assert!(!is_over || !c.p().new_card_button.is_empty(), "{chain:?}: the button that takes its place");
+        match chain {
+            Broken => assert_eq!(c.p().chain_text, "New notes from Ana cannot be checked. Ask Ana for the new card."),
+            Ended => assert_eq!(c.p().chain_text, "This notebook looks closed. Ask Ana for the card of another one."),
+            _ => {}
+        }
+        // The words of a notebook that has ended help with nothing.
+        assert_eq!(c.p().compare_button.is_empty(), chain == Ended, "{chain:?}");
+        c.app.tap(NbkAction::CompareWords(0));
+        assert_eq!(c.screen(), if chain == Ended { Route::NbkContact } else { Route::NbkCompare }, "{chain:?}");
+        if chain != Ended {
+            c.goes_back();
+        }
+        c.app.tap(NbkAction::WriteTo(0));
+        assert_eq!(c.screen(), if is_over { Route::NbkContact } else { Route::NbkWrite }, "{chain:?}");
+    }
 }
 
 /// "Not checked yet", as on a node without a transaction index, stops nothing. Only a card that is not
@@ -1106,6 +1237,12 @@ fn a_chain_that_is_over_is_so_after_a_lock_and_a_restart() {
             assert_eq!((c.p().chain, c.p().can_get_private), (over, Some(NbkHasCard::HasToBeCompared)), "{when}");
             assert!(!c.p().new_card_button.is_empty());
             c.app.tap(NbkAction::WriteTo(0));
+            assert_eq!(c.screen(), Route::NbkContact, "{when}");
+            assert!(c.p().write_refused.starts_with("Add the new card of Ana first."), "{when}");
+            // The page of writing takes the contact, and says the same of the card.
+            c.app.tap(NbkAction::Open(0));
+            c.app.tap(NbkAction::WriteNote);
+            c.app.tap(NbkAction::AddContact(0));
             c.until("the page of writing", Case::still);
             assert_eq!(c.app.st.view.nbk_write.recipients[0].card, NbkHasCard::HasToBeCompared, "{when}");
             c.goes_back();
@@ -1899,7 +2036,7 @@ fn the_pages_of_cards_and_contacts_name_the_owners_node() {
     use crate::app::nbk_work::{CardLook, OwnCardPage};
     let link = with_ana().1; // one wallet at a time
     let mut people = knows_ana().app.st.keys.nbk.cards.people_for_tests();
-    (people.all[0].name, people.all[0].chain) = ("the server".into(), NbkContactChain::Ended);
+    (people.all[0].name, people.all[0].chain) = ("the server".into(), NbkContactChain::NotRecorded);
     for own in [true, false] {
         let (mut c, _node) = if own { let (c, node) = loading_node(); (c, Some(node)) } else { (found(), None) };
         let (is, is_not) = if own { ("our node", "he server") } else { ("he server", "our node") };
@@ -1947,14 +2084,19 @@ fn the_pages_of_cards_and_contacts_name_the_owners_node() {
 
         c.app.tap(NbkAction::AddContactCard(Some(0)));
         c.app.tap(NbkAction::CardText(link.as_str().into()));
-        named(&c.a().text);
+        assert_eq!(c.a().text, "Checking that this card is on Bitcoin.", "no server is named, so none is named wrong");
         let of = turn(&mut c);
-        let why = NbkWhyAsked::ChainBroken;
-        let words = NbkCheckWords::default();
-        let asks = CardLook::Asks { card: [1; 32], name: "Ana".into(), proof: true, why, same_keys: false, words };
-        says(&mut c, News::CardLooked(of, Box::new(asks)));
         let start = if own { "Your node shows" } else { "The server shows" };
-        assert_eq!(c.a().why_text, format!("{start} that another app used the notebook of the server. Compare the words before you use it."));
+        for (why, said) in [
+            (NbkWhyAsked::ChainEnded, format!("{start} that the server closed the notebook.")),
+            (NbkWhyAsked::ChainBroken, "Another app seems to have used the notebook of the server.".into()),
+        ] {
+            let asks = CardLook::Asks { card: [1; 32], name: "Ana".into(), proof: true, why, same_keys: false, words: NbkCheckWords::default() };
+            says(&mut c, News::CardLooked(of, Box::new(asks)));
+            assert_eq!(c.a().why_text, format!("{said} Compare the words before you use it."));
+        }
+        says(&mut c, News::CardLooked(of, Box::new(CardLook::Waits { name: "the server".into() })));
+        assert!(c.a().notice.text.starts_with("The name written on the card is “the server”."), "{}", c.a().notice.text);
         let not = CardLook::NotAccepted(NbkNotAccepted::Unfinished { why: NbkUnfinished::NotFound });
         says(&mut c, News::CardLooked(of, Box::new(not)));
         named(&c.a().notice.text);

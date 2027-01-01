@@ -1,5 +1,7 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -28,9 +30,11 @@ import uniffi.graffito_shell.NbkCardAnswer
 import uniffi.graffito_shell.NbkCardAsk
 import uniffi.graffito_shell.NbkCardForm
 import uniffi.graffito_shell.NbkCardQuestion
+import uniffi.graffito_shell.NbkNoCard
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkOwnCardView
 import uniffi.graffito_shell.NbkRecordCardView
+import uniffi.graffito_shell.NbkRefused
 import uniffi.graffito_shell.NbkSenderProof
 import uniffi.graffito_shell.NbkSending
 import uniffi.graffito_shell.NbkSent
@@ -46,6 +50,7 @@ fun nbkCardSent(v: NbkShown) = v.copy(sent = v.sent.copy(what = NbkSent.Card, wh
 
 fun NbkShown.own(change: (NbkOwnCardView) -> NbkOwnCardView) = copy(cards = cards.copy(own = change(cards.own)))
 fun NbkShown.record(change: (NbkRecordCardView) -> NbkRecordCardView) = copy(cards = cards.copy(record = change(cards.record)))
+fun NbkShown.received(change: (uniffi.graffito_shell.NbkReceivedSatsView) -> uniffi.graffito_shell.NbkReceivedSatsView) = copy(cards = cards.copy(received = change(cards.received)))
 fun NbkShown.step(change: (NbkStepReviewView) -> NbkStepReviewView) = copy(cards = cards.copy(step = change(cards.step)))
 
 /** The pages of the own card at the largest font: every fact is there, each button sends its action, and what is asked is answered for what was seen. */
@@ -80,10 +85,12 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         node(Ids.NBK_CARD_QR).assertExists()
         s.tap(hasText("Share link"))
         assertEquals(listOf(own.link.reveal()), s.shared.toList())
+        has("To change the name, make a new card in Card settings.")
+        // At this font it stands at the end of the page.
+        assertLastIsFree(tag(Ids.NBK_SAVE_CARD_FILE))
         s.tap(tag(Ids.NBK_SAVE_CARD_FILE), NbkAction.SaveCardFile)
         s.tap(tag(Ids.NBK_CARD_SETTINGS), NbkAction.CardSettings)
         s.tap(tag(Ids.NBK_RECORD_CARD), NbkAction.RecordCard(NbkWhichCard.AGAIN, NbkCardForm.WHOLE))
-        assertLastIsFree(hasText(own.publishText))
         // Why the file was not saved.
         s.show(v.copy(status = "The card was not saved as a file."))
         rule.onNodeWithText("The card was not saved as a file.").assertIsDisplayed()
@@ -132,6 +139,27 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         s.show(v.own { it.copy(question = nbkNoCardQuestion()) })
         rule.onNodeWithText("This card is not shared").assertExists()
         assertEquals(0, s.count(Ids.NBK_SAVE_CARD_FILE) + s.count(Ids.NBK_RECORD_CARD))
+        node(Ids.NBK_OWN_CARD).assertIsDisplayed()
+        s.tap(tag(Ids.NBK_OWN_CARD) and hasText("Is this my card?"), NbkAction.OwnCard)
+        assertLastIsFree(tag(Ids.NBK_GO_BACK))
+        s.tapSending(tag(Ids.NBK_GO_BACK) and hasText("Back to notebook"), Action.Ui(UiAction.NavBack))
+    }
+
+    /** "Try again" asks for what is missing: a look at the notebook alone would leave the page as it is. */
+    @Test fun tryAgainAsksForTheCard() {
+        val again = NbkNotice("The server did not answer", "Try again.", "Try again", NbkWayOut.TRY_AGAIN)
+        val shared = s.fixture("nbk-own-card")
+        for (v in listOf(shared, s.fixture("nbk-own-card-waits"))) {
+            launch(v.own { it.copy(notice = again) })
+            s.tap(hasText("Try again") and androidx.compose.ui.test.hasClickAction(), NbkAction.OwnCard)
+        }
+        launch(shared.own { it.copy(notice = again.copy(button = "Search again", wayOut = NbkWayOut.SEARCH_AGAIN)) })
+        s.tap(tag(Ids.NBK_SEARCH_AGAIN), NbkAction.SearchAgain(shared.cards.own.number))
+        val settings = s.fixture("nbk-card-settings")
+        launch(settings.copy(cards = settings.cards.copy(settings = settings.cards.settings.copy(canMakeCard = false, refusedNotice = again))))
+        s.tap(hasText("Try again") and androidx.compose.ui.test.hasClickAction(), NbkAction.CardSettings)
+        launch(s.fixture("nbk-record-card").record { it.copy(refused = NbkNoCard.Refused(NbkRefused.ServerMissing), refusedNotice = again) })
+        s.tap(hasText("Try again") and androidx.compose.ui.test.hasClickAction(), NbkAction.ReviewCard)
     }
 
     @Test fun cardsThatWereFoundAreListed() {
@@ -166,12 +194,22 @@ class NbkCardScreensTest : NbkLargeFontTest() {
 
     @Test fun whyACardCannotBeRecorded() {
         val long = launch("nbk-record-card-name-too-long").cards.record
-        has(long.refusedNotice.title)
+        assertEquals("said at the field and not at the head", 0, s.count(Ids.NBK_CARD_NOTICE))
+        rule.onNode(tag(Ids.NBK_CARD_NAME) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)).assertExists()
+        rule.onNode(hasText(long.refusedNotice.text) and androidx.compose.ui.test.hasAnyAncestor(tag(Ids.NBK_CARD_NAME)), useUnmergedTree = true).assertExists()
         node(Ids.NBK_REVIEW_CARD).assertIsNotEnabled()
         rule.onNode(tag(Ids.NBK_REFUSED) and hasText(long.refusedNotice.text)).assertIsDisplayed()
         has(launch("nbk-record-card-pay-first").cards.record.refusedNotice.text)
-        launch("nbk-record-card-no-bitcoin")
-        s.tap(tag(Ids.NBK_ADD_BITCOIN), NbkAction.AddBitcoin)
+        // What comes first is the one button, with the reason over it.
+        for ((name, button, action) in listOf(
+            Triple("no-bitcoin", Ids.NBK_ADD_BITCOIN, NbkAction.AddBitcoin), Triple("sats-first", Ids.NBK_RECEIVED_SATS, NbkAction.ReceivedSats),
+        )) {
+            val first = launch("nbk-record-card-$name").cards.record
+            rule.onNode(tag(Ids.NBK_REFUSED) and hasText(first.refusedNotice.text)).assertIsDisplayed()
+            assertEquals(name, 0, s.count(Ids.NBK_REVIEW_CARD) + s.count(Ids.NBK_CARD_NOTICE))
+            node(button).assertIsDisplayed()
+            s.tap(tag(button), action)
+        }
         launch("nbk-record-card-locked")
         assertEquals(0, s.count(Ids.NBK_REVIEW_CARD) + s.count(Ids.NBK_CARD_NAME))
         s.tap(tag(Ids.NBK_UNLOCK), NbkAction.Unlock)
@@ -221,7 +259,10 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         s.tap(tag(Ids.NBK_SENDER_PROOF), NbkAction.SetSenderProof(true))
         val first = launch("nbk-card-settings-sats-first").cards.settings
         has(first.refusedNotice.text)
+        assertEquals("the reason is said once", 1, rule.onAllNodes(hasText(first.refusedNotice.title), useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, s.count(Ids.NBK_REFUSED))
         node(Ids.NBK_RECORD_CARD).assertIsNotEnabled()
+        s.tap(tag(Ids.NBK_RECEIVED_SATS) and hasText(first.moveReceivedButton), NbkAction.ReceivedSats)
         val without = launch("nbk-card-settings-without-proof").cards.settings
         has(without.recordFirstNotice.text)
         s.tap(tag(Ids.NBK_RECORD_CARD) and hasText(without.recordFirstNotice.button), NbkAction.RecordCard(NbkWhichCard.AGAIN, NbkCardForm.HASH))
@@ -241,6 +282,7 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         val restored = launch("nbk-card-settings-after-restore")
         assertEquals(NbkSenderProof.ON_ASK_ONCE, restored.cards.settings.senderProof)
         has(restored.cards.settings.question.text)
+        assertDialogScrollsWithItsArrow()
         s.tap(tag(Ids.nbkAnswer(1)), NbkAction.AnswerCard(number, NbkCardAsk.PROOF_AFTER_RESTORE, emptyList(), NbkCardAnswer.TURN_OFF))
         launch(restored)
         s.tap(tag(Ids.nbkAnswer(0)), NbkAction.AnswerCard(number, NbkCardAsk.PROOF_AFTER_RESTORE, emptyList(), NbkCardAnswer.KEEP_ON))
@@ -248,6 +290,91 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         s.clear()
         systemBack()
         assertEquals(listOf(Action.Ui(UiAction.NavBack)), s.actions())
+    }
+
+    @Test fun receivedSatsMove() {
+        val v = launch("nbk-received-sats")
+        val r = v.cards.received
+        for (fact in listOf(r.title, r.intro, r.warning, r.stays.text, r.detail)) has(fact)
+        for (line in r.lines) { has(line.label); has(line.amount) }
+        // At this font both buttons stand at the end of the page.
+        assertLastIsFree(tag(Ids.NBK_GO_BACK))
+        sends(NbkAction.MoveReceived) { node(Ids.NBK_MOVE_RECEIVED).performTouchInput { doubleClick() } }
+        s.tapSending(tag(Ids.NBK_GO_BACK), Action.Ui(UiAction.NavBack))
+        s.tapSending(tag(Ids.NAV_BACK), Action.Ui(UiAction.NavBack))
+        s.show(v.received { it.copy(canMove = false) })
+        node(Ids.NBK_MOVE_RECEIVED).assertIsNotEnabled()
+        // A page that leaves sends nothing.
+        launch(v)
+        s.show(v.copy(leaving = true))
+        s.scrollToTheEnd()
+        s.clear()
+        node(Ids.NBK_MOVE_RECEIVED).performTouchInput { doubleClick() }
+        rule.waitForIdle()
+        assertTrue("${s.actions()}", s.actions().isEmpty())
+    }
+
+    /** An amount is one piece, beside its label or whole under it, and nothing of it is cut off. */
+    @Test fun anAmountIsNeverBroken() {
+        for (name in listOf("nbk-received-sats", "nbk-received-sats-more-steps")) {
+            val r = launch(name).cards.received
+            has(r.intro); has(r.stepsText); has(r.moveButton)
+            assertEquals(name, 3, r.lines.size)
+            for ((n, line) in r.lines.withIndex()) {
+                s.reach(tag(Ids.nbkCostLine(n)))
+                fun laidOut(text: String) = rule.onNode(hasText(text) and hasAnyAncestor(tag(Ids.nbkCostLine(n))), useUnmergedTree = true).fetchSemanticsNode()
+                val (label, amount) = laidOut(line.label) to laidOut(line.amount)
+                val found = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                amount.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(found)
+                assertEquals("$name: ${line.amount} is broken", 1, found.single().lineCount)
+                // `hasVisualOverflow` is also true of a line that was measured wider than it is drawn.
+                val drawn = found.single().getLineRight(0) - found.single().getLineLeft(0)
+                assertTrue("$name: ${line.amount} is cut off, $drawn in ${amount.size}", drawn <= amount.size.width + 1f)
+                // In its line, and not in what of it is on the screen: a long page is scrolled.
+                val row = node(Ids.nbkCostLine(n)).fetchSemanticsNode()
+                val (right, bottom) = amount.positionInRoot.x + amount.size.width to amount.positionInRoot.y + amount.size.height
+                assertTrue("$name: ${line.amount} leaves its line", right <= row.positionInRoot.x + row.size.width + 1f && bottom <= row.positionInRoot.y + row.size.height + 1f)
+                val (l, a) = label.positionInRoot to amount.positionInRoot
+                val beside = a.x >= l.x + label.size.width && a.y < l.y + label.size.height
+                assertTrue("$name: ${line.amount} at $a, ${line.label} at $l", beside || a.y >= l.y + label.size.height && a.x == l.x)
+            }
+        }
+    }
+
+    /** A box stands as far from the next one as from the sum. */
+    @Test fun theBoxesStandEquallyFarApart() {
+        val r = launch("nbk-received-sats").cards.received
+        val px = rule.density.density
+        fun box(text: String): androidx.compose.ui.semantics.SemanticsNode = rule.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode()
+        s.reach(hasText(r.detail))
+        val (sum, warning, detail) = Triple(node(Ids.NBK_COST).fetchSemanticsNode(), box(r.warning), box(r.detail))
+        // The text stands 16 dp inside its box, and the tag of the sum is on its margin.
+        val first = (warning.positionInRoot.y - 16 * px) - (sum.positionInRoot.y + sum.size.height)
+        val second = (detail.positionInRoot.y - 16 * px) - (warning.positionInRoot.y + warning.size.height + 16 * px)
+        assertEquals("between the sum and a box, and between two boxes", first, second, 1.5f)
+    }
+
+    /** Where nothing can be moved there is the reason and one way, and no button to move. */
+    @Test fun receivedSatsThatStay() {
+        for (name in listOf("too-small", "nothing")) {
+            val r = launch("nbk-received-sats-$name").cards.received
+            for (fact in listOf(r.title, r.intro, r.detail)) has(fact)
+            assertEquals(name, 0, s.count(Ids.NBK_MOVE_RECEIVED))
+            rule.onNode(tag(Ids.NBK_GO_BACK) and hasText(r.leaveButton)).assertIsDisplayed()
+            s.tapSending(tag(Ids.NBK_GO_BACK), Action.Ui(UiAction.NavBack))
+        }
+        val waits = launch("nbk-received-sats-wait-for-a-block")
+        has(waits.cards.received.refusedNotice.title); has(waits.cards.received.refusedNotice.text)
+        assertEquals(0, s.count(Ids.NBK_MOVE_RECEIVED))
+        has(launch("nbk-received-sats-not-asked").cards.received.title)
+        assertEquals("no amount and no button before the server answered", 0, s.count(Ids.NBK_MOVE_RECEIVED) + s.count(Ids.NBK_COST))
+        launch(waits.copy(notebook = s.fixture("nbk-notebook-locked").notebook).received { it.copy(name = "") })
+        s.tap(tag(Ids.NBK_UNLOCK), NbkAction.Unlock)
+        // A lost one that could still arrive is asked about before another is made.
+        val again = launch("nbk-received-sats-pay-again")
+        has(again.cards.received.payAgain.text)
+        rule.onNode(tag(Ids.nbkAnswer(1)) and hasText("Move again")).assertExists()
+        s.tap(tag(Ids.nbkAnswer(1)), NbkAction.Answer("", NbkAsk.PAY_AGAIN, NbkAnswer.PAY_AGAIN))
     }
 
     @Test fun theReviewOfACard() {

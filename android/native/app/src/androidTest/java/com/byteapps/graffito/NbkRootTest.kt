@@ -112,6 +112,7 @@ class NbkRootTest {
             "nbk-own-card" to Route.NBK_OWN_CARD, "nbk-record-card" to Route.NBK_RECORD_CARD, "nbk-card-settings" to Route.NBK_CARD_SETTINGS, "nbk-step-review" to Route.NBK_STEP_REVIEW,
             "nbk-contacts" to Route.NBK_CONTACTS, "nbk-add-contact" to Route.NBK_ADD_CONTACT, "nbk-contact" to Route.NBK_CONTACT, "nbk-compare" to Route.NBK_COMPARE,
             "nbk-note-page" to Route.NBK_NOTE_PAGE,
+            "nbk-received-sats" to Route.NBK_RECEIVED_SATS,
         )) {
             model.loadFixture(fixture)
             awaitOnly(route)
@@ -159,7 +160,7 @@ class NbkRootTest {
         for ((fixture, routes) in listOf(
             "nbk-card-settings" to listOf(Route.NBK_CARD_SETTINGS, Route.NBK_NOTEBOOK), "nbk-own-card" to listOf(Route.NBK_OWN_CARD, Route.NBK_NOTEBOOK),
             "nbk-step-review" to listOf(Route.NBK_STEP_REVIEW, Route.NBK_RECORD_CARD), "nbk-compare" to listOf(Route.NBK_COMPARE, Route.NBK_CONTACT, Route.NBK_CONTACTS, Route.NBK_LIST),
-            "nbk-add-contact" to listOf(Route.NBK_ADD_CONTACT, Route.NBK_CONTACTS),
+            "nbk-add-contact" to listOf(Route.NBK_ADD_CONTACT, Route.NBK_CONTACTS), "nbk-received-sats" to listOf(Route.NBK_RECEIVED_SATS, Route.NBK_CARD_SETTINGS),
             "nbk-note-page" to listOf(Route.NBK_NOTE_PAGE, Route.NBK_NOTEBOOK), "nbk-note-page-asks-password" to listOf(Route.NBK_NOTE_PAGE, Route.NBK_NOTEBOOK),
         )) {
             model.loadFixture(fixture)

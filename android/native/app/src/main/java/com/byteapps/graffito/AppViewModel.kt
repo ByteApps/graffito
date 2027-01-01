@@ -316,6 +316,7 @@ class AppViewModel(private val application: Application, private val options: St
             nbkContact = pick(ViewSection.NBK_CONTACT, cur?.nbkContact) { app.nbkContact() },
             nbkCompare = pick(ViewSection.NBK_COMPARE, cur?.nbkCompare) { app.nbkCompare() },
             nbkNotePage = pick(ViewSection.NBK_NOTE_PAGE, cur?.nbkNotePage) { app.nbkNotePage() },
+            nbkReceivedSats = pick(ViewSection.NBK_RECEIVED_SATS, cur?.nbkReceivedSats) { app.nbkReceivedSats() },
             applied = appliedBySection,
         )
         lastRead = fresh

@@ -864,6 +864,31 @@ fn the_words_and_a_letter_start_from_a_proven_sender() {
     assert!(c.n().note.text.is_empty());
 }
 
+/// Her chain is over since. The page of a note has no place to say why a letter cannot be private, so it
+/// leads to the page of writing, which says it and seals nothing for that card.
+#[test]
+fn a_letter_from_a_note_is_not_sealed_for_a_card_that_is_over() {
+    use NbkContactChain::*;
+    for chain in [NotRecorded, Broken, Ended] {
+        let (mut c, id) = ana_wrote(None);
+        c.reads(&id);
+        c.notes(NbkAction::AboutSender(id.clone(), true));
+        let mut people = c.app.st.keys.nbk.cards.people_for_tests();
+        people.all[0].chain = chain;
+        c.app.st.people_said(people);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        assert!(c.n().note.proven && !c.n().about.write_button.is_empty(), "{chain:?}");
+        c.app.tap(NbkAction::WriteTo(0));
+        c.app.tap(NbkAction::NoteText("Only for you".into()));
+        let w = &c.app.st.view.nbk_write;
+        assert_eq!((c.screen(), w.recipients[0].card, w.can_review), (Route::NbkWrite, NbkHasCard::HasToBeCompared, false), "{chain:?}");
+        assert!(!w.private_off.is_empty(), "{chain:?}");
+        c.app.tap(NbkAction::ReviewNote);
+        assert!(c.screen() == Route::NbkWrite && c.app.st.view.nbk_review.id.is_empty(), "{chain:?}");
+    }
+}
+
 // --- the card behind it ---
 
 /// A stranger has a card and wrote a note. It is looked at like every card that comes in.
@@ -922,8 +947,8 @@ fn every_outcome_of_a_card_behind_a_note_has_the_doubt_and_the_way_back() {
         (CardLook::OfContact(0), "It has something of the card of Ana."),
         (CardLook::Takes(0), "Words not compared."),
         (CardLook::NotAccepted(why), ""),
-        (CardLook::LookAgain, "Look at the card again."),
-        (CardLook::NotSaved(NbkNotReadable::DiskRefused), "Look at the card again."),
+        (CardLook::LookAgain, "Check the card again."),
+        (CardLook::NotSaved(NbkNotReadable::DiskRefused), "Check the card again."),
     ];
     for (look, says) in outcomes {
         c.reads(&id);
