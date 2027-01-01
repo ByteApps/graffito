@@ -1,6 +1,7 @@
 package com.byteapps.graffito.ui.screens.nbk
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +79,7 @@ import com.byteapps.graffito.ui.screens.screenMargin
 import com.byteapps.graffito.ui.successColor
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
@@ -147,6 +150,7 @@ private fun NotePage(
 
     /** How much of the page is in view, in px: less while the keyboard is up. */
     var room by remember { mutableIntStateOf(0) }
+    val scroll = rememberScrollState()
 
     ScreenScaffold(
         Route.NBK_NOTE_PAGE, "Note", onBack, compact = true,
@@ -161,7 +165,7 @@ private fun NotePage(
         },
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).onSizeChanged { room = it.height }.verticalScroll(rememberScrollState()).padding(PaddingValues(top = 8.dp, bottom = 24.dp)),
+            Modifier.fillMaxSize().padding(pad).onSizeChanged { room = it.height }.verticalScroll(scroll).padding(PaddingValues(top = 8.dp, bottom = 24.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val side = Modifier.fillMaxWidth().padding(horizontal = screenMargin())
@@ -190,7 +194,7 @@ private fun NotePage(
                     HorizontalDivider(side)
                 }
                 view.passwordState == NbkNotePassword.LOOK_AGAIN -> ClosedCard(view.passwordError, "", Icons.Filled.Warning)
-                view.passwordTitle.isNotEmpty() -> PasswordCard(view, password, opening, room = { room }, onDone = open)
+                view.passwordTitle.isNotEmpty() -> PasswordCard(view, password, opening, room = { room }, scroll = scroll, onDone = open)
                 else -> ClosedCard(
                     note.text, view.passwordText,
                     if (note.closed == NbkClosed.DAMAGED || note.closed == NbkClosed.NOT_FOR_US) Icons.Filled.Warning else Icons.Filled.Lock,
@@ -338,26 +342,31 @@ private fun ClosedCard(title: String, text: String, icon: ImageVector) = NbkOutl
  * leaves less [room]. Where they do not fit, the field is at the top of the room and the error goes on below it.
  */
 @Composable
-private fun KeptInView(error: String, room: () -> Int, field: @Composable () -> Unit) {
+private fun KeptInView(error: String, room: () -> Int, scroll: ScrollState, field: @Composable () -> Unit) {
     val view = remember { BringIntoViewRequester() }
     var height by remember { mutableIntStateOf(0) }
     var entered by remember { mutableStateOf(false) }
+    // No higher than the room: of something higher, the end could be brought into view.
+    val once = suspend { view.bringIntoView(Rect(0f, 0f, 1f, minOf(height, room()).toFloat())) }
     val bring = suspend {
-        withFrameNanos {} // Measured with what it says now.
-        // No higher than the room: of something higher, the end could be brought into view.
-        view.bringIntoView(Rect(0f, 0f, 1f, minOf(height, room()).toFloat()))
+        once()
+        // While the keyboard takes room, the page also follows the field by itself, and can go past the top of one that is higher than the room.
+        withFrameNanos {}
+        snapshotFlow { scroll.isScrollInProgress }.first { !it }
+        once()
     }
-    LaunchedEffect(error) { if (error.isNotEmpty()) bring() }
-    LaunchedEffect(entered, room()) { if (entered) bring() }
+    // With the height as a key: a field that was just drawn is not measured yet, and an error makes it higher.
+    LaunchedEffect(error, height) { if (error.isNotEmpty() && height > 0) bring() }
+    LaunchedEffect(entered, room(), height) { if (entered && height > 0) bring() }
     Box(Modifier.bringIntoViewRequester(view).onSizeChanged { height = it.height }.onFocusChanged { entered = it.hasFocus }) { field() }
 }
 
 /** The field for the password. While a try runs there is none: what was typed is gone, and the shell says what it does. */
 @Composable
-private fun PasswordCard(view: NbkNoteView, password: NbkSecretField, opening: Boolean, room: () -> Int, onDone: () -> Unit) = NbkOutlined {
+private fun PasswordCard(view: NbkNoteView, password: NbkSecretField, opening: Boolean, room: () -> Int, scroll: ScrollState, onDone: () -> Unit) = NbkOutlined {
     NbkIconLine(Icons.Filled.Lock, if (opening) "Opening…" else view.passwordTitle, MaterialTheme.typography.titleMedium, Modifier.semantics(mergeDescendants = true) { heading() })
     if (!opening) {
-        KeptInView(view.passwordError, room) {
+        KeptInView(view.passwordError, room, scroll) {
             NbkPasswordField(
                 password, "Password", Ids.NBK_NOTE_PASSWORD, last = true, error = view.passwordError, errorIsNews = true,
                 // Too little memory says nothing against what was typed.

@@ -1,5 +1,6 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
@@ -239,6 +241,8 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
     @Test fun theFieldIsInViewWithTheKeyboardAndTheReason() {
         val before = TestEnv.getSetting("secure", "show_ime_with_hard_keyboard")
         TestEnv.shell("settings put secure show_ime_with_hard_keyboard 1")
+        // All four are looked at before one is complained of.
+        val wrong = mutableListOf<String>()
         try {
             for (name in listOf("wrong-password", "no-memory")) for (inUse in listOf(true, false)) {
                 val what = "$name, ${if (inUse) "in use" else "entered again"}"
@@ -251,44 +255,51 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
                     s.hideKeyboard()
                 }
                 s.show(failed)
-                fieldIsInView("$what, as it comes", failed.note.passwordError)
+                wrong += fieldIsInView("$what, as it comes", failed.note.passwordError)
                 if (!inUse) node(Ids.NBK_NOTE_PASSWORD).settledClick(rule)
                 s.awaitKeyboard()
-                fieldIsInView("$what, keyboard up", failed.note.passwordError)
-                TestEnv.screenshot("nbk-note-page-$name-keyboard-${if (inUse) "in-use" else "entered"}")
+                wrong += fieldIsInView("$what, keyboard up", failed.note.passwordError)
+                TestEnv.screenshot("nbk-note-page-$name-keyboard-${if (inUse) "in-use" else "entered"}.png")
                 typePassword(typed)
                 assertEquals(what, typed, inField())
-                fieldIsInView("$what, typed", failed.note.passwordError)
+                wrong += fieldIsInView("$what, typed", failed.note.passwordError)
                 // The end of the reason, with the keyboard still up.
-                s.scrollToTheEnd()
+                fun end() = rule.onNode(reason(failed.note.passwordError), useUnmergedTree = true).fetchSemanticsNode().let { it.positionInRoot.y + it.size.height }
                 val page = pageBounds()
-                val end = rule.onNode(reason(failed.note.passwordError), useUnmergedTree = true).fetchSemanticsNode().let { it.positionInWindow.y + it.size.height }
-                assertTrue("$what: the reason ends at $end, the page is $page", end <= page.bottom + 1.5f)
+                val missing = maxOf(0f, end() - page.bottom)
+                rule.onNode(thePage).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, missing) }
+                rule.waitForIdle()
+                val end = end()
+                if (end > page.bottom + 1.5f) wrong += "$what: the reason ends at $end, the page is $page"
             }
         } finally {
             TestEnv.restoreSetting("secure", "show_ime_with_hard_keyboard", before)
         }
+        assertEquals(emptyList<String>(), wrong)
     }
 
     private val isNews = androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
     /** Why a try failed, at the field. */
     private fun reason(error: String) = hasText(error) and hasAnyAncestor(hasTestTag(Ids.NBK_PASSWORD_ERROR)) and hasAnyAncestor(hasTestTag(Ids.NBK_NOTE_PASSWORD))
-    private fun pageBounds() = rule.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(Ids.NBK_NOTE_PASSWORD)))
-        .fetchSemanticsNode().boundsInWindow
+    private val thePage = androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(Ids.NBK_NOTE_PASSWORD))
+    /** In the root, as all that is compared with it: with the keyboard up, Android also moves the whole window. */
+    private fun pageBounds() = rule.onNode(thePage).fetchSemanticsNode().boundsInRoot
 
     /** The field down to where the reason begins, which is a part of its node. */
-    private fun fieldIsInView(what: String, error: String) {
+    private fun fieldIsInView(what: String, error: String): List<String> {
         rule.waitForIdle()
         val page = pageBounds()
-        val bar = node(Ids.NBK_OPEN_WITH_PASSWORD).fetchSemanticsNode().positionInWindow.y
-        val top = node(Ids.NBK_NOTE_PASSWORD).fetchSemanticsNode().positionInWindow.y
+        val bar = node(Ids.NBK_OPEN_WITH_PASSWORD).fetchSemanticsNode().positionInRoot.y
+        val top = node(Ids.NBK_NOTE_PASSWORD).fetchSemanticsNode().positionInRoot.y
         val why = rule.onNode(reason(error), useUnmergedTree = true).fetchSemanticsNode()
-        val begins = why.positionInWindow.y
+        val begins = why.positionInRoot.y
         val at = "$what: the field is $top to $begins, the reason ends at ${begins + why.size.height}, the page is ${page.top} to ${page.bottom}, the bar begins at $bar"
         android.util.Log.i("NbkNoteScreenTest", at)
-        assertTrue(at, top >= page.top - 1.5f && begins <= page.bottom + 1.5f && begins <= bar)
-        // All of the reason, or the field as high as it goes.
-        assertTrue("more of the reason fits: $at", begins + why.size.height <= page.bottom + 1.5f || top <= page.top + 1.5f)
+        return listOfNotNull(
+            at.takeUnless { top >= page.top - 1.5f && begins <= page.bottom + 1.5f && begins <= bar },
+            // All of the reason, or the field as high as it goes.
+            "more of the reason fits: $at".takeUnless { begins + why.size.height <= page.bottom + 1.5f || top <= page.top + 1.5f },
+        )
     }
 
     /** What the view has is never put into the field, and what was typed is in nothing that Android saves. */
