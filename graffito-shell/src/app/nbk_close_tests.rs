@@ -1066,6 +1066,8 @@ fn a_lost_move_is_asked_about_as_a_move() {
             c.until("all is done", Case::still);
             c.server.takes(Takes::Yes);
             c.goes_home();
+            // The look that offers it begins after the answer: nothing ran yet when the page said so.
+            c.until("it is offered", |c| c.page().waiting.iter().any(|w| w.id == moved && w.give_up == NbkGiveUp::Offered) && c.still());
             c.does(NbkAction::GiveUp(moved.clone()));
             assert_eq!(c.lost().len(), 1, "{:?}", c.page().waiting);
             c.does(NbkAction::ToldOfLost(vec![moved]));
