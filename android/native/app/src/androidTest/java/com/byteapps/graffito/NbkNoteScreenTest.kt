@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -214,18 +215,80 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
         assertFalse("still drawn", has(typed))
     }
 
-    /** At this font the field comes before what is said of the sender, and why a try failed also stands over the button. */
+    /** At this font the field comes before what is said of the sender, and why a try failed stands at the field and nowhere else. */
     @Test fun theFieldComesFirstAtALargeFont() {
         for (name in listOf("asks-password", "wrong-password", "no-memory")) {
             val v = launch("nbk-note-page-$name").note
             fun top(t: String) = node(t).fetchSemanticsNode().positionInRoot.y
             assertTrue(name, top(Ids.NBK_NOTE_PASSWORD) < top(Ids.NBK_SENDER_TEXT))
             val error = v.passwordError
-            assertEquals(name, if (error.isEmpty()) 0 else 1, s.count(Ids.NBK_PASSWORD_ERROR))
-            if (error.isNotEmpty()) rule.onNode(tag(Ids.NBK_PASSWORD_ERROR) and hasText(error)).assertIsDisplayed()
+            assertEquals(name, if (error.isEmpty()) 0 else 1, rule.onAllNodes(tag(Ids.NBK_PASSWORD_ERROR) and isNews, useUnmergedTree = true).fetchSemanticsNodes().size)
+            if (error.isNotEmpty()) {
+                assertEquals(name, 1, rule.onAllNodes(hasText(error), useUnmergedTree = true).fetchSemanticsNodes().size)
+                rule.onNode(reason(error), useUnmergedTree = true).assertIsDisplayed()
+            }
             // Too little memory says nothing against what was typed.
             assertEquals(name, name == "wrong-password", SemanticsProperties.Error in node(Ids.NBK_NOTE_PASSWORD).fetchSemanticsNode().config)
         }
+    }
+
+    /**
+     * With the keyboard up and the reason of a failed try there, the whole field is in view over the bar, with as much of the reason as there is room
+     * for, and the rest can be scrolled to. Once the reason comes while the field is being used, and once before the field is entered again.
+     */
+    @Test fun theFieldIsInViewWithTheKeyboardAndTheReason() {
+        val before = TestEnv.getSetting("secure", "show_ime_with_hard_keyboard")
+        TestEnv.shell("settings put secure show_ime_with_hard_keyboard 1")
+        try {
+            for (name in listOf("wrong-password", "no-memory")) for (inUse in listOf(true, false)) {
+                val what = "$name, ${if (inUse) "in use" else "entered again"}"
+                val v = launch("nbk-note-page-asks-password")
+                val failed = v.copy(note = s.fixture("nbk-note-page-$name").note.copy(note = v.note.note))
+                node(Ids.NBK_NOTE_PASSWORD).settledClick(rule)
+                s.awaitKeyboard()
+                if (!inUse) {
+                    s.show(v.copy(note = s.fixture("nbk-note-page-opening").note.copy(note = v.note.note)))
+                    s.hideKeyboard()
+                }
+                s.show(failed)
+                fieldIsInView("$what, as it comes", failed.note.passwordError)
+                if (!inUse) node(Ids.NBK_NOTE_PASSWORD).settledClick(rule)
+                s.awaitKeyboard()
+                fieldIsInView("$what, keyboard up", failed.note.passwordError)
+                TestEnv.screenshot("nbk-note-page-$name-keyboard-${if (inUse) "in-use" else "entered"}")
+                typePassword(typed)
+                assertEquals(what, typed, inField())
+                fieldIsInView("$what, typed", failed.note.passwordError)
+                // The end of the reason, with the keyboard still up.
+                s.scrollToTheEnd()
+                val page = pageBounds()
+                val end = rule.onNode(reason(failed.note.passwordError), useUnmergedTree = true).fetchSemanticsNode().let { it.positionInWindow.y + it.size.height }
+                assertTrue("$what: the reason ends at $end, the page is $page", end <= page.bottom + 1.5f)
+            }
+        } finally {
+            TestEnv.restoreSetting("secure", "show_ime_with_hard_keyboard", before)
+        }
+    }
+
+    private val isNews = androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
+    /** Why a try failed, at the field. */
+    private fun reason(error: String) = hasText(error) and hasAnyAncestor(hasTestTag(Ids.NBK_PASSWORD_ERROR)) and hasAnyAncestor(hasTestTag(Ids.NBK_NOTE_PASSWORD))
+    private fun pageBounds() = rule.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(Ids.NBK_NOTE_PASSWORD)))
+        .fetchSemanticsNode().boundsInWindow
+
+    /** The field down to where the reason begins, which is a part of its node. */
+    private fun fieldIsInView(what: String, error: String) {
+        rule.waitForIdle()
+        val page = pageBounds()
+        val bar = node(Ids.NBK_OPEN_WITH_PASSWORD).fetchSemanticsNode().positionInWindow.y
+        val top = node(Ids.NBK_NOTE_PASSWORD).fetchSemanticsNode().positionInWindow.y
+        val why = rule.onNode(reason(error), useUnmergedTree = true).fetchSemanticsNode()
+        val begins = why.positionInWindow.y
+        val at = "$what: the field is $top to $begins, the reason ends at ${begins + why.size.height}, the page is ${page.top} to ${page.bottom}, the bar begins at $bar"
+        android.util.Log.i("NbkNoteScreenTest", at)
+        assertTrue(at, top >= page.top - 1.5f && begins <= page.bottom + 1.5f && begins <= bar)
+        // All of the reason, or the field as high as it goes.
+        assertTrue("more of the reason fits: $at", begins + why.size.height <= page.bottom + 1.5f || top <= page.top + 1.5f)
     }
 
     /** What the view has is never put into the field, and what was typed is in nothing that Android saves. */
@@ -235,11 +298,10 @@ class NbkNoteScreenTest : NbkLargeFontTest() {
             assertEquals(name, "", inField())
             typePassword(typed)
             assertEquals("the field takes what is typed", typed, inField())
+            // It comes at its own time, and the page brings the field into view then: not after the scroll was read.
             s.hideKeyboard()
             s.scrollToTheEnd()
-            // The page, and not the text in the bar, which scrolls too where there is little room.
-            val page = androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(Ids.NBK_NOTE_PASSWORD))
-            val scrolled = rule.onNode(page).fetchSemanticsNode()
+            val scrolled = rule.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNode()
                 .config[SemanticsProperties.VerticalScrollAxisRange].value().toInt()
             val saved = s.rotate()
             // What is saved is seen here: how far the page was scrolled.

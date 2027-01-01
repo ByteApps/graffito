@@ -161,6 +161,22 @@ class NbkScreen(private val rule: ComposeTestRule) {
         rule.waitForIdle()
     }
 
+    /** Waits until the keyboard is up for the field that was entered, and stands still. Needs `show_ime_with_hard_keyboard`. */
+    fun awaitKeyboard() {
+        var last = -1
+        rule.waitUntil(15_000) {
+            var ime = 0
+            var window = 0
+            scenario!!.onActivity {
+                androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).show(androidx.core.view.WindowInsetsCompat.Type.ime())
+                ime = androidx.core.view.ViewCompat.getRootWindowInsets(it.window.decorView)?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: 0
+                window = it.window.decorView.height
+            }
+            (ime > window * 0.3 && ime == last).also { last = ime; if (!it) Thread.sleep(250) }
+        }
+        rule.waitForIdle()
+    }
+
     /** The app goes out of sight, and comes back. */
     fun leaveTheApp() {
         scenario!!.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
