@@ -33,7 +33,7 @@ fn card(number: usize) -> Card {
 }
 
 fn ana(number: usize) -> Person {
-    Person { number: 1, name: "Ana".into(), card: Some(card(number)), to_compare: false, to_ask: false }
+    Person { number: 1, name: "Ana".into(), card: Some(card(number)), hash: [number as u8; 32], to_compare: false, to_ask: false }
 }
 
 fn txid(tx: &bitcoin::Transaction) -> String {
@@ -432,12 +432,17 @@ fn a_review_that_comes_too_late_is_dropped() {
 /// Sealed for the card, with the name on the review, and only as long as that is the card.
 #[test]
 fn a_note_to_a_contact_goes_with_the_card_that_it_was_reviewed_with() {
-    let mut c = writing();
-    c.app.st.keys.nbk.write.people = vec![ana(0), Person { number: 2, name: "Ben".into(), card: Some(card(1)), to_compare: true, to_ask: false }];
+    let mut c = super::cards::knows_ana();
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::Refresh); // nothing new is said of her after this
+    c.does(NbkAction::WriteNote);
+    let in_use = c.app.st.keys.nbk.write.people[0].clone();
+    let other = Person { number: 0, ..ana(1) };
+    c.app.st.keys.nbk.write.people = vec![other.clone(), Person { number: 2, name: "Ben".into(), to_compare: true, ..ana(1) }];
     c.app.tap(NbkAction::AddContact(9)); // nobody
     assert!(c.w().recipients.is_empty());
-    c.app.tap(NbkAction::AddContact(1));
-    c.app.tap(NbkAction::AddContact(1));
+    c.app.tap(NbkAction::AddContact(0));
+    c.app.tap(NbkAction::AddContact(0));
     assert_eq!((c.w().recipients.len(), c.w().readers), (1, NbkReaders::Contacts));
     c.types(TEXT);
     let first = c.prices();
@@ -450,7 +455,7 @@ fn a_note_to_a_contact_goes_with_the_card_that_it_was_reviewed_with() {
     assert_eq!((r.costs.fee, r.costs.to_recipients), (Some(first), Some(294)));
 
     // The card is another one before the tap.
-    c.app.st.keys.nbk.write.people[0] = ana(1);
+    c.app.st.keys.nbk.write.people[0] = in_use.clone();
     c.app.tap(NbkAction::Send(r.id.clone()));
     assert_eq!((c.at(), c.r().refused.clone(), c.r().can_send), (Route::NbkReview, Some(NbkRefused::LookAgain), false));
     c.app.tap(NbkAction::Send(r.id));
@@ -461,12 +466,12 @@ fn a_note_to_a_contact_goes_with_the_card_that_it_was_reviewed_with() {
     c.app.tap(NbkAction::FeeRate(2_000));
     c.until("ready", |c| c.w().can_review && c.still());
     c.waits_with_the_keys(NbkAction::ReviewNote);
-    c.app.st.keys.nbk.write.people[0] = ana(0);
+    c.app.st.keys.nbk.write.people[0] = other;
     c.server.holds(None);
     c.until("the review", |c| !c.r().id.is_empty());
     c.app.tap(NbkAction::Send(c.r().id.clone()));
     assert_eq!((c.at(), c.r().refused.clone()), (Route::NbkReview, Some(NbkRefused::LookAgain)));
-    c.app.st.keys.nbk.write.people[0] = ana(1);
+    c.app.st.keys.nbk.write.people[0] = in_use.clone();
     c.until("the address is free", |c| c.taken() == 0);
     c.back();
     // Or it has to be compared: then there is none.
@@ -478,7 +483,7 @@ fn a_note_to_a_contact_goes_with_the_card_that_it_was_reviewed_with() {
     c.app.tap(NbkAction::FeeRate(2_000));
     c.reviews();
     c.sends();
-    let paid = bitcoin::ScriptBuf::from_bytes(card(1).mailbox_script());
+    let paid = bitcoin::ScriptBuf::from_bytes(in_use.card.unwrap().mailbox_script());
     assert!(c.server.sent()[0].output.iter().any(|output| output.script_pubkey == paid));
 }
 
@@ -516,7 +521,9 @@ fn costs_with_and_without_the_card(record: app_core::notebook_cards::RecordAs<'_
     if c.page().waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded) {
         c.does(NbkAction::NameCard("Mia".into()));
     }
-    c.app.st.keys.nbk.write.people = vec![ana(0)];
+    c.meets_ana();
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
     let of_the_page = |view: &NbkWriteView| (view.costs.fee.unwrap(), view.costs.total.unwrap(), view.costs.stays.unwrap());
     let in_small = |costs: &NbkCosts| costs.lines.iter().map(|line| line.detail.clone()).collect::<Vec<_>>();
     let mut fees = Vec::new();
@@ -524,7 +531,7 @@ fn costs_with_and_without_the_card(record: app_core::notebook_cards::RecordAs<'_
         c.does(NbkAction::WriteNote);
         c.types(&"a".repeat(100));
         c.app.tap(NbkAction::FeeRate(2_000));
-        c.app.tap(NbkAction::AddContact(1));
+        c.app.tap(NbkAction::AddContact(0));
         c.until("the offer", |c| matches!(c.w().bring_card, NbkBringCard::Offered { extra: Some(1..) }) && c.still());
         let NbkBringCard::Offered { extra: Some(extra) } = c.w().bring_card else { panic!() };
         let without = of_the_page(c.w());
@@ -572,13 +579,15 @@ fn the_note_after_one_that_brings_a_key_costs_less() {
     if c.page().waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded) {
         c.does(NbkAction::NameCard("Mia".into()));
     }
-    c.app.st.keys.nbk.write.people = vec![ana(0)];
+    c.meets_ana();
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
     let mut fees = Vec::new();
     for (n, (with_card, brings_key)) in [(false, true), (false, false), (true, true), (false, false)].into_iter().enumerate() {
         c.does(NbkAction::WriteNote);
         c.types(&"a".repeat(100));
         c.app.tap(NbkAction::FeeRate(2_000));
-        c.app.tap(NbkAction::AddContact(1));
+        c.app.tap(NbkAction::AddContact(0));
         c.until("the offer", |c| matches!(c.w().bring_card, NbkBringCard::Offered { .. }) && c.still());
         c.app.tap(NbkAction::BringCard(with_card));
         c.reviews();
@@ -608,12 +617,14 @@ fn the_own_card_goes_along_only_when_the_owner_wants_it() {
     if c.page().waits_for.iter().any(|w| w.why == NbkWhy::CardNameNeeded) {
         c.does(NbkAction::NameCard("Mia".into()));
     }
-    c.app.st.keys.nbk.write.people = vec![ana(0)];
+    c.meets_ana();
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
     c.does(NbkAction::WriteNote);
     c.types(TEXT);
     c.prices();
     assert_eq!(c.w().bring_card, NbkBringCard::NotOffered, "it is for nobody else");
-    c.app.tap(NbkAction::AddContact(1));
+    c.app.tap(NbkAction::AddContact(0));
     c.until("the offer", |c| matches!(c.w().bring_card, NbkBringCard::Offered { extra: Some(1..) }));
     let without = c.prices();
     let NbkBringCard::Offered { extra: Some(extra) } = c.w().bring_card else { panic!() };

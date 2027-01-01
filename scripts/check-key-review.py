@@ -658,9 +658,10 @@ KEY_NAMES_RS = (
     "from_bip86", "entropy_to_indices", "entropy_to_mnemonic", "mnemonic_to_seed", "Xprv", "to_xprv", "derive_hardened",
     "derive_path", "seed_mnemonic", "seed_master", "derive_leaf", "derive_spending_leaf", "taproot_tweak_seckey",
     "MlKemSecret",
-    # app_core::notebook_store::Contacts and graffito-shell's nbk_people.rs: a card is accepted or called compared
+    # app_core::notebook_store::Contacts and graffito-shell's nbk_people.rs: a card is accepted, or called
+    # compared or an own one, nothing more is sealed for it, and the file of the contacts is written
     # (`Contacts::accept` is matched with its context in KEY_CALL_TERMS_RS)
-    "code_was_compared", "people_say", "accept_card",
+    "code_was_compared", "people_say", "accept_card", "write_contacts", "by_hand", "set_over", "set_not_recorded", "set_mine",
     # notes_core::note_format::self_note
     "SelfNoteKey", "seal_self_note", "open_self_note", "PrivateText",
     # notes_core::note_format::xwing, own_cards, contact_note, inner, sender
@@ -2211,6 +2212,12 @@ def self_test():
                     ("    let id = contacts .accept(asks, name, false)?;", "contacts .accept("),
                     ("    let f = Contacts::accept;", "Contacts::accept"),
                     ("    let f = <Contacts>::accept;", "Contacts>::accept"),
+                    ("    files.write_contacts(&key, slot, &next)?;", "write_contacts"),
+                    ("    let key = ContactsKey::from_key(m, net)?;", "ContactsKey"),
+                    ("    asks.by_hand(all)?;", "by_hand"),
+                    ("    contact.set_over(Over::Broken);", "set_over"),
+                    ("    contact.set_not_recorded();", "set_not_recorded"),
+                    ("    let f = Contacts::set_mine;", "set_mine"),
                     ("    boot_keys::r#unlock_saved(ctx, st.asks_to_unlock());", "boot_keys")):
                 n, out = with_line(line)
                 expect("driver: %r is a problem, as %r" % (line.strip(), term),

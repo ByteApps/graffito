@@ -648,7 +648,7 @@ pub fn text_missing(what: &NbkWhat, of: &NbkReviewOf, from: NbkTextFrom) -> Stri
     let why = if password { "It is locked with its password, which Graffito does not keep." } else { "It could not be opened again." };
     match of {
         NbkReviewOf::NewNote => "The text could not be read back, so this note cannot be sent.".into(),
-        // Where it can be read is said when a note can be opened (`NbkAction::OpenNote` does nothing yet).
+        // Where it can be read is said when the apps draw the page of one note (`Route::NbkNotePage`).
         NbkReviewOf::SendAgain { .. } | NbkReviewOf::HigherFee { .. } => {
             format!("The text is not shown here. {why} It is the same text as before.")
         }

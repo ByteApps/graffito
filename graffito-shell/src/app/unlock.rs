@@ -76,6 +76,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             // before is there any more, so `Send` then sends nothing.
             | NbkAction::ReviewNote | NbkAction::Send(_) | NbkAction::SendAgain(_)
             | NbkAction::ReviewCard | NbkAction::SendStep(_) | NbkAction::ReviewClose | NbkAction::MoveReceived
+            // They open a note, or write in the book of its notebook.
+            | NbkAction::OpenWithPassword(..) | NbkAction::MarkVerified(..) | NbkAction::MarkFrom(..) | NbkAction::Unmark(_)
             // They read the own card, or write in the book.
             | NbkAction::OwnCard | NbkAction::ReceivedSats | NbkAction::SaveCardFile | NbkAction::SetSenderProof(_) | NbkAction::AnswerCard(..)) => st.keys.nbk.is_on() && st.ident.as_ref().is_some_and(|i| !i.is_watch()),
         Action::AccountPicker(AccountPickerAction::AccountsPage(_)) => other_accounts,
@@ -150,10 +152,8 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | NbkAction::OpenContact(_) | NbkAction::SaveContactName(_) | NbkAction::RemoveContact(_)
             | NbkAction::CompareWords(_) | NbkAction::WordsSaid(..) | NbkAction::AnswerContact(..)
             | NbkAction::WriteTo(_) | NbkAction::OpenNote(_) | NbkAction::AboutSender(..)
-            | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..) | NbkAction::MarkVerified(..)
-            | NbkAction::MarkFrom(..) | NbkAction::Unmark(_) | NbkAction::CloseNotebook
-            | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_) | NbkAction::AllBitcoin
-            | NbkAction::OpenWithPassword(..))
+            | NbkAction::LookAtSenderCard(_) | NbkAction::PickSender(..) | NbkAction::CloseNotebook
+            | NbkAction::CloseToNotebook(_) | NbkAction::CloseToAddress(_) | NbkAction::AllBitcoin)
         | Action::Modals(ModalsAction::ContactPqFile | ModalsAction::PqCopyPrivate | ModalsAction::PqSavePrivate
             | ModalsAction::PqReplaceCancel | ModalsAction::PqImportedRevealPrivate | ModalsAction::PqImportedCopyPrivate
             | ModalsAction::ActBumpRateChanged(_) | ModalsAction::SaveRename(_) | ModalsAction::RemoveContact(_)
@@ -229,6 +229,15 @@ fn pays_without_notebook(a: &Action) -> bool {
     )
 }
 
+/// The password of a note is of no use after the prompt, since the note has to be found again first: it
+/// is wiped here, and the owner types it once more (`password_after_lock`).
+fn without_password(a: Action) -> Action {
+    match a {
+        Action::Nbk(NbkAction::OpenWithPassword(id, _)) => Action::Nbk(NbkAction::OpenWithPassword(id, Default::default())),
+        a => a,
+    }
+}
+
 impl State {
     /// The mark an answer of the key store is measured against.
     pub(in crate::app) fn unlock_mark(&self) -> UnlockAsked {
@@ -272,7 +281,7 @@ impl State {
 
     fn wait_for_key(&mut self, a: Action, quantum: bool, line: &str) {
         self.keys.pending_unlock = Some(PendingUnlock {
-            action: Some(a),
+            action: Some(without_password(a)),
             route: self.view.ui.screen,
             modals: dialogs(&self.view),
             network: self.network,
@@ -691,5 +700,12 @@ impl State {
         if let Some(a) = self.keys.pending_unlock.take_if(|p| p.quantum).and_then(|p| p.action) {
             self.discard_waiting(a, crate::copy::UNLOCK_CANCELLED);
         }
+    }
+}
+
+#[cfg(test)]
+impl PendingUnlock {
+    pub(in crate::app) fn waiting(&self) -> Option<&Action> {
+        self.action.as_ref()
     }
 }

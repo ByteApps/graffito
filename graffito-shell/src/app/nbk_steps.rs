@@ -264,7 +264,7 @@ impl Open {
             };
             let view = NbkStepReviewView::of(page(&made, beside), None, arrives(&made));
             let proof = good_book(held)?.1.proof().is_on();
-            held.ready = Some(Ready { turn: wanted.turn, made: Made::Note(made), proof, agreed: wanted.agreed.clone() });
+            held.ready = Some(Ready { turn: wanted.turn, made: Made::Note(made), proof, agreed: wanted.agreed.clone(), cards: Vec::new() });
             Ok(Ok(view))
         })
     }

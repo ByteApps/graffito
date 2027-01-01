@@ -469,7 +469,7 @@ fn sent_by(place: usize, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: Nb
 
 /// `behind`: of an unknown sender only.
 fn about(address: &str, proven: Option<&str>, behind: NbkCardBehind) -> NbkAboutSender {
-    let (behind_text, behind_button) = text::card_behind(behind);
+    let (behind_text, behind_button) = text::card_behind(behind, None);
     NbkAboutSender {
         open: true,
         address: Some(address.into()),

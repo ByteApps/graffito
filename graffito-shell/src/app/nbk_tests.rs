@@ -1477,7 +1477,7 @@ fn what_a_node_says_before_a_scan() {
     let cell = SeedCell::default();
     cell.set(PHRASE.to_string().into(), SeedOrigin::KeyStore);
     let about = About { phrase: "73c5da0a".into(), network: Network::Regtest };
-    let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()));
+    let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()), Default::default());
     let net = open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap();
     fn node<'a>(net: &'a ChainClient<AnyTransport>, watch: &'a dyn Fn(&[&Notebook]) -> Result<(), NotWatched>) -> super::super::nbk_work::Server<'a> {
         super::super::nbk_work::Server { net, watch, searches: &|| false, searched_whole: &|_| Ok(true), no_index: &|| None, height: &|| None, own_node: true, chosen: true }

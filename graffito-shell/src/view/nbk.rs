@@ -379,7 +379,7 @@ impl NbkNote {
     }
 
     /// See [`NbkView::name_server`]. Only the reason at the end: a name stays as it is.
-    fn name_server(&mut self, own_node: bool) {
+    pub fn name_server(&mut self, own_node: bool) {
         let why = text::why_not_sure(self.not_sure);
         for said in [&mut self.from_detail, &mut self.row_detail] {
             if let Some(before) = said.strip_suffix(why) {

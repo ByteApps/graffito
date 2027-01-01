@@ -2258,6 +2258,65 @@ fn a_card_whose_block_goes_is_taken_again() {
     assert_eq!((state.contacts[0].chain, state.contacts[0].taken.len()), (ContactChain::NotRecorded, 0));
 }
 
+/// The card in use is gone, and the one that the chain has instead is refused. So the gone one stays in
+/// use, and it is remembered that it is not there, until a server has it there again.
+#[test]
+fn a_gone_card_stays_gone_while_the_one_instead_is_refused() {
+    let mut world = World::new();
+    let first = world.records(ANA, Some((200, 1)), &card(ANA, 0, true), true);
+    let ana = world.placed(ANA, 0, &first);
+    let mut before = world.clone();
+    let mut before_other = world.clone();
+    let gone = before.records(ANA, Some((205, 1)), &card(ANA, 1, true), true);
+    let gone = before.placed(ANA, 1, &gone);
+    // Another card than the one that comes instead: that one has keys that are new for the contact.
+    let gone_other = before_other.records(ANA, Some((205, 1)), &card(ANA, 2, true), true);
+    let gone_other = before_other.placed(ANA, 2, &gone_other);
+    world.public(ANA, Some((205, 1)), &[], "instead of it");
+    let again = world.records(ANA, Some((206, 1)), &card(ANA, 1, true), true);
+    let again = world.placed(ANA, 1, &again);
+    let copy = world.records(CY, Some((207, 1)), &card(ANA, 1, true), true);
+    let copy = PlacedCard { card: again.card.clone(), origin: world.tx(&copy).inputs()[0].spends, carrier: copy };
+    let mut broken = world.clone();
+    let coin = broken.newest(ANA);
+    broken.moves(ANA, Some((208, 1)), &coin);
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Case { Taken, StoppedBefore, OfAnother, Broken }
+    use crate::notebook_cards::Over;
+    for case in [Case::Taken, Case::StoppedBefore, Case::OfAnother, Case::Broken] {
+        for saved in [false, true] {
+            let (gone, before) = if case == Case::OfAnother { (&gone_other, &before_other) } else { (&gone, &before) };
+            let mut app = App::new(BO).knows(7, &[(&ana, true), (gone, false)]);
+            if matches!(case, Case::StoppedBefore | Case::Broken) {
+                app.contacts[0].trust = serde_json::from_str(r#"{"stopped":true}"#).unwrap();
+            }
+            if case == Case::OfAnother {
+                app = app.knows(8, &[(&copy, true)]);
+            }
+            if saved {
+                app.contacts[0].set_not_recorded();
+            }
+            let state = app.sees(if case == Case::Broken { &broken } else { &world });
+            let mut contacts = app.contacts.clone();
+            state.take_over(&mut contacts).unwrap();
+            let (found, now) = (&state.contacts[0], &contacts[0]);
+            if case == Case::Taken {
+                assert!(found.taken == [again.clone()] && !now.is_not_recorded(), "{saved}");
+                continue;
+            }
+            assert!(found.taken.is_empty() && found.not_taken.is_some() && now.cards.len() == 2, "{case:?} {saved}");
+            assert!(now.is_not_recorded(), "{case:?} {saved}: private notes would be sealed for a card that is not there");
+            let over = (case == Case::Broken).then_some(Over::Broken);
+            let chain = if over.is_some() { ContactChain::Broken } else { ContactChain::NotRecorded };
+            assert_eq!((now.chain_is_over(), found.chain), (over, chain), "{case:?} {saved}");
+            // The block with it is there again.
+            app.contacts = contacts;
+            app.sees(before).take_over(&mut app.contacts).unwrap();
+            assert!(!app.contacts[0].is_not_recorded(), "{case:?} {saved}");
+        }
+    }
+}
+
 /// Every card from before one that the user took by hand proves only what stands before that
 /// one, also those that were replaced without asking, and before each further one taken by
 /// hand. The places are those of the vectors.

@@ -766,6 +766,7 @@ struct SeenContact {
     cards: Vec<(CardHash, Txid)>,
     stopped: bool,
     over: Option<Over>,
+    not_recorded: bool,
 }
 
 impl Seen {
@@ -775,6 +776,7 @@ impl Seen {
             cards: contact.cards.iter().map(|held| hash_and_place(&held.card)).collect(),
             stopped: contact.trust.stopped,
             over: contact.trust.over,
+            not_recorded: contact.trust.not_recorded,
         };
         Seen(contacts.iter().map(seen).collect())
     }
@@ -805,6 +807,8 @@ pub struct Takes {
     stops: bool,
     /// The chain is over after these.
     over: Option<Over>,
+    /// Whether the transaction of the card has it, if a server said so.
+    is_there: Option<bool>,
     of: Seen,
 }
 
@@ -820,14 +824,14 @@ impl Takes {
     }
 
     /// In order. The last one is the newest. There can be none: then [`Self::put`] only remembers
-    /// that the next one was not accepted, or that the chain is over.
+    /// that the next one was not accepted, that the chain is over, or whether the card is there.
     pub fn cards(&self) -> &[PlacedCard] {
         &self.cards
     }
 
     pub fn put(self, contacts: &mut [Contact]) -> Result<(), Late> {
         let contact = same_as_before(contacts, &self.of, self.contact)?;
-        contact.take(self.cards, self.stops, self.over);
+        contact.take(self.cards, self.stops, self.over, self.is_there);
         Ok(())
     }
 }
@@ -915,7 +919,7 @@ impl Asks {
         match self.whose {
             For::Contact(number) => {
                 let contact = same_as_before(contacts, &self.of, number)?;
-                contact.take(self.before, false, None);
+                contact.take(self.before, false, None, None);
                 match contact.cards.last_mut().filter(|in_use| in_use.card == new.card) {
                     Some(in_use) => in_use.by_hand = true,
                     None => contact.cards.push(new),
@@ -1000,16 +1004,21 @@ impl<'a> Checks<'a> {
     }
 
     /// The first new card of the contact at `of` that fails. `found` has the new cards of each
-    /// contact, and `gets` how many of them it gets.
+    /// contact, and `gets` how many of them it gets. Without a why: the chain counts as over, and no
+    /// card of it was judged.
     fn first_not_taken(
         &self,
         of: usize,
         found: &[&mut Vec<PlacedCard>],
         gets: &[usize],
-    ) -> Option<(usize, NotTaken)> {
+        asked: Option<u32>,
+    ) -> Option<(usize, Option<NotTaken>)> {
         let (contact, new) = (&self.contacts[of], &found[of]);
         if contact.trust.stopped && !new.is_empty() {
-            return Some((0, NotTaken::StoppedBefore));
+            return Some((0, Some(NotTaken::StoppedBefore)));
+        }
+        if contact.trust.over.is_some() && asked != Some(contact.number) && !new.is_empty() {
+            return Some((0, None));
         }
         // The smallest number: the order of the contacts decides nothing.
         let other = |is_it: &dyn Fn(usize) -> bool| {
@@ -1028,7 +1037,7 @@ impl<'a> Checks<'a> {
                 let held = self.contacts[other].cards.iter().map(|held| &held.card);
                 held.chain(found[other].iter().take(gets[other] + 1)).any(|theirs| share_a_key(&theirs.card, card))
             };
-            Some((at, match () {
+            Some((at, Some(match () {
                 () if self.is_ours(card) => NotTaken::Ours,
                 () if before.clone().any(|before| share_a_key(before, card) && !is_the_same(before, card)) => {
                     NotTaken::OldKeys
@@ -1041,7 +1050,7 @@ impl<'a> Checks<'a> {
                     (None, Some(other)) => NotTaken::OfContact(other),
                     (None, None) => return None,
                 },
-            }))
+            })))
         };
         new.iter().enumerate().find_map(why)
     }
@@ -1052,11 +1061,14 @@ impl<'a> Checks<'a> {
     /// What one gets depends on what the others get. So each is checked against the most that the
     /// others can get, then against what they surely get, until that changes nothing. Where two
     /// stand in each other's way, neither gets the card.
-    pub(crate) fn cut_all(&self, mut found: Vec<&mut Vec<PlacedCard>>) -> Vec<Option<NotTaken>> {
+    ///
+    /// A chain that counts as over gives nothing without asking. `asked`: the contact about whose card
+    /// a person is asked now.
+    pub(crate) fn cut_all(&self, mut found: Vec<&mut Vec<PlacedCard>>, asked: Option<u32>) -> Vec<Option<NotTaken>> {
         let round = |gets: &[usize]| -> Vec<_> {
-            (0..found.len()).map(|of| self.first_not_taken(of, &found, gets)).collect()
+            (0..found.len()).map(|of| self.first_not_taken(of, &found, gets, asked)).collect()
         };
-        let ends = |failed: &[Option<(usize, NotTaken)>]| -> Vec<usize> {
+        let ends = |failed: &[Option<(usize, Option<NotTaken>)>]| -> Vec<usize> {
             failed.iter().zip(&found).map(|(failed, new)| failed.map_or(new.len(), |(at, _)| at)).collect()
         };
         let mut most = ends(&vec![None; found.len()]);
@@ -1070,7 +1082,7 @@ impl<'a> Checks<'a> {
         };
         let ends = ends(&failed);
         found.iter_mut().zip(ends).for_each(|(new, end)| new.truncate(end));
-        failed.into_iter().map(|failed| failed.map(|(_, why)| why)).collect()
+        failed.into_iter().map(|failed| failed?.1).collect()
     }
 }
 
@@ -1092,6 +1104,9 @@ pub struct Trust {
     /// only a card that a person accepts by hand: another server, or the same one later, may say
     /// nothing of it.
     over: Option<Over>,
+    /// The transaction of the card in use does not have it, by the last server that could say. One that
+    /// has it takes that back: the block can have gone and come again. No answer does not.
+    not_recorded: bool,
 }
 
 /// How the chain of a contact came to its end.
@@ -1122,6 +1137,15 @@ impl Over {
     }
 }
 
+/// Whether the transaction of the card has it. `None`: no server said.
+pub fn card_is_there(chain: ContactChain) -> Option<bool> {
+    match chain {
+        ContactChain::NotRecorded => Some(false),
+        ContactChain::NotChecked | ContactChain::ServerContradictsItself => None,
+        ContactChain::Checked | ContactChain::Waiting | ContactChain::Broken | ContactChain::Ended => Some(true),
+    }
+}
+
 impl serde::Serialize for Trust {
     fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let compared = self.compared.map(hex::encode);
@@ -1129,7 +1153,7 @@ impl serde::Serialize for Trust {
             Over::Broken => "broken",
             Over::Ended => "ended",
         });
-        serde_json::json!({"compared": compared, "stopped": self.stopped, "over": over}).serialize(to)
+        serde_json::json!({"compared": compared, "stopped": self.stopped, "over": over, "not_recorded": self.not_recorded}).serialize(to)
     }
 }
 
@@ -1137,13 +1161,14 @@ impl<'de> serde::Deserialize<'de> for Trust {
     fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let saved = serde_json::Value::deserialize(from)?;
         let compared = saved.get("compared").and_then(|hash| hex::decode(hash.as_str()?).ok()?.try_into().ok());
-        let stopped = !matches!(saved.get("stopped"), None | Some(serde_json::Value::Bool(false)));
+        let is_set = |name| !matches!(saved.get(name), None | Some(serde_json::Value::Bool(false)));
+        let (stopped, not_recorded) = (is_set("stopped"), is_set("not_recorded"));
         let over = match saved.get("over") {
             None | Some(serde_json::Value::Null) => None,
             Some(over) if over == "ended" => Some(Over::Ended),
             Some(_) => Some(Over::Broken),
         };
-        Ok(Trust { compared, stopped, over })
+        Ok(Trust { compared, stopped, over, not_recorded })
     }
 }
 
@@ -1184,10 +1209,22 @@ impl Contact {
         self.trust.over = Some(over);
     }
 
-    fn take(&mut self, cards: Vec<PlacedCard>, stops: bool, over: Option<Over>) {
+    /// The transaction of the card in use does not have it: no private note is sealed for that card,
+    /// until a server shows it there, or a person accepts one by hand.
+    pub fn is_not_recorded(&self) -> bool {
+        self.trust.not_recorded
+    }
+
+    /// As [`Self::set_over`].
+    pub fn set_not_recorded(&mut self) {
+        self.trust.not_recorded = true;
+    }
+
+    fn take(&mut self, cards: Vec<PlacedCard>, stops: bool, over: Option<Over>, is_there: Option<bool>) {
         self.cards.extend(cards.into_iter().map(|card| HeldCard { card, by_hand: false }));
         self.trust.stopped |= stops;
         self.trust.over = over.or(self.trust.over);
+        self.trust.not_recorded = is_there.map_or(self.trust.not_recorded, |is_there| !is_there);
     }
 }
 
@@ -1198,13 +1235,16 @@ impl NotebookState {
     }
 
     /// Puts to all contacts what the refresh took over for them, and remembers whose next card was
-    /// not accepted, and whose chain is over. They have to be as they were then.
+    /// not accepted, whose chain is over, and whose card its transaction does not have. They have to be as they were then.
     pub fn take_over(&self, contacts: &mut [Contact]) -> Result<(), Late> {
         if !self.is_of(contacts) {
             return Err(Late);
         }
         for (contact, found) in contacts.iter_mut().zip(&self.contacts) {
-            contact.take(found.taken.clone(), found.not_taken.is_some(), Over::of(found.chain));
+            // Of an earlier card's chain only a card that is taken over says that it is there.
+            let stays_gone = found.in_use_is_gone && found.taken.is_empty();
+            let is_there = if stays_gone { Some(false) } else { card_is_there(found.chain) };
+            contact.take(found.taken.clone(), found.not_taken.is_some(), Over::of(found.chain), is_there);
         }
         Ok(())
     }
@@ -1371,7 +1411,8 @@ pub fn look_at_card<T: Transport>(
         let before = Vec::new();
         return Ok(Looked::Asks(Box::new(Asks { whose, card: new, before, why, same_keys: false, of })));
     };
-    // The chain counted as over: then nothing is taken over from it without asking.
+    // The chain counted as over: then nothing is taken over from it without asking, here as in a
+    // refresh ([`Checks::cut_all`]).
     let over = contact.trust.over;
     if let (Some(over), true) = (over, *held == new) {
         // The card in use once more. Not while its chain is over: the next refresh would only say so again.
@@ -1396,8 +1437,8 @@ pub fn look_at_card<T: Transport>(
         (Judged::Takes(cards), over) => (over.map(Over::why_asked), cards),
         (Judged::Asks { why, before }, _) => (Some(why), before),
     };
-    let why = match (why, cut_beside_others(&checks, source, walks, &mut answers, number, &mut before)) {
-        (None, None) => return Ok(Looked::Takes(Takes { contact: number, cards: before, stops: false, over: None, of })),
+    let why = match (why, cut_beside_others(&checks, source, walks, &mut answers, number, &mut before, Some(number))) {
+        (None, None) => return Ok(Looked::Takes(Takes { contact: number, cards: before, stops: false, over: None, is_there: Some(true), of })),
         (_, Some(why)) => WhyAsked::NotTaken(why),
         (Some(why), None) => why,
     };
@@ -1443,6 +1484,7 @@ fn cut_beside_others<T: Transport>(
     answers: &mut Answers<'_, T>,
     number: u32,
     new: &mut Vec<PlacedCard>,
+    asked: Option<u32>,
 ) -> Option<NotTaken> {
     if new.is_empty() {
         return None;
@@ -1458,7 +1500,7 @@ fn cut_beside_others<T: Transport>(
         of if of == number => std::mem::take(new),
         _ => chain_has(contact).unwrap_or_default(),
     }).collect();
-    let refused = checks.cut_all(all.iter_mut().collect());
+    let refused = checks.cut_all(all.iter_mut().collect(), asked);
     let of = checks.contacts.iter().position(|contact| contact.number == number)?;
     *new = all.swap_remove(of);
     refused[of]
@@ -1469,7 +1511,8 @@ fn cut_beside_others<T: Transport>(
 pub struct Followed {
     pub chain: ContactChain,
     /// The cards that came since. `None`: none, or the chain is not checked to its end yet. It is
-    /// put to the contact also when it has no card: a refusal is remembered, and that the chain is over.
+    /// put to the contact also when it has no card: a refusal is remembered, that the chain is over, and
+    /// that the transaction of the card does not have it.
     pub takes: Option<Takes>,
     /// Why the card after these was not taken over: "the next card of this contact was not
     /// accepted".
@@ -1511,11 +1554,12 @@ pub fn follow_contact<T: Transport>(
     };
     let no_answer = matches!(end, WalkEnd::NotChecked | WalkEnd::SourceContradictsItself);
     let mut cards = if no_answer { Vec::new() } else { taken? };
-    let not_taken = cut_beside_others(&checks, source, walks, &mut answers, contact, &mut cards);
+    let not_taken = cut_beside_others(&checks, source, walks, &mut answers, contact, &mut cards, None);
     let stops = not_taken.is_some() && !found.trust.stopped;
     let over = Over::of(chain).filter(|over| found.trust.over != Some(*over));
-    let is_new = stops || over.is_some() || !cards.is_empty();
-    let takes = is_new.then(|| Takes { contact, cards, stops, over, of: Seen::of(reader.contacts) });
+    let is_there = card_is_there(chain).filter(|is_there| found.trust.not_recorded == *is_there);
+    let is_new = stops || over.is_some() || is_there.is_some() || !cards.is_empty();
+    let takes = is_new.then(|| Takes { contact, cards, stops, over, is_there, of: Seen::of(reader.contacts) });
     Ok(Followed { chain, takes, not_taken })
 }
 

@@ -882,6 +882,70 @@ fn a_chain_that_is_over_is_remembered_until_a_card_by_hand() {
     }
 }
 
+/// While a chain counts as over, a server that shows more of it brings no card: only a person takes the
+/// next one, and with it what came before it.
+#[test]
+fn a_chain_that_is_over_brings_no_card_without_asking() {
+    let (mut world, mut app, first) = with_card(true);
+    let ana = world.placed(ANA, 0, &first);
+    let (next, _) = records(&mut world, &mut app, &NEXT, Some((230, 1)));
+    let (third, _) = records(&mut world, &mut app, &NEXT, Some((240, 1)));
+    let mut bo = Looks::with(ana);
+    assert_eq!(refreshed(&world, &bo.contacts).1.contacts[0].taken.len(), 2, "and else it does");
+    bo.contacts[0].set_over(Over::Broken);
+    let (_, state) = refreshed(&world, &bo.contacts);
+    assert_eq!((state.contacts[0].taken.len(), state.contacts[0].not_taken), (0, None));
+    state.take_over(&mut bo.contacts).unwrap();
+    let followed = bo.follows(&world.server(), 7);
+    assert!(followed.takes.is_none() && followed.not_taken.is_none());
+    assert!(bo.contacts[0].cards.len() == 1 && !bo.contacts[0].is_stopped());
+    for (given, held) in [(next, vec![(0, true), (1, true)]), (third, vec![(0, true), (1, false), (2, true)])] {
+        let mut bo = Looks { contacts: bo.contacts.clone(), walks: CardWalks::new() };
+        let asked = asks(bo.at(&world.server(), Given::Transaction(given), AS_ANA));
+        assert_eq!(asked.why(), WhyAsked::ChainBroken);
+        asked.by_hand(&mut bo.contacts).unwrap();
+        assert_eq!((bo.held(7), bo.contacts[0].chain_is_over()), (held, None));
+    }
+}
+
+/// That a server does not have the card where it has to be is remembered until one has it there, or a
+/// person takes another. No answer is none of these.
+#[test]
+fn a_card_that_is_not_in_its_transaction_is_remembered_until_it_is_seen_there() {
+    let (mut world, mut app, first) = with_card(true);
+    let ana = world.placed(ANA, 0, &first);
+    let gone = world.without(&first);
+    let mut bo = Looks::with(ana.clone());
+    let mut followed = Looks::with(ana);
+    let one_more = |contacts: &mut Vec<Contact>, server: &Server| {
+        let mut app = App::new(BO);
+        app.contacts = contacts.clone();
+        let state = app.asks(&world.scan(BO), server);
+        state.take_over(contacts).unwrap();
+        state.contacts[0].chain
+    };
+    assert_eq!(one_more(&mut bo.contacts, &gone.server()), ContactChain::NotRecorded);
+    followed.follows(&gone.server(), 7).takes.unwrap().put(&mut followed.contacts).unwrap();
+    assert!(followed.follows(&gone.server(), 7).takes.is_none(), "it is known by now");
+    assert!(bo.contacts[0].is_not_recorded() && followed.contacts[0].is_not_recorded());
+
+    bo.contacts = saved_and_read(&bo.contacts);
+    let quiet = Server { no_spenders: true, silent: [first].into(), ..world.server() };
+    assert_eq!(one_more(&mut bo.contacts, &quiet), ContactChain::NotChecked);
+    assert!(followed.follows(&quiet, 7).takes.is_none());
+    assert!(bo.contacts[0].is_not_recorded(), "no answer takes nothing back");
+    let mut by_hand = Looks { contacts: bo.contacts.clone(), walks: CardWalks::new() };
+
+    assert_eq!(one_more(&mut bo.contacts, &world.server()), ContactChain::Checked);
+    followed.follows(&world.server(), 7).takes.unwrap().put(&mut followed.contacts).unwrap();
+    assert!(!bo.contacts[0].is_not_recorded() && !followed.contacts[0].is_not_recorded());
+
+    breaks(&mut world, &mut app, Some((210, 1)));
+    let (after, _) = records(&mut world, &mut app, &AGAIN, Some((222, 1)));
+    asks(by_hand.at(&world.server(), Given::Transaction(after), AS_ANA)).by_hand(&mut by_hand.contacts).unwrap();
+    assert!(!by_hand.contacts[0].is_not_recorded());
+}
+
 /// Another own notebook is as much the owner's as the one that looks.
 #[test]
 fn a_card_with_something_of_another_own_notebook_is_not_taken_over() {
@@ -1767,6 +1831,10 @@ fn compared_is_of_the_card_that_was_compared() {
         let trust: Trust = serde_json::from_str(&format!(r#"{{"over":{text}}}"#)).unwrap();
         assert_eq!(trust.over, over, "{text}");
     }
+    for (text, is_so) in [("false", false), ("true", true), ("null", true), ("7", true)] {
+        let trust: Trust = serde_json::from_str(&format!(r#"{{"not_recorded":{text}}}"#)).unwrap();
+        assert!(trust.not_recorded == is_so && !trust.stopped, "{text}");
+    }
 }
 
 /// A card that belongs with one contact is not put to another, or two would share a chain and no
@@ -1957,7 +2025,9 @@ fn a_server_that_hides_or_invents_moves_no_card() {
     // It has no transaction of the card that Bo holds: that chain is not checked.
     let gone = world.without(&first).server();
     let followed = Looks::with(ana.clone()).follows(&gone, 7);
-    assert!(followed.chain == ContactChain::NotRecorded && followed.takes.is_none());
+    assert_eq!(followed.chain, ContactChain::NotRecorded);
+    let takes = followed.takes.unwrap();
+    assert!(takes.cards().is_empty() && takes.over.is_none() && !takes.stops, "only that it is not there");
     // Also for a card that is not the next one: another may come in between.
     let mut more = world.clone();
     let third = more.records(ANA, Some((240, 1)), &card(ANA, 2, true), true);

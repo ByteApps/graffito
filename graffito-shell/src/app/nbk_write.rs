@@ -8,7 +8,7 @@
 use app_core::notebook_send::Before;
 use app_core::notes_core::address::Recipient;
 use app_core::notes_core::note_format::build::{dust_limit, FeeRate};
-use app_core::notes_core::note_format::card::Card;
+use app_core::notes_core::note_format::card::{Card, CardHash};
 
 use super::super::nbk_review::{cost, high_fee, of_the_bitcoin, paid, sent, sent_line, short};
 use super::super::nbk_work::{Draft, Make, Priced, Rates, Wanted, Whom};
@@ -26,6 +26,8 @@ pub(super) struct Person {
     pub number: u32,
     pub name: String,
     pub card: Option<Card>,
+    /// Which one that is, with its place.
+    pub hash: CardHash,
     /// The card is not used before the owner has compared a new one.
     pub to_compare: bool,
     /// With it: there is no new one yet, so the owner has to ask for it first.
@@ -142,7 +144,7 @@ struct Making {
     /// Leaving this page takes the wish back.
     from: Route,
     /// The cards that it is being sealed for, by contact.
-    cards: Vec<(u32, Option<Card>)>,
+    cards: Vec<(u32, Option<CardHash>)>,
 }
 
 /// What is on the review page. The bytes are in the notebook, on the workers' side.
@@ -150,7 +152,7 @@ struct Reviewed {
     turn: u64,
     number: u32,
     /// The cards that it was sealed for, by contact.
-    cards: Vec<(u32, Option<Card>)>,
+    cards: Vec<(u32, Option<CardHash>)>,
     /// The transaction whose high fee the owner said yes to.
     high_fee: Option<Txid>,
 }
@@ -276,8 +278,10 @@ impl Writes {
     fn draft(&self, page: &Writing) -> Draft {
         let private = page.readers != NbkReaders::Everyone;
         let whom = |to: &Chosen| {
-            let card = self.person(to.contact).and_then(Person::usable_card).cloned();
-            Whom { script: card.as_ref().map_or_else(|| to.script.clone(), Card::mailbox_script), card, sats: to.sats }
+            let whose = self.person(to.contact).filter(|person| person.usable_card().is_some());
+            let card = whose.and_then(Person::usable_card).cloned();
+            let of = whose.map(|person| (person.number, person.hash));
+            Whom { script: card.as_ref().map_or_else(|| to.script.clone(), Card::mailbox_script), card, of, sats: to.sats }
         };
         Draft {
             text: page.text.clone(),
@@ -288,8 +292,9 @@ impl Writes {
         }
     }
 
-    fn cards(&self, of: impl Iterator<Item = u32>) -> Vec<(u32, Option<Card>)> {
-        of.map(|contact| (contact, self.person(Some(contact)).and_then(Person::usable_card).cloned())).collect()
+    fn cards(&self, of: impl Iterator<Item = u32>) -> Vec<(u32, Option<CardHash>)> {
+        let usable = |person: &&Person| person.usable_card().is_some();
+        of.map(|contact| (contact, self.person(Some(contact)).filter(usable).map(|person| person.hash))).collect()
     }
 }
 

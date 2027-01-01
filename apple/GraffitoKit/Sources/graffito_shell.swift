@@ -7097,7 +7097,8 @@ public struct NbkNoteView: Equatable, Hashable {
      */
     public var compared: NbkCompared
     /**
-     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you".
+     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
+     * "Picked by you".
      */
     public var senderTitle: String
     public var senderText: String
@@ -7168,7 +7169,8 @@ public struct NbkNoteView: Equatable, Hashable {
          * Whether the words of the contact in `note.from` were compared. Not a proof about the note.
          */compared: NbkCompared, 
         /**
-         * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you".
+         * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
+         * "Picked by you".
          */senderTitle: String, senderText: String, 
         /**
          * "Compare words". Empty: not offered.

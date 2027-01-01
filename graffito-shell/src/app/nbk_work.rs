@@ -23,8 +23,8 @@ use app_core::notebook_state::{
     cards_after_restore, CardList, CardsNotKnown, GoesOn, NoAnswer, NotebookState, Session, Unlocked,
 };
 use app_core::notebook_store::{
-    Answer, Book, Contacts, Files, Index, IndexRow, Missing, Opened, Read, Restoring, SeenBlock, Slot, StoreError,
-    WhyRestore,
+    Answer, Book, Contacts, Files, Index, IndexRow, Missing, Opened, Read, Restoring, SeenBlock, SeenBlocks, Slot,
+    StoreError, WhyRestore, OF_NOBODY,
 };
 use app_core::notes_core::note_format::card::Card;
 use app_core::notes_core::note_format::own_cards::OwnCards;
@@ -37,7 +37,7 @@ use super::pending::{post, Poster};
 use super::seed_cell::WeakCell;
 use super::State;
 use crate::view::{
-    NbkNoCard, NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkStepReviewView, NbkWhyNoNew,
+    NbkCardBehind, NbkNoCard, NbkNodeCannot, NbkNotReadable, NbkRefused, NbkReviewView, NbkSending, NbkStatus, NbkStepReviewView, NbkWhyNoNew,
 };
 
 /// What the owner does with a notebook.
@@ -53,12 +53,17 @@ pub(in crate::app) use send::{Draft, Make, Priced, Rates, Wanted, Whom};
 /// The contacts: their file, and a card that came in.
 #[path = "nbk_people.rs"]
 mod people;
-pub(in crate::app) use people::{CardGiven, CardLook, Given as GivenCard, Known, People};
+pub(in crate::app) use people::{CardGiven, CardLook, Given as GivenCard, Known, People, Unsaved};
 
 /// The own card: handed over, and recorded.
 #[path = "nbk_own.rs"]
 mod own;
 pub(in crate::app) use own::{NewCardWanted, OwnCardPage};
+
+/// One note: its password, the card behind it, and the owner's marks.
+#[path = "nbk_open.rs"]
+mod note;
+pub(in crate::app) use note::{Tried, Typed};
 
 /// The end of a notebook, and the sats that came with notes.
 #[path = "nbk_steps.rs"]
@@ -110,6 +115,10 @@ pub(in crate::app) enum Job {
     ReviewCard(u32),
     /// Looks at the card of [`Open::says_card_given`] with this notebook.
     Card(u32),
+    /// Opens a note with the password of [`Open::says_password`]. It asks no server.
+    Password(u32),
+    /// Looks for the card behind the note of [`Open::says_behind`].
+    Behind(u32),
     /// What [`Open::says_estimate`] would cost, and signs what [`Open::says_step`] has, for the owner to
     /// look at: closing, or moving the sats that came with notes.
     Step(u32),
@@ -180,6 +189,8 @@ pub(in crate::app) enum News {
     Failed(u32, NbkStatus),
     /// There are more notebooks, and the search stopped at [`NEW_ONES`].
     More,
+    /// Nobody saw the owner's node end the search in which no further notebook was found.
+    MaybeMore,
     /// What came of [`Job::Create`].
     Made(Result<(), NbkWhyNoNew>),
     /// What came of an [`Act`], if there is something to show.
@@ -204,6 +215,12 @@ pub(in crate::app) enum News {
     /// What became of a card that was given, by the number of that look.
     CardLooked(u64, Box<CardLook>),
     CardAdded(u64, u32),
+    /// What came of a password, by the number of that try.
+    Tried { number: u32, turn: u64, note: Txid, tried: Tried },
+    /// With why the owner's node cannot find it, if that is so.
+    Behind(u64, NbkCardBehind, Option<NoIndex>),
+    /// A mark of the owner was not saved.
+    NotMarked,
     OwnCard(u32, Box<OwnCardPage>),
     /// What came of a [`NewCardWanted`], by its number.
     CardReviewed(u64, Result<Box<NbkStepReviewView>, NbkNoCard>),
@@ -333,57 +350,164 @@ struct Held {
     searched: bool,
 }
 
+/// The blocks that servers named for one transaction of the notebook.
+#[derive(Default)]
+struct Named {
+    /// The last word of a server of the owner.
+    chosen: Option<u64>,
+    /// Claims: what any other server says on top of that since then, or nobody knows which one. Not only
+    /// the last or the highest: one that is made up must not hide one that is true.
+    others: BTreeSet<u64>,
+}
+
 /// The block of each transaction of the notebook that a server named since the unlock, those of the
-/// scan from the file, and the highest one that the book has: a server whose chain ends below them is
+/// scan from the file, and the highest ones that the book has: a server whose chain ends below them is
 /// behind, and says of what came later that it is not there. A height that a server only claims for
 /// its chain is not here, or one that is much too high would shut the way out. One with a transaction
-/// can still be wrong: it goes when a server names another block for that one, or with the next
-/// unlock if the book does not have it ([`Self::to_save`]).
+/// can be wrong too. Of a server of the owner it goes when such a server names another block for that
+/// one. Of any other server it is a claim, which is weighed at the end of the chain of a server of the
+/// owner: [`AHEAD`].
 ///
 /// After a reorganisation a transaction can be in a lower block or in none. The first is named by the
 /// next server. In the second case the way out is shut only until the new chain is as long as the old
 /// one was: it is a height and not a certain block that a server has to have.
+///
+/// There are at most [`CLAIMS`] claims, and one of [`OF_NOBODY`]: [`Self::keeps_few`].
 #[derive(Default)]
-struct Blocks(BTreeMap<Txid, u64>);
+struct Blocks(BTreeMap<Txid, Named>);
+
+/// How many claims are kept as they were named, here and in the book. A server can name other blocks at
+/// each look, for ever.
+const CLAIMS: usize = 64;
+
+/// How far a claim ([`Named::others`]) can be above the end of the chain of a server of the owner and
+/// still count there: about two weeks of blocks. Below that this server can be the one that is behind,
+/// and a claim that was made up ends when the chain has grown so far. What is higher counts for nothing
+/// there and goes: a server can name any height, and it would shut the way out for good. The price: a
+/// server of the owner that is further behind than that shows what only another server had as not there,
+/// and what it dropped then is not known again until a server names it.
+const AHEAD: u64 = 2016;
+
+fn is_made_up(claim: u64, end: u64) -> bool {
+    claim > end.saturating_add(AHEAD)
+}
 
 impl Blocks {
-    /// What a server of the owner (`chosen`) says last counts. Any other one only puts a block higher:
-    /// a wrong lower one would let a server that is behind say that something is gone.
+    /// What a server of the owner (`chosen`) says last counts. Any other one only adds one: a
+    /// wrong lower one would let a server that is behind say that something is gone.
     fn saw(&mut self, of: Txid, height: u64, chosen: bool) {
-        let there = self.0.entry(of).or_insert(height);
-        *there = if chosen { height } else { height.max(*there) };
-    }
-
-    /// `last` is the scan before `now`: nobody knows any more which server it is of.
-    fn saw_all(&mut self, saved: Option<SeenBlock>, last: Option<&NotebookScan>, now: &NotebookScan, chosen: bool) {
-        if let Some(SeenBlock { height, of }) = saved {
-            self.0.entry(of).or_insert(height);
-        }
-        for (scan, chosen) in last.map(|last| (last, false)).into_iter().chain([(now, chosen)]) {
-            scan.transactions.iter().filter_map(|(id, t)| Some((*id, t.height?))).for_each(|(id, height)| self.saw(id, height, chosen));
+        let named = self.0.entry(of).or_default();
+        if chosen {
+            *named = Named { chosen: Some(height), others: BTreeSet::new() };
+        } else if Some(height) > named.chosen {
+            named.others.insert(height);
         }
     }
 
-    /// The one for the book, which keeps it over a lock: the highest, but not one above the end of
-    /// the chain of the server that names it. No good server says such a thing, and it would never go.
-    /// Never below the saved one, unless that one's own transaction is lower now, which only a server
-    /// of the owner can say ([`Self::saw`]).
-    fn to_save(&self, saved: Option<SeenBlock>, tip: impl FnOnce() -> Result<u64, Error>) -> Result<Option<SeenBlock>, Error> {
-        // A height above the end of a chain can be in its place here.
-        let stays = saved.filter(|saved| self.0.get(&saved.of).is_none_or(|height| *height >= saved.height));
-        let highest = |to: u64| {
-            let blocks = self.0.iter().map(|(of, height)| SeenBlock { height: *height, of: *of });
-            blocks.filter(|b| b.height <= to).chain(stays).max_by_key(|b| (b.height, Some(*b) == saved, b.of))
+    /// The highest [`CLAIMS`] claims stay as they are. In the place of all others there is one, as high as
+    /// the highest of them, so a server that lacks what one of them says lacks that height too. It must
+    /// protect until then, whatever is said later of the transactions that it stands for: it is of
+    /// nobody, no server can name another block for it, and it is never dropped, only lowered
+    /// ([`Self::drops_made_up`]).
+    ///
+    /// The price is paid only after so many claims, and is what one made-up claim costs anyway: at a server
+    /// of the owner the way out can be shut until its chain has [`AHEAD`] more blocks. With true claims it
+    /// is nothing: these are the oldest ones.
+    fn keeps_few(&mut self) {
+        let mut claims: Vec<(u64, Txid)> = self.claims().filter(|(_, of)| *of != OF_NOBODY).collect();
+        claims.sort_unstable();
+        claims.truncate(claims.len().saturating_sub(CLAIMS));
+        let Some((highest, _)) = claims.last().copied() else { return };
+        for (height, of) in claims {
+            self.0.entry(of).and_modify(|named| { named.others.remove(&height); });
+        }
+        let nobody = self.0.entry(OF_NOBODY).or_default();
+        nobody.others = nobody.others.last().copied().max(Some(highest)).into_iter().collect();
+        self.0.retain(|_, named| named.chosen.is_some() || !named.others.is_empty());
+    }
+
+    fn claims(&self) -> impl Iterator<Item = (u64, Txid)> + '_ {
+        self.0.iter().flat_map(|(of, named)| named.others.iter().map(|height| (*height, *of)))
+    }
+
+    /// The book was read again, and somebody else wrote it: what it says comes to what is known here, and
+    /// takes nothing away. Of two last words of a server of the owner the higher one counts.
+    fn joins(&mut self, saved: &SeenBlocks) {
+        if let Some(SeenBlock { height, of }) = saved.chosen {
+            let named = self.0.entry(of).or_default();
+            named.chosen = named.chosen.max(Some(height));
+            named.others.retain(|claim| Some(*claim) > named.chosen);
+        }
+        saved.claims.iter().for_each(|claim| self.saw(claim.of, claim.height, false));
+        self.keeps_few();
+    }
+
+    /// `last` is the scan before `now`: nobody knows any more which server it is of. A quick look
+    /// (not `whole`) takes over what it did not ask again, so there only a block that `last` does not
+    /// have is of this server.
+    fn saw_all(&mut self, saved: &SeenBlocks, last: Option<&NotebookScan>, now: &NotebookScan, whole: bool, chosen: bool) {
+        // Those that are new here, found before one of them is put in: two can be of one transaction.
+        let all = saved.chosen.iter().map(|block| (*block, true)).chain(saved.claims.iter().map(|block| (*block, false)));
+        let new: Vec<_> = all.filter(|(block, _)| !self.0.contains_key(&block.of)).collect();
+        new.into_iter().for_each(|(SeenBlock { height, of }, chosen)| self.saw(of, height, chosen));
+        let before = |id: &Txid| last.and_then(|last| last.transactions.get(id)?.height);
+        for (id, height) in last.into_iter().flat_map(|last| &last.transactions).filter_map(|(id, t)| Some((*id, t.height?))) {
+            self.saw(id, height, false);
+        }
+        for (id, height) in now.transactions.iter().filter_map(|(id, t)| Some((*id, t.height?))) {
+            self.saw(id, height, chosen && (whole || before(&id) != Some(height)));
+        }
+        // Not before: this server can have said of one that `last` has that it is in another block.
+        self.keeps_few();
+    }
+
+    /// At a server of the owner: the claims that count for nothing there are gone, also for the book. The
+    /// one of [`OF_NOBODY`] can stand for a lower one that does count, so it only gets as low as the
+    /// highest that can. Whether there were any.
+    fn drops_made_up(&mut self, server: &Server<'_>) -> bool {
+        // It is asked only if there is a claim above all that a server of the owner named.
+        let highest = self.claims().map(|(height, _)| height).max();
+        if !server.chosen || highest <= self.0.values().filter_map(|named| named.chosen).max() {
+            return false;
+        }
+        let Some(end) = (server.height)().filter(|end| highest.is_some_and(|claim| is_made_up(claim, *end))) else { return false };
+        self.0.retain(|of, named| {
+            if *of == OF_NOBODY {
+                named.others = named.others.iter().map(|claim| (*claim).min(end.saturating_add(AHEAD))).collect();
+            }
+            named.others.retain(|claim| !is_made_up(*claim, end));
+            named.chosen.is_some() || !named.others.is_empty()
+        });
+        true
+    }
+
+    /// Those for the book, which keeps them over a lock: the highest that a server of the owner named,
+    /// and the claims. Not one above the end of the chain of the server that names it: no good server
+    /// says such a thing. A saved one goes or gets lower only if a server of the owner said so
+    /// ([`Self::saw`], [`Self::drops_made_up`]). After [`Self::saw_all`], which has the saved ones.
+    fn to_save(&self, saved: &SeenBlocks, tip: impl FnOnce() -> Result<u64, Error>) -> Result<SeenBlocks, Error> {
+        let both = |to: u64| {
+            // All that are here, also a lower one or two in one block: a server can name one only to have it
+            // go later, and what it hid until then would be lost. The one of nobody always: what it stands
+            // for can be lower than the end.
+            let known: BTreeSet<_> = saved.claims.iter().map(|b| (b.height, b.of)).collect();
+            let claims: BTreeSet<_> = self.claims().filter(|b| b.0 <= to || b.1 == OF_NOBODY || known.contains(b)).collect();
+            // A height above the end of a chain can be in the place of the saved one here.
+            let stays = saved.chosen.filter(|saved| self.0.get(&saved.of).and_then(|named| named.chosen) >= Some(saved.height));
+            let chosen = self.0.iter().filter_map(|(id, named)| Some(SeenBlock { height: named.chosen?, of: *id }));
+            let chosen = chosen.filter(|b| b.height <= to).chain(stays);
+            SeenBlocks { chosen: chosen.max_by_key(|b| (b.height, Some(*b) == saved.chosen, b.of)), claims: claims.into_iter().rev().map(|(height, of)| SeenBlock { height, of }).collect() }
         };
-        if highest(u64::MAX) == saved {
-            return Ok(saved);
-        }
-        Ok(highest(tip()?))
+        let all = both(u64::MAX);
+        if all == *saved { Ok(all) } else { Ok(both(tip()?)) }
     }
 
     /// Whether the server has all of them, so that it can say that something is not there.
     fn are_all_on(&self, server: &Server<'_>) -> bool {
-        (server.height)().is_some_and(|height| self.0.values().all(|block| *block <= height))
+        let Some(end) = (server.height)() else { return false };
+        let counts = |(claim, of): &(u64, Txid)| *of == OF_NOBODY || !(server.chosen && is_made_up(*claim, end));
+        let claims = self.claims().filter(counts).map(|(claim, _)| claim);
+        self.0.values().filter_map(|named| named.chosen).chain(claims).all(|height| height <= end)
     }
 }
 
@@ -434,6 +558,7 @@ pub(in crate::app) struct Open {
     /// What the last search for notebooks waits for. The next one asks for these first, and does
     /// not look at all the others each time.
     waited: Mutex<Vec<Notebook>>,
+    unsaved: Unsaved,
     /// For the workers, one at a time.
     vault: Mutex<Vault>,
     /// A notebook is back in the vault.
@@ -487,6 +612,10 @@ struct Said {
     /// A card that somebody gave to the owner.
     card: Option<CardGiven>,
     new_card: Option<NewCardWanted>,
+    /// The password of a note, only until a job takes it.
+    typed: Option<Typed>,
+    /// The note whose card is looked for: its notebook, and the number of that look.
+    behind: Option<(u32, u64, Txid)>,
     /// A step to look at before it is signed, and one to sign.
     estimate: Option<StepWanted>,
     step: Option<StepWanted>,
@@ -499,6 +628,23 @@ struct Start {
     scan: Option<NotebookScan>,
     /// Card numbers that the owner has used.
     cards: Option<u16>,
+}
+
+/// Looks at most [`ROUNDS`] times. `goes_on` gets what each look found, the last one too, and says
+/// whether there is more to look at.
+pub(in crate::app) fn in_rounds<S, C>(
+    on: &mut C,
+    mut look: impl FnMut(&C) -> Result<S, Trouble>,
+    mut goes_on: impl FnMut(&S, &mut C) -> Result<bool, Trouble>,
+) -> Result<S, Trouble> {
+    let mut round = 1;
+    loop {
+        let found = look(on)?;
+        if !goes_on(&found, on)? || round == ROUNDS {
+            return Ok(found);
+        }
+        round += 1;
+    }
 }
 
 /// What a scan gave.
@@ -517,7 +663,7 @@ enum Taken<T> {
 }
 
 impl Open {
-    pub fn new(about: About, poster: Poster, cell: WeakCell, dir: PathBuf, host: Arc<dyn crate::Host>) -> Self {
+    pub fn new(about: About, poster: Poster, cell: WeakCell, dir: PathBuf, host: Arc<dyn crate::Host>, unsaved: Unsaved) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let alive = Arc::new(Alive {
@@ -526,7 +672,7 @@ impl Open {
             waits: Default::default(),
         });
         Open {
-            id, about, poster, alive, dir, host,
+            id, about, poster, alive, dir, host, unsaved,
             waited: Mutex::default(), vault: Mutex::default(), back: Condvar::new(), said: Mutex::default(),
         }
     }
@@ -632,14 +778,14 @@ impl Open {
             }
             Read::Newer => return Err(Trouble::Newer),
         };
-        vault.people = people::Held::open(&files, &self.material()?, self.about.network)?;
+        vault.people = people::Held::open(&files, &self.material()?, self.about.network, &self.unsaved)?;
         self.say(News::People(vault.people.shown()));
         let mut facts = Vec::new();
         if !index.notebooks.is_empty() {
             let material = self.material()?;
             for row in &index.notebooks {
                 let held = self.open_one(&files, &material, row.number)?;
-                let mut known = Facts::from_disk(row, held.scan.as_ref(), held.status());
+                let mut known = Facts::from_disk(row, held.scan.as_ref(), held.status(), held.unseen_end());
                 known.told_lost = held.told_lost();
                 if let HeldBook::Good(book) = &held.book {
                     (known.proof, known.own_card) = proof_of(book);
@@ -679,6 +825,8 @@ impl Open {
             Job::OwnCard(number) => self.own_card(server, number),
             Job::ReviewCard(_) => self.review_card(server),
             Job::Card(number) => self.look_at_cards(server, number),
+            Job::Password(number) => self.try_passwords(number),
+            Job::Behind(number) => self.look_behind(server, number),
             Job::Step(_) => self.steps(server),
             Job::Create => {
                 self.say(News::Made(self.create(server)));
@@ -701,10 +849,12 @@ impl Open {
             (Job::Review(_), _) => self.no_review(&why),
             (Job::OwnCard(number), _) => self.no_own_card(number),
             (Job::ReviewCard(_), _) => self.no_review_of_card(&why),
-            (Job::Card(_), _) => self.no_look_at_card(),
+            (Job::Card(number), _) => self.no_look_at_card(number),
             (Job::Step(_), _) => self.no_steps(&why),
             (Job::One { number, .. } | Job::Write(number), Some(status)) => self.say(News::Failed(number, status)),
             (Job::One { .. } | Job::Write(_), None) => {}
+            (Job::Behind(number), _) => self.no_look_behind(number),
+            (Job::Password(_), _) => {} // it asks no server
         }
     }
 
@@ -728,7 +878,7 @@ impl Open {
             let known: Vec<u32> = vault.index.notebooks.iter().filter(|row| !row.archived).map(|row| row.number).collect();
             (known, vault.index.notebooks.iter().map(|row| row.number).collect::<Vec<_>>())
         };
-        let (mut used, mut more) = (Vec::new(), false);
+        let (mut used, mut more, mut maybe_more) = (Vec::new(), false, false);
         while let Some(number) = next_notebook_to_restore(&used) {
             if !rows.contains(&number) {
                 let (scan, certain) = self.look_for(server, number)?;
@@ -737,6 +887,7 @@ impl Open {
                     break;
                 }
                 used.push(is_in_a_block(&scan));
+                maybe_more |= !certain && !scan.has_history();
                 if scan.has_history() {
                     println!("cb: nbk found");
                     self.put_in(server, number, scan, certain, None)?;
@@ -757,6 +908,9 @@ impl Open {
         if more {
             self.say(News::More);
             return Err(Trouble::Stopped);
+        }
+        if maybe_more {
+            self.say(News::MaybeMore);
         }
         Ok(())
     }
@@ -832,7 +986,7 @@ impl Open {
                 }
             })?;
             let restore = matches!(new.book, HeldBook::Restore(_));
-            let mut facts = Facts::from_disk(&row, None, new.status());
+            let mut facts = Facts::from_disk(&row, None, new.status(), new.unseen_end());
             facts.told_lost = new.told_lost();
             self.vault()?.held.insert(number, Box::new(new));
             facts.set_searching(server.own_node);
@@ -1036,8 +1190,11 @@ impl Open {
             (Seen::New { scan, whole, certain, before, mut after }, HeldBook::Good(book)) => {
                 (asked_all, saw_end) = (whole.is_some(), certain);
                 let scan = if certain { scan } else { scan.not_whole() };
-                blocks.saw_all(book.highest_block(), last.as_ref(), &scan, server.chosen);
-                book.saw_block(blocks.to_save(book.highest_block(), tip).map_err(|why| self.failed(why))?);
+                blocks.saw_all(book.highest_blocks(), last.as_ref(), &scan, asked_all, server.chosen);
+                if blocks.drops_made_up(server) && !asked_all {
+                    return Ok(Taken::Again { whole: true }); // a quick look can have it still
+                }
+                book.saw_block(blocks.to_save(book.highest_blocks(), tip).map_err(|why| self.failed(why))?);
                 book.mark_gone(&scan, &mut after)?;
                 or_shown(book.scanned(keys, &before, *after), &mut refused)?;
                 after_the_book();
@@ -1047,8 +1204,9 @@ impl Open {
                 (asked_all, saw_end) = (true, certain);
                 restoring.end_not_seen(!certain);
                 let (found, settled) = cards_after_restore(&net, &full, own, None).map_err(|_| self.no_answer())?;
-                blocks.saw_all(None, last.as_ref(), &full, server.chosen);
-                restoring.saw_block(blocks.to_save(None, tip).map_err(|why| self.failed(why))?);
+                blocks.saw_all(&SeenBlocks::default(), last.as_ref(), &full, true, server.chosen);
+                blocks.drops_made_up(server);
+                restoring.saw_block(blocks.to_save(&SeenBlocks::default(), tip).map_err(|why| self.failed(why))?);
                 *book = HeldBook::Good(Box::new(restoring.finish(keys, &full, &found, &settled)?));
                 after_the_book();
                 let scan = full.into_scan();
@@ -1069,7 +1227,7 @@ impl Open {
         let Some(scan) = &*last else { return Err(Trouble::Over) };
         not_there.keep_what(before.as_ref(), scan, keys.notebook());
         let Heard { answers, cannot_say } = answers(&net, server, book, scan, before.as_ref(), blocks).map_err(|why| self.failed(why))?;
-        book.saw_block(blocks.to_save(book.highest_block(), tip).map_err(|why| self.failed(why))?);
+        book.saw_block(blocks.to_save(book.highest_blocks(), tip).map_err(|why| self.failed(why))?);
         not_there.sent = answers.iter().filter(|(_, answer)| *answer == Answer::NotKnown).map(|(id, _)| *id).collect();
         not_there.cannot_say = cannot_say;
         or_shown(book.answer(keys, &answers), &mut refused)?;
@@ -1086,26 +1244,28 @@ impl Open {
                 _ => Ok(state),
             }
         };
-        let mut state = refresh(book, &contacts)?;
-        for _ in 1..ROUNDS {
+        let state = in_rounds(&mut contacts, |contacts| refresh(book, contacts), |state, contacts| {
             self.go_on()?;
             // Saved before the facts are said: who sent a note goes by the cards that are held.
-            let others = match self.takes_over(&state, &mut contacts) {
+            let others = match self.takes_over(state, contacts) {
                 Err(Trouble::Store(why)) => { refused = Some(why); false }
                 others => others?,
             };
-            if !state.unfinished && !others {
-                break;
-            }
-            state = refresh(book, &contacts)?;
-        }
+            Ok(state.unfinished || others)
+        })?;
         self.go_on()?;
         if lacks_a_card(&state) && !asked_all {
             return Ok(Taken::Again { whole: true });
         }
         *once |= asked_all;
-        if asked_all && saw_end && refused.is_none() {
-            or_shown(book.saw_search_end(keys), &mut refused)?;
+        if asked_all {
+            not_there.unseen_end = !saw_end;
+            // Also by a server that is not of the owner, as each restore from one is: this lets nothing go.
+            // But not by one that is behind, or while the book has not all of it.
+            let is_done = book.unseen_end() && saw_end && refused.is_none() && has_all_found(&state.cards, &state.goes_on);
+            if is_done && blocks.are_all_on(server) {
+                or_shown(book.saw_search_end(keys), &mut refused)?;
+            }
         }
         match searched {
             Some(all) => {
@@ -1116,7 +1276,7 @@ impl Open {
                         Proof::Not => {}
                         Proof::Lacks if saw_end => not_there.settled = Some(missing),
                         // Without that end also an index would not help, so this reason is the one that is said.
-                        Proof::Lacks | Proof::CannotSay => (not_there.unsure, not_there.unseen_end) = (Some(missing), !saw_end),
+                        Proof::Lacks | Proof::CannotSay => not_there.unsure = Some(missing),
                     }
                 }
             }
@@ -1170,6 +1330,11 @@ fn or_shown(written: Result<(), StoreError>, refused: &mut Option<StoreError>) -
 
 fn lacks_a_card(state: &NotebookState) -> bool {
     state.cards == CardList::NotKnown(CardsNotKnown::LacksOne)
+}
+
+/// Whether what a whole search found is in the book, and it lacks nothing that the book has.
+fn has_all_found(cards: &CardList, goes_on: &GoesOn) -> bool {
+    tried_the_names(cards) && *goes_on != GoesOn::NoAnswer(NoAnswer::ScanIncomplete)
 }
 
 /// Whether the refresh got as far as the names of the cards, and what came of it is in the book.
@@ -1229,7 +1394,15 @@ impl Held {
         let FromDisk { book, scan, slot } = FromDisk::read(files, &self.keys, &self.own)?;
         (self.book, self.scan, self.slot, self.session) = (book, scan, slot, Session::new(&self.keys));
         (self.not_there, self.state, self.ready, self.searched) = (NotThere::default(), None, None, false);
+        if let HeldBook::Good(book) = &self.book {
+            self.blocks.joins(book.highest_blocks());
+        }
         Ok(())
+    }
+
+    /// [`Book::unseen_end`]
+    fn unseen_end(&self) -> bool {
+        matches!(&self.book, HeldBook::Good(book) if book.unseen_end())
     }
 
     /// Before a server was asked.
@@ -1276,6 +1449,7 @@ fn answers<T: Transport>(
             blocks.saw(*id, at.height.into(), server.chosen);
         }
     }
+    blocks.keeps_few();
     // Before it is asked who spent the coins: it can get the blocks meanwhile.
     let can_lack = places.contains(&TxPlace::NotKnown) && blocks.are_all_on(server);
     let chain = Chain { net, tip: net.tip_height()?, scan, before, can_lack };
@@ -1487,6 +1661,12 @@ impl Open {
         self.with_held(number, count).unwrap_or(usize::MAX)
     }
 
+    /// Whether this card counts as one of another own notebook than 0: now, and while a job has `out` out.
+    pub fn is_of_another_than_0(&self, card: &Card, out: u32) -> (bool, bool) {
+        let meanwhile = self.outside(out, |_| Ok(self.is_of_another(0, card)));
+        (self.is_of_another(0, card), meanwhile.unwrap_or_else(|_| panic!("there is no such notebook")))
+    }
+
     /// What the setting of the sender proof will do.
     pub fn set_proof(&self, number: u32, on: bool) {
         let set = self.with_held(number, |held| {
@@ -1589,4 +1769,185 @@ fn after_the_book() {
 #[cfg(test)]
 pub(in crate::app) use send::{cleaned, is_meant, AfterSave};
 #[cfg(test)]
-pub(in crate::app) use people::chain_now;
+pub(in crate::app) use people::{chain_now, put_earlier, BeforeJudgement};
+#[cfg(test)]
+pub(in crate::app) use note::WhileOpening;
+
+/// Only a card list that is in the book, and a scan that lacks nothing of it, are all that was found.
+#[test]
+fn a_card_that_was_not_stored_is_not_all_that_was_found() {
+    let ended = GoesOn::NewChain(app_core::notebook_state::WhyNew::Ended);
+    for cards in [CardList::Known, CardList::MadeAgain, CardList::NotKnown(CardsNotKnown::CannotName)] {
+        assert!(has_all_found(&cards, &ended));
+        assert!(!has_all_found(&cards, &GoesOn::NoAnswer(NoAnswer::ScanIncomplete)));
+    }
+    for why in [CardsNotKnown::Store(StoreError::Busy), CardsNotKnown::LacksOne, CardsNotKnown::NoAnswer(NoAnswer::ScanIncomplete)] {
+        assert!(!has_all_found(&CardList::NotKnown(why), &ended));
+    }
+}
+
+#[cfg(test)]
+mod blocks_tests {
+    use super::*;
+
+    const TRUE: Txid = [255; 32];
+
+    fn id(n: u64) -> Txid {
+        let mut id = [1; 32];
+        id[..8].copy_from_slice(&n.to_le_bytes());
+        id
+    }
+
+    /// A server whose chain ends there.
+    fn at<R>(end: u64, chosen: bool, asks: impl FnOnce(&Server<'_>) -> R) -> R {
+        static NET: std::sync::OnceLock<ChainClient<AnyTransport>> = std::sync::OnceLock::new();
+        let net = NET.get_or_init(|| crate::app::pending::open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap());
+        asks(&Server {
+            net, watch: &|_| Ok(()), searches: &|| false, height: &|| Some(end),
+            searched_whole: &|_| Ok(true), no_index: &|| None, own_node: chosen, chosen,
+        })
+    }
+
+    fn saves(blocks: &Blocks, saved: &SeenBlocks, tip: u64) -> SeenBlocks {
+        let Ok(now) = blocks.to_save(saved, || Ok(tip)) else { panic!() };
+        now
+    }
+
+    /// What a new unlock has of it.
+    fn opens(saved: &SeenBlocks) -> Blocks {
+        let mut blocks = Blocks::default();
+        blocks.joins(saved);
+        blocks
+    }
+
+    /// The owner looks with the end of a chain there: whether something can count as not there.
+    fn shows_gone(blocks: &mut Blocks, end: u64) -> bool {
+        at(end, true, |server| { blocks.drops_made_up(server); blocks.are_all_on(server) })
+    }
+
+    /// However often a server names other blocks, also for transactions that it made up.
+    #[test]
+    fn a_server_cannot_have_more_claims_kept_than_so_many() {
+        let (mut blocks, mut saved) = (Blocks::default(), SeenBlocks::default());
+        blocks.saw(TRUE, 1_000, false);
+        for look in 0..3_000 {
+            blocks.saw(id(look), 2_000 + look * 7, false);
+            blocks.saw(id(look % 3), 900 - look % 700, false);
+            blocks.keeps_few();
+            saved = saves(&blocks, &saved, 1_000_000);
+            assert!(blocks.claims().count() <= CLAIMS + 1 && blocks.0.len() <= CLAIMS + 1 && saved.claims.len() <= CLAIMS + 1);
+        }
+        assert_eq!(saved.claims.len(), CLAIMS + 1);
+        for mut blocks in [opens(&saved), blocks] {
+            assert_eq!(saves(&blocks, &saved, 0), saved, "nothing is lost with a lock");
+            assert!(!shows_gone(&mut blocks, 999));
+        }
+    }
+
+    /// The true claim is one of those that others stand for. It protects also after a server of the owner
+    /// has named other blocks for all that the other server used, and at a chain that is far behind first.
+    #[test]
+    fn a_claim_that_others_stand_for_still_protects() {
+        let above = |n: u64| 1_001 + n;
+        for (what, first, invented) in [("close", None, 1_001), ("too high at first", Some(900), 2_950), ("no chain has it", None, 1_000_000_000)] {
+            let mut blocks = Blocks::default();
+            blocks.saw(id(9_999), 990, false);
+            blocks.saw(TRUE, 1_000, false);
+            (0..2 * CLAIMS as u64).for_each(|n| blocks.saw(id(n), invented - 1_001 + above(n), false));
+            blocks.keeps_few();
+            assert!(!blocks.0.contains_key(&TRUE), "{what}: it is not kept itself");
+            // The server names no end of a chain above them.
+            let mut blocks = opens(&saves(&blocks, &SeenBlocks::default(), 995));
+            if let Some(end) = first {
+                assert!(!shows_gone(&mut blocks, end), "{what}");
+            }
+            (0..2 * CLAIMS as u64).for_each(|n| blocks.saw(id(n), 500, true));
+            for end in [980, 989, 990, 995, 999] {
+                assert!(!shows_gone(&mut blocks, end), "{what}: {end}");
+            }
+            // It ends with a chain that has grown by so much, whatever was made up.
+            assert!(shows_gone(&mut blocks, 999 + AHEAD), "{what}");
+        }
+    }
+
+    /// Up to so many nothing changes: each one goes by itself.
+    #[test]
+    fn a_few_claims_are_kept_as_they_were_named() {
+        let mut blocks = Blocks::default();
+        (0..CLAIMS as u64).for_each(|n| blocks.saw(id(n), 1_000 + n, false));
+        blocks.keeps_few();
+        assert_eq!((blocks.claims().count(), blocks.0.contains_key(&OF_NOBODY)), (CLAIMS, false));
+        (0..CLAIMS as u64).for_each(|n| blocks.saw(id(n), 1_000, true));
+        assert!(blocks.claims().count() == 0 && shows_gone(&mut blocks, 1_000));
+        blocks.saw(id(0), 999, false);
+        assert_eq!(blocks.0[&id(0)].others.len(), 0, "a lower one says nothing, and is not kept");
+    }
+
+    /// Beside one that keeps every claim: where that one shows nothing as gone, neither does this one.
+    #[test]
+    fn the_bound_never_opens_a_way_out() {
+        let mut state = 7u64;
+        let mut any = |below: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % below
+        };
+        let mut stood_for = 0;
+        for round in 0..300 {
+            let (mut all, mut few) = (Blocks::default(), Blocks::default());
+            let (mut all_saved, mut few_saved) = (SeenBlocks::default(), SeenBlocks::default());
+            for _ in 0..60 {
+                let (what, near) = (any(12), any(6_000));
+                match what {
+                    0..=5 => {
+                        for _ in 0..any(40) {
+                            let (of, height) = (id(any(150)), near + any(300));
+                            [&mut all, &mut few].into_iter().for_each(|blocks| blocks.saw(of, height, false));
+                        }
+                        few.keeps_few();
+                    }
+                    6 | 7 => {
+                        for _ in 0..any(20) {
+                            let (of, height) = (id(any(150)), any(2_000));
+                            [&mut all, &mut few].into_iter().for_each(|blocks| blocks.saw(of, height, true));
+                        }
+                    }
+                    8 => {
+                        at(near, true, |server| [&mut all, &mut few].into_iter().for_each(|blocks| { blocks.drops_made_up(server); }));
+                    }
+                    9 | 10 => {
+                        (all_saved, few_saved) = (saves(&all, &all_saved, near), saves(&few, &few_saved, near));
+                        assert!(few_saved.claims.len() <= CLAIMS + 1);
+                    }
+                    _ => {
+                        (all_saved, few_saved) = (saves(&all, &all_saved, near), saves(&few, &few_saved, near));
+                        // By hand: `joins` would bound the first one too.
+                        all = Blocks::default();
+                        all_saved.chosen.iter().for_each(|block| all.saw(block.of, block.height, true));
+                        all_saved.claims.iter().for_each(|block| all.saw(block.of, block.height, false));
+                        few = opens(&few_saved);
+                    }
+                }
+                stood_for += usize::from(few.0.contains_key(&OF_NOBODY));
+                for (end, chosen) in [(near, true), (near + 50, false), (any(6_300), true), (any(6_300), false)] {
+                    let gone = |blocks: &Blocks| at(end, chosen, |server| blocks.are_all_on(server));
+                    assert!(gone(&all) || !gone(&few), "round {round}: {end} {chosen}");
+                }
+            }
+        }
+        assert!(stood_for > 1_000, "{stood_for}");
+    }
+
+    /// What somebody else wrote comes to what is known, and takes nothing of it away.
+    #[test]
+    fn a_book_that_was_read_again_only_adds() {
+        let block = |height, of| SeenBlock { height, of };
+        let mut blocks = Blocks::default();
+        blocks.saw(TRUE, 103, true);
+        blocks.saw(id(1), 104, false);
+        blocks.joins(&SeenBlocks { chosen: Some(block(101, TRUE)), claims: vec![block(107, TRUE), block(105, id(1)), block(102, TRUE)] });
+        assert_eq!(blocks.0[&TRUE].chosen, Some(103));
+        assert_eq!(blocks.claims().collect::<BTreeSet<_>>(), [(104, id(1)), (105, id(1)), (107, TRUE)].into());
+        blocks.joins(&SeenBlocks { chosen: Some(block(107, TRUE)), claims: Vec::new() });
+        assert_eq!((blocks.0[&TRUE].chosen, blocks.0[&TRUE].others.len()), (Some(107), 0));
+    }
+}
