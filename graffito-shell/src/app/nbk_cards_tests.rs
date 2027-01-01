@@ -416,19 +416,16 @@ fn a_card_beside_a_loss_and_at_a_high_fee_needs_both_answers() {
     assert!(facts.told_lost.is_empty() && facts.page.lost.is_empty(), "the yes was saved with the card");
 }
 
-/// Pages that forgot to ask: the worker signs nothing beside a loss, and sends nothing at a high fee.
+/// Pages that did not know of it: the worker signs nothing beside a loss, which is asked about then, and sends nothing at a high fee.
 #[test]
 fn a_card_without_the_yes_is_refused_behind_the_pages() {
     let mut c = a_card_beside_a_loss();
     let told = std::mem::take(&mut c.app.st.keys.nbk.rows.get_mut(&0).unwrap().facts.told_lost);
     assert_eq!(told.len(), 1);
     c.does(NbkAction::ReviewCard);
-    let why = NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold };
-    assert_eq!((c.screen(), c.rec().refused.clone(), c.open().pending_change(0)), (Route::NbkRecordCard, Some(NbkNoCard::Refused { why }), 0));
-    // The look has told the page, so the next tap asks.
-    assert!(c.rec().can_review);
-    c.does(NbkAction::ReviewCard);
-    assert_eq!((c.rec().pay_again.ask, c.rec().refused.clone()), (NbkAsk::PayAgain, None));
+    // The look has told the page, so it asks at once, and the typed name stays.
+    assert_eq!((c.screen(), c.rec().pay_again.ask, c.rec().refused.clone()), (Route::NbkRecordCard, NbkAsk::PayAgain, None));
+    assert_eq!((c.rec().card_name.as_str(), c.rec().can_review, c.open().pending_change(0)), ("Mia", false, 0));
 
     c.server.names_a_fee_of(600);
     c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
@@ -442,6 +439,45 @@ fn a_card_without_the_yes_is_refused_behind_the_pages() {
     assert!(c.rec().refused.is_some() && c.page().waiting.is_empty());
     assert_eq!((c.server.asked_for("/tx"), c.open().pending_change(0)), (0, 0));
     assert_eq!(c.app.st.keys.nbk.rows[&0].facts.told_lost, told, "nothing was sent, so it is asked again");
+}
+
+/// The worker says that something lost was not told, and by then nothing is lost any more: the button looks again.
+#[test]
+fn a_card_beside_a_loss_that_is_over_by_now_asks_for_another_look() {
+    let mut c = found();
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    let free = c.takes_the_lane();
+    c.app.tap(NbkAction::ReviewCard);
+    let turn = c.app.st.keys.nbk.write.next_turn() - 1;
+    let why = NbkNoCard::Refused { why: NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold } };
+    c.app.st.card_reviewed(turn, Err(why));
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    assert_eq!((c.rec().refused.clone(), c.rec().refused_notice.way_out), (Some(NbkNoCard::Refused { why: NbkRefused::LookAgain }), NbkWayOut::TryAgain));
+    assert_eq!((c.rec().pay_again.ask, c.rec().can_review), (NbkAsk::Nothing, true));
+    free.store(true, Ordering::SeqCst);
+    c.until("all is done", Case::still);
+    c.reviews_card();
+}
+
+/// Something is lost while the review of a card is open, and the book refuses to send beside it: the page is
+/// back with its name and a button that works, and the next review asks.
+#[test]
+fn a_loss_found_while_the_review_of_a_card_is_open_comes_back_with_a_way_on() {
+    let mut c = found();
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    c.reviews_card();
+    c.app.st.step_not_sent(NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold });
+    c.step();
+    let page = c.rec().clone();
+    assert_eq!((c.screen(), page.refused, page.can_review), (Route::NbkRecordCard, Some(NbkNoCard::Refused { why: NbkRefused::LookAgain }), true));
+    assert_eq!((page.refused_notice.way_out, page.card_name.as_str()), (NbkWayOut::TryAgain, "Mia"));
+    c.until("all is done", Case::still);
+    c.app.st.keys.nbk.rows.get_mut(&0).unwrap().facts.told_lost = vec![[7; 32]];
+    c.app.tap(NbkAction::ReviewCard);
+    assert_eq!((c.screen(), c.rec().pay_again.ask), (Route::NbkRecordCard, NbkAsk::PayAgain));
 }
 
 /// The lost one is there after all: nothing is signed for the yes to paying beside it.
@@ -487,6 +523,17 @@ fn a_gone_card_and_a_loss_are_asked_about_one_after_the_other() {
     gone(&mut c);
     c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::NotNow));
     gone(&mut c); // the first yes is gone too
+    c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
+    c.until("the review", |c| c.screen() == Route::NbkStepReview && c.still());
+    c.app.tap(UiAction::NavBack);
+    // The worker is the first to know of the loss: the yes about the gone card stays for what is made then.
+    let lost = c.page().lost.iter().map(|lost| lost.id.clone()).collect();
+    c.app.tap(NbkAction::Open(0));
+    c.does(NbkAction::ToldOfLost(lost));
+    c.does(NbkAction::OwnCard);
+    c.records(NbkCardForm::Hash, "Mia");
+    c.app.st.keys.nbk.rows.get_mut(&0).unwrap().facts.told_lost.clear();
+    gone(&mut c);
     c.app.tap(NbkAction::Answer(String::new(), NbkAsk::PayAgain, NbkAnswer::PayAgain));
     c.until("the review", |c| c.screen() == Route::NbkStepReview);
 }
