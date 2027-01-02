@@ -1,4 +1,4 @@
-# Ship every merge to main to testers:
+# Ship every merge to main that can change an app to testers:
 #   - Android: signed .aab + native symbols to a Google Play testing track
 #     (open testing, track "beta", by default; the repo variable PLAY_TRACK picks another).
 #   - iOS: signed build uploaded to App Store Connect, so it shows in TestFlight.
@@ -13,6 +13,12 @@ name: Deliver
 on:
   push:
     branches: [main]
+    # A push that only changes these ships nothing: docs/ holds the website
+    # and plans, never part of an app, and a change to this file alone has no
+    # app change to deliver. Run the workflow by hand to ship anyway.
+    paths-ignore:
+      - 'docs/**'
+      - '.github/workflows/deliver.yml'
   workflow_dispatch:
 
 permissions:
