@@ -311,6 +311,7 @@ class NbkLogicTest {
         for (way in listOf(NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD)) assertEquals(Action.Ui(UiAction.NavBack), wayOutFromPage(way, 0u))
         assertEquals(Action.Nbk(NbkAction.Unlock), wayOutFromPage(NbkWayOut.UNLOCK, 0u))
         assertEquals(null, wayOutFromPage(NbkWayOut.NOTHING, 0u))
+        assertEquals(Action.Ui(UiAction.SelectTab(uniffi.graffito_shell.ShellTab.SETTINGS)), wayOutFromPage(NbkWayOut.SETTINGS, 0u))
     }
 
     /** From the page to record a card, back leads to the own card or its settings, where neither is shown. */

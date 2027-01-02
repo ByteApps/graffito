@@ -36,6 +36,7 @@ import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.NbkWayOut
 import uniffi.graffito_shell.NbkWhichCard
 import uniffi.graffito_shell.NbkWhyStays
+import uniffi.graffito_shell.ShellTab
 import uniffi.graffito_shell.UiAction
 
 /**
@@ -43,8 +44,9 @@ import uniffi.graffito_shell.UiAction
  * [NbkWayOut.NAME_CARD]). [number]: the open notebook, null on the list.
  */
 fun wayOutAction(way: NbkWayOut, number: UInt?): Action? {
+    if (way == NbkWayOut.SETTINGS) return Action.Ui(UiAction.SelectTab(ShellTab.SETTINGS))
     val action = when (way) {
-        NbkWayOut.NOTHING, NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD -> null
+        NbkWayOut.NOTHING, NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD, NbkWayOut.SETTINGS -> null
         NbkWayOut.UNLOCK -> NbkAction.Unlock
         NbkWayOut.TRY_AGAIN -> if (number == null) NbkAction.RefreshList else NbkAction.Refresh
         NbkWayOut.SEARCH_AGAIN -> number?.let { NbkAction.SearchAgain(it) }
@@ -67,6 +69,7 @@ fun wayOutTag(way: NbkWayOut, number: UInt?): String = when (way) {
     NbkWayOut.NAME_CARD -> Ids.NBK_NAME_CARD
     NbkWayOut.RECORD_CARD -> Ids.NBK_RECORD_CARD
     NbkWayOut.LOOK_FURTHER -> Ids.NBK_LOOK_FURTHER
+    NbkWayOut.SETTINGS -> Ids.TAB_SETTINGS
 }
 
 /**

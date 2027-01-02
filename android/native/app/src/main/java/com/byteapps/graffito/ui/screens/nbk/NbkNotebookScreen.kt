@@ -208,6 +208,10 @@ private fun NotebookPage(view: NbkView, place: NbkListPlace, dispatch: (Action) 
                         text = { Text("Archive") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_ARCHIVE),
                         onClick = { menu = false; send(NbkAction.Archive(view.number, true)) },
                     )
+                    DropdownMenuItem(
+                        text = { Text("Close notebook") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_CLOSE_NOTEBOOK),
+                        onClick = { menu = false; send(NbkAction.CloseNotebook) },
+                    )
                 }
             }
         },

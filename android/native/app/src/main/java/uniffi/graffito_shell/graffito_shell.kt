@@ -4043,13 +4043,20 @@ data class NbkBitcoinRow (
     var `name`: kotlin.String
     , 
     /**
-     * `None`: not known, never shown as 0.
+     * As it was seen last. `None`: not known, never shown as 0. 0 only with [`Self::is_sure`]: what was
+     * empty the last time can have bitcoin by now.
      */
     var `sats`: kotlin.ULong?
     , 
     var `line`: kotlin.String
     , 
     var `archived`: kotlin.Boolean
+    , 
+    /**
+     * A server answered for the whole notebook since the unlock and since anything was sent, the end of that
+     * search was seen, what it said fits together, and no other one runs.
+     */
+    var `isSure`: kotlin.Boolean
     
 ){
     
@@ -4071,6 +4078,7 @@ public object FfiConverterTypeNbkBitcoinRow: FfiConverterRustBuffer<NbkBitcoinRo
             FfiConverterOptionalULong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4079,7 +4087,8 @@ public object FfiConverterTypeNbkBitcoinRow: FfiConverterRustBuffer<NbkBitcoinRo
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterOptionalULong.allocationSize(value.`sats`) +
             FfiConverterString.allocationSize(value.`line`) +
-            FfiConverterBoolean.allocationSize(value.`archived`)
+            FfiConverterBoolean.allocationSize(value.`archived`) +
+            FfiConverterBoolean.allocationSize(value.`isSure`)
     )
 
     override fun write(value: NbkBitcoinRow, buf: ByteBuffer) {
@@ -4088,6 +4097,7 @@ public object FfiConverterTypeNbkBitcoinRow: FfiConverterRustBuffer<NbkBitcoinRo
             FfiConverterOptionalULong.write(value.`sats`, buf)
             FfiConverterString.write(value.`line`, buf)
             FfiConverterBoolean.write(value.`archived`, buf)
+            FfiConverterBoolean.write(value.`isSure`, buf)
     }
 }
 
@@ -4098,8 +4108,8 @@ public object FfiConverterTypeNbkBitcoinRow: FfiConverterRustBuffer<NbkBitcoinRo
  */
 data class NbkBitcoinView (
     /**
-     * Of all rows. `None` as soon as one is not known: a smaller sum is never shown as the whole. Set
-     * only by [`Self::set_rows`].
+     * Of all rows. `None` as soon as one is not sure, and while it is not known whether there are more
+     * notebooks: a smaller sum is never shown as the whole. Set only by [`Self::of`].
      */
     var `total`: kotlin.ULong?
     , 
@@ -4109,12 +4119,12 @@ data class NbkBitcoinView (
     var `totalLine`: kotlin.String
     , 
     /**
-     * How many are not known.
+     * How many are not sure.
      */
     var `notKnown`: kotlin.UInt
     , 
     /**
-     * Empty: all are known.
+     * Empty: all are sure. [`Self::notice`] says the same with a way out.
      */
     var `notKnownText`: kotlin.String
     , 
@@ -4124,9 +4134,20 @@ data class NbkBitcoinView (
     var `rows`: List<NbkBitcoinRow>
     , 
     /**
-     * Instead of the rows when there is none.
+     * Instead of the rows when there is none, and it is known that there is none. Else `notice` says why.
      */
     var `emptyText`: kotlin.String
+    , 
+    /**
+     * Why `total` is not known, and what helps. Empty exactly when it is known. "Try again" is
+     * `NbkAction::AllBitcoin` once more: it also looks at the archived ones.
+     */
+    var `notice`: NbkNotice
+    , 
+    /**
+     * A search runs.
+     */
+    var `isSearching`: kotlin.Boolean
     
 ){
     
@@ -4149,6 +4170,8 @@ public object FfiConverterTypeNbkBitcoinView: FfiConverterRustBuffer<NbkBitcoinV
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeNbkBitcoinRow.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeNbkNotice.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4158,7 +4181,9 @@ public object FfiConverterTypeNbkBitcoinView: FfiConverterRustBuffer<NbkBitcoinV
             FfiConverterUInt.allocationSize(value.`notKnown`) +
             FfiConverterString.allocationSize(value.`notKnownText`) +
             FfiConverterSequenceTypeNbkBitcoinRow.allocationSize(value.`rows`) +
-            FfiConverterString.allocationSize(value.`emptyText`)
+            FfiConverterString.allocationSize(value.`emptyText`) +
+            FfiConverterTypeNbkNotice.allocationSize(value.`notice`) +
+            FfiConverterBoolean.allocationSize(value.`isSearching`)
     )
 
     override fun write(value: NbkBitcoinView, buf: ByteBuffer) {
@@ -4168,6 +4193,8 @@ public object FfiConverterTypeNbkBitcoinView: FfiConverterRustBuffer<NbkBitcoinV
             FfiConverterString.write(value.`notKnownText`, buf)
             FfiConverterSequenceTypeNbkBitcoinRow.write(value.`rows`, buf)
             FfiConverterString.write(value.`emptyText`, buf)
+            FfiConverterTypeNbkNotice.write(value.`notice`, buf)
+            FfiConverterBoolean.write(value.`isSearching`, buf)
     }
 }
 
@@ -24054,7 +24081,11 @@ enum class NbkWayOut {
     /**
      * Only on the list: `NbkAction::LookFurther`.
      */
-    LOOK_FURTHER;
+    LOOK_FURTHER,
+    /**
+     * The settings, where the server is chosen: `UiAction::SelectTab`.
+     */
+    SETTINGS;
 
     
 

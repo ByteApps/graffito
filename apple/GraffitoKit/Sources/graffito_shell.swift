@@ -4447,23 +4447,35 @@ public struct NbkBitcoinRow: Equatable, Hashable {
     public var number: UInt32
     public var name: String
     /**
-     * `None`: not known, never shown as 0.
+     * As it was seen last. `None`: not known, never shown as 0. 0 only with [`Self::is_sure`]: what was
+     * empty the last time can have bitcoin by now.
      */
     public var sats: UInt64?
     public var line: String
     public var archived: Bool
+    /**
+     * A server answered for the whole notebook since the unlock and since anything was sent, the end of that
+     * search was seen, what it said fits together, and no other one runs.
+     */
+    public var isSure: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(number: UInt32, name: String, 
         /**
-         * `None`: not known, never shown as 0.
-         */sats: UInt64?, line: String, archived: Bool) {
+         * As it was seen last. `None`: not known, never shown as 0. 0 only with [`Self::is_sure`]: what was
+         * empty the last time can have bitcoin by now.
+         */sats: UInt64?, line: String, archived: Bool, 
+        /**
+         * A server answered for the whole notebook since the unlock and since anything was sent, the end of that
+         * search was seen, what it said fits together, and no other one runs.
+         */isSure: Bool) {
         self.number = number
         self.name = name
         self.sats = sats
         self.line = line
         self.archived = archived
+        self.isSure = isSure
     }
 
     
@@ -4486,7 +4498,8 @@ public struct FfiConverterTypeNbkBitcoinRow: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 sats: FfiConverterOptionUInt64.read(from: &buf), 
                 line: FfiConverterString.read(from: &buf), 
-                archived: FfiConverterBool.read(from: &buf)
+                archived: FfiConverterBool.read(from: &buf), 
+                isSure: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -4496,6 +4509,7 @@ public struct FfiConverterTypeNbkBitcoinRow: FfiConverterRustBuffer {
         FfiConverterOptionUInt64.write(value.sats, into: &buf)
         FfiConverterString.write(value.line, into: &buf)
         FfiConverterBool.write(value.archived, into: &buf)
+        FfiConverterBool.write(value.isSure, into: &buf)
     }
 }
 
@@ -4520,8 +4534,8 @@ public func FfiConverterTypeNbkBitcoinRow_lift(_ buf: RustBuffer) throws -> NbkB
  */
 public struct NbkBitcoinView: Equatable, Hashable {
     /**
-     * Of all rows. `None` as soon as one is not known: a smaller sum is never shown as the whole. Set
-     * only by [`Self::set_rows`].
+     * Of all rows. `None` as soon as one is not sure, and while it is not known whether there are more
+     * notebooks: a smaller sum is never shown as the whole. Set only by [`Self::of`].
      */
     public var total: UInt64?
     /**
@@ -4529,11 +4543,11 @@ public struct NbkBitcoinView: Equatable, Hashable {
      */
     public var totalLine: String
     /**
-     * How many are not known.
+     * How many are not sure.
      */
     public var notKnown: UInt32
     /**
-     * Empty: all are known.
+     * Empty: all are sure. [`Self::notice`] says the same with a way out.
      */
     public var notKnownText: String
     /**
@@ -4541,38 +4555,56 @@ public struct NbkBitcoinView: Equatable, Hashable {
      */
     public var rows: [NbkBitcoinRow]
     /**
-     * Instead of the rows when there is none.
+     * Instead of the rows when there is none, and it is known that there is none. Else `notice` says why.
      */
     public var emptyText: String
+    /**
+     * Why `total` is not known, and what helps. Empty exactly when it is known. "Try again" is
+     * `NbkAction::AllBitcoin` once more: it also looks at the archived ones.
+     */
+    public var notice: NbkNotice
+    /**
+     * A search runs.
+     */
+    public var isSearching: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * Of all rows. `None` as soon as one is not known: a smaller sum is never shown as the whole. Set
-         * only by [`Self::set_rows`].
+         * Of all rows. `None` as soon as one is not sure, and while it is not known whether there are more
+         * notebooks: a smaller sum is never shown as the whole. Set only by [`Self::of`].
          */total: UInt64?, 
         /**
          * "All notebooks: 34,345 sats"
          */totalLine: String, 
         /**
-         * How many are not known.
+         * How many are not sure.
          */notKnown: UInt32, 
         /**
-         * Empty: all are known.
+         * Empty: all are sure. [`Self::notice`] says the same with a way out.
          */notKnownText: String, 
         /**
          * Also the archived ones, which can have bitcoin too.
          */rows: [NbkBitcoinRow], 
         /**
-         * Instead of the rows when there is none.
-         */emptyText: String) {
+         * Instead of the rows when there is none, and it is known that there is none. Else `notice` says why.
+         */emptyText: String, 
+        /**
+         * Why `total` is not known, and what helps. Empty exactly when it is known. "Try again" is
+         * `NbkAction::AllBitcoin` once more: it also looks at the archived ones.
+         */notice: NbkNotice, 
+        /**
+         * A search runs.
+         */isSearching: Bool) {
         self.total = total
         self.totalLine = totalLine
         self.notKnown = notKnown
         self.notKnownText = notKnownText
         self.rows = rows
         self.emptyText = emptyText
+        self.notice = notice
+        self.isSearching = isSearching
     }
 
     
@@ -4596,7 +4628,9 @@ public struct FfiConverterTypeNbkBitcoinView: FfiConverterRustBuffer {
                 notKnown: FfiConverterUInt32.read(from: &buf), 
                 notKnownText: FfiConverterString.read(from: &buf), 
                 rows: FfiConverterSequenceTypeNbkBitcoinRow.read(from: &buf), 
-                emptyText: FfiConverterString.read(from: &buf)
+                emptyText: FfiConverterString.read(from: &buf), 
+                notice: FfiConverterTypeNbkNotice.read(from: &buf), 
+                isSearching: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -4607,6 +4641,8 @@ public struct FfiConverterTypeNbkBitcoinView: FfiConverterRustBuffer {
         FfiConverterString.write(value.notKnownText, into: &buf)
         FfiConverterSequenceTypeNbkBitcoinRow.write(value.rows, into: &buf)
         FfiConverterString.write(value.emptyText, into: &buf)
+        FfiConverterTypeNbkNotice.write(value.notice, into: &buf)
+        FfiConverterBool.write(value.isSearching, into: &buf)
     }
 }
 
@@ -25879,6 +25915,10 @@ public enum NbkWayOut: Equatable, Hashable {
      * Only on the list: `NbkAction::LookFurther`.
      */
     case lookFurther
+    /**
+     * The settings, where the server is chosen: `UiAction::SelectTab`.
+     */
+    case settings
 
 
 
@@ -25917,6 +25957,8 @@ public struct FfiConverterTypeNbkWayOut: FfiConverterRustBuffer {
         case 8: return .recordCard
         
         case 9: return .lookFurther
+        
+        case 10: return .settings
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -25960,6 +26002,10 @@ public struct FfiConverterTypeNbkWayOut: FfiConverterRustBuffer {
         
         case .lookFurther:
             writeInt(&buf, Int32(9))
+        
+        
+        case .settings:
+            writeInt(&buf, Int32(10))
         
         }
     }

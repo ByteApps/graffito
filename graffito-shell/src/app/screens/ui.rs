@@ -518,8 +518,10 @@ pub fn on_psbt_broadcast(&mut self) {
         let creds = self.core_rpc_creds_for(&base, net);
         let weak = self.poster.clone();
         let wallet = self.wallet_poster();
+        let sending = self.keys.nbk.sendings.starts(&self.poster);
         std::thread::spawn(move || {
             let _net_guard = NetOpGuard::new(weak.clone());
+            let _sending = sending;
             let result = open_client(&base, net, creds)
                 .map_err(|e| e.to_string())
                 .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));

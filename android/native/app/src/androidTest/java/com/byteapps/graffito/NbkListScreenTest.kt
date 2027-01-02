@@ -154,7 +154,7 @@ class NbkListScreenTest : NbkLargeFontTest() {
             reasonIsLast(v)
         }
         val list = s.fixture("nbk-list")
-        launch(list.copy(list = list.list.copy(notice = NbkNotice("There are more notebooks", "The search added many and stopped.", "Look for more", NbkWayOut.LOOK_FURTHER))))
+        launch(list.copy(list = list.list.copy(notice = NbkNotice("There may be more notebooks", "The search found many and stopped.", "Look for more", NbkWayOut.LOOK_FURTHER))))
         s.tap(tag(Ids.NBK_LOOK_FURTHER), NbkAction.LookFurther)
         for (name in listOf("nbk-list-two-unused", "nbk-list-making", "nbk-list-searching")) {
             val v = launch(name)

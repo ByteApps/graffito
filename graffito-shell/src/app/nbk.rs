@@ -17,7 +17,7 @@ use app_core::notes_core::note_format::card::CardHash;
 use app_core::notes_core::note_format::parse::Txid;
 
 use super::nbk_facts::{set_row_status, set_status, Facts};
-use super::nbk_work::{hold_disk, next_number, About, Act, ActEnd, Did, End, Given, Job, News, Open, Server, Shown, Unsaved, What};
+use super::nbk_work::{hold_disk, next_number, About, Act, ActEnd, Did, End, Given, Job, News, Open, Sendings, Server, Shown, Unsaved, What};
 use super::pending::{open_client, post, scan_lane_submit, NetOpGuard};
 use super::screens::core_node_key;
 use super::State;
@@ -114,6 +114,12 @@ pub(in crate::app) struct Notebooks {
     renaming: Option<u32>,
     /// Over a lock and a change of the server, for as long as `about` is the same.
     unsaved: Unsaved,
+    /// Also of the other pages, and over another wallet.
+    pub(super) sendings: Sendings,
+    /// [`Facts::lacking`], as the last look said.
+    lacking: BTreeSet<u32>,
+    /// The page of all bitcoin has searched by itself for what was sent until this [`Sendings::count`].
+    searched_for: u64,
     /// The views do not say all of the above yet.
     stale: bool,
 }
@@ -165,6 +171,7 @@ impl Notebooks {
             note.close();
         }
         (self.more, self.maybe_more, self.no_new) = (false, false, None);
+        self.lacking.clear();
         if let Some(adding) = &mut self.adding {
             (adding.shown, adding.old, adding.again) = (None, false, false);
         }
@@ -181,7 +188,7 @@ impl Notebooks {
 
     /// Nothing of this wallet is left here.
     pub fn forget(&mut self) {
-        *self = Notebooks { stale: true, ..Notebooks::new(self.on) };
+        *self = Notebooks { stale: true, sendings: self.sendings.clone(), ..Notebooks::new(self.on) };
     }
 }
 
@@ -268,6 +275,7 @@ impl State {
             self.keys.nbk.stale = true;
         }
         self.go_on_with_notes();
+        self.search_for_what_was_sent();
         if std::mem::take(&mut self.keys.nbk.stale) {
             self.paint_notebooks();
         }
@@ -330,7 +338,7 @@ impl State {
     fn open_notebooks(&mut self, about: About) {
         let cell = self.keys.material.downgrade();
         let unsaved = self.keys.nbk.unsaved.clone();
-        let open = Arc::new(Open::new(about, self.poster.clone(), cell, self.data_dir.clone(), self.host.clone(), unsaved));
+        let open = Arc::new(Open::new(about, self.poster.clone(), cell, self.data_dir.clone(), self.host.clone(), unsaved, self.keys.nbk.sendings.clone()));
         let worker = Arc::downgrade(&open);
         self.keys.nbk.open = Some(Unlocked(open));
         self.keys.nbk.stale = true;
@@ -669,7 +677,11 @@ impl State {
                     row.looking = Some(status);
                 }
             }
-            News::Seen(facts) => {
+            News::Lacking(lacking) => nbk.lacking = lacking,
+            News::Seen(mut facts) => {
+                if let Some(lacking) = facts.lacking.take() {
+                    nbk.lacking = lacking;
+                }
                 let number = facts.row.number;
                 let before = nbk.rows.get(&number).map(|row| &row.facts);
                 let goes_on = facts.gets_further(before);
@@ -989,6 +1001,7 @@ impl Notebooks {
     fn set_status(&mut self, number: u32, status: NbkStatus) {
         if let Some(row) = self.rows.get_mut(&number) {
             row.looking = None;
+            row.facts.is_whole = false;
             set_row_status(&mut row.facts.row, status);
             set_status(&mut row.facts.page, status);
         }

@@ -1296,7 +1296,9 @@ fn another_network_empties_the_pages() {
         (empty.nbk_own_card, empty.nbk_record_card, empty.nbk_card_settings) = Default::default();
         (empty.nbk_contacts, empty.nbk_add_contact, empty.nbk_contact, empty.nbk_compare) = Default::default();
         (empty.nbk_note_page, empty.nbk_close, empty.nbk_step_review) = Default::default();
-        (empty.nbk_bitcoin, empty.nbk_received_sats) = Default::default();
+        empty.nbk_received_sats = Default::default();
+        // That page says why it has no sum.
+        assert!(v.nbk_bitcoin.rows.is_empty() && v.nbk_bitcoin.total.is_none() && v.nbk_bitcoin.empty_text.is_empty(), "{name}");
         assert!(*v == empty, "{name}");
     }
 }
@@ -1477,7 +1479,7 @@ fn what_a_node_says_before_a_scan() {
     let cell = SeedCell::default();
     cell.set(PHRASE.to_string().into(), SeedOrigin::KeyStore);
     let about = About { phrase: "73c5da0a".into(), network: Network::Regtest };
-    let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()), Default::default());
+    let open = Open::new(about, poster(), cell.downgrade(), crate::app::test_dir::test_dir("nbk-tests"), Arc::new(TestHost::new()), Default::default(), Default::default());
     let net = open_client("http://127.0.0.1:1", Network::Regtest, None).unwrap();
     fn node<'a>(net: &'a ChainClient<AnyTransport>, watch: &'a dyn Fn(&[&Notebook]) -> Result<(), NotWatched>) -> super::super::nbk_work::Server<'a> {
         super::super::nbk_work::Server { net, watch, searches: &|| false, searched_whole: &|_| Ok(true), no_index: &|| None, height: &|| None, own_node: true, chosen: true }

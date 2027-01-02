@@ -124,6 +124,50 @@ pub(in crate::app) enum Job {
     Step(u32),
 }
 
+/// What the app gives to servers. An answer that was asked for before a sending ended can lack what was
+/// sent, in the notebook that paid and in the one that was paid. One for all wallets and servers, and kept
+/// over a lock: a sending can end after it.
+#[derive(Clone, Default)]
+pub(in crate::app) struct Sendings(Arc<SendingsNow>);
+
+#[derive(Default)]
+struct SendingsNow {
+    /// Goes up when one ends. What was asked for before that can have been asked too early.
+    count: AtomicU64,
+    on_the_way: AtomicU64,
+}
+
+impl Sendings {
+    /// Read before the first question of a look.
+    pub fn count(&self) -> u64 {
+        self.0.count.load(Ordering::SeqCst)
+    }
+
+    pub fn on_the_way(&self) -> bool {
+        self.0.on_the_way.load(Ordering::SeqCst) > 0
+    }
+
+    pub fn starts(&self, poster: &Poster) -> Sending {
+        self.0.on_the_way.fetch_add(1, Ordering::SeqCst);
+        Sending { of: self.clone(), poster: poster.clone() }
+    }
+}
+
+/// One sending, until the server answered, or did not, or nothing went out.
+pub(in crate::app) struct Sending {
+    of: Sendings,
+    poster: Poster,
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        // In this order: whoever sees that none is on its way sees the new count too.
+        self.of.0.count.fetch_add(1, Ordering::SeqCst);
+        self.of.0.on_the_way.fetch_sub(1, Ordering::SeqCst);
+        post(&self.poster, |st| st.keys.nbk.sending_ended());
+    }
+}
+
 /// Why a job, or a part of it, did not end as it should.
 pub(in crate::app) enum Trouble {
     /// Locked, erased, or another wallet or network. Nothing is said.
@@ -186,6 +230,8 @@ pub(in crate::app) enum News {
     Opened(Result<(Vec<Facts>, NbkStatus), NbkStatus>),
     Looking(u32, NbkStatus),
     Seen(Box<Facts>),
+    /// [`Facts::lacking`], when a notebook that was out at the last look is back.
+    Lacking(BTreeSet<u32>),
     Failed(u32, NbkStatus),
     /// There are more notebooks, and the search stopped at [`NEW_ONES`].
     More,
@@ -526,6 +572,8 @@ struct Vault {
     held: BTreeMap<u32, Box<Held>>,
     /// Those that a job has taken out ([`Open::take`]).
     out: BTreeSet<u32>,
+    /// [`Self::lacking`] was asked for while one was out. It is said again when all are back.
+    owes_lacking: bool,
 }
 
 /// Whether the notebooks are still open: for [`Open`] and for the gate of its files.
@@ -564,6 +612,7 @@ pub(in crate::app) struct Open {
     /// not look at all the others each time.
     waited: Mutex<Vec<Notebook>>,
     unsaved: Unsaved,
+    sendings: Sendings,
     /// For the workers, one at a time.
     vault: Mutex<Vault>,
     /// A notebook is back in the vault.
@@ -668,7 +717,7 @@ enum Taken<T> {
 }
 
 impl Open {
-    pub fn new(about: About, poster: Poster, cell: WeakCell, dir: PathBuf, host: Arc<dyn crate::Host>, unsaved: Unsaved) -> Self {
+    pub fn new(about: About, poster: Poster, cell: WeakCell, dir: PathBuf, host: Arc<dyn crate::Host>, unsaved: Unsaved, sendings: Sendings) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let alive = Arc::new(Alive {
@@ -677,7 +726,7 @@ impl Open {
             waits: Default::default(),
         });
         Open {
-            id, about, poster, alive, dir, host, unsaved,
+            id, about, poster, alive, dir, host, unsaved, sendings,
             waited: Mutex::default(), vault: Mutex::default(), back: Condvar::new(), said: Mutex::default(),
         }
     }
@@ -886,6 +935,7 @@ impl Open {
         let (mut used, mut more, mut maybe_more) = (Vec::new(), false, false);
         while let Some(number) = next_notebook_to_restore(&used) {
             if !rows.contains(&number) {
+                let asked = self.sendings.count();
                 let (scan, certain) = self.look_for(server, number)?;
                 more = scan.has_history() && self.vault()?.index.found >= NEW_ONES;
                 if more {
@@ -895,7 +945,7 @@ impl Open {
                 maybe_more |= !certain && !scan.has_history();
                 if scan.has_history() {
                     println!("cb: nbk found");
-                    self.put_in(server, number, scan, certain, None)?;
+                    self.put_in(server, number, scan, certain, None, asked)?;
                 }
                 continue;
             }
@@ -971,8 +1021,8 @@ impl Open {
 
     /// Puts a notebook that exists into the list, and restores it from this search if it has no
     /// book here. `certain`: as in [`Seen`]. `name`: the owner gave it. Without one a search found it, and it counts for
-    /// [`NEW_ONES`].
-    fn put_in(&self, server: &Server<'_>, number: u32, scan: FullScan, certain: bool, name: Option<&str>) -> Result<(), Trouble> {
+    /// [`NEW_ONES`]. `asked`: [`Sendings::count`] before the search.
+    fn put_in(&self, server: &Server<'_>, number: u32, scan: FullScan, certain: bool, name: Option<&str>, asked: u64) -> Result<(), Trouble> {
         let mut row = IndexRow {
             number,
             name: name.map_or_else(|| app_core::notebooks::default_name(number), str::to_owned),
@@ -1002,12 +1052,12 @@ impl Open {
             // The list was lost and the book was not.
             return self.look_and_say(server, number, true);
         }
-        self.take_and_say(server, number, Seen::Search { full: Box::new(scan), certain })
+        self.take_and_say(server, number, Seen::Search { full: Box::new(scan), certain }, asked)
     }
 
     /// An error only if [`Self::look_and_say`] would give it.
-    fn take_and_say(&self, server: &Server<'_>, number: u32, seen: Seen) -> Result<(), Trouble> {
-        match self.take(server, number, seen) {
+    fn take_and_say(&self, server: &Server<'_>, number: u32, seen: Seen, asked: u64) -> Result<(), Trouble> {
+        match self.take(server, number, seen, asked) {
             Ok(Taken::Done(())) => {}
             Ok(Taken::Again { whole }) => self.look_and_say(server, number, whole)?,
             Err(Trouble::Over) => return Err(Trouble::Over),
@@ -1067,6 +1117,7 @@ impl Open {
     /// Scans a notebook of the list, brings its book up to date and says what is there.
     fn look_at(&self, server: &Server<'_>, number: u32, mut whole: bool) -> Result<(), Trouble> {
         for _ in 0..TRIES {
+            let asked = self.sendings.count();
             let start = self.start(number)?;
             let first = start.scan.is_none();
             self.say(News::Looking(number, NbkStatus::Searching { first, own_node: server.own_node }));
@@ -1095,7 +1146,7 @@ impl Open {
             if let Seen::New { whole: Some(_), certain, .. } | Seen::Search { certain, .. } = &mut seen {
                 *certain = (server.searched_whole)(&start.notebook).map_err(|why| self.failed(why))?;
             }
-            match self.take(server, number, seen)? {
+            match self.take(server, number, seen, asked)? {
                 Taken::Done(()) => return Ok(()),
                 Taken::Again { whole: all } => whole |= all,
             }
@@ -1140,12 +1191,13 @@ impl Open {
         Ok(Start { notebook: held.keys.notebook().clone(), addresses, scan: held.scan.clone(), cards })
     }
 
-    /// What was seen goes into the book, the files and the facts to show, and these are said.
+    /// What was seen goes into the book, the files and the facts to show, and these are said. `asked`:
+    /// [`Sendings::count`] before the first question.
     ///
     /// The notebook is out of the vault meanwhile, because a server is asked with it: so
     /// [`Self::close`] finds all the others, and nothing comes back after it. The facts are said
     /// before anybody else has the notebook again: so what an [`Act`] says later is never older.
-    fn take(&self, server: &Server<'_>, number: u32, seen: Seen) -> Result<Taken<()>, Trouble> {
+    fn take(&self, server: &Server<'_>, number: u32, seen: Seen, asked: u64) -> Result<Taken<()>, Trouble> {
         let (files, mut held) = {
             let mut vault = self.vault()?;
             let files = vault.files.clone().ok_or(Trouble::Newer)?;
@@ -1160,20 +1212,29 @@ impl Open {
             taken = Ok(Taken::Again { whole: false });
         }
         let mut vault = self.vault()?;
-        vault.held.insert(number, held);
-        vault.out.remove(&number);
-        self.back.notify_all();
+        self.puts_back(&mut vault, number, held);
         Ok(match taken? {
             Taken::Done(mut facts) => {
                 // It can have another name by now.
                 if let Some(row) = vault.index.notebooks.iter().find(|row| row.number == number) {
                     facts.name(&row.name, row.archived);
                 }
+                (facts.asked, facts.lacking) = (asked, Some(vault.lacking()));
                 self.say(News::Seen(facts));
                 Taken::Done(())
             }
             Taken::Again { whole } => Taken::Again { whole },
         })
+    }
+
+    /// After [`Self::take`] or [`Self::outside`] took it out.
+    fn puts_back(&self, vault: &mut Vault, number: u32, held: Box<Held>) {
+        vault.held.insert(number, held);
+        vault.out.remove(&number);
+        self.back.notify_all();
+        if vault.owes_lacking && vault.out.is_empty() {
+            self.say(News::Lacking(vault.lacking()));
+        }
     }
 
     fn take_into(
@@ -1379,7 +1440,36 @@ impl FromDisk {
     }
 }
 
+/// Whether a transaction pays this notebook, or spends a coin that it has.
+fn touches(scan: &NotebookScan, tx: &ParsedTx) -> bool {
+    tx.outputs().iter().any(|output| scan.is_own(&output.script_pubkey)) || tx.inputs().iter().any(|input| scan.spends(&input.spends).is_some())
+}
+
 impl Vault {
+    /// The notebooks whose last answer lacks a transaction of theirs that another one here has, or has given to a
+    /// server: the server showed it only later, or not yet. What they have is not sure then.
+    ///
+    /// One that is out can lack something, and can have what another one lacks. So all count as lacking until it is
+    /// back: [`Open::puts_back`] says it again then.
+    fn lacking(&mut self) -> BTreeSet<u32> {
+        self.owes_lacking = !self.out.is_empty();
+        if self.owes_lacking {
+            return self.held.keys().chain(&self.out).copied().collect();
+        }
+        let scans: Vec<_> = self.held.iter().filter_map(|(number, held)| Some((*number, held.scan.as_ref()?))).collect();
+        let mut lacking = BTreeSet::new();
+        for (number, held) in &self.held {
+            let seen = held.scan.iter().flat_map(|scan| &scan.transactions).map(|(id, there)| (*id, &there.tx));
+            let book = if let HeldBook::Good(book) = &held.book { Some(book) } else { None };
+            let sent = book.into_iter().flat_map(|book| book.not_sure()).map(|entry| (entry.txid(), entry.transaction()));
+            for (id, tx) in seen.chain(sent) {
+                let lacks = scans.iter().filter(|(other, scan)| other != number && !scan.transactions.contains_key(&id) && touches(scan, tx));
+                lacking.extend(lacks.map(|(other, _)| *other));
+            }
+        }
+        lacking
+    }
+
     /// Somebody else wrote the list: what it says now.
     fn read_list(&mut self, files: &Files) -> Result<(), Trouble> {
         match files.read_index()? {
@@ -1670,6 +1760,15 @@ impl Open {
     pub fn is_of_another_than_0(&self, card: &Card, out: u32) -> (bool, bool) {
         let meanwhile = self.outside(out, |_| Ok(self.is_of_another(0, card)));
         (self.is_of_another(0, card), meanwhile.unwrap_or_else(|_| panic!("there is no such notebook")))
+    }
+
+    /// `meanwhile` runs while a job has notebook `number` out.
+    pub fn while_out(&self, number: u32, meanwhile: impl FnOnce()) {
+        let done = self.outside(number, |_| {
+            meanwhile();
+            Ok(())
+        });
+        assert!(done.is_ok());
     }
 
     /// What the setting of the sender proof will do.

@@ -89,6 +89,8 @@ pub enum NbkWayOut {
     RecordCard,
     /// Only on the list: `NbkAction::LookFurther`.
     LookFurther,
+    /// The settings, where the server is chosen: `UiAction::SelectTab`.
+    Settings,
 }
 
 /// A text with an optional button. Empty `title` and `text`: nothing to show. Empty `button`: none.

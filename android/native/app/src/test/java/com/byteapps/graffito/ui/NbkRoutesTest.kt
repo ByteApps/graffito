@@ -30,8 +30,8 @@ class NbkRoutesTest {
     }
 
     /** A phrase can be pasted there by mistake, whatever the views say. The other pages of the cards are for others to see. */
-    @Test fun onlyThePageThatTakesACardIsAlwaysSecure() {
-        for (r in com.byteapps.graffito.ui.screens.nbk.NBK_ROUTES) assertEquals("$r", r == Route.NBK_ADD_CONTACT, isSecureRoute(r, notePrivate = false))
+    @Test fun onlyThePagesThatTakeACardOrAnAddressAreAlwaysSecure() {
+        for (r in com.byteapps.graffito.ui.screens.nbk.NBK_ROUTES) assertEquals("$r", r == Route.NBK_ADD_CONTACT || r == Route.NBK_CLOSE, isSecureRoute(r, notePrivate = false))
     }
 
     /** Each page of writing by its own view. */

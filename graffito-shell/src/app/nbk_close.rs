@@ -12,7 +12,7 @@ use super::super::super::nbk_facts::not_read;
 use super::super::super::nbk_work::{Estimated, Goal, RestTo, StepWanted};
 use super::super::*;
 use super::{Signed, State};
-use crate::copy::notebooks::{bitcoin_line, name_server, notice_names_server};
+use crate::copy::notebooks::{name_server, notice_names_server};
 use crate::copy::notebooks_cards as text;
 use crate::copy::notebooks_write::{question, PREPARING};
 use crate::secret::Secret;
@@ -147,7 +147,9 @@ impl State {
     fn open_closing(&mut self) {
         let nbk = &mut self.keys.nbk;
         let Some(number) = nbk.shown.filter(|number| nbk.rows.contains_key(number)) else { return };
-        let choice = Choice::Close { to: NbkCloseTo::NotChosen, address: Secret::default(), script: None };
+        // Without another one there is only one choice.
+        let to = if nbk.others_for_the_rest(number).is_empty() { NbkCloseTo::Address } else { NbkCloseTo::NotChosen };
+        let choice = Choice::Close { to, address: Secret::default(), script: None };
         nbk.cards.step = Some(Step::new(number, choice));
         self.view.ui.screen = Route::NbkClose;
     }
@@ -327,10 +329,19 @@ impl State {
         let (fee, arrives) = (said.map(|said| said.fee), said.map(|said| said.arrives));
         let mut stays = said.map(|said| said.stays.clone()).unwrap_or_default();
         let behind = stays.coins.iter().filter(|coin| coin.why != NbkWhyStays::BeingSpent).count();
-        stays.text = text::close_stays(behind, stays.sats);
+        stays.text = text::close_stays(&stays.coins, stays.sats);
         let mut lines = vec![text::sum_line(NbkSum::InNotebook, facts.row.sats), text::sum_line(NbkSum::NetworkFee, fee)];
         lines.extend((behind > 0).then(|| text::sum_line(NbkSum::StaysBehind, Some(stays.sats))));
         lines.push(text::sum_line(NbkSum::Arrives, arrives));
+        let some_waits = !facts.incoming.is_empty() || !facts.page.waiting.is_empty();
+        let (notice, short) = match &refused {
+            None => Default::default(),
+            Some(NbkRefused::NobodyChosen) if *to == NbkCloseTo::Address => (text::close_refused(&NbkRefused::NobodyChosen), text::CLOSE_NO_ADDRESS.into()),
+            Some(why) => match text::close_too_little(why, facts.row.sats, some_waits) {
+                Some((notice, short)) => (notice, short.into()),
+                None => (text::close_refused(why), text::close_refused_short(why)),
+            },
+        };
         Some(NbkCloseView {
             number: step.number,
             name: facts.row.name.clone(),
@@ -349,12 +360,17 @@ impl State {
             waiting_text: text::close_waiting(said.and_then(|said| said.being_spent)),
             arriving_text: text::CLOSE_ARRIVING.into(),
             contacts_text: text::CLOSE_CONTACTS.into(),
-            review_button: if making { PREPARING } else { text::REVIEW }.into(),
+            // Also while it is made: the page says that beside the button.
+            review_button: text::REVIEW.into(),
             can_review,
-            refused_notice: refused.as_ref().map(|why| notice_names_server(text::close_refused(why), own_node)).unwrap_or_default(),
-            refused_short: refused.as_ref().map(|why| name_server(&text::close_refused_short(why), own_node)).unwrap_or_default(),
+            refused_notice: notice_names_server(notice, own_node),
+            refused_short: name_server(&short, own_node),
             refused,
-            pay_again: question(if step.asked.is_empty() { NbkAsk::Nothing } else { NbkAsk::PayAgain }, &[]),
+            pay_again: match &step.asked {
+                lost if lost.is_empty() => NbkQuestion::default(),
+                lost if lost.iter().all(|id| facts.lost_moves.contains(id)) => text::move_again(true),
+                _ => question(NbkAsk::PayAgain, &[]),
+            },
         })
     }
 
@@ -419,6 +435,26 @@ impl State {
             return; // no wallet with notebooks
         }
         self.view.ui.screen = Route::NbkBitcoin;
+        self.try_to_open_again();
+        self.search_all();
+    }
+
+    /// The page of all bitcoin, when nothing runs any more: something was sent since the last answers were asked
+    /// for, so all are asked once more. Once for each sending, whatever comes of it.
+    pub(in super::super) fn search_for_what_was_sent(&mut self) {
+        let nbk = &mut self.keys.nbk;
+        let now = nbk.sendings.count();
+        let runs = nbk.sendings.on_the_way() || !nbk.busy.is_empty() || !nbk.waiting.is_empty();
+        if self.view.ui.screen != Route::NbkBitcoin || !nbk.ready || runs || nbk.searched_for == now {
+            return;
+        }
+        nbk.searched_for = now;
+        if nbk.rows.values().any(|row| row.facts.is_whole && row.facts.asked != now) {
+            self.search_all();
+        }
+    }
+
+    fn search_all(&mut self) {
         self.keys.nbk.stale = true;
         if !self.keys.nbk.busy.contains(&Job::Further) {
             self.look_at_notebooks(Job::List);
@@ -432,6 +468,21 @@ impl State {
 }
 
 impl Notebooks {
+    /// A sending ended, however it did.
+    pub(in crate::app) fn sending_ended(&mut self) {
+        self.stale = true;
+    }
+
+    /// Whether the last answer says all of it: nothing was sent since it was asked for, and no other notebook
+    /// has something of it that is not there.
+    fn is_whole(&self, row: &Row) -> bool {
+        row.facts.is_whole && self.is_of_now(row) && !self.lacking.contains(&row.facts.row.number)
+    }
+
+    fn is_of_now(&self, row: &Row) -> bool {
+        !self.sendings.on_the_way() && row.facts.asked == self.sendings.count()
+    }
+
     /// The notebooks that can take the bitcoin of `number`: the others in the list whose book can be read.
     fn others_for_the_rest(&self, number: u32) -> Vec<NbkCloseChoice> {
         let good = |row: &&Row| {
@@ -446,23 +497,70 @@ impl Notebooks {
         self.cards.step.as_ref().is_some_and(|step| self.others_for_the_rest(step.number).iter().any(|choice| choice.number == other))
     }
 
-    /// All of them, also the archived ones. What could not be read is not known, whatever it had before.
+    /// Whether the notebook is asked about now, or will be.
+    fn looks_at(&self, number: u32) -> bool {
+        let is_it = |job: &Job| matches!(job, Job::One { number: n, .. } | Job::Write(n) if *n == number);
+        self.busy.iter().any(is_it) || self.again.iter().any(is_it) || self.waiting.keys().any(is_it)
+    }
+
+    /// All of them, also the archived ones. What could not be read is not known, whatever it had before, and
+    /// what was not searched since the unlock is not sure.
     pub(in super::super) fn all_bitcoin(&self) -> NbkBitcoinView {
+        if self.about.is_none() {
+            return NbkBitcoinView::default(); // no wallet with notebooks
+        }
         let row = |row: &Row| {
-            let sats = row.facts.row.sats.filter(|_| !row.facts.not_read && !not_read(row.facts.row.status));
+            let number = row.facts.row.number;
+            let is_read = !row.facts.not_read && !not_read(row.facts.row.status);
             NbkBitcoinRow {
-                number: row.facts.row.number,
+                number,
                 name: row.facts.row.name.clone(),
-                sats,
-                line: bitcoin_line(sats),
+                sats: row.facts.row.sats.filter(|_| is_read),
+                line: String::new(),
                 archived: row.facts.archived,
+                is_sure: is_read && self.is_whole(row) && row.looking.is_none() && !self.looks_at(number),
             }
         };
-        let mut view = NbkBitcoinView::default();
-        // None in the list, and nobody has looked yet: that is no sum of 0.
-        if !self.rows.is_empty() || (self.closed().is_none() && self.list == NbkStatus::UpToDate) {
-            view.set_rows(self.rows.values().map(row).collect());
+        let own_node = self.own_node();
+        let searches = self.looks_at_list() || self.sendings.on_the_way() || self.rows.iter().any(|(number, row)| row.looking.is_some() || self.looks_at(*number));
+        let not_whole = match (self.closed(), self.list) {
+            (Some(why), _) => Some(NbkNotWhole::Status(why)),
+            _ if searches => Some(NbkNotWhole::Status(NbkStatus::Searching { first: self.rows.is_empty(), own_node })),
+            (None, NbkStatus::SearchStopped { .. } | NbkStatus::UpToDate) if self.more => Some(NbkNotWhole::More),
+            (None, NbkStatus::UpToDate) => self.maybe_more.then_some(NbkNotWhole::EndNotSeen),
+            (None, why) => Some(NbkNotWhole::Status(why)),
+        };
+        // Another try helps those that got no answer. Where only the end was not seen it does not.
+        let unsure = || self.rows.values().filter(|row| !self.is_whole(row));
+        let no_answer = unsure().filter(|row| !row.facts.is_whole && !row.facts.end_not_seen).count() as u32;
+        let why = if unsure().next().is_none() || unsure().any(|row| !self.is_of_now(row) || !is_answered(row.facts.row.status)) {
+            NbkWhyNotSure::Search
+        } else if unsure().all(|row| row.facts.end_not_seen) {
+            NbkWhyNotSure::EndNotSeen
+        } else if no_answer > 0 {
+            // What another one lacks then is of these, whose pages say it.
+            NbkWhyNotSure::NoAnswer(no_answer)
+        } else {
+            NbkWhyNotSure::Search
+        };
+        let mut view = NbkBitcoinView::of(self.rows.values().map(row).collect(), not_whole, why);
+        // That one is always about the owner's node, and says itself what it is.
+        if view.notice.way_out != NbkWayOut::Settings {
+            view.notice = notice_names_server(view.notice, own_node);
         }
         view
+    }
+}
+
+/// Whether a server answered for the notebook the last time.
+fn is_answered(status: NbkStatus) -> bool {
+    match status {
+        NbkStatus::UpToDate | NbkStatus::NeedsOwner => true,
+        NbkStatus::NotAsked
+        | NbkStatus::Searching { .. }
+        | NbkStatus::SearchStopped { .. }
+        | NbkStatus::ServerUnreachable { .. }
+        | NbkStatus::NodeCannot { .. }
+        | NbkStatus::NotReadable { .. } => false,
     }
 }

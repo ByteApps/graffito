@@ -1771,7 +1771,7 @@ Views {
         fields: Typing,
         address: <redacted, 0 bytes>,
         in_notebook: Some(
-            24300,
+            20300,
         ),
         fee: Some(
             1300,
@@ -1783,7 +1783,7 @@ Views {
             NbkSumLine {
                 sum: InNotebook,
                 label: "In this notebook",
-                amount: "24,300 sats",
+                amount: "20,300 sats",
             },
             NbkSumLine {
                 sum: NetworkFee,
@@ -1817,7 +1817,7 @@ Views {
                     why: BeingSpent,
                 },
             ],
-            text: "Stays behind: 2 coins · 588 sats",
+            text: "Stays behind: 2 small coins · 588 sats",
         },
         stays_detail: "Moving them now would cost more than they hold. They stay yours, and you can move them when fees are lower.",
         waiting_text: "4,000 sats are tied up in something that waits for a block. Closing does not wait for them. If it never gets into a block, they are back in this notebook.",
@@ -1919,6 +1919,13 @@ Views {
         not_known_text: "",
         rows: [],
         empty_text: "",
+        notice: NbkNotice {
+            title: "",
+            text: "",
+            button: "",
+            way_out: Nothing,
+        },
+        is_searching: false,
     },
     nbk_received_sats: NbkReceivedSatsView {
         number: 0,

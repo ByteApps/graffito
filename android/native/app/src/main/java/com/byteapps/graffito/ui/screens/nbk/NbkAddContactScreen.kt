@@ -238,15 +238,16 @@ private fun CardInput(field: NbkSecretField, opening: ActionGuard, side: Modifie
     }
 }
 
+/** An outlined button with an icon before its label. */
 @Composable
-private fun WithIcon(label: String, icon: ImageVector, tag: String = "", onClick: () -> Unit) =
+internal fun WithIcon(label: String, icon: ImageVector, tag: String = "", onClick: () -> Unit) =
     OutlinedButton(onClick, Modifier.heightIn(min = 48.dp).then(if (tag.isEmpty()) Modifier else Modifier.testTag(tag))) {
         Icon(icon, contentDescription = null, Modifier.padding(end = ButtonDefaults.IconSpacing).size(ButtonDefaults.IconSize))
         Text(label)
     }
 
 /** The text on the clipboard, as a secret at once. Read only at a tap; empty when there is none. */
-private fun pasted(context: Context): RedactedSecret {
+internal fun pasted(context: Context): RedactedSecret {
     val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
     return RedactedSecret(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim().orEmpty())
 }

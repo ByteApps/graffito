@@ -1811,7 +1811,7 @@ Views {
                     why: TooSmall,
                 },
             ],
-            text: "Stays behind: 2 coins · 588 sats",
+            text: "Stays behind: 2 small coins · 588 sats",
         },
         stays_detail: "Moving them now would cost more than they hold. They stay yours, and you can move them when fees are lower.",
         waiting_text: "",
@@ -1913,6 +1913,13 @@ Views {
         not_known_text: "",
         rows: [],
         empty_text: "",
+        notice: NbkNotice {
+            title: "",
+            text: "",
+            button: "",
+            way_out: Nothing,
+        },
+        is_searching: false,
     },
     nbk_received_sats: NbkReceivedSatsView {
         number: 0,

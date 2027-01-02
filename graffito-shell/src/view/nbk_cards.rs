@@ -18,7 +18,7 @@
 use super::nbk_write::NoticeShape;
 use super::{
     NbkAfter, NbkAsk, NbkCard, NbkClosed, NbkFields, NbkHasCard, NbkNote, NbkNotice, NbkPerson, NbkPlace, NbkQuestion,
-    NbkRefused, NbkReviewView, NbkStays, NbkWhat, NbkWhy,
+    NbkRefused, NbkReviewView, NbkStatus, NbkStays, NbkWhat, NbkWhy,
 };
 use crate::copy::notebooks_cards as text;
 use crate::qr::QrMatrix;
@@ -1350,39 +1350,93 @@ impl NbkStepReviewView {
 pub struct NbkBitcoinRow {
     pub number: u32,
     pub name: String,
-    /// `None`: not known, never shown as 0.
+    /// As it was seen last. `None`: not known, never shown as 0. 0 only with [`Self::is_sure`]: what was
+    /// empty the last time can have bitcoin by now.
     pub sats: Option<u64>,
     pub line: String,
     pub archived: bool,
+    /// A server answered for the whole notebook since the unlock and since anything was sent, the end of that
+    /// search was seen, what it said fits together, and no other one runs.
+    pub is_sure: bool,
+}
+
+/// Why the bitcoin of all notebooks is not known as a whole, when it is not for one of the rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NbkNotWhole {
+    /// The notebooks are closed, were not searched, or the search for them did not end well.
+    Status(NbkStatus),
+    /// That search stopped, and there are more notebooks.
+    More,
+    /// Nobody saw the search of the owner's node end.
+    EndNotSeen,
+}
+
+/// Why rows are not sure, if it is the same for all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NbkWhyNotSure {
+    /// Not searched since the unlock or since something was sent, or not read.
+    #[default]
+    Search,
+    EndNotSeen,
+    /// A server answered, and what it says of so many notebooks gives no answer. Their pages say what it is.
+    NoAnswer(u32),
 }
 
 /// Page "Bitcoin" (`Route::NbkBitcoin`): what all notebooks have.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbkBitcoinView {
-    /// Of all rows. `None` as soon as one is not known: a smaller sum is never shown as the whole. Set
-    /// only by [`Self::set_rows`].
+    /// Of all rows. `None` as soon as one is not sure, and while it is not known whether there are more
+    /// notebooks: a smaller sum is never shown as the whole. Set only by [`Self::of`].
     pub total: Option<u64>,
     /// "All notebooks: 34,345 sats"
     pub total_line: String,
-    /// How many are not known.
+    /// How many are not sure.
     pub not_known: u32,
-    /// Empty: all are known.
+    /// Empty: all are sure. [`Self::notice`] says the same with a way out.
     pub not_known_text: String,
     /// Also the archived ones, which can have bitcoin too.
     pub rows: Vec<NbkBitcoinRow>,
-    /// Instead of the rows when there is none.
+    /// Instead of the rows when there is none, and it is known that there is none. Else `notice` says why.
     pub empty_text: String,
+    /// Why `total` is not known, and what helps. Empty exactly when it is known. "Try again" is
+    /// `NbkAction::AllBitcoin` once more: it also looks at the archived ones.
+    pub notice: NbkNotice,
+    /// A search runs.
+    pub is_searching: bool,
 }
 
 impl NbkBitcoinView {
-    pub fn set_rows(&mut self, rows: Vec<NbkBitcoinRow>) {
-        self.total = rows.iter().try_fold(0u64, |sum, r| sum.checked_add(r.sats?));
-        self.not_known = rows.iter().filter(|r| r.sats.is_none()).count() as u32;
-        self.total_line = text::total_line(self.total);
-        self.not_known_text = text::not_known_text(self.not_known);
-        self.empty_text = if rows.is_empty() { crate::copy::notebooks::NO_NOTEBOOKS_YET.into() } else { String::new() };
-        self.rows = rows;
+    /// The one way to make one. `not_whole`: as far as it is not about a row. Without it and with every row
+    /// sure there is a sum, and only then is it said that there is no notebook.
+    pub fn of(mut rows: Vec<NbkBitcoinRow>, not_whole: Option<NbkNotWhole>, why_rows: NbkWhyNotSure) -> Self {
+        for row in rows.iter_mut() {
+            row.sats = row.sats.filter(|sats| row.is_sure || *sats > 0);
+            row.is_sure &= row.sats.is_some();
+            row.line = text::bitcoin_seen(row.sats, row.is_sure);
+        }
+        let not_known = rows.iter().filter(|row| !row.is_sure).count() as u32;
+        let sum = || rows.iter().try_fold(0u64, |sum, row| sum.checked_add(row.sats?));
+        let total = if not_whole.is_none() && not_known == 0 { sum() } else { None };
+        let notice = match (total, not_whole) {
+            (Some(_), _) => NbkNotice::default(),
+            (None, Some(why)) => text::not_whole(why),
+            (None, None) => match why_rows {
+                NbkWhyNotSure::EndNotSeen => text::not_whole(NbkNotWhole::EndNotSeen),
+                NbkWhyNotSure::NoAnswer(notebooks) => text::no_answer_of(notebooks),
+                NbkWhyNotSure::Search => text::not_all_sure(not_known),
+            },
+        };
+        NbkBitcoinView {
+            total,
+            total_line: text::total_line(total),
+            not_known,
+            not_known_text: text::not_known_text(not_known),
+            empty_text: if rows.is_empty() && total.is_some() { crate::copy::notebooks::NO_NOTEBOOKS_YET.into() } else { String::new() },
+            notice,
+            is_searching: matches!(not_whole, Some(NbkNotWhole::Status(NbkStatus::Searching { .. }))),
+            rows,
+        }
     }
 }
 

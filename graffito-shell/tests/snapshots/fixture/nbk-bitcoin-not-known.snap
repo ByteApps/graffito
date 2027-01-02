@@ -1865,7 +1865,7 @@ Views {
         total: None,
         total_line: "All notebooks: Not known yet",
         not_known: 2,
-        not_known_text: "The total is not complete. 2 notebooks were not searched yet, or could not be read.",
+        not_known_text: "The total is not complete. 2 notebooks have to be searched, or could not be read.",
         rows: [
             NbkBitcoinRow {
                 number: 0,
@@ -1875,13 +1875,17 @@ Views {
                 ),
                 line: "24,300 sats",
                 archived: false,
+                is_sure: true,
             },
             NbkBitcoinRow {
                 number: 1,
                 name: "Travel",
-                sats: None,
-                line: "Not known yet",
+                sats: Some(
+                    8140,
+                ),
+                line: "Last seen: 8,140 sats",
                 archived: false,
+                is_sure: false,
             },
             NbkBitcoinRow {
                 number: 2,
@@ -1889,9 +1893,17 @@ Views {
                 sats: None,
                 line: "Not known yet",
                 archived: true,
+                is_sure: false,
             },
         ],
         empty_text: "",
+        notice: NbkNotice {
+            title: "The total is not complete",
+            text: "2 notebooks have to be searched, or could not be read.",
+            button: "Try again",
+            way_out: TryAgain,
+        },
+        is_searching: false,
     },
     nbk_received_sats: NbkReceivedSatsView {
         number: 0,

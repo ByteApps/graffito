@@ -66,6 +66,7 @@ pub(super) fn notice(title: &str, text: &str, way_out: NbkWayOut) -> NbkNotice {
         NbkWayOut::NameCard => "Type the name",
         NbkWayOut::RecordCard => "Record the card again",
         NbkWayOut::LookFurther => "Look for more",
+        NbkWayOut::Settings => "Use another server",
     };
     NbkNotice { title: title.into(), text: text.into(), button: button.into(), way_out }
 }
@@ -204,8 +205,8 @@ pub fn list_notice(status: NbkStatus) -> NbkNotice {
 /// The search added as many notebooks as it does without being asked again.
 pub fn more_notebooks() -> NbkNotice {
     notice(
-        "There are more notebooks",
-        "The search added many and stopped. Look for more only if you know that you have more.",
+        "There may be more notebooks",
+        "The search found many and stopped. Look for more only if you know you have more.",
         NbkWayOut::LookFurther,
     )
 }

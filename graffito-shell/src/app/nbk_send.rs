@@ -285,9 +285,7 @@ impl Open {
         }
         // Over: it is dropped here, with what was signed.
         let mut vault = self.vault()?;
-        vault.held.insert(number, held);
-        vault.out.remove(&number);
-        self.back.notify_all();
+        self.puts_back(&mut vault, number, held);
         done
     }
 
@@ -551,8 +549,9 @@ impl Open {
 
     /// The owner tapped "send" on the review with this number: saves that these bytes go out, gives
     /// them to the server once, and says what it answered. `id`: as the page shows it. `high_fee`: the
-    /// transaction whose high fee the owner said yes to, or none.
-    pub fn send(&self, server: &Server<'_>, number: u32, turn: u64, id: &str, high_fee: Option<Txid>) {
+    /// transaction whose high fee the owner said yes to, or none. `sending` ends with the answer, or when
+    /// nothing goes out.
+    pub fn send(&self, server: &Server<'_>, number: u32, turn: u64, id: &str, high_fee: Option<Txid>, sending: Sending) {
         let saved = self.with_held_beside(number, |held, people| {
             // Another one stays: it is what the owner looks at now.
             let Some(ready) = held.ready.take_if(|ready| ready.turn == turn && ready.made.facts().txid() == id) else {
@@ -585,6 +584,7 @@ impl Open {
             return;
         }
         let answer = self.net(server).broadcast(&hex::encode(bytes));
+        drop(sending); // before the look that follows
         if self.is_over() {
             return;
         }

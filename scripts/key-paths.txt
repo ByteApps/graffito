@@ -283,9 +283,11 @@ android/native/app/src/main/java/com/byteapps/graffito/ui/screens/NoteScreen.kt
 # writing also hold the password fields and the buttons that sign and send. Those of the contact cards take a pasted card, which
 # can be a phrase by mistake, have the fields for names, sign and send a card, and say which card was compared. The page
 # of one note has its opened text, the field for its password, and says whether its sender is proven.
+# The page that closes a notebook takes the address for its bitcoin, where a key can be pasted by mistake.
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkAddContactScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkCardParts.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkCardSettingsScreen.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkCloseScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkContactScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkContactsScreen.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/nbk/NbkFasterScreen.kt

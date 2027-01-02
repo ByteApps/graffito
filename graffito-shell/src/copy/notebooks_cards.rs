@@ -196,6 +196,12 @@ fn refused_on(page: Page, why: &NbkRefused) -> NbkNotice {
         | NbkRefused::TooFarBack
         | NbkRefused::NotSigned
         | NbkRefused::ProgramError => send_refused(why, ""),
+        // The field for it is on the page of the notebook.
+        NbkRefused::NotebookWaits { why: NbkWhy::CardNameNeeded } | NbkRefused::OwnCardsWait { why: NbkWhy::CardNameNeeded } if page == Closing => notice(
+            "This notebook cannot be closed yet",
+            "Graffito could not find the name on your contact card. Go back to the notebook and type it there, or make a new card.",
+            Nothing,
+        ),
         NbkRefused::NotebookWaits { why } => elsewhere(check_again(*why, waits_for(*why, NbkStops::Everything).notice)),
         NbkRefused::OwnCardsWait { why } => elsewhere(check_again(*why, waits_for(*why, NbkStops::PrivateNotes).notice)),
         NbkRefused::RecordCardFirst => elsewhere(why_record(NbkWhyRecord::ChainIsNotOpen)),
@@ -958,14 +964,37 @@ pub fn close_waiting(held: Option<u64>) -> String {
     })
 }
 
-/// "2 small coins · 588 sats". `coins`: without those that a waiting transaction uses.
-pub fn close_stays(coins: usize, sum: u64) -> String {
-    match coins {
+/// "Stays behind: 2 small coins · 588 sats". Without those that a waiting transaction uses.
+pub fn close_stays(coins: &[NbkStayingCoin], sum: u64) -> String {
+    let behind: Vec<_> = coins.iter().map(|coin| coin.why).filter(|why| *why != NbkWhyStays::BeingSpent).collect();
+    let small = if behind.iter().all(|why| *why == NbkWhyStays::TooSmall) { "small " } else { "" };
+    match behind.len() {
         0 => String::new(),
-        1 => format!("Stays behind: 1 coin · {}", sats(sum)),
-        n => format!("Stays behind: {n} coins · {}", sats(sum)),
+        1 => format!("Stays behind: 1 {small}coin · {}", sats(sum)),
+        n => format!("Stays behind: {n} {small}coins · {}", sats(sum)),
     }
 }
+
+/// Instead of [`close_refused`] and its short form, where there is not enough to close it and one reason is
+/// sure. `has`: all that is in it. `waits`: something of it waits for a block, so that can be the reason too.
+pub fn close_too_little(why: &NbkRefused, has: Option<u64>, waits: bool) -> Option<(NbkNotice, &'static str)> {
+    if waits {
+        return None;
+    }
+    let (title, text, short) = match (why, has?) {
+        (NbkRefused::NoBitcoin | NbkRefused::NotEnoughBitcoin, 0) => ("This notebook has no bitcoin", "There is nothing to move out.", "It has no bitcoin to move."),
+        (NbkRefused::NotEnoughBitcoin, _) => (
+            "This notebook cannot be closed now",
+            "Its bitcoin does not cover the network fee. Try again when fees are lower.",
+            "Its bitcoin does not cover the network fee now.",
+        ),
+        _ => return None,
+    };
+    Some((notice(title, text, NbkWayOut::TryAgain), short))
+}
+
+/// Beside the button while the address is the choice, and there is none yet.
+pub const CLOSE_NO_ADDRESS: &str = "Paste or type the address first.";
 
 /// Why they stay, each reason that applies. What a waiting transaction uses is in [`close_waiting`].
 /// An end takes the bitcoin of every contact card along.
@@ -997,6 +1026,9 @@ pub fn close_refused_short(why: &NbkRefused) -> String {
         NbkRefused::PayToNotebookFirst => "One step comes first. It costs a network fee.",
         NbkRefused::WaitForABlock => "Wait until what you sent before is in a block.",
         NbkRefused::NotebookWaits { why: NbkWhy::EarlierNotSure } => "Wait until it is known whether the last one was sent.",
+        NbkRefused::NotebookWaits { why: NbkWhy::CardNameNeeded } | NbkRefused::OwnCardsWait { why: NbkWhy::CardNameNeeded } => {
+            "Type the card name on the notebook page first."
+        }
         NbkRefused::NotebookWaits { why } | NbkRefused::OwnCardsWait { why } => waits_short(*why),
         NbkRefused::LookAgain => "Look again at this notebook first.",
         NbkRefused::NoBitcoin | NbkRefused::NotEnoughBitcoin | NbkRefused::BitcoinNotReady => {
@@ -1082,8 +1114,58 @@ pub fn total_line(total: Option<u64>) -> String {
 pub fn not_known_text(notebooks: u32) -> String {
     match notebooks {
         0 => String::new(),
-        1 => "The total is not complete. 1 notebook was not searched yet, or could not be read.".into(),
-        n => format!("The total is not complete. {n} notebooks were not searched yet, or could not be read."),
+        1 => format!("{NOT_COMPLETE}. 1 notebook has to be searched, or could not be read."),
+        n => format!("{NOT_COMPLETE}. {n} notebooks have to be searched, or could not be read."),
+    }
+}
+
+const NOT_COMPLETE: &str = "The total is not complete";
+
+/// The bitcoin of one notebook among all: what was seen last is not said to be there now.
+pub fn bitcoin_seen(known: Option<u64>, is_sure: bool) -> String {
+    match known {
+        Some(n) if !is_sure => format!("Last seen: {}", sats(n)),
+        _ => crate::copy::notebooks::bitcoin_line(known),
+    }
+}
+
+/// Some notebooks are not sure, and no search runs.
+pub fn not_all_sure(notebooks: u32) -> NbkNotice {
+    let text = match notebooks {
+        1 => "1 notebook has to be searched, or could not be read.".into(),
+        n => format!("{n} notebooks have to be searched, or could not be read."),
+    };
+    notice(NOT_COMPLETE, &text, NbkWayOut::TryAgain)
+}
+
+/// What the server says of some notebooks does not fit together, or something that was sent is not found.
+pub fn no_answer_of(notebooks: u32) -> NbkNotice {
+    let text = match notebooks {
+        1 => "Something in 1 notebook is not clear yet. Open it to see what.".into(),
+        n => format!("Something in {n} notebooks is not clear yet. Open them to see what."),
+    };
+    notice(NOT_COMPLETE, &text, NbkWayOut::TryAgain)
+}
+
+/// Why there is no sum of all notebooks. Without a server: see [`crate::copy::notebooks::name_server`].
+pub fn not_whole(why: NbkNotWhole) -> NbkNotice {
+    use crate::copy::notebooks::{list_notice, more_notebooks};
+    match why {
+        NbkNotWhole::More => more_notebooks(),
+        NbkNotWhole::EndNotSeen => notice(
+            "Maybe not everything was found",
+            "The server started a search, but Graffito did not get the result. There can be more bitcoin than is shown here.",
+            NbkWayOut::Settings,
+        ),
+        NbkNotWhole::Status(NbkStatus::NotReadable { why: NbkNotReadable::Locked }) => {
+            notice("Locked", "Unlock to search your notebooks for bitcoin.", NbkWayOut::Unlock)
+        }
+        // `UpToDate` is no reason. If it comes all the same, it is not said that all is known.
+        NbkNotWhole::Status(NbkStatus::NotAsked | NbkStatus::UpToDate | NbkStatus::NeedsOwner) => {
+            let said = notice("Not searched yet", "Your notebooks have to be searched before the total is known.", NbkWayOut::TryAgain);
+            NbkNotice { button: "Search now".into(), ..said }
+        }
+        NbkNotWhole::Status(status) => list_notice(status),
     }
 }
 

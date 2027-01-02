@@ -2,8 +2,6 @@ package com.byteapps.graffito.ui.screens.nbk
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,19 +11,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
@@ -40,8 +33,6 @@ import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkAsk
 import uniffi.graffito_shell.NbkReceived
 import uniffi.graffito_shell.NbkReceivedSatsView
-import uniffi.graffito_shell.NbkSum
-import uniffi.graffito_shell.NbkSumLine
 import uniffi.graffito_shell.NbkView
 import uniffi.graffito_shell.Route
 
@@ -95,7 +86,7 @@ private fun ReceivedSatsPage(view: NbkReceivedSatsView, notebook: NbkView, dispa
             val side = Modifier.fillMaxWidth().padding(horizontal = screenMargin())
             NbkHeadline(view.title, side)
             NbkLarge(view.intro, side)
-            SumCard(view.lines)
+            NbkSumCard(view.lines)
             if (view.stepsText.isNotEmpty()) NbkBody(view.stepsText, side)
             if (view.warning.isNotEmpty()) NbkInfoCard(view.warning, icon = Icons.Filled.Warning)
             if (view.stays.text.isNotEmpty()) NbkBody(view.stays.text, side)
@@ -104,27 +95,4 @@ private fun ReceivedSatsPage(view: NbkReceivedSatsView, notebook: NbkView, dispa
         }
     }
     if (!leaving) NbkAskQuestion(view.payAgain, "", send, pause = true)
-}
-
-/** The sum before the review, line by line; each amount is the shell's text, and never broken in two. What is added to the rest stands below a line, as a total does. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SumCard(lines: List<NbkSumLine>) {
-    if (lines.isEmpty()) return
-    NbkOutlined(Modifier.testTag(Ids.NBK_COST)) {
-        lines.forEachIndexed { n, line ->
-            val total = line.sum == NbkSum.ADDED_TO_THE_REST
-            if (total) HorizontalDivider()
-            val weight = if (total) FontWeight.Bold else null
-            // The amount goes whole under its label where the two do not fit beside each other. Without a weight: one would give it what is left of the
-            // line, and break it there.
-            FlowRow(Modifier.fillMaxWidth().testTag(Ids.nbkCostLine(n)).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    line.label, Modifier.padding(end = 16.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = weight,
-                    color = if (total) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(line.amount, style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
-            }
-        }
-    }
 }

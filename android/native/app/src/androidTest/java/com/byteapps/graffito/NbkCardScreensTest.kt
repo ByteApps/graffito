@@ -51,6 +51,7 @@ fun nbkCardSent(v: NbkShown) = v.copy(sent = v.sent.copy(what = NbkSent.Card, wh
 fun NbkShown.own(change: (NbkOwnCardView) -> NbkOwnCardView) = copy(cards = cards.copy(own = change(cards.own)))
 fun NbkShown.record(change: (NbkRecordCardView) -> NbkRecordCardView) = copy(cards = cards.copy(record = change(cards.record)))
 fun NbkShown.received(change: (uniffi.graffito_shell.NbkReceivedSatsView) -> uniffi.graffito_shell.NbkReceivedSatsView) = copy(cards = cards.copy(received = change(cards.received)))
+fun NbkShown.close(change: (uniffi.graffito_shell.NbkCloseView) -> uniffi.graffito_shell.NbkCloseView) = copy(cards = cards.copy(close = change(cards.close)))
 fun NbkShown.step(change: (NbkStepReviewView) -> NbkStepReviewView) = copy(cards = cards.copy(step = change(cards.step)))
 
 /** The pages of the own card at the largest font: every fact is there, each button sends its action, and what is asked is answered for what was seen. */

@@ -41,9 +41,17 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-note-page-opened", "nbk-note-page-closed-again",
     "nbk-close-not-chosen", "nbk-close-address", "nbk-close-bad-address", "nbk-close-waiting", "nbk-close-join-first",
     "nbk-close-wait-for-a-block", "nbk-close-search-first", "nbk-close-locked",
+    "nbk-close-pay-again", "nbk-close-preparing", "nbk-close-join-preparing", "nbk-close-estimating", "nbk-close-only-address",
+    "nbk-close-server-missing", "nbk-close-no-bitcoin", "nbk-close-waits", "nbk-close-nothing-known",
+    "nbk-close-long",
+
     "nbk-step-review-hash", "nbk-step-review-asked", "nbk-step-review-note-and-card", "nbk-step-review-end",
     "nbk-step-review-end-address", "nbk-step-review-join", "nbk-step-review-received", "nbk-step-review-wrong",
     "nbk-bitcoin-not-known", "nbk-bitcoin-empty", "nbk-bitcoin-long",
+    "nbk-bitcoin-searching", "nbk-bitcoin-first-search", "nbk-bitcoin-unreachable",
+    "nbk-bitcoin-end-not-seen", "nbk-bitcoin-none-found", "nbk-bitcoin-more",
+    "nbk-bitcoin-not-asked", "nbk-bitcoin-locked",
+
     "nbk-received-sats-too-small", "nbk-received-sats-nothing", "nbk-received-sats-more-steps",
     "nbk-received-sats-wait-for-a-block", "nbk-received-sats-not-asked", "nbk-received-sats-pay-again",
     "nbk-backup-words",
@@ -602,7 +610,7 @@ fn close(to: NbkCloseTo) -> NbkCloseView {
             text::sum_line(NbkSum::StaysBehind, left),
             text::sum_line(NbkSum::Arrives, arrives),
         ],
-        stays: stays(&[(294, small), (294, small)], &text::close_stays(2, 588)),
+        stays: closing_stays(&[(294, small), (294, small)]),
         stays_detail: text::close_stays_detail(&stays(&[(294, small)], "")),
         arriving_text: text::CLOSE_ARRIVING.into(),
         contacts_text: text::CLOSE_CONTACTS.into(),
@@ -614,6 +622,11 @@ fn close(to: NbkCloseTo) -> NbkCloseView {
         c.address = A5.into();
     }
     c
+}
+
+fn closing_stays(coins: &[(u64, NbkWhyStays)]) -> NbkStays {
+    let all = stays(coins, "");
+    NbkStays { text: text::close_stays(&all.coins, all.sats), ..all }
 }
 
 /// Nothing is known of what closing would do, but what it holds.
@@ -644,17 +657,63 @@ fn close_state(name: &str) -> NbkCloseView {
         "bad-address" => NbkCloseView { address: "bcrt1qnot-an-address".into(), ..close_refused(NbkCloseTo::Address, NbkRefused::Recipients) },
         "waiting" => {
             let mut c = close(letters);
-            // 24,300 = 1,300 fee + 588 too small + 4,000 tied up + what arrives.
-            c.arrives = Some(18_412);
+            // What is tied up is not counted in the notebook, as on its page: 20,300 = 1,300 fee + 588 too small + what arrives.
+            (c.in_notebook, c.arrives) = (Some(20_300), Some(18_412));
+            c.lines[0] = text::sum_line(NbkSum::InNotebook, c.in_notebook);
             *c.lines.last_mut().unwrap() = text::sum_line(NbkSum::Arrives, c.arrives);
             let all = [(294, NbkWhyStays::TooSmall), (294, NbkWhyStays::TooSmall), (4_000, NbkWhyStays::BeingSpent)];
-            c.stays = stays(&all, &text::close_stays(2, 588));
+            c.stays = closing_stays(&all);
             c.waiting_text = text::close_waiting(Some(4_000));
             c
         }
         "join-first" => NbkCloseView { can_review: true, ..close_refused(letters, NbkRefused::JoinFirst) },
+        "join-preparing" => close_refused(letters, NbkRefused::JoinFirst),
         "wait-for-a-block" => close_refused(letters, NbkRefused::WaitForABlock),
         "search-first" => close_refused(letters, NbkRefused::SearchFirst),
+        "server-missing" => NbkCloseView { can_review: true, ..close_refused(letters, NbkRefused::ServerMissing) },
+        "no-bitcoin" => {
+            let mut c = close_refused(letters, NbkRefused::NotEnoughBitcoin);
+            c.in_notebook = Some(600);
+            c.lines[0] = text::sum_line(NbkSum::InNotebook, c.in_notebook);
+            let (notice, short) = text::close_too_little(&NbkRefused::NotEnoughBitcoin, c.in_notebook, false).expect("the reason is sure");
+            (c.refused_notice, c.refused_short) = (notice, short.into());
+            c
+        }
+        // The name is typed on the page of the notebook, so there is no button here.
+        "waits" => close_refused(letters, NbkRefused::NotebookWaits { why: NbkWhy::CardNameNeeded }),
+        "pay-again" => NbkCloseView { can_review: false, pay_again: write_text::question(NbkAsk::PayAgain, &[]), ..close(letters) },
+        "preparing" => NbkCloseView { can_review: false, ..close(letters) },
+        // The server was asked what it would cost, and has not answered.
+        "estimating" => NbkCloseView { refused: None, refused_notice: NbkNotice::default(), refused_short: String::new(), ..close_refused(letters, NbkRefused::NobodyChosen) },
+        // There is no other notebook that could take it.
+        "only-address" => NbkCloseView {
+            notebooks: Vec::new(),
+            address: Default::default(),
+            refused_short: text::CLOSE_NO_ADDRESS.into(),
+            ..close_refused(NbkCloseTo::Address, NbkRefused::NobodyChosen)
+        },
+        // No server was asked about this notebook since the unlock.
+        "nothing-known" => {
+            let mut c = close_refused(NbkCloseTo::NotChosen, NbkRefused::NobodyChosen);
+            c.in_notebook = None;
+            c.lines[0] = text::sum_line(NbkSum::InNotebook, None);
+            c
+        }
+        "long" => {
+            let mut c = close(NbkCloseTo::Notebook { number: 9 });
+            (c.name, c.title) = (LONG_NAME.into(), text::close_title(LONG_NAME));
+            c.notebooks = (1..=9).map(|number| NbkCloseChoice { number, name: if number % 2 == 1 { LONG_NAME.into() } else { "Shop log".into() } }).collect();
+            let (fee, left) = (136_100, 588);
+            let arrives = ALL_SATS - fee - left;
+            (c.in_notebook, c.fee, c.arrives) = (Some(ALL_SATS), Some(fee), Some(arrives));
+            c.lines = vec![
+                text::sum_line(NbkSum::InNotebook, Some(ALL_SATS)),
+                text::sum_line(NbkSum::NetworkFee, Some(fee)),
+                text::sum_line(NbkSum::StaysBehind, Some(left)),
+                text::sum_line(NbkSum::Arrives, Some(arrives)),
+            ];
+            c
+        }
         "locked" => {
             let mut c = close(NbkCloseTo::Address);
             c.lock();
@@ -731,33 +790,41 @@ fn step_review_state(name: &str) -> (NbkStepReviewView, Route) {
 
 // --- the bitcoin of all notebooks, and the sats that came with notes ---
 
-fn bitcoin(rows: &[(&str, Option<u64>, bool)]) -> NbkBitcoinView {
-    let mut b = NbkBitcoinView::default();
-    b.set_rows(
-        (0..)
-            .zip(rows)
-            .map(|(number, (name, sats, archived))| NbkBitcoinRow {
-                number,
-                name: name.to_string(),
-                sats: *sats,
-                line: list_text::bitcoin_line(*sats),
-                archived: *archived,
-            })
-            .collect(),
-    );
-    b
+/// The name, the sats, whether it is archived and whether it is sure. Made as the shell makes it.
+fn bitcoin(rows: &[(&str, Option<u64>, bool, bool)], not_whole: Option<NbkNotWhole>) -> NbkBitcoinView {
+    let row = |(number, (name, sats, archived, is_sure)): (u32, &(&str, Option<u64>, bool, bool))| NbkBitcoinRow {
+        number,
+        name: name.to_string(),
+        sats: *sats,
+        line: String::new(),
+        archived: *archived,
+        is_sure: *is_sure,
+    };
+    NbkBitcoinView::of((0..).zip(rows).map(row).collect(), not_whole, NbkWhyNotSure::Search)
 }
 
-/// Draft 18, with an archived notebook that is empty.
-fn all_bitcoin() -> NbkBitcoinView {
-    let some = |n| Some(n);
-    bitcoin(&[
-        ("Diary", some(HAS), false),
-        ("Letters with Ana", some(8_140), false),
-        ("Shop log", some(1_905), false),
-        ("Travel", some(0), false),
-        ("Old diary", some(0), true),
-    ])
+/// Draft 18, with an archived notebook that is empty. The same, not sure, when `why` says so.
+fn all_bitcoin(why: Option<NbkNotWhole>, sure: bool) -> NbkBitcoinView {
+    let rows = [("Diary", HAS, false), ("Letters with Ana", 8_140, false), ("Shop log", 1_905, false), ("Travel", 0, false), ("Old diary", 0, true)];
+    bitcoin(&rows.map(|(name, sats, archived)| (name, Some(sats), archived, sure)), why)
+}
+
+fn bitcoin_state(name: &str) -> NbkBitcoinView {
+    let status = |status| Some(NbkNotWhole::Status(status));
+    match name {
+        "not-known" => bitcoin(&[("Diary", Some(HAS), false, true), ("Travel", Some(8_140), false, false), ("Old diary", None, true, false)], None),
+        "empty" => bitcoin(&[], None),
+        "long" => bitcoin(&[(LONG_NAME, Some(ALL_SATS), false, true), ("Diary", Some(0), false, true)], None),
+        "searching" => all_bitcoin(status(NbkStatus::Searching { first: false, own_node: false }), false),
+        "first-search" => bitcoin(&[], status(NbkStatus::Searching { first: true, own_node: false })),
+        "unreachable" => all_bitcoin(status(NbkStatus::ServerUnreachable { own_node: false }), false),
+        "end-not-seen" => all_bitcoin(Some(NbkNotWhole::EndNotSeen), true),
+        "none-found" => bitcoin(&[], Some(NbkNotWhole::EndNotSeen)),
+        "more" => all_bitcoin(Some(NbkNotWhole::More), true),
+        "not-asked" => all_bitcoin(status(NbkStatus::NotAsked), false),
+        "locked" => all_bitcoin(status(NbkStatus::NotReadable { why: NbkNotReadable::Locked }), false),
+        _ => unreachable!("{name} is in STATES"),
+    }
 }
 
 /// Drafts 23 and 23b.
@@ -833,7 +900,7 @@ fn fill(v: &mut Views, from: Route) {
             v.ui.return_screen = from;
             *v.nbk_step_review = NbkStepReviewView::of(published_card(), Some(NbkContactsSee::NothingNew), None);
         }
-        Route::NbkBitcoin => v.nbk_bitcoin = all_bitcoin(),
+        Route::NbkBitcoin => v.nbk_bitcoin = all_bitcoin(None, true),
         Route::NbkReceivedSats => *v.nbk_received_sats = received(NbkReceived::CanMove { more: 0 }, Some(6), Some((900, 864))),
         _ => {}
     }
@@ -900,11 +967,7 @@ pub(crate) fn state(v: &mut Views, name: &str) -> bool {
         (*v.nbk_step_review, v.ui.return_screen) = step_review_state(rest);
     } else if let Some(rest) = rest("nbk-bitcoin-") {
         v.ui.screen = Route::NbkBitcoin;
-        v.nbk_bitcoin = match rest {
-            "not-known" => bitcoin(&[("Diary", Some(HAS), false), ("Travel", None, false), ("Old diary", None, true)]),
-            "empty" => bitcoin(&[]),
-            _ => bitcoin(&[(LONG_NAME, Some(ALL_SATS), false), ("Diary", Some(0), false)]),
-        };
+        v.nbk_bitcoin = bitcoin_state(rest);
     } else if let Some(rest) = rest("nbk-received-sats-") {
         v.ui.screen = Route::NbkReceivedSats;
         *v.nbk_received_sats = received_state(rest);

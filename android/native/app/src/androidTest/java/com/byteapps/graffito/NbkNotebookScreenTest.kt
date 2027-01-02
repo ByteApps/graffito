@@ -34,6 +34,8 @@ class NbkNotebookScreenTest : NbkLargeFontTest() {
         s.tap(tag(Ids.NBK_RENAME), NbkAction.RenameStart(v.number))
         s.tap(menu())
         s.tap(tag(Ids.NBK_ARCHIVE), NbkAction.Archive(v.number, true))
+        s.press(menu())
+        s.tap(tag(Ids.NBK_CLOSE_NOTEBOOK), NbkAction.CloseNotebook)
         s.tapSending(tag(Ids.NAV_BACK), Action.Ui(UiAction.NavBack))
         for (note in v.notes) {
             s.tap(tagIn(Ids.NBK_OPEN_NOTE, Ids.nbkNote(note.id)), NbkAction.OpenNote(note.id))

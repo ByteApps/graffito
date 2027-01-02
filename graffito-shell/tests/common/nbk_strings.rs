@@ -235,9 +235,10 @@ impl Strings {
         let NbkStepReviewView { review, contacts_see: _, contacts_see_text, arrives: _, arrives_line, send_button, can_send: _ } = &*v.nbk_step_review;
         self.review(review);
         self.rest([contacts_see_text, arrives_line, send_button]);
-        let NbkBitcoinView { total: _, total_line, not_known: _, not_known_text, rows, empty_text } = &v.nbk_bitcoin;
+        let NbkBitcoinView { total: _, total_line, not_known: _, not_known_text, rows, empty_text, notice, is_searching: _ } = &v.nbk_bitcoin;
+        self.notice(notice);
         self.rest([total_line, not_known_text, empty_text]);
-        for NbkBitcoinRow { number: _, name, sats: _, line, archived: _ } in rows {
+        for NbkBitcoinRow { number: _, name, sats: _, line, archived: _, is_sure: _ } in rows {
             self.rest([name, line]);
         }
         let NbkReceivedSatsView {

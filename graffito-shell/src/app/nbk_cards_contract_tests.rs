@@ -364,8 +364,7 @@ fn tried(what: Result<(), engine::PasswordError>) -> (NbkNotePassword, Option<Nb
 
 fn staying(of: &pay::Stays) -> NbkStays {
     let coins: Vec<_> = of.coins().iter().map(|(coin, why)| NbkStayingCoin { sats: coin.sats, why: why_stays(*why) }).collect();
-    let counted = coins.iter().filter(|c| c.why != NbkWhyStays::BeingSpent).count();
-    NbkStays { sats: of.sats(), text: text::close_stays(counted, of.sats()), coins }
+    NbkStays { sats: of.sats(), text: text::close_stays(&coins, of.sats()), coins }
 }
 
 fn moving(what: &Result<pay::Moving, send::Refusal>) -> (NbkReceived, NbkStays, Option<NbkRefused>) {

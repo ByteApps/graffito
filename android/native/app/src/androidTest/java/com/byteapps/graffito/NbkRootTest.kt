@@ -112,7 +112,7 @@ class NbkRootTest {
             "nbk-own-card" to Route.NBK_OWN_CARD, "nbk-record-card" to Route.NBK_RECORD_CARD, "nbk-card-settings" to Route.NBK_CARD_SETTINGS, "nbk-step-review" to Route.NBK_STEP_REVIEW,
             "nbk-contacts" to Route.NBK_CONTACTS, "nbk-add-contact" to Route.NBK_ADD_CONTACT, "nbk-contact" to Route.NBK_CONTACT, "nbk-compare" to Route.NBK_COMPARE,
             "nbk-note-page" to Route.NBK_NOTE_PAGE,
-            "nbk-received-sats" to Route.NBK_RECEIVED_SATS,
+            "nbk-received-sats" to Route.NBK_RECEIVED_SATS, "nbk-close" to Route.NBK_CLOSE, "nbk-bitcoin" to Route.NBK_BITCOIN,
         )) {
             model.loadFixture(fixture)
             awaitOnly(route)
@@ -154,7 +154,7 @@ class NbkRootTest {
         assertFalse("still in front after back on the list", scenario!!.state == Lifecycle.State.RESUMED)
     }
 
-    /** The real shell's way back from each page of the cards, and of them only the page that takes a card, the review and a private note are kept out of screenshots. */
+    /** The real shell's way back from each page of the cards, and of them only the pages that take a card or an address, the review and a private note are kept out of screenshots. */
     @Test fun backFromThePagesOfTheCards() {
         launch("nbk-list", Route.NBK_LIST)
         for ((fixture, routes) in listOf(
@@ -162,11 +162,12 @@ class NbkRootTest {
             "nbk-step-review" to listOf(Route.NBK_STEP_REVIEW, Route.NBK_RECORD_CARD), "nbk-compare" to listOf(Route.NBK_COMPARE, Route.NBK_CONTACT, Route.NBK_CONTACTS, Route.NBK_LIST),
             "nbk-add-contact" to listOf(Route.NBK_ADD_CONTACT, Route.NBK_CONTACTS), "nbk-received-sats" to listOf(Route.NBK_RECEIVED_SATS, Route.NBK_CARD_SETTINGS),
             "nbk-note-page" to listOf(Route.NBK_NOTE_PAGE, Route.NBK_NOTEBOOK), "nbk-note-page-asks-password" to listOf(Route.NBK_NOTE_PAGE, Route.NBK_NOTEBOOK),
+            "nbk-close" to listOf(Route.NBK_CLOSE, Route.NBK_NOTEBOOK), "nbk-bitcoin" to listOf(Route.NBK_BITCOIN, Route.NBK_LIST),
         )) {
             model.loadFixture(fixture)
             awaitOnly(routes.first())
             // The shell hides every review that is not of a public note.
-            val hidden = routes.first() in setOf(Route.NBK_ADD_CONTACT, Route.NBK_STEP_REVIEW, Route.NBK_NOTE_PAGE)
+            val hidden = routes.first() in setOf(Route.NBK_ADD_CONTACT, Route.NBK_CLOSE, Route.NBK_STEP_REVIEW, Route.NBK_NOTE_PAGE)
             rule.waitUntil(WAIT_MS) { secure() == hidden }
             for (route in routes.drop(1)) {
                 assertTrue("$fixture: back is the shell's before $route", takesBack())

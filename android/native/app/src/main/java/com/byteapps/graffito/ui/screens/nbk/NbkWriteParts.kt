@@ -80,6 +80,8 @@ import uniffi.graffito_shell.NbkFeeSpeed
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkQuestion
 import uniffi.graffito_shell.NbkSpeedRate
+import uniffi.graffito_shell.NbkSum
+import uniffi.graffito_shell.NbkSumLine
 import uniffi.graffito_shell.NbkWarning
 
 // What the pages of writing, of the review and of a higher fee have in common.
@@ -135,6 +137,41 @@ internal fun NbkCostCard(costs: NbkCosts, title: String = "") {
                 if (line.detail.isNotEmpty()) Text(line.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+/**
+ * The sum before the review of a step, line by line; each amount is the shell's text, and never broken in two. What comes of it stands below a line,
+ * as a total does. [stays]: what the line of what stays behind says of itself, with how many coins it is; [detail]: why they stay.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun NbkSumCard(lines: List<NbkSumLine>, stays: String = "", detail: String = "") {
+    if (lines.isEmpty()) return
+    // Right under what it explains.
+    val explained = lines.indexOfFirst { it.sum == NbkSum.STAYS_BEHIND }
+    val explanation: @Composable () -> Unit = {
+        if (detail.isNotEmpty()) Text(detail, Modifier.testTag(Ids.NBK_STAYS), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    NbkOutlined(Modifier.testTag(Ids.NBK_COST)) {
+        lines.forEachIndexed { n, line ->
+            val total = line.sum == NbkSum.ADDED_TO_THE_REST || line.sum == NbkSum.ARRIVES
+            if (total) HorizontalDivider()
+            val weight = if (total) FontWeight.Bold else null
+            // "Stays behind: 2 coins · 588 sats": the amount is in its own column.
+            val label = if (line.sum == NbkSum.STAYS_BEHIND && stays.isNotEmpty()) stays.substringBeforeLast(" · ") else line.label
+            // The amount goes whole under its label where the two do not fit beside each other. Without a weight: one would give it what is left of the
+            // line, and break it there.
+            FlowRow(Modifier.fillMaxWidth().testTag(Ids.nbkCostLine(n)).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    label, Modifier.padding(end = 16.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = weight,
+                    color = if (total) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(line.amount, style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
+            }
+            if (n == explained) explanation()
+        }
+        if (explained < 0) explanation()
     }
 }
 

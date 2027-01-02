@@ -411,7 +411,7 @@ fn a_review_of_an_end_is_dropped_when_it_is_left() {
     nothing_was_done(&c);
     // It is being made while the owner chooses another one.
     c.app.tap(NbkAction::ReviewClose);
-    assert!(!c.cl().can_review);
+    assert_eq!((c.cl().can_review, c.cl().review_button.as_str()), (false, "Review"), "that it is made is said beside the button");
     c.app.tap(NbkAction::CloseToNotebook(1));
     c.until("all is done", Case::still);
     assert_eq!((c.on(), c.cl().can_review), (Route::NbkClose, true));
@@ -1094,11 +1094,12 @@ fn a_lost_move_is_asked_about_as_a_move() {
         assert!(asked.text.starts_with(starts) && asked.text.contains("it may still arrive"), "{}", asked.text);
         assert!(asked.text.ends_with("both could go through."), "{}", asked.text);
         assert_eq!((asked.answers[1].answer, asked.answers[1].label.as_str()), (NbkAnswer::PayAgain, button));
-        // The other pages pay, and say so.
+        // The page to close it says "again" of a move too. Else it asks as every page that pays.
         c.goes_home();
         c.closes_to(&stranger(7).0);
         c.does(NbkAction::ReviewClose);
-        assert_eq!(c.cl().pay_again.answers[1].label, "Pay again");
+        let asked = &c.cl().pay_again;
+        assert_eq!((asked.title.as_str(), asked.answers[1].label.as_str()), ("Both could go through", if was_a_move { "Move again" } else { "Pay again" }));
     }
 }
 
@@ -1198,7 +1199,8 @@ fn a_notebook_that_could_not_be_read_is_not_known() {
     c.does(NbkAction::AllBitcoin);
     assert_eq!(c.all().rows.len(), 2);
     let unknown: Vec<_> = c.all().rows.iter().filter(|row| row.sats.is_none()).map(|row| row.number).collect();
-    assert_eq!((unknown.len(), c.all().not_known), (1, 1), "{:?}", c.all());
+    // The other one was read, and no server answered for it since the unlock.
+    assert_eq!((unknown.len(), c.all().not_known), (1, 2), "{:?}", c.all());
     assert!(c.all().not_known_text.contains("not complete"));
     assert_eq!(c.all().total, None, "a smaller sum is not the whole");
     // Nor can it take the bitcoin of another one.
@@ -1207,7 +1209,7 @@ fn a_notebook_that_could_not_be_read_is_not_known() {
     c.does(NbkAction::CloseNotebook);
     assert!(c.cl().notebooks.is_empty());
     c.does(NbkAction::CloseToNotebook(unknown[0]));
-    assert_eq!(c.cl().to, NbkCloseTo::NotChosen);
+    assert_eq!(c.cl().to, NbkCloseTo::Address, "the only choice stays");
 }
 
 /// The page of all bitcoin after a lock says what the locked list says, and none of it is called whole
@@ -1220,4 +1222,638 @@ fn a_lock_leaves_on_the_page_of_all_bitcoin_what_the_list_shows() {
     assert!(c.app.st.keys.nbk.closed().is_some() && c.all().empty_text.is_empty(), "{:?}", c.all());
     let listed: Vec<_> = c.list().rows.iter().map(|row| (row.name.clone(), row.sats)).collect();
     assert_eq!(c.all().rows.iter().map(|row| (row.name.clone(), row.sats)).collect::<Vec<_>>(), listed);
+}
+
+impl Case {
+    /// There is no sum, nor that there is no notebook; and why, with the way out.
+    fn has_no_sum(&self, title: &str, way_out: NbkWayOut) {
+        let all = self.all();
+        assert_eq!((all.total, all.total_line.as_str(), all.empty_text.as_str()), (None, "All notebooks: Not known yet", ""), "{all:?}");
+        assert_eq!((all.notice.title.as_str(), all.notice.way_out), (title, way_out), "{all:?}");
+        assert!(all.rows.iter().all(|row| row.is_sure || row.sats != Some(0)), "{all:?}");
+    }
+
+    fn has_the_sum(&self, sum: u64) {
+        let all = self.all();
+        assert_eq!((all.total, &all.notice, all.not_known, all.is_searching), (Some(sum), &NbkNotice::default(), 0, false), "{all:?}");
+    }
+
+    fn sure(&self) -> Vec<(u32, bool)> {
+        self.all().rows.iter().map(|row| (row.number, row.is_sure)).collect()
+    }
+
+    /// As the page of the list does when it is shown: the archived ones are not looked at.
+    fn lists(&mut self) {
+        self.does(NbkAction::RefreshList);
+    }
+}
+
+const SEARCHING: &str = "Still searching";
+
+/// While the search runs there is no sum, with notebooks that were known before and without any.
+#[test]
+fn there_is_no_sum_while_the_search_runs() {
+    let mut c = two();
+    c.has_the_sum(HAS + 5_000);
+    c.app.tap(NbkAction::AllBitcoin);
+    assert!(c.app.st.keys.nbk.busy.contains(&Job::List), "it runs");
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    assert!(c.all().is_searching && c.all().rows.len() == 2);
+    c.until("all is done", Case::still);
+    c.has_the_sum(HAS + 5_000);
+    // One notebook alone is looked at.
+    c.app.tap(NbkAction::Open(0));
+    c.app.tap(NbkAction::Refresh);
+    assert!(!c.app.st.keys.nbk.looks_at_list());
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    assert_eq!(c.sure(), [(0, false), (1, true)], "the one that is looked at");
+    c.until("all is done", Case::still);
+    c.has_the_sum(HAS + 5_000);
+    drop(c); // there is one at a time
+
+    let mut c = opened();
+    c.server.lacks(&payment(0));
+    c.app.tap(NbkAction::AllBitcoin);
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    c.until("all is done", Case::still);
+    c.has_the_sum(0);
+    assert_eq!(c.all().empty_text, crate::copy::notebooks::NO_NOTEBOOKS_YET);
+}
+
+/// A job that waits for the owner's node, or comes once more, is a search that is not done.
+#[test]
+fn there_is_no_sum_while_a_search_waits() {
+    let whole = Job::One { number: 1, whole: true };
+    for job in [Job::List, Job::Further, whole, Job::Write(1)] {
+        let mut c = two();
+        c.app.st.keys.nbk.waiting.insert(job, 99);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+        assert_eq!(c.sure(), [(0, true), (1, matches!(job, Job::List | Job::Further))], "{job:?}");
+    }
+    let mut c = two();
+    c.app.st.keys.nbk.again.insert(whole);
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+}
+
+/// The owner's node was not seen to end the search for notebooks: there can be one more, whatever is in the list.
+#[test]
+fn there_is_no_sum_when_nobody_saw_the_search_for_notebooks_end() {
+    let end_not_seen = "Maybe not everything was found";
+    let mut c = opened();
+    c.server.lacks(&payment(0));
+    c.node_does(Job::List, None, false);
+    c.has_no_sum(end_not_seen, NbkWayOut::Settings);
+    assert!(c.all().rows.is_empty());
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(0);
+    drop(c);
+
+    let mut c = two();
+    c.node_does(Job::List, None, false);
+    assert_eq!(c.all().rows.iter().filter(|row| row.is_sure).count(), 2);
+    c.has_no_sum(end_not_seen, NbkWayOut::Settings);
+    c.node_does(Job::List, None, true);
+    // That flag goes with the next search that is started here.
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(HAS + 5_000);
+}
+
+/// The same for the search of one notebook: it can have more than was found.
+#[test]
+fn there_is_no_sum_when_nobody_saw_the_search_of_a_notebook_end() {
+    let mut c = two();
+    c.node_does(Job::One { number: 0, whole: true }, None, false);
+    c.has_no_sum("Maybe not everything was found", NbkWayOut::Settings);
+    assert_eq!(c.all().not_known, 1);
+    c.does(NbkAction::SearchAgain(0));
+    c.has_the_sum(HAS + 5_000);
+}
+
+/// The list leaves the archived ones out, and after an unlock nothing was asked. What was empty before the
+/// lock is not said to be empty.
+#[test]
+fn there_is_no_sum_before_each_notebook_was_looked_at() {
+    let mut c = two();
+    c.server.lacks(&pays(1, spk(1, 1), 5_000));
+    c.does(NbkAction::SearchAgain(1));
+    c.does(NbkAction::Archive(1, true));
+    c.does(NbkAction::AllBitcoin);
+    let sum = c.all().total.expect("all are known");
+    c.leaves();
+    c.has_no_sum("Locked", NbkWayOut::Unlock);
+    assert_eq!(c.sure(), [(0, false), (1, false)]);
+    c.comes_back();
+    c.unlocks();
+    c.until("all is done", Case::still);
+    c.has_no_sum("Not searched yet", NbkWayOut::TryAgain);
+    assert_eq!(c.all().not_known, 2);
+    c.lists();
+    c.has_no_sum("The total is not complete", NbkWayOut::TryAgain);
+    assert_eq!(c.sure(), [(0, true), (1, false)]);
+    c.server.has(pays(9, spk(1, 1), 900), Some(104));
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(sum + 900);
+}
+
+/// A server that does not answer, for the list and for one notebook alone. What is shown of it is of before.
+#[test]
+fn there_is_no_sum_when_the_server_did_not_answer() {
+    let mut c = two();
+    c.server.broken.store(true, Ordering::SeqCst);
+    c.does(NbkAction::AllBitcoin);
+    assert!(c.all().total.is_none() && !c.all().is_searching && c.all().notice.way_out == NbkWayOut::TryAgain, "{:?}", c.all());
+    c.server.broken.store(false, Ordering::SeqCst);
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(HAS + 5_000);
+    for status in [
+        NbkStatus::ServerUnreachable { own_node: false },
+        NbkStatus::SearchStopped { own_node: false },
+        NbkStatus::NodeCannot { why: NbkNodeCannot::TooOld },
+        NbkStatus::NotReadable { why: NbkNotReadable::DiskRefused },
+    ] {
+        let id = c.open().id;
+        c.app.st.notebooks_said(id, News::Failed(1, status));
+        c.step();
+        assert_eq!(c.list().status, NbkStatus::UpToDate);
+        c.has_no_sum("The total is not complete", NbkWayOut::TryAgain);
+        assert_eq!((c.all().not_known, c.all().rows[0].is_sure, c.all().rows[1].is_sure), (1, true, false));
+        assert_ne!(c.all().rows[1].line, "5,000 sats");
+        c.does(NbkAction::AllBitcoin);
+        c.has_the_sum(HAS + 5_000);
+    }
+}
+
+/// The search stopped with more notebooks than it adds by itself.
+#[test]
+fn there_is_no_sum_while_there_are_more_notebooks() {
+    let mut c = two();
+    // A search that says it says both. The second is not made by any: the sum must not depend on that.
+    for list in [NbkStatus::SearchStopped { own_node: false }, NbkStatus::UpToDate] {
+        (c.app.st.keys.nbk.more, c.app.st.keys.nbk.list) = (true, list);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        c.has_no_sum("There may be more notebooks", NbkWayOut::LookFurther);
+    }
+    c.does(NbkAction::LookFurther);
+    c.has_the_sum(HAS + 5_000);
+}
+
+// --- after a sending ---
+
+impl Case {
+    /// All of notebook 0 goes to notebook 1, from the page of all bitcoin and back to the list.
+    fn closes_from_the_bitcoin_page(&mut self) -> bitcoin::Transaction {
+        self.does(NbkAction::AllBitcoin);
+        self.does(NbkAction::Open(0));
+        self.does(NbkAction::CloseNotebook);
+        self.does(NbkAction::CloseToNotebook(1));
+        self.makes(NbkAction::ReviewClose);
+        self.sends_it()
+    }
+
+    /// The last look at `number` was not whole, or something was sent since it was asked for.
+    fn is_not_sure(&self, number: u32) {
+        let row = self.all().rows.iter().find(|row| row.number == number).unwrap();
+        assert!(!row.is_sure && row.line != "0 sats" && self.all().total.is_none(), "{:?}", self.all());
+    }
+
+    /// Nobody asks a server by itself any more.
+    fn asks_nothing_more(&mut self) {
+        self.quiet();
+        self.until("all is done", Case::still);
+        let asked = self.server.asked();
+        for _ in 0..20 {
+            self.app.st.keys.nbk.stale = true;
+            self.step();
+        }
+        self.quiet();
+        assert_eq!(self.server.asked(), asked, "a search that nobody asked for");
+    }
+}
+
+/// Notebook 0 has all, and notebook 1 was used and is empty.
+fn one_is_empty() -> Case {
+    let mut c = two();
+    c.server.lacks(&pays(1, spk(1, 1), 5_000));
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(HAS);
+    assert_eq!(c.all().rows[1].line, "0 sats");
+    c
+}
+
+/// Only the notebook that paid was looked at since: the one that got it is not said to be empty, and there is
+/// no sum, until it was searched too.
+#[test]
+fn what_was_sent_is_looked_for_before_there_is_a_sum() {
+    let mut c = one_is_empty();
+    let sent = c.closes_from_the_bitcoin_page();
+    assert_eq!(c.sure(), [(0, true), (1, false)]);
+    c.is_not_sure(1);
+    c.goes_home();
+    c.does(NbkAction::Refresh);
+    c.is_not_sure(1);
+    c.app.tap(UiAction::NavBack);
+    c.app.tap(NbkAction::AllBitcoin);
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    c.until("all is done", Case::still);
+    c.has_the_sum(paid_out(&sent));
+    assert_eq!(c.all().rows[1].sats, Some(paid_out(&sent)));
+    c.asks_nothing_more();
+}
+
+/// The same for the sats that came with notes, which stay in the notebook: no row is sure until it was searched again.
+#[test]
+fn every_sending_ends_what_was_sure() {
+    let mut c = with(HAS, vec![(pays(1, spk(1, 1), 5_000), Some(101)), (pays(2, mailbox(0), 6_000), Some(101))]);
+    c.has_the_sum(HAS + 11_000);
+    c.opens_received();
+    c.makes(NbkAction::MoveReceived);
+    c.sends_it();
+    c.is_not_sure(1);
+    c.goes_home();
+    c.does(NbkAction::AllBitcoin);
+    assert!(c.all().total.is_some_and(|sum| sum < HAS + 11_000), "{:?}", c.all());
+}
+
+/// A search that ran while it was sent can have asked before the server had it. What it says makes nothing
+/// sure, and the page searches once more by itself, and only once.
+#[test]
+fn an_answer_from_before_the_end_of_a_sending_makes_nothing_sure() {
+    let mut c = one_is_empty();
+    c.does(NbkAction::Open(0));
+    c.does(NbkAction::CloseNotebook);
+    c.does(NbkAction::CloseToNotebook(1));
+    c.makes(NbkAction::ReviewClose);
+    let on_its_way = super::super::super::nbk_work::AfterSave::stop();
+    c.app.tap(NbkAction::SendStep(c.step_review().review.id.clone()));
+    c.until("it is saved", |_| on_its_way.is_there());
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    c.goes_home();
+    c.app.tap(UiAction::NavBack);
+    c.does(NbkAction::AllBitcoin);
+    assert_eq!(c.sure(), [(0, false), (1, false)], "both were searched, and it is not sent yet");
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    drop(on_its_way);
+    c.until("the server has it", |c| c.server.sent().len() == 1);
+    c.until("it is found", |c| c.all().total.is_some());
+    c.has_the_sum(paid_out(&c.server.sent()[0]));
+    c.asks_nothing_more();
+}
+
+/// Whatever the server says to it, and if it says nothing: it can have arrived.
+#[test]
+fn a_sending_without_a_good_answer_ends_what_was_sure_too() {
+    for how in [Takes::Refuses, Takes::NoAnswer { has_it: false }, Takes::NoAnswer { has_it: true }, Takes::Lies] {
+        let mut c = one_is_empty();
+        c.server.takes(how);
+        let sent = c.closes_from_the_bitcoin_page();
+        c.is_not_sure(1);
+        // It arrives later, and only the one that paid is looked at.
+        c.server.has(sent.clone(), None);
+        c.goes_home();
+        c.does(NbkAction::Refresh);
+        c.is_not_sure(1);
+        c.does(NbkAction::AllBitcoin);
+        c.has_the_sum(paid_out(&sent));
+    }
+}
+
+/// The server took it and shows it later. Both were searched in between, so neither answer is from before the
+/// sending: then what one notebook has against the other counts.
+#[test]
+fn a_notebook_that_lacks_what_another_one_paid_it_is_not_sure() {
+    let mut c = one_is_empty();
+    c.server.takes(Takes::Pretends);
+    let sent = c.closes_from_the_bitcoin_page();
+    c.goes_home();
+    c.does(NbkAction::AllBitcoin);
+    c.is_not_sure(0);
+    c.is_not_sure(1);
+    c.server.has(sent.clone(), None);
+    c.does(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
+    assert_eq!(c.sure(), [(0, true), (1, false)]);
+    c.is_not_sure(1);
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(paid_out(&sent));
+}
+
+impl Case {
+    /// Only notebook `number` is looked at, while a job has `out` out. Nothing is sure until that one is back.
+    fn looks_while_out(&mut self, number: u32, out: u32) {
+        let open = self.open();
+        open.while_out(out, || {
+            self.does(NbkAction::Open(number));
+            self.does(NbkAction::Refresh);
+            assert_eq!(self.sure(), [(0, false), (1, false)], "{out} is out");
+        });
+        let asked = self.server.asked();
+        self.until("it is back", Case::still);
+        assert_eq!(self.server.asked(), asked, "no server is needed for that");
+    }
+}
+
+/// The same while a job has one of the two out: neither what that one lacks nor what it has against the other
+/// is forgotten.
+#[test]
+fn a_notebook_that_is_out_does_not_become_sure() {
+    let mut c = one_is_empty();
+    c.server.takes(Takes::Pretends);
+    let sent = c.closes_from_the_bitcoin_page();
+    c.goes_home();
+    c.does(NbkAction::AllBitcoin);
+    c.is_not_sure(1);
+    // Only the book of 0 has what 1 lacks.
+    c.looks_while_out(1, 0);
+    c.is_not_sure(1);
+    c.server.has(sent.clone(), None);
+    c.looks_while_out(0, 1);
+    assert_eq!(c.sure(), [(0, true), (1, false)]);
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(paid_out(&sent));
+}
+
+/// If nobody lacks anything, all are sure again as soon as it is back.
+#[test]
+fn a_notebook_that_was_out_is_sure_again() {
+    for (number, out) in [(0, 1), (1, 0)] {
+        let mut c = one_is_empty();
+        c.looks_while_out(number, out);
+        assert_eq!(c.sure(), [(0, true), (1, true)]);
+        c.has_the_sum(HAS);
+    }
+}
+
+/// The app is left while it is sent, and the answer to it comes after the unlock.
+#[test]
+fn a_sending_counts_over_a_lock() {
+    let mut c = one_is_empty();
+    c.does(NbkAction::Open(0));
+    c.does(NbkAction::CloseNotebook);
+    c.does(NbkAction::CloseToNotebook(1));
+    c.makes(NbkAction::ReviewClose);
+    c.server.holds(Some(POSTED));
+    c.app.tap(NbkAction::SendStep(c.step_review().review.id.clone()));
+    c.until("it is on its way", |c| c.server.asked_for(POSTED) == 1);
+    c.leaves();
+    c.comes_back();
+    c.unlocks();
+    c.does(NbkAction::AllBitcoin);
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    assert!(c.all().rows.iter().all(|row| !row.is_sure), "{:?}", c.all());
+    c.server.holds(None);
+    c.until("it is found", |c| c.all().total.is_some());
+    c.has_the_sum(paid_out(&c.server.sent()[0]));
+    c.asks_nothing_more();
+}
+
+/// What was sent is not found, and it pays nobody here: the page says so, and not that it was not searched.
+#[test]
+fn a_notebook_that_gives_no_answer_says_why_there_is_no_sum() {
+    let mut c = two();
+    c.server.takes(Takes::Pretends);
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    c.sends_it();
+    c.goes_home();
+    c.does(NbkAction::AllBitcoin);
+    c.has_no_sum("The total is not complete", NbkWayOut::TryAgain);
+    assert_eq!(c.sure(), [(0, false), (1, true)]);
+    assert!(c.all().notice.text.contains("Open it to see what"), "{}", c.all().notice.text);
+}
+
+impl Case {
+    /// The page of the old wallet sends a payment of 7,000 sats to notebook 1.
+    fn another_page_sends(&mut self) {
+        use crate::app::{PendingBroadcast, PendingPayload};
+        let tx = pays(1, spk(1, 3), 7_000);
+        self.app.st.pending_broadcast = Some(PendingBroadcast {
+            kind: "rebroadcast",
+            raw_hex: bitcoin::consensus::encode::serialize_hex(&tx),
+            txid: tx.compute_txid().to_string(),
+            vsize: tx.vsize(),
+            context: String::new(),
+            return_screen: Route::NbkList,
+            payload: PendingPayload::Rebroadcast { ref_id: String::new() },
+        });
+        self.app.tap(crate::ConfirmAction::ConfirmBroadcast);
+    }
+
+    fn all_are_sent(&self) -> bool {
+        !self.app.st.keys.nbk.sendings.on_the_way()
+    }
+}
+
+/// What the other pages send can pay a notebook too, or spend what it has. While it is on its way each answer
+/// is whole for itself, and not sure.
+#[test]
+fn what_another_page_sends_ends_what_was_sure() {
+    let mut c = one_is_empty();
+    c.server.holds(Some(POSTED));
+    c.another_page_sends();
+    c.until("it is on its way", |c| c.server.asked_for(POSTED) == 1);
+    c.does(NbkAction::AllBitcoin);
+    assert!(c.app.st.keys.nbk.rows.values().all(|row| row.facts.is_whole), "both were searched");
+    assert_eq!(c.sure(), [(0, false), (1, false)]);
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    c.server.holds(None);
+    c.until("it is found", |c| c.all().total.is_some());
+    c.has_the_sum(HAS + 7_000);
+    c.asks_nothing_more();
+}
+
+/// The look asked before the sending began, and the server answers after it ended. It counts from its question.
+#[test]
+fn a_look_counts_from_its_first_question() {
+    let mut c = one_is_empty();
+    c.app.tap(UiAction::NavBack);
+    c.server.takes(Takes::Pretends); // the answer lacks it
+    c.waits_with_the_keys(NbkAction::RefreshList);
+    c.another_page_sends();
+    c.until("it is sent", |c| c.server.sent().len() == 1 && c.all_are_sent());
+    c.server.holds(None);
+    c.until("all is done", Case::still);
+    assert!(c.app.st.keys.nbk.rows[&0].facts.is_whole);
+    assert!(!c.sure()[0].1, "{:?}", c.all());
+}
+
+/// Another network, and back, while it is on its way.
+#[test]
+fn a_sending_counts_over_another_wallet() {
+    let mut c = one_is_empty();
+    c.server.holds(Some(POSTED));
+    c.another_page_sends();
+    c.until("it is on its way", |c| c.server.asked_for(POSTED) == 1);
+    c.app.tap(SettingsAction::SetNetwork("signet".into()));
+    c.step();
+    c.app.tap(SettingsAction::SetNetwork("regtest".into()));
+    c.until("the notebooks are open", |c| c.list().rows.len() == 2);
+    c.does(NbkAction::AllBitcoin);
+    assert!(c.app.st.keys.nbk.rows.values().all(|row| row.facts.is_whole), "both were searched");
+    assert_eq!(c.sure(), [(0, false), (1, false)]);
+    c.server.holds(None);
+    c.until("it is found", |c| c.all().total.is_some());
+    c.has_the_sum(HAS + 7_000);
+}
+
+/// What is given up is lost: it is waited for no longer, here and where it would have arrived.
+#[test]
+fn what_is_given_up_ends_the_waiting_of_both() {
+    let mut c = one_is_empty();
+    c.server.takes(Takes::NoAnswer { has_it: false });
+    let sent = c.closes_from_the_bitcoin_page();
+    c.goes_home();
+    c.does(NbkAction::AllBitcoin);
+    c.has_no_sum("The total is not complete", NbkWayOut::TryAgain);
+    assert_eq!(c.all().notice.text, "Something in 1 notebook is not clear yet. Open it to see what.");
+    c.does(NbkAction::Open(0));
+    c.does(NbkAction::Refresh);
+    c.does(NbkAction::GiveUp(id_of(&sent)));
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(HAS);
+}
+
+/// No page gives anything to a server without that.
+#[test]
+fn every_worker_that_sends_counts_as_a_sending() {
+    for file in [include_str!("screens/confirm.rs"), include_str!("screens/ui.rs")] {
+        for worker in file.split("std::thread::spawn(").skip(1).filter(|worker| worker.contains(".broadcast(")) {
+            let before = worker.split(".broadcast(").next().unwrap();
+            assert!(before.contains("let _sending = sending;"), "{before}");
+        }
+    }
+    let here = [include_str!("pending.rs"), include_str!("nbk.rs"), include_str!("nbk_work.rs"), include_str!("nbk_write.rs"), include_str!("nbk_acts.rs")];
+    assert!(here.iter().all(|file| !file.contains(".broadcast(")));
+}
+
+// --- what the page to close a notebook says ---
+
+/// A phrase pasted by mistake is in no text of the page, and is gone as soon as the app is left.
+#[test]
+fn what_is_typed_by_mistake_is_not_repeated_and_goes_when_the_app_is_left() {
+    let mut c = two();
+    c.closes_to(PHRASE);
+    let page = c.cl();
+    assert_eq!(page.refused, Some(NbkRefused::Recipients));
+    let stands_there = page.address.as_str() == PHRASE;
+    assert!(stands_there, "it can be corrected");
+    let says = [&page.refused_notice.title, &page.refused_notice.text, &page.refused_short, &page.title, &page.intro];
+    let word = PHRASE.split(' ').next().unwrap();
+    assert!(says.iter().all(|text| !text.contains(word)), "{says:?}");
+    assert!(!format!("{:?}", c.app.st.view).contains(word));
+    // Also where the key store cannot show that it has the phrase, so that the app keeps it.
+    let alive = Arc::new(AtomicBool::new(true));
+    crate::app::away::leave(&c.app.st.keys.material, &c.app.st.poster, &alive, LONG, |_, _| Ok(false));
+    c.step();
+    assert!(c.app.st.has_material() && c.cl().address.is_empty() && c.app.st.keys.nbk.cards.is_empty());
+    c.comes_back();
+    assert!(c.cl().address.is_empty());
+}
+
+#[test]
+fn the_only_choice_is_made_from_the_start() {
+    let mut c = with(HAS, vec![]);
+    c.does(NbkAction::CloseNotebook);
+    assert_eq!((c.cl().to, c.cl().can_review, c.cl().notebooks.len()), (NbkCloseTo::Address, false, 0));
+    assert_eq!((c.cl().refused.clone(), c.cl().refused_short.as_str()), (Some(NbkRefused::NobodyChosen), "Paste or type the address first."));
+    c.does(NbkAction::CloseToAddress(stranger(7).0.as_str().into()));
+    assert!(c.cl().can_review);
+    c.leaves();
+    c.comes_back();
+    c.unlocks();
+    c.until("all is done", Case::still);
+    assert_eq!((c.on(), c.cl().to, c.cl().address.as_str()), (Route::NbkClose, NbkCloseTo::Address, ""));
+}
+
+/// What a waiting transaction uses is not in the notebook any more, so the sum card adds up without it.
+#[test]
+fn what_waits_is_beside_the_sum_and_not_in_it() {
+    let mut c = with(HAS, vec![]);
+    // An end made on another device waits, so nothing of this one is behind it.
+    let end = made_elsewhere(&c.server, |writer, _, book| {
+        let Ok(end) = app_core::notebook_pay::end(writer, book, &[], spk(1, 1).as_bytes(), two_sats()) else { panic!() };
+        end.send(book, writer.keys).unwrap().into_bytes()
+    });
+    c.server.has(end, None);
+    c.server.has(pays(3, spk(0, 3), 50_000), Some(101));
+    c.does(NbkAction::Refresh);
+    c.closes_to(&stranger(7).0);
+    let page = c.cl();
+    assert!(page.waiting_text.contains("tied up"), "{page:?}");
+    let sum = page.fee.unwrap() + page.arrives.unwrap() + page.stays.sats;
+    assert_eq!(page.in_notebook, Some(sum), "{page:?}");
+}
+
+/// One reason where one is sure, and both where something of it waits.
+#[test]
+fn too_little_to_close_says_why() {
+    let mut c = with(600, vec![]);
+    c.server.names_a_fee_of(20);
+    c.closes_to(&stranger(7).0);
+    assert_eq!(c.cl().refused, Some(NbkRefused::NotEnoughBitcoin));
+    assert_eq!(c.cl().refused_short, "Its bitcoin does not cover the network fee now.");
+    assert!(!c.cl().refused_notice.text.contains("block"), "{}", c.cl().refused_notice.text);
+    use crate::copy::notebooks_cards::close_too_little;
+    assert_eq!(close_too_little(&NbkRefused::NoBitcoin, Some(0), false).unwrap().1, "It has no bitcoin to move.");
+    for (why, has, waits) in [(NbkRefused::NotEnoughBitcoin, Some(600), true), (NbkRefused::NoBitcoin, None, false), (NbkRefused::NoBitcoin, Some(600), false), (NbkRefused::WaitForABlock, Some(600), false)] {
+        assert_eq!(close_too_little(&why, has, waits), None, "{why:?}");
+    }
+}
+
+/// An end needs no name of a card, so the page does not wait for it. If the engine ever does, the way there is said
+/// here, and not on the page that has the field.
+#[test]
+fn a_card_without_a_name_does_not_stop_closing() {
+    use crate::copy::notebooks_cards::{close_refused, close_refused_short};
+    let mut c = opened();
+    let card = own_card(&c.server, app_core::notebook_cards::RecordAs::Hash);
+    c.server.has(card, Some(101));
+    c.does(NbkAction::RefreshList);
+    c.app.tap(NbkAction::Open(0));
+    let waits = c.page().waits_for.iter().find(|w| w.why == NbkWhy::CardNameNeeded).expect("it asks for the name").clone();
+    assert!(!waits.notice.text.contains("Go back"), "{}", waits.notice.text);
+    c.closes_to(&stranger(7).0);
+    c.makes(NbkAction::ReviewClose);
+    c.sends_it();
+    for why in [NbkRefused::NotebookWaits { why: NbkWhy::CardNameNeeded }, NbkRefused::OwnCardsWait { why: NbkWhy::CardNameNeeded }] {
+        let notice = close_refused(&why);
+        assert!(notice.button.is_empty() && notice.text.contains("Go back to the notebook and type it there"), "{}", notice.text);
+        assert_eq!(close_refused_short(&why), "Type the card name on the notebook page first.");
+    }
+}
+
+/// The button of a search that nobody saw end leads to where the server is chosen. Looking again does not.
+#[test]
+fn another_server_is_chosen_in_the_settings() {
+    let mut c = opened();
+    c.server.lacks(&payment(0));
+    c.node_does(Job::List, None, false);
+    c.does(NbkAction::AllBitcoin);
+    c.node_does(Job::List, None, false);
+    c.has_no_sum("Maybe not everything was found", NbkWayOut::Settings);
+    c.app.tap(UiAction::SelectTab(ShellTab::Settings));
+    assert_eq!(c.on(), Route::Settings);
+}
+
+/// A notebook that was just found is shown from the disk, before a server answers for it. That says nothing of what
+/// another one lacks.
+#[test]
+fn what_is_read_from_the_disk_makes_no_other_notebook_sure() {
+    use super::super::super::nbk_facts::Facts;
+    let mut c = one_is_empty();
+    c.server.takes(Takes::Pretends);
+    c.closes_from_the_bitcoin_page();
+    c.goes_home();
+    c.does(NbkAction::AllBitcoin);
+    c.is_not_sure(1);
+    let found = app_core::notebook_store::IndexRow { number: 2, name: "Notebook 3".into(), archived: false, balance_sats: 0, notes: 0 };
+    let id = c.open().id;
+    c.app.st.notebooks_said(id, News::Seen(Box::new(Facts::from_disk(&found, None, NbkStatus::NotAsked, false))));
+    c.step();
+    assert_eq!(c.all().rows.len(), 3);
+    c.is_not_sure(1);
 }

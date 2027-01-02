@@ -5,6 +5,7 @@
 //! They are a sketch of what the wiring needs, not the wiring.
 
 use super::boot::{boot_state, BootOptions};
+use super::nbk_facts::is_whole;
 use super::*;
 use crate::copy::notebooks as text;
 use crate::view::*;
@@ -162,6 +163,23 @@ fn cards(list: &engine::CardList) -> Option<(NbkWhy, NbkStops)> {
         },
     };
     Some((why, NbkStops::PrivateNotes))
+}
+
+/// The bitcoin of a notebook is not sure with a refused answer, a search that nobody saw end, or one whose
+/// parts do not fit to each other or to what was sent from here.
+#[test]
+fn what_makes_a_notebook_not_whole() {
+    use engine::{GoesOn, NoAnswer, WhyNew};
+    let first = GoesOn::NewChain(WhyNew::First);
+    let proof_is_wrong = store::StoreError::NotShown(store::NotShown(Vec::new()));
+    for why in [WhyNew::First, WhyNew::Ended, WhyNew::Broken, WhyNew::PassedOn] {
+        assert!(is_whole(None, &GoesOn::NewChain(why), false), "{why:?}");
+    }
+    assert!(!is_whole(Some(&proof_is_wrong), &first, false));
+    for why in [NoAnswer::NotInScan, NoAnswer::TwoSpends, NoAnswer::NotSigned, NoAnswer::PlaceNotKnown, NoAnswer::ScanIncomplete] {
+        assert!(!is_whole(None, &GoesOn::NoAnswer(why), false), "{why:?}");
+    }
+    assert!(!is_whole(None, &first, true));
 }
 
 /// `GoesOn`, `CardList`, a refused store and `WhyRecord`: each reason has its own fact, and each

@@ -882,6 +882,9 @@ impl State {
         let login = self.core_rpc_login_source(network);
         let own_node = core_node_key(&url).is_some();
         let sends = id.to_string();
+        // What was seen until now can lack it, whatever becomes of it.
+        let sending = self.keys.nbk.sendings.starts(&self.poster);
+        self.keys.nbk.stale = true;
         let started = self.beside("nbk-send", move |open| {
             let _busy = NetOpGuard::new(open.poster.clone());
             // Before anything is saved: without a server there is nothing to be unsure of.
@@ -893,7 +896,7 @@ impl State {
                         net: &net, watch: &watch, searches: &searches, height: &height,
                         searched_whole: &|_| Ok(false), no_index: &|| None, own_node, chosen: false,
                     };
-                    open.send(&server, number, turn, &sends, high_fee);
+                    open.send(&server, number, turn, &sends, high_fee, sending);
                 }
                 Err(_) => {
                     open.drop_review(number, turn);
