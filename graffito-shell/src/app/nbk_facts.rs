@@ -619,6 +619,9 @@ impl Facts {
             if let (Ok(_), NbkFrom::NotOpen { notebook_of }) = (&what, &note.from) {
                 let from = notebook_of.clone().map_or(NbkFrom::Unknown, |person| NbkFrom::NotebookOf { person });
                 set_sender(note, from, Some(NbkNotSure::NotChecked), NbkByYou::Nothing);
+            } else if what.is_err() {
+                // What is said of the sender depends on why it is closed: for some it is never checked.
+                set_sender(note, note.from.clone(), note.not_sure, note.by_you.clone());
             }
         }
         self.page.set_notes(notes);

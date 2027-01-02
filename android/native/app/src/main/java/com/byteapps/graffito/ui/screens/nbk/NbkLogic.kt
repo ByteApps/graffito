@@ -92,11 +92,17 @@ fun formatBlockTime(unix: ULong, nowMs: Long, zone: ZoneId, is24Hour: Boolean, l
 // --- writing, reviewing, sending ---
 
 /**
- * What the button of a notice does on a page over the notebook. What was lost and a card without a name are looked at on
- * the notebook's own page, so there the way is back.
+ * What the button of a notice does on a page over the notebook, from which back leads to the notebook. What was lost and a card
+ * without a name are looked at there, so that way is back. A page that stands over another one: [wayOutToNotebook].
  */
 fun wayOutFromPage(way: NbkWayOut, number: UInt): Action? = when (way) {
     NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD -> Action.Ui(UiAction.NavBack)
+    else -> wayOutAction(way, number)
+}
+
+/** The same on a page from which back leads somewhere else, as that to record a card: the notebook is opened. */
+fun wayOutToNotebook(way: NbkWayOut, number: UInt): Action? = when (way) {
+    NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD -> Action.Nbk(NbkAction.Open(number))
     else -> wayOutAction(way, number)
 }
 

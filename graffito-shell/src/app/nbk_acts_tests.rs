@@ -1770,6 +1770,24 @@ impl Case {
     }
 }
 
+/// The page to record a card stands over the own card or its settings, so back from it is not the page that asks
+/// for the name. Its button opens the notebook.
+#[test]
+fn the_button_for_the_name_on_the_page_of_a_card_leads_to_where_it_is_asked() {
+    let mut c = asks_for_the_name();
+    c.does(NbkAction::OwnCard);
+    c.app.tap(NbkAction::RecordCard(NbkWhichCard::Next, NbkCardForm::Hash));
+    c.app.tap(NbkAction::CardName("Mia".into()));
+    c.does(NbkAction::ReviewCard);
+    let page = &c.app.st.view.nbk_record_card;
+    assert_eq!((c.app.st.view.ui.screen, page.refused_notice.way_out), (crate::Route::NbkRecordCard, crate::view::NbkWayOut::NameCard), "{page:?}");
+    c.app.tap(NbkAction::Open(0));
+    assert!(c.app.st.view.ui.screen == crate::Route::NbkNotebook && c.asks_for_a_name());
+    assert!(c.app.st.view.nbk_record_card.card_name.is_empty(), "the page is gone");
+    c.does(NbkAction::NameCard("Mia".into()));
+    assert!(!c.asks_for_a_name());
+}
+
 /// The name is asked for once. What came in between is not the owner's to type again.
 #[cfg(unix)]
 #[test]

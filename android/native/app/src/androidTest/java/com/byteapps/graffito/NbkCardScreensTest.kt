@@ -163,6 +163,15 @@ class NbkCardScreensTest : NbkLargeFontTest() {
         s.tap(hasText("Try again") and androidx.compose.ui.test.hasClickAction(), NbkAction.ReviewCard)
     }
 
+    /** What was lost and the name are on the page of the notebook, and back from here is not that page. */
+    @Test fun fromThePageToRecordACardTheNotebookIsOpened() {
+        for ((way, id) in listOf(NbkWayOut.LOOK_AT_LOST to Ids.NBK_TOLD_OF_LOST, NbkWayOut.NAME_CARD to Ids.NBK_NAME_CARD)) {
+            val v = s.fixture("nbk-record-card").record { it.copy(refused = NbkNoCard.Refused(NbkRefused.ServerMissing), refusedNotice = NbkNotice("Something", "Look at it.", "Look at it", way)) }
+            launch(v)
+            s.tap(tag(id), NbkAction.Open(v.cards.record.number))
+        }
+    }
+
     @Test fun cardsThatWereFoundAreListed() {
         val own = launch("nbk-own-card-restored").cards.own
         has(own.restoredText); has(own.notMadeHereText)

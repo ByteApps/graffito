@@ -99,7 +99,7 @@ private fun RecordCardPage(view: NbkRecordCardView, dispatch: (Action) -> Unit, 
             val notice = view.refusedNotice.let { if (it.wayOut == NbkWayOut.RECORD_CARD) it.withoutButton() else it }
             val wayOut = {
                 // A look at the notebook alone would leave the reason here.
-                if (notice.wayOut == NbkWayOut.TRY_AGAIN) review() else { wayOutFromPage(notice.wayOut, view.number)?.let(dispatch); Unit }
+                if (notice.wayOut == NbkWayOut.TRY_AGAIN) review() else { wayOutToNotebook(notice.wayOut, view.number)?.let(dispatch); Unit }
             }
             // At a large font the bar has no room for it.
             if (cut) NbkHeadline(title, side)

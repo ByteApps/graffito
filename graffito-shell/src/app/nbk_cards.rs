@@ -43,7 +43,7 @@ struct Recording {
     asks_gone: bool,
     /// The lost ones that `NbkAsk::PayAgain` is about now. Empty: it is not open.
     asked: Vec<Txid>,
-    /// The gone cards that the owner said yes to before that question.
+    /// The gone cards that the owner said yes to before that question, or before what is being made.
     despite: Vec<CardHash>,
 }
 
@@ -545,7 +545,9 @@ impl State {
     /// Asks a worker for the signed bytes and their page. Nothing leaves the device.
     fn sign_card(&mut self, despite: Vec<CardHash>, agreed: Vec<Txid>) {
         let nbk = &mut self.keys.nbk;
-        let Some(Recording { number, which, form, name, .. }) = &nbk.cards.recording else { return };
+        let Some(recording) = &mut nbk.cards.recording else { return };
+        recording.despite = despite.clone(); // a loss that the worker finds is asked about with it
+        let Recording { number, which, form, name, .. } = recording;
         let (number, Some(row)) = (*number, nbk.rows.get(number)) else { return };
         let turn = nbk.write.next_turn();
         nbk.cards.making = Some(Signed { turn, number, from: Route::NbkRecordCard, high_fee: None });
@@ -566,13 +568,16 @@ impl State {
 
     /// The answer of a worker. If the owner has gone on since, its bytes are dropped.
     pub(super) fn card_reviewed(&mut self, turn: u64, made: Result<Box<NbkStepReviewView>, NbkNoCard>) {
-        let cards = &mut self.keys.nbk.cards;
-        let making = cards.making.take_if(|making| making.turn == turn);
+        let making = self.keys.nbk.cards.making.take_if(|making| making.turn == turn);
         match (making, made) {
             (Some(signed), Ok(page)) => self.show_step(signed, page),
-            (Some(_), Err(why)) => {
-                if let Some(recording) = &mut cards.recording {
-                    recording.refused = Some(why);
+            (Some(signed), Err(why)) => {
+                // As `step_reviewed`: the look has found something lost that the page did not know, so it is asked now.
+                let asks = matches!(why, NbkNoCard::Refused { why: NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold } });
+                let lost = if asks { self.keys.nbk.may_still_arrive(signed.number) } else { Vec::new() };
+                let why = if asks && lost.is_empty() { NbkNoCard::Refused { why: NbkRefused::LookAgain } } else { why };
+                if let Some(recording) = &mut self.keys.nbk.cards.recording {
+                    (recording.refused, recording.asked) = (Some(why).filter(|_| lost.is_empty()), lost);
                 }
             }
             (None, Ok(page)) => self.drop_bytes(page.review.number, turn),
@@ -605,7 +610,9 @@ impl State {
     /// Nothing went out: the page that made it is there again, and says why.
     pub(super) fn step_not_sent(&mut self, why: NbkRefused) {
         if let Some(recording) = &mut self.keys.nbk.cards.recording {
-            recording.refused = Some(NbkNoCard::Refused { why });
+            // As `step_is_back`: the next review asks about what was lost meanwhile.
+            let asks = why == NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold };
+            recording.refused = Some(NbkNoCard::Refused { why: if asks { NbkRefused::LookAgain } else { why } });
             self.view.ui.screen = Route::NbkRecordCard;
         } else if self.step_is_back(&why) {
         } else if self.view.ui.screen == Route::NbkSent {

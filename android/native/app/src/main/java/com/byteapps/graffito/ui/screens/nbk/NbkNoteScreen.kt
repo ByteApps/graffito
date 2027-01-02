@@ -1,8 +1,10 @@
 package com.byteapps.graffito.ui.screens.nbk
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,14 +34,23 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -49,9 +62,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.RedactedSecret
 import com.byteapps.graffito.ui.ExcludeFromAutofill
@@ -69,6 +79,7 @@ import com.byteapps.graffito.ui.screens.screenMargin
 import com.byteapps.graffito.ui.successColor
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
@@ -137,20 +148,24 @@ private fun NotePage(
     val open = { if (view.openButton.isNotEmpty() && !locked && !opening && password.value.text.isNotEmpty()) trying.run { val typed = password.secret(); password.clear(); send(NbkAction.OpenWithPassword(note.id, typed)) } }
     val passwordFirst = passwordComesFirst(view, LocalDensity.current.fontScale)
 
+    /** How much of the page is in view, in px: less while the keyboard is up. */
+    var room by remember { mutableIntStateOf(0) }
+    val scroll = rememberScrollState()
+
     ScreenScaffold(
         Route.NBK_NOTE_PAGE, "Note", onBack, compact = true,
         bottomBar = {
             when {
                 locked -> NoteBar(status, notebook.notice.button.ifEmpty { "Unlock" }, Ids.NBK_UNLOCK) { send(NbkAction.Unlock) }
                 opening -> NoteBar(status, "Opening…", Ids.NBK_OPEN_WITH_PASSWORD, enabled = false, busy = true) {}
-                view.openButton.isNotEmpty() -> NoteBar(status, view.openButton, Ids.NBK_OPEN_WITH_PASSWORD, enabled = password.value.text.isNotEmpty(), error = if (passwordFirst) view.passwordError else "", onClick = open)
+                view.openButton.isNotEmpty() -> NoteBar(status, view.openButton, Ids.NBK_OPEN_WITH_PASSWORD, enabled = password.value.text.isNotEmpty(), onClick = open)
                 view.passwordState == NbkNotePassword.LOOK_AGAIN -> NoteBar(status, "Go back", Ids.NBK_GO_BACK, icon = null, onClick = onBack)
                 status.isNotEmpty() -> PinnedBar { NoteStatus(status) }
             }
         },
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(PaddingValues(top = 8.dp, bottom = 24.dp)),
+            Modifier.fillMaxSize().padding(pad).onSizeChanged { room = it.height }.verticalScroll(scroll).padding(PaddingValues(top = 8.dp, bottom = 24.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val side = Modifier.fillMaxWidth().padding(horizontal = screenMargin())
@@ -179,7 +194,7 @@ private fun NotePage(
                     HorizontalDivider(side)
                 }
                 view.passwordState == NbkNotePassword.LOOK_AGAIN -> ClosedCard(view.passwordError, "", Icons.Filled.Warning)
-                view.passwordTitle.isNotEmpty() -> PasswordCard(view, password, opening, errorInBar = passwordFirst && status.isEmpty(), onDone = open)
+                view.passwordTitle.isNotEmpty() -> PasswordCard(view, password, opening, room = { room }, scroll = scroll, onDone = open)
                 else -> ClosedCard(
                     note.text, view.passwordText,
                     if (note.closed == NbkClosed.DAMAGED || note.closed == NbkClosed.NOT_FOR_US) Icons.Filled.Warning else Icons.Filled.Lock,
@@ -204,28 +219,17 @@ private fun blockOf(note: NbkNote): ULong? = when (val at = note.place) {
     is NbkPlace.Final -> at.height
 }
 
-/** The shell hears of it a moment later, and a lock may not follow. Nothing is composed then, so it is not left to the views. */
-@Composable
-private fun ClearWhenTheAppIsLeft(field: NbkSecretField) {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, field) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) field.clear() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); field.clear() }
-    }
-}
-
 /** What the shell says beside the page. */
 @Composable
 private fun NoteStatus(status: String) = PinnedStatus(status, errorIcon = status == MARK_NOT_SAVED)
 
-/** The bar with the one main button, and over it what the shell says, or else why the last try failed ([error]). */
+/** The bar with the one main button, and over it what the shell says. Why a try failed stands at the field: here it would leave no room for it. */
 @Composable
 private fun NoteBar(
-    status: String, label: String, tag: String, icon: ImageVector? = Icons.Filled.Lock, enabled: Boolean = true, busy: Boolean = false, error: String = "", onClick: () -> Unit,
+    status: String, label: String, tag: String, icon: ImageVector? = Icons.Filled.Lock, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit,
 ) = PinnedBar {
     Column {
-        if (status.isNotEmpty()) NoteStatus(status) else PinnedStatus(error, Ids.NBK_PASSWORD_ERROR, errorIcon = true)
+        NoteStatus(status)
         MainButton(
             onClick = onClick, enabled = enabled,
             modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).heightIn(min = 48.dp).testTag(tag),
@@ -333,16 +337,42 @@ private fun ClosedCard(title: String, text: String, icon: ImageVector) = NbkOutl
     NbkBody(text)
 }
 
+/**
+ * The field of the password and the [error] under it. Both are brought into view when the error comes, when the field is entered and when the keyboard
+ * leaves less [room]. Where they do not fit, the field is at the top of the room and the error goes on below it.
+ */
+@Composable
+private fun KeptInView(error: String, room: () -> Int, scroll: ScrollState, field: @Composable () -> Unit) {
+    val view = remember { BringIntoViewRequester() }
+    var height by remember { mutableIntStateOf(0) }
+    var entered by remember { mutableStateOf(false) }
+    // No higher than the room: of something higher, the end could be brought into view.
+    val once = suspend { view.bringIntoView(Rect(0f, 0f, 1f, minOf(height, room()).toFloat())) }
+    val bring = suspend {
+        once()
+        // While the keyboard takes room, the page also follows the field by itself, and can go past the top of one that is higher than the room.
+        withFrameNanos {}
+        snapshotFlow { scroll.isScrollInProgress }.first { !it }
+        once()
+    }
+    // With the height as a key: a field that was just drawn is not measured yet, and an error makes it higher.
+    LaunchedEffect(error, height) { if (error.isNotEmpty() && height > 0) bring() }
+    LaunchedEffect(entered, room(), height) { if (entered && height > 0) bring() }
+    Box(Modifier.bringIntoViewRequester(view).onSizeChanged { height = it.height }.onFocusChanged { entered = it.hasFocus }) { field() }
+}
+
 /** The field for the password. While a try runs there is none: what was typed is gone, and the shell says what it does. */
 @Composable
-private fun PasswordCard(view: NbkNoteView, password: NbkSecretField, opening: Boolean, errorInBar: Boolean, onDone: () -> Unit) = NbkOutlined {
+private fun PasswordCard(view: NbkNoteView, password: NbkSecretField, opening: Boolean, room: () -> Int, scroll: ScrollState, onDone: () -> Unit) = NbkOutlined {
     NbkIconLine(Icons.Filled.Lock, if (opening) "Opening…" else view.passwordTitle, MaterialTheme.typography.titleMedium, Modifier.semantics(mergeDescendants = true) { heading() })
     if (!opening) {
-        NbkPasswordField(
-            password, "Password", Ids.NBK_NOTE_PASSWORD, last = true, error = view.passwordError, errorIsNews = true,
-            // Too little memory says nothing against what was typed.
-            wrong = view.passwordState != NbkNotePassword.NOT_ENOUGH_MEMORY, quiet = errorInBar, onDone = onDone,
-        ) {}
+        KeptInView(view.passwordError, room, scroll) {
+            NbkPasswordField(
+                password, "Password", Ids.NBK_NOTE_PASSWORD, last = true, error = view.passwordError, errorIsNews = true,
+                // Too little memory says nothing against what was typed.
+                wrong = view.passwordState != NbkNotePassword.NOT_ENOUGH_MEMORY, onDone = onDone,
+            ) {}
+        }
         NbkBody(view.passwordText)
     } else if (view.passwordState == NbkNotePassword.WORKING) Row(
         Modifier.fillMaxWidth().testTag(Ids.NBK_SENDING).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },

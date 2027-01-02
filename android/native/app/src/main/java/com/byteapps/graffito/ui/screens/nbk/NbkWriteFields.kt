@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.byteapps.graffito.Ids
 import com.byteapps.graffito.RedactedSecret
 import com.byteapps.graffito.ui.VisibilityIcon
 import com.byteapps.graffito.ui.VisibilityOffIcon
@@ -83,6 +88,17 @@ internal class NbkSecretField {
     }
 }
 
+/** The shell hears of it a moment later, and a lock may not follow. Nothing is composed then, so it is not left to the views. */
+@Composable
+internal fun ClearWhenTheAppIsLeft(field: NbkSecretField) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, field) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) field.clear() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); field.clear() }
+    }
+}
+
 /** The three secrets of the page of writing, and when each of them goes. */
 internal class NbkWriteFields {
     val note = NbkSecretField()
@@ -116,10 +132,10 @@ internal fun NbkNoteField(field: NbkSecretField, private: Boolean, tag: String, 
     }
 }
 
-/** Why what was handed over did not work: an error icon and normal text, read out when it comes, unless that is [said elsewhere][quiet]. */
+/** Why what was handed over did not work: an error icon and normal text, read out when it comes. */
 @Composable
-private fun FieldNews(text: String, quiet: Boolean) = Row(
-    Modifier.semantics(mergeDescendants = true) { if (!quiet) liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun FieldNews(text: String) = Row(
+    Modifier.testTag(Ids.NBK_PASSWORD_ERROR).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
     Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(smallIconSize()), tint = MaterialTheme.colorScheme.error)
     Text(text, color = MaterialTheme.colorScheme.onSurface)
@@ -128,11 +144,11 @@ private fun FieldNews(text: String, quiet: Boolean) = Row(
 /**
  * A password: masked, with a button that shows it, and never offered to the keyboard's memory or to autofill. [error] is said under it, and
  * read out when it comes if it [is news][errorIsNews] and not about what is being typed. [wrong]: it is about what was typed, so the field has the
- * colours of an error. [quiet]: the page reads it out in another place. [onDone]: what the keyboard's Done does beside closing the keyboard.
+ * colours of an error. [onDone]: what the keyboard's Done does beside closing the keyboard.
  */
 @Composable
 internal fun NbkPasswordField(
-    field: NbkSecretField, label: String, tag: String, last: Boolean, error: String = "", errorIsNews: Boolean = false, wrong: Boolean = true, quiet: Boolean = false,
+    field: NbkSecretField, label: String, tag: String, last: Boolean, error: String = "", errorIsNews: Boolean = false, wrong: Boolean = true,
     onDone: (() -> Unit)? = null, onTyped: (RedactedSecret) -> Unit,
 ) {
     var show by remember { mutableStateOf(false) }
@@ -140,7 +156,7 @@ internal fun NbkPasswordField(
     WithSensitiveToolbar(true, { field.value }, type) {
         OutlinedTextField(
             field.value, type, Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = true,
-            isError = wrong && error.isNotEmpty(), supportingText = if (error.isEmpty()) null else ({ if (errorIsNews) FieldNews(error, quiet) else Text(error) }),
+            isError = wrong && error.isNotEmpty(), supportingText = if (error.isEmpty()) null else ({ if (errorIsNews) FieldNews(error) else Text(error) }),
             visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = secretKeyboard(if (last) ImeAction.Done else ImeAction.Next),
             keyboardActions = if (onDone == null) KeyboardActions.Default else KeyboardActions(onDone = { defaultKeyboardAction(ImeAction.Done); onDone() }),

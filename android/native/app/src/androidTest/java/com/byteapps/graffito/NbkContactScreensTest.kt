@@ -191,6 +191,29 @@ class NbkContactScreensTest : NbkLargeFontTest() {
         has("Nothing to paste. Copy the card first.")
     }
 
+    /** The app is left to copy a card, or for the list of the files: what was typed is gone, and a pasted card or the file comes all the same. */
+    @Test fun leavingTheAppTakesWhatWasTyped() {
+        val v = launch("nbk-add-contact-paste")
+        node(Ids.NBK_CARD_TEXT).performTextInput(phrase)
+        assertEquals(phrase, inField(Ids.NBK_CARD_TEXT))
+        s.leaveTheApp()
+        assertEquals("", inField(Ids.NBK_CARD_TEXT))
+        rule.onNodeWithText("Check card").assertIsNotEnabled()
+        val clipboard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ClipboardManager::class.java)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { clipboard.setPrimaryClip(ClipData.newPlainText("", "a copied card")) }
+        s.tap(hasText("Paste"), NbkAction.CardText(RedactedSecret("a copied card")))
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { clipboard.clearPrimaryClip() }
+        node(Ids.NBK_CARD_TEXT).performTextInput("half a card")
+        s.tap(tag(Ids.NBK_CARD_FILE), NbkAction.CardFile)
+        s.leaveTheApp()
+        assertEquals("", inField(Ids.NBK_CARD_TEXT))
+        val asked = s.fixture("nbk-add-contact")
+        s.show(asked)
+        for (word in asked.cards.add.words.words) has(word)
+        s.show(v)
+        assertEquals("", inField(Ids.NBK_CARD_TEXT))
+    }
+
     /** A phrase by mistake: it is not in what Android saves, a lock and a page that leaves take it away, and it does not come back. */
     @Test fun whatIsTypedIsOnlyInMemory() {
         val v = launch("nbk-add-contact-paste")

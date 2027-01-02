@@ -29,6 +29,7 @@ import com.byteapps.graffito.ui.screens.nbk.speedLabel
 import com.byteapps.graffito.ui.screens.nbk.strengthLabel
 import com.byteapps.graffito.ui.screens.nbk.typedRate
 import com.byteapps.graffito.ui.screens.nbk.wayOutFromPage
+import com.byteapps.graffito.ui.screens.nbk.wayOutToNotebook
 import com.byteapps.graffito.ui.screens.nbk.whyStaysLabel
 import java.time.ZoneOffset
 import java.util.Locale
@@ -310,6 +311,14 @@ class NbkLogicTest {
         for (way in listOf(NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD)) assertEquals(Action.Ui(UiAction.NavBack), wayOutFromPage(way, 0u))
         assertEquals(Action.Nbk(NbkAction.Unlock), wayOutFromPage(NbkWayOut.UNLOCK, 0u))
         assertEquals(null, wayOutFromPage(NbkWayOut.NOTHING, 0u))
+    }
+
+    /** From the page to record a card, back leads to the own card or its settings, where neither is shown. */
+    @Test fun aPageOverAnotherPageOpensTheNotebook() {
+        for (way in NbkWayOut.values()) {
+            val opens = way == NbkWayOut.LOOK_AT_LOST || way == NbkWayOut.NAME_CARD
+            assertEquals("$way", if (opens) Action.Nbk(NbkAction.Open(3u)) else wayOutFromPage(way, 3u), wayOutToNotebook(way, 3u))
+        }
     }
 
     /** DESIGN.md: a dialog's text that is longer than its room shows the arrow. One that scrolls by itself is cut without a sign. */
