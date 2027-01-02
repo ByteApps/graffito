@@ -302,6 +302,7 @@ record NbkBitcoinRow
   sats: Option<u64>
   line: String
   archived: bool
+  is_sure: bool
 record NbkBitcoinView
   total: Option<u64>
   total_line: String
@@ -309,6 +310,8 @@ record NbkBitcoinView
   not_known_text: String
   rows: Vec<NbkBitcoinRow>
   empty_text: String
+  notice: NbkNotice
+  is_searching: bool
 record NbkCard
   key: String
   number: Option<u8>

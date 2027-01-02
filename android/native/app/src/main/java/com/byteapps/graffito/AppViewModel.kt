@@ -317,6 +317,8 @@ class AppViewModel(private val application: Application, private val options: St
             nbkCompare = pick(ViewSection.NBK_COMPARE, cur?.nbkCompare) { app.nbkCompare() },
             nbkNotePage = pick(ViewSection.NBK_NOTE_PAGE, cur?.nbkNotePage) { app.nbkNotePage() },
             nbkReceivedSats = pick(ViewSection.NBK_RECEIVED_SATS, cur?.nbkReceivedSats) { app.nbkReceivedSats() },
+            nbkClose = pick(ViewSection.NBK_CLOSE, cur?.nbkClose) { app.nbkClose() },
+            nbkBitcoin = pick(ViewSection.NBK_BITCOIN, cur?.nbkBitcoin) { app.nbkBitcoin() },
             applied = appliedBySection,
         )
         lastRead = fresh

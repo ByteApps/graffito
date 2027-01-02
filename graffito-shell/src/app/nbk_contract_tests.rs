@@ -5,6 +5,7 @@
 //! They are a sketch of what the wiring needs, not the wiring.
 
 use super::boot::{boot_state, BootOptions};
+use super::nbk_facts::is_whole;
 use super::*;
 use crate::copy::notebooks as text;
 use crate::view::*;
@@ -162,6 +163,19 @@ fn cards(list: &engine::CardList) -> Option<(NbkWhy, NbkStops)> {
         },
     };
     Some((why, NbkStops::PrivateNotes))
+}
+
+/// The bitcoin of a notebook is not sure with a refused answer, a search that lacks something or one that
+/// nobody saw end. What is wrong with the order of its notes alone does not change what it has.
+#[test]
+fn what_makes_a_notebook_not_whole() {
+    use engine::{GoesOn, NoAnswer, WhyNew};
+    let (first, lacks) = (GoesOn::NewChain(WhyNew::First), GoesOn::NoAnswer(NoAnswer::ScanIncomplete));
+    let proof_is_wrong = store::StoreError::NotShown(store::NotShown(Vec::new()));
+    assert!(is_whole(None, &first, false) && is_whole(None, &GoesOn::NoAnswer(NoAnswer::PlaceNotKnown), false));
+    assert!(!is_whole(Some(&proof_is_wrong), &first, false));
+    assert!(!is_whole(None, &lacks, false));
+    assert!(!is_whole(None, &first, true));
 }
 
 /// `GoesOn`, `CardList`, a refused store and `WhyRecord`: each reason has its own fact, and each

@@ -1877,6 +1877,7 @@ Views {
                 ),
                 line: "24,300 sats",
                 archived: false,
+                is_sure: true,
             },
             NbkBitcoinRow {
                 number: 1,
@@ -1886,6 +1887,7 @@ Views {
                 ),
                 line: "8,140 sats",
                 archived: false,
+                is_sure: true,
             },
             NbkBitcoinRow {
                 number: 2,
@@ -1895,6 +1897,7 @@ Views {
                 ),
                 line: "1,905 sats",
                 archived: false,
+                is_sure: true,
             },
             NbkBitcoinRow {
                 number: 3,
@@ -1904,6 +1907,7 @@ Views {
                 ),
                 line: "0 sats",
                 archived: false,
+                is_sure: true,
             },
             NbkBitcoinRow {
                 number: 4,
@@ -1913,9 +1917,17 @@ Views {
                 ),
                 line: "0 sats",
                 archived: true,
+                is_sure: true,
             },
         ],
         empty_text: "",
+        notice: NbkNotice {
+            title: "",
+            text: "",
+            button: "",
+            way_out: Nothing,
+        },
+        is_searching: false,
     },
     nbk_received_sats: NbkReceivedSatsView {
         number: 0,

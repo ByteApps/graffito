@@ -63,6 +63,7 @@ import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.MainButton
 import com.byteapps.graffito.ui.MainExtendedFab
 import com.byteapps.graffito.ui.ScreenScaffold
+import com.byteapps.graffito.ui.WalletIcon
 import com.byteapps.graffito.ui.screens.PinnedBar
 import com.byteapps.graffito.ui.screens.PinnedStatus
 import com.byteapps.graffito.ui.screens.StatusLine
@@ -117,6 +118,9 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
     ScreenScaffold(
         Route.NBK_LIST, "Notebooks", onBack = null, compact = true,
         actions = {
+            IconButton(onClick = { send(NbkAction.AllBitcoin) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NBK_ALL_BITCOIN)) {
+                Icon(WalletIcon, contentDescription = "Bitcoin of all notebooks")
+            }
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Filled.Search, contentDescription = "Search notebooks")
             }

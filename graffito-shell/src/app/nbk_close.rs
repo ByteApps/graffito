@@ -12,7 +12,7 @@ use super::super::super::nbk_facts::not_read;
 use super::super::super::nbk_work::{Estimated, Goal, RestTo, StepWanted};
 use super::super::*;
 use super::{Signed, State};
-use crate::copy::notebooks::{bitcoin_line, name_server, notice_names_server};
+use crate::copy::notebooks::{name_server, notice_names_server};
 use crate::copy::notebooks_cards as text;
 use crate::copy::notebooks_write::{question, PREPARING};
 use crate::secret::Secret;
@@ -420,6 +420,7 @@ impl State {
         }
         self.view.ui.screen = Route::NbkBitcoin;
         self.keys.nbk.stale = true;
+        self.try_to_open_again();
         if !self.keys.nbk.busy.contains(&Job::Further) {
             self.look_at_notebooks(Job::List);
         }
@@ -446,23 +447,57 @@ impl Notebooks {
         self.cards.step.as_ref().is_some_and(|step| self.others_for_the_rest(step.number).iter().any(|choice| choice.number == other))
     }
 
-    /// All of them, also the archived ones. What could not be read is not known, whatever it had before.
+    /// Whether the notebook is asked about now, or will be.
+    fn looks_at(&self, number: u32) -> bool {
+        let is_it = |job: &Job| matches!(job, Job::One { number: n, .. } | Job::Write(n) if *n == number);
+        self.busy.iter().any(is_it) || self.again.iter().any(is_it) || self.waiting.keys().any(is_it)
+    }
+
+    /// All of them, also the archived ones. What could not be read is not known, whatever it had before, and
+    /// what was not searched since the unlock is not sure.
     pub(in super::super) fn all_bitcoin(&self) -> NbkBitcoinView {
+        if self.about.is_none() {
+            return NbkBitcoinView::default(); // no wallet with notebooks
+        }
         let row = |row: &Row| {
-            let sats = row.facts.row.sats.filter(|_| !row.facts.not_read && !not_read(row.facts.row.status));
+            let number = row.facts.row.number;
+            let is_read = !row.facts.not_read && !not_read(row.facts.row.status);
             NbkBitcoinRow {
-                number: row.facts.row.number,
+                number,
                 name: row.facts.row.name.clone(),
-                sats,
-                line: bitcoin_line(sats),
+                sats: row.facts.row.sats.filter(|_| is_read),
+                line: String::new(),
                 archived: row.facts.archived,
+                is_sure: is_read && row.facts.is_whole && row.looking.is_none() && !self.looks_at(number),
             }
         };
-        let mut view = NbkBitcoinView::default();
-        // None in the list, and nobody has looked yet: that is no sum of 0.
-        if !self.rows.is_empty() || (self.closed().is_none() && self.list == NbkStatus::UpToDate) {
-            view.set_rows(self.rows.values().map(row).collect());
-        }
+        let own_node = self.own_node();
+        let searches = self.looks_at_list() || self.rows.iter().any(|(number, row)| row.looking.is_some() || self.looks_at(*number));
+        let not_whole = match (self.closed(), self.list) {
+            (Some(why), _) => Some(NbkNotWhole::Status(why)),
+            _ if searches => Some(NbkNotWhole::Status(NbkStatus::Searching { first: self.rows.is_empty(), own_node })),
+            (None, NbkStatus::SearchStopped { .. } | NbkStatus::UpToDate) if self.more => Some(NbkNotWhole::More),
+            (None, NbkStatus::UpToDate) => self.maybe_more.then_some(NbkNotWhole::EndNotSeen),
+            (None, why) => Some(NbkNotWhole::Status(why)),
+        };
+        // Another try helps those that got no answer. Where only the end was not seen it does not.
+        let rows = || self.rows.values().filter(|row| !row.facts.is_whole);
+        let end_not_seen = rows().next().is_some() && rows().all(|row| row.facts.end_not_seen && is_answered(row.facts.row.status));
+        let mut view = NbkBitcoinView::of(self.rows.values().map(row).collect(), not_whole, end_not_seen);
+        view.notice = notice_names_server(view.notice, own_node);
         view
+    }
+}
+
+/// Whether a server answered for the notebook the last time.
+fn is_answered(status: NbkStatus) -> bool {
+    match status {
+        NbkStatus::UpToDate | NbkStatus::NeedsOwner => true,
+        NbkStatus::NotAsked
+        | NbkStatus::Searching { .. }
+        | NbkStatus::SearchStopped { .. }
+        | NbkStatus::ServerUnreachable { .. }
+        | NbkStatus::NodeCannot { .. }
+        | NbkStatus::NotReadable { .. } => false,
     }
 }

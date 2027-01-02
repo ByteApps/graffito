@@ -136,6 +136,8 @@ import uniffi.graffito_shell.HomeView
 import uniffi.graffito_shell.NoteView
 import uniffi.graffito_shell.ActivityView
 import uniffi.graffito_shell.NbkAddBitcoinView
+import uniffi.graffito_shell.NbkBitcoinView
+import uniffi.graffito_shell.NbkCloseView
 import uniffi.graffito_shell.NbkAddContactView
 import uniffi.graffito_shell.NbkCardSettingsView
 import uniffi.graffito_shell.NbkCompareView
@@ -230,6 +232,9 @@ data class ScreenViews(
     val nbkContact: NbkContactView,
     val nbkCompare: NbkCompareView,
     val nbkReceivedSats: NbkReceivedSatsView,
+    /** Closing a notebook, and the bitcoin of all of them. */
+    val nbkClose: NbkCloseView,
+    val nbkBitcoin: NbkBitcoinView,
     /** One note of a new notebook. Empty while its page is not shown. */
     val nbkNotePage: NbkNoteView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
@@ -306,7 +311,7 @@ data class ScreenViews(
                 app.compose(), app.change(), app.payFrom(), app.confirm(), app.coins(), app.sweep(), app.exportPsbt(), app.fundingWalletScreen(), app.privateKeys(), app.quantumKeys(),
                 app.nbkList(), app.nbk(), app.nbkAddBitcoin(),
                 app.nbkWrite(), app.nbkReview(), app.nbkSent(), app.nbkFaster(), app.nbkContacts(),
-                app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare(), app.nbkReceivedSats(), app.nbkNotePage(),
+                app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare(), app.nbkReceivedSats(), app.nbkClose(), app.nbkBitcoin(), app.nbkNotePage(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -316,9 +321,9 @@ data class ScreenViews(
 /**
  * Routes that show key material (recovery words, the roll fingerprint and last rolls, private keys,
  * the quantum keys screen with its secret import and extra-entropy fields, the import and quiz
- * fields), and the page that takes a contact card, into which a phrase can be pasted by mistake: capture-proof, and so are the dialogs shown over them.
+ * fields), and the pages that take a contact card and the address for the bitcoin of a closed notebook, into which a phrase can be pasted by mistake: capture-proof, and so are the dialogs shown over them.
  */
-val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.QUANTUM_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE, Route.EXPORT_PSBT, Route.IMPORT_SIGNED_PSBT, Route.NBK_ADD_CONTACT)
+val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.QUANTUM_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE, Route.EXPORT_PSBT, Route.IMPORT_SIGNED_PSBT, Route.NBK_ADD_CONTACT, Route.NBK_CLOSE)
 
 /**
  * [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in
@@ -757,7 +762,7 @@ fun GraffitoContent(
                 // The shell goes to these only with its own switch for the new notebooks on.
                 in NBK_ROUTES -> NbkScreens(
                     r, views.ui.status, views.nbkList, views.nbk, views.nbkAddBitcoin, views.nbkWrite, views.nbkContacts, views.nbkReview, views.nbkSent, views.nbkFaster,
-                    NbkCardViews(views.nbkOwnCard, views.nbkRecordCard, views.nbkCardSettings, views.nbkStepReview, views.nbkAddContact, views.nbkContact, views.nbkCompare, views.nbkReceivedSats),
+                    NbkCardViews(views.nbkOwnCard, views.nbkRecordCard, views.nbkCardSettings, views.nbkStepReview, views.nbkAddContact, views.nbkContact, views.nbkCompare, views.nbkReceivedSats, views.nbkClose, views.nbkBitcoin),
                     views.nbkNotePage, nbkPlace, dispatch, sw, onShare = share,
                     // From the same snapshot as the views, so a page never takes the views after it left for its own.
                     leaving = r != route,

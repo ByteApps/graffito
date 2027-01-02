@@ -469,6 +469,15 @@ object Ids {
     const val NBK_MARK_VERIFIED = "nbk.mark-verified"
     const val NBK_UNMARK = "nbk.unmark"
     const val NBK_OPEN_WITH_PASSWORD = "nbk.open-with-password"
+    // Closing a notebook, and the bitcoin of all of them.
+    const val NBK_CLOSE_NOTEBOOK = "nbk.close-notebook"
+    const val NBK_CLOSE_TO_ADDRESS = "nbk.close-to-address"
+    const val NBK_CLOSE_ADDRESS = "nbk.close-address"
+    const val NBK_REVIEW_CLOSE = "nbk.review-close"
+    const val NBK_ALL_BITCOIN = "nbk.all-bitcoin"
+    const val NBK_TOTAL = "nbk.total"
+    fun nbkCloseTo(number: UInt): String = "nbk.close-to.$number"
+    fun nbkBitcoinRow(number: UInt): String = "nbk.bitcoin-row.$number"
     fun nbkPick(contact: UInt): String = "nbk.pick.$contact"
     fun nbkRow(number: UInt): String = "nbk.row.$number"
     fun nbkNote(key: String): String = "nbk.note.$key"
@@ -546,5 +555,6 @@ object Ids {
         NBK_WORDS_SAID, NBK_WRITE_TO,
         NBK_SENDER, NBK_SENDER_TEXT, NBK_SENDER_ADDRESS, NBK_LOOK_AT_SENDER_CARD, NBK_PICK_SENDER, NBK_MARK_VERIFIED, NBK_UNMARK,
         NBK_OPEN_WITH_PASSWORD, NBK_ABOUT_SENDER_BUTTON, NBK_PASSWORD_ERROR,
+        NBK_CLOSE_NOTEBOOK, NBK_CLOSE_TO_ADDRESS, NBK_CLOSE_ADDRESS, NBK_REVIEW_CLOSE, NBK_ALL_BITCOIN, NBK_TOTAL,
     )
 }

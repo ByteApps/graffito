@@ -8,7 +8,7 @@ use nbk_strings::Strings;
 
 fn all() -> Vec<(&'static str, Views)> {
     let out: Vec<_> = fixture_names().iter().filter(|n| n.starts_with("nbk-")).map(|n| (*n, fixture(n).unwrap())).collect();
-    assert_eq!(out.len(), 200);
+    assert_eq!(out.len(), 217);
     out
 }
 
@@ -913,8 +913,29 @@ fn the_bitcoin_of_all_notebooks_is_whole_or_not_known() {
     let part = of("nbk-bitcoin-not-known");
     assert!(part.total.is_none() && part.not_known == 2 && part.total_line == "All notebooks: Not known yet");
     assert_eq!(part.not_known_text, "The total is not complete. 2 notebooks were not searched yet, or could not be read.");
-    let mut b = NbkBitcoinView::default();
-    let row = |sats| NbkBitcoinRow { number: 0, name: String::new(), sats, line: String::new(), archived: true };
-    b.set_rows(vec![row(Some(u64::MAX)), row(Some(1))]);
+    let row = |sats, is_sure| NbkBitcoinRow { number: 0, name: String::new(), sats, line: String::new(), archived: true, is_sure };
+    let b = NbkBitcoinView::of(vec![row(Some(u64::MAX), true), row(Some(1), true)], None, false);
+    assert!(!b.notice.title.is_empty() && b.not_known == 0);
     assert!(b.total.is_none(), "it does not wrap around");
+    // What was empty the last time is not said to be empty now, and what it had is said to be of then.
+    let b = NbkBitcoinView::of(vec![row(Some(0), false), row(Some(700), false), row(Some(0), true), row(None, true)], None, false);
+    let said: Vec<_> = b.rows.iter().map(|r| (r.sats, r.line.as_str(), r.is_sure)).collect();
+    assert_eq!(said, [(None, "Not known yet", false), (Some(700), "Last seen: 700 sats", false), (Some(0), "0 sats", true), (None, "Not known yet", false)]);
+    assert_eq!((b.total, b.not_known), (None, 3));
+}
+
+/// A sum is there exactly without a reason against it, and "no notebooks" is said only with the sum of 0.
+#[test]
+fn a_sum_of_all_notebooks_has_no_reason_against_it() {
+    let (mut known, mut unknown) = (0, 0);
+    for (name, v) in all().into_iter().filter(|(_, v)| v.ui.screen == Route::NbkBitcoin) {
+        let b = &v.nbk_bitcoin;
+        assert_eq!(b.total.is_some(), b.notice == NbkNotice::default(), "{name}");
+        assert!(b.total.is_none() || b.rows.iter().all(|row| row.is_sure), "{name}");
+        assert_eq!(!b.empty_text.is_empty(), b.total.is_some() && b.rows.is_empty(), "{name}");
+        assert!(b.rows.iter().all(|row| row.is_sure || row.sats != Some(0)), "{name}");
+        assert!(!b.is_searching || b.notice.button.is_empty(), "{name}");
+        *(if b.total.is_some() { &mut known } else { &mut unknown }) += 1;
+    }
+    assert_eq!((known, unknown), (3, 9));
 }

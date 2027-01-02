@@ -1186,7 +1186,8 @@ fn a_notebook_that_could_not_be_read_is_not_known() {
     c.does(NbkAction::AllBitcoin);
     assert_eq!(c.all().rows.len(), 2);
     let unknown: Vec<_> = c.all().rows.iter().filter(|row| row.sats.is_none()).map(|row| row.number).collect();
-    assert_eq!((unknown.len(), c.all().not_known), (1, 1), "{:?}", c.all());
+    // The other one was read, and no server answered for it since the unlock.
+    assert_eq!((unknown.len(), c.all().not_known), (1, 2), "{:?}", c.all());
     assert!(c.all().not_known_text.contains("not complete"));
     assert_eq!(c.all().total, None, "a smaller sum is not the whole");
     // Nor can it take the bitcoin of another one.
@@ -1208,4 +1209,182 @@ fn a_lock_leaves_on_the_page_of_all_bitcoin_what_the_list_shows() {
     assert!(c.app.st.keys.nbk.closed().is_some() && c.all().empty_text.is_empty(), "{:?}", c.all());
     let listed: Vec<_> = c.list().rows.iter().map(|row| (row.name.clone(), row.sats)).collect();
     assert_eq!(c.all().rows.iter().map(|row| (row.name.clone(), row.sats)).collect::<Vec<_>>(), listed);
+}
+
+impl Case {
+    /// There is no sum, nor that there is no notebook; and why, with the way out.
+    fn has_no_sum(&self, title: &str, way_out: NbkWayOut) {
+        let all = self.all();
+        assert_eq!((all.total, all.total_line.as_str(), all.empty_text.as_str()), (None, "All notebooks: Not known yet", ""), "{all:?}");
+        assert_eq!((all.notice.title.as_str(), all.notice.way_out), (title, way_out), "{all:?}");
+        assert!(all.rows.iter().all(|row| row.is_sure || row.sats != Some(0)), "{all:?}");
+    }
+
+    fn has_the_sum(&self, sum: u64) {
+        let all = self.all();
+        assert_eq!((all.total, &all.notice, all.not_known, all.is_searching), (Some(sum), &NbkNotice::default(), 0, false), "{all:?}");
+    }
+
+    fn sure(&self) -> Vec<(u32, bool)> {
+        self.all().rows.iter().map(|row| (row.number, row.is_sure)).collect()
+    }
+
+    /// As the page of the list does when it is shown: the archived ones are not looked at.
+    fn lists(&mut self) {
+        self.does(NbkAction::RefreshList);
+    }
+}
+
+const SEARCHING: &str = "Still searching";
+
+/// While the search runs there is no sum, with notebooks that were known before and without any.
+#[test]
+fn there_is_no_sum_while_the_search_runs() {
+    let mut c = two();
+    c.has_the_sum(HAS + 5_000);
+    c.app.tap(NbkAction::AllBitcoin);
+    assert!(c.app.st.keys.nbk.busy.contains(&Job::List), "it runs");
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    assert!(c.all().is_searching && c.all().rows.len() == 2);
+    c.until("all is done", Case::still);
+    c.has_the_sum(HAS + 5_000);
+    // One notebook alone is looked at.
+    c.app.tap(NbkAction::Open(0));
+    c.app.tap(NbkAction::Refresh);
+    assert!(!c.app.st.keys.nbk.looks_at_list());
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    assert_eq!(c.sure(), [(0, false), (1, true)], "the one that is looked at");
+    c.until("all is done", Case::still);
+    c.has_the_sum(HAS + 5_000);
+    drop(c); // there is one at a time
+
+    let mut c = opened();
+    c.server.lacks(&payment(0));
+    c.app.tap(NbkAction::AllBitcoin);
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+    c.until("all is done", Case::still);
+    c.has_the_sum(0);
+    assert_eq!(c.all().empty_text, crate::copy::notebooks::NO_NOTEBOOKS_YET);
+}
+
+/// A job that waits for the owner's node, or comes once more, is a search that is not done.
+#[test]
+fn there_is_no_sum_while_a_search_waits() {
+    let whole = Job::One { number: 1, whole: true };
+    for job in [Job::List, Job::Further, whole, Job::Write(1)] {
+        let mut c = two();
+        c.app.st.keys.nbk.waiting.insert(job, 99);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+        assert_eq!(c.sure(), [(0, true), (1, matches!(job, Job::List | Job::Further))], "{job:?}");
+    }
+    let mut c = two();
+    c.app.st.keys.nbk.again.insert(whole);
+    c.app.st.keys.nbk.stale = true;
+    c.step();
+    c.has_no_sum(SEARCHING, NbkWayOut::Nothing);
+}
+
+/// The owner's node was not seen to end the search for notebooks: there can be one more, whatever is in the list.
+#[test]
+fn there_is_no_sum_when_nobody_saw_the_search_for_notebooks_end() {
+    let end_not_seen = "Maybe not everything was found";
+    let mut c = opened();
+    c.server.lacks(&payment(0));
+    c.node_does(Job::List, None, false);
+    c.has_no_sum(end_not_seen, NbkWayOut::Nothing);
+    assert!(c.all().rows.is_empty());
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(0);
+    drop(c);
+
+    let mut c = two();
+    c.node_does(Job::List, None, false);
+    assert_eq!(c.all().rows.iter().filter(|row| row.is_sure).count(), 2);
+    c.has_no_sum(end_not_seen, NbkWayOut::Nothing);
+    c.node_does(Job::List, None, true);
+    // That flag goes with the next search that is started here.
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(HAS + 5_000);
+}
+
+/// The same for the search of one notebook: it can have more than was found.
+#[test]
+fn there_is_no_sum_when_nobody_saw_the_search_of_a_notebook_end() {
+    let mut c = two();
+    c.node_does(Job::One { number: 0, whole: true }, None, false);
+    c.has_no_sum("Maybe not everything was found", NbkWayOut::Nothing);
+    assert_eq!(c.all().not_known, 1);
+    c.does(NbkAction::SearchAgain(0));
+    c.has_the_sum(HAS + 5_000);
+}
+
+/// The list leaves the archived ones out, and after an unlock nothing was asked. What was empty before the
+/// lock is not said to be empty.
+#[test]
+fn there_is_no_sum_before_each_notebook_was_looked_at() {
+    let mut c = two();
+    c.server.lacks(&pays(1, spk(1, 1), 5_000));
+    c.does(NbkAction::SearchAgain(1));
+    c.does(NbkAction::Archive(1, true));
+    c.does(NbkAction::AllBitcoin);
+    let sum = c.all().total.expect("all are known");
+    c.leaves();
+    c.has_no_sum("Locked", NbkWayOut::Unlock);
+    assert_eq!(c.sure(), [(0, false), (1, false)]);
+    c.comes_back();
+    c.unlocks();
+    c.until("all is done", Case::still);
+    c.has_no_sum("Not searched yet", NbkWayOut::TryAgain);
+    assert_eq!(c.all().not_known, 2);
+    c.lists();
+    c.has_no_sum("The total is not complete", NbkWayOut::TryAgain);
+    assert_eq!(c.sure(), [(0, true), (1, false)]);
+    c.server.has(pays(9, spk(1, 1), 900), Some(104));
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(sum + 900);
+}
+
+/// A server that does not answer, for the list and for one notebook alone. What is shown of it is of before.
+#[test]
+fn there_is_no_sum_when_the_server_did_not_answer() {
+    let mut c = two();
+    c.server.broken.store(true, Ordering::SeqCst);
+    c.does(NbkAction::AllBitcoin);
+    assert!(c.all().total.is_none() && !c.all().is_searching && c.all().notice.way_out == NbkWayOut::TryAgain, "{:?}", c.all());
+    c.server.broken.store(false, Ordering::SeqCst);
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(HAS + 5_000);
+    for status in [
+        NbkStatus::ServerUnreachable { own_node: false },
+        NbkStatus::SearchStopped { own_node: false },
+        NbkStatus::NodeCannot { why: NbkNodeCannot::TooOld },
+        NbkStatus::NotReadable { why: NbkNotReadable::DiskRefused },
+    ] {
+        let id = c.open().id;
+        c.app.st.notebooks_said(id, News::Failed(1, status));
+        c.step();
+        assert_eq!(c.list().status, NbkStatus::UpToDate);
+        c.has_no_sum("The total is not complete", NbkWayOut::TryAgain);
+        assert_eq!((c.all().not_known, c.all().rows[0].is_sure, c.all().rows[1].is_sure), (1, true, false));
+        assert_ne!(c.all().rows[1].line, "5,000 sats");
+        c.does(NbkAction::AllBitcoin);
+        c.has_the_sum(HAS + 5_000);
+    }
+}
+
+/// The search stopped with more notebooks than it adds by itself.
+#[test]
+fn there_is_no_sum_while_there_are_more_notebooks() {
+    let mut c = two();
+    // A search that says it says both. The second is not made by any: the sum must not depend on that.
+    for list in [NbkStatus::SearchStopped { own_node: false }, NbkStatus::UpToDate] {
+        (c.app.st.keys.nbk.more, c.app.st.keys.nbk.list) = (true, list);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        c.has_no_sum("There are more notebooks", NbkWayOut::LookFurther);
+    }
+    c.does(NbkAction::LookFurther);
+    c.has_the_sum(HAS + 5_000);
 }

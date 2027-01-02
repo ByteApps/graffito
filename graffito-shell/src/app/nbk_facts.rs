@@ -30,6 +30,11 @@ pub(in crate::app) struct Facts {
     /// Its file could not be read when this was said. What the scan says of its bitcoin is not
     /// certain then, also when a later status says something else.
     pub not_read: bool,
+    /// A server answered for all of it since the unlock, nobody doubts the end of a search, and what
+    /// it said was taken. A later failure or a lock ends it.
+    pub is_whole: bool,
+    /// Nobody saw a search of this notebook end: one of before ([`store::Book::unseen_end`]), or the last.
+    pub end_not_seen: bool,
     pub locked: NbkView,
     /// Some of it is in a block. `None`: it was never searched.
     pub used: Option<bool>,
@@ -165,6 +170,12 @@ fn goes_on(so: &engine::GoesOn) -> Option<(NbkWhy, NbkStops)> {
         engine::GoesOn::NewChain(engine::WhyNew::PassedOn) => Some((NbkWhy::ChainPassedOn, NbkStops::UntilSeen)),
         engine::GoesOn::NoAnswer(why) => Some((no_answer(*why), NbkStops::Everything)),
     }
+}
+
+/// [`Facts::is_whole`] after a refresh. `refused`: what the server said was not taken.
+pub(in crate::app) fn is_whole(refused: Option<&store::StoreError>, goes_on: &engine::GoesOn, end_not_seen: bool) -> bool {
+    let lacks_some = matches!(goes_on, engine::GoesOn::NoAnswer(engine::NoAnswer::ScanIncomplete));
+    refused.is_none() && !end_not_seen && !lacks_some
 }
 
 fn cards(list: &engine::CardList) -> Option<(NbkWhy, NbkStops)> {
@@ -534,6 +545,7 @@ impl Facts {
         };
         let mut facts = Facts::new(index, scan.map(|scan| (scan, rows(scan))), status);
         facts.page.can_add_bitcoin = status == NbkStatus::NotAsked; // its book is good
+        facts.end_not_seen = unseen_end;
         facts.page.waits_for.extend(unseen_end.then(|| text::search_end_not_seen(false)));
         set_status(&mut facts.page, status);
         facts
@@ -564,6 +576,8 @@ impl Facts {
             None => NbkStatus::UpToDate,
         };
         let mut facts = Facts::new(index, Some((scan, notes)), status);
+        facts.end_not_seen = book.unseen_end() || not_there.unseen_end;
+        facts.is_whole = is_whole(refused, &state.goes_on, facts.end_not_seen);
         facts.marks = state.notes.iter().filter_map(|row| Some((id_text(&row.txid), mark(&row.marks)?))).collect();
         facts.count_unread();
         let page = &mut facts.page;
@@ -644,6 +658,7 @@ impl Facts {
     /// Nothing of the notes, as long as Graffito is locked.
     pub fn lock(&mut self) {
         self.page = self.locked.clone();
+        self.is_whole = false;
         (self.row.newest, self.row.unread) = (NbkNewest::NotKnown, None);
         self.row.snippet.clear();
         self.own_card = None; // its name; the book says it again

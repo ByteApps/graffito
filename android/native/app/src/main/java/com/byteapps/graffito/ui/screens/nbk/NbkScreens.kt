@@ -6,6 +6,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.byteapps.graffito.ui.SecureWindow
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAddBitcoinView
+import uniffi.graffito_shell.NbkBitcoinView
+import uniffi.graffito_shell.NbkCloseView
 import uniffi.graffito_shell.NbkStepReviewView
 import uniffi.graffito_shell.NbkRecordCardView
 import uniffi.graffito_shell.NbkOwnCardView
@@ -30,13 +32,14 @@ val NBK_ROUTES = setOf(
     Route.NBK_LIST, Route.NBK_NOTEBOOK, Route.NBK_ADD_BITCOIN, Route.NBK_WRITE, Route.NBK_REVIEW, Route.NBK_SENT, Route.NBK_FASTER,
     Route.NBK_OWN_CARD, Route.NBK_RECORD_CARD, Route.NBK_CARD_SETTINGS, Route.NBK_STEP_REVIEW, Route.NBK_CONTACTS, Route.NBK_ADD_CONTACT, Route.NBK_CONTACT, Route.NBK_COMPARE,
     Route.NBK_NOTE_PAGE,
-    Route.NBK_RECEIVED_SATS,
+    Route.NBK_RECEIVED_SATS, Route.NBK_CLOSE, Route.NBK_BITCOIN,
 )
 
-/** The views of the pages about contact cards. */
+/** The views of the pages about contact cards, of closing a notebook and of the bitcoin of all. */
 data class NbkCardViews(
     val own: NbkOwnCardView, val record: NbkRecordCardView, val settings: NbkCardSettingsView, val step: NbkStepReviewView,
     val add: NbkAddContactView, val contact: NbkContactView, val compare: NbkCompareView, val received: NbkReceivedSatsView,
+    val close: NbkCloseView, val bitcoin: NbkBitcoinView,
 )
 
 /**
@@ -97,6 +100,8 @@ fun NbkScreens(
         Route.NBK_CONTACT -> NbkContactScreen(cards.contact, list, dispatch, secureWindow, back, leaving)
         Route.NBK_COMPARE -> NbkCompareScreen(cards.compare, list, dispatch, secureWindow, back, leaving)
         Route.NBK_RECEIVED_SATS -> NbkReceivedSatsScreen(cards.received, notebook, dispatch, secureWindow, back, leaving)
+        Route.NBK_CLOSE -> NbkCloseScreen(cards.close, notebook, dispatch, secureWindow, back, leaving)
+        Route.NBK_BITCOIN -> NbkBitcoinScreen(cards.bitcoin, if (leaving) NOTHING_SENT else dispatch, back)
         else -> Unit
     }
 }

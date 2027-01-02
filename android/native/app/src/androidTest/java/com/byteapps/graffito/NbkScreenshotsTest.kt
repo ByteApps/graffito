@@ -59,7 +59,9 @@ class NbkScreenshotsTest {
         ).map { "nbk-add-contact-$it" } +
         listOf("compared", "stopped", "stopped-before", "same-notebook", "broken", "ended", "new-name", "remove", "words-differ", "locked").map { "nbk-contact-$it" } +
         listOf("hash", "asked", "note-and-card", "end", "end-address", "join", "received", "wrong").map { "nbk-step-review-$it" } + "nbk-received-sats" +
-        listOf("too-small", "nothing", "more-steps", "wait-for-a-block", "not-asked", "pay-again").map { "nbk-received-sats-$it" } + NBK_NOTE_PAGES
+        listOf("too-small", "nothing", "more-steps", "wait-for-a-block", "not-asked", "pay-again").map { "nbk-received-sats-$it" } + "nbk-close" +
+        listOf("not-chosen", "address", "bad-address", "waiting", "join-first", "wait-for-a-block", "search-first", "locked", "pay-again", "preparing", "estimating", "only-address", "server-missing", "no-bitcoin", "waits", "nothing-known", "long").map { "nbk-close-$it" } +
+        "nbk-bitcoin" + listOf("not-known", "empty", "long", "searching", "first-search", "unreachable", "end-not-seen", "none-found", "more", "not-asked", "locked").map { "nbk-bitcoin-$it" } + NBK_NOTE_PAGES
 
     /** States of the pages of writing that no fixture has: named fields of one, changed. */
     private val changed: List<Pair<String, () -> NbkShown>> = listOf(
@@ -124,6 +126,7 @@ class NbkScreenshotsTest {
         Route.NBK_ADD_CONTACT -> listOf(v.cards.add.contactName.reveal())
         // An open field shows a part of what is in it.
         Route.NBK_WRITE -> listOf(v.write.text.reveal(), v.write.password.reveal())
+        Route.NBK_CLOSE -> listOf(v.cards.close.address.reveal())
         Route.NBK_NOTEBOOK -> v.notebook.notes.map { it.text } + v.notebook.name
         else -> emptyList()
     }.filter { it.isNotEmpty() }

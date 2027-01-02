@@ -1296,7 +1296,9 @@ fn another_network_empties_the_pages() {
         (empty.nbk_own_card, empty.nbk_record_card, empty.nbk_card_settings) = Default::default();
         (empty.nbk_contacts, empty.nbk_add_contact, empty.nbk_contact, empty.nbk_compare) = Default::default();
         (empty.nbk_note_page, empty.nbk_close, empty.nbk_step_review) = Default::default();
-        (empty.nbk_bitcoin, empty.nbk_received_sats) = Default::default();
+        empty.nbk_received_sats = Default::default();
+        // That page says why it has no sum.
+        assert!(v.nbk_bitcoin.rows.is_empty() && v.nbk_bitcoin.total.is_none() && v.nbk_bitcoin.empty_text.is_empty(), "{name}");
         assert!(*v == empty, "{name}");
     }
 }

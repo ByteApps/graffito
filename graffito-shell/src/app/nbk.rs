@@ -989,6 +989,7 @@ impl Notebooks {
     fn set_status(&mut self, number: u32, status: NbkStatus) {
         if let Some(row) = self.rows.get_mut(&number) {
             row.looking = None;
+            row.facts.is_whole = false;
             set_row_status(&mut row.facts.row, status);
             set_status(&mut row.facts.page, status);
         }

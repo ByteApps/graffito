@@ -1670,6 +1670,13 @@ Views {
         not_known_text: "",
         rows: [],
         empty_text: "",
+        notice: NbkNotice {
+            title: "",
+            text: "",
+            button: "",
+            way_out: Nothing,
+        },
+        is_searching: false,
     },
     nbk_received_sats: NbkReceivedSatsView {
         number: 0,

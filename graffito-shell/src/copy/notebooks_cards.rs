@@ -1082,8 +1082,49 @@ pub fn total_line(total: Option<u64>) -> String {
 pub fn not_known_text(notebooks: u32) -> String {
     match notebooks {
         0 => String::new(),
-        1 => "The total is not complete. 1 notebook was not searched yet, or could not be read.".into(),
-        n => format!("The total is not complete. {n} notebooks were not searched yet, or could not be read."),
+        1 => format!("{NOT_COMPLETE}. 1 notebook was not searched yet, or could not be read."),
+        n => format!("{NOT_COMPLETE}. {n} notebooks were not searched yet, or could not be read."),
+    }
+}
+
+const NOT_COMPLETE: &str = "The total is not complete";
+
+/// The bitcoin of one notebook among all: what was seen last is not said to be there now.
+pub fn bitcoin_seen(known: Option<u64>, is_sure: bool) -> String {
+    match known {
+        Some(n) if !is_sure => format!("Last seen: {}", sats(n)),
+        _ => crate::copy::notebooks::bitcoin_line(known),
+    }
+}
+
+/// Some notebooks are not sure, and no search runs.
+pub fn not_all_sure(notebooks: u32) -> NbkNotice {
+    let text = match notebooks {
+        1 => "1 notebook was not searched yet, or could not be read.".into(),
+        n => format!("{n} notebooks were not searched yet, or could not be read."),
+    };
+    notice(NOT_COMPLETE, &text, NbkWayOut::TryAgain)
+}
+
+/// Why there is no sum of all notebooks. Without a server: see [`crate::copy::notebooks::name_server`].
+pub fn not_whole(why: NbkNotWhole) -> NbkNotice {
+    use crate::copy::notebooks::{list_notice, more_notebooks};
+    match why {
+        NbkNotWhole::More => more_notebooks(),
+        NbkNotWhole::EndNotSeen => notice(
+            "Maybe not everything was found",
+            "Your node started a search of its chain, but Graffito did not get the result. There can be more bitcoin than is shown here. Use another server once to check.",
+            NbkWayOut::Nothing,
+        ),
+        NbkNotWhole::Status(NbkStatus::NotReadable { why: NbkNotReadable::Locked }) => {
+            notice("Locked", "Unlock to search your notebooks for bitcoin.", NbkWayOut::Unlock)
+        }
+        // `UpToDate` is no reason. If it comes all the same, it is not said that all is known.
+        NbkNotWhole::Status(NbkStatus::NotAsked | NbkStatus::UpToDate | NbkStatus::NeedsOwner) => {
+            let said = notice("Not searched yet", "Your notebooks have to be searched before the total is known.", NbkWayOut::TryAgain);
+            NbkNotice { button: "Search now".into(), ..said }
+        }
+        NbkNotWhole::Status(status) => list_notice(status),
     }
 }
 
