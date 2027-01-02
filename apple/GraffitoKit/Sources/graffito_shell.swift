@@ -3782,7 +3782,7 @@ public struct NbkAboutSender: Equatable, Hashable {
      */
     public var behindText: String
     /**
-     * "Look at this card". Empty: there is none to look at.
+     * "Check this card". Empty: there is none to look at.
      */
     public var behindButton: String
     /**
@@ -3804,7 +3804,7 @@ public struct NbkAboutSender: Equatable, Hashable {
          * Empty for `NotAsked`.
          */behindText: String, 
         /**
-         * "Look at this card". Empty: there is none to look at.
+         * "Check this card". Empty: there is none to look at.
          */behindButton: String, 
         /**
          * "Write to Ana". Only for a proven contact. Empty: not offered.
@@ -4077,7 +4077,8 @@ public struct NbkAddContactView: Equatable, Hashable {
      */
     public var fields: NbkFields
     /**
-     * The pasted card or link.
+     * The pasted card or link, or the card of a file as a link. It goes back in `NbkAction::CardText` to
+     * check the same card again.
      */
     public var cardText: Secret
     public var looked: NbkLooked
@@ -4156,7 +4157,8 @@ public struct NbkAddContactView: Equatable, Hashable {
          * `Clear` comes with both fields empty: see [`Self::lock`].
          */fields: NbkFields, 
         /**
-         * The pasted card or link.
+         * The pasted card or link, or the card of a file as a link. It goes back in `NbkAction::CardText` to
+         * check the same card again.
          */cardText: Secret, looked: NbkLooked, title: String, text: String, 
         /**
          * The id of the card that is on the page, 64 hex digits (its hash). NEVER the card itself, its
@@ -4945,6 +4947,11 @@ public struct NbkCardSettingsView: Equatable, Hashable {
     public var refused: NbkNoCard?
     public var refusedNotice: NbkNotice
     public var question: NbkCardQuestion
+    /**
+     * "Move received sats…": the next card waits for that. It opens `Route::NbkReceivedSats` with
+     * `NbkAction::ReceivedSats`. Empty: it does not wait for it, or it is not known.
+     */
+    public var moveReceivedButton: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4968,7 +4975,11 @@ public struct NbkCardSettingsView: Equatable, Hashable {
          */newCardButton: String, 
         /**
          * [`Self::may_make_card`]
-         */canMakeCard: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion) {
+         */canMakeCard: Bool, refused: NbkNoCard?, refusedNotice: NbkNotice, question: NbkCardQuestion, 
+        /**
+         * "Move received sats…": the next card waits for that. It opens `Route::NbkReceivedSats` with
+         * `NbkAction::ReceivedSats`. Empty: it does not wait for it, or it is not known.
+         */moveReceivedButton: String) {
         self.number = number
         self.name = name
         self.senderProof = senderProof
@@ -4985,6 +4996,7 @@ public struct NbkCardSettingsView: Equatable, Hashable {
         self.refused = refused
         self.refusedNotice = refusedNotice
         self.question = question
+        self.moveReceivedButton = moveReceivedButton
     }
 
     
@@ -5018,7 +5030,8 @@ public struct FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer {
                 canMakeCard: FfiConverterBool.read(from: &buf), 
                 refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
-                question: FfiConverterTypeNbkCardQuestion.read(from: &buf)
+                question: FfiConverterTypeNbkCardQuestion.read(from: &buf), 
+                moveReceivedButton: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -5039,6 +5052,7 @@ public struct FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer {
         FfiConverterOptionTypeNbkNoCard.write(value.refused, into: &buf)
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
+        FfiConverterString.write(value.moveReceivedButton, into: &buf)
     }
 }
 
@@ -5713,6 +5727,10 @@ public struct NbkContactView: Equatable, Hashable {
      * "Words not compared. …" The doubt is first.
      */
     public var comparedText: String
+    /**
+     * Empty: not offered, and `CompareWords` does nothing here. So it is when the notebook of the card has
+     * ended.
+     */
     public var compareButton: String
     public var cardHasProof: Bool
     /**
@@ -5751,6 +5769,11 @@ public struct NbkContactView: Equatable, Hashable {
     public var removeButton: String
     public var notice: NbkNotice
     public var question: NbkContactQuestion
+    /**
+     * Beside `write_button`, why it does nothing now: no private note is sealed for the card in use.
+     * Empty: it can be tapped.
+     */
+    public var writeRefused: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5766,7 +5789,11 @@ public struct NbkContactView: Equatable, Hashable {
          */name: Secret, compared: NbkCompared, 
         /**
          * "Words not compared. …" The doubt is first.
-         */comparedText: String, compareButton: String, cardHasProof: Bool, 
+         */comparedText: String, 
+        /**
+         * Empty: not offered, and `CompareWords` does nothing here. So it is when the notebook of the card has
+         * ended.
+         */compareButton: String, cardHasProof: Bool, 
         /**
          * The newest card has another name than the contact. A proposal: the name stays until the owner
          * changes it. Empty: none.
@@ -5788,7 +5815,11 @@ public struct NbkContactView: Equatable, Hashable {
          */newCardButton: String, 
         /**
          * Whether a private note can be sealed for them. `None`: not known, or locked.
-         */canGetPrivate: NbkHasCard?, writeButton: String, removeButton: String, notice: NbkNotice, question: NbkContactQuestion) {
+         */canGetPrivate: NbkHasCard?, writeButton: String, removeButton: String, notice: NbkNotice, question: NbkContactQuestion, 
+        /**
+         * Beside `write_button`, why it does nothing now: no private note is sealed for the card in use.
+         * Empty: it can be tapped.
+         */writeRefused: String) {
         self.person = person
         self.fields = fields
         self.name = name
@@ -5810,6 +5841,7 @@ public struct NbkContactView: Equatable, Hashable {
         self.removeButton = removeButton
         self.notice = notice
         self.question = question
+        self.writeRefused = writeRefused
     }
 
     
@@ -5848,7 +5880,8 @@ public struct FfiConverterTypeNbkContactView: FfiConverterRustBuffer {
                 writeButton: FfiConverterString.read(from: &buf), 
                 removeButton: FfiConverterString.read(from: &buf), 
                 notice: FfiConverterTypeNbkNotice.read(from: &buf), 
-                question: FfiConverterTypeNbkContactQuestion.read(from: &buf)
+                question: FfiConverterTypeNbkContactQuestion.read(from: &buf), 
+                writeRefused: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -5874,6 +5907,7 @@ public struct FfiConverterTypeNbkContactView: FfiConverterRustBuffer {
         FfiConverterString.write(value.removeButton, into: &buf)
         FfiConverterTypeNbkNotice.write(value.notice, into: &buf)
         FfiConverterTypeNbkContactQuestion.write(value.question, into: &buf)
+        FfiConverterString.write(value.writeRefused, into: &buf)
     }
 }
 
@@ -7097,13 +7131,16 @@ public struct NbkNoteView: Equatable, Hashable {
      */
     public var compared: NbkCompared
     /**
-     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
-     * "Picked by you".
+     * "Sender confirmed", "Words not compared", "Names another contact card" (proven and
+     * compared, and the note names a card that is not the one of this contact), "Unknown sender", "Verified by you", "Picked by you", "You". Of a closed note "Not
+     * open yet", or "Cannot be opened" if it stays closed. Of a name that is not proven
+     * [`NbkNote::from_line`].
      */
     public var senderTitle: String
     public var senderText: String
     /**
-     * "Compare words". Empty: not offered.
+     * "Compare words". Empty: not offered. Unlike on the page of the contact it stays when their notebook
+     * has ended: the words say whether this note is from them.
      */
     public var compareButton: String
     /**
@@ -7139,7 +7176,7 @@ public struct NbkNoteView: Equatable, Hashable {
      */
     public var password: Secret
     /**
-     * "This note needs a password." Empty: there is no field.
+     * "This note needs a password.", and "Opening…" while one is tried. Empty: no password is asked for.
      */
     public var passwordTitle: String
     /**
@@ -7169,11 +7206,14 @@ public struct NbkNoteView: Equatable, Hashable {
          * Whether the words of the contact in `note.from` were compared. Not a proof about the note.
          */compared: NbkCompared, 
         /**
-         * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
-         * "Picked by you".
+         * "Sender confirmed", "Words not compared", "Names another contact card" (proven and
+         * compared, and the note names a card that is not the one of this contact), "Unknown sender", "Verified by you", "Picked by you", "You". Of a closed note "Not
+         * open yet", or "Cannot be opened" if it stays closed. Of a name that is not proven
+         * [`NbkNote::from_line`].
          */senderTitle: String, senderText: String, 
         /**
-         * "Compare words". Empty: not offered.
+         * "Compare words". Empty: not offered. Unlike on the page of the contact it stays when their notebook
+         * has ended: the words say whether this note is from them.
          */compareButton: String, 
         /**
          * Set only by [`Self::set_note`].
@@ -7198,7 +7238,7 @@ public struct NbkNoteView: Equatable, Hashable {
          * or the owner goes back.
          */password: Secret, 
         /**
-         * "This note needs a password." Empty: there is no field.
+         * "This note needs a password.", and "Opening…" while one is tried. Empty: no password is asked for.
          */passwordTitle: String, 
         /**
          * Whom to ask for it, or that the note closes again.
@@ -8155,7 +8195,7 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
     public var warning: String
     public var detail: String
     /**
-     * "Move and make a new card". Opens the review. Empty: not offered.
+     * "Move and make a new card", or "Move the first part". Opens the review. Empty: not offered.
      */
     public var moveButton: String
     /**
@@ -8169,9 +8209,13 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
      */
     public var canMove: Bool
     /**
-     * As on [`NbkCloseView`].
+     * As on [`NbkCloseView`], in the words of this page.
      */
     public var payAgain: NbkQuestion
+    /**
+     * Under `lines`: that they are about the first of several payments. Empty: one moves all.
+     */
+    public var stepsText: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8186,7 +8230,7 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
          * What it shows to everybody.
          */warning: String, detail: String, 
         /**
-         * "Move and make a new card". Opens the review. Empty: not offered.
+         * "Move and make a new card", or "Move the first part". Opens the review. Empty: not offered.
          */moveButton: String, 
         /**
          * "Not now", or "OK" when there is nothing to do. It leaves all as it is, and is back.
@@ -8195,8 +8239,11 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
          * While it is false `MoveReceived` does nothing: a question is open, or the review is being made.
          */canMove: Bool, 
         /**
-         * As on [`NbkCloseView`].
-         */payAgain: NbkQuestion) {
+         * As on [`NbkCloseView`], in the words of this page.
+         */payAgain: NbkQuestion, 
+        /**
+         * Under `lines`: that they are about the first of several payments. Empty: one moves all.
+         */stepsText: String) {
         self.number = number
         self.name = name
         self.state = state
@@ -8216,6 +8263,7 @@ public struct NbkReceivedSatsView: Equatable, Hashable {
         self.refusedNotice = refusedNotice
         self.canMove = canMove
         self.payAgain = payAgain
+        self.stepsText = stepsText
     }
 
     
@@ -8252,7 +8300,8 @@ public struct FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer {
                 refused: FfiConverterOptionTypeNbkRefused.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
                 canMove: FfiConverterBool.read(from: &buf), 
-                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf)
+                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf), 
+                stepsText: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8276,6 +8325,7 @@ public struct FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer {
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterBool.write(value.canMove, into: &buf)
         FfiConverterTypeNbkQuestion.write(value.payAgain, into: &buf)
+        FfiConverterString.write(value.stepsText, into: &buf)
     }
 }
 
@@ -8462,6 +8512,10 @@ public struct NbkRecordCardView: Equatable, Hashable {
      * `NbkAction::Answer` and an empty id, as on the page of writing.
      */
     public var payAgain: NbkQuestion
+    /**
+     * As [`NbkCardSettingsView::move_received_button`], after a review that was refused for it.
+     */
+    public var moveReceivedButton: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8496,7 +8550,10 @@ public struct NbkRecordCardView: Equatable, Hashable {
          * `NbkAsk::PayAgain` or nothing: something was lost and may still arrive, and this would be paid
          * beside it. Asked after `question`, before anything is signed, and answered with
          * `NbkAction::Answer` and an empty id, as on the page of writing.
-         */payAgain: NbkQuestion) {
+         */payAgain: NbkQuestion, 
+        /**
+         * As [`NbkCardSettingsView::move_received_button`], after a review that was refused for it.
+         */moveReceivedButton: String) {
         self.number = number
         self.name = name
         self.which = which
@@ -8516,6 +8573,7 @@ public struct NbkRecordCardView: Equatable, Hashable {
         self.refusedNotice = refusedNotice
         self.question = question
         self.payAgain = payAgain
+        self.moveReceivedButton = moveReceivedButton
     }
 
     
@@ -8552,7 +8610,8 @@ public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
                 refused: FfiConverterOptionTypeNbkNoCard.read(from: &buf), 
                 refusedNotice: FfiConverterTypeNbkNotice.read(from: &buf), 
                 question: FfiConverterTypeNbkCardQuestion.read(from: &buf), 
-                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf)
+                payAgain: FfiConverterTypeNbkQuestion.read(from: &buf), 
+                moveReceivedButton: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8576,6 +8635,7 @@ public struct FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer {
         FfiConverterTypeNbkNotice.write(value.refusedNotice, into: &buf)
         FfiConverterTypeNbkCardQuestion.write(value.question, into: &buf)
         FfiConverterTypeNbkQuestion.write(value.payAgain, into: &buf)
+        FfiConverterString.write(value.moveReceivedButton, into: &buf)
     }
 }
 
@@ -18022,7 +18082,8 @@ public enum NbkAction: Equatable, Hashable {
     case addContactCard(UInt32?
     )
     /**
-     * The pasted, typed or scanned card or link, whole. It is looked at and nothing is added.
+     * The pasted, typed or scanned card or link, whole. It is looked at and nothing is added. Empty: the
+     * card on the page is dropped, and another one can be given.
      */
     case cardText(Secret
     )
@@ -25525,6 +25586,10 @@ public enum NbkUnfinished: Equatable, Hashable {
     case notFound
     case noAnswer
     case wrongAnswer
+    /**
+     * The card itself is in no block. `NbkAddContactView::notice` has its name. Only "check again" and "add
+     * another card" (`NbkAction::CardText`, empty) are offered, and no field for a card.
+     */
     case waitsForABlock
     case chainNotChecked
     case chainWaits

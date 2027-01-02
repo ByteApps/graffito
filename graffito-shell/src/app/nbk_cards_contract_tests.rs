@@ -542,7 +542,7 @@ fn a_refused_next_card_stops_all_and_accuses_nobody() {
         texts.push(said);
     }
     assert_eq!(text::not_taken(None, "Ana", ""), text::not_taken(Some(NbkNotTaken::StoppedBefore), "Ana", ""));
-    let copied = text::looked(&NbkLooked::OfContact { person: person(1) }, None).1;
+    let copied = text::looked(&NbkLooked::OfContact { person: person(1) }, None, None).1;
     assert!(copied.contains("can’t say which") && copied.contains("remove Person 1"));
 }
 
@@ -569,8 +569,11 @@ fn every_reason_to_ask_has_a_text() {
     for why in every_why_asked() {
         let said = text::why_asked(why_asked(why), "Ana", "Ben", false);
         assert_eq!(said.is_empty(), why == cards::WhyAsked::NewContact, "{why:?}");
-        if matches!(why, cards::WhyAsked::ChainBroken | cards::WhyAsked::ChainEnded | cards::WhyAsked::OtherChain) {
-            assert!(said.starts_with("The server "), "{said}");
+        // Only the server says so, and the text does not know it either.
+        match why {
+            cards::WhyAsked::ChainEnded | cards::WhyAsked::OtherChain => assert!(said.starts_with("The server "), "{said}"),
+            cards::WhyAsked::ChainBroken => assert!(said.starts_with("Another app seems to have used "), "{said}"),
+            _ => {}
         }
     }
 }
@@ -599,13 +602,16 @@ fn every_reason_against_a_given_card_has_a_text() {
     assert_eq!(text::not_accepted(not_accepted(N::MixedUp)), text::not_accepted(not_accepted(N::Number)));
     let waits = text::not_accepted(not_accepted(N::Unfinished(U::WaitsForABlock))).text;
     assert!(waits.starts_with("A card can be added only when it is in a block."));
+    let named = text::card_waits("Ana");
+    assert_eq!((named.text, named.way_out), (format!("The name written on the card is “Ana”. {waits}"), NbkWayOut::TryAgain));
+    assert_eq!(text::card_waits("").text, waits);
 }
 
 #[test]
 fn every_chain_has_its_words() {
     use engine::{ContactChain as C, Stands};
     let all = [C::Checked, C::Waiting, C::NotChecked, C::NotRecorded, C::ServerContradictsItself, C::Broken, C::Ended];
-    let mut said: Vec<_> = all.map(|c| text::contact_chain(contact_chain(c))).to_vec();
+    let mut said: Vec<_> = all.map(|c| text::contact_chain(contact_chain(c), "Ana", false)).to_vec();
     assert!(said[0].is_empty() && said[1..].iter().all(|t| !t.is_empty()));
     said.dedup();
     assert_eq!(said.len(), 7);
@@ -660,7 +666,7 @@ fn a_mark_of_the_owner_proves_nothing() {
                 let note = NbkNote::sent_by(from.clone(), None, by_you.clone());
                 let (title, said) = text::sender(&note, compared);
                 assert!(!note.proven && title != "Sender confirmed" && title != "Words not compared", "{title}");
-                assert!(["The app ", "This public note does not"].iter().any(|doubt| said.starts_with(doubt)), "{said}");
+                assert!(["Graffito could not confirm it.", "This public note does not"].iter().any(|doubt| said.starts_with(doubt)), "{said}");
                 assert!(text::compare_button(&note, compared).is_empty());
             }
         }
@@ -671,7 +677,7 @@ fn a_mark_of_the_owner_proves_nothing() {
         note.name_server(true);
         text::sender(&note, NbkCompared::NoContact)
     };
-    let first = "The app could not confirm it. You marked this note as from Person 1.";
+    let first = "Graffito could not confirm it. You marked this note as from Person 1.";
     assert_eq!(picked(None), ("Picked by you".to_string(), first.to_string()));
     for (why, says) in [
         (NbkNotSure::Waiting, "Not proven before it is in a block."),
@@ -692,7 +698,7 @@ fn a_mark_of_the_owner_proves_nothing() {
                 let (title, said) = text::sender(&note, compared);
                 assert_eq!(title, "Not proven yet: Person 1");
                 assert_eq!(title, note.from_line, "the list says the same");
-                let (doubt, mark) = (said.find("We can’t confirm this is from Person 1"), said.find("You marked this note"));
+                let (doubt, mark) = (said.find("Graffito can’t confirm this is from Person 1"), said.find("You marked this note"));
                 assert!(doubt.is_some() && doubt < mark, "{said}");
                 assert_eq!(said.contains("Person 2"), by_you != NbkByYou::Verified, "{said}");
             }
@@ -815,6 +821,8 @@ fn no_page_of_cards_or_closing_speaks_of_writing_a_note() {
     let of_later = [
         "contacts could not check a note by the present one.", "contacts could not check a note by the old one.",
         "your next note opens it again.", "does not say that your notes carry a sender proof",
+        // Where the sats are from, and not what the owner does.
+        "the sats that came with notes",
     ];
     let whys = [
         Y::SentNotFound, Y::TwoSpends, Y::SignatureWrong, Y::OrderNotKnown, Y::ScanIncomplete, Y::ChainEnded, Y::ChainBroken,
@@ -875,7 +883,7 @@ fn no_page_of_cards_or_closing_speaks_of_writing_a_note() {
 /// is never hidden behind the state of a chain.
 #[test]
 fn a_doubt_about_a_person_stays_and_a_server_is_named() {
-    let takes = |compared| text::looked(&NbkLooked::Takes { person: person(1), compared }, None).1;
+    let takes = |compared| text::looked(&NbkLooked::Takes { person: person(1), compared }, None, None).1;
     assert!(takes(NbkCompared::Compared).contains("compare the words again"));
     for never in [NbkCompared::NotCompared, NbkCompared::NoContact] {
         assert!(takes(never).starts_with("Words not compared.") && !takes(never).contains("again"));
@@ -893,12 +901,14 @@ fn a_doubt_about_a_person_stays_and_a_server_is_named() {
         }
     }
     let ended = [
-        text::contact_chain(NbkContactChain::Ended).to_string(), text::own_chain(NbkStands::Ended, false), text::own_chain(NbkStands::Broken, false),
+        text::own_chain(NbkStands::Ended, false), text::own_chain(NbkStands::Broken, false),
         text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainEnded }), text::why_asked(NbkWhyAsked::ChainEnded, "Ana", "", false),
         text::own_chain(NbkStands::PassedOn, true), text::contacts_see(NbkContactsSee::Asked { why: NbkWhyAsked::ChainBroken }),
-        crate::copy::notebooks::from_detail(&NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), &NbkByYou::Nothing),
+        crate::copy::notebooks::from_detail(&NbkFrom::Unknown, Some(NbkNotSure::ChainEnded), &NbkByYou::Nothing, None),
     ];
     assert!(ended.iter().all(|said| said.to_lowercase().contains("the server shows")), "{ended:?}");
+    // Where no server is named, it only seems so.
+    assert!(text::contact_chain(NbkContactChain::Ended, "Ana", false).starts_with("This notebook looks closed."));
 }
 
 /// Each kind of transaction has one page that sends it, never both and never none but for what

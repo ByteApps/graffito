@@ -9,6 +9,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import uniffi.graffito_shell.NbkCardBehind
 import uniffi.graffito_shell.Route
 
 /**
@@ -47,7 +48,18 @@ class NbkScreenshotsTest {
         "first", "public", "public-nobody", "first-public", "myself", "password", "brings-card", "high-fee", "waits-own", "waits-others", "new-chain",
         "pay-again", "locked-until", "send-again", "higher-fee", "stays", "problem", "text-not-shown", "long",
     ).map { "nbk-review-$it" } + listOf("sending", "not-sure", "server-refused").map { "nbk-sent-$it" } +
-        listOf("too-low", "in-a-block", "not-the-newest").map { "nbk-faster-$it" }
+        listOf("too-low", "in-a-block", "not-the-newest").map { "nbk-faster-$it" } +
+        listOf("nbk-own-card", "nbk-record-card", "nbk-card-settings", "nbk-contacts", "nbk-add-contact", "nbk-contact", "nbk-compare", "nbk-compare-locked", "nbk-step-review") +
+        listOf("published", "none", "waits", "found", "restored", "record-first", "passed-on", "locked", "long").map { "nbk-own-card-$it" } +
+        listOf("first", "again", "gone-cards", "name-too-long", "pay-first", "no-bitcoin", "sats-first", "locked").map { "nbk-record-card-$it" } +
+        listOf("off", "turn-off", "after-restore", "without-proof", "sats-first").map { "nbk-card-settings-$it" } + listOf("empty", "long").map { "nbk-contacts-$it" } +
+        listOf(
+            "paste", "looking", "same-name", "next-card", "next-not-taken", "own", "held", "old", "of-contact", "takes", "takes-not-compared", "look-again",
+            "unreadable", "waits", "no-name", "locked", "long",
+        ).map { "nbk-add-contact-$it" } +
+        listOf("compared", "stopped", "stopped-before", "same-notebook", "broken", "ended", "new-name", "remove", "words-differ", "locked").map { "nbk-contact-$it" } +
+        listOf("hash", "asked", "note-and-card", "end", "end-address", "join", "received", "wrong").map { "nbk-step-review-$it" } + "nbk-received-sats" +
+        listOf("too-small", "nothing", "more-steps", "wait-for-a-block", "not-asked", "pay-again").map { "nbk-received-sats-$it" } + NBK_NOTE_PAGES
 
     /** States of the pages of writing that no fixture has: named fields of one, changed. */
     private val changed: List<Pair<String, () -> NbkShown>> = listOf(
@@ -61,6 +73,12 @@ class NbkScreenshotsTest {
         "nbk-write-pay-again" to { s.fixture("nbk-write").let { it.copy(write = it.write.copy(canReview = false, question = s.fixture("nbk-review-pay-again").review.question)) } },
         "nbk-review-pay-again-answered" to { s.fixture("nbk-review-pay-again").let { it.copy(review = it.review.copy(canSend = true, question = nbkNoQuestion())) } },
         "nbk-review-making" to { nbkMaking(s.fixture("nbk-review-send-again")) },
+        "nbk-own-card-not-shared" to { s.fixture("nbk-own-card-found").let { it.copy(cards = it.cards.copy(own = it.cards.own.copy(question = nbkNoCardQuestion()))) } },
+        "nbk-sent-card" to { nbkCardSent(s.fixture("nbk-sent")) },
+        "nbk-note-page-type-again" to { s.fixture("nbk-note-page-asks-password").copy(status = NBK_TYPE_AGAIN) },
+        "nbk-note-page-mark-not-saved" to { s.fixture("nbk-note-page-unknown").copy(status = NBK_MARK_NOT_SAVED) },
+        "nbk-note-page-public-locked" to { nbkLockedNotebook(s.fixture("nbk-note-page-unknown")) },
+        "nbk-note-page-looking" to { s.fixture("nbk-note-page-about-unknown").let { it.copy(note = it.note.copy(about = it.note.about.copy(behind = NbkCardBehind.NOT_ASKED, behindText = "", behindButton = ""))) } },
         "nbk-review-locked" to { s.fixture("nbk-notebook-locked").let { it.copy(route = Route.NBK_REVIEW) } },
     )
 
@@ -99,6 +117,11 @@ class NbkScreenshotsTest {
         Route.NBK_LIST -> (v.list.rows + v.list.archived).flatMap { listOf(it.name, it.snippet) }
         // A long name in the bar.
         Route.NBK_SENT -> listOf(v.sent.name)
+        // Whole at the head of the page then.
+        Route.NBK_OWN_CARD -> listOf("My contact card")
+        Route.NBK_RECORD_CARD -> listOf(v.cards.record.title, v.cards.record.cardName.reveal())
+        Route.NBK_CONTACT -> listOf(v.cards.contact.name.reveal())
+        Route.NBK_ADD_CONTACT -> listOf(v.cards.add.contactName.reveal())
         // An open field shows a part of what is in it.
         Route.NBK_WRITE -> listOf(v.write.text.reveal(), v.write.password.reveal())
         Route.NBK_NOTEBOOK -> v.notebook.notes.map { it.text } + v.notebook.name

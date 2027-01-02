@@ -389,6 +389,8 @@ object Ids {
     const val NBK_OWN_CARD = "nbk.own-card"
     const val NBK_OPEN_NOTE = "nbk.open-note"
     const val NBK_ABOUT_SENDER = "nbk.about-sender"
+    const val NBK_ABOUT_SENDER_BUTTON = "nbk.about-sender-button"
+    const val NBK_PASSWORD_ERROR = "nbk.password-error"
     const val NBK_GIVE_UP = "nbk.give-up"
     const val NBK_SEND_AGAIN = "nbk.send-again"
     const val NBK_FASTER = "nbk.faster"
@@ -432,6 +434,42 @@ object Ids {
     const val NBK_DETAILS = "nbk.details"
     const val NBK_SEND = "nbk.send"
     const val NBK_SENDING = "nbk.sending"
+    // The own contact card, and the contacts.
+    const val NBK_CARD_NOTICE = "nbk.card-notice"
+    const val NBK_CARD_QR = "nbk.card-qr"
+    const val NBK_NOT_A_PHRASE = "nbk.not-a-phrase"
+    const val NBK_CONTACTS_SEE = "nbk.contacts-see"
+    const val NBK_ARRIVES = "nbk.arrives"
+    const val NBK_SENDER_PROOF = "nbk.sender-proof"
+    const val NBK_COMPARED = "nbk.compared"
+    const val NBK_STOPPED = "nbk.stopped"
+    const val NBK_CARD_SETTINGS = "nbk.card-settings"
+    const val NBK_SAVE_CARD_FILE = "nbk.save-card-file"
+    const val NBK_RECEIVED_SATS = "nbk.received-sats"
+    const val NBK_MOVE_RECEIVED = "nbk.move-received"
+    const val NBK_CARD_NAME = "nbk.card-name"
+    const val NBK_REVIEW_CARD = "nbk.review-card"
+    const val NBK_SEND_STEP = "nbk.send-step"
+    const val NBK_ADD_CONTACT_CARD = "nbk.add-contact-card"
+    const val NBK_CARD_TEXT = "nbk.card-text"
+    const val NBK_CARD_FILE = "nbk.card-file"
+    const val NBK_CONTACT_NAME = "nbk.contact-name"
+    const val NBK_OPEN_CONTACT = "nbk.open-contact"
+    const val NBK_SAVE_CONTACT_NAME = "nbk.save-contact-name"
+    const val NBK_REMOVE_CONTACT = "nbk.remove-contact"
+    const val NBK_COMPARE_WORDS = "nbk.compare-words"
+    const val NBK_WORDS_SAID = "nbk.words-said"
+    const val NBK_WRITE_TO = "nbk.write-to"
+    // One note: who it is from, what the owner says of that, and its password.
+    const val NBK_SENDER = "nbk.sender"
+    const val NBK_SENDER_TEXT = "nbk.sender-text"
+    const val NBK_SENDER_ADDRESS = "nbk.sender-address"
+    const val NBK_LOOK_AT_SENDER_CARD = "nbk.look-at-sender-card"
+    const val NBK_PICK_SENDER = "nbk.pick-sender"
+    const val NBK_MARK_VERIFIED = "nbk.mark-verified"
+    const val NBK_UNMARK = "nbk.unmark"
+    const val NBK_OPEN_WITH_PASSWORD = "nbk.open-with-password"
+    fun nbkPick(contact: UInt): String = "nbk.pick.$contact"
     fun nbkRow(number: UInt): String = "nbk.row.$number"
     fun nbkNote(key: String): String = "nbk.note.$key"
     fun nbkNoteFrom(key: String): String = "nbk.note.$key.from"
@@ -445,6 +483,8 @@ object Ids {
     fun nbkOutput(n: Int): String = "nbk.output.$n"
     fun nbkInput(n: Int): String = "nbk.input.$n"
     fun nbkAnswer(n: Int): String = "nbk.answer.$n"
+    fun nbkWord(n: Int): String = "nbk.word.$n"
+    fun nbkAdd(n: Int): String = "nbk.add.$n"
 
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
@@ -500,5 +540,11 @@ object Ids {
         NBK_FEE_RATE, NBK_ADD_CONTACT, NBK_ADD_ADDRESS, NBK_REMOVE_RECIPIENT, NBK_RECIPIENT_SATS, NBK_COST,
         NBK_REVIEW_NOTE, NBK_REFUSED, NBK_CHANGE_FEE, NBK_GO_BACK, NBK_QUESTION, NBK_WHAT, NBK_REVIEW_TEXT, NBK_FIRST_NOTE,
         NBK_STAYS, NBK_DETAILS, NBK_SEND, NBK_SENDING,
+        NBK_CARD_NOTICE, NBK_CARD_QR, NBK_NOT_A_PHRASE, NBK_CONTACTS_SEE, NBK_ARRIVES, NBK_SENDER_PROOF, NBK_COMPARED,
+        NBK_STOPPED, NBK_CARD_SETTINGS, NBK_SAVE_CARD_FILE, NBK_RECEIVED_SATS, NBK_MOVE_RECEIVED, NBK_CARD_NAME, NBK_REVIEW_CARD, NBK_SEND_STEP, NBK_ADD_CONTACT_CARD,
+        NBK_CARD_TEXT, NBK_CARD_FILE, NBK_CONTACT_NAME, NBK_OPEN_CONTACT, NBK_SAVE_CONTACT_NAME, NBK_REMOVE_CONTACT, NBK_COMPARE_WORDS,
+        NBK_WORDS_SAID, NBK_WRITE_TO,
+        NBK_SENDER, NBK_SENDER_TEXT, NBK_SENDER_ADDRESS, NBK_LOOK_AT_SENDER_CARD, NBK_PICK_SENDER, NBK_MARK_VERIFIED, NBK_UNMARK,
+        NBK_OPEN_WITH_PASSWORD, NBK_ABOUT_SENDER_BUTTON, NBK_PASSWORD_ERROR,
     )
 }

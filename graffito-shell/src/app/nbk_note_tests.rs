@@ -125,7 +125,10 @@ impl Case {
             return assert!(*n == NbkNoteView::default());
         }
         assert!(n.password.is_empty(), "the worker has it, and no view");
-        assert_eq!(n.sender_title == "Sender confirmed", n.note.proven && n.compared == NbkCompared::Compared);
+        let other_card = matches!(n.note.from, NbkFrom::Contact { proof: NbkProof::ChainNamesAnotherCard, .. });
+        let compared = n.note.proven && n.compared == NbkCompared::Compared;
+        assert_eq!(n.sender_title == "Sender confirmed", compared && !other_card);
+        assert_eq!(n.sender_title == "Names another contact card", compared && other_card);
         assert_eq!((n.mark, n.mark == NbkMark::Nothing), (NbkMark::of(&n.note), n.mark_button.is_empty()));
         let open = matches!(n.note.kind, NbkKind::Private { .. }) && n.note.closed.is_none();
         assert_eq!(n.shows_private_text, open || n.fields == NbkFields::Typing);
@@ -273,7 +276,7 @@ fn the_page_of_a_note_names_the_owners_node() {
         let text = c.n().sender_text.clone();
         let start = format!("Sent from the server’s notebook. The sender cannot be checked. {} shows this notebook as closed. ", if own { "Your node" } else { "The server" });
         let rest = text.strip_prefix(&start).unwrap_or_else(|| panic!("{text}"));
-        assert!(rest.starts_with("We can’t confirm this is from the server. Ask the server another way"), "{rest}");
+        assert!(rest.starts_with("Graffito can’t confirm this is from the server. Ask the server another way"), "{rest}");
         free.store(true, Ordering::SeqCst);
     }
 }
@@ -288,6 +291,8 @@ fn a_password_opens_one_note_until_the_lock_and_is_kept_nowhere() {
     c.does(NbkAction::Refresh);
     c.reads(&id);
     assert_eq!((c.n().password_state, c.n().note.closed), (NbkNotePassword::Asked, Some(NbkClosed::PasswordNeeded)));
+    // Who sent it is checked with the opening, and until then nothing says that it was tried in vain.
+    assert!(c.n().note.from_line.starts_with("Not checked yet: Ana") && c.sender().1.ends_with("The sender is checked when the note is open."), "{:?}", c.sender());
     assert!(c.sender().0 == "Not open yet" && c.n().note.unread && c.n().shows_private_text, "{:?}", c.sender());
     // An empty one, and one for another note.
     c.tries(&id, "");
@@ -579,7 +584,15 @@ fn what_no_password_opens_says_why() {
         c.step();
         c.holds_to_its_word();
         assert!(c.n().note.closed == Some(why) && c.n().note.text.contains(text) && c.n().password_state == NbkNotePassword::NotNeeded);
+        // Also in what the page is drawn from, and not only after the next refresh.
+        let note = c.app.st.keys.nbk.rows[&0].facts.page.notes.iter().find(|note| note.id == id).unwrap().clone();
+        let anew = NbkNote::closed_from(note.from.clone(), note.not_sure, note.by_you.clone(), Some(why));
+        assert_eq!((&note.from_line, &note.from_detail, &note.row_detail), (&anew.from_line, &anew.from_detail, &anew.row_detail), "{why:?}");
+        assert_eq!(note.from_detail.contains("is checked when"), why == NbkClosed::NoPairKeyYet, "{}", note.from_detail);
         assert!(!c.n().shows_private_text);
+        let stays = why != NbkClosed::NoPairKeyYet;
+        assert_eq!(c.sender().0, if stays { "Cannot be opened" } else { "Not open yet" }, "{why:?}");
+        assert!(!stays || !c.sender().1.contains("pen the note") && c.sender().1.ends_with("What it says of its sender cannot be read."), "{:?}", c.sender());
     }
 }
 
@@ -633,7 +646,7 @@ fn a_mark_that_the_disk_refuses_is_said_and_not_shown() {
     allow(&folder, false);
     c.notes(NbkAction::MarkVerified(id.clone(), 0));
     allow(&folder, true);
-    assert_eq!((c.n().note.by_you.clone(), c.app.status()), (NbkByYou::Nothing, "The mark was not saved."));
+    assert_eq!((c.n().note.by_you.clone(), c.app.status()), (NbkByYou::Nothing, "The mark was not saved. Try again."));
     assert!(c.book_file() == file);
     c.notes(NbkAction::MarkVerified(id, 0));
     assert_eq!(c.n().note.by_you, NbkByYou::Verified);
@@ -673,7 +686,7 @@ fn a_picked_sender_is_only_the_owners_word() {
     c.notes(NbkAction::PickSender(id.clone(), true));
     c.notes(NbkAction::MarkFrom(id.clone(), 0));
     assert!(matches!(&c.n().note.by_you, NbkByYou::Picked { person } if person.name == "Ana"));
-    assert!(!c.n().note.proven && !c.n().picking && c.sender().1.starts_with("The app could not confirm it."), "{:?}", c.sender());
+    assert!(!c.n().note.proven && !c.n().picking && c.sender().1.starts_with("Graffito could not confirm it."), "{:?}", c.sender());
     assert_eq!(c.row(&id).from_line, "Picked by you: Ana");
 }
 
@@ -819,6 +832,18 @@ fn a_mark_is_about_the_card_and_not_about_the_name() {
     assert_eq!(c.row(&id).by_you, NbkByYou::Verified);
 }
 
+/// The round picture in the notebook's list: the two actions right after each other.
+#[test]
+fn about_the_sender_opens_from_the_list_with_the_page() {
+    let (mut c, id) = ana_wrote(None);
+    c.shows();
+    c.app.tap(NbkAction::AboutSender(id.clone(), true));
+    assert_eq!((c.screen(), c.n().about.open), (Route::NbkNotebook, false), "alone it does nothing there");
+    c.app.tap(NbkAction::OpenNote(id.clone()));
+    c.app.tap(NbkAction::AboutSender(id, true));
+    assert_eq!((c.screen(), c.n().about.open), (Route::NbkNotePage, true));
+}
+
 /// From the page of a note to the words and to a letter, for the one it proves to be from.
 #[test]
 fn the_words_and_a_letter_start_from_a_proven_sender() {
@@ -845,6 +870,54 @@ fn the_words_and_a_letter_start_from_a_proven_sender() {
     c.app.tap(NbkAction::WriteTo(0));
     assert_eq!((c.screen(), c.app.st.view.nbk_write.recipients.len()), (Route::NbkWrite, 1));
     assert!(c.n().note.text.is_empty());
+}
+
+/// Her notebook is closed since. On her page the words help with nothing any more; here they still say
+/// whether this note is from her.
+#[test]
+fn the_words_can_be_compared_for_a_note_of_a_notebook_that_has_ended() {
+    let (mut c, id) = ana_wrote(None);
+    c.reads(&id);
+    let ends = |c: &mut Case| {
+        let mut people = c.app.st.keys.nbk.cards.people_for_tests();
+        people.all[0].chain = NbkContactChain::Ended;
+        c.app.st.people_said(people);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+    };
+    ends(&mut c);
+    assert_eq!((c.sender().0, c.n().compare_button.as_str()), ("Words not compared", "Compare words"));
+    c.app.tap(NbkAction::CompareWords(0));
+    assert_eq!((c.screen(), c.app.st.view.nbk_compare.words.words.len()), (Route::NbkCompare, 8));
+    let card = c.app.st.view.nbk_compare.card.clone();
+    c.app.tap(NbkAction::WordsSaid(0, card, NbkWordsSaid::Match));
+    c.until("compared", |c| c.sender().0 == "Sender confirmed");
+    assert_eq!((c.screen(), c.n().compare_button.as_str()), (Route::NbkNotePage, ""));
+}
+
+/// Her chain is over since. The page of a note has no place to say why a letter cannot be private, so it
+/// leads to the page of writing, which says it and seals nothing for that card.
+#[test]
+fn a_letter_from_a_note_is_not_sealed_for_a_card_that_is_over() {
+    use NbkContactChain::*;
+    for chain in [NotRecorded, Broken, Ended] {
+        let (mut c, id) = ana_wrote(None);
+        c.reads(&id);
+        c.notes(NbkAction::AboutSender(id.clone(), true));
+        let mut people = c.app.st.keys.nbk.cards.people_for_tests();
+        people.all[0].chain = chain;
+        c.app.st.people_said(people);
+        c.app.st.keys.nbk.stale = true;
+        c.step();
+        assert!(c.n().note.proven && !c.n().about.write_button.is_empty(), "{chain:?}");
+        c.app.tap(NbkAction::WriteTo(0));
+        c.app.tap(NbkAction::NoteText("Only for you".into()));
+        let w = &c.app.st.view.nbk_write;
+        assert_eq!((c.screen(), w.recipients[0].card, w.can_review), (Route::NbkWrite, NbkHasCard::HasToBeCompared, false), "{chain:?}");
+        assert!(!w.private_off.is_empty(), "{chain:?}");
+        c.app.tap(NbkAction::ReviewNote);
+        assert!(c.screen() == Route::NbkWrite && c.app.st.view.nbk_review.id.is_empty(), "{chain:?}");
+    }
 }
 
 // --- the card behind it ---
@@ -898,16 +971,18 @@ fn every_outcome_of_a_card_behind_a_note_has_the_doubt_and_the_way_back() {
     c.shows();
     c.does(NbkAction::Refresh);
     let why = NbkNotAccepted::Unfinished { why: NbkUnfinished::ChainNotChecked };
-    let outcomes: [(CardLook, &str); 8] = [
+    let outcomes: [(CardLook, &str); 9] = [
         (CardLook::YourOwn, "It is a card of this notebook."),
         (CardLook::AlreadyHeld { contact: 0, in_use: true }, "It is the card of Ana."),
         (CardLook::AlreadyHeld { contact: 0, in_use: false }, "Ana has a newer one"),
         (CardLook::OfContact(0), "It has something of the card of Ana."),
         (CardLook::Takes(0), "Words not compared."),
         (CardLook::NotAccepted(why), ""),
-        (CardLook::LookAgain, "Look at the card again."),
-        (CardLook::NotSaved(NbkNotReadable::DiskRefused), "Look at the card again."),
+        (CardLook::Waits { name: "Ben".into() }, ""),
+        (CardLook::LookAgain, "Check the card again."),
+        (CardLook::NotSaved(NbkNotReadable::DiskRefused), "Check the card again."),
     ];
+    let mut named = 0;
     for (look, says) in outcomes {
         c.reads(&id);
         c.notes(NbkAction::AboutSender(id.clone(), true));
@@ -922,9 +997,16 @@ fn every_outcome_of_a_card_behind_a_note_has_the_doubt_and_the_way_back() {
         let (text, looked) = (&c.a().text, &c.a().looked);
         assert!(text.starts_with("This card was behind a note") && text.contains("does not prove who sent the note.") && text.contains(says), "{looked:?}: {text}");
         assert_eq!((c.a().leave_button.as_str(), looked == &NbkLooked::Asks), ("Back to note", false));
+        if c.a().notice.text.contains("Ben") {
+            // "Add another card": the card of the note is dropped, and the way back stays.
+            c.app.tap(NbkAction::CardText("".into()));
+            assert_eq!((c.screen(), c.a().looked.clone(), c.a().leave_button.as_str()), (Route::NbkAddContact, NbkLooked::NotAsked, ""));
+            named += 1;
+        }
         c.goes_back();
         assert_eq!(c.screen(), Route::NbkNotePage);
     }
+    assert_eq!(named, 1, "the card that waits is named");
 }
 
 #[test]

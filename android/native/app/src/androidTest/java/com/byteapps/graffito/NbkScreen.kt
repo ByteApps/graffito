@@ -23,6 +23,7 @@ import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.LocalOverlaySecurity
 import com.byteapps.graffito.ui.OverlaySecurity
 import com.byteapps.graffito.ui.SecureWindow
+import com.byteapps.graffito.ui.screens.nbk.NbkCardViews
 import com.byteapps.graffito.ui.screens.nbk.NbkScreens
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
@@ -33,6 +34,7 @@ import uniffi.graffito_shell.NbkAddBitcoinView
 import uniffi.graffito_shell.NbkContactsView
 import uniffi.graffito_shell.NbkFasterView
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkNoteView
 import uniffi.graffito_shell.NbkReviewView
 import uniffi.graffito_shell.NbkSentView
 import uniffi.graffito_shell.NbkView
@@ -43,7 +45,7 @@ import uniffi.graffito_shell.Route
 data class NbkShown(
     val route: Route, val list: NbkListView, val notebook: NbkView, val add: NbkAddBitcoinView, val status: String,
     val write: NbkWriteView, val contacts: NbkContactsView, val review: NbkReviewView, val sent: NbkSentView, val faster: NbkFasterView,
-    val leaving: Boolean = false,
+    val cards: NbkCardViews, val note: NbkNoteView, val leaving: Boolean = false,
 )
 
 /** The fixtures of the new notebooks on their pages, with what the page sends kept. For the Nbk* tests. */
@@ -53,10 +55,13 @@ class NbkScreen(private val rule: ComposeTestRule) {
     private val sent = CopyOnWriteArrayList<Action>()
     val shared = CopyOnWriteArrayList<String>()
     private var secure: SecureWindow? = null
+    private val place = com.byteapps.graffito.ui.screens.nbk.NbkListPlace()
 
     fun fixture(name: String): NbkShown {
         val app = GraffitoApp.newFixture(name)
-        return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status, app.nbkWrite(), app.nbkContacts(), app.nbkReview(), app.nbkSent(), app.nbkFaster()).also { app.close() }
+        return NbkShown(app.ui().screen, app.nbkList(), app.nbk(), app.nbkAddBitcoin(), app.ui().status, app.nbkWrite(), app.nbkContacts(), app.nbkReview(), app.nbkSent(), app.nbkFaster(),
+            NbkCardViews(app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare(), app.nbkReceivedSats()), app.nbkNotePage(),
+        ).also { app.close() }
     }
 
     /** [blocking]: bind the capture holder to the window with "Block screenshots" on, which makes a private page black.
@@ -81,7 +86,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
                             val saved = remember { SaveableStateRegistry(had) { true }.also { registry = it } }
                             androidx.compose.runtime.key(v.route) { CompositionLocalProvider(LocalSaveableStateRegistry provides saved, LocalOverlaySecurity provides overlays) {
                                 NbkScreens(
-                                    v.route, v.status, v.list, v.notebook, v.add, v.write, v.contacts, v.review, v.sent, v.faster, { sent.add(it) }, holder,
+                                    v.route, v.status, v.list, v.notebook, v.add, v.write, v.contacts, v.review, v.sent, v.faster, v.cards, v.note, place, { sent.add(it) }, holder,
                                     onShare = { shared.add(it) }, leaving = v.leaving,
                                 )
                             } }
@@ -129,6 +134,9 @@ class NbkScreen(private val rule: ComposeTestRule) {
         else -> v.toString()
     }
 
+    /** Another view, on the main thread, without waiting for it to be drawn. */
+    fun set(shown: NbkShown) { state.value = shown }
+
     /** The same page with another view. */
     fun show(shown: NbkShown) {
         rule.runOnUiThread { state.value = shown }
@@ -142,6 +150,38 @@ class NbkScreen(private val rule: ComposeTestRule) {
         }
         scenario?.close()
         scenario = null
+    }
+
+    /** Takes the keyboard away, if typing brought it: it comes at its own time, and the page has another height with it. */
+    fun hideKeyboard() {
+        scenario!!.onActivity {
+            androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+        }
+        rule.waitUntil(WAIT_MS) { !TestEnv.keyboardShown() }
+        rule.waitForIdle()
+    }
+
+    /** Waits until the keyboard is up for the field that was entered, and stands still. Needs `show_ime_with_hard_keyboard`. */
+    fun awaitKeyboard() {
+        var last = -1
+        rule.waitUntil(15_000) {
+            var ime = 0
+            var window = 0
+            scenario!!.onActivity {
+                androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).show(androidx.core.view.WindowInsetsCompat.Type.ime())
+                ime = androidx.core.view.ViewCompat.getRootWindowInsets(it.window.decorView)?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: 0
+                window = it.window.decorView.height
+            }
+            (ime > window * 0.3 && ime == last).also { last = ime; if (!it) Thread.sleep(250) }
+        }
+        rule.waitForIdle()
+    }
+
+    /** The app goes out of sight, and comes back. */
+    fun leaveTheApp() {
+        scenario!!.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        scenario!!.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        rule.waitForIdle()
     }
 
     /** Whether the window is kept out of screenshots now; read on the main thread. */
@@ -216,7 +256,7 @@ class NbkScreen(private val rule: ComposeTestRule) {
 
     /** The lower end of what is in the list and above the floating button. */
     private fun clearBottom(): Float {
-        val fabs = listOf(Ids.NBK_WRITE_NOTE, Ids.NBK_CREATE).filter { count(it) == 1 }
+        val fabs = listOf(Ids.NBK_WRITE_NOTE, Ids.NBK_CREATE, Ids.NBK_ADD_CONTACT_CARD).filter { count(it) == 1 }
         val tops = fabs.map { rule.onAllNodesWithTag(it)[0].fetchSemanticsNode().boundsInRoot.top }
         return (tops + rule.onNode(lazyList).fetchSemanticsNode().boundsInRoot.bottom).min()
     }

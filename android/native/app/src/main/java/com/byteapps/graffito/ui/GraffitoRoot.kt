@@ -91,6 +91,7 @@ import com.byteapps.graffito.ui.screens.QrZoomDialog
 import uniffi.graffito_shell.ActivityAction
 import uniffi.graffito_shell.HomeAction
 import uniffi.graffito_shell.ModalsAction
+import uniffi.graffito_shell.NbkReceivedSatsView
 import uniffi.graffito_shell.NoteAction
 import uniffi.graffito_shell.NotebooksAction
 import com.byteapps.graffito.ui.screens.AccountPickerScreen
@@ -111,6 +112,9 @@ import com.byteapps.graffito.ui.screens.QuizScreen
 import com.byteapps.graffito.ui.screens.TermsScreen
 import com.byteapps.graffito.ui.screens.WelcomeCallbacks
 import com.byteapps.graffito.ui.screens.nbk.NBK_ROUTES
+import com.byteapps.graffito.ui.screens.nbk.NbkListPlace
+import com.byteapps.graffito.ui.screens.nbk.hidesNotePage
+import com.byteapps.graffito.ui.screens.nbk.NbkCardViews
 import com.byteapps.graffito.ui.screens.nbk.NbkScreens
 import com.byteapps.graffito.ui.screens.whyCoinsCannotPay
 import uniffi.graffito_ffi.ViewSection
@@ -132,9 +136,17 @@ import uniffi.graffito_shell.HomeView
 import uniffi.graffito_shell.NoteView
 import uniffi.graffito_shell.ActivityView
 import uniffi.graffito_shell.NbkAddBitcoinView
+import uniffi.graffito_shell.NbkAddContactView
+import uniffi.graffito_shell.NbkCardSettingsView
+import uniffi.graffito_shell.NbkCompareView
+import uniffi.graffito_shell.NbkContactView
+import uniffi.graffito_shell.NbkOwnCardView
+import uniffi.graffito_shell.NbkRecordCardView
+import uniffi.graffito_shell.NbkStepReviewView
 import uniffi.graffito_shell.NbkContactsView
 import uniffi.graffito_shell.NbkFasterView
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkNoteView
 import uniffi.graffito_shell.NbkReviewView
 import uniffi.graffito_shell.NbkSentView
 import uniffi.graffito_shell.NbkView
@@ -209,6 +221,17 @@ data class ScreenViews(
     val nbkSent: NbkSentView,
     val nbkFaster: NbkFasterView,
     val nbkContacts: NbkContactsView,
+    /** The own contact card, its record and what is reviewed of it, its settings; a card that came in, one contact, their check words. */
+    val nbkOwnCard: NbkOwnCardView,
+    val nbkRecordCard: NbkRecordCardView,
+    val nbkCardSettings: NbkCardSettingsView,
+    val nbkStepReview: NbkStepReviewView,
+    val nbkAddContact: NbkAddContactView,
+    val nbkContact: NbkContactView,
+    val nbkCompare: NbkCompareView,
+    val nbkReceivedSats: NbkReceivedSatsView,
+    /** One note of a new notebook. Empty while its page is not shown. */
+    val nbkNotePage: NbkNoteView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
     /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
@@ -283,6 +306,7 @@ data class ScreenViews(
                 app.compose(), app.change(), app.payFrom(), app.confirm(), app.coins(), app.sweep(), app.exportPsbt(), app.fundingWalletScreen(), app.privateKeys(), app.quantumKeys(),
                 app.nbkList(), app.nbk(), app.nbkAddBitcoin(),
                 app.nbkWrite(), app.nbkReview(), app.nbkSent(), app.nbkFaster(), app.nbkContacts(),
+                app.nbkOwnCard(), app.nbkRecordCard(), app.nbkCardSettings(), app.nbkStepReview(), app.nbkAddContact(), app.nbkContact(), app.nbkCompare(), app.nbkReceivedSats(), app.nbkNotePage(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -292,24 +316,25 @@ data class ScreenViews(
 /**
  * Routes that show key material (recovery words, the roll fingerprint and last rolls, private keys,
  * the quantum keys screen with its secret import and extra-entropy fields, the import and quiz
- * fields): capture-proof, and so are the dialogs shown over them.
+ * fields), and the page that takes a contact card, into which a phrase can be pasted by mistake: capture-proof, and so are the dialogs shown over them.
  */
-val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.QUANTUM_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE, Route.EXPORT_PSBT, Route.IMPORT_SIGNED_PSBT)
+val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.QUANTUM_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE, Route.EXPORT_PSBT, Route.IMPORT_SIGNED_PSBT, Route.NBK_ADD_CONTACT)
 
 /**
  * [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in
  * compose, a confirm screen that shows a note, and the pages of the new notebooks that show the text of a private note: the
- * open notebook, writing, and the review.
+ * open notebook, writing, the review, the review of a step, and one note, that one also while a password can be typed on it.
  */
-fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false, nbkPrivate: Boolean = false, nbkWritePrivate: Boolean = false, nbkReviewPrivate: Boolean = false): Boolean =
+fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false, nbkPrivate: Boolean = false, nbkWritePrivate: Boolean = false, nbkReviewPrivate: Boolean = false, nbkStepReviewPrivate: Boolean = false, nbkNoteHidden: Boolean = false): Boolean =
     route in SECURE_ROUTES || (route == Route.NOTE && notePrivate) ||
         // Writing a private note: the draft is the secret. Confirm shows the note text it is about to publish.
         (route == Route.COMPOSE && composePrivate) || (route == Route.CONFIRM && confirmShowsNote) ||
-        (route == Route.NBK_NOTEBOOK && nbkPrivate) || (route == Route.NBK_WRITE && nbkWritePrivate) || (route == Route.NBK_REVIEW && nbkReviewPrivate)
+        (route == Route.NBK_NOTEBOOK && nbkPrivate) || (route == Route.NBK_WRITE && nbkWritePrivate) || (route == Route.NBK_REVIEW && nbkReviewPrivate) ||
+        (route == Route.NBK_STEP_REVIEW && nbkStepReviewPrivate) || (route == Route.NBK_NOTE_PAGE && nbkNoteHidden)
 
 /** [isSecureRoute] for what [views] show on [route]. Both the shell's flag and the hold on the window ask here. */
 fun isSecureRoute(route: Route, views: ScreenViews): Boolean =
-    isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty(), views.nbk.showsPrivateText, views.nbkWrite.showsPrivateText, views.nbkReview.showsPrivateText)
+    isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty(), views.nbk.showsPrivateText, views.nbkWrite.showsPrivateText, views.nbkReview.showsPrivateText, views.nbkStepReview.review.showsPrivateText, hidesNotePage(views.nbkNotePage))
 
 /**
  * The last rolls for the dice screen: the tail of the rolls tapped on this screen while the list
@@ -485,6 +510,8 @@ fun GraffitoContent(
     val refreshNotebooks = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.RefreshNotebooks)) }
 
     val tab = Tab.of(route)
+    // Above the pages: each is gone once it has faded out. Three numbers, so they may be saved.
+    val nbkPlace = androidx.compose.runtime.saveable.rememberSaveable(saver = NbkListPlace.Saver) { NbkListPlace() }
     // Compose asked for the last section of Pay from; over once that is shown. Not where the app is: the route says that.
     // Opening may come to nothing (a cancelled unlock), so any other action on Compose, or another route, ends it too.
     var payFromAtChange by remember { mutableStateOf(false) }
@@ -730,7 +757,8 @@ fun GraffitoContent(
                 // The shell goes to these only with its own switch for the new notebooks on.
                 in NBK_ROUTES -> NbkScreens(
                     r, views.ui.status, views.nbkList, views.nbk, views.nbkAddBitcoin, views.nbkWrite, views.nbkContacts, views.nbkReview, views.nbkSent, views.nbkFaster,
-                    dispatch, sw, onShare = share,
+                    NbkCardViews(views.nbkOwnCard, views.nbkRecordCard, views.nbkCardSettings, views.nbkStepReview, views.nbkAddContact, views.nbkContact, views.nbkCompare, views.nbkReceivedSats),
+                    views.nbkNotePage, nbkPlace, dispatch, sw, onShare = share,
                     // From the same snapshot as the views, so a page never takes the views after it left for its own.
                     leaving = r != route,
                 )

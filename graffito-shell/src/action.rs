@@ -835,7 +835,8 @@ pub enum NbkAction {
     Contacts,
     /// Opens the page for a card that came in: for this contact, or for somebody new.
     AddContactCard(Option<u32>),
-    /// The pasted, typed or scanned card or link, whole. It is looked at and nothing is added.
+    /// The pasted, typed or scanned card or link, whole. It is looked at and nothing is added. Empty: the
+    /// card on the page is dropped, and another one can be given.
     CardText(Secret),
     /// "Open a file" with a card.
     CardFile,

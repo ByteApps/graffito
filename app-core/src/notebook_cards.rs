@@ -1319,6 +1319,40 @@ impl From<Unfinished> for NotAccepted {
 
 // --- a card of somebody else ---
 
+/// The card itself, to name it while it waits for a block. Nothing of it was checked but that a pointer
+/// leads to it: [`look_at_card`] does that. A card that came whole asks no server.
+pub fn card_given<T: Transport>(
+    net: &ChainClient<T>,
+    network: notes_core::Network,
+    given: Given<'_>,
+) -> Result<PlacedCard, NotAccepted> {
+    read_given(&mut Answers::new(net), network, given)
+}
+
+fn read_given<T: Transport>(
+    answers: &mut Answers<'_, T>,
+    network: notes_core::Network,
+    given: Given<'_>,
+) -> Result<PlacedCard, NotAccepted> {
+    let by_transaction = |answers: &mut Answers<'_, T>, pointer: CardPointer| {
+        let tx = transaction(answers, &pointer.txid)?;
+        pointer.card_in(&tx).map_err(NotAccepted::Refused)
+    };
+    match given {
+        Given::Text(text) => match CardPointer::read(text, network) {
+            Ok(pointer) => by_transaction(answers, pointer),
+            Err(HandOverError::Unreadable) => PlacedCard::from_link(text, network).map_err(NotAccepted::Refused),
+            Err(why) => Err(NotAccepted::Refused(why)),
+        },
+        Given::File(file) => PlacedCard::from_file(file, network).map_err(NotAccepted::Refused),
+        Given::Transaction(txid) => by_transaction(answers, CardPointer { network, txid }),
+        Given::Card(card) if card.card.network() != network => {
+            Err(NotAccepted::Refused(HandOverError::Card(CardError::OtherNetwork)))
+        }
+        Given::Card(card) => Ok(card.clone()),
+    }
+}
+
 /// Looks at a card that was handed over, and says what becomes of it. Nothing is stored.
 ///
 /// The transaction of the card has to be there, to carry this card in a record that counts, to be
@@ -1343,25 +1377,7 @@ pub fn look_at_card<T: Transport>(
         }
     };
     let mut answers = Answers::new(reader.net);
-    let by_transaction = |answers: &mut Answers<'_, T>, pointer: CardPointer| {
-        let tx = transaction(answers, &pointer.txid)?;
-        pointer.card_in(&tx).map_err(NotAccepted::Refused)
-    };
-    let new = match given {
-        Given::Text(text) => match CardPointer::read(text, network) {
-            Ok(pointer) => by_transaction(&mut answers, pointer)?,
-            Err(HandOverError::Unreadable) => {
-                PlacedCard::from_link(text, network).map_err(NotAccepted::Refused)?
-            }
-            Err(why) => return Err(NotAccepted::Refused(why)),
-        },
-        Given::File(file) => PlacedCard::from_file(file, network).map_err(NotAccepted::Refused)?,
-        Given::Transaction(txid) => by_transaction(&mut answers, CardPointer { network, txid })?,
-        Given::Card(card) if card.card.network() != network => {
-            return Err(NotAccepted::Refused(HandOverError::Card(CardError::OtherNetwork)));
-        }
-        Given::Card(card) => card.clone(),
-    };
+    let new = read_given(&mut answers, network, given)?;
 
     if reader.own.recognise(&new.card).is_some() {
         return Ok(Looked::YourOwn);

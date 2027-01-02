@@ -1126,8 +1126,8 @@ Views {
                 not_sure: None,
                 by_you: Nothing,
                 proven: false,
-                from_line_len: 28,
-                from_detail_len: 57,
+                from_line_len: 33,
+                from_detail_len: 72,
                 kind: Private {
                     password: false,
                 },
@@ -1183,8 +1183,8 @@ Views {
                 not_sure: None,
                 by_you: Nothing,
                 proven: false,
-                from_line_len: 28,
-                from_detail_len: 57,
+                from_line_len: 33,
+                from_detail_len: 72,
                 kind: Private {
                     password: false,
                 },
@@ -1627,6 +1627,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        move_received_button: "",
         permanent_len: 0,
         refused_notice: NbkNotice {
             title: "",
@@ -1656,6 +1657,7 @@ Views {
             cards_len: 0,
             answers: [],
         },
+        move_received_button: "",
         record_first_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1684,7 +1686,6 @@ Views {
         fields: Clear,
         card_text: <redacted, 0 bytes>,
         looked: NotAsked,
-        title: "",
         card: "",
         card_has_proof: None,
         why: None,
@@ -1698,6 +1699,7 @@ Views {
         words_title: "",
         buttons: [],
         leave_button: "",
+        title_len: 0,
         text_len: 0,
         card_name_len: 0,
         why_text_len: 0,
@@ -1721,7 +1723,6 @@ Views {
         compare_button: "",
         card_has_proof: false,
         chain: NotChecked,
-        chain_text: "",
         stopped: false,
         not_taken: None,
         other: None,
@@ -1735,9 +1736,11 @@ Views {
             text_len: 0,
         },
         compared_text_len: 0,
+        chain_text_len: 0,
         proposed_name_len: 0,
         proposed_name_text_len: 0,
         write_button_len: 0,
+        write_refused_len: 0,
         stopped_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1966,6 +1969,7 @@ Views {
             text_len: 0,
             answers: [],
         },
+        steps_text: "",
         refused_notice: NbkNotice {
             title: "",
             text_len: 0,
@@ -1977,9 +1981,9 @@ Views {
         lines: [],
     },
 }
-note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "Unlock to read this note."
+note: "Not checked yet: Ana’s notebook" / "Sent from Ana’s notebook. The sender is checked when the note is open." / "Unlock to read this note."
 note: "Unknown sender" / "" / "This note needs a password."
-note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "It cannot be read before the first note of this contact is found."
+note: "Not checked yet: Ana’s notebook" / "Sent from Ana’s notebook. The sender is checked when the note is open." / "It cannot be read before the first note of this contact is found."
 note: "Unknown sender" / "" / "This note is damaged and cannot be read."
 note: "Not proven: Ana’s notebook" / "Sent from Ana’s notebook. The sender cannot be checked." / "No contact card of this notebook opens this note."
 note: "Unknown sender" / "" / "Not opened yet."

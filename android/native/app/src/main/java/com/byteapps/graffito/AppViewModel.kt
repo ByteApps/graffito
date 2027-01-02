@@ -308,6 +308,15 @@ class AppViewModel(private val application: Application, private val options: St
             nbkSent = pick(ViewSection.NBK_SENT, cur?.nbkSent) { app.nbkSent() },
             nbkFaster = pick(ViewSection.NBK_FASTER, cur?.nbkFaster) { app.nbkFaster() },
             nbkContacts = pick(ViewSection.NBK_CONTACTS, cur?.nbkContacts) { app.nbkContacts() },
+            nbkOwnCard = pick(ViewSection.NBK_OWN_CARD, cur?.nbkOwnCard) { app.nbkOwnCard() },
+            nbkRecordCard = pick(ViewSection.NBK_RECORD_CARD, cur?.nbkRecordCard) { app.nbkRecordCard() },
+            nbkCardSettings = pick(ViewSection.NBK_CARD_SETTINGS, cur?.nbkCardSettings) { app.nbkCardSettings() },
+            nbkStepReview = pick(ViewSection.NBK_STEP_REVIEW, cur?.nbkStepReview) { app.nbkStepReview() },
+            nbkAddContact = pick(ViewSection.NBK_ADD_CONTACT, cur?.nbkAddContact) { app.nbkAddContact() },
+            nbkContact = pick(ViewSection.NBK_CONTACT, cur?.nbkContact) { app.nbkContact() },
+            nbkCompare = pick(ViewSection.NBK_COMPARE, cur?.nbkCompare) { app.nbkCompare() },
+            nbkNotePage = pick(ViewSection.NBK_NOTE_PAGE, cur?.nbkNotePage) { app.nbkNotePage() },
+            nbkReceivedSats = pick(ViewSection.NBK_RECEIVED_SATS, cur?.nbkReceivedSats) { app.nbkReceivedSats() },
             applied = appliedBySection,
         )
         lastRead = fresh

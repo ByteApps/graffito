@@ -671,7 +671,11 @@ impl State {
             }
             News::Seen(facts) => {
                 let number = facts.row.number;
-                let goes_on = facts.gets_further(nbk.rows.get(&number).map(|row| &row.facts));
+                let before = nbk.rows.get(&number).map(|row| &row.facts);
+                let goes_on = facts.gets_further(before);
+                if before.is_some_and(|before| before.row.sats != facts.row.sats) {
+                    nbk.cards.bitcoin_changed(number);
+                }
                 nbk.rows.insert(number, Row { facts: *facts, looking: None, goes_on });
                 self.follow_sent(number);
                 if self.asks_for_address(number) {
@@ -741,7 +745,16 @@ impl State {
                     Job::Review(number) => self.review_ended(number),
                     Job::OwnCard(_) | Job::ReviewCard(_) | Job::Card(_) | Job::Behind(_) | Job::Step(_) => self.card_job_ended(job),
                     Job::Password(number) => self.password_job_ended(number),
-                    Job::One { number, .. } => self.step_looked(number),
+                    Job::One { number, whole } => {
+                        self.step_looked(number);
+                        // Searched as the notice of that page said. A quick look comes often, and the page is
+                        // empty while it asks.
+                        if whole && matches!(self.view.ui.screen, Route::NbkOwnCard | Route::NbkCardSettings) {
+                            self.own_card_again(number);
+                        } else if whole {
+                            self.keys.nbk.cards.searched_for_record(number);
+                        }
+                    }
                     Job::List | Job::Further | Job::Create | Job::Write(_) => {}
                 }
                 if self.keys.nbk.again.remove(&job) {

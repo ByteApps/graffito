@@ -19,7 +19,7 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-own-card-restored", "nbk-own-card-record-first", "nbk-own-card-passed-on", "nbk-own-card-locked",
     "nbk-own-card-long",
     "nbk-record-card-first", "nbk-record-card-again", "nbk-record-card-gone-cards", "nbk-record-card-name-too-long",
-    "nbk-record-card-pay-first", "nbk-record-card-no-bitcoin", "nbk-record-card-locked",
+    "nbk-record-card-pay-first", "nbk-record-card-no-bitcoin", "nbk-record-card-locked", "nbk-record-card-sats-first",
     "nbk-card-settings-off", "nbk-card-settings-turn-off", "nbk-card-settings-after-restore",
     "nbk-card-settings-without-proof", "nbk-card-settings-sats-first",
     "nbk-contacts-empty", "nbk-contacts-long",
@@ -45,7 +45,7 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-step-review-end-address", "nbk-step-review-join", "nbk-step-review-received", "nbk-step-review-wrong",
     "nbk-bitcoin-not-known", "nbk-bitcoin-empty", "nbk-bitcoin-long",
     "nbk-received-sats-too-small", "nbk-received-sats-nothing", "nbk-received-sats-more-steps",
-    "nbk-received-sats-wait-for-a-block",
+    "nbk-received-sats-wait-for-a-block", "nbk-received-sats-not-asked", "nbk-received-sats-pay-again",
     "nbk-backup-words",
 ];
 
@@ -202,6 +202,10 @@ fn record_card_state(name: &str) -> NbkRecordCardView {
             r = record_card(NbkWhichCard::Again, Whole, "Sam", Some(3_300));
             refuse(&mut r, NbkNoCard::Refused { why: NbkRefused::NotEnoughBitcoin });
         }
+        "sats-first" => {
+            refuse(&mut r, NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst });
+            r.move_received_button = text::MOVE_RECEIVED.into();
+        }
         "locked" => r.lock(),
         _ => unreachable!("{name} is in STATES"),
     }
@@ -249,6 +253,7 @@ fn card_settings_state(name: &str) -> NbkCardSettingsView {
             let why = NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst };
             s.refused_notice = text::no_card(&why);
             s.refused = Some(why);
+            s.move_received_button = text::MOVE_RECEIVED.into();
         }
         _ => unreachable!("{name} is in STATES"),
     }
@@ -295,7 +300,7 @@ fn asks(name: &str, words: [&str; 8], whose: Option<NbkPerson>, why: NbkWhyAsked
     let looked = NbkLooked::Asks;
     let known = same_name.is_some();
     let new = whose.is_none();
-    let (title, body) = text::looked(&looked, same_name.as_ref().map(|p| p.name.as_str()));
+    let (title, body) = text::looked(&looked, same_name.as_ref().map(|p| p.name.as_str()), whose.as_ref().map(|p| p.name.as_str()));
     let taken: Vec<String> = same_name.iter().map(|p| p.name.clone()).collect();
     let theirs = whose.as_ref().map_or(name, |p| p.name.as_str()).to_string();
     let button = |add| NbkAddButton { add, label: text::add_label(add, known, new).into() };
@@ -319,15 +324,16 @@ fn asks(name: &str, words: [&str; 8], whose: Option<NbkPerson>, why: NbkWhyAsked
         words_text: text::compare_with(&theirs),
         words_detail: text::words_detail(&theirs, known),
         buttons: vec![button(NbkAddAs::WordsMatch), button(NbkAddAs::WithoutComparing)],
-        without_text: text::without_comparing(&theirs),
+        without_text: if known { text::SECOND_WITHOUT_COMPARING.into() } else { text::without_comparing(&theirs) },
         leave_button: if known { text::DONT_ADD.into() } else { String::new() },
         ..Default::default()
     }
 }
 
 fn looked(what: NbkLooked) -> NbkAddContactView {
-    let (title, body) = text::looked(&what, None);
+    let (title, body) = text::looked(&what, None, None);
     let notice = match what {
+        NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock } } => text::card_waits("Ana"),
         NbkLooked::NotAccepted { why } => text::not_accepted(why),
         _ => NbkNotice::default(),
     };
@@ -377,14 +383,15 @@ fn contact(name: &str, compared: NbkCompared, chain: NbkContactChain) -> NbkCont
         name: name.into(),
         compared,
         compared_text: text::compared(compared, name),
-        compare_button: if compared == NbkCompared::NotCompared { text::COMPARE_WORDS.into() } else { String::new() },
+        compare_button: text::compare_words(compared, chain).into(),
         card_has_proof: true,
         chain,
-        chain_text: text::contact_chain(chain).into(),
+        chain_text: text::contact_chain(chain, name, false),
         new_card_button: if open { String::new() } else { text::LOOK_AT_NEW_CARD.into() },
         can_get_private: Some(if open { NbkHasCard::Yes } else { NbkHasCard::HasToBeCompared }),
         write_button: text::write_to(name),
         remove_button: text::REMOVE_CONTACT.into(),
+        write_refused: if open { String::new() } else { text::write_refused(name) },
         ..Default::default()
     }
 }
@@ -453,9 +460,14 @@ fn from_list(place: usize) -> NbkNote {
 
 /// The same note with another sender.
 fn sent_by(place: usize, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou) -> NbkNote {
+    closed_from(place, from, not_sure, by_you, None)
+}
+
+fn closed_from(place: usize, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou, closed: Option<NbkClosed>) -> NbkNote {
     let n = from_list(place);
-    let sender = NbkNote::sent_by(from, not_sure, by_you);
+    let sender = NbkNote::closed_from(from, not_sure, by_you, closed);
     NbkNote {
+        closed,
         from: sender.from,
         not_sure,
         by_you: sender.by_you,
@@ -487,7 +499,7 @@ fn asks_password(state: NbkNotePassword, typed: &str) -> NbkNoteView {
     let kind = NbkKind::Private { password: true };
     let closed = Some(NbkClosed::PasswordNeeded);
     let from = NbkFrom::NotOpen { notebook_of: Some(person(1, "Ana")) };
-    let note = NbkNote { kind, closed, text: list_text::note_text(kind, closed, ""), ..sent_by(1, from, None, NbkByYou::Nothing) };
+    let note = NbkNote { kind, text: list_text::note_text(kind, closed, ""), ..closed_from(1, from, None, NbkByYou::Nothing, closed) };
     let mut n = page(note, NbkCompared::NoContact);
     n.set_password(state, typed.into());
     n
@@ -765,20 +777,13 @@ fn received(state: NbkReceived, notes: Option<u32>, amounts: Option<(u64, u64)>)
         sats: sum,
         fee,
         added,
-        lines: if moves {
-            vec![
-                text::sum_line(NbkSum::FromReceived, sum),
-                text::sum_line(NbkSum::NetworkFee, fee),
-                text::sum_line(NbkSum::AddedToTheRest, added),
-            ]
-        } else {
-            Vec::new()
-        },
+        lines: text::received_lines(state, sum, fee, added),
         warning: if moves { text::RECEIVED_WARNING.into() } else { String::new() },
         detail: text::received_detail(state).into(),
         move_button: go.into(),
         leave_button: leave.into(),
         can_move: moves,
+        steps_text: text::received_steps(state),
         ..Default::default()
     }
 }
@@ -790,7 +795,14 @@ fn received_state(name: &str) -> NbkReceivedSatsView {
             ..received(NbkReceived::TooSmall, Some(1), None)
         },
         "nothing" => received(NbkReceived::Nothing, Some(0), None),
-        "more-steps" => received(NbkReceived::CanMove { more: 2 }, Some(240), Some((29_000, 41_560))),
+        "not-asked" => received(NbkReceived::NotAsked, None, None),
+        "pay-again" => NbkReceivedSatsView {
+            can_move: false,
+            pay_again: text::move_again(true),
+            ..received(NbkReceived::CanMove { more: 0 }, Some(6), Some((900, 864)))
+        },
+        // As many as one payment takes (`MAX_INPUTS`), at 2 sat/vB.
+        "more-steps" => received(NbkReceived::CanMove { more: 2 }, Some(1_000), Some((136_100, 157_900))),
         "wait-for-a-block" => {
             let why = NbkRefused::WaitForABlock;
             NbkReceivedSatsView {

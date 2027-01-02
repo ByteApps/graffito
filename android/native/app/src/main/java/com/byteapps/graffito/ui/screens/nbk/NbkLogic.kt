@@ -10,13 +10,26 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.NbkAction
+import uniffi.graffito_shell.NbkCardAnswer
+import uniffi.graffito_shell.NbkCardAsk
 import uniffi.graffito_shell.NbkCardForm
+import uniffi.graffito_shell.NbkCardQuestion
+import uniffi.graffito_shell.NbkClosed
+import uniffi.graffito_shell.NbkCompared
 import uniffi.graffito_shell.NbkFeeSpeed
+import uniffi.graffito_shell.NbkFields
+import uniffi.graffito_shell.NbkFrom
+import uniffi.graffito_shell.NbkKind
 import uniffi.graffito_shell.NbkListView
+import uniffi.graffito_shell.NbkNote
+import uniffi.graffito_shell.NbkNotePassword
+import uniffi.graffito_shell.NbkNoteView
 import uniffi.graffito_shell.NbkNotice
 import uniffi.graffito_shell.NbkPasswordCost
+import uniffi.graffito_shell.NbkProof
 import uniffi.graffito_shell.NbkReaders
 import uniffi.graffito_shell.NbkRow
+import uniffi.graffito_shell.NbkSenderProof
 import uniffi.graffito_shell.NbkSent
 import uniffi.graffito_shell.NbkStatus
 import uniffi.graffito_shell.NbkView
@@ -79,12 +92,25 @@ fun formatBlockTime(unix: ULong, nowMs: Long, zone: ZoneId, is24Hour: Boolean, l
 // --- writing, reviewing, sending ---
 
 /**
- * What the button of a notice does on a page over the notebook. What was lost and a card without a name are looked at on
- * the notebook's own page, so there the way is back.
+ * What the button of a notice does on a page over the notebook, from which back leads to the notebook. What was lost and a card
+ * without a name are looked at there, so that way is back. A page that stands over another one: [wayOutToNotebook].
  */
 fun wayOutFromPage(way: NbkWayOut, number: UInt): Action? = when (way) {
     NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD -> Action.Ui(UiAction.NavBack)
     else -> wayOutAction(way, number)
+}
+
+/** The same on a page from which back leads somewhere else, as that to record a card: the notebook is opened. */
+fun wayOutToNotebook(way: NbkWayOut, number: UInt): Action? = when (way) {
+    NbkWayOut.LOOK_AT_LOST, NbkWayOut.NAME_CARD -> Action.Nbk(NbkAction.Open(number))
+    else -> wayOutAction(way, number)
+}
+
+/**
+ * The same on a page whose "try again" is more than a look at the notebook: [again] is what the page asked for and did not get.
+ */
+internal fun dispatchWayOut(way: NbkWayOut, number: UInt, again: NbkAction, dispatch: (Action) -> Unit) {
+    (if (way == NbkWayOut.TRY_AGAIN) Action.Nbk(again) else wayOutFromPage(way, number))?.let(dispatch)
 }
 
 /**
@@ -156,6 +182,41 @@ fun sentLabel(what: NbkSent): String = when (what) {
     is NbkSent.End -> "Closing this notebook"
 }
 
+// Of the shell's `copy/notebooks_cards.rs`, as above.
+
+/** One card in a question, or the one that is about to be published: "Card 1, “Sam”, with sender proof". [senderProof]: null where it is not known. */
+fun cardLine(number: UByte?, name: String, senderProof: Boolean?): String {
+    val card = if (number == null) "A card" else "Card ${number.toInt() + 1}"
+    val named = if (name.isEmpty()) "$card, without a name" else "$card, “$name”"
+    return when (senderProof) {
+        null -> named
+        true -> "$named, with sender proof"
+        false -> "$named, without sender proof"
+    }
+}
+
+const val SAME_KEYS = "It has the same keys as the card you have. That does not show who recorded it."
+
+/** What stands in the round mark before a contact: the first letter of the name as it is read, also of two code points. */
+fun initialOf(name: String): String {
+    val text = name.trim()
+    val end = java.text.BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }.next()
+    return if (end <= 0) "" else text.substring(0, end).uppercase(Locale.ROOT)
+}
+
+/**
+ * What closing a question about a card says: the answer that changes nothing. Null: the shell has none for it, for "keep it on" would settle
+ * whether the sender proof stays on. Then the page is left, and the question comes again the next time.
+ */
+fun answerOfClosing(question: NbkCardQuestion, proof: NbkSenderProof): NbkCardAnswer? = when {
+    question.answers.any { it.answer == NbkCardAnswer.NOT_NOW } -> NbkCardAnswer.NOT_NOW
+    question.ask == NbkCardAsk.TURN_OFF_PROOF && proof == NbkSenderProof.ON -> NbkCardAnswer.KEEP_ON
+    else -> null
+}
+
+/** What to do about a card that cannot be recorded, in one line beside the button. */
+fun shortReason(notice: NbkNotice): String = notice.text.takeIf { it.length in 1..60 } ?: notice.title
+
 /** "Private · Normal fee", under "Options". */
 fun optionsLine(readers: NbkReaders, speed: NbkFeeSpeed): String {
     val who = when (readers) {
@@ -172,3 +233,48 @@ fun optionsLine(readers: NbkReaders, speed: NbkFeeSpeed): String {
  */
 internal fun notebookIsOpen(notebook: NbkView, number: UInt, name: String): Boolean =
     notebook.status !is NbkStatus.NotReadable && notebook.status !is NbkStatus.NotAsked && notebook.number == number && notebook.name == name
+
+/** The same for a page about the contacts, which are of all notebooks: whether they can be read. */
+internal fun notebooksAreOpen(list: NbkListView): Boolean = list.status !is NbkStatus.NotReadable && list.status !is NbkStatus.NotAsked
+
+// --- one note ---
+
+/** Whether who sent [note] can be asked about, as the shell's `has_a_sender`: it is a note of somebody else, and it is open. */
+fun hasASender(note: NbkNote): Boolean =
+    note.closed == null && note.from !is NbkFrom.Myself && (note.kind is NbkKind.Public || note.kind is NbkKind.Private)
+
+/** The contact that [note] is from, or says it is from: whom its marks and its check words are about. Not who sent it. */
+fun namedIn(note: NbkNote): UInt? = when (val from = note.from) {
+    is NbkFrom.Contact -> from.person.contact
+    is NbkFrom.NotebookOf -> from.person.contact
+    is NbkFrom.SaysItIsFrom -> from.person.contact
+    is NbkFrom.Unknown, is NbkFrom.Myself, is NbkFrom.NotOpen -> null
+}
+
+/** The letter in the round picture: only for a contact who is proven to have sent it. Empty: a person without a name. */
+fun letterOf(note: NbkNote): String = (note.from as? NbkFrom.Contact)?.takeIf { note.proven }?.let { initialOf(it.person.name) }.orEmpty()
+
+/**
+ * Whether the sender gets the check mark: proven, the words of the contact compared, and no warning with it. A note that names another card is proven
+ * too, and the shell shows it with a warning.
+ */
+fun isConfirmed(view: NbkNoteView): Boolean =
+    view.note.proven && view.compared == NbkCompared.COMPARED && (view.note.from as? NbkFrom.Contact)?.proof.let { it == NbkProof.SENDER_PROOF || it == NbkProof.CHAIN }
+
+/** What [NbkNote.fromDetail] says against the sender and the text of the page does not have already. */
+fun doubtLeftOut(view: NbkNoteView): String = view.note.fromDetail.takeIf { it !in view.senderText }.orEmpty()
+
+/** Whether the sender is spoken of under the head of the page: not while Graffito is locked, and not for a note that is not here any more. */
+fun speaksOfSender(view: NbkNoteView): Boolean = view.note.closed != NbkClosed.LOCKED && view.passwordState != NbkNotePassword.LOOK_AGAIN
+
+/** At a large font the card with the password comes before what is said of the sender, which would fill the screen. */
+fun passwordComesFirst(view: NbkNoteView, fontScale: Float): Boolean = fontScale >= 1.5f && view.note.closed != null && view.passwordTitle.isNotEmpty()
+
+/** Whether the note names another card than that of its sender: something to know, and no doubt about who sent it. */
+fun namesAnotherCard(note: NbkNote): Boolean = (note.from as? NbkFrom.Contact)?.proof == NbkProof.CHAIN_NAMES_ANOTHER_CARD
+
+/** The shell's words for a mark that was not saved, the one error among what it says beside the page of a note. */
+internal const val MARK_NOT_SAVED = "The mark was not saved. Try again."
+
+/** Whether the page of a note is kept out of screenshots: the text of a private note is on it, or a password can be typed. */
+fun hidesNotePage(view: NbkNoteView): Boolean = view.showsPrivateText || view.fields == NbkFields.TYPING

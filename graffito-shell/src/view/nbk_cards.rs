@@ -505,10 +505,12 @@ pub struct NbkRecordCardView {
     /// beside it. Asked after `question`, before anything is signed, and answered with
     /// `NbkAction::Answer` and an empty id, as on the page of writing.
     pub pay_again: NbkQuestion,
+    /// As [`NbkCardSettingsView::move_received_button`], after a review that was refused for it.
+    pub move_received_button: String,
 }
 debug_withholds!(NbkRecordCardView {
     number, name, which, form, title, intro, what_you_get, fields, card_name, sender_proof, about, cost_line,
-    review_button, can_review, refused, question, pay_again;
+    review_button, can_review, refused, question, pay_again, move_received_button;
     permanent;
     refused_notice
 });
@@ -566,10 +568,13 @@ pub struct NbkCardSettingsView {
     pub refused: Option<NbkNoCard>,
     pub refused_notice: NbkNotice,
     pub question: NbkCardQuestion,
+    /// "Move received sats…": the next card waits for that. It opens `Route::NbkReceivedSats` with
+    /// `NbkAction::ReceivedSats`. Empty: it does not wait for it, or it is not known.
+    pub move_received_button: String,
 }
 debug_withholds!(NbkCardSettingsView {
     number, name, sender_proof, proof_text, card_has_proof, about, about_per_note, cost_text, record_first, new_card_text,
-    new_card_button, can_make_card, refused, question;
+    new_card_button, can_make_card, refused, question, move_received_button;
     ;
     record_first_notice, refused_notice
 });
@@ -668,6 +673,8 @@ pub enum NbkUnfinished {
     NotFound,
     NoAnswer,
     WrongAnswer,
+    /// The card itself is in no block. `NbkAddContactView::notice` has its name. Only "check again" and "add
+    /// another card" (`NbkAction::CardText`, empty) are offered, and no field for a card.
     WaitsForABlock,
     ChainNotChecked,
     ChainWaits,
@@ -724,7 +731,8 @@ pub struct NbkAddContactView {
     pub whose: Option<NbkPerson>,
     /// `Clear` comes with both fields empty: see [`Self::lock`].
     pub fields: NbkFields,
-    /// The pasted card or link.
+    /// The pasted card or link, or the card of a file as a link. It goes back in `NbkAction::CardText` to
+    /// check the same card again.
     pub card_text: Secret,
     pub looked: NbkLooked,
     pub title: String,
@@ -767,9 +775,9 @@ pub struct NbkAddContactView {
     pub notice: NbkNotice,
 }
 debug_withholds!(NbkAddContactView {
-    whose, fields, card_text, looked, title, card, card_has_proof, why, same_keys, same_name, contact_name, words,
+    whose, fields, card_text, looked, card, card_has_proof, why, same_keys, same_name, contact_name, words,
     words_title, buttons, leave_button;
-    text, card_name, why_text, same_name_text, contact_name_note, words_text, words_detail, without_text;
+    title, text, card_name, why_text, same_name_text, contact_name_note, words_text, words_detail, without_text;
     notice
 });
 
@@ -830,6 +838,8 @@ pub struct NbkContactView {
     pub compared: NbkCompared,
     /// "Words not compared. …" The doubt is first.
     pub compared_text: String,
+    /// Empty: not offered, and `CompareWords` does nothing here. So it is when the notebook of the card has
+    /// ended.
     pub compare_button: String,
     pub card_has_proof: bool,
     /// The newest card has another name than the contact. A proposal: the name stays until the owner
@@ -854,11 +864,14 @@ pub struct NbkContactView {
     pub remove_button: String,
     pub notice: NbkNotice,
     pub question: NbkContactQuestion,
+    /// Beside `write_button`, why it does nothing now: no private note is sealed for the card in use.
+    /// Empty: it can be tapped.
+    pub write_refused: String,
 }
 debug_withholds!(NbkContactView {
-    person, fields, name, compared, compare_button, card_has_proof, chain, chain_text, stopped, not_taken, other,
+    person, fields, name, compared, compare_button, card_has_proof, chain, stopped, not_taken, other,
     new_card_button, can_get_private, remove_button, question;
-    compared_text, proposed_name, proposed_name_text, write_button;
+    compared_text, chain_text, proposed_name, proposed_name_text, write_button, write_refused;
     stopped_notice, notice
 });
 
@@ -982,7 +995,7 @@ pub struct NbkAboutSender {
     pub behind: NbkCardBehind,
     /// Empty for `NotAsked`.
     pub behind_text: String,
-    /// "Look at this card". Empty: there is none to look at.
+    /// "Check this card". Empty: there is none to look at.
     pub behind_button: String,
     /// "Write to Ana". Only for a proven contact. Empty: not offered.
     pub write_button: String,
@@ -1056,11 +1069,14 @@ pub struct NbkNoteView {
     pub note: NbkNote,
     /// Whether the words of the contact in `note.from` were compared. Not a proof about the note.
     pub compared: NbkCompared,
-    /// "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
-    /// "Picked by you".
+    /// "Sender confirmed", "Words not compared", "Names another contact card" (proven and
+    /// compared, and the note names a card that is not the one of this contact), "Unknown sender", "Verified by you", "Picked by you", "You". Of a closed note "Not
+    /// open yet", or "Cannot be opened" if it stays closed. Of a name that is not proven
+    /// [`NbkNote::from_line`].
     pub sender_title: String,
     pub sender_text: String,
-    /// "Compare words". Empty: not offered.
+    /// "Compare words". Empty: not offered. Unlike on the page of the contact it stays when their notebook
+    /// has ended: the words say whether this note is from them.
     pub compare_button: String,
     /// Set only by [`Self::set_note`].
     pub mark: NbkMark,
@@ -1080,7 +1096,7 @@ pub struct NbkNoteView {
     /// What was sent with `NbkAction::OpenWithPassword`, only until the note is open, Graffito is locked
     /// or the owner goes back.
     pub password: Secret,
-    /// "This note needs a password." Empty: there is no field.
+    /// "This note needs a password.", and "Opening…" while one is tried. Empty: no password is asked for.
     pub password_title: String,
     /// Whom to ask for it, or that the note closes again.
     pub password_text: String,
@@ -1123,7 +1139,12 @@ impl NbkNoteView {
         self.password = if state.is_typed() { typed } else { Secret::default() };
         self.fields = if state.is_typed() { NbkFields::Typing } else { NbkFields::Clear };
         self.shows_private_text = self.note.is_private_and_open() || state.is_typed();
-        self.password_title = if state.is_typed() { text::NEEDS_PASSWORD.into() } else { String::new() };
+        self.password_title = match state {
+            NbkNotePassword::Working => text::OPENING,
+            _ if state.is_typed() => text::NEEDS_PASSWORD,
+            _ => "",
+        }
+        .into();
         self.password_text = text::note_password(state, &self.note).into();
         self.password_error = text::password_error(state).into();
         self.open_button = text::open_button(state).into();
@@ -1403,7 +1424,7 @@ pub struct NbkReceivedSatsView {
     /// What it shows to everybody.
     pub warning: String,
     pub detail: String,
-    /// "Move and make a new card". Opens the review. Empty: not offered.
+    /// "Move and make a new card", or "Move the first part". Opens the review. Empty: not offered.
     pub move_button: String,
     /// "Not now", or "OK" when there is nothing to do. It leaves all as it is, and is back.
     pub leave_button: String,
@@ -1411,12 +1432,14 @@ pub struct NbkReceivedSatsView {
     pub refused_notice: NbkNotice,
     /// While it is false `MoveReceived` does nothing: a question is open, or the review is being made.
     pub can_move: bool,
-    /// As on [`NbkCloseView`].
+    /// As on [`NbkCloseView`], in the words of this page.
     pub pay_again: NbkQuestion,
+    /// Under `lines`: that they are about the first of several payments. Empty: one moves all.
+    pub steps_text: String,
 }
 debug_withholds!(NbkReceivedSatsView {
     number, name, state, title, intro, notes, sats, fee, added, lines, stays, warning, detail, move_button, leave_button, refused,
-    can_move, pay_again;
+    can_move, pay_again, steps_text;
     ;
     refused_notice
 });

@@ -225,9 +225,24 @@ pub fn new_text(new: NbkNew) -> &'static str {
     }
 }
 
+/// A note that is damaged, and one that no card opens: neither an unlock nor a password helps.
+pub fn stays_closed(closed: Option<NbkClosed>) -> bool {
+    match closed {
+        Some(NbkClosed::Damaged | NbkClosed::NotForUs) => true,
+        None | Some(NbkClosed::Locked | NbkClosed::PasswordNeeded | NbkClosed::NoPairKeyYet | NbkClosed::NotYet) => false,
+    }
+}
+
+/// Whether opening a closed note also checks who sent it: it is on the chain of the contact, and it can
+/// still be opened. A damaged note and one that no card opens stay closed, so their doubt stays too, and
+/// so does that of an open note whose sender was not found.
+pub fn checked_when_open(from: &NbkFrom, not_sure: Option<NbkNotSure>, closed: Option<NbkClosed>) -> bool {
+    closed.is_some() && !stays_closed(closed) && not_sure.is_none() && matches!(from, NbkFrom::NotOpen { notebook_of: Some(_) })
+}
+
 /// The one line that names a sender. A name that is not proven never stands alone, and what is said
 /// against it comes FIRST: a row that is cut off must not read as "From Ana".
-pub fn from_line(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou) -> String {
+pub fn from_line(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou, closed: Option<NbkClosed>) -> String {
     match (from, by_you) {
         (NbkFrom::Myself, _) => "You".into(),
         (NbkFrom::Contact { person, .. }, _) if from.is_proven(not_sure) => format!("From {}", person.name),
@@ -243,6 +258,11 @@ pub fn from_line(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou
             format!("Verified by you: {}", person.name)
         }
         (NbkFrom::SaysItIsFrom { person }, NbkByYou::Nothing) => format!("Says it’s from {}", person.name),
+        (NbkFrom::NotOpen { notebook_of: Some(person) }, NbkByYou::Nothing | NbkByYou::Verified)
+            if checked_when_open(from, not_sure, closed) =>
+        {
+            format!("Not checked yet: {}’s notebook", person.name)
+        }
         (NbkFrom::NotebookOf { person }, NbkByYou::Nothing)
         | (NbkFrom::NotOpen { notebook_of: Some(person) }, NbkByYou::Nothing | NbkByYou::Verified) => {
             format!("Not proven: {}’s notebook", person.name)
@@ -255,12 +275,15 @@ pub const PICKED: &str = "You picked this name. The sender cannot be checked.";
 
 /// The warning or the reason under [`from_line`]. Never empty where that names somebody who is not
 /// proven.
-pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou) -> String {
+pub fn from_detail(from: &NbkFrom, not_sure: Option<NbkNotSure>, by_you: &NbkByYou, closed: Option<NbkClosed>) -> String {
     let picked = matches!(by_you, NbkByYou::Picked { .. });
     let mut out = match from {
         NbkFrom::Contact { person, proof: NbkProof::ChainNamesAnotherCard } => names_another_card(person),
         NbkFrom::Contact { proof: NbkProof::SenderProof | NbkProof::Chain, .. } | NbkFrom::Myself => String::new(),
         _ if picked => PICKED.into(),
+        NbkFrom::NotOpen { notebook_of: Some(person) } if checked_when_open(from, not_sure, closed) => {
+            format!("Sent from {}’s notebook. The sender is checked when the note is open.", person.name)
+        }
         NbkFrom::NotebookOf { person } | NbkFrom::NotOpen { notebook_of: Some(person) } => {
             format!("Sent from {}’s notebook. The sender cannot be checked.", person.name)
         }

@@ -3,8 +3,9 @@
 //! or a warning stands at the BEGINNING of its text. "Another wallet" is another app with the same
 //! phrase, and is the only use of that word here.
 
-use super::notebooks::{from_line, name_server, notice, sats, waits_for, NOT_KNOWN_YET, PICKED};
-use super::notebooks_write::{check_again, refused as send_refused, waits_short};
+use super::notebooks::{checked_when_open, from_line, name_server, notice, sats, stays_closed, waits_for, NOT_KNOWN_YET, PICKED};
+use super::commas;
+use super::notebooks_write::{check_again, question, refused as send_refused, waits_short, CHECK_AGAIN};
 use crate::view::*;
 
 pub const NOT_A_PHRASE: &str = "These eight words are not a recovery phrase.";
@@ -43,7 +44,7 @@ pub fn name_refused() -> NbkNotice {
 
 /// For a new name of a contact. Never which of the two is meant.
 pub fn name_of_another(name: &str) -> NbkNotice {
-    let text = format!("You already have a contact “{name}”. With the same name you could write to the wrong one.");
+    let text = format!("You already have a contact named {name}. With the same name you could write to the wrong one.");
     notice("Another contact has this name", &text, NbkWayOut::Nothing)
 }
 
@@ -182,6 +183,11 @@ fn refused_on(page: Page, why: &NbkRefused) -> NbkNotice {
     };
     match why {
         NbkRefused::Locked => locked(),
+        NbkRefused::EmptyMailboxFirst if page == Card => notice(
+            "One step comes first",
+            "Before you make a new card, the sats that came with notes have to move inside this notebook. That costs a network fee.",
+            Nothing,
+        ),
         NbkRefused::EmptyMailboxFirst
         | NbkRefused::NoMoreCards
         | NbkRefused::SearchFirst
@@ -399,7 +405,12 @@ pub fn contacts_see(see: NbkContactsSee) -> String {
 
 // --- card settings and questions ---
 
+/// Under the switch "Sender proof".
 pub const PROOF: &str = "Lets your contacts check that your private notes are from you.";
+/// The same where nothing beside it says what it is about.
+const PROOF_ALONE: &str = "Sender proof lets your contacts check that your private notes are from you.";
+/// Opens the page of the sats that came with notes, where the next card has to wait for them.
+pub const MOVE_RECEIVED: &str = "Move received sats…";
 pub const NEW_CARD: &str = "Makes a new card for this notebook. Notes sent to the old one still reach you.";
 pub const NEW_CARD_BUTTON: &str = "Make a new card…";
 /// The owner's words, whole and unchanged.
@@ -421,7 +432,6 @@ pub fn proof_cost(about: Option<u64>, per_note: Option<u64>, notebook: &str) -> 
 pub fn card_answer(answer: NbkCardAnswer, ask: NbkCardAsk) -> &'static str {
     match answer {
         NbkCardAnswer::NotNow => "Not now",
-        NbkCardAnswer::KeepOn if ask == NbkCardAsk::ProofAfterRestore => "On (recommended)",
         NbkCardAnswer::KeepOn => "Keep it on",
         NbkCardAnswer::TurnOff if ask == NbkCardAsk::ProofAfterRestore => "Turn it off…",
         NbkCardAnswer::TurnOff => "Turn off",
@@ -438,7 +448,7 @@ pub fn card_question(ask: NbkCardAsk, notebook: &str, cards: Vec<NbkCard>) -> Nb
         NbkCardAsk::TurnOffProof => ("Turn off sender proof?".into(), TURN_OFF_PROOF.into(), &[KeepOn, TurnOff]),
         NbkCardAsk::ProofAfterRestore => (
             format!("Sender proof is on for “{notebook}”"),
-            format!("Graffito cannot know whether you had turned it off before. {PROOF} {SHARED_PHRASE}"),
+            format!("Graffito cannot know whether you had turned it off before. {PROOF_ALONE} {SHARED_PHRASE}"),
             &[KeepOn, TurnOff],
         ),
         NbkCardAsk::GoneCards => (
@@ -487,6 +497,9 @@ pub fn without_comparing(name: &str) -> String {
     format!("Notes from {} will then show “Words not compared”. You can compare later.", or_unnamed(name))
 }
 
+/// The same for a second contact of one name: the name would say the wrong one.
+pub const SECOND_WITHOUT_COMPARING: &str = "Notes from this contact will then show “Words not compared”. You can compare later.";
+
 pub fn add_label(add: NbkAddAs, known: bool, new: bool) -> &'static str {
     match add {
         NbkAddAs::WordsMatch if !new => "Words match, use this card",
@@ -515,7 +528,7 @@ pub fn why_asked(why: NbkWhyAsked, name: &str, other: &str, own_node: bool) -> S
     let server = name_server("The server", own_node);
     let found = match why {
         NbkWhyAsked::NewContact => return String::new(),
-        NbkWhyAsked::ChainBroken => format!("{server} shows that another app used the notebook of {name}."),
+        NbkWhyAsked::ChainBroken => format!("Another app seems to have used the notebook of {name}."),
         NbkWhyAsked::ChainEnded => format!("{server} shows that {name} closed the notebook."),
         NbkWhyAsked::OtherChain => format!("{server} does not show that this card comes from the notebook of {name}."),
         NbkWhyAsked::WithoutProof => format!("This card has no sender proof, and the one you have of {name} has it."),
@@ -548,8 +561,13 @@ pub fn not_taken(why: Option<NbkNotTaken>, name: &str, other: &str) -> NbkNotice
     notice("Their next card was not accepted", &text, NbkWayOut::Nothing)
 }
 
+/// Nothing failed: the same card is checked once more.
+fn not_checked_yet(text: &str) -> NbkNotice {
+    NbkNotice { button: CHECK_AGAIN.into(), ..notice("Not checked yet", text, NbkWayOut::TryAgain) }
+}
+
 pub fn not_accepted(why: NbkNotAccepted) -> NbkNotice {
-    use NbkWayOut::{Nothing, TryAgain};
+    use NbkWayOut::Nothing;
     let no = |text: &str| notice("This card cannot be used", text, Nothing);
     match why {
         NbkNotAccepted::Unreadable => no("It is not a contact card, or part of it is missing. Copy or scan all of it."),
@@ -564,11 +582,11 @@ pub fn not_accepted(why: NbkNotAccepted) -> NbkNotice {
                 NbkUnfinished::NoAnswer => "The server did not answer.",
                 NbkUnfinished::WrongAnswer => "The server gave a wrong answer.",
                 NbkUnfinished::WaitsForABlock => "A card can be added only when it is in a block. This one waits for one.",
-                NbkUnfinished::ChainNotChecked => "There is more to check. Try again to go on.",
+                NbkUnfinished::ChainNotChecked => "There is more to check. Check again to go on.",
                 NbkUnfinished::ChainWaits => "Something of the notebook it comes from waits for a block.",
                 NbkUnfinished::ServerContradictsItself => "The server’s answers do not fit together.",
             };
-            notice("Not checked yet", text, TryAgain)
+            not_checked_yet(text)
         }
         NbkNotAccepted::WrongContact | NbkNotAccepted::MixedUp => {
             notice("Something went wrong in Graffito", "No card was added. Close Graffito and open it again.", Nothing)
@@ -576,22 +594,32 @@ pub fn not_accepted(why: NbkNotAccepted) -> NbkNotice {
     }
 }
 
+/// Instead of [`not_accepted`], with the name on the card. It names no server.
+pub fn card_waits(name: &str) -> NbkNotice {
+    let waits = not_accepted(NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock });
+    if name.is_empty() {
+        return waits;
+    }
+    NbkNotice { text: format!("The name written on the card is “{name}”. {}", waits.text), ..waits }
+}
+
 /// Instead of [`not_accepted`]: the owner's own node answered, and cannot find what is not of an own
 /// notebook.
 pub fn node_cannot_find_card(still_building: bool) -> NbkNotice {
     let text = match still_building {
         false => "Your node cannot find the transaction of this card: it has no transaction index. Turn it on (txindex=1), or use another server for this.",
-        true => "Your node cannot find the transaction of this card yet: it is still building its transaction index. Try again when it is done, or use another server for this.",
+        true => "Your node cannot find the transaction of this card yet: it is still building its transaction index. Check again when it is done, or use another server for this.",
     };
-    notice("Not checked yet", text, NbkWayOut::TryAgain)
+    not_checked_yet(text)
 }
 
-/// Title and text of the page. The rest of `Asks` stands beside the words.
-pub fn looked(what: &NbkLooked, same_name: Option<&str>) -> (String, String) {
+/// Title and text of the page. The rest of `Asks` stands beside the words. `whose`: the contact whose next
+/// card this is.
+pub fn looked(what: &NbkLooked, same_name: Option<&str>, whose: Option<&str>) -> (String, String) {
     let one = |title: &str, text: &str| (title.to_string(), text.to_string());
     match what {
-        NbkLooked::NotAsked => one(ADD_CONTACT, "Paste a contact card or its link, scan its code, or open a file."),
-        NbkLooked::Looking => one("Looking at the card", "The server is asked for its transaction."),
+        NbkLooked::NotAsked => one(ADD_CONTACT, "Paste a contact card or its link, or open a file."),
+        NbkLooked::Looking => one("Checking the card", "Checking that this card is on Bitcoin."),
         NbkLooked::YourOwn => one("This is your own card", "It is a card of this notebook."),
         NbkLooked::AlreadyHeld { person, in_use: true } => {
             ("You have this card already".into(), format!("It is the card of {}.", person.name))
@@ -602,7 +630,7 @@ pub fn looked(what: &NbkLooked, same_name: Option<&str>) -> (String, String) {
         NbkLooked::OfContact { person } => (
             "This card cannot be told from another one".into(),
             format!(
-                "It has something of the card of {}. One of the two has copied the other, or both are the same notebook. Graffito can’t say which. If you remove {}, you can look at this card again.",
+                "It has something of the card of {}. One of the two has copied the other, or both are the same notebook. Graffito can’t say which. If you remove {}, you can check this card again.",
                 person.name, person.name
             ),
         ),
@@ -613,12 +641,13 @@ pub fn looked(what: &NbkLooked, same_name: Option<&str>) -> (String, String) {
             "A new card".into(),
             format!("Words not compared. It is the next card of {0}, and you have not checked that the one you have is really from {0}.", person.name),
         ),
-        NbkLooked::Asks => match same_name {
-            Some(name) => ("You already have a contact with this name".into(), self::same_name(name)),
-            None => one(ADD_CONTACT, "You received a contact card."),
+        NbkLooked::Asks => match (same_name, whose) {
+            (_, Some(name)) => (ADD_CONTACT.into(), format!("You received a new contact card for your contact {name}.")),
+            (Some(name), None) => (format!("You already have a contact named {name}"), self::same_name(name)),
+            (None, None) => one(ADD_CONTACT, "You received a contact card."),
         },
         NbkLooked::NotAccepted { .. } => (String::new(), String::new()),
-        NbkLooked::LookAgain => one("Your contacts have changed", "Look at the card again."),
+        NbkLooked::LookAgain => one("Your contacts have changed", "Check the card again."),
     }
 }
 
@@ -632,6 +661,15 @@ pub fn card_behind_note(what: &NbkLooked, text: &str) -> String {
 // --- contacts ---
 
 pub const COMPARE_WORDS: &str = "Compare words";
+/// On the page of a contact. The words of a notebook that has ended help with nothing: its card is not
+/// used any more.
+pub fn compare_words(compared: NbkCompared, chain: NbkContactChain) -> &'static str {
+    match compared {
+        NbkCompared::NotCompared if chain != NbkContactChain::Ended => COMPARE_WORDS,
+        NbkCompared::NotCompared | NbkCompared::Compared | NbkCompared::NoContact => "",
+    }
+}
+
 pub const REMOVE_CONTACT: &str = "Remove contact";
 pub const LOOK_AT_NEW_CARD: &str = "Add their new card…";
 
@@ -645,16 +683,23 @@ pub fn compared(compared: NbkCompared, name: &str) -> String {
     }
 }
 
-pub fn contact_chain(chain: NbkContactChain) -> &'static str {
-    match chain {
+/// No server is named in a text with the name of a person. What is known only from it is said to look so.
+pub fn contact_chain(chain: NbkContactChain, name: &str, own_node: bool) -> String {
+    let said = match chain {
         NbkContactChain::NotChecked => "Not checked yet.",
         NbkContactChain::Checked => "",
         NbkContactChain::Waiting => "Something of this notebook waits for a block.",
         NbkContactChain::NotRecorded => "The server shows another card or none in its transaction. Ask for the card again.",
         NbkContactChain::ServerContradictsItself => "Not checked. The server’s answers do not fit together.",
-        NbkContactChain::Broken => "New notes from this notebook cannot be checked. Ask for the new card.",
-        NbkContactChain::Ended => "The server shows this notebook as closed. Ask for the card of another one.",
-    }
+        NbkContactChain::Broken => return format!("New notes from {name} cannot be checked. Ask {name} for the new card."),
+        NbkContactChain::Ended => return format!("This notebook looks closed. Ask {name} for the card of another one."),
+    };
+    name_server(said, own_node)
+}
+
+/// Beside "Write to", while no private note is sealed for the card in use.
+pub fn write_refused(name: &str) -> String {
+    format!("Add the new card of {name} first. The one you have cannot be used for private notes.")
 }
 
 /// A doubt about the person comes first and is always there, then the most pressing of the rest.
@@ -683,7 +728,11 @@ pub fn proposed_name(proposed: &str) -> String {
 }
 
 pub fn if_different(name: &str) -> String {
-    format!("If they are different, this card is not from {name}. Remove the contact and ask {name} for the card again. Private notes you already sent to this card can be read by whoever made it.")
+    format!("If they are different, this card is not from {name}. {}", after_different(name))
+}
+
+fn after_different(name: &str) -> String {
+    format!("Remove the contact and ask {name} for the card again. Private notes you already sent to this card can be read by whoever made it.")
 }
 
 pub fn words_said(said: NbkWordsSaid) -> &'static str {
@@ -697,7 +746,7 @@ pub fn contact_question(ask: NbkContactAsk, name: &str) -> NbkContactQuestion {
     let (title, text) = match ask {
         NbkContactAsk::Nothing => return NbkContactQuestion::default(),
         NbkContactAsk::Remove => ("Remove this contact?", format!("Notes stay. New notes from {name} are then from an unknown sender, and private notes to {name} need the card again.")),
-        NbkContactAsk::WordsDiffer => ("The words are different", if_different(name)),
+        NbkContactAsk::WordsDiffer => ("The words are different", format!("This card is not from {name}. {}", after_different(name))),
     };
     let answers = [NbkContactAnswer::NotNow, NbkContactAnswer::Remove]
         .map(|answer| NbkContactAnswerButton { answer, label: contact_answer(answer).into() })
@@ -715,21 +764,23 @@ pub fn contact_answer(answer: NbkContactAnswer) -> &'static str {
 // --- who sent a note ---
 
 pub const WHO_SENT: &str = "Who sent this note?";
-pub const ONLY_THIS_NOTE: &str = "Only this note is marked. The app cannot check your choice.";
+pub const ONLY_THIS_NOTE: &str = "Only this note is marked. Graffito cannot check your choice.";
 pub const SENT_FROM: &str = "Sent from this address";
 
-pub const MARK_NOT_SAVED: &str = "The mark was not saved.";
+pub const MARK_NOT_SAVED: &str = "The mark was not saved. Try again.";
 
 pub fn mark_button(mark: NbkMark) -> &'static str {
     match mark {
         NbkMark::Nothing => "",
         NbkMark::Verify => "Mark as verified",
         NbkMark::Pick => "Mark who sent it…",
-        NbkMark::Undo => "Undo",
+        NbkMark::Undo => "Remove my mark",
     }
 }
 
-/// Only for a note that a contact sent, proven or waiting for a block.
+/// Only for a note that a contact sent, proven or waiting for a block. Also when their notebook has ended,
+/// unlike [`compare_words`]: nothing new is written to that card, but the note is here, and only the words
+/// say whether the card that it is proven by is really theirs.
 pub fn compare_button(note: &NbkNote, compared: NbkCompared) -> &'static str {
     match (&note.from, compared) {
         (NbkFrom::Contact { .. }, NbkCompared::NotCompared) => COMPARE_WORDS,
@@ -752,6 +803,13 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     };
     let person = match &note.from {
         NbkFrom::Myself => return own("You", String::new()),
+        // That it is checked when it is open is said already.
+        NbkFrom::NotOpen { .. } if checked_when_open(&note.from, note.not_sure, note.closed) && !matches!(note.by_you, NbkByYou::Picked { .. }) => {
+            return own("Not open yet", with(marked.trim_start().into()))
+        }
+        NbkFrom::NotOpen { .. } if stays_closed(note.closed) => {
+            return own("Cannot be opened", with(format!("What it says of its sender cannot be read.{marked}")))
+        }
         NbkFrom::NotOpen { .. } => return own("Not open yet", with(format!("Open the note to see what it says of its sender.{marked}"))),
         NbkFrom::Unknown => None,
         NbkFrom::Contact { person, .. } | NbkFrom::NotebookOf { person } | NbkFrom::SaysItIsFrom { person } => Some(person),
@@ -759,7 +817,11 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     if note.proven {
         let name = person.map_or("", |p| p.name.as_str());
         return match compared {
-            NbkCompared::Compared => own("Sender confirmed", with(format!("Sent from the notebook on the card of {name}. You compared its check words."))),
+            NbkCompared::Compared => {
+                let other_card = matches!(note.from, NbkFrom::Contact { proof: NbkProof::ChainNamesAnotherCard, .. });
+                let title = if other_card { "Names another contact card" } else { "Sender confirmed" };
+                own(title, with(format!("Sent from the notebook on the card of {name}. You compared its check words.")))
+            }
             NbkCompared::NotCompared | NbkCompared::NoContact => {
                 own("Words not compared", with(format!("Sent from the notebook on the card of {name}. You have not checked that this card is really from {name}.")))
             }
@@ -767,8 +829,8 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
     }
     let doubt = |person: &NbkPerson| {
         let name = &person.name;
-        let title = from_line(&note.from, note.not_sure, &note.by_you);
-        (title, with(format!("We can’t confirm this is from {name}. Ask {name} another way before you trust it.{marked}")))
+        let title = from_line(&note.from, note.not_sure, &note.by_you, note.closed);
+        (title, with(format!("Graffito can’t confirm this is from {name}. Ask {name} another way before you trust it.{marked}")))
     };
     // The engine says who it is and that it is not proven yet: no mark of the owner comes before that.
     if let NbkFrom::Contact { person, .. } = &note.from {
@@ -778,10 +840,10 @@ pub fn sender(note: &NbkNote, compared: NbkCompared) -> (String, String) {
         (NbkByYou::Picked { person }, _) => {
             // The rest is why, with the name of the server as on this page.
             let why = detail.trim_start_matches(PICKED);
-            let text = format!("The app could not confirm it. You marked this note as from {}.{why}", person.name);
+            let text = format!("Graffito could not confirm it. You marked this note as from {}.{why}", person.name);
             own("Picked by you", text)
         }
-        (NbkByYou::Verified, Some(_)) => own("Verified by you", "The app itself could not confirm it. You marked this note.".into()),
+        (NbkByYou::Verified, Some(_)) => own("Verified by you", "Graffito could not confirm it. You marked this note.".into()),
         (NbkByYou::Nothing | NbkByYou::Verified, None) => {
             let what = match note.kind {
                 NbkKind::Private { .. } | NbkKind::Card | NbkKind::End | NbkKind::CannotRead => "This note does not show who wrote it.",
@@ -804,7 +866,7 @@ pub fn address_note(proven: bool) -> &'static str {
 /// Text and button. `not_sure`: of the unknown sender. Before the contacts were looked at, or with no
 /// clear answer, it can be one of them.
 pub fn card_behind(behind: NbkCardBehind, not_sure: Option<NbkNotSure>) -> (&'static str, &'static str) {
-    const LOOK: &str = "Look at this card";
+    const LOOK: &str = "Check this card";
     match behind {
         NbkCardBehind::NotAsked => ("", ""),
         NbkCardBehind::SameNotebook => match not_sure {
@@ -833,6 +895,7 @@ pub fn node_cannot_find_behind(still_building: bool) -> &'static str {
 // --- a note with a password ---
 
 pub const NEEDS_PASSWORD: &str = "This note needs a password.";
+pub const OPENING: &str = "Opening…";
 pub const TYPE_AGAIN: &str = "Graffito was locked. Type the password of the note again.";
 
 pub fn note_password(state: NbkNotePassword, note: &NbkNote) -> &'static str {
@@ -1028,37 +1091,78 @@ pub fn not_known_text(notebooks: u32) -> String {
 
 pub const RECEIVED_WARNING: &str = "Moving them shows everyone that these addresses belong to the same person.";
 pub const RECEIVED_CARD: &str = "Your contacts then need your new card. Old notes stay readable.";
+const RECEIVED_CARD_LATER: &str = "You can make your new card when all parts are moved. Your contacts then need it. Old notes stay readable.";
 const RECEIVED_LATER: &str = "The sats stay yours and are counted in this notebook. You can move them later, when there are more or fees are lower.";
 
 pub fn received(state: NbkReceived, notebook: &str, notes: Option<u32>, sum: Option<u64>) -> (&'static str, String) {
     let came = match notes.zip(sum) {
+        // What one payment can move, and not all that came.
+        Some((n, sum)) if matches!(state, NbkReceived::CanMove { more: 1.. }) => {
+            format!("{} of the notes you received in “{notebook}” came with {} together.", commas(n.into()), sats(sum))
+        }
         Some((1, n)) => format!("1 note you received in “{notebook}” came with {}.", sats(n)),
-        Some((many, n)) => format!("{many} notes you received in “{notebook}” came with {} together.", sats(n)),
+        Some((many, n)) => format!("{} notes you received in “{notebook}” came with {} together.", commas(many.into()), sats(n)),
         None => format!("How many sats came with notes in “{notebook}” is not known yet."),
     };
     match state {
-        NbkReceived::NotAsked => ("", String::new()),
+        NbkReceived::NotAsked => ("Checking the sats from received notes", String::new()),
         NbkReceived::CanMove { .. } => {
             ("Move the sats from received notes?", format!("{came} You can move them in with the rest of its bitcoin."))
         }
         NbkReceived::TooSmall => ("Too small to move now", format!("{came} Moving so little would cost most of it or more.")),
-        NbkReceived::Nothing => ("Nothing to move", format!("No sats lie on the contact card of “{notebook}”.")),
+        NbkReceived::Nothing => ("Nothing to move", format!("No sats from received notes are left to move in “{notebook}”.")),
         NbkReceived::Refused => ("", String::new()),
     }
 }
 
 pub fn received_detail(state: NbkReceived) -> &'static str {
     match state {
-        NbkReceived::CanMove { .. } => RECEIVED_CARD,
+        NbkReceived::CanMove { more: 0 } => RECEIVED_CARD,
+        NbkReceived::CanMove { .. } => RECEIVED_CARD_LATER,
         NbkReceived::TooSmall => RECEIVED_LATER,
         NbkReceived::NotAsked | NbkReceived::Nothing | NbkReceived::Refused => "",
     }
 }
 
+/// The sum before the review. Each amount is about the payment that comes now.
+pub fn received_lines(state: NbkReceived, sum: Option<u64>, fee: Option<u64>, added: Option<u64>) -> Vec<NbkSumLine> {
+    let NbkReceived::CanMove { more } = state else { return Vec::new() };
+    let mut first = sum_line(NbkSum::FromReceived, sum);
+    if more > 0 {
+        first.label = "From the first part".into();
+    }
+    vec![first, sum_line(NbkSum::NetworkFee, fee), sum_line(NbkSum::AddedToTheRest, added)]
+}
+
+/// Under that sum.
+pub fn received_steps(state: NbkReceived) -> String {
+    match state {
+        NbkReceived::CanMove { more: more @ 1.. } => {
+            format!("This is the first of about {} payments. Each has its own network fee.", commas(u64::from(more) + 1))
+        }
+        NbkReceived::CanMove { more: 0 } | NbkReceived::NotAsked | NbkReceived::TooSmall | NbkReceived::Nothing | NbkReceived::Refused => String::new(),
+    }
+}
+
+/// `NbkAsk::PayAgain` on this page. `of_moves`: all that was lost only moved bitcoin inside the notebook.
+/// Else nothing says that there was a move before.
+pub fn move_again(of_moves: bool) -> NbkQuestion {
+    let (text, label) = match of_moves {
+        true => ("An earlier move seems lost, but it may still arrive. If you move again, both could go through.", "Move again"),
+        false => ("An earlier transaction seems lost, but it may still arrive. If you move the sats now, both could go through.", "Move anyway"),
+    };
+    let mut asked = NbkQuestion { text: text.into(), ..question(NbkAsk::PayAgain, &[]) };
+    for button in asked.answers.iter_mut().filter(|button| button.answer == NbkAnswer::PayAgain) {
+        button.label = label.into();
+    }
+    asked
+}
+
 /// The button that goes on, and the one that leaves.
 pub fn received_buttons(state: NbkReceived) -> (&'static str, &'static str) {
     match state {
-        NbkReceived::CanMove { .. } => ("Move and make a new card", "Not now"),
+        NbkReceived::CanMove { more: 0 } => ("Move and make a new card", "Not now"),
+        NbkReceived::CanMove { .. } => ("Move the first part", "Not now"),
         NbkReceived::NotAsked | NbkReceived::TooSmall | NbkReceived::Nothing | NbkReceived::Refused => ("", "OK"),
     }
 }

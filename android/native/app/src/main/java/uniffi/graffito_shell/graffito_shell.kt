@@ -3539,7 +3539,7 @@ data class NbkAboutSender (
     var `behindText`: kotlin.String
     , 
     /**
-     * "Look at this card". Empty: there is none to look at.
+     * "Check this card". Empty: there is none to look at.
      */
     var `behindButton`: kotlin.String
     , 
@@ -3760,7 +3760,8 @@ data class NbkAddContactView (
     var `fields`: NbkFields
     , 
     /**
-     * The pasted card or link.
+     * The pasted card or link, or the card of a file as a link. It goes back in `NbkAction::CardText` to
+     * check the same card again.
      */
     var `cardText`: Secret
     , 
@@ -4430,6 +4431,12 @@ data class NbkCardSettingsView (
     var `refusedNotice`: NbkNotice
     , 
     var `question`: NbkCardQuestion
+    , 
+    /**
+     * "Move received sats…": the next card waits for that. It opens `Route::NbkReceivedSats` with
+     * `NbkAction::ReceivedSats`. Empty: it does not wait for it, or it is not known.
+     */
+    var `moveReceivedButton`: kotlin.String
     
 ){
     
@@ -4462,6 +4469,7 @@ public object FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer<NbkCar
             FfiConverterOptionalTypeNbkNoCard.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkCardQuestion.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -4481,7 +4489,8 @@ public object FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer<NbkCar
             FfiConverterBoolean.allocationSize(value.`canMakeCard`) +
             FfiConverterOptionalTypeNbkNoCard.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
-            FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`)
+            FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`) +
+            FfiConverterString.allocationSize(value.`moveReceivedButton`)
     )
 
     override fun write(value: NbkCardSettingsView, buf: ByteBuffer) {
@@ -4501,6 +4510,7 @@ public object FfiConverterTypeNbkCardSettingsView: FfiConverterRustBuffer<NbkCar
             FfiConverterOptionalTypeNbkNoCard.write(value.`refused`, buf)
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterTypeNbkCardQuestion.write(value.`question`, buf)
+            FfiConverterString.write(value.`moveReceivedButton`, buf)
     }
 }
 
@@ -5031,6 +5041,10 @@ data class NbkContactView (
      */
     var `comparedText`: kotlin.String
     , 
+    /**
+     * Empty: not offered, and `CompareWords` does nothing here. So it is when the notebook of the card has
+     * ended.
+     */
     var `compareButton`: kotlin.String
     , 
     var `cardHasProof`: kotlin.Boolean
@@ -5084,6 +5098,12 @@ data class NbkContactView (
     var `notice`: NbkNotice
     , 
     var `question`: NbkContactQuestion
+    , 
+    /**
+     * Beside `write_button`, why it does nothing now: no private note is sealed for the card in use.
+     * Empty: it can be tapped.
+     */
+    var `writeRefused`: kotlin.String
     
 ){
     
@@ -5121,6 +5141,7 @@ public object FfiConverterTypeNbkContactView: FfiConverterRustBuffer<NbkContactV
             FfiConverterString.read(buf),
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkContactQuestion.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -5145,7 +5166,8 @@ public object FfiConverterTypeNbkContactView: FfiConverterRustBuffer<NbkContactV
             FfiConverterString.allocationSize(value.`writeButton`) +
             FfiConverterString.allocationSize(value.`removeButton`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`notice`) +
-            FfiConverterTypeNbkContactQuestion.allocationSize(value.`question`)
+            FfiConverterTypeNbkContactQuestion.allocationSize(value.`question`) +
+            FfiConverterString.allocationSize(value.`writeRefused`)
     )
 
     override fun write(value: NbkContactView, buf: ByteBuffer) {
@@ -5170,6 +5192,7 @@ public object FfiConverterTypeNbkContactView: FfiConverterRustBuffer<NbkContactV
             FfiConverterString.write(value.`removeButton`, buf)
             FfiConverterTypeNbkNotice.write(value.`notice`, buf)
             FfiConverterTypeNbkContactQuestion.write(value.`question`, buf)
+            FfiConverterString.write(value.`writeRefused`, buf)
     }
 }
 
@@ -6113,15 +6136,18 @@ data class NbkNoteView (
     var `compared`: NbkCompared
     , 
     /**
-     * "Sender confirmed", "Words not compared", "Unknown sender", "Verified by you",
-     * "Picked by you".
+     * "Sender confirmed", "Words not compared", "Names another contact card" (proven and
+     * compared, and the note names a card that is not the one of this contact), "Unknown sender", "Verified by you", "Picked by you", "You". Of a closed note "Not
+     * open yet", or "Cannot be opened" if it stays closed. Of a name that is not proven
+     * [`NbkNote::from_line`].
      */
     var `senderTitle`: kotlin.String
     , 
     var `senderText`: kotlin.String
     , 
     /**
-     * "Compare words". Empty: not offered.
+     * "Compare words". Empty: not offered. Unlike on the page of the contact it stays when their notebook
+     * has ended: the words say whether this note is from them.
      */
     var `compareButton`: kotlin.String
     , 
@@ -6168,7 +6194,7 @@ data class NbkNoteView (
     var `password`: Secret
     , 
     /**
-     * "This note needs a password." Empty: there is no field.
+     * "This note needs a password.", and "Opening…" while one is tried. Empty: no password is asked for.
      */
     var `passwordTitle`: kotlin.String
     , 
@@ -6941,7 +6967,7 @@ data class NbkReceivedSatsView (
     var `detail`: kotlin.String
     , 
     /**
-     * "Move and make a new card". Opens the review. Empty: not offered.
+     * "Move and make a new card", or "Move the first part". Opens the review. Empty: not offered.
      */
     var `moveButton`: kotlin.String
     , 
@@ -6960,9 +6986,14 @@ data class NbkReceivedSatsView (
     var `canMove`: kotlin.Boolean
     , 
     /**
-     * As on [`NbkCloseView`].
+     * As on [`NbkCloseView`], in the words of this page.
      */
     var `payAgain`: NbkQuestion
+    , 
+    /**
+     * Under `lines`: that they are about the first of several payments. Empty: one moves all.
+     */
+    var `stepsText`: kotlin.String
     
 ){
     
@@ -6998,6 +7029,7 @@ public object FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer<NbkRec
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeNbkQuestion.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -7020,7 +7052,8 @@ public object FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer<NbkRec
             FfiConverterOptionalTypeNbkRefused.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
             FfiConverterBoolean.allocationSize(value.`canMove`) +
-            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`)
+            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`) +
+            FfiConverterString.allocationSize(value.`stepsText`)
     )
 
     override fun write(value: NbkReceivedSatsView, buf: ByteBuffer) {
@@ -7043,6 +7076,7 @@ public object FfiConverterTypeNbkReceivedSatsView: FfiConverterRustBuffer<NbkRec
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterBoolean.write(value.`canMove`, buf)
             FfiConverterTypeNbkQuestion.write(value.`payAgain`, buf)
+            FfiConverterString.write(value.`stepsText`, buf)
     }
 }
 
@@ -7203,6 +7237,11 @@ data class NbkRecordCardView (
      * `NbkAction::Answer` and an empty id, as on the page of writing.
      */
     var `payAgain`: NbkQuestion
+    , 
+    /**
+     * As [`NbkCardSettingsView::move_received_button`], after a review that was refused for it.
+     */
+    var `moveReceivedButton`: kotlin.String
     
 ){
     
@@ -7238,6 +7277,7 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterTypeNbkNotice.read(buf),
             FfiConverterTypeNbkCardQuestion.read(buf),
             FfiConverterTypeNbkQuestion.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -7260,7 +7300,8 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterOptionalTypeNbkNoCard.allocationSize(value.`refused`) +
             FfiConverterTypeNbkNotice.allocationSize(value.`refusedNotice`) +
             FfiConverterTypeNbkCardQuestion.allocationSize(value.`question`) +
-            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`)
+            FfiConverterTypeNbkQuestion.allocationSize(value.`payAgain`) +
+            FfiConverterString.allocationSize(value.`moveReceivedButton`)
     )
 
     override fun write(value: NbkRecordCardView, buf: ByteBuffer) {
@@ -7283,6 +7324,7 @@ public object FfiConverterTypeNbkRecordCardView: FfiConverterRustBuffer<NbkRecor
             FfiConverterTypeNbkNotice.write(value.`refusedNotice`, buf)
             FfiConverterTypeNbkCardQuestion.write(value.`question`, buf)
             FfiConverterTypeNbkQuestion.write(value.`payAgain`, buf)
+            FfiConverterString.write(value.`moveReceivedButton`, buf)
     }
 }
 
@@ -16008,7 +16050,8 @@ sealed class NbkAction {
     }
     
     /**
-     * The pasted, typed or scanned card or link, whole. It is looked at and nothing is added.
+     * The pasted, typed or scanned card or link, whole. It is looked at and nothing is added. Empty: the
+     * card on the page is dropped, and another one can be given.
      */
     data class CardText(
         val v1: uniffi.graffito_shell.Secret) : NbkAction()
@@ -23707,6 +23750,10 @@ enum class NbkUnfinished {
     NOT_FOUND,
     NO_ANSWER,
     WRONG_ANSWER,
+    /**
+     * The card itself is in no block. `NbkAddContactView::notice` has its name. Only "check again" and "add
+     * another card" (`NbkAction::CardText`, empty) are offered, and no field for a card.
+     */
     WAITS_FOR_A_BLOCK,
     CHAIN_NOT_CHECKED,
     CHAIN_WAITS,

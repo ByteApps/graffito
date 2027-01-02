@@ -1,25 +1,41 @@
 package com.byteapps.graffito.ui.screens.nbk
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.byteapps.graffito.Ids
 import com.byteapps.graffito.RedactedSecret
 import com.byteapps.graffito.ui.VisibilityIcon
 import com.byteapps.graffito.ui.VisibilityOffIcon
@@ -64,6 +80,23 @@ internal class NbkSecretField {
     }
 
     fun secret() = RedactedSecret(value.text)
+
+    /** What was typed was taken, so it does not stay here. */
+    fun clear() {
+        value = TextFieldValue()
+        touched = false
+    }
+}
+
+/** The shell hears of it a moment later, and a lock may not follow. Nothing is composed then, so it is not left to the views. */
+@Composable
+internal fun ClearWhenTheAppIsLeft(field: NbkSecretField) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, field) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) field.clear() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); field.clear() }
+    }
 }
 
 /** The three secrets of the page of writing, and when each of them goes. */
@@ -99,17 +132,34 @@ internal fun NbkNoteField(field: NbkSecretField, private: Boolean, tag: String, 
     }
 }
 
-/** A password: masked, with a button that shows it, and never offered to the keyboard's memory or to autofill. [error] is said under it. */
+/** Why what was handed over did not work: an error icon and normal text, read out when it comes. */
 @Composable
-internal fun NbkPasswordField(field: NbkSecretField, label: String, tag: String, last: Boolean, error: String = "", onTyped: (RedactedSecret) -> Unit) {
+private fun FieldNews(text: String) = Row(
+    Modifier.testTag(Ids.NBK_PASSWORD_ERROR).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(smallIconSize()), tint = MaterialTheme.colorScheme.error)
+    Text(text, color = MaterialTheme.colorScheme.onSurface)
+}
+
+/**
+ * A password: masked, with a button that shows it, and never offered to the keyboard's memory or to autofill. [error] is said under it, and
+ * read out when it comes if it [is news][errorIsNews] and not about what is being typed. [wrong]: it is about what was typed, so the field has the
+ * colours of an error. [onDone]: what the keyboard's Done does beside closing the keyboard.
+ */
+@Composable
+internal fun NbkPasswordField(
+    field: NbkSecretField, label: String, tag: String, last: Boolean, error: String = "", errorIsNews: Boolean = false, wrong: Boolean = true,
+    onDone: (() -> Unit)? = null, onTyped: (RedactedSecret) -> Unit,
+) {
     var show by remember { mutableStateOf(false) }
     val type = { v: TextFieldValue -> if (field.type(v)) onTyped(field.secret()) }
     WithSensitiveToolbar(true, { field.value }, type) {
         OutlinedTextField(
             field.value, type, Modifier.fillMaxWidth().testTag(tag), label = { Text(label) }, singleLine = true,
-            isError = error.isNotEmpty(), supportingText = if (error.isEmpty()) null else ({ Text(error) }),
+            isError = wrong && error.isNotEmpty(), supportingText = if (error.isEmpty()) null else ({ if (errorIsNews) FieldNews(error) else Text(error) }),
             visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = secretKeyboard(if (last) ImeAction.Done else ImeAction.Next),
+            keyboardActions = if (onDone == null) KeyboardActions.Default else KeyboardActions(onDone = { defaultKeyboardAction(ImeAction.Done); onDone() }),
             trailingIcon = {
                 IconButton(onClick = { show = !show }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(if (show) VisibilityOffIcon else VisibilityIcon, contentDescription = if (show) "Hide ${label.lowercase()}" else "Show ${label.lowercase()}")

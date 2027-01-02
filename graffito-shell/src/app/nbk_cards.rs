@@ -43,7 +43,7 @@ struct Recording {
     asks_gone: bool,
     /// The lost ones that `NbkAsk::PayAgain` is about now. Empty: it is not open.
     asked: Vec<Txid>,
-    /// The gone cards that the owner said yes to before that question.
+    /// The gone cards that the owner said yes to before that question, or before what is being made.
     despite: Vec<CardHash>,
 }
 
@@ -51,6 +51,11 @@ impl Recording {
     /// No question is open, and no yes is left of one.
     fn ask_nothing(&mut self) {
         (self.asks_gone, self.asked, self.despite) = Default::default();
+    }
+
+    /// The card was refused for the sats that came with notes: those are moved first.
+    fn waits_for_received(&self) -> bool {
+        self.refused == Some(NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst })
     }
 }
 
@@ -161,6 +166,24 @@ impl Cards {
         let Cards { people, not_saved: _, own, not_now: _, asks_proof_off: _, recording, step, making, reviewed, adding, picked, page, comparing } = self;
         people.all.is_empty() && people.mine.is_empty() && own.is_none() && recording.is_none() && step.is_none() && making.is_none()
             && reviewed.is_none() && adding.is_none() && picked.is_none() && page.is_none() && comparing.is_none()
+    }
+
+    /// The notebook was searched as the page to record a card said: why the last review was not made is asked
+    /// anew by the next one. What was typed wrong stays wrong.
+    pub fn searched_for_record(&mut self, number: u32) {
+        if let Some(recording) = self.recording.as_mut().filter(|recording| recording.number == number) {
+            recording.refused.take_if(|why| why.can_pass());
+        }
+    }
+
+    /// The notebook has another amount: that it cannot pay for the card is not known any more.
+    pub fn bitcoin_changed(&mut self, number: u32) {
+        if let Some(recording) = self.recording.as_mut().filter(|recording| recording.number == number) {
+            let of_bitcoin = |why: &mut NbkNoCard| {
+                matches!(why, NbkNoCard::Refused { why: NbkRefused::NoBitcoin | NbkRefused::NotEnoughBitcoin })
+            };
+            recording.refused.take_if(of_bitcoin);
+        }
     }
 
     /// Another contact than `besides` with this name.
@@ -522,7 +545,9 @@ impl State {
     /// Asks a worker for the signed bytes and their page. Nothing leaves the device.
     fn sign_card(&mut self, despite: Vec<CardHash>, agreed: Vec<Txid>) {
         let nbk = &mut self.keys.nbk;
-        let Some(Recording { number, which, form, name, .. }) = &nbk.cards.recording else { return };
+        let Some(recording) = &mut nbk.cards.recording else { return };
+        recording.despite = despite.clone(); // a loss that the worker finds is asked about with it
+        let Recording { number, which, form, name, .. } = recording;
         let (number, Some(row)) = (*number, nbk.rows.get(number)) else { return };
         let turn = nbk.write.next_turn();
         nbk.cards.making = Some(Signed { turn, number, from: Route::NbkRecordCard, high_fee: None });
@@ -543,13 +568,16 @@ impl State {
 
     /// The answer of a worker. If the owner has gone on since, its bytes are dropped.
     pub(super) fn card_reviewed(&mut self, turn: u64, made: Result<Box<NbkStepReviewView>, NbkNoCard>) {
-        let cards = &mut self.keys.nbk.cards;
-        let making = cards.making.take_if(|making| making.turn == turn);
+        let making = self.keys.nbk.cards.making.take_if(|making| making.turn == turn);
         match (making, made) {
             (Some(signed), Ok(page)) => self.show_step(signed, page),
-            (Some(_), Err(why)) => {
-                if let Some(recording) = &mut cards.recording {
-                    recording.refused = Some(why);
+            (Some(signed), Err(why)) => {
+                // As `step_reviewed`: the look has found something lost that the page did not know, so it is asked now.
+                let asks = matches!(why, NbkNoCard::Refused { why: NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold } });
+                let lost = if asks { self.keys.nbk.may_still_arrive(signed.number) } else { Vec::new() };
+                let why = if asks && lost.is_empty() { NbkNoCard::Refused { why: NbkRefused::LookAgain } } else { why };
+                if let Some(recording) = &mut self.keys.nbk.cards.recording {
+                    (recording.refused, recording.asked) = (Some(why).filter(|_| lost.is_empty()), lost);
                 }
             }
             (None, Ok(page)) => self.drop_bytes(page.review.number, turn),
@@ -582,7 +610,9 @@ impl State {
     /// Nothing went out: the page that made it is there again, and says why.
     pub(super) fn step_not_sent(&mut self, why: NbkRefused) {
         if let Some(recording) = &mut self.keys.nbk.cards.recording {
-            recording.refused = Some(NbkNoCard::Refused { why });
+            // As `step_is_back`: the next review asks about what was lost meanwhile.
+            let asks = why == NbkRefused::NotebookWaits { why: NbkWhy::LostNotTold };
+            recording.refused = Some(NbkNoCard::Refused { why: if asks { NbkRefused::LookAgain } else { why } });
             self.view.ui.screen = Route::NbkRecordCard;
         } else if self.step_is_back(&why) {
         } else if self.view.ui.screen == Route::NbkSent {
@@ -726,7 +756,11 @@ impl State {
 
     fn look_at_found(&mut self, found: Result<Box<PlacedCard>, NbkNotAccepted>) {
         match found {
-            Ok(card) => self.look_at_given(GivenCard::Card(card), Secret::default()),
+            // As a link, so that the same one can be checked again without the file.
+            Ok(card) => {
+                let link = card.to_link().into();
+                self.look_at_given(GivenCard::Card(card), link);
+            }
             Err(why) => {
                 if let Some(adding) = &mut self.keys.nbk.cards.adding {
                     (adding.turn, adding.looking) = (0, false);
@@ -875,7 +909,9 @@ impl State {
         let from = self.view.ui.screen;
         let note = &self.view.nbk_note_page;
         let of_note = from == Route::NbkNotePage && !note.compare_button.is_empty() && sender_in(&note.note.from).is_some_and(|person| person.contact == number);
-        if of_note || from == Route::NbkContact && self.keys.nbk.cards.page.as_ref().is_some_and(|page| page.number == number) {
+        let of_contact = from == Route::NbkContact && self.view.nbk_contact.person.as_ref().is_some_and(|person| person.contact == number)
+            && !self.view.nbk_contact.compare_button.is_empty();
+        if of_note || of_contact {
             self.keys.nbk.cards.comparing = Some(number);
             (self.view.ui.return_screen, self.view.ui.screen) = (from, Route::NbkCompare);
         }
@@ -905,8 +941,12 @@ impl State {
         let note = &self.view.nbk_note_page;
         let of_note = self.view.ui.screen == Route::NbkNotePage && !note.about.write_button.is_empty()
             && sender_in(&note.note.from).is_some_and(|person| person.contact == number);
-        let on_page = (of_note || self.view.ui.screen == Route::NbkContact) && self.keys.nbk.cards.known(number).is_some();
-        let Some(reader) = self.reader().filter(|_| on_page) else { return };
+        let known = self.keys.nbk.cards.known(number);
+        // As the page of the contact says: nothing is sealed for the card of somebody who has to give a new
+        // one. From a note it is the page of writing that says so, and seals nothing for that card.
+        let of_contact = self.view.ui.screen == Route::NbkContact && !known.is_some_and(Known::asks_for_card);
+        let offered = (of_note || of_contact) && known.is_some();
+        let Some(reader) = self.reader().filter(|_| offered) else { return };
         self.keys.nbk.shown = Some(reader);
         self.on_write(NbkAction::WriteNote);
         self.on_write(NbkAction::AddContact(number));
@@ -1009,6 +1049,7 @@ impl Notebooks {
         let (number, own) = self.cards.own.as_ref()?;
         let facts = &self.rows.get(number)?.facts;
         let name = facts.row.name.clone();
+        let moves_first = own.as_ref().is_some_and(|page| page.moves_first);
         let own = own.as_ref().and_then(|page| page.view.refused.clone());
         let lacks_proof = matches!(facts.own_card, Some((false, _))) && facts.proof != NbkSenderProof::Off;
         let record_first = match own {
@@ -1021,6 +1062,9 @@ impl Notebooks {
         });
         // One whose newest card cannot be named is recorded again: that is the way out.
         let refused = refused.filter(|why| *why != NbkNoCard::CardsNotKnown { why: NbkWhy::CardNameNeeded });
+        // Only the next card waits for the sats that came with notes, and not the same one once more.
+        let moves_first = refused.is_none() && record_first.is_none() && moves_first;
+        let refused = refused.or_else(|| moves_first.then_some(NbkNoCard::Refused { why: NbkRefused::EmptyMailboxFirst }));
         let ask = match facts.proof {
             NbkSenderProof::On | NbkSenderProof::OnAskOnce if self.cards.asks_proof_off => NbkCardAsk::TurnOffProof,
             NbkSenderProof::OnAskOnce if !self.cards.not_now => NbkCardAsk::ProofAfterRestore,
@@ -1039,6 +1083,7 @@ impl Notebooks {
             refused_notice: refused.as_ref().map(|why| self.no_card(why)).unwrap_or_default(),
             refused,
             question: text::card_question(ask, &name, Vec::new()),
+            move_received_button: if moves_first { text::MOVE_RECEIVED.into() } else { String::new() },
             name,
             ..Default::default()
         };
@@ -1069,6 +1114,7 @@ impl Notebooks {
             refused: page.refused.clone(),
             question: text::card_question(ask, &name, gone),
             pay_again: question(if page.asked.is_empty() { NbkAsk::Nothing } else { NbkAsk::PayAgain }, &[]),
+            move_received_button: if page.waits_for_received() { text::MOVE_RECEIVED.into() } else { String::new() },
             name,
             ..Default::default()
         };
@@ -1112,6 +1158,7 @@ impl Cards {
                 }),
                 CardLook::Asks { .. } => NbkLooked::Asks,
                 CardLook::NotAccepted(why) => NbkLooked::NotAccepted { why: *why },
+                CardLook::Waits { .. } => NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::WaitsForABlock } },
                 CardLook::NodeCannotSay(_) => NbkLooked::NotAccepted { why: NbkNotAccepted::Unfinished { why: NbkUnfinished::NoAnswer } },
                 CardLook::LookAgain | CardLook::NotSaved(_) => NbkLooked::LookAgain,
             },
@@ -1120,6 +1167,8 @@ impl Cards {
             _ if !has_reader => text::no_notebook_yet(),
             _ if adding.bad_name => text::name_refused(),
             (Some(CardLook::NotSaved(why)), _) => text::contacts_not_read(*why),
+            // No server is named, and its name can be anything.
+            (Some(CardLook::Waits { name }), _) => text::card_waits(name),
             (Some(CardLook::NodeCannotSay(why)), _) => text::node_cannot_find_card(*why == NoIndex::Unfinished),
             (_, NbkLooked::NotAccepted { why }) => notice_names_server(text::not_accepted(*why), own_node),
             _ => self.people.why.map(text::contacts_not_read).unwrap_or_default(),
@@ -1159,15 +1208,16 @@ impl Cards {
                 buttons: [NbkAddAs::WordsMatch, NbkAddAs::WithoutComparing]
                     .map(|add| NbkAddButton { add, label: text::add_label(add, known, is_new).into() })
                     .into(),
-                without_text: text::without_comparing(typed),
+                without_text: if known { text::SECOND_WITHOUT_COMPARING.into() } else { text::without_comparing(typed) },
                 leave_button: text::DONT_ADD.into(),
                 ..view
             };
         }
-        (view.title, view.text) = text::looked(&looked, same.as_ref().map(|person| person.name.as_str()));
-        if looked == NbkLooked::Looking {
-            view.text = name_server(&view.text, own_node); // the others can have a name in them
-        }
+        (view.title, view.text) = text::looked(
+            &looked,
+            same.as_ref().map(|person| person.name.as_str()),
+            whose.as_ref().map(|person| person.name.as_str()),
+        );
         if adding.behind_note && !matches!(looked, NbkLooked::NotAsked | NbkLooked::Looking) {
             view.text = text::card_behind_note(&looked, if looked == NbkLooked::Asks && same.is_none() { "" } else { &view.text });
             view.leave_button = text::BACK_TO_NOTE.into();
@@ -1190,12 +1240,12 @@ impl Cards {
             name: page.name.clone().unwrap_or_else(|| name.into()),
             compared: compared(known),
             compared_text: text::compared(compared(known), name),
-            compare_button: if known.compared { "" } else { text::COMPARE_WORDS }.into(),
+            compare_button: text::compare_words(compared(known), known.chain).into(),
             card_has_proof: known.card.has_promise(),
             proposed_name: if proposes { proposed.into() } else { String::new() },
             proposed_name_text: if proposes { text::proposed_name(proposed) } else { String::new() },
             chain: known.chain,
-            chain_text: name_server(text::contact_chain(known.chain), own_node),
+            chain_text: text::contact_chain(known.chain, name, own_node),
             stopped: known.stopped,
             not_taken: known.refused,
             stopped_notice: if known.stopped { text::not_taken(known.refused, name, other_name) } else { NbkNotice::default() },
@@ -1211,6 +1261,7 @@ impl Cards {
                     .map_or_else(NbkNotice::default, |other| text::name_of_another(&other.name)),
             },
             question: text::contact_question(page.ask, name),
+            write_refused: if known.asks_for_card() { text::write_refused(name) } else { String::new() },
             other,
         }
     }

@@ -488,10 +488,10 @@ fn every_closed() -> Vec<NbkNote> {
         .map(|(n, why)| {
             let kind = NbkKind::Private { password: why == PasswordNeeded };
             let of = (n % 2 == 0).then(|| person(1, "Ana"));
-            let mut row = note(n, NbkFrom::NotOpen { notebook_of: of }, None, NbkByYou::Nothing, kind, "", block(231_400 - n));
-            row.closed = Some(why);
-            row.text = text::note_text(kind, row.closed, "");
-            row
+            let from = NbkFrom::NotOpen { notebook_of: of };
+            let NbkNote { closed, from_line, from_detail, .. } = NbkNote::closed_from(from.clone(), None, NbkByYou::Nothing, Some(why));
+            let text = text::note_text(kind, closed, "");
+            NbkNote { closed, from_line, from_detail, text, ..note(n, from, None, NbkByYou::Nothing, kind, "", block(231_400 - n)) }
         })
         .collect();
     for (n, kind, from) in [

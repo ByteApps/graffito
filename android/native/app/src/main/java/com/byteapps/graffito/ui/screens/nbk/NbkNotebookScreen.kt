@@ -18,14 +18,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,12 +50,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -97,10 +102,31 @@ import uniffi.graffito_shell.Route
  * is gone, also when the text goes first: the window would be open again before the frame without the text is on the screen.
  */
 @Composable
-fun NbkNotebookScreen(view: NbkView, dispatch: (Action) -> Unit, secureWindow: SecureWindow, onBack: () -> Unit, leaving: Boolean = false) =
+fun NbkNotebookScreen(view: NbkView, place: NbkListPlace, dispatch: (Action) -> Unit, secureWindow: SecureWindow, onBack: () -> Unit, leaving: Boolean = false) =
     NbkPage(view, leaving, secureWindow, mayStillShow = { mayStillShow(it, view) }, isPrivate = { it.showsPrivateText }) { drawn ->
-        NotebookPage(drawn, if (leaving) NOTHING_SENT else dispatch, if (leaving) ({}) else onBack)
+        NotebookPage(drawn, place, if (leaving) NOTHING_SENT else dispatch, if (leaving) ({}) else onBack, leaving)
     }
+
+/**
+ * How far the notes of the notebook [number] were scrolled when one was opened: its page is gone meanwhile, and comes back here. It is held above the
+ * pages, and has nothing of a note in it. The name of the notebook, which can stand over the list, is not counted: it comes only once the page
+ * is drawn.
+ */
+class NbkListPlace(private var number: UInt? = null, private var item: Int = 0, private var offset: Int = 0) {
+    fun keep(number: UInt, item: Int, offset: Int) { this.number = number; this.item = item; this.offset = offset }
+
+    fun forget() { number = null }
+
+    /** The first item in view and how much of it is above. */
+    fun of(number: UInt): Pair<Int, Int> = if (this.number == number) item to offset else 0 to 0
+
+    companion object {
+        val Saver = listSaver<NbkListPlace, Int>(
+            save = { listOf(it.number?.toInt() ?: -1, it.item, it.offset) },
+            restore = { (number, item, offset) -> NbkListPlace(number.takeIf { it >= 0 }?.toUInt(), item, offset) },
+        )
+    }
+}
 
 /**
  * Whether a page that is leaving may still draw [last], now that the shell has [live]. The shell's state decides: a lock,
@@ -120,11 +146,21 @@ internal fun mayStillShow(last: NbkView, live: NbkView): Boolean {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -> Unit) {
+private fun NotebookPage(view: NbkView, place: NbkListPlace, dispatch: (Action) -> Unit, onBack: () -> Unit, leaving: Boolean) {
     // Not a function: see [NbkWriteScreen].
     val send = { a: NbkAction -> dispatch(Action.Nbk(a)) }
     var menu by remember { mutableStateOf(false) }
     var titleCut by remember(view.name) { mutableStateOf(false) }
+    val notes = remember(view.number) { place.of(view.number) }.let { (item, offset) -> rememberLazyListState(item, offset) }
+    // Used once: after writing a note the page begins at the top again, where that note is.
+    if (!leaving) LaunchedEffect(view.number) { place.forget() }
+    val sendFromRow = { a: NbkAction ->
+        if (a is NbkAction.OpenNote) {
+            val first = notes.firstVisibleItemIndex - (if (titleCut) 1 else 0)
+            place.keep(view.number, first.coerceAtLeast(0), if (first < 0) 0 else notes.firstVisibleItemScrollOffset)
+        }
+        send(a)
+    }
     // What a question is about is fixed when it is asked, so the answer is about what was seen.
     val stillWaits = { asked: NbkWaiting -> view.waiting.any { it.id == asked.id } }
     var givingUp by rememberAskedAbout(stillWaits)
@@ -186,16 +222,16 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
         },
     ) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); send(NbkAction.Refresh) }, modifier = Modifier.fillMaxSize().padding(pad)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (canWrite) 104.dp else 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = notes, contentPadding = PaddingValues(bottom = if (canWrite) 104.dp else 24.dp)) {
                 if (titleCut) item("name") {
                     Text(view.name, Modifier.padding(horizontal = screenMargin(), vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
                 }
                 item("bitcoin") { BitcoinCard(view, offersAdd = view.canAddBitcoin && !blockAdds) { send(NbkAction.AddBitcoin) } }
                 if (!centred && !view.notice.isEmpty()) item("status") {
-                    NbkNoticeCard(view.notice, Ids.NBK_STATUS, wayOutTag(view.notice.wayOut, view.number), working) { wayOut(view.notice.wayOut) }
+                    Box(IN_A_LIST) { NbkNoticeCard(view.notice, Ids.NBK_STATUS, wayOutTag(view.notice.wayOut, view.number), working) { wayOut(view.notice.wayOut) } }
                 }
                 if (view.goneCards.isNotEmpty()) item("gone-cards") {
-                    NbkCardBox(view.goneCardsTitle) {
+                    NbkCardBox(view.goneCardsTitle, IN_A_LIST) {
                         NbkBody(view.goneCardsText)
                         for (card in view.goneCards) NbkBody(card.name.ifEmpty { "Contact card" })
                         val seen = view.goneCards.map { it.key }
@@ -204,7 +240,7 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                 }
                 if (view.missing.text.isNotEmpty()) item("missing") {
                     val missing = view.missing
-                    NbkCardBox(missing.title) {
+                    NbkCardBox(missing.title, IN_A_LIST) {
                         NbkBody(missing.text)
                         for (step in missing.stepLines) {
                             // Without a line Graffito no longer knows what it was.
@@ -222,7 +258,7 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                 }
                 itemsIndexed(view.waitsFor, key = { i, _ -> "waits-$i" }) { i, waits ->
                     val notice = waits.notice
-                    NbkNoticeCard(notice, Ids.nbkWaitsFor(i), wayOutTag(notice.wayOut, view.number)) { wayOut(notice.wayOut) }
+                    Box(IN_A_LIST) { NbkNoticeCard(notice, Ids.nbkWaitsFor(i), wayOutTag(notice.wayOut, view.number)) { wayOut(notice.wayOut) } }
                 }
                 itemsIndexed(view.waiting, key = { _, w -> "waiting-${w.id}" }) { _, waiting ->
                     WaitingCard(waiting, send) { givingUp = waiting }
@@ -231,7 +267,7 @@ private fun NotebookPage(view: NbkView, dispatch: (Action) -> Unit, onBack: () -
                     NbkNoticeBlock(block, Ids.NBK_STATUS, wayOutTag(block.wayOut, view.number), working) { wayOut(block.wayOut) }
                 }
                 itemsIndexed(view.notes, key = { i, n -> "note-$i-${n.id}" }) { _, note ->
-                    NoteRow(note, send)
+                    NoteRow(note, view.status !is NbkStatus.NotReadable, sendFromRow)
                     HorizontalDivider()
                 }
             }
@@ -296,7 +332,7 @@ internal fun PaidLines(paid: List<NbkPaid>) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WaitingCard(waiting: NbkWaiting, send: (NbkAction) -> Unit, onGiveUp: () -> Unit) {
-    NbkCardBox(waiting.whatLine, Modifier.testTag(Ids.nbkWaiting(waiting.id)), icon = {
+    NbkCardBox(waiting.whatLine, IN_A_LIST.testTag(Ids.nbkWaiting(waiting.id)), icon = {
         val line = with(LocalDensity.current) { MaterialTheme.typography.titleSmall.lineHeight.toDp() }
         Box(Modifier.height(line), contentAlignment = Alignment.Center) { NbkClock() }
     }) {
@@ -326,7 +362,7 @@ private fun LostSheet(view: NbkView, onClose: () -> Unit, onSeen: (List<String>)
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 if (title.isNotEmpty()) Text(title, Modifier.padding(horizontal = screenMargin(), vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-                for (lost in view.lost) NbkCardBox(lost.whatLine, Modifier.testTag(Ids.nbkLost(lost.id))) {
+                for (lost in view.lost) NbkCardBox(lost.whatLine, IN_A_LIST.testTag(Ids.nbkLost(lost.id))) {
                     PaidLines(lost.paid)
                     NbkBody(lost.text)
                 }
@@ -346,7 +382,7 @@ private fun LostSheet(view: NbkView, onClose: () -> Unit, onSeen: (List<String>)
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NoteRow(note: NbkNote, send: (NbkAction) -> Unit) {
+private fun NoteRow(note: NbkNote, readable: Boolean, send: (NbkAction) -> Unit) {
     val context = LocalContext.current
     val time = note.blockTime?.let {
         formatBlockTime(it, System.currentTimeMillis(), java.time.ZoneId.systemDefault(), android.text.format.DateFormat.is24HourFormat(context), java.util.Locale.getDefault())
@@ -358,7 +394,7 @@ private fun NoteRow(note: NbkNote, send: (NbkAction) -> Unit) {
             .padding(horizontal = screenMargin(), vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SenderPicture(note, send)
+        SenderPicture(note, readable, send)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 val label = MaterialTheme.typography.labelLarge
@@ -376,27 +412,35 @@ private fun NoteRow(note: NbkNote, send: (NbkAction) -> Unit) {
                 Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // Only what the from line does not say; the whole of it is on the note's page.
-            if (note.rowDetail.isNotEmpty()) NbkWarningLine(note.rowDetail)
+            if (note.rowDetail.isNotEmpty()) NbkWarningLine(note.rowDetail, if (namesAnotherCard(note)) Icons.Filled.Info else Icons.Filled.Warning)
         }
     } }
 }
 
-/** The round picture: it opens "About the sender" for a note of somebody else. */
+/**
+ * The round picture: it opens "About the sender" for a note of somebody else. The sheet is on the page of the note, so that is opened first. While
+ * nothing can be asked about the sender, the page alone says why.
+ */
 @Composable
-private fun SenderPicture(note: NbkNote, send: (NbkAction) -> Unit) {
-    val own = note.from is NbkFrom.Myself
+private fun SenderPicture(note: NbkNote, readable: Boolean, send: (NbkAction) -> Unit) {
+    val opens = if (note.from is NbkFrom.Myself) Modifier else Modifier.clickable(onClickLabel = "About the sender") {
+        send(NbkAction.OpenNote(note.id))
+        if (readable && hasASender(note)) send(NbkAction.AboutSender(note.id, true))
+    }.semantics { contentDescription = "About the sender" }.testTag(Ids.NBK_ABOUT_SENDER)
+    Box(Modifier.size(48.dp).then(opens), contentAlignment = Alignment.Center) { SenderCircle(note) }
+}
+
+/** A letter only for a sender who is proven. It says nothing: who it is stands beside it. */
+@Composable
+internal fun SenderCircle(note: NbkNote) {
     val from = note.from
-    val opens = if (own) Modifier else Modifier.clickable(onClickLabel = "About the sender") { send(NbkAction.AboutSender(note.id, true)) }
-        .semantics { contentDescription = "About the sender" }.testTag(Ids.NBK_ABOUT_SENDER)
-    Box(Modifier.size(48.dp).then(opens), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-            val tint = MaterialTheme.colorScheme.onPrimaryContainer
-            val initial = if (note.proven && from is NbkFrom.Contact) from.person.name.take(1).uppercase() else ""
-            if (initial.isNotEmpty()) Text(
-                // The picture does not grow with the font, so its letter is sized to it.
-                initial, color = tint, textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.titleMedium.let { it.copy(fontSize = it.fontSize / LocalDensity.current.fontScale, lineHeight = it.lineHeight / LocalDensity.current.fontScale) },
-            ) else Icon(if (own) Icons.Filled.Edit else Icons.Filled.Person, contentDescription = null, tint = tint)
-        }
+    Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        val tint = MaterialTheme.colorScheme.onPrimaryContainer
+        val initial = letterOf(note)
+        if (initial.isNotEmpty()) Text(
+            // The picture does not grow with the font, so its letter is sized to it.
+            initial, color = tint, textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.titleMedium.let { it.copy(fontSize = it.fontSize / LocalDensity.current.fontScale, lineHeight = it.lineHeight / LocalDensity.current.fontScale) },
+        ) else Icon(if (from is NbkFrom.Myself) Icons.Filled.Edit else Icons.Filled.Person, contentDescription = null, tint = tint)
     }
 }

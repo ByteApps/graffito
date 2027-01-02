@@ -326,8 +326,13 @@ fn every_doubt() -> Vec<Option<engine::NotSure>> {
     all.into_iter().map(Some).chain([None]).collect()
 }
 
+fn every_closed() -> [Option<NbkClosed>; 7] {
+    use NbkClosed::*;
+    [None, Some(Locked), Some(PasswordNeeded), Some(NoPairKeyYet), Some(Damaged), Some(NotForUs), Some(NotYet)]
+}
+
 /// What stands before a name that is not proven. Each says so by itself, without what follows.
-const DOUBTS: [&str; 5] = ["Not proven yet: ", "Not proven: ", "Says it’s from ", "Verified by you: ", "Picked by you: "];
+const DOUBTS: [&str; 6] = ["Not proven yet: ", "Not checked yet: ", "Not proven: ", "Says it’s from ", "Verified by you: ", "Picked by you: "];
 
 /// All combinations: only a proven sender begins like one, any other name comes after the doubt
 /// (so a row that is cut off still has it), and there is a reason under it.
@@ -338,37 +343,53 @@ fn a_name_that_is_not_proven_comes_after_the_doubt() {
     for sender in every_sender() {
         for why in every_doubt() {
             for by_you in [NbkByYou::Nothing, NbkByYou::Verified, NbkByYou::Picked { person: person(2) }] {
-                let n = NbkNote::sent_by(from(&sender, person), why.map(not_sure), by_you.clone());
-                let case = format!("{sender:?} {why:?} {by_you:?}: {:?}, {:?}", n.from_line, n.from_detail);
-                let proven = matches!(sender, engine::Sender::Contact { .. }) && why.is_none();
-                // The row: only what the line above it does not say, and never instead of its doubt.
-                let other_card = matches!(sender, engine::Sender::Contact { by: engine::By::Chain { names_another_card: true }, .. });
-                let adds = matches!(why, Some(
-                    engine::NotSure::ServerContradictsItself | engine::NotSure::ChainBroken | engine::NotSure::ChainEnded
-                    | engine::NotSure::SeveralContacts
-                ));
-                assert_eq!(!n.row_detail.is_empty(), other_card || adds, "{case}: {:?}", n.row_detail);
-                assert!(n.from_detail.contains(&n.row_detail), "{case}: the page of the note says less");
-                assert_eq!(n.row_detail.contains("Ana") || n.row_detail.contains("Ben"), other_card, "{case}: a name");
-                assert_eq!(n.proven, proven, "{case}");
-                assert_eq!(n.from_line.starts_with("From"), proven, "{case}");
-                if let Some(why) = why {
-                    let reason = text::from_detail(&NbkFrom::Unknown, Some(not_sure(why)), &NbkByYou::Nothing);
-                    assert!(!reason.is_empty() && n.from_detail.ends_with(&reason), "{case}: the reason");
-                }
-                if proven {
-                    assert_eq!(n.from_line, "From Ana", "{case}");
-                    *seen.entry("proven").or_default() += 1;
-                } else if sender == engine::Sender::Myself {
-                    assert_eq!(n.from_line, "You", "{case}");
-                } else if n.from_line != "Unknown sender" {
-                    let doubt = DOUBTS.iter().find(|d| n.from_line.starts_with(**d)).unwrap_or_else(|| panic!("{case}"));
-                    let name = n.from_line.strip_prefix(doubt).unwrap();
-                    assert!(name.starts_with(if *doubt == "Picked by you: " { "Ben" } else { "Ana" }), "{case}");
-                    assert!(!n.from_detail.is_empty(), "{case}: no reason");
-                    *seen.entry(doubt).or_default() += 1;
-                } else {
-                    assert!(!n.from_detail.contains("Ana") && !n.from_detail.contains("Ben"), "{case}");
+                for closed in every_closed() {
+                    let n = NbkNote::closed_from(from(&sender, person), why.map(not_sure), by_you.clone(), closed);
+                    let case = format!("{sender:?} {why:?} {by_you:?} {closed:?}: {:?}, {:?}", n.from_line, n.from_detail);
+                    let proven = matches!(sender, engine::Sender::Contact { .. }) && why.is_none();
+                    // The row: only what the line above it does not say, and never instead of its doubt.
+                    let other_card = matches!(sender, engine::Sender::Contact { by: engine::By::Chain { names_another_card: true }, .. });
+                    let adds = matches!(why, Some(
+                        engine::NotSure::ServerContradictsItself | engine::NotSure::ChainBroken | engine::NotSure::ChainEnded
+                        | engine::NotSure::SeveralContacts
+                    ));
+                    assert_eq!(!n.row_detail.is_empty(), other_card || adds, "{case}: {:?}", n.row_detail);
+                    assert!(n.from_detail.contains(&n.row_detail), "{case}: the page of the note says less");
+                    assert_eq!(n.row_detail.contains("Ana") || n.row_detail.contains("Ben"), other_card, "{case}: a name");
+                    assert_eq!(n.proven, proven, "{case}");
+                    // "It is checked when it is open": only while it is closed, and can be opened.
+                    let opens = !matches!(closed, None | Some(NbkClosed::Damaged | NbkClosed::NotForUs));
+                    let later = matches!(sender, engine::Sender::NotOpen { notebook_of: Some(_) }) && why.is_none() && opens
+                        && !matches!(by_you, NbkByYou::Picked { .. });
+                    assert_eq!(n.from_line.starts_with("Not checked yet: "), later, "{case}");
+                    assert_eq!(n.from_detail.contains("is checked when the note is open"), later, "{case}");
+                    // And "open it" only where that can be done.
+                    if matches!(sender, engine::Sender::NotOpen { .. }) && closed.is_some() {
+                        let (title, said) = crate::copy::notebooks_cards::sender(&n, NbkCompared::NoContact);
+                        assert_eq!(title, if opens { "Not open yet" } else { "Cannot be opened" }, "{case}");
+                        assert_eq!(said.contains("cannot be read"), !opens, "{case}: {said}");
+                        assert!(opens || !said.contains("Open the note") && !said.contains("when the note is open"), "{case}: {said}");
+                        assert!(said.starts_with(&n.from_detail), "{case}: {said}");
+                    }
+                    assert_eq!(n.from_line.starts_with("From"), proven, "{case}");
+                    if let Some(why) = why {
+                        let reason = text::from_detail(&NbkFrom::Unknown, Some(not_sure(why)), &NbkByYou::Nothing, closed);
+                        assert!(!reason.is_empty() && n.from_detail.ends_with(&reason), "{case}: the reason");
+                    }
+                    if proven {
+                        assert_eq!(n.from_line, "From Ana", "{case}");
+                        *seen.entry("proven").or_default() += 1;
+                    } else if sender == engine::Sender::Myself {
+                        assert_eq!(n.from_line, "You", "{case}");
+                    } else if n.from_line != "Unknown sender" {
+                        let doubt = DOUBTS.iter().find(|d| n.from_line.starts_with(**d)).unwrap_or_else(|| panic!("{case}"));
+                        let name = n.from_line.strip_prefix(doubt).unwrap();
+                        assert!(name.starts_with(if *doubt == "Picked by you: " { "Ben" } else { "Ana" }), "{case}");
+                        assert!(!n.from_detail.is_empty(), "{case}: no reason");
+                        *seen.entry(doubt).or_default() += 1;
+                    } else {
+                        assert!(!n.from_detail.contains("Ana") && !n.from_detail.contains("Ben"), "{case}");
+                    }
                 }
             }
         }

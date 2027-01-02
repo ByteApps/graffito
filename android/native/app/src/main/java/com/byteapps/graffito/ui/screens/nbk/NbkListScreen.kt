@@ -146,7 +146,7 @@ fun NbkListScreen(status: String, view: NbkListView, dispatch: (Action) -> Unit)
                 if (!notice.isEmpty()) item("notice") {
                     val button = { wayOutAction(notice.wayOut, null)?.let(dispatch); Unit }
                     if (view.rows.isEmpty()) NbkNoticeBlock(notice, Ids.NBK_STATUS, wayOutTag(notice.wayOut, null), busy, button)
-                    else NbkNoticeCard(notice, Ids.NBK_STATUS, wayOutTag(notice.wayOut, null), busy, button)
+                    else Box(IN_A_LIST) { NbkNoticeCard(notice, Ids.NBK_STATUS, wayOutTag(notice.wayOut, null), busy, button) }
                 }
                 val none = if (view.rows.isEmpty()) view.emptyText else if (rows.isEmpty()) "No notebook matches that search." else ""
                 if (none.isNotEmpty()) item("empty") {

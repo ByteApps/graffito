@@ -44,6 +44,8 @@ pub(in crate::app) struct Facts {
     /// What was lost and the owner was told of. It is on no page any more, and it may still
     /// arrive: they are asked before each new note.
     pub told_lost: Vec<Txid>,
+    /// Of all that was lost, told or not, what only moved bitcoin inside the notebook.
+    pub lost_moves: BTreeSet<Txid>,
     /// The own transactions that the server has, each by its very id.
     pub there: BTreeSet<String>,
     /// The private notes that a refresh got to, open or not, also the hidden ones. `None`: there was no
@@ -61,6 +63,7 @@ pub(in crate::app) struct FromBook {
     proof: NbkSenderProof,
     own_card: Option<(bool, String)>,
     told_lost: Vec<Txid>,
+    lost_moves: BTreeSet<Txid>,
     there: BTreeSet<String>,
 }
 
@@ -318,13 +321,13 @@ fn note(row: &engine::NoteRow, scan: &NotebookScan, opened: Option<&str>) -> Nbk
         block_time: scan.transactions.get(&row.txid).filter(|tx| tx.height.is_some()).and_then(|tx| tx.time),
         place,
         place_line: text::place_line(place),
-        ..NbkNote::sent_by(from(&row.sender), row.not_sure.map(not_sure), by_you)
+        ..NbkNote::closed_from(from(&row.sender), row.not_sure.map(not_sure), by_you, why)
     }
 }
 
 /// All that is said of its sender, in a note that is there: the seven fields of [`NbkNote::sent_by`].
 pub(in crate::app) fn set_sender(note: &mut NbkNote, from: NbkFrom, not_sure: Option<NbkNotSure>, by_you: NbkByYou) {
-    let NbkNote { from, not_sure, by_you, proven, from_line, from_detail, row_detail, .. } = NbkNote::sent_by(from, not_sure, by_you);
+    let NbkNote { from, not_sure, by_you, proven, from_line, from_detail, row_detail, .. } = NbkNote::closed_from(from, not_sure, by_you, note.closed);
     (note.from, note.not_sure, note.by_you, note.proven) = (from, not_sure, by_you, proven);
     (note.from_line, note.from_detail, note.row_detail) = (from_line, from_detail, row_detail);
 }
@@ -408,6 +411,7 @@ impl FromBook {
         let newest = book.journal().last().filter(|entry| is_note(entry.meant()) && waits(&entry.txid()));
         let faster = newest.map(store::Entry::txid);
         let whom = |e: &store::Entry| paid(e.transaction(), e.change_index(), notebook, is_own);
+        let only_moves = |e: &&store::Entry| e.meant() == store::SentAs::Payment && whom(e).is_empty();
         let lost = |l: &store::Lost| {
             let (what, why) = (sent(l.entry.meant()), why_lost(l.why));
             let what_line = text::sent_line(what).into();
@@ -467,6 +471,7 @@ impl FromBook {
         FromBook {
             there: seen.map(|(id, _)| *id).chain(known).map(|id| id_text(&id)).collect(),
             told_lost: told_lost(book),
+            lost_moves: book.lost().iter().map(|l| &l.entry).filter(only_moves).map(store::Entry::txid).collect(),
             waiting: book.journal().iter().rev().map(waiting).collect(),
             lost: book.lost().iter().filter(|l| !l.is_told()).map(lost).collect(),
             gone_cards: book.gone_cards().map(|gone| card(gone.card, Some((gone.number, &gone.name)))).collect(),
@@ -600,6 +605,9 @@ impl Facts {
             if let (Ok(_), NbkFrom::NotOpen { notebook_of }) = (&what, &note.from) {
                 let from = notebook_of.clone().map_or(NbkFrom::Unknown, |person| NbkFrom::NotebookOf { person });
                 set_sender(note, from, Some(NbkNotSure::NotChecked), NbkByYou::Nothing);
+            } else if what.is_err() {
+                // What is said of the sender depends on why it is closed: for some it is never checked.
+                set_sender(note, note.from.clone(), note.not_sure, note.by_you.clone());
             }
         }
         self.page.set_notes(notes);
@@ -616,9 +624,10 @@ impl Facts {
         let page = &mut self.page;
         let (title, text) = if from_book.gone_cards.is_empty() { ("", "") } else { (text::GONE_CARDS_TITLE, text::GONE_CARDS) };
         (page.gone_cards_title, page.gone_cards_text) = (title.into(), text.into());
-        let FromBook { waiting, lost, gone_cards, missing, told_lost, there, proof, own_card } = from_book;
+        let FromBook { waiting, lost, gone_cards, missing, told_lost, lost_moves, there, proof, own_card } = from_book;
         (page.waiting, page.lost, page.gone_cards, page.missing) = (waiting, lost, gone_cards, missing);
-        (self.told_lost, self.there, self.proof, self.own_card) = (told_lost, there, proof, own_card);
+        (self.told_lost, self.lost_moves, self.there) = (told_lost, lost_moves, there);
+        (self.proof, self.own_card) = (proof, own_card);
     }
 
     pub fn name(&mut self, name: &str, archived: bool) {
