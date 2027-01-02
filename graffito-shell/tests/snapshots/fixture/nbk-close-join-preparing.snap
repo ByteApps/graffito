@@ -1801,7 +1801,7 @@ Views {
         waiting_text: "",
         arriving_text: "Bitcoin that arrives while you close it stays in this notebook.",
         contacts_text: "Your contacts will see that this notebook was closed. To get private notes again, give them the card of another notebook.",
-        review_button: "Preparing…",
+        review_button: "Review",
         can_review: false,
         refused: Some(
             JoinFirst,

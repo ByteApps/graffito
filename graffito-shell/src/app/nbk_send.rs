@@ -285,9 +285,7 @@ impl Open {
         }
         // Over: it is dropped here, with what was signed.
         let mut vault = self.vault()?;
-        vault.held.insert(number, held);
-        vault.out.remove(&number);
-        self.back.notify_all();
+        self.puts_back(&mut vault, number, held);
         done
     }
 

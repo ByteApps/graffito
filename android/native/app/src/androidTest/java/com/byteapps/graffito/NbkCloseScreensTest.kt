@@ -133,6 +133,8 @@ class NbkCloseScreensTest : NbkLargeFontTest() {
             val c = launch("nbk-close-$name").cards.close
             rule.onNode(tag(Ids.NBK_REVIEW_CLOSE) and hasText(c.reviewButton)).assertIsNotEnabled()
             rule.onNode(tag(Ids.NBK_REFUSED) and hasText(line)).assertIsDisplayed()
+            assertEquals("$name: said twice", 1, rule.onAllNodes(hasText(line), useUnmergedTree = true).fetchSemanticsNodes().size)
+            assertEquals(name, "Review", c.reviewButton)
             assertEquals("$name: the way back instead of the work", 0, s.count(Ids.NBK_GO_BACK))
         }
         val locked = launch("nbk-close-locked")

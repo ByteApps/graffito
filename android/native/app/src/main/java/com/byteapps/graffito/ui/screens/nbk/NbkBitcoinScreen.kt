@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -100,7 +102,7 @@ private fun Total(line: String) {
 @Composable
 private fun Amount(line: String, style: TextStyle, amountStyle: TextStyle, modifier: Modifier = Modifier, after: String = "") {
     val at = line.lastIndexOf(": ")
-    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (at > 0) Text(line.substring(0, at + 1), style = style)
         // One piece also where it is wider than the page at its own size: smaller then, never cut or broken.
         val size = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = amountStyle.fontSize, stepSize = 0.5.sp)
@@ -109,13 +111,15 @@ private fun Amount(line: String, style: TextStyle, amountStyle: TextStyle, modif
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun BitcoinRow(row: NbkBitcoinRow, onOpen: () -> Unit) {
     val style = MaterialTheme.typography.bodyMedium
     ListItem(
-        headlineContent = { Text(row.name, style = MaterialTheme.typography.bodyLarge.forNames()) },
         supportingContent = { Amount(row.line, style, style, after = if (row.archived) "· Archived" else "") },
         trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+        // At the largest font the amount has a line of its own, and the arrow stays in the middle.
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.clickable(onClick = onOpen).padding(horizontal = rowInset()).heightIn(min = 56.dp).testTag(Ids.nbkBitcoinRow(row.number)),
-    )
+    ) { Text(row.name, style = MaterialTheme.typography.bodyLarge.forNames()) }
 }

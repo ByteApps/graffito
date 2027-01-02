@@ -360,7 +360,8 @@ impl State {
             waiting_text: text::close_waiting(said.and_then(|said| said.being_spent)),
             arriving_text: text::CLOSE_ARRIVING.into(),
             contacts_text: text::CLOSE_CONTACTS.into(),
-            review_button: if making { PREPARING } else { text::REVIEW }.into(),
+            // Also while it is made: the page says that beside the button.
+            review_button: text::REVIEW.into(),
             can_review,
             refused_notice: notice_names_server(notice, own_node),
             refused_short: name_server(&short, own_node),

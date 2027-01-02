@@ -230,6 +230,8 @@ pub(in crate::app) enum News {
     Opened(Result<(Vec<Facts>, NbkStatus), NbkStatus>),
     Looking(u32, NbkStatus),
     Seen(Box<Facts>),
+    /// [`Facts::lacking`], when a notebook that was out at the last look is back.
+    Lacking(BTreeSet<u32>),
     Failed(u32, NbkStatus),
     /// There are more notebooks, and the search stopped at [`NEW_ONES`].
     More,
@@ -570,6 +572,8 @@ struct Vault {
     held: BTreeMap<u32, Box<Held>>,
     /// Those that a job has taken out ([`Open::take`]).
     out: BTreeSet<u32>,
+    /// [`Self::lacking`] was asked for while one was out. It is said again when all are back.
+    owes_lacking: bool,
 }
 
 /// Whether the notebooks are still open: for [`Open`] and for the gate of its files.
@@ -1208,9 +1212,7 @@ impl Open {
             taken = Ok(Taken::Again { whole: false });
         }
         let mut vault = self.vault()?;
-        vault.held.insert(number, held);
-        vault.out.remove(&number);
-        self.back.notify_all();
+        self.puts_back(&mut vault, number, held);
         Ok(match taken? {
             Taken::Done(mut facts) => {
                 // It can have another name by now.
@@ -1223,6 +1225,16 @@ impl Open {
             }
             Taken::Again { whole } => Taken::Again { whole },
         })
+    }
+
+    /// After [`Self::take`] or [`Self::outside`] took it out.
+    fn puts_back(&self, vault: &mut Vault, number: u32, held: Box<Held>) {
+        vault.held.insert(number, held);
+        vault.out.remove(&number);
+        self.back.notify_all();
+        if vault.owes_lacking && vault.out.is_empty() {
+            self.say(News::Lacking(vault.lacking()));
+        }
     }
 
     fn take_into(
@@ -1436,7 +1448,14 @@ fn touches(scan: &NotebookScan, tx: &ParsedTx) -> bool {
 impl Vault {
     /// The notebooks whose last answer lacks a transaction of theirs that another one here has, or has given to a
     /// server: the server showed it only later, or not yet. What they have is not sure then.
-    fn lacking(&self) -> BTreeSet<u32> {
+    ///
+    /// One that is out can lack something, and can have what another one lacks. So all count as lacking until it is
+    /// back: [`Open::puts_back`] says it again then.
+    fn lacking(&mut self) -> BTreeSet<u32> {
+        self.owes_lacking = !self.out.is_empty();
+        if self.owes_lacking {
+            return self.held.keys().chain(&self.out).copied().collect();
+        }
         let scans: Vec<_> = self.held.iter().filter_map(|(number, held)| Some((*number, held.scan.as_ref()?))).collect();
         let mut lacking = BTreeSet::new();
         for (number, held) in &self.held {
@@ -1741,6 +1760,15 @@ impl Open {
     pub fn is_of_another_than_0(&self, card: &Card, out: u32) -> (bool, bool) {
         let meanwhile = self.outside(out, |_| Ok(self.is_of_another(0, card)));
         (self.is_of_another(0, card), meanwhile.unwrap_or_else(|_| panic!("there is no such notebook")))
+    }
+
+    /// `meanwhile` runs while a job has notebook `number` out.
+    pub fn while_out(&self, number: u32, meanwhile: impl FnOnce()) {
+        let done = self.outside(number, |_| {
+            meanwhile();
+            Ok(())
+        });
+        assert!(done.is_ok());
     }
 
     /// What the setting of the sender proof will do.

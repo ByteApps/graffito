@@ -677,6 +677,7 @@ impl State {
                     row.looking = Some(status);
                 }
             }
+            News::Lacking(lacking) => nbk.lacking = lacking,
             News::Seen(mut facts) => {
                 if let Some(lacking) = facts.lacking.take() {
                     nbk.lacking = lacking;

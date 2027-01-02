@@ -411,7 +411,7 @@ fn a_review_of_an_end_is_dropped_when_it_is_left() {
     nothing_was_done(&c);
     // It is being made while the owner chooses another one.
     c.app.tap(NbkAction::ReviewClose);
-    assert!(!c.cl().can_review);
+    assert_eq!((c.cl().can_review, c.cl().review_button.as_str()), (false, "Review"), "that it is made is said beside the button");
     c.app.tap(NbkAction::CloseToNotebook(1));
     c.until("all is done", Case::still);
     assert_eq!((c.on(), c.cl().can_review), (Route::NbkClose, true));
@@ -1540,6 +1540,52 @@ fn a_notebook_that_lacks_what_another_one_paid_it_is_not_sure() {
     c.is_not_sure(1);
     c.does(NbkAction::AllBitcoin);
     c.has_the_sum(paid_out(&sent));
+}
+
+impl Case {
+    /// Only notebook `number` is looked at, while a job has `out` out. Nothing is sure until that one is back.
+    fn looks_while_out(&mut self, number: u32, out: u32) {
+        let open = self.open();
+        open.while_out(out, || {
+            self.does(NbkAction::Open(number));
+            self.does(NbkAction::Refresh);
+            assert_eq!(self.sure(), [(0, false), (1, false)], "{out} is out");
+        });
+        let asked = self.server.asked();
+        self.until("it is back", Case::still);
+        assert_eq!(self.server.asked(), asked, "no server is needed for that");
+    }
+}
+
+/// The same while a job has one of the two out: neither what that one lacks nor what it has against the other
+/// is forgotten.
+#[test]
+fn a_notebook_that_is_out_does_not_become_sure() {
+    let mut c = one_is_empty();
+    c.server.takes(Takes::Pretends);
+    let sent = c.closes_from_the_bitcoin_page();
+    c.goes_home();
+    c.does(NbkAction::AllBitcoin);
+    c.is_not_sure(1);
+    // Only the book of 0 has what 1 lacks.
+    c.looks_while_out(1, 0);
+    c.is_not_sure(1);
+    c.server.has(sent.clone(), None);
+    c.looks_while_out(0, 1);
+    assert_eq!(c.sure(), [(0, true), (1, false)]);
+    c.does(NbkAction::AllBitcoin);
+    c.has_the_sum(paid_out(&sent));
+}
+
+/// If nobody lacks anything, all are sure again as soon as it is back.
+#[test]
+fn a_notebook_that_was_out_is_sure_again() {
+    for (number, out) in [(0, 1), (1, 0)] {
+        let mut c = one_is_empty();
+        c.looks_while_out(number, out);
+        assert_eq!(c.sure(), [(0, true), (1, true)]);
+        c.has_the_sum(HAS);
+    }
 }
 
 /// The app is left while it is sent, and the answer to it comes after the unlock.

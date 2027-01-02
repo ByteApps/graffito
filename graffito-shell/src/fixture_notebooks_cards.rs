@@ -667,7 +667,7 @@ fn close_state(name: &str) -> NbkCloseView {
             c
         }
         "join-first" => NbkCloseView { can_review: true, ..close_refused(letters, NbkRefused::JoinFirst) },
-        "join-preparing" => NbkCloseView { review_button: write_text::PREPARING.into(), ..close_refused(letters, NbkRefused::JoinFirst) },
+        "join-preparing" => close_refused(letters, NbkRefused::JoinFirst),
         "wait-for-a-block" => close_refused(letters, NbkRefused::WaitForABlock),
         "search-first" => close_refused(letters, NbkRefused::SearchFirst),
         "server-missing" => NbkCloseView { can_review: true, ..close_refused(letters, NbkRefused::ServerMissing) },
@@ -682,7 +682,7 @@ fn close_state(name: &str) -> NbkCloseView {
         // The name is typed on the page of the notebook, so there is no button here.
         "waits" => close_refused(letters, NbkRefused::NotebookWaits { why: NbkWhy::CardNameNeeded }),
         "pay-again" => NbkCloseView { can_review: false, pay_again: write_text::question(NbkAsk::PayAgain, &[]), ..close(letters) },
-        "preparing" => NbkCloseView { can_review: false, review_button: write_text::PREPARING.into(), ..close(letters) },
+        "preparing" => NbkCloseView { can_review: false, ..close(letters) },
         // The server was asked what it would cost, and has not answered.
         "estimating" => NbkCloseView { refused: None, refused_notice: NbkNotice::default(), refused_short: String::new(), ..close_refused(letters, NbkRefused::NobodyChosen) },
         // There is no other notebook that could take it.
