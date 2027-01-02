@@ -1755,7 +1755,7 @@ Views {
         name: "Diary",
         title: "Close “Diary”?",
         intro: "Its bitcoin moves out and the notebook is closed. Your notes stay on Bitcoin, and you can still read them.",
-        to: NotChosen,
+        to: Address,
         notebooks: [],
         fields: Typing,
         address: <redacted, 0 bytes>,
@@ -1795,7 +1795,7 @@ Views {
         refused: Some(
             NobodyChosen,
         ),
-        refused_short: "Choose where the bitcoin goes.",
+        refused_short: "Paste or type the address first.",
         pay_again: NbkQuestion {
             ask: Nothing,
             title: "",

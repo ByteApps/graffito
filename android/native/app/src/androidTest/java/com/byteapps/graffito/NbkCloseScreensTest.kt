@@ -26,6 +26,7 @@ import uniffi.graffito_shell.NbkAction
 import uniffi.graffito_shell.NbkAnswer
 import uniffi.graffito_shell.NbkAsk
 import uniffi.graffito_shell.NbkWayOut
+import uniffi.graffito_shell.ShellTab
 import uniffi.graffito_shell.UiAction
 
 /** "Close notebook" and "Bitcoin" at the largest font: what is shown of a sum, what each button sends, and that what is typed stays in memory. */
@@ -100,7 +101,7 @@ class NbkCloseScreensTest : NbkLargeFontTest() {
     /** Whatever blocks it: the button is off, beside it stands what to do, and the notice has the way out. */
     @Test fun whatBlocksClosingIsSaid() {
         for ((name, want) in listOf(
-            "not-chosen" to null, "only-address" to null, "nothing-known" to null,
+            "not-chosen" to null, "nothing-known" to null, "only-address" to null,
             "wait-for-a-block" to NbkAction.Refresh, "no-bitcoin" to NbkAction.Refresh, "search-first" to NbkAction.SearchAgain(0u),
         )) {
             val c = launch("nbk-close-$name").cards.close
@@ -115,6 +116,7 @@ class NbkCloseScreensTest : NbkLargeFontTest() {
         val waits = launch("nbk-close-waits").cards.close
         has(waits.refusedNotice.title); has(waits.refusedNotice.text); has(waits.refusedShort)
         assertEquals(0, rule.onAllNodes(tag(Ids.NBK_REVIEW_CLOSE)).fetchSemanticsNodes().size)
+        assertEquals("a choice that changes nothing", 0, s.count(Ids.NBK_COST) + s.count(Ids.NBK_CLOSE_TO_ADDRESS) + s.count(Ids.nbkCloseTo(1u)))
         s.tapSending(tag(Ids.NBK_GO_BACK), back)
         // These can be tried all the same: the review is of the step that comes first, or what failed is over by now.
         for (name in listOf("join-first", "server-missing")) {
@@ -122,11 +124,16 @@ class NbkCloseScreensTest : NbkLargeFontTest() {
             has(c.refusedShort)
             s.tap(tag(Ids.NBK_REVIEW_CLOSE), NbkAction.ReviewClose)
         }
+        // With one choice it is made, and its field is there.
+        launch("nbk-close-only-address")
+        node(Ids.NBK_CLOSE_TO_ADDRESS).assertIsSelected()
+        assertEquals("", inField())
         // While the shell works nothing is missing, and the button is off.
-        for (name in listOf("preparing", "estimating")) {
+        for ((name, line) in listOf("preparing" to "Preparing…", "join-preparing" to "Preparing…", "estimating" to "Asking what closing costs…")) {
             val c = launch("nbk-close-$name").cards.close
-            assertEquals(name, "", c.refusedShort)
             rule.onNode(tag(Ids.NBK_REVIEW_CLOSE) and hasText(c.reviewButton)).assertIsNotEnabled()
+            rule.onNode(tag(Ids.NBK_REFUSED) and hasText(line)).assertIsDisplayed()
+            assertEquals("$name: the way back instead of the work", 0, s.count(Ids.NBK_GO_BACK))
         }
         val locked = launch("nbk-close-locked")
         assertEquals(0, s.count(Ids.NBK_REVIEW_CLOSE) + s.count(Ids.NBK_COST))
@@ -191,6 +198,16 @@ class NbkCloseScreensTest : NbkLargeFontTest() {
         }
     }
 
+    /** The app is left: the field is empty before a lock is heard of. */
+    @Test fun leavingTheAppEmptiesTheField() {
+        launch(s.fixture("nbk-close-address").close { it.copy(address = RedactedSecret("")) })
+        node(Ids.NBK_CLOSE_ADDRESS).performTextInput(phrase)
+        assertEquals("it was typed", phrase, inField())
+        s.leaveTheApp()
+        assertEquals("", inField())
+        hasNot(phrase)
+    }
+
     /** Kept out of screenshots and of autofill whatever was chosen: a key can be pasted into it. */
     @Test fun closingIsSecret() {
         for (name in listOf("nbk-close", "nbk-close-address", "nbk-close-locked")) {
@@ -220,9 +237,10 @@ class NbkCloseScreensTest : NbkLargeFontTest() {
 
     /** Where something is not known there is no sum: that is said, with why, and with what helps. */
     @Test fun anUnknownSumIsSaid() {
+        val settings = Action.Ui(UiAction.SelectTab(ShellTab.SETTINGS))
         for ((name, want) in listOf(
-            "not-known" to NbkAction.AllBitcoin, "unreachable" to NbkAction.AllBitcoin, "not-asked" to NbkAction.AllBitcoin,
-            "more" to NbkAction.LookFurther, "locked" to NbkAction.Unlock, "searching" to null, "first-search" to null, "end-not-seen" to null, "none-found" to null,
+            "not-known" to Action.Nbk(NbkAction.AllBitcoin), "unreachable" to Action.Nbk(NbkAction.AllBitcoin), "not-asked" to Action.Nbk(NbkAction.AllBitcoin),
+            "more" to Action.Nbk(NbkAction.LookFurther), "locked" to Action.Nbk(NbkAction.Unlock), "searching" to null, "first-search" to null, "end-not-seen" to settings, "none-found" to settings,
         )) {
             val b = launch("nbk-bitcoin-$name").cards.bitcoin
             assertEquals(name, null, b.total)
@@ -230,7 +248,7 @@ class NbkCloseScreensTest : NbkLargeFontTest() {
             hasNot("No notebooks yet")
             s.reach(tag(Ids.NBK_STATUS))
             has(b.notice.title); has(b.notice.text)
-            if (want == null) assertEquals(name, "", b.notice.button) else s.tap(hasText(b.notice.button), want)
+            if (want == null) assertEquals(name, "", b.notice.button) else s.tapSending(hasText(b.notice.button), want)
             for (row in b.rows) {
                 s.reach(tag(Ids.nbkBitcoinRow(row.number)))
                 assertTrue("$name: ${row.line}", row.isSure || row.line == "Not known yet" || row.line.startsWith("Last seen: "))

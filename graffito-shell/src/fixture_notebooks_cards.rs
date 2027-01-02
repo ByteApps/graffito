@@ -41,7 +41,7 @@ pub(crate) const STATES: &[&str] = &[
     "nbk-note-page-opened", "nbk-note-page-closed-again",
     "nbk-close-not-chosen", "nbk-close-address", "nbk-close-bad-address", "nbk-close-waiting", "nbk-close-join-first",
     "nbk-close-wait-for-a-block", "nbk-close-search-first", "nbk-close-locked",
-    "nbk-close-pay-again", "nbk-close-preparing", "nbk-close-estimating", "nbk-close-only-address",
+    "nbk-close-pay-again", "nbk-close-preparing", "nbk-close-join-preparing", "nbk-close-estimating", "nbk-close-only-address",
     "nbk-close-server-missing", "nbk-close-no-bitcoin", "nbk-close-waits", "nbk-close-nothing-known",
     "nbk-close-long",
 
@@ -610,7 +610,7 @@ fn close(to: NbkCloseTo) -> NbkCloseView {
             text::sum_line(NbkSum::StaysBehind, left),
             text::sum_line(NbkSum::Arrives, arrives),
         ],
-        stays: stays(&[(294, small), (294, small)], &text::close_stays(2, 588)),
+        stays: closing_stays(&[(294, small), (294, small)]),
         stays_detail: text::close_stays_detail(&stays(&[(294, small)], "")),
         arriving_text: text::CLOSE_ARRIVING.into(),
         contacts_text: text::CLOSE_CONTACTS.into(),
@@ -622,6 +622,11 @@ fn close(to: NbkCloseTo) -> NbkCloseView {
         c.address = A5.into();
     }
     c
+}
+
+fn closing_stays(coins: &[(u64, NbkWhyStays)]) -> NbkStays {
+    let all = stays(coins, "");
+    NbkStays { text: text::close_stays(&all.coins, all.sats), ..all }
 }
 
 /// Nothing is known of what closing would do, but what it holds.
@@ -652,19 +657,28 @@ fn close_state(name: &str) -> NbkCloseView {
         "bad-address" => NbkCloseView { address: "bcrt1qnot-an-address".into(), ..close_refused(NbkCloseTo::Address, NbkRefused::Recipients) },
         "waiting" => {
             let mut c = close(letters);
-            // 24,300 = 1,300 fee + 588 too small + 4,000 tied up + what arrives.
-            c.arrives = Some(18_412);
+            // What is tied up is not counted in the notebook, as on its page: 20,300 = 1,300 fee + 588 too small + what arrives.
+            (c.in_notebook, c.arrives) = (Some(20_300), Some(18_412));
+            c.lines[0] = text::sum_line(NbkSum::InNotebook, c.in_notebook);
             *c.lines.last_mut().unwrap() = text::sum_line(NbkSum::Arrives, c.arrives);
             let all = [(294, NbkWhyStays::TooSmall), (294, NbkWhyStays::TooSmall), (4_000, NbkWhyStays::BeingSpent)];
-            c.stays = stays(&all, &text::close_stays(2, 588));
+            c.stays = closing_stays(&all);
             c.waiting_text = text::close_waiting(Some(4_000));
             c
         }
         "join-first" => NbkCloseView { can_review: true, ..close_refused(letters, NbkRefused::JoinFirst) },
+        "join-preparing" => NbkCloseView { review_button: write_text::PREPARING.into(), ..close_refused(letters, NbkRefused::JoinFirst) },
         "wait-for-a-block" => close_refused(letters, NbkRefused::WaitForABlock),
         "search-first" => close_refused(letters, NbkRefused::SearchFirst),
         "server-missing" => NbkCloseView { can_review: true, ..close_refused(letters, NbkRefused::ServerMissing) },
-        "no-bitcoin" => close_refused(letters, NbkRefused::NoBitcoin),
+        "no-bitcoin" => {
+            let mut c = close_refused(letters, NbkRefused::NotEnoughBitcoin);
+            c.in_notebook = Some(600);
+            c.lines[0] = text::sum_line(NbkSum::InNotebook, c.in_notebook);
+            let (notice, short) = text::close_too_little(&NbkRefused::NotEnoughBitcoin, c.in_notebook, false).expect("the reason is sure");
+            (c.refused_notice, c.refused_short) = (notice, short.into());
+            c
+        }
         // The name is typed on the page of the notebook, so there is no button here.
         "waits" => close_refused(letters, NbkRefused::NotebookWaits { why: NbkWhy::CardNameNeeded }),
         "pay-again" => NbkCloseView { can_review: false, pay_again: write_text::question(NbkAsk::PayAgain, &[]), ..close(letters) },
@@ -672,7 +686,12 @@ fn close_state(name: &str) -> NbkCloseView {
         // The server was asked what it would cost, and has not answered.
         "estimating" => NbkCloseView { refused: None, refused_notice: NbkNotice::default(), refused_short: String::new(), ..close_refused(letters, NbkRefused::NobodyChosen) },
         // There is no other notebook that could take it.
-        "only-address" => NbkCloseView { notebooks: Vec::new(), ..close_refused(NbkCloseTo::NotChosen, NbkRefused::NobodyChosen) },
+        "only-address" => NbkCloseView {
+            notebooks: Vec::new(),
+            address: Default::default(),
+            refused_short: text::CLOSE_NO_ADDRESS.into(),
+            ..close_refused(NbkCloseTo::Address, NbkRefused::NobodyChosen)
+        },
         // No server was asked about this notebook since the unlock.
         "nothing-known" => {
             let mut c = close_refused(NbkCloseTo::NotChosen, NbkRefused::NobodyChosen);
@@ -781,7 +800,7 @@ fn bitcoin(rows: &[(&str, Option<u64>, bool, bool)], not_whole: Option<NbkNotWho
         archived: *archived,
         is_sure: *is_sure,
     };
-    NbkBitcoinView::of((0..).zip(rows).map(row).collect(), not_whole, false)
+    NbkBitcoinView::of((0..).zip(rows).map(row).collect(), not_whole, NbkWhyNotSure::Search)
 }
 
 /// Draft 18, with an archived notebook that is empty. The same, not sure, when `why` says so.

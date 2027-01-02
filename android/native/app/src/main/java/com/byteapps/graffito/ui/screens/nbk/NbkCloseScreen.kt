@@ -68,17 +68,19 @@ private fun ClosePage(view: NbkCloseView, notebook: NbkView, dispatch: (Action) 
     val guard = rememberActionGuard(ViewSection.NBK_CLOSE)
     // Not saved, on purpose: see [NbkSecretField].
     val address = remember { NbkSecretField() }
+    ClearWhenTheAppIsLeft(address)
     address.follow(view.fields == NbkFields.TYPING && view.to is NbkCloseTo.Address && !leaving, view.address)
     ExcludeFromAutofill()
     val notice = if (view.name.isEmpty()) notebook.notice else view.refusedNotice
     val closed = view.name.isEmpty() || view.refused is NbkRefused.Locked
+    // Nothing to press here helps: the way on is the page of the notebook, which has the button where there is one.
+    val onlyBack = !closed && !view.canReview && !canBeReviewed(view.refused) && !notice.isEmpty() && notice.button.isEmpty() && !isMissingHere(view.refused)
     ScreenScaffold(
         Route.NBK_CLOSE, "Close notebook", onBack, compact = true,
         bottomBar = {
-            // Nothing to press here helps: the way on is the page of the notebook, which has the button where there is one.
-            if (!closed && !view.canReview && !notice.isEmpty() && notice.button.isEmpty() && !isMissingHere(view.refused)) {
+            if (onlyBack) {
                 NbkCommitBar("Back to notebook", Ids.NBK_GO_BACK, icon = null, enabled = true, busy = false, reason = view.refusedShort, onClick = onBack)
-            } else if (!closed) NbkCommitBar(view.reviewButton, Ids.NBK_REVIEW_CLOSE, icon = null, enabled = view.canReview, busy = isWorking(view), reason = view.refusedShort) {
+            } else if (!closed) NbkCommitBar(view.reviewButton, Ids.NBK_REVIEW_CLOSE, icon = null, enabled = view.canReview, busy = isWorking(view), reason = if (isWorking(view)) workLine(view) else view.refusedShort) {
                 guard.run { send(NbkAction.ReviewClose) }
             }
         },
@@ -97,6 +99,8 @@ private fun ClosePage(view: NbkCloseView, notebook: NbkView, dispatch: (Action) 
             NbkLarge(view.intro, side)
             // What is missing on this page is said where it is missing, and beside the button.
             if (!notice.isEmpty() && !isMissingHere(view.refused)) NbkNoticeCard(notice, Ids.NBK_CARD_NOTICE, wayOutTag(notice.wayOut, notebook.number), onButton = wayOut)
+            // To choose something here would change nothing.
+            if (onlyBack) return@Column
             Text("Move the bitcoin to", side.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             Column(side.selectableGroup()) {
                 for (other in view.notebooks) NbkChoice(other.name, "", view.to == NbkCloseTo.Notebook(other.number), Ids.nbkCloseTo(other.number)) { send(NbkAction.CloseToNotebook(other.number)) }
@@ -113,11 +117,13 @@ private fun ClosePage(view: NbkCloseView, notebook: NbkView, dispatch: (Action) 
 }
 
 /** The review is being made, or the server was asked what closing costs: the button is off, and nothing is missing. */
-internal fun isWorking(view: NbkCloseView): Boolean = !view.canReview && view.payAgain.ask == NbkAsk.NOTHING && when (view.refused) {
-    // With these it can be reviewed, unless that is being done.
-    null, is NbkRefused.JoinFirst, is NbkRefused.PayToNotebookFirst -> true
-    else -> false
-}
+internal fun isWorking(view: NbkCloseView): Boolean = !view.canReview && view.payAgain.ask == NbkAsk.NOTHING && canBeReviewed(view.refused)
+
+/** With these there is a review, which can be of the step that comes first; unless it is being made, or a question is open. */
+private fun canBeReviewed(why: NbkRefused?) = why == null || why is NbkRefused.JoinFirst || why is NbkRefused.PayToNotebookFirst
+
+/** What the button waits for. Before the server answered there is no fee. */
+private fun workLine(view: NbkCloseView) = if (view.refused == null && view.fee == null) "Asking what closing costs…" else "Preparing…"
 
 private fun isWrongAddress(why: NbkRefused?) = why is NbkRefused.Recipients || why is NbkRefused.OtherNetwork
 private fun isMissingHere(why: NbkRefused?) = why is NbkRefused.NobodyChosen || isWrongAddress(why)

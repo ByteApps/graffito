@@ -1355,8 +1355,8 @@ pub struct NbkBitcoinRow {
     pub sats: Option<u64>,
     pub line: String,
     pub archived: bool,
-    /// A server answered for the whole notebook since the unlock, the end of that search was seen, and
-    /// no other one runs.
+    /// A server answered for the whole notebook since the unlock and since anything was sent, the end of that
+    /// search was seen, what it said fits together, and no other one runs.
     pub is_sure: bool,
 }
 
@@ -1369,6 +1369,17 @@ pub enum NbkNotWhole {
     More,
     /// Nobody saw the search of the owner's node end.
     EndNotSeen,
+}
+
+/// Why rows are not sure, if it is the same for all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NbkWhyNotSure {
+    /// Not searched since the unlock or since something was sent, or not read.
+    #[default]
+    Search,
+    EndNotSeen,
+    /// A server answered, and what it says of so many notebooks gives no answer. Their pages say what it is.
+    NoAnswer(u32),
 }
 
 /// Page "Bitcoin" (`Route::NbkBitcoin`): what all notebooks have.
@@ -1398,7 +1409,7 @@ pub struct NbkBitcoinView {
 impl NbkBitcoinView {
     /// The one way to make one. `not_whole`: as far as it is not about a row. Without it and with every row
     /// sure there is a sum, and only then is it said that there is no notebook.
-    pub fn of(mut rows: Vec<NbkBitcoinRow>, not_whole: Option<NbkNotWhole>, end_not_seen: bool) -> Self {
+    pub fn of(mut rows: Vec<NbkBitcoinRow>, not_whole: Option<NbkNotWhole>, why_rows: NbkWhyNotSure) -> Self {
         for row in rows.iter_mut() {
             row.sats = row.sats.filter(|sats| row.is_sure || *sats > 0);
             row.is_sure &= row.sats.is_some();
@@ -1410,8 +1421,11 @@ impl NbkBitcoinView {
         let notice = match (total, not_whole) {
             (Some(_), _) => NbkNotice::default(),
             (None, Some(why)) => text::not_whole(why),
-            (None, None) if end_not_seen => text::not_whole(NbkNotWhole::EndNotSeen),
-            (None, None) => text::not_all_sure(not_known),
+            (None, None) => match why_rows {
+                NbkWhyNotSure::EndNotSeen => text::not_whole(NbkNotWhole::EndNotSeen),
+                NbkWhyNotSure::NoAnswer(notebooks) => text::no_answer_of(notebooks),
+                NbkWhyNotSure::Search => text::not_all_sure(not_known),
+            },
         };
         NbkBitcoinView {
             total,

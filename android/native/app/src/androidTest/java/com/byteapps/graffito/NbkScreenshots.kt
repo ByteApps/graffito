@@ -3,12 +3,16 @@ package com.byteapps.graffito
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
-import org.junit.Test
+import uniffi.graffito_shell.NbkAnswer
 import uniffi.graffito_shell.NbkCardBehind
 import uniffi.graffito_shell.Route
 
@@ -17,9 +21,11 @@ import uniffi.graffito_shell.Route
  * end) and of their sheet, dialogs and menu: light and dark at the device's size, and at 200% font in 360 x 640 dp.
  * At the largest font no text may be cut off, but the previews, the note texts and the long names that are capped on
  * purpose. A `-end` shot is kept only if it shows something else than the shot of the start. The card of what may still
- * be there is longer than that screen, and not the last thing on its page: `-card-end` shows its end.
+ * be there is longer than that screen, and not the last thing on its page: `-card-end` shows its end, and `-middle`
+ * the part of the page to close a notebook that is in neither. Each pass is a class of its own, so that the emulators
+ * of CI can share them: [NbkScreenshotsLightTest], [NbkScreenshotsDarkTest], [NbkScreenshotsLargeFontTest].
  */
-class NbkScreenshotsTest {
+abstract class NbkScreenshots {
     @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
     @get:Rule(order = 1) val rule = createEmptyComposeRule()
     private val s by lazy { NbkScreen(rule) }
@@ -60,7 +66,7 @@ class NbkScreenshotsTest {
         listOf("compared", "stopped", "stopped-before", "same-notebook", "broken", "ended", "new-name", "remove", "words-differ", "locked").map { "nbk-contact-$it" } +
         listOf("hash", "asked", "note-and-card", "end", "end-address", "join", "received", "wrong").map { "nbk-step-review-$it" } + "nbk-received-sats" +
         listOf("too-small", "nothing", "more-steps", "wait-for-a-block", "not-asked", "pay-again").map { "nbk-received-sats-$it" } + "nbk-close" +
-        listOf("not-chosen", "address", "bad-address", "waiting", "join-first", "wait-for-a-block", "search-first", "locked", "pay-again", "preparing", "estimating", "only-address", "server-missing", "no-bitcoin", "waits", "nothing-known", "long").map { "nbk-close-$it" } +
+        listOf("not-chosen", "address", "bad-address", "waiting", "join-first", "wait-for-a-block", "search-first", "locked", "pay-again", "preparing", "join-preparing", "estimating", "only-address", "server-missing", "no-bitcoin", "waits", "nothing-known", "long").map { "nbk-close-$it" } +
         "nbk-bitcoin" + listOf("not-known", "empty", "long", "searching", "first-search", "unreachable", "end-not-seen", "none-found", "more", "not-asked", "locked").map { "nbk-bitcoin-$it" } + NBK_NOTE_PAGES
 
     /** States of the pages of writing that no fixture has: named fields of one, changed. */
@@ -131,7 +137,7 @@ class NbkScreenshotsTest {
         else -> emptyList()
     }.filter { it.isNotEmpty() }
 
-    private fun pass(variant: String, night: Boolean, scale: Float, small: Boolean) {
+    protected fun pass(variant: String, night: Boolean, scale: Float, small: Boolean) {
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
         if (small) { TestEnv.shell("wm size 1080x1920"); TestEnv.shell("wm density 480") }
         TestEnv.setFontScale(scale)
@@ -203,6 +209,33 @@ class NbkScreenshotsTest {
             shoot("$name-$variant-card-end")
             check("$name card", cutOnPurpose(shown))
         }
+        // The middle of the page to close a notebook is in no shot of its start or its end.
+        if (small) for (name in listOf("nbk-close", "nbk-close-address", "nbk-close-bad-address", "nbk-close-waiting")) state("$name middle") {
+            val shown = s.fixture(name)
+            s.launch(shown, configured = configured)
+            if (s.count(Ids.NBK_CLOSE_ADDRESS) > 0) {
+                rule.onNodeWithTag(Ids.NBK_CLOSE_ADDRESS).performScrollTo()
+                shoot("$name-$variant-middle-address")
+            }
+            rule.onNodeWithTag(Ids.NBK_COST).performScrollTo()
+            shoot("$name-$variant-middle")
+            // The card can be higher than the window: its last line, and what stands under it.
+            rule.onNodeWithTag(Ids.nbkCostLine(shown.cards.close.lines.lastIndex)).performScrollTo()
+            shoot("$name-$variant-middle-sum")
+            if (shown.cards.close.waitingText.isNotEmpty()) {
+                rule.onNode(androidx.compose.ui.test.hasText(shown.cards.close.waitingText)).performScrollTo()
+                shoot("$name-$variant-middle-waiting")
+            }
+            check("$name middle", cutOnPurpose(shown))
+        }
+        // What goes on is off for a moment when the question comes up.
+        state("nbk-close-pay-again-ready") {
+            val shown = s.fixture("nbk-close-pay-again")
+            s.launch(shown, configured = configured)
+            val goesOn = Ids.nbkAnswer(shown.cards.close.payAgain.answers.indexOfFirst { it.answer == NbkAnswer.PAY_AGAIN })
+            rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasTestTag(goesOn) and isEnabled()).fetchSemanticsNodes().size == 1 }
+            shoot("nbk-close-pay-again-ready-$variant")
+        }
         for (name in listOf("nbk-list", "nbk-list-empty")) state("$name-status") {
             val shown = s.fixture(name).copy(status = LONG_STATUS)
             s.launch(shown, configured = configured)
@@ -234,8 +267,4 @@ class NbkScreenshotsTest {
         }
         assertEquals(emptyList<String>(), problems)
     }
-
-    @Test fun light() = pass("light", night = false, scale = 1.0f, small = false)
-    @Test fun dark() = pass("dark", night = true, scale = 1.0f, small = false)
-    @Test fun largestFont() = pass("largest-font", night = false, scale = 2.0f, small = true)
 }

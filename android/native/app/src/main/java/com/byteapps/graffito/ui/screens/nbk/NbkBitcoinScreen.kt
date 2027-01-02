@@ -3,7 +3,6 @@ package com.byteapps.graffito.ui.screens.nbk
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -91,7 +90,7 @@ private fun Total(line: String) {
     // As many sats as there can be are wider than a small window at a large font.
     val tight = LocalDensity.current.fontScale >= 1.5f && line.length > 30
     Amount(
-        line, style, if (tight) MaterialTheme.typography.titleMedium else style,
+        line, style, if (tight) MaterialTheme.typography.titleMedium.copy(fontWeight = style.fontWeight) else style,
         Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).testTag(Ids.NBK_TOTAL).semantics(mergeDescendants = true) { heading(); liveRegion = LiveRegionMode.Polite },
     )
 }
@@ -99,13 +98,14 @@ private fun Total(line: String) {
 /** "All notebooks: 34,345 sats": what stands after the colon goes to the next line as one piece. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Amount(line: String, style: TextStyle, amountStyle: TextStyle, modifier: Modifier = Modifier) {
+private fun Amount(line: String, style: TextStyle, amountStyle: TextStyle, modifier: Modifier = Modifier, after: String = "") {
     val at = line.lastIndexOf(": ")
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (at > 0) Text(line.substring(0, at + 1), style = style)
         // One piece also where it is wider than the page at its own size: smaller then, never cut or broken.
         val size = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = amountStyle.fontSize, stepSize = 0.5.sp)
         Text(if (at > 0) line.substring(at + 2) else line, style = amountStyle, autoSize = size, maxLines = 1, softWrap = false)
+        if (after.isNotEmpty()) Text(after, style = style)
     }
 }
 
@@ -114,12 +114,7 @@ private fun BitcoinRow(row: NbkBitcoinRow, onOpen: () -> Unit) {
     val style = MaterialTheme.typography.bodyMedium
     ListItem(
         headlineContent = { Text(row.name, style = MaterialTheme.typography.bodyLarge.forNames()) },
-        supportingContent = {
-            Column {
-                Amount(row.line, style, style)
-                if (row.archived) Text("Archived", style = MaterialTheme.typography.bodySmall)
-            }
-        },
+        supportingContent = { Amount(row.line, style, style, after = if (row.archived) "· Archived" else "") },
         trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
         modifier = Modifier.clickable(onClick = onOpen).padding(horizontal = rowInset()).heightIn(min = 56.dp).testTag(Ids.nbkBitcoinRow(row.number)),
     )

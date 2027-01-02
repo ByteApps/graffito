@@ -1920,8 +1920,8 @@ Views {
         ],
         empty_text: "",
         notice: NbkNotice {
-            title: "There are more notebooks",
-            text: "The search added many and stopped. Look for more only if you know that you have more.",
+            title: "There may be more notebooks",
+            text: "The search found many and stopped. Look for more only if you know you have more.",
             button: "Look for more",
             way_out: LookFurther,
         },

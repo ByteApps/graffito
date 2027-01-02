@@ -1808,7 +1808,7 @@ Views {
                 why: CardNameNeeded,
             },
         ),
-        refused_short: "Type the name on your contact card first.",
+        refused_short: "Type the card name on the notebook page first.",
         pay_again: NbkQuestion {
             ask: Nothing,
             title: "",
@@ -1816,8 +1816,8 @@ Views {
             answers: [],
         },
         refused_notice: NbkNotice {
-            title: "What was the name on your contact card?",
-            text_len: 70,
+            title: "This notebook cannot be closed yet",
+            text_len: 117,
             button: "",
             way_out: Nothing,
         },
@@ -1955,4 +1955,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-says: "The chain does not show it. Type it as it was, or record a card again."
+says: "Graffito could not find the name on your contact card. Go back to the notebook and type it there, or make a new card."

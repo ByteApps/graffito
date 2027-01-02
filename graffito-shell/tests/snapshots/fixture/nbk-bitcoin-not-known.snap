@@ -1865,7 +1865,7 @@ Views {
         total: None,
         total_line: "All notebooks: Not known yet",
         not_known: 2,
-        not_known_text: "The total is not complete. 2 notebooks were not searched yet, or could not be read.",
+        not_known_text: "The total is not complete. 2 notebooks have to be searched, or could not be read.",
         rows: [
             NbkBitcoinRow {
                 number: 0,
@@ -1899,7 +1899,7 @@ Views {
         empty_text: "",
         notice: NbkNotice {
             title: "The total is not complete",
-            text: "2 notebooks were not searched yet, or could not be read.",
+            text: "2 notebooks have to be searched, or could not be read.",
             button: "Try again",
             way_out: TryAgain,
         },

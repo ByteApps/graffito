@@ -1871,6 +1871,7 @@ enum NbkWayOut
   NameCard
   RecordCard
   LookFurther
+  Settings
 enum NbkWhat
   Nothing
   Public(behind: NbkBehind)

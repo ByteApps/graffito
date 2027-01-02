@@ -33,6 +33,12 @@ pub(in crate::app) struct Facts {
     /// A server answered for all of it since the unlock, nobody doubts the end of a search, and what
     /// it said was taken. A later failure or a lock ends it.
     pub is_whole: bool,
+    /// [`Sendings::count`](super::nbk_work::Sendings::count) before the server was asked. Something that was sent
+    /// since can be missing here.
+    pub asked: u64,
+    /// Of all notebooks, those whose last answer lacks a transaction of theirs that another one has. `None`: what is
+    /// said here is no answer of a server, so it changes nothing of that.
+    pub lacking: Option<BTreeSet<u32>>,
     /// Nobody saw a search of this notebook end: one of before ([`store::Book::unseen_end`]), or the last.
     pub end_not_seen: bool,
     pub locked: NbkView,
@@ -172,10 +178,18 @@ fn goes_on(so: &engine::GoesOn) -> Option<(NbkWhy, NbkStops)> {
     }
 }
 
-/// [`Facts::is_whole`] after a refresh. `refused`: what the server said was not taken.
+/// [`Facts::is_whole`] after a refresh. `refused`: what the server said was not taken. Each
+/// [`engine::NoAnswer`] is a scan that does not fit to itself or to the journal, so its coins can be too few
+/// or too many.
 pub(in crate::app) fn is_whole(refused: Option<&store::StoreError>, goes_on: &engine::GoesOn, end_not_seen: bool) -> bool {
-    let lacks_some = matches!(goes_on, engine::GoesOn::NoAnswer(engine::NoAnswer::ScanIncomplete));
-    refused.is_none() && !end_not_seen && !lacks_some
+    use engine::{GoesOn, NoAnswer, WhyNew};
+    let has_answer = match goes_on {
+        GoesOn::At(_) | GoesOn::NewChain(WhyNew::First | WhyNew::Ended | WhyNew::Broken | WhyNew::PassedOn) => true,
+        GoesOn::NoAnswer(
+            NoAnswer::NotInScan | NoAnswer::TwoSpends | NoAnswer::NotSigned | NoAnswer::PlaceNotKnown | NoAnswer::ScanIncomplete,
+        ) => false,
+    };
+    refused.is_none() && !end_not_seen && has_answer
 }
 
 fn cards(list: &engine::CardList) -> Option<(NbkWhy, NbkStops)> {

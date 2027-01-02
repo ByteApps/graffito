@@ -4053,8 +4053,8 @@ data class NbkBitcoinRow (
     var `archived`: kotlin.Boolean
     , 
     /**
-     * A server answered for the whole notebook since the unlock, the end of that search was seen, and
-     * no other one runs.
+     * A server answered for the whole notebook since the unlock and since anything was sent, the end of that
+     * search was seen, what it said fits together, and no other one runs.
      */
     var `isSure`: kotlin.Boolean
     
@@ -24081,7 +24081,11 @@ enum class NbkWayOut {
     /**
      * Only on the list: `NbkAction::LookFurther`.
      */
-    LOOK_FURTHER;
+    LOOK_FURTHER,
+    /**
+     * The settings, where the server is chosen: `UiAction::SelectTab`.
+     */
+    SETTINGS;
 
     
 

@@ -148,6 +148,11 @@ internal fun NbkCostCard(costs: NbkCosts, title: String = "") {
 @Composable
 internal fun NbkSumCard(lines: List<NbkSumLine>, stays: String = "", detail: String = "") {
     if (lines.isEmpty()) return
+    // Right under what it explains.
+    val explained = lines.indexOfFirst { it.sum == NbkSum.STAYS_BEHIND }
+    val explanation: @Composable () -> Unit = {
+        if (detail.isNotEmpty()) Text(detail, Modifier.testTag(Ids.NBK_STAYS), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     NbkOutlined(Modifier.testTag(Ids.NBK_COST)) {
         lines.forEachIndexed { n, line ->
             val total = line.sum == NbkSum.ADDED_TO_THE_REST || line.sum == NbkSum.ARRIVES
@@ -164,8 +169,9 @@ internal fun NbkSumCard(lines: List<NbkSumLine>, stays: String = "", detail: Str
                 )
                 Text(line.amount, style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
             }
+            if (n == explained) explanation()
         }
-        if (detail.isNotEmpty()) Text(detail, Modifier.testTag(Ids.NBK_STAYS), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (explained < 0) explanation()
     }
 }
 

@@ -4454,8 +4454,8 @@ public struct NbkBitcoinRow: Equatable, Hashable {
     public var line: String
     public var archived: Bool
     /**
-     * A server answered for the whole notebook since the unlock, the end of that search was seen, and
-     * no other one runs.
+     * A server answered for the whole notebook since the unlock and since anything was sent, the end of that
+     * search was seen, what it said fits together, and no other one runs.
      */
     public var isSure: Bool
 
@@ -4467,8 +4467,8 @@ public struct NbkBitcoinRow: Equatable, Hashable {
          * empty the last time can have bitcoin by now.
          */sats: UInt64?, line: String, archived: Bool, 
         /**
-         * A server answered for the whole notebook since the unlock, the end of that search was seen, and
-         * no other one runs.
+         * A server answered for the whole notebook since the unlock and since anything was sent, the end of that
+         * search was seen, what it said fits together, and no other one runs.
          */isSure: Bool) {
         self.number = number
         self.name = name
@@ -25915,6 +25915,10 @@ public enum NbkWayOut: Equatable, Hashable {
      * Only on the list: `NbkAction::LookFurther`.
      */
     case lookFurther
+    /**
+     * The settings, where the server is chosen: `UiAction::SelectTab`.
+     */
+    case settings
 
 
 
@@ -25953,6 +25957,8 @@ public struct FfiConverterTypeNbkWayOut: FfiConverterRustBuffer {
         case 8: return .recordCard
         
         case 9: return .lookFurther
+        
+        case 10: return .settings
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -25996,6 +26002,10 @@ public struct FfiConverterTypeNbkWayOut: FfiConverterRustBuffer {
         
         case .lookFurther:
             writeInt(&buf, Int32(9))
+        
+        
+        case .settings:
+            writeInt(&buf, Int32(10))
         
         }
     }

@@ -1771,7 +1771,7 @@ Views {
         fields: Typing,
         address: <redacted, 0 bytes>,
         in_notebook: Some(
-            24300,
+            600,
         ),
         fee: None,
         arrives: None,
@@ -1779,7 +1779,7 @@ Views {
             NbkSumLine {
                 sum: InNotebook,
                 label: "In this notebook",
-                amount: "24,300 sats",
+                amount: "600 sats",
             },
             NbkSumLine {
                 sum: NetworkFee,
@@ -1804,7 +1804,7 @@ Views {
         review_button: "Review",
         can_review: false,
         refused: Some(
-            NoBitcoin,
+            NotEnoughBitcoin,
         ),
         refused_short: "Its bitcoin does not cover the network fee now.",
         pay_again: NbkQuestion {
@@ -1815,7 +1815,7 @@ Views {
         },
         refused_notice: NbkNotice {
             title: "This notebook cannot be closed now",
-            text_len: 109,
+            text_len: 74,
             button: "Try again",
             way_out: TryAgain,
         },
@@ -1953,4 +1953,4 @@ note: "Says it’s from Ana" / "The sender cannot be checked. It does not come f
 note: "Unknown sender" / "" / "I can lend you the 50 until Friday."
 note: "Verified by you: Ana" / "The sender cannot be checked. It does not come from the notebook of any contact card you have." / "Dinner moved to eight."
 note: "You" / "" / "Happy birthday, Ben!"
-says: "Its bitcoin does not cover the network fee, or it waits for a block. Try again later, or when fees are lower."
+says: "Its bitcoin does not cover the network fee. Try again when fees are lower."

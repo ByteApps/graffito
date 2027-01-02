@@ -8,7 +8,7 @@ use nbk_strings::Strings;
 
 fn all() -> Vec<(&'static str, Views)> {
     let out: Vec<_> = fixture_names().iter().filter(|n| n.starts_with("nbk-")).map(|n| (*n, fixture(n).unwrap())).collect();
-    assert_eq!(out.len(), 217);
+    assert_eq!(out.len(), 218);
     out
 }
 
@@ -872,7 +872,7 @@ fn closing_shows_each_amount_as_it_was_given() {
             let counted: u64 = c.stays.coins.iter().filter(|s| s.why != NbkWhyStays::BeingSpent).map(|s| s.sats).sum();
             assert_eq!(c.stays.sats, counted, "{name}");
             if let (Some(has), Some(fee), Some(arrives)) = (c.in_notebook, c.fee, c.arrives) {
-                assert_eq!(has, fee + arrives + c.stays.coins.iter().map(|s| s.sats).sum::<u64>(), "{name}");
+                assert_eq!(has, fee + arrives + counted, "{name}: what is tied up is not counted in the notebook");
             }
             assert_eq!(c.refused.is_some(), !c.refused_short.is_empty(), "{name}");
             assert!(c.refused == Some(NbkRefused::Locked) || c.arriving_text.contains("stays in this notebook"), "{name}");
@@ -912,13 +912,13 @@ fn the_bitcoin_of_all_notebooks_is_whole_or_not_known() {
     assert_eq!((of("nbk-bitcoin").total, of("nbk-bitcoin").total_line.as_str()), (Some(34_345), "All notebooks: 34,345 sats"));
     let part = of("nbk-bitcoin-not-known");
     assert!(part.total.is_none() && part.not_known == 2 && part.total_line == "All notebooks: Not known yet");
-    assert_eq!(part.not_known_text, "The total is not complete. 2 notebooks were not searched yet, or could not be read.");
+    assert_eq!(part.not_known_text, "The total is not complete. 2 notebooks have to be searched, or could not be read.");
     let row = |sats, is_sure| NbkBitcoinRow { number: 0, name: String::new(), sats, line: String::new(), archived: true, is_sure };
-    let b = NbkBitcoinView::of(vec![row(Some(u64::MAX), true), row(Some(1), true)], None, false);
+    let b = NbkBitcoinView::of(vec![row(Some(u64::MAX), true), row(Some(1), true)], None, NbkWhyNotSure::Search);
     assert!(!b.notice.title.is_empty() && b.not_known == 0);
     assert!(b.total.is_none(), "it does not wrap around");
     // What was empty the last time is not said to be empty now, and what it had is said to be of then.
-    let b = NbkBitcoinView::of(vec![row(Some(0), false), row(Some(700), false), row(Some(0), true), row(None, true)], None, false);
+    let b = NbkBitcoinView::of(vec![row(Some(0), false), row(Some(700), false), row(Some(0), true), row(None, true)], None, NbkWhyNotSure::Search);
     let said: Vec<_> = b.rows.iter().map(|r| (r.sats, r.line.as_str(), r.is_sure)).collect();
     assert_eq!(said, [(None, "Not known yet", false), (Some(700), "Last seen: 700 sats", false), (Some(0), "0 sats", true), (None, "Not known yet", false)]);
     assert_eq!((b.total, b.not_known), (None, 3));

@@ -161,12 +161,13 @@ impl Open {
             name => name.into(),
         };
         // Another device can have made it.
+        let asked = self.sendings.count();
         let (scan, certain) = self.look_for(server, number)?;
         let Some(never_used) = scan.never_used() else {
             if self.vault()?.index.found >= NEW_ONES {
                 self.say(News::More);
             } else {
-                self.put_in(server, number, scan, certain, None)?;
+                self.put_in(server, number, scan, certain, None, asked)?;
             }
             return Err(Trouble::Stopped);
         };
@@ -181,7 +182,7 @@ impl Open {
         }
         println!("cb: nbk made");
         // It is there. What its first look says is said of the notebook.
-        match self.put_in(server, number, scan, certain, Some(&name)) {
+        match self.put_in(server, number, scan, certain, Some(&name), asked) {
             Err(why) if !why.is_of_server() => Err(why),
             _ => Ok(Ok(())),
         }

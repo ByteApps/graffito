@@ -1921,9 +1921,9 @@ Views {
         empty_text: "",
         notice: NbkNotice {
             title: "Maybe not everything was found",
-            text: "Your node started a search of its chain, but Graffito did not get the result. There can be more bitcoin than is shown here. Use another server once to check.",
-            button: "",
-            way_out: Nothing,
+            text: "The server started a search, but Graffito did not get the result. There can be more bitcoin than is shown here.",
+            button: "Use another server",
+            way_out: Settings,
         },
         is_searching: false,
     },
